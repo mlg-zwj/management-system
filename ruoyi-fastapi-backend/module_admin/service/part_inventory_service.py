@@ -268,6 +268,96 @@ class PartInventoryService:
         return before_quantity, after_quantity, row.get('inventory_no') or row.get('virtual_inventory_no')
 
     @classmethod
+    def _operation_id_from_snapshot(cls, item: dict[str, Any] | None) -> str | None:
+        if not isinstance(item, dict):
+            return None
+        for key in ['operationId', 'operation_id', 'id', 'operationCode', 'operation_no']:
+            value = cls._clean_text(item.get(key))
+            if value:
+                return value
+        return None
+
+    @classmethod
+    def _last_completed_operation_id(cls, operations: list[dict[str, Any]] | dict[str, Any] | None) -> str | None:
+        if not operations:
+            return None
+        if isinstance(operations, dict):
+            operations = [operations]
+        for item in reversed(operations):
+            operation_id = cls._operation_id_from_snapshot(item)
+            if operation_id:
+                return operation_id
+        return None
+
+    @classmethod
+    async def _resolve_virtual_inventory_for_outsource_start(
+        cls, db: AsyncSession, request: OutsourceStartModel, quantity: Decimal
+    ) -> dict[str, Any] | None:
+        source_inventory_no = cls._clean_text(request.source_inventory_no)
+        if source_inventory_no:
+            row = (
+                await db.execute(
+                    text(
+                        """
+                        SELECT id, inventory_no
+                        FROM virtual_inventory
+                        WHERE inventory_no = :inventory_no
+                          AND COALESCE(available_quantity, quantity, 0) >= :quantity
+                          AND COALESCE(status, 'available') <> 'depleted'
+                        ORDER BY inbound_time NULLS FIRST, id
+                        LIMIT 1
+                        """
+                    ),
+                    {'inventory_no': source_inventory_no, 'quantity': quantity},
+                )
+            ).mappings().first()
+            if row:
+                return {'inventoryId': row.get('id'), 'inventoryNo': row.get('inventory_no')}
+
+        source_operation_id = cls._last_completed_operation_id(request.completed_operations) or cls._clean_text(
+            request.source_operation_id
+        )
+        if not source_operation_id:
+            return None
+
+        conditions = [
+            "COALESCE(available_quantity, quantity, 0) >= :quantity",
+            "COALESCE(status, 'available') <> 'depleted'",
+            "(operation_id::text = :source_operation_id OR source_operation_id = :source_operation_id)",
+        ]
+        params: dict[str, Any] = {'quantity': quantity, 'source_operation_id': source_operation_id}
+        if cls._clean_text(request.source_system):
+            conditions.append('source_system = :source_system')
+            params['source_system'] = cls._clean_text(request.source_system)
+        if cls._clean_text(request.mold_no):
+            conditions.append("(mold_no = :mold_no OR COALESCE(BTRIM(mold_no), '') = '')")
+            params['mold_no'] = cls._clean_text(request.mold_no)
+        if cls._clean_text(request.part_no):
+            conditions.append('part_no = :part_no')
+            params['part_no'] = cls._clean_text(request.part_no)
+        if cls._clean_text(request.batch_no):
+            conditions.append("(work_order_no = :work_order_no OR COALESCE(BTRIM(work_order_no), '') = '')")
+            params['work_order_no'] = cls._clean_text(request.batch_no)
+
+        row = (
+            await db.execute(
+                text(
+                    f"""
+                    SELECT id, inventory_no
+                    FROM virtual_inventory
+                    WHERE {' AND '.join(conditions)}
+                    ORDER BY inbound_time NULLS FIRST, id
+                    LIMIT 1
+                    """
+                ),
+                params,
+            )
+        ).mappings().first()
+        if not row:
+            return None
+        return {'inventoryId': row.get('id'), 'inventoryNo': row.get('inventory_no')}
+
+    @classmethod
     async def _create_virtual_inventory_from_part(
         cls, db: AsyncSession, inventory: PartInventory, request: SemiFinishedStartProductionModel, quantity: Decimal
     ) -> dict[str, Any]:
@@ -490,9 +580,6 @@ class PartInventoryService:
             raise ServiceException(message='callbackRef不能为空')
         if request.source_system != 'mold-scheduling':
             raise ServiceException(message='sourceSystem必须是mold-scheduling')
-        if request.source_inventory_id is None:
-            raise ServiceException(message='sourceInventoryId不能为空')
-
         existing = await PartInventoryDao.get_part_inventory_by_callback_ref(db, request.callback_ref, 'outsource_start')
         if existing:
             return {
@@ -503,6 +590,13 @@ class PartInventoryService:
                 'callbackRef': request.callback_ref,
                 'message': 'idempotent result',
             }
+        if request.source_inventory_id is None:
+            resolved_virtual = await cls._resolve_virtual_inventory_for_outsource_start(db, request, quantity)
+            if resolved_virtual:
+                request.source_inventory_id = int(resolved_virtual.get('inventoryId'))
+                request.source_inventory_no = request.source_inventory_no or resolved_virtual.get('inventoryNo')
+        if request.source_inventory_id is None:
+            raise ServiceException(message='sourceInventoryId不能为空')
 
         warehouse = await cls._resolve_part_warehouse(db, 'semi_finished', request.warehouse_id)
         before_virtual, after_virtual, virtual_no = await cls._deduct_virtual_inventory(
@@ -909,6 +1003,11 @@ class PartInventoryService:
         next_operation = cls._next_operation(request.pending_operations)
         is_finished = request.target_inventory_type == 'finished'
         inventory_status = 'available' if is_finished else 'waiting_full_return'
+        existing_inventory = None
+        if request.target_inventory_type == 'semi_finished':
+            existing_inventory = await PartInventoryDao.get_part_inventory_by_callback_ref(
+                db, request.callback_ref, 'outsource_inbound'
+            )
         inventory = PartInventoryModel(
             inventory_type=request.target_inventory_type,
             warehouse_id=int(warehouse.id),
@@ -942,9 +1041,43 @@ class PartInventoryService:
             created_by=created_by,
             created_at=datetime.now(),
         )
-        inventory.inventory_no = await cls.generate_inventory_no(db)
-        cls._normalize_part_inventory(inventory, is_create=True)
-        row = await PartInventoryDao.add_part_inventory_dao(db, inventory)
+        if existing_inventory:
+            row = existing_inventory
+            accumulated_quantity = cls._to_decimal(row.quantity) + quantity
+            next_inventory_status = 'available' if row.inventory_status == 'available' else inventory_status
+            await PartInventoryDao.edit_part_inventory_dao(
+                db,
+                {
+                    'id': row.id,
+                    'quantity': accumulated_quantity,
+                    'completed_operation_text': inventory.completed_operation_text,
+                    'completed_operation_json': inventory.completed_operation_json,
+                    'pending_operation_json': inventory.pending_operation_json,
+                    'next_operation_id': inventory.next_operation_id,
+                    'next_operation_name': inventory.next_operation_name,
+                    'source_order_id': inventory.source_order_id,
+                    'source_order_no': inventory.source_order_no,
+                    'inventory_status': next_inventory_status,
+                    'quality_status': 'qualified',
+                    'status': 'qualified',
+                    'updated_by': created_by,
+                    'updated_at': datetime.now(),
+                },
+            )
+            row.quantity = accumulated_quantity
+            row.completed_operation_text = inventory.completed_operation_text
+            row.completed_operation_json = inventory.completed_operation_json
+            row.pending_operation_json = inventory.pending_operation_json
+            row.next_operation_id = inventory.next_operation_id
+            row.next_operation_name = inventory.next_operation_name
+            row.inventory_status = next_inventory_status
+            row.quality_status = 'qualified'
+            row.status = 'qualified'
+        else:
+            inventory.inventory_no = await cls.generate_inventory_no(db)
+            cls._normalize_part_inventory(inventory, is_create=True)
+            row = await PartInventoryDao.add_part_inventory_dao(db, inventory)
+        flow_after_quantity = cls._to_decimal(row.quantity)
         flow = await cls._add_flow(
             db,
             {
@@ -968,7 +1101,7 @@ class PartInventoryService:
                 'part_no': request.part_no,
                 'part_name': request.part_name,
                 'quantity': quantity,
-                'after_quantity': quantity,
+                'after_quantity': flow_after_quantity,
                 'source_system': request.source_system,
                 'source_order_id': request.source_order_id,
                 'source_order_no': request.source_order_no,
@@ -992,7 +1125,19 @@ class PartInventoryService:
                 {'callback_ref': request.callback_ref},
             )
         ).scalar()
-        full_returned = bool(request.outsource_quantity is not None and cls._to_decimal(inbound_total) >= cls._to_decimal(request.outsource_quantity))
+        expected_quantity = (
+            cls._to_decimal(request.outsource_quantity)
+            if request.outsource_quantity is not None
+            else None
+        )
+        full_returned = bool(
+            request.target_inventory_type == 'semi_finished'
+            and (
+                expected_quantity is None
+                or expected_quantity <= 0
+                or cls._to_decimal(inbound_total) >= expected_quantity
+            )
+        )
         unlocked = False
         callback_error = None
         callback_status = None

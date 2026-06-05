@@ -893,6 +893,7 @@ export function useDashboardWorkspace() {
         ? `零件委外同步成功，共 ${data?.affected_count || affectedRefs.length} 道工序`
         : '委外同步成功'
       message.success((data?.message || defaultSuccessMessage) + suffix)
+      showVirtualSyncMessages(data)
       outsourceModalVisible.value = false
       outsourcePendingRow.value = null
       outsourceScope.value = 'operation'

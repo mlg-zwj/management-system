@@ -72,6 +72,7 @@ class ProcedureWorkReportService:
         supplier_name: str | None,
         reason: str | None,
         user_id: int | None,
+        outsource_scope: str | None = None,
     ) -> bool:
         if not outsource_id:
             return False
@@ -91,7 +92,7 @@ class ProcedureWorkReportService:
                 operation_name=cls._clean_text(snapshot.get('operation_name'))
                 or cls._clean_text(snapshot.get('process_name'))
                 or None,
-                outsource_scope='operation',
+                outsource_scope=cls._normalize_outsource_scope(outsource_scope),
                 supplier_id=supplier_id,
                 supplier_name=cls._clean_text(supplier_name) or None,
                 quantity=cls._to_float(snapshot.get('quantity')) or 1,
@@ -118,6 +119,13 @@ class ProcedureWorkReportService:
         if report_type not in cls.REPORT_TYPES:
             raise ServiceException(message='不支持的报工类型')
         return report_type
+
+    @classmethod
+    def _normalize_outsource_scope(cls, value: str | None) -> str:
+        outsource_scope = cls._clean_text(value).lower() or 'operation'
+        if outsource_scope not in {'operation', 'part'}:
+            raise ServiceException(message='outsourceScope must be part or operation')
+        return outsource_scope
 
     @classmethod
     def _normalize_progress(cls, report_type: str, progress: int | None) -> int:
@@ -491,6 +499,40 @@ class ProcedureWorkReportService:
         return f'{process_name}-{face_detail}' if process_name and face_detail else (process_name or cls._clean_text(row.get('reference')))
 
     @classmethod
+    def _operation_sequence_value(cls, value: Any) -> int | float | str | None:
+        if value in (None, ''):
+            return None
+        try:
+            numeric_value = float(value)
+        except (TypeError, ValueError):
+            return cls._clean_text(value) or None
+        return int(numeric_value) if numeric_value.is_integer() else numeric_value
+
+    @classmethod
+    def _operation_inventory_payload(cls, row: dict[str, Any]) -> dict[str, Any]:
+        operation_sequence = cls._clean_text(row.get('operation_sequence'))
+        operation_id = operation_sequence or cls._operation_group_key(row) or cls._clean_text(row.get('reference'))
+        operation_name = cls._operation_group_key(row) or cls._clean_text(row.get('operation_name')) or operation_id
+        payload: dict[str, Any] = {
+            'operationId': operation_id,
+            'operationName': operation_name,
+        }
+        sequence_value = cls._operation_sequence_value(row.get('operation_sequence'))
+        if sequence_value is not None:
+            payload['sequence'] = sequence_value
+            payload['operationNo'] = operation_sequence
+        reference = cls._clean_text(row.get('reference'))
+        if reference:
+            payload['reference'] = reference
+        process_name = cls._clean_text(row.get('process_name'))
+        if process_name:
+            payload['processName'] = process_name
+        face_detail = cls._clean_text(row.get('face_detail'))
+        if face_detail:
+            payload['faceDetail'] = face_detail
+        return payload
+
+    @classmethod
     async def _operation_groups_for_work_order(
         cls,
         db: AsyncSession,
@@ -754,6 +796,81 @@ class ProcedureWorkReportService:
                 remark='management-system下一道工序开工自动出临时库',
             ),
             user_id,
+        )
+
+    @classmethod
+    async def _sync_virtual_inventory_to_semi_finished_for_outsource(
+        cls,
+        db: AsyncSession,
+        *,
+        snapshot: dict[str, Any],
+        report: ProcedureWorkReportModel,
+        user_id: int | None,
+        operator_name: str | None,
+        outsource_id: str | None,
+    ) -> dict[str, Any] | None:
+        work_order_no = cls._clean_text(snapshot.get('work_order_no'))
+        order_ref = cls._clean_text(report.order_ref)
+        if not work_order_no or not order_ref:
+            return None
+
+        grouped_rows, current_group_index = await cls._operation_groups_for_work_order(db, work_order_no, order_ref)
+        if current_group_index is None or current_group_index == 0:
+            return None
+
+        completed_operations: list[dict[str, Any]] = []
+        for group in grouped_rows[:current_group_index]:
+            rows = group.get('rows') or []
+            if rows:
+                completed_operations.append(cls._operation_inventory_payload(rows[-1]))
+        if not completed_operations:
+            return None
+
+        pending_operations: list[dict[str, Any]] = []
+        for group in grouped_rows[current_group_index:]:
+            rows = group.get('rows') or []
+            if rows:
+                pending_operations.append(cls._operation_inventory_payload(rows[0]))
+
+        current_group = grouped_rows[current_group_index]
+        current_rows = current_group.get('rows') or []
+        current_operation = (
+            cls._operation_inventory_payload(current_rows[0])
+            if current_rows
+            else cls._operation_inventory_payload(snapshot)
+        )
+        if not pending_operations:
+            pending_operations = [current_operation]
+
+        source_operation = completed_operations[-1]
+        quantity = cls._to_float(snapshot.get('quantity')) or 0
+        part_no = cls._clean_text(snapshot.get('part_code'))
+        if quantity <= 0 or not part_no:
+            return None
+
+        callback_ref = cls._clean_text(outsource_id) or f'procedure-outsource-{order_ref}'
+        from module_admin.entity.vo.part_inventory_vo import OutsourceStartModel
+        from module_admin.service.part_inventory_service import PartInventoryService
+
+        return await PartInventoryService.outsource_start_services(
+            db,
+            OutsourceStartModel(
+                mold_no=cls._clean_text(snapshot.get('mold_code')) or None,
+                part_no=part_no,
+                part_name=cls._clean_text(snapshot.get('part_name')) or part_no,
+                quantity=quantity,
+                source_inventory_type='virtual',
+                source_operation_id=cls._clean_text(source_operation.get('operationId')) or None,
+                source_operation_name=cls._clean_text(source_operation.get('operationName')) or None,
+                completed_operations=completed_operations,
+                pending_operations=pending_operations,
+                outsource_operations=[current_operation],
+                source_system='mold-scheduling',
+                source_order_no=callback_ref,
+                callback_ref=callback_ref,
+                batch_no=work_order_no,
+            ),
+            created_by=user_id,
         )
 
     @classmethod
@@ -1150,12 +1267,14 @@ class ProcedureWorkReportService:
         resource: str | None = None,
         operator: str | None = None,
         create_outsource_order: bool | None = None,
+        outsource_scope: str | None = None,
         supplier_id: int | None = None,
         supplier_name: str | None = None,
     ) -> dict[str, Any]:
         normalized_reference = cls._clean_text(reference)
         if not normalized_reference:
             raise ServiceException(message='reference is required')
+        normalized_outsource_scope = cls._normalize_outsource_scope(outsource_scope)
 
         snapshot = await ProcedureWorkReportDao.get_operation_snapshot(db, normalized_reference)
         if not snapshot:
@@ -1180,17 +1299,20 @@ class ProcedureWorkReportService:
                 supplier_name=supplier_name,
                 reason=reason,
                 user_id=user_id,
+                outsource_scope=normalized_outsource_scope,
             )
-        await cls.add_procedure_work_report_services(
+        report_result = await cls.add_procedure_work_report_services(
             db,
             payload,
             user_id,
             cls._clean_text(operator_name),
             outsource_id=outsource_id,
+            outsource_scope=normalized_outsource_scope,
         )
         return {
             'reference': normalized_reference,
             'action': 'outsource',
+            'outsource_scope': normalized_outsource_scope,
             'status': 'outsourced',
             'is_outsourced': True,
             'outsource_id': outsource_id,
@@ -1198,6 +1320,7 @@ class ProcedureWorkReportService:
             'outsource_order_nos': [outsource_id],
             'outsource_order_synced': bool(create_outsource_order),
             'outsource_order_created': order_created,
+            'syncMessages': report_result.get('syncMessages') or [],
             'message': f'order {normalized_reference} outsource success',
         }
 
@@ -1209,6 +1332,7 @@ class ProcedureWorkReportService:
         user_id: int | None,
         operator_name: str,
         outsource_id: str | None = None,
+        outsource_scope: str | None = None,
     ) -> dict[str, Any]:
         order_ref = cls._clean_text(payload.order_ref)
         if not order_ref:
@@ -1341,6 +1465,22 @@ class ProcedureWorkReportService:
             quality_remark=quality_remark,
             outsource_id=outsource_id,
         )
+        if report_type == 'outsource' and cls._normalize_outsource_scope(outsource_scope) == 'operation':
+            outsource_transfer_result = await cls._sync_virtual_inventory_to_semi_finished_for_outsource(
+                db,
+                snapshot=snapshot,
+                report=report_model,
+                user_id=user_id,
+                operator_name=operator_name,
+                outsource_id=outsource_id,
+            )
+            if outsource_transfer_result:
+                inventory_no = outsource_transfer_result.get('inventoryNo') or ''
+                quantity_text = outsource_transfer_result.get('quantity')
+                sync_messages.append(
+                    f"已转半成品库{f'：{inventory_no}' if inventory_no else ''}"
+                    f"{f'，数量 {quantity_text}' if quantity_text is not None else ''}"
+                )
         if report_type == 'start':
             await cls._sync_work_order_start_from_first_operation(
                 db,

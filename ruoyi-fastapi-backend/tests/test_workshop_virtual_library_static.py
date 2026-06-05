@@ -18,6 +18,8 @@ def test_workshop_virtual_library_controller_exposes_expected_routes():
     assert "'/outbound'" in content
     assert "'/list'" in content
     assert "'/flow/list'" in content
+    assert '@workshop_virtual_library_controller.delete' in content
+    assert 'delete_inventory_services' in content
 
 
 def test_workshop_virtual_library_flow_types_are_allowed_by_sql():
@@ -53,8 +55,32 @@ def test_workshop_virtual_library_frontend_page_is_wired():
 
     assert '/api/workshop/virtual-library/list' in api
     assert '/api/workshop/virtual-library/flow/list' in api
+    assert "method: 'delete'" in api
+    assert 'delWorkshopVirtualInventory' in api
     assert 'listWorkshopVirtualInventory' in page
+    assert 'delWorkshopVirtualInventory' in page
+    assert 'type="selection"' in page
+    assert '@selection-change="handleSelectionChange"' in page
+    assert '批量删除' in page
+    assert "ids.join(',')" in page
+    assert 'handleDelete(row)' in page
     assert '临时库详情' in page
+
+
+def test_workshop_virtual_delete_cleans_inventory_and_flow_traces():
+    source = (
+        BACKEND_ROOT
+        / 'module_admin'
+        / 'service'
+        / 'workshop_virtual_library_service.py'
+    ).read_text(encoding='utf-8')
+
+    assert 'async def delete_inventory_services' in source
+    assert 'DELETE FROM part_inventory_flow' in source
+    assert 'DELETE FROM virtual_inventory' in source
+    assert 'inventory_id = ANY(:ids)' in source
+    assert 'source_inventory_id = ANY(:ids)' in source
+    assert 'target_inventory_id = ANY(:ids)' in source
 
 
 def test_workshop_virtual_inventory_model_accepts_numeric_operation_ids():

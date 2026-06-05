@@ -118,6 +118,7 @@
       title="采购订单会话"
       :resolve-payload="conversationResolvePayload"
       :list-params="conversationListParams"
+      @supplier-order-confirmed="getList"
     />
   </div>
 </template>

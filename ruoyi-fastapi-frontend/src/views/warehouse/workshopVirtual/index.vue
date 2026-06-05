@@ -60,10 +60,22 @@
     </el-form>
 
     <el-row :gutter="10" class="mb8">
+      <el-col :span="1.5">
+        <el-button type="danger" plain icon="Delete" :disabled="multiple" @click="handleDelete()">批量删除</el-button>
+      </el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
     </el-row>
 
-    <el-table v-loading="loading" :data="inventoryList" class="workshop-virtual-table" @row-dblclick="handleDetail">
+    <el-table
+      ref="inventoryTableRef"
+      v-loading="loading"
+      :data="inventoryList"
+      row-key="id"
+      class="workshop-virtual-table"
+      @selection-change="handleSelectionChange"
+      @row-dblclick="handleDetail"
+    >
+      <el-table-column type="selection" width="48" fixed />
       <el-table-column label="库存号" prop="inventoryNo" min-width="170" fixed :show-overflow-tooltip="true" />
       <el-table-column label="状态" prop="status" width="95">
         <template #default="{ row }">
@@ -95,10 +107,13 @@
       <el-table-column label="最近出库" prop="lastOutboundTime" width="160">
         <template #default="{ row }">{{ parseTime(row.lastOutboundTime, "{y}-{m}-{d} {h}:{i}") || "-" }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="92" align="center" fixed="right">
+      <el-table-column label="操作" width="132" align="center" fixed="right">
         <template #default="{ row }">
           <el-tooltip content="详情" placement="top">
             <el-button link type="primary" icon="View" @click="handleDetail(row)" />
+          </el-tooltip>
+          <el-tooltip :content="'\u5220\u9664'" placement="top">
+            <el-button link type="danger" icon="Delete" @click="handleDelete(row)" />
           </el-tooltip>
         </template>
       </el-table-column>
@@ -165,7 +180,12 @@
 
 <script setup name="WorkshopVirtual">
 import { getCurrentInstance, onMounted, reactive, ref, toRefs } from 'vue'
-import { listWorkshopVirtualFlow, listWorkshopVirtualInventory } from '@/api/warehouse/workshopVirtual'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import {
+  delWorkshopVirtualInventory,
+  listWorkshopVirtualFlow,
+  listWorkshopVirtualInventory
+} from '@/api/warehouse/workshopVirtual'
 
 const { proxy } = getCurrentInstance()
 
@@ -175,6 +195,10 @@ const showSearch = ref(true)
 const inventoryList = ref([])
 const flowList = ref([])
 const total = ref(0)
+const inventoryTableRef = ref()
+const selectedRows = ref([])
+const selectedIds = ref([])
+const multiple = ref(true)
 const detailOpen = ref(false)
 const detail = ref({})
 
@@ -265,6 +289,12 @@ function resetQuery() {
   handleQuery()
 }
 
+function handleSelectionChange(selection) {
+  selectedRows.value = selection || []
+  selectedIds.value = selectedRows.value.map((item) => item.id).filter(Boolean)
+  multiple.value = selectedIds.value.length === 0
+}
+
 async function loadFlowList() {
   if (!detail.value?.id && !detail.value?.inventoryNo) {
     flowList.value = []
@@ -288,6 +318,40 @@ function handleDetail(row) {
   detail.value = { ...row }
   detailOpen.value = true
   loadFlowList()
+}
+
+function resetDeletedDetail(ids) {
+  const deletedIdSet = new Set(ids.map((id) => String(id)))
+  if (!detail.value?.id || !deletedIdSet.has(String(detail.value.id))) {
+    return
+  }
+  detailOpen.value = false
+  detail.value = {}
+  flowList.value = []
+}
+
+async function handleDelete(row) {
+  const deleteRows = row?.id ? [row] : selectedRows.value
+  const ids = deleteRows.map((item) => item.id).filter(Boolean)
+  if (!ids.length) {
+    ElMessage.warning('\u8bf7\u9009\u62e9\u9700\u8981\u5220\u9664\u7684\u4e34\u65f6\u5e93\u8bb0\u5f55')
+    return
+  }
+  const displayNames = deleteRows
+    .map((item) => item.inventoryNo || item.id)
+    .filter(Boolean)
+    .slice(0, 3)
+    .join('\u3001')
+  const suffix = ids.length > 3 ? `\u7b49 ${ids.length} \u6761` : ''
+  const message = ids.length === 1
+    ? `\u662f\u5426\u786e\u8ba4\u5220\u9664\u4e34\u65f6\u5e93\u8bb0\u5f55 ${displayNames}\uff1f`
+    : `\u662f\u5426\u786e\u8ba4\u6279\u91cf\u5220\u9664\u4e34\u65f6\u5e93\u8bb0\u5f55 ${displayNames}${suffix}\uff1f`
+  await ElMessageBox.confirm(message, '\u63d0\u793a', { type: 'warning' })
+  await delWorkshopVirtualInventory(ids.join(','))
+  ElMessage.success('\u5220\u9664\u6210\u529f')
+  resetDeletedDetail(ids)
+  inventoryTableRef.value?.clearSelection?.()
+  await getList()
 }
 
 onMounted(() => {

@@ -709,6 +709,9 @@ function resetDrawer() {
   form.value = createEmptyForm();
   quoteForm.value = createEmptyQuoteForm();
   quoteDialogOpen.value = false;
+  conversationResolvePayload.value = null;
+  conversationContextForm.value = null;
+  conversationListParams.value = {};
 }
 
 async function openDecisionDrawer(row) {
@@ -853,13 +856,36 @@ function openCandidateConversationByType(candidate = {}, type = "inquiry") {
     ElMessage.warning("缺少采购分组或供应商信息");
     return;
   }
-  const isDirectOrder = type === "direct_order";
+  conversationResolvePayload.value = null;
+  conversationContextForm.value = null;
+  conversationListParams.value = {};
+  const groupLocked = [PURCHASE_GROUP_STATUS.DECISION_CONFIRMED, PURCHASE_GROUP_STATUS.ORDERED].includes(detail.value.groupStatus);
+  const isSelectedSupplier = String(candidate.partnerId) === String(detail.value.supplierId || "");
+  if (detail.value.groupStatus === PURCHASE_GROUP_STATUS.ORDERED && isSelectedSupplier && detail.value.orderId) {
+    conversationResolvePayload.value = {
+      bizStage: "order",
+      orderId: detail.value.orderId,
+    };
+    conversationListParams.value = { orderId: detail.value.orderId };
+    conversationOpen.value = true;
+    return;
+  }
+  if (groupLocked && !isSelectedSupplier) {
+    conversationResolvePayload.value = null;
+    conversationListParams.value = {
+      groupId: detail.value.groupId,
+      supplierId: candidate.partnerId,
+    };
+    conversationOpen.value = true;
+    return;
+  }
+  const bizStage = type === "direct_order" ? "direct_order" : "decision";
   conversationResolvePayload.value = {
-    bizStage: isDirectOrder ? "direct_order" : "decision",
+    bizStage,
     groupId: detail.value.groupId,
     supplierId: candidate.partnerId,
   };
-  conversationContextForm.value = buildConversationContextForm(candidate, isDirectOrder);
+  conversationContextForm.value = buildConversationContextForm(candidate, bizStage === "direct_order");
   conversationListParams.value = { groupId: detail.value.groupId, supplierId: candidate.partnerId };
   conversationOpen.value = true;
 }

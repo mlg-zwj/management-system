@@ -1,4 +1,5 @@
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import Path, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -8,6 +9,8 @@ from common.aspect.pre_auth import CurrentUserDependency, PreAuthDependency
 from common.router import APIRouterPro
 from common.vo import DataResponseModel, DynamicResponseModel, PageResponseModel
 from module_admin.entity.vo.purchase_supplier_ai_conversation_vo import (
+    ProcurementAiBuyerConfirmResultModel,
+    ProcurementAiBuyerRejectModel,
     ProcurementAiConversationMessageModel,
     ProcurementAiConversationSendMessageModel,
     PurchaseSupplierAiConversationModel,
@@ -16,6 +19,7 @@ from module_admin.entity.vo.purchase_supplier_ai_conversation_vo import (
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.purchase_supplier_ai_conversation_service import PurchaseSupplierAiConversationService
+from module_ai.service.procurement_ai_adapter import ProcurementAiAdapter
 from utils.response_util import ResponseUtil
 
 
@@ -86,6 +90,7 @@ async def list_purchase_ai_conversation_messages(
     query_db: Annotated[AsyncSession, DBSessionDependency()],
 ) -> Response:
     result = await PurchaseSupplierAiConversationService.list_message_services(query_db, conversation_id)
+    await query_db.commit()
     return ResponseUtil.success(data=result)
 
 
@@ -111,3 +116,83 @@ async def send_purchase_ai_conversation_message(
     )
     await query_db.commit()
     return ResponseUtil.success(data=result)
+
+
+@purchase_ai_conversation_controller.post(
+    '/{conversation_id}/award',
+    summary='Award quoted supplier and start supplier confirmation',
+    response_model=DataResponseModel[PurchaseSupplierAiConversationModel],
+)
+async def award_purchase_ai_conversation(
+    request: Request,
+    conversation_id: Annotated[str, Path(description='External session ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await PurchaseSupplierAiConversationService.award_services(
+        query_db,
+        conversation_id,
+        operator_id=current_user.user.user_id,
+    )
+    await query_db.commit()
+    return ResponseUtil.success(data=result)
+
+
+@purchase_ai_conversation_controller.post(
+    '/{conversation_id}/confirm-order',
+    summary='Confirm quote and create local purchase order',
+    response_model=DataResponseModel[ProcurementAiBuyerConfirmResultModel],
+)
+async def confirm_purchase_ai_conversation_order(
+    request: Request,
+    conversation_id: Annotated[str, Path(description='External session ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await PurchaseSupplierAiConversationService.confirm_buyer_order_services(
+        query_db,
+        conversation_id,
+        operator_id=current_user.user.user_id,
+        operator_name=current_user.user.nick_name or current_user.user.user_name,
+    )
+    await query_db.commit()
+    return ResponseUtil.success(data=result)
+
+
+@purchase_ai_conversation_controller.post(
+    '/{conversation_id}/reject-order',
+    summary='Reject supplier quote and close current conversation locally',
+    response_model=DataResponseModel[PurchaseSupplierAiConversationModel],
+)
+async def reject_purchase_ai_conversation_order(
+    request: Request,
+    conversation_id: Annotated[str, Path(description='External session ID')],
+    payload: ProcurementAiBuyerRejectModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await PurchaseSupplierAiConversationService.reject_buyer_order_services(
+        query_db,
+        conversation_id,
+        reason=payload.reason,
+        operator_id=current_user.user.user_id,
+        operator_name=current_user.user.nick_name or current_user.user.user_name,
+    )
+    await query_db.commit()
+    return ResponseUtil.success(data=result)
+
+
+@purchase_ai_conversation_controller.get(
+    '/documents/{document_id}/download',
+    summary='Download procurement AI supplier document',
+)
+async def download_purchase_ai_conversation_document(
+    request: Request,
+    document_id: Annotated[str, Path(description='External document ID')],
+) -> Response:
+    content, content_type, filename = await ProcurementAiAdapter.download_supplier_document(document_id)
+    return Response(
+        content=content,
+        media_type=content_type,
+        headers={'Content-Disposition': f"attachment; filename*=UTF-8''{quote(filename)}"},
+    )

@@ -1009,6 +1009,19 @@ class PurchaseSupplierDeliveryService:
         user_id: int | None,
         user_name: str | None,
     ) -> None:
+        await cls._accept_supplier_order_no_commit(db, order_id, partner_id, confirm_info, user_id, user_name)
+        await db.commit()
+
+    @classmethod
+    async def _accept_supplier_order_no_commit(
+        cls,
+        db: AsyncSession,
+        order_id: int,
+        partner_id: int,
+        confirm_info: SupplierOrderConfirmModel,
+        user_id: int | None,
+        user_name: str | None,
+    ) -> None:
         purchase_order = await cls._get_order_for_partner(db, order_id, partner_id)
         if int(purchase_order.get('status') or 0) == 4:
             raise ValueError('采购订单已取消，供应商不能接单')
@@ -1028,10 +1041,22 @@ class PurchaseSupplierDeliveryService:
             db,
             update_dict,
         )
-        await db.commit()
 
     @classmethod
     async def reject_supplier_order_services(
+        cls,
+        db: AsyncSession,
+        order_id: int,
+        partner_id: int,
+        confirm_info: SupplierOrderConfirmModel,
+        user_id: int | None,
+        user_name: str | None,
+    ) -> None:
+        await cls._reject_supplier_order_no_commit(db, order_id, partner_id, confirm_info, user_id, user_name)
+        await db.commit()
+
+    @classmethod
+    async def _reject_supplier_order_no_commit(
         cls,
         db: AsyncSession,
         order_id: int,
@@ -1064,7 +1089,6 @@ class PurchaseSupplierDeliveryService:
             operator_id=user_id,
             operator_name=user_name,
         )
-        await db.commit()
 
     @classmethod
     async def update_supplier_progress_services(

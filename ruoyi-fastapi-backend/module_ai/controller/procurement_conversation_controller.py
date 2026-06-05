@@ -88,6 +88,7 @@ async def list_procurement_conversation_messages(
     query_db: Annotated[AsyncSession, DBSessionDependency()],
 ) -> Response:
     result = await PurchaseSupplierAiConversationService.list_message_services(query_db, conversation_id)
+    await query_db.commit()
     return ResponseUtil.success(data=result)
 
 
