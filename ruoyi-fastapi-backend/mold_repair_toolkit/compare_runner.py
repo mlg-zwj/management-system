@@ -104,10 +104,11 @@ def run_mold_repair_compare(
     old_dir: str,
     output_root: str,
     skip_vision: bool = False,
+    factory_model: Optional[str] = None,
 ) -> Dict:
     """执行改模对比，返回结构化结果。"""
     new_dxf = os.path.abspath(new_dxf)
-    factory_model = extract_factory_model(new_dxf)
+    factory_model = factory_model or extract_factory_model(new_dxf)
     old_dxf = find_old_dxf(old_dir, factory_model, exclude_path=new_dxf)
 
     out_base = os.path.join(output_root, factory_model)

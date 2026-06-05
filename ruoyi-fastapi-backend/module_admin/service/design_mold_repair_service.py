@@ -146,6 +146,7 @@ class DesignMoldRepairService:
             MoldRepairConfig.mold_repair_old_dxf_dir,
             work_root,
             skip_vision,
+            factory_model,
         )
 
         if not report.get('success'):
