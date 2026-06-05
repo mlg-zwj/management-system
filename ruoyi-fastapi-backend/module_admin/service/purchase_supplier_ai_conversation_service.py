@@ -245,7 +245,14 @@ class PurchaseSupplierAiConversationService:
             if locked_conversation is not None:
                 return locked_conversation
         context = await cls._build_context(db, payload, stage)
-        await cls._ensure_supplier_user(db, context['partner'], operator_id=operator_id)
+        partner = context.get('partner')
+        if partner is None:
+            supplier_id = int(context.get('supplier_id') or 0)
+            if not supplier_id:
+                raise ServiceException(message='采购会话缺少供应商信息')
+            partner = await cls._get_partner(db, supplier_id)
+            context['partner'] = partner
+        await cls._ensure_supplier_user(db, partner, operator_id=operator_id)
         if stage == 'direct_order':
             external_order = await ProcurementAiAdapter.resolve_direct_order_session(
                 supplier_code=context['supplier_code'],
@@ -394,7 +401,7 @@ class PurchaseSupplierAiConversationService:
                     operator_name=operator_name,
                     sync_tracker=tracker,
                 )
-            except ServiceException:
+            except Exception:
                 continue
             if refreshed.id:
                 refreshed_conversation_ids.append(str(refreshed.id))
@@ -436,7 +443,7 @@ class PurchaseSupplierAiConversationService:
                     ),
                     operator_id=operator_id,
                 )
-            except ServiceException:
+            except Exception:
                 continue
             if conversation.id:
                 synced_conversation_ids.append(str(conversation.id))
@@ -850,6 +857,7 @@ class PurchaseSupplierAiConversationService:
                     'supplier_id': int(partner.id),
                     'supplier_code': partner.partner_code,
                     'supplier_name': order.partner_name or partner.partner_name,
+                    'partner': partner,
                     'external_inquiry_id': source_group.group_no,
                     'request_key': f'{source_group.group_no}-{partner.partner_code}',
                     'category': source_group.category_name or partner.category_name or 'hardware',
