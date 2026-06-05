@@ -397,11 +397,12 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         grouped_by_price = {group['price_status']: group for group in groups}
 
         self.assertEqual(set(grouped_by_price.keys()), {'priced', 'unpriced'})
-        self.assertEqual(grouped_by_price['priced']['supplier_id'], 88)
+        self.assertIsNone(grouped_by_price['priced']['supplier_id'])
         self.assertEqual(grouped_by_price['priced']['total_amount'], 25.0)
-        self.assertEqual(grouped_by_price['priced']['final_confirmed_price'], 25.0)
-        self.assertEqual(grouped_by_price['priced']['group_status'], 'decision_confirmed')
-        self.assertEqual(grouped_by_price['priced']['split_status'], 'ready_order')
+        self.assertEqual(grouped_by_price['priced']['suggested_price'], 25.0)
+        self.assertIsNone(grouped_by_price['priced']['final_confirmed_price'])
+        self.assertEqual(grouped_by_price['priced']['group_status'], 'pending_supplier_confirm')
+        self.assertEqual(grouped_by_price['priced']['split_status'], 'pending_supplier_decision')
         self.assertEqual(grouped_by_price['unpriced']['group_status'], 'pending_pricing_confirm')
         self.assertTrue(grouped_by_price['unpriced']['abnormal_flag'])
 

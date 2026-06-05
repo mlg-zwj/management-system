@@ -11,8 +11,7 @@ from common.vo import PageModel
 from exceptions.exception import ServiceException
 from module_admin.dao.design_density_dao import DesignDensityDao
 from module_admin.dao.procure_price_dao import ProcurePriceDao, ProcurePriceQueryDao
-from module_admin.dao.purchase_request_split_group_dao import PurchaseRequestSplitGroupDao
-from module_admin.entity.do.procure_price_do import ProcureHardwarePrice, ProcureSteelLongFeeRule, ProcureSteelPrice
+from module_admin.entity.do.procure_price_do import ProcureHardwarePrice, ProcurePriceApproval, ProcureSteelLongFeeRule, ProcureSteelPrice
 from module_admin.entity.vo.procure_price_vo import (
     DeleteIdsModel,
     ProcureHardwarePriceModel,
@@ -30,8 +29,6 @@ from module_admin.entity.vo.procure_price_vo import (
     ProcureSupplierQueryModel,
 )
 from module_admin.service.design_density_service import DesignDensityService
-from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
-from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
 
 
 class ProcurePriceAnalysisService:
@@ -529,10 +526,45 @@ class ProcurePriceService:
         original = await ProcurePriceDao.get_hardware_price_by_id(db, int(model.id))
         if not original:
             raise ServiceException(message='hardware price not found')
+        approval_transition = (
+            model.approval_status in ('approved', 'rejected')
+            and getattr(original, 'approval_status', None) == 'pending'
+            and model.approval_status != getattr(original, 'approval_status', None)
+        )
         await cls._prepare_hardware(db, model)
         data = model.model_dump(exclude_unset=True, exclude={'created_at', 'updated_at'})
         data['updated_at'] = datetime.now()
         await ProcurePriceDao.edit_hardware_price(db, data)
+        if approval_transition:
+            approval = (
+                await db.execute(
+                    select(ProcurePriceApproval).where(
+                        ProcurePriceApproval.price_type == 'hardware',
+                        ProcurePriceApproval.price_id == int(model.id),
+                        ProcurePriceApproval.status == 'pending',
+                        ProcurePriceApproval.is_deleted == 0,
+                    ).order_by(ProcurePriceApproval.id.desc())
+                )
+            ).scalars().first()
+            if approval:
+                await ProcurePriceDao.edit_price_approval(
+                    db,
+                    {
+                        'id': int(approval.id),
+                        'status': model.approval_status,
+                        'approval_comment': model.remark or approval.approval_comment,
+                        'approved_by': user_id,
+                        'approved_at': datetime.now(),
+                        'updated_at': datetime.now(),
+                    },
+                )
+                approval.status = model.approval_status
+                approval.approval_comment = model.remark or approval.approval_comment
+                approval.approved_by = user_id
+                approval.approved_at = datetime.now()
+                await cls._apply_price_approval_effects(db, approval, model.approval_status, user_id)
+            await db.commit()
+            return
         await cls._record_approval(
             db,
             price_type='hardware',
@@ -675,103 +707,6 @@ class ProcurePriceService:
         await ProcurePriceDao.add_price_approval(db, model)
         await db.commit()
 
-    @staticmethod
-    def _parse_split_group_price_source(source_ref: str | None) -> tuple[int | None, int | None]:
-        parts = str(source_ref or '').split(':')
-        if len(parts) != 4 or parts[0] != 'split_group' or parts[2] != 'detail':
-            return None, None
-        try:
-            return int(parts[1]), int(parts[3])
-        except (TypeError, ValueError):
-            return None, None
-
-    @classmethod
-    async def _apply_approved_hardware_price_to_split_group(
-        cls,
-        db: AsyncSession,
-        *,
-        price: ProcureHardwarePrice,
-        operator_id: int | None,
-    ) -> None:
-        group_id, request_detail_id = cls._parse_split_group_price_source(getattr(price, 'source_ref', None))
-        if group_id is None or request_detail_id is None:
-            return
-
-        details = await PurchaseRequestSplitGroupDao.list_group_details(db, group_id)
-        matched_detail = next(
-            (item for item in details if int(getattr(item, 'request_detail_id', 0) or 0) == int(request_detail_id)),
-            None,
-        )
-        if matched_detail is None:
-            return
-
-        unit_price = float(getattr(price, 'unit_price', 0) or 0)
-        group_quantity = float(getattr(matched_detail, 'group_quantity', 0) or 0)
-        total_price = round(unit_price * group_quantity, 2)
-        await PurchaseRequestSplitGroupDao.update_group_detail_price_snapshot(
-            db,
-            group_id=group_id,
-            request_detail_id=request_detail_id,
-            supplier_id=int(getattr(price, 'supplier_id')),
-            supplier_name=getattr(price, 'supplier_name', None),
-            unit_price=unit_price,
-            total_price=total_price,
-        )
-        if hasattr(db, 'flush'):
-            await db.flush()
-
-        refreshed_details = await PurchaseRequestSplitGroupDao.list_group_details(db, group_id)
-        if not refreshed_details or any(getattr(item, 'unit_price', None) is None for item in refreshed_details):
-            return
-
-        group = await PurchaseRequestSplitGroupDao.get_group_by_id(db, group_id)
-        if not group:
-            return
-        total_amount = round(sum(float(getattr(item, 'total_price', 0) or 0) for item in refreshed_details), 2)
-        supplier_ids = {
-            int(getattr(item, 'snapshot_supplier_id'))
-            for item in refreshed_details
-            if getattr(item, 'snapshot_supplier_id', None) is not None
-        }
-        supplier_id = int(getattr(price, 'supplier_id')) if len(supplier_ids) != 1 else next(iter(supplier_ids))
-        supplier_name = getattr(price, 'supplier_name', None)
-        flow_fields = UnifiedProcurementFlowService.build_group_flow_fields(
-            group_status=PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED,
-            has_order=False,
-            has_delivery=False,
-            has_arrival=False,
-            has_inbound=False,
-            abnormal_flag=False,
-            abnormal_reason=None,
-            abnormal_note=None,
-            frozen_flag=False,
-        )
-        await PurchaseRequestSplitGroupDao.update_group(
-            db,
-            group_id,
-            {
-                'supplier_id': supplier_id,
-                'supplier_name': supplier_name,
-                'split_status': 'ready_order',
-                'group_status': PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED,
-                'total_amount': total_amount,
-                'suggested_price': total_amount,
-                'final_confirmed_price': total_amount,
-                'pricing_mode': 'hardware_quote',
-                'pricing_remark': 'Hardware quote approved',
-                'decision_confirmed_by': operator_id,
-                'decision_confirmed_at': datetime.now(),
-                'current_stage_code': flow_fields['current_stage_code'],
-                'stage_snapshot': flow_fields['stage_snapshot'],
-                'abnormal_flag': False,
-                'abnormal_reason': None,
-                'abnormal_note': None,
-                'frozen_flag': False,
-                'updated_by': operator_id,
-                'updated_at': datetime.now(),
-            },
-        )
-
     @classmethod
     async def _apply_price_approval_effects(cls, db: AsyncSession, approval, status: str, user_id: int | None) -> None:
         if getattr(approval, 'price_type', None) != 'hardware' or getattr(approval, 'price_id', None) is None:
@@ -790,9 +725,6 @@ class ProcurePriceService:
                 'updated_at': datetime.now(),
             },
         )
-        if status == 'approved':
-            price.approval_status = 'approved'
-            await cls._apply_approved_hardware_price_to_split_group(db, price=price, operator_id=user_id)
 
     @classmethod
     async def set_price_approval_status(

@@ -16,6 +16,8 @@ from module_admin.entity.vo.purchase_decision_vo import (
     PurchaseDecisionHardwareQuoteSubmitModel,
     PurchaseDecisionHardwareQuoteSubmitResultModel,
     PurchaseDecisionRowModel,
+    PurchaseDecisionSupplierInquirySendModel,
+    PurchaseDecisionSupplierInquirySendResultModel,
 )
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderBatchCreateResultModel
 from module_admin.entity.vo.user_vo import CurrentUserModel
@@ -91,7 +93,7 @@ async def confirm_purchase_decision_group(
     '/{group_id}/hardware-quote',
     summary='Submit hardware quote for price approval',
     response_model=DataResponseModel[PurchaseDecisionHardwareQuoteSubmitResultModel],
-    dependencies=[UserInterfaceAuthDependency('purchase:priceApproval:list')],
+    dependencies=[UserInterfaceAuthDependency('master:hardwarePrice:edit')],
 )
 async def submit_hardware_quote_for_approval(
     request: Request,
@@ -108,6 +110,29 @@ async def submit_hardware_quote_for_approval(
     )
     logger.info('Submit hardware quote approval successfully')
     return ResponseUtil.success(data=result, msg='五金报价已提交审批')
+
+
+@purchase_decision_controller.post(
+    '/{group_id}/send-inquiry',
+    summary='Send supplier inquiry from decision group',
+    response_model=DataResponseModel[PurchaseDecisionSupplierInquirySendResultModel],
+    dependencies=[UserInterfaceAuthDependency('purchase:workbench:list')],
+)
+async def send_supplier_inquiry_from_decision_group(
+    request: Request,
+    group_id: Annotated[int, Path(description='Split group ID')],
+    body: PurchaseDecisionSupplierInquirySendModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await PurchaseDecisionService.send_supplier_inquiry_services(
+        query_db,
+        group_id=group_id,
+        payload=body,
+        operator_id=current_user.user.user_id,
+    )
+    logger.info('Send supplier inquiry from decision group successfully')
+    return ResponseUtil.success(data=result, msg='询价已发送给供应商')
 
 
 @purchase_decision_controller.post(

@@ -31,6 +31,14 @@ export function submitHardwareQuoteApproval(groupId, data) {
   })
 }
 
+export function sendPurchaseDecisionInquiry(groupId, data) {
+  return request({
+    url: '/purchase/decision/' + groupId + '/send-inquiry',
+    method: 'post',
+    data
+  })
+}
+
 export function createPurchaseDecisionOrder(groupId) {
   return request({
     url: '/purchase/decision/' + groupId + '/create-order',
