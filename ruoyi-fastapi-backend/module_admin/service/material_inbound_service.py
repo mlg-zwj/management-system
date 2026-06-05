@@ -827,15 +827,16 @@ class MaterialInboundService:
         if cls._normalize_last_operation_flag(trigger_detail.is_last_operation) is not False:
             return []
         outsource_order_id = trigger_detail.outsource_order_id
-        expected_quantity = await cls._processor_outsource_expected_quantity(db, outsource_order_id)
-        if expected_quantity is None:
+        if outsource_order_id is None:
             return []
-
+        expected_quantity = await cls._processor_outsource_expected_quantity(db, outsource_order_id)
         returned_details = await cls._processor_returned_operation_details(db, int(outsource_order_id))
         returned_quantity = sum(cls._to_decimal(item.get('quantity')) for item in returned_details)
-        if returned_quantity < expected_quantity:
+        if returned_quantity <= 0:
             return []
-        if returned_quantity > expected_quantity:
+        if expected_quantity is not None and returned_quantity < expected_quantity:
+            return []
+        if expected_quantity is not None and returned_quantity > expected_quantity:
             raise ValueError('委外回厂半成品累计入库数量不能大于委外数量')
 
         callback_refs = [

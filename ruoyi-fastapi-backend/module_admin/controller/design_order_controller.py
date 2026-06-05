@@ -10,6 +10,7 @@ from common.aspect.pre_auth import CurrentUserDependency, PreAuthDependency
 from common.enums import BusinessType
 from common.router import APIRouterPro
 from common.vo import DataResponseModel, DynamicResponseModel, PageResponseModel
+from exceptions.exception import PermissionException
 from module_admin.entity.vo.design_order_vo import (
     DesignOrderDetailModel,
     DesignOrderItemDetailModel,
@@ -29,6 +30,35 @@ design_order_controller = APIRouterPro(
     tags=["设计管理-设计订单"],
     dependencies=[PreAuthDependency()],
 )
+
+DESIGN_ORDER_APPROVE_PERMISSIONS = {"*:*:*", "design:order:approve", "design:order:edit"}
+DESIGN_ORDER_APPROVE_ROLE_KEYS = {
+    "admin",
+    "design_manager",
+    "design_supervisor",
+    "design_director",
+    "entrust_design_manager",
+}
+
+
+def _is_design_manager_user(current_user: CurrentUserModel) -> bool:
+    roles = set(current_user.roles or [])
+    if roles & DESIGN_ORDER_APPROVE_ROLE_KEYS:
+        return True
+    for role in list(getattr(current_user.user, "role", []) or []):
+        role_key = str(getattr(role, "role_key", "") or "").strip()
+        role_name = str(getattr(role, "role_name", "") or "").strip()
+        if role_key in DESIGN_ORDER_APPROVE_ROLE_KEYS or "设计主管" in role_name:
+            return True
+    nick_name = str(getattr(current_user.user, "nick_name", "") or "").strip()
+    return "设计主管" in nick_name
+
+
+def _ensure_design_order_approve_auth(current_user: CurrentUserModel) -> None:
+    permissions = set(current_user.permissions or [])
+    if permissions & DESIGN_ORDER_APPROVE_PERMISSIONS or _is_design_manager_user(current_user):
+        return
+    raise PermissionException(data="", message="该用户无此接口权限")
 
 
 @design_order_controller.get(
@@ -89,7 +119,6 @@ async def delete_design_order(
     "/{request_id}/approve",
     summary="设计主管确认设计订单并转采购审批",
     response_model=DataResponseModel[dict],
-    dependencies=[UserInterfaceAuthDependency("design:order:edit")],
 )
 @Log(title="设计订单转采购审批", business_type=BusinessType.UPDATE)
 async def approve_design_order(
@@ -98,6 +127,7 @@ async def approve_design_order(
     query_db: Annotated[AsyncSession, DBSessionDependency()],
     current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
 ) -> Response:
+    _ensure_design_order_approve_auth(current_user)
     result = await DesignOrderService.approve_design_order_services(
         query_db,
         request_id,
