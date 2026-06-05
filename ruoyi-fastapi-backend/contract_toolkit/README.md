@@ -1,30 +1,50 @@
-# contract_toolkit — 合同邮件分发 & DOCX 自动填充工具包
+# contract_toolkit 合同邮件分发与 DOCX 自动填充工具包
 
-独立可复用模块，**无数据库依赖**，可直接移植到任何 Python 项目。
+更新时间：2026-06-04
 
----
+`contract_toolkit` 是一个可独立复用的 Python 工具包，无数据库依赖，可复制到其它 Python 项目中使用。
 
 ## 包含模块
 
-| 文件 | 功能 |
-|------|------|
-| `email_sender.py` | SMTP 邮件发送（支持附件、HTML 模板、SSL/STARTTLS） |
-| `docx_filler.py` | DOCX 模板自动填充（支持 {{占位符}} 和下划线填空两种格式） |
-| `pdf_converter.py` | DOCX → PDF 转换（LibreOffice 优先，降级 docx2pdf） |
+| 文件 | 导出对象 | 作用 |
+| --- | --- | --- |
+| `email_sender.py` | `EmailSender` | SMTP 邮件发送，支持附件、HTML 模板、SSL/STARTTLS。 |
+| `docx_filler.py` | `DocxFiller` | DOCX 模板自动填充，支持 `{{占位符}}` 和下划线填空两种格式。 |
+| `pdf_converter.py` | `PdfConverter` | DOCX 转 PDF，优先使用 LibreOffice，必要时降级到 `docx2pdf`。 |
 
----
+示例目录：
+
+```text
+examples/
+  example_send_email.py
+  example_fill_from_db.py
+```
 
 ## 安装依赖
 
+最小依赖：
+
 ```bash
 pip install python-docx python-dotenv
-# PDF 转换（可选）
-winget install TheDocumentFoundation.LibreOffice  # Windows
-# 或
-sudo apt install libreoffice  # Ubuntu/Debian
 ```
 
----
+如需 PDF 转换，可安装 LibreOffice：
+
+```powershell
+winget install TheDocumentFoundation.LibreOffice
+```
+
+Ubuntu/Debian：
+
+```bash
+sudo apt install libreoffice
+```
+
+如需使用 Windows Word 自动转换，可按需要安装：
+
+```bash
+pip install docx2pdf
+```
 
 ## 快速使用
 
@@ -43,30 +63,38 @@ sender = EmailSender(
 
 result = sender.send(
     to="partner@example.com",
-    subject="【合同确认】",
-    html=sender.wrap_html("标题", "<p>正文内容</p>"),
-    attachment_bytes=docx_bytes,         # 字节流附件
+    subject="合同确认",
+    html=sender.wrap_html("合同确认", "<p>请确认合同内容。</p>"),
+    attachment_bytes=docx_bytes,
     attachment_name="合同.docx",
 )
-print(result)  # {"success": True, "smtp_message_id": "...", "error": None}
+
+print(result)
 ```
 
-### 从 .env 文件读取配置
+返回结果示例：
 
 ```python
-sender = EmailSender.from_env(".env")  # 读取 SMTP_HOST/PORT/USER/PASSWORD
+{"success": True, "smtp_message_id": "...", "error": None}
 ```
 
-`.env` 文件格式：
+### 从 `.env` 读取 SMTP 配置
+
+```python
+from contract_toolkit import EmailSender
+
+sender = EmailSender.from_env(".env")
 ```
+
+`.env` 示例：
+
+```text
 SMTP_HOST=smtp.163.com
 SMTP_PORT=465
 SMTP_USER=your@163.com
 SMTP_PASSWORD=your_auth_code
 EMAIL_DEBUG=false
 ```
-
----
 
 ### 填充 DOCX 模板
 
@@ -75,79 +103,96 @@ from contract_toolkit import DocxFiller
 
 filler = DocxFiller("template.docx")
 
-# 查看占位符
-print(filler.placeholders)       # ['乙方名称', '乙方地址', ...]
-print(filler.is_converted)       # True = 从下划线格式自动转换
+print(filler.placeholders)
+print(filler.is_converted)
 
-# 填充
 filled_bytes = filler.fill({
     "乙方名称": "ABC公司",
     "乙方地址": "上海市XX路1号",
-    "合同期限_起_年": "2026",
-    ...
+    "合同期限_起始年": "2026",
 })
 
-# 保存到文件
-filler.fill_to_file(values, "output/contract.docx")
+filler.fill_to_file({
+    "乙方名称": "ABC公司",
+    "乙方地址": "上海市XX路1号",
+}, "output/contract.docx")
 ```
 
-#### 从数据字典批量提取字段值
+### 从数据字典批量提取字段值
 
 ```python
-# 数据库查询结果
-db_row = {"company_name": "ABC公司", "address": "上海市..."}
+from contract_toolkit import DocxFiller
 
-# 定义映射：{DOCX占位符: 数据字典键名}
-mapping = {"乙方名称": "company_name", "乙方地址": "address"}
+db_row = {
+    "company_name": "ABC公司",
+    "address": "上海市XX路1号",
+}
+
+mapping = {
+    "乙方名称": "company_name",
+    "乙方地址": "address",
+}
 
 values = DocxFiller.build_values_from_dict(db_row, mapping)
-# → {"乙方名称": "ABC公司", "乙方地址": "上海市..."}
 ```
 
----
+结果：
+
+```python
+{
+    "乙方名称": "ABC公司",
+    "乙方地址": "上海市XX路1号",
+}
+```
 
 ### 转换 PDF
 
 ```python
 from contract_toolkit import PdfConverter
 
-# 检查是否有转换工具
-print(PdfConverter.is_available())  # {"libreoffice": True, "docx2pdf": False}
+print(PdfConverter.is_available())
 
-# 从文件转换
 pdf_path = PdfConverter.from_file("contract.docx", "output/")
-
-# 从字节流转换
 pdf_bytes = PdfConverter.from_bytes(docx_bytes)
 ```
 
----
-
 ## 模板格式说明
 
-工具包支持两种模板格式，**自动识别，无需手动指定**：
+工具包支持两种模板格式，并会自动识别。
 
-**格式 A — 占位符格式（推荐新建模板时使用）：**
-在 Word 文档中直接输入 `{{乙方名称}}`、`{{合同期限}}` 等占位符。
+### 格式 A：占位符格式
 
-**格式 B — 下划线填空格式（律师修订版框架合同原始格式）：**
-文档中用 `____` 下划线表示需要填写的位置，工具会自动按顺序替换为预设占位符，
-**原始文件不会被修改**。
+推荐新建模板时使用。
 
----
+在 Word 文档中直接输入：
 
-## 示例文件
+```text
+{{乙方名称}}
+{{合同期限}}
+```
 
-- `examples/example_send_email.py` — 填充 DOCX 并发送邮件
-- `examples/example_fill_from_db.py` — 从数据库读取字段并填充
+### 格式 B：下划线填空格式
 
----
+用于兼容已有律师修订版或传统合同模板。
 
-## 移植到其他系统
+文档中使用连续下划线表示待填写位置：
 
-1. 复制整个 `contract_toolkit/` 文件夹到目标项目
-2. `pip install python-docx`
-3. 配置 SMTP（邮箱地址 + 授权码）
-4. 调用 `DocxFiller` 和 `EmailSender` 即可
+```text
+乙方名称：____________
+```
 
-不依赖 FastAPI、SQLAlchemy、psycopg2 等框架，任何 Python 项目均可使用。
+工具会自动按顺序替换为预设占位符。原始模板文件不会被修改。
+
+## 迁移到其它项目
+
+1. 复制整个 `contract_toolkit/` 文件夹到目标项目。
+2. 安装最小依赖：`pip install python-docx python-dotenv`。
+3. 如需发邮件，配置 SMTP 地址、账号和授权码。
+4. 如需转 PDF，安装 LibreOffice 或 `docx2pdf`。
+5. 通过 `from contract_toolkit import EmailSender, DocxFiller, PdfConverter` 使用。
+
+## 备注
+
+- 工具包不依赖 FastAPI、SQLAlchemy、psycopg2 等框架或数据库库。
+- `PdfConverter` 是否可用取决于当前机器是否安装了 LibreOffice 或可用的 `docx2pdf` 环境。
+- 当前导出版本见 `contract_toolkit/__init__.py`：`__version__ = "1.0.0"`。
