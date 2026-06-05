@@ -88,6 +88,12 @@ class _FakeDbResult:
 
 
 class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_derive_order_no_from_group_no_keeps_numeric_segment(self):
+        self.assertEqual(
+            PurchaseDecisionService.derive_order_no_from_group_no('PG20260605030'),
+            'PO20260605030',
+        )
+
     @staticmethod
     def _group_candidate_payload(
         *,
@@ -2573,7 +2579,7 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch(
-                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id_for_update',
                 AsyncMock(return_value=group),
             ),
             patch(
@@ -2622,7 +2628,7 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch(
-                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id_for_update',
                 AsyncMock(return_value=group),
             ),
             patch(
@@ -2649,10 +2655,65 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         list_group_details.assert_not_awaited()
         create_orders.assert_not_awaited()
 
+    async def test_create_purchase_order_from_group_reuses_ordered_group(self):
+        group = SimpleNamespace(
+            id=30,
+            group_no='PG20260605030',
+            request_id=60,
+            request_no='PR202606050001',
+            supplier_id=9,
+            supplier_name='Supplier A',
+            mold_id=3,
+            mold_no='M-30',
+            receive_mode='company_warehouse',
+            detail_count=2,
+            total_quantity=10,
+            total_amount=100,
+            delivery_date=datetime(2026, 6, 5, 8, 0, 0),
+            final_confirmed_price=1234.5,
+            group_status='ordered',
+            abnormal_flag=False,
+            order_id=7030,
+            order_no='PO20260605030',
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id_for_update',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestDao.get_purchase_request_by_id',
+                AsyncMock(),
+            ) as get_request,
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.list_group_details',
+                AsyncMock(),
+            ) as list_group_details,
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseOrderService.create_purchase_orders_from_workbench_groups_services',
+                AsyncMock(),
+            ) as create_orders,
+        ):
+            result = await PurchaseDecisionService.create_purchase_order_from_group_services(
+                SimpleNamespace(),
+                group_id=30,
+                operator_id=7,
+                operator_name='tester',
+            )
+
+        self.assertEqual(result.order_count, 1)
+        self.assertEqual(result.orders[0].order_id, 7030)
+        self.assertEqual(result.orders[0].order_no, 'PO20260605030')
+        get_request.assert_not_awaited()
+        list_group_details.assert_not_awaited()
+        create_orders.assert_not_awaited()
+
     async def test_create_purchase_order_from_group_resolves_mold_id_from_mold_no(self):
         db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())
         group = SimpleNamespace(
             id=21,
+            group_no='PG20260513001',
             request_id=50,
             request_no='PR202605130001',
             supplier_id=9,
@@ -2679,16 +2740,20 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             unit_price=7.5,
             total_price=100,
         )
-        order_result = SimpleNamespace(orders=[SimpleNamespace(order_id=7001, order_no='PO202605130001')])
+        order_result = SimpleNamespace(orders=[SimpleNamespace(order_id=7001, order_no='PO20260513001')])
 
         with (
             patch(
-                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id_for_update',
                 AsyncMock(return_value=group),
             ),
             patch(
                 'module_admin.service.purchase_decision_service.PurchaseRequestDao.get_purchase_request_by_id',
                 AsyncMock(return_value=SimpleNamespace(id=50, request_no='PR202605130001')),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseOrderDao.get_purchase_order_entity_by_order_no',
+                AsyncMock(return_value=None),
             ),
             patch(
                 'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.list_group_details',
@@ -2733,6 +2798,7 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         list_group_details.assert_awaited_once()
         get_mold_by_mold_no.assert_awaited_once()
         group_payload = create_orders.await_args.args[1][0]
+        self.assertEqual(group_payload['order_no'], 'PO20260513001')
         self.assertEqual(group_payload['mold_id'], 921259)
         self.assertEqual(group_payload['mold_no'], 'M260013-P3')
         self.assertEqual(group_payload['details'][0]['mold_id'], 921259)
@@ -2743,6 +2809,7 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock(), execute=AsyncMock())
         group = SimpleNamespace(
             id=22,
+            group_no='PG20260513002',
             request_id=51,
             request_no='PR202605130002',
             supplier_id=9,
@@ -2779,16 +2846,20 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             weight=20.21,
         )
         steel_price = SimpleNamespace(id=1, supplier_id=920216, unit_price=5.9)
-        order_result = SimpleNamespace(orders=[SimpleNamespace(order_id=7002, order_no='PO202605130002')])
+        order_result = SimpleNamespace(orders=[SimpleNamespace(order_id=7002, order_no='PO20260513002')])
 
         with (
             patch(
-                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id_for_update',
                 AsyncMock(return_value=group),
             ),
             patch(
                 'module_admin.service.purchase_decision_service.PurchaseRequestDao.get_purchase_request_by_id',
                 AsyncMock(return_value=SimpleNamespace(id=51, request_no='PR202605130002')),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseOrderDao.get_purchase_order_entity_by_order_no',
+                AsyncMock(return_value=None),
             ),
             patch(
                 'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.list_group_details',
@@ -2842,7 +2913,9 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 operator_name='tester',
             )
 
-        detail_payload = create_orders.await_args.args[1][0]['details'][0]
+        group_payload = create_orders.await_args.args[1][0]
+        self.assertEqual(group_payload['order_no'], 'PO20260513002')
+        detail_payload = group_payload['details'][0]
         self.assertEqual(detail_payload['mold_id'], 921259)
         self.assertEqual(detail_payload['mold_no'], 'M260013-P3')
         self.assertEqual(detail_payload['unit_price'], 5.9)
@@ -2852,6 +2925,7 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock(), execute=AsyncMock())
         group = SimpleNamespace(
             id=23,
+            group_no='PG20260513003',
             request_id=52,
             request_no='PR202605130003',
             supplier_id=9,
@@ -2897,16 +2971,20 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             supplier_id=920208,
             supplier_name='MISUMI Supplier',
         )
-        order_result = SimpleNamespace(orders=[SimpleNamespace(order_id=7003, order_no='PO202605130003')])
+        order_result = SimpleNamespace(orders=[SimpleNamespace(order_id=7003, order_no='PO20260513003')])
 
         with (
             patch(
-                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id_for_update',
                 AsyncMock(return_value=group),
             ),
             patch(
                 'module_admin.service.purchase_decision_service.PurchaseRequestDao.get_purchase_request_by_id',
                 AsyncMock(return_value=SimpleNamespace(id=52, request_no='PR202605130003')),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseOrderDao.get_purchase_order_entity_by_order_no',
+                AsyncMock(return_value=None),
             ),
             patch(
                 'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.list_group_details',
@@ -2956,7 +3034,9 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 operator_name='tester',
             )
 
-        detail_payload = create_orders.await_args.args[1][0]['details'][0]
+        group_payload = create_orders.await_args.args[1][0]
+        self.assertEqual(group_payload['order_no'], 'PO20260513003')
+        detail_payload = group_payload['details'][0]
         self.assertEqual(detail_payload['unit_price'], 12.5)
         self.assertEqual(detail_payload['total_price'], 25.0)
 

@@ -118,3 +118,35 @@ class ProcurementAiActiveOrderSyncResultModel(BaseModel):
     refreshed_conversation_ids: list[str] = Field(default_factory=list, description='Refreshed existing conversation session IDs')
     last_synced_at: datetime | None = Field(default=None, description='Last sync time')
     has_active_orders: bool = Field(default=False, description='Whether supplier has accepted unfinished orders')
+
+
+class ProcurementAiStatusCallbackModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    event_type: str | None = Field(default=None, description='External event type')
+    status: str | None = Field(default=None, description='External procurement status')
+    order_id: str | None = Field(default=None, description='External procurement order ID')
+    external_order_id: str | None = Field(default=None, description='External business order ID')
+    external_inquiry_id: str | None = Field(default=None, description='External inquiry/group no')
+    request_key: str | None = Field(default=None, description='External request key')
+    supplier_code: str | None = Field(default=None, description='Supplier code')
+    supplier_name: str | None = Field(default=None, description='Supplier name')
+    delivery_due_at: datetime | None = Field(default=None, description='Delivery due date')
+    total_amount: float | None = Field(default=None, description='Confirmed total amount')
+    latest_quote: dict | None = Field(default=None, description='Latest quote payload')
+    items: list[dict] = Field(default_factory=list, description='External order items')
+    payload: dict | None = Field(default=None, description='Raw callback payload')
+
+
+class ProcurementAiDecisionSyncResultModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    group_id: int | None = Field(default=None, description='Split group ID')
+    group_no: str | None = Field(default=None, description='Split group no')
+    order_id: int | None = Field(default=None, description='Created local purchase order ID')
+    order_no: str | None = Field(default=None, description='Created local purchase order no')
+    previous_status: str | None = Field(default=None, description='Previous local group status')
+    current_status: str | None = Field(default=None, description='Current local group status')
+    synced: bool = Field(default=False, description='Whether local state changed')
+    external_status: str | None = Field(default=None, description='External status')
+    message: str | None = Field(default=None, description='Sync message')

@@ -92,6 +92,11 @@ assert.match(pageSource, /listProcureSupplier/, "hardware quote dialog should us
 assert.match(pageSource, /canSubmitHardwareQuote/, "purchase decision page should detect hardware groups that need quote approval");
 assert.doesNotMatch(pageSource, /openSelectedSupplierInquiry/, "purchase decision page should not show duplicated bottom inquiry action");
 assert.match(pageSource, /ProcurementConversationDialog/, "candidate supplier inquiry should still open the conversation dialog");
+assert.match(pageSource, /@supplier-order-confirmed="handleConversationOrderConfirmed"/, "purchase decision page should refresh after supplier confirms an AI order");
+assert.match(pageSource, /const currentGroupId = detail\.value\?\.groupId;/, "AI order confirmation refresh should remember the open decision group");
+assert.match(pageSource, /await loadRows\(\);[\s\S]*rows\.value\.find\(item => Number\(item\.groupId\) === Number\(currentGroupId\)\)/, "AI order confirmation refresh should reload rows and locate the updated group");
+assert.match(pageSource, /await openDecisionDrawer\(refreshedRow \|\| normalizeRow/, "AI order confirmation refresh should reload the current drawer detail");
+assert.match(pageSource, /if \(detail\.value\?\.orderNo\) \{[\s\S]*detail\.value\.orderNo[\s\S]*已生成/, "AI order confirmation refresh should show the generated order number");
 assert.match(pageSource, /hasCandidatePrice\(row\) \? "聊天" : "询价"/, "unpriced candidate action should be labeled as inquiry");
 assert.match(pageSource, /openCandidateConversation\(row\)/, "candidate supplier action should open the supplier conversation");
 assert.match(pageSource, /询价测试/, "hardware candidate action should show inquiry test entry");

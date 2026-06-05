@@ -28,6 +28,18 @@ common_util_stub.SqlalchemyUtil = types.SimpleNamespace(get_server_default_null=
 common_util_stub.bytes2human = lambda value: value
 sys.modules['utils.common_util'] = common_util_stub
 
+log_util_stub = types.ModuleType('utils.log_util')
+log_util_stub.logger = types.SimpleNamespace(
+    info=lambda *args, **kwargs: None,
+    warning=lambda *args, **kwargs: None,
+    error=lambda *args, **kwargs: None,
+)
+sys.modules['utils.log_util'] = log_util_stub
+
+pwd_util_stub = types.ModuleType('utils.pwd_util')
+pwd_util_stub.PwdUtil = types.SimpleNamespace(get_password_hash=lambda value: f'hashed-{value}')
+sys.modules['utils.pwd_util'] = pwd_util_stub
+
 pydantic_validation_stub = types.ModuleType('pydantic_validation_decorator')
 
 
@@ -45,6 +57,11 @@ pydantic_validation_stub.Size = _passthrough_validator
 pydantic_validation_stub.Xss = _passthrough_validator
 sys.modules['pydantic_validation_decorator'] = pydantic_validation_stub
 
+from module_admin.entity.vo.purchase_supplier_ai_conversation_vo import (
+    ProcurementAiDecisionSyncResultModel,
+    ProcurementAiSupplierOrderConfirmModel,
+    PurchaseSupplierAiConversationModel,
+)
 from module_admin.service.purchase_supplier_ai_conversation_service import PurchaseSupplierAiConversationService
 
 
@@ -138,6 +155,289 @@ class PurchaseSupplierAiConversationServiceTestCase(unittest.IsolatedAsyncioTest
         role_model = add_role.await_args.args[1]
         self.assertEqual(role_model.user_id, 120001)
         self.assertEqual(role_model.role_id, 40)
+
+    async def test_supplier_direct_order_acceptance_triggers_immediate_decision_sync(self):
+        conversation = PurchaseSupplierAiConversationModel(
+            id='session-1',
+            biz_stage='direct_order',
+            group_id=501,
+            group_no='PG260001',
+            supplier_id=920121,
+            supplier_code='QDHX',
+            supplier_name='Qingdao Hongxing',
+            external_session_id='session-1',
+            external_order_id='external-order-1',
+            external_inquiry_id='PG260001',
+            request_key='PG260001-QDHX-direct',
+            status='order_created',
+        )
+        updated = conversation.model_copy(update={'status': 'order_accepted'})
+        external_order = {
+            'id': 'external-order-1',
+            'session_id': 'session-1',
+            'status': 'order_accepted',
+        }
+
+        with (
+            patch.object(
+                PurchaseSupplierAiConversationService,
+                'detail_services',
+                AsyncMock(return_value=conversation),
+            ),
+            patch(
+                'module_admin.service.purchase_supplier_ai_conversation_service.ProcurementAiAdapter.confirm_supplier_order',
+                AsyncMock(return_value=external_order),
+            ),
+            patch.object(
+                PurchaseSupplierAiConversationService,
+                '_upsert_conversation_index',
+                AsyncMock(return_value=updated),
+            ),
+            patch.object(
+                PurchaseSupplierAiConversationService,
+                '_sync_decision_order_from_external_payload',
+                AsyncMock(
+                    return_value=ProcurementAiDecisionSyncResultModel(
+                        group_id=501,
+                        group_no='PG260001',
+                        order_id=7788,
+                        order_no='PO260001',
+                        synced=True,
+                        external_status='order_accepted',
+                    )
+                ),
+            ) as sync_decision,
+            patch.object(
+                PurchaseSupplierAiConversationService,
+                '_get_index_by_session',
+                AsyncMock(return_value=None),
+            ),
+            patch.object(
+                PurchaseSupplierAiConversationService,
+                '_sync_local_order_confirm_from_conversation',
+                AsyncMock(),
+            ) as sync_local_order,
+        ):
+            result = await PurchaseSupplierAiConversationService.confirm_supplier_order_services(
+                SimpleNamespace(),
+                'session-1',
+                ProcurementAiSupplierOrderConfirmModel(accepted=True),
+                supplier_id=920121,
+                operator_id=7,
+                operator_name='supplier user',
+            )
+
+        self.assertIs(result, updated)
+        sync_decision.assert_awaited_once()
+        sync_payload = sync_decision.await_args.args[1]
+        self.assertEqual(sync_payload['status'], 'order_accepted')
+        self.assertEqual(sync_payload['externalInquiryId'], 'PG260001')
+        self.assertEqual(sync_payload['supplierCode'], 'QDHX')
+        self.assertIs(sync_decision.await_args.kwargs['fallback_model'], updated)
+        sync_local_order.assert_awaited_once()
+
+    async def test_supplier_order_stage_acceptance_does_not_sync_purchase_decision(self):
+        conversation = PurchaseSupplierAiConversationModel(
+            id='session-2',
+            biz_stage='order',
+            order_id=7788,
+            supplier_id=920121,
+            external_session_id='session-2',
+            external_order_id='external-order-2',
+            status='order_created',
+        )
+        updated = conversation.model_copy(update={'status': 'order_accepted'})
+
+        with (
+            patch.object(
+                PurchaseSupplierAiConversationService,
+                'detail_services',
+                AsyncMock(return_value=conversation),
+            ),
+            patch(
+                'module_admin.service.purchase_supplier_ai_conversation_service.ProcurementAiAdapter.confirm_supplier_order',
+                AsyncMock(return_value={'id': 'external-order-2', 'session_id': 'session-2', 'status': 'order_accepted'}),
+            ),
+            patch.object(
+                PurchaseSupplierAiConversationService,
+                '_upsert_conversation_index',
+                AsyncMock(return_value=updated),
+            ),
+            patch.object(
+                PurchaseSupplierAiConversationService,
+                '_sync_decision_order_from_external_payload',
+                AsyncMock(),
+            ) as sync_decision,
+            patch.object(
+                PurchaseSupplierAiConversationService,
+                '_sync_local_order_confirm_from_conversation',
+                AsyncMock(),
+            ),
+        ):
+            await PurchaseSupplierAiConversationService.confirm_supplier_order_services(
+                SimpleNamespace(),
+                'session-2',
+                ProcurementAiSupplierOrderConfirmModel(accepted=True),
+                supplier_id=920121,
+            )
+
+        sync_decision.assert_not_awaited()
+
+    async def test_update_decision_sync_index_promotes_accepted_direct_order_to_order_conversation(self):
+        row = SimpleNamespace(
+            external_order_id=None,
+            external_inquiry_id=None,
+            request_key=None,
+            biz_stage='direct_order',
+            group_id=501,
+            group_no='PG202606050527',
+            order_id=None,
+            order_no=None,
+            supplier_id=None,
+            supplier_code=None,
+            supplier_name=None,
+            status='order_created',
+            supplier_visible=0,
+            last_message_preview=None,
+            updated_at=None,
+        )
+        db = SimpleNamespace(flush=AsyncMock())
+        group = SimpleNamespace(id=501, group_no='PG202606050527')
+        supplier = SimpleNamespace(id=920121, partner_code='QDHX', partner_name='Qingdao Hongxing')
+
+        await PurchaseSupplierAiConversationService._update_decision_sync_index(
+            db,
+            row=row,
+            external_order={
+                'id': 'external-order-1',
+                'requestKey': 'PG202606050527-QDHX-direct',
+            },
+            status='order_accepted',
+            group=group,
+            supplier=supplier,
+            order_id=7788,
+            order_no='PO202606050003',
+            preview='supplier accepted; local order created',
+        )
+
+        self.assertEqual(row.external_order_id, 'external-order-1')
+        self.assertEqual(row.external_inquiry_id, 'PG202606050527')
+        self.assertEqual(row.request_key, 'PG202606050527-QDHX-direct')
+        self.assertEqual(row.biz_stage, 'order')
+        self.assertEqual(row.group_id, 501)
+        self.assertEqual(row.group_no, 'PG202606050527')
+        self.assertEqual(row.order_id, 7788)
+        self.assertEqual(row.order_no, 'PO202606050003')
+        self.assertEqual(row.supplier_id, 920121)
+        self.assertEqual(row.supplier_code, 'QDHX')
+        self.assertEqual(row.supplier_name, 'Qingdao Hongxing')
+        self.assertEqual(row.status, 'order_accepted')
+        self.assertEqual(row.supplier_visible, 1)
+        self.assertEqual(row.last_message_preview, 'supplier accepted; local order created')
+        db.flush.assert_awaited_once()
+
+    async def test_update_decision_sync_index_reuses_existing_session_without_duplicate_upsert(self):
+        row = SimpleNamespace(
+            external_session_id='session-pg-27',
+            external_order_id='external-order-1',
+            external_inquiry_id='PG202606050527',
+            request_key='PG202606050527-QDHX-direct',
+            biz_stage='direct_order',
+            group_id=501,
+            group_no='PG202606050527',
+            order_id=None,
+            order_no=None,
+            supplier_id=920121,
+            supplier_code='QDHX',
+            supplier_name='Qingdao Hongxing',
+            status='order_created',
+            supplier_visible=1,
+            last_message_preview='pending supplier confirmation',
+            updated_at=None,
+        )
+        db = SimpleNamespace(flush=AsyncMock())
+
+        with patch.object(PurchaseSupplierAiConversationService, '_upsert_conversation_index', AsyncMock()) as upsert:
+            await PurchaseSupplierAiConversationService._update_decision_sync_index(
+                db,
+                row=row,
+                external_order={'id': 'external-order-1'},
+                status='order_accepted',
+                group=SimpleNamespace(id=501, group_no='PG202606050527'),
+                supplier=SimpleNamespace(id=920121, partner_code='QDHX', partner_name='Qingdao Hongxing'),
+                order_id=7788,
+                order_no='PO202606050003',
+            )
+
+        self.assertEqual(row.external_session_id, 'session-pg-27')
+        self.assertEqual(row.order_id, 7788)
+        self.assertEqual(row.order_no, 'PO202606050003')
+        self.assertEqual(row.biz_stage, 'order')
+        upsert.assert_not_awaited()
+
+    async def test_sync_active_supplier_orders_keeps_unfinished_order_conversation_active(self):
+        partner = SimpleNamespace(id=920121, partner_code='QDHX', partner_name='Qingdao Hongxing')
+        order = SimpleNamespace(id=7788, status=1, currentStageCode='production')
+        db = SimpleNamespace()
+        conversation = PurchaseSupplierAiConversationModel(
+            id='session-pg-27',
+            biz_stage='order',
+            order_id=7788,
+            order_no='PO202606050003',
+            supplier_id=920121,
+            external_session_id='session-pg-27',
+            external_order_id='external-order-1',
+            status='order_accepted',
+        )
+
+        with (
+            patch.object(PurchaseSupplierAiConversationService, '_get_partner', AsyncMock(return_value=partner)),
+            patch.object(PurchaseSupplierAiConversationService, '_list_supplier_index_rows', AsyncMock(return_value=[])),
+            patch(
+                'module_admin.service.purchase_order_service.PurchaseOrderService.get_purchase_order_list_services',
+                AsyncMock(return_value=[order]),
+            ),
+            patch.object(PurchaseSupplierAiConversationService, '_mark_order_conversation_terminal', AsyncMock()) as terminal,
+            patch.object(PurchaseSupplierAiConversationService, 'resolve_services', AsyncMock(return_value=conversation)) as resolve,
+        ):
+            result = await PurchaseSupplierAiConversationService.sync_active_supplier_order_conversations_services(
+                db,
+                supplier_id=920121,
+            )
+
+        self.assertEqual(result.active_order_ids, [7788])
+        self.assertEqual(result.synced_conversation_ids, ['session-pg-27'])
+        self.assertEqual(result.closed_order_ids, [])
+        terminal.assert_not_awaited()
+        resolve.assert_awaited_once()
+
+    async def test_sync_active_supplier_orders_marks_finished_and_cancelled_orders_terminal(self):
+        partner = SimpleNamespace(id=920121, partner_code='QDHX', partner_name='Qingdao Hongxing')
+        finished_order = SimpleNamespace(id=7788, status=3, currentStageCode='finish_inbound')
+        cancelled_order = SimpleNamespace(id=7790, status=4, currentStageCode='cancelled')
+        db = SimpleNamespace()
+
+        with (
+            patch.object(PurchaseSupplierAiConversationService, '_get_partner', AsyncMock(return_value=partner)),
+            patch.object(PurchaseSupplierAiConversationService, '_list_supplier_index_rows', AsyncMock(return_value=[])),
+            patch(
+                'module_admin.service.purchase_order_service.PurchaseOrderService.get_purchase_order_list_services',
+                AsyncMock(return_value=[finished_order, cancelled_order]),
+            ),
+            patch.object(PurchaseSupplierAiConversationService, '_mark_order_conversation_terminal', AsyncMock()) as terminal,
+            patch.object(PurchaseSupplierAiConversationService, 'resolve_services', AsyncMock()) as resolve,
+        ):
+            result = await PurchaseSupplierAiConversationService.sync_active_supplier_order_conversations_services(
+                db,
+                supplier_id=920121,
+            )
+
+        self.assertEqual(result.active_order_ids, [])
+        self.assertEqual(result.closed_order_ids, [7788, 7790])
+        terminal.assert_any_await(db, 7788, 920121, 'order_finished')
+        terminal.assert_any_await(db, 7790, 920121, 'order_cancelled')
+        self.assertEqual(terminal.await_count, 2)
+        resolve.assert_not_awaited()
 
 
 if __name__ == '__main__':

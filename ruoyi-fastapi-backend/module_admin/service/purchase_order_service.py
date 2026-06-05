@@ -1035,10 +1035,28 @@ class PurchaseOrderService:
             detail.mold_id = purchase_order.mold_id
             detail.mold_no = purchase_order.mold_no
 
+    @staticmethod
+    def _normalize_mold_no_snapshot(value) -> str | None:
+        normalized = str(value or '').strip()
+        return normalized or None
+
+    @classmethod
+    def _resolve_unique_text_mold_no_snapshot(cls, purchase_order: PurchaseOrderModel) -> str | None:
+        mold_nos: set[str] = set()
+        order_mold_no = cls._normalize_mold_no_snapshot(getattr(purchase_order, 'mold_no', None))
+        if order_mold_no:
+            mold_nos.add(order_mold_no)
+        for detail in purchase_order.detail_list or []:
+            detail_mold_no = cls._normalize_mold_no_snapshot(getattr(detail, 'mold_no', None))
+            if detail_mold_no:
+                mold_nos.add(detail_mold_no)
+        return next(iter(mold_nos)) if len(mold_nos) == 1 else None
+
     @classmethod
     async def _sync_request_order_relation_snapshot(
         cls, db: AsyncSession, purchase_order: PurchaseOrderModel
     ) -> None:
+        text_mold_no = cls._resolve_unique_text_mold_no_snapshot(purchase_order)
         mold_ids = {
             int(detail.mold_id)
             for detail in purchase_order.detail_list or []
@@ -1053,7 +1071,7 @@ class PurchaseOrderService:
             purchase_order.project_id = None
             purchase_order.project_no = None
             purchase_order.mold_id = None
-            purchase_order.mold_no = None
+            purchase_order.mold_no = text_mold_no if not mold_ids else None
             return
 
         mold = await MoldDao.get_mold_by_id(db, next(iter(mold_ids)))
@@ -1063,7 +1081,7 @@ class PurchaseOrderService:
             purchase_order.project_id = None
             purchase_order.project_no = None
             purchase_order.mold_id = None
-            purchase_order.mold_no = None
+            purchase_order.mold_no = text_mold_no
             return
 
         purchase_order.mold_id = int(mold.id)
@@ -1619,6 +1637,7 @@ class PurchaseOrderService:
                 ]
 
                 purchase_order = PurchaseOrderModel(
+                    order_no=group.get('order_no'),
                     request_id=group['request_ids'][0] if len(group.get('request_ids') or []) == 1 else None,
                     partner_id=group['supplier_id'],
                     partner_name=group.get('supplier_name'),
