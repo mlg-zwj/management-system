@@ -1,39 +1,44 @@
 import request from "@/utils/request";
 
-export function listProcurementConversation(params) {
+export function listProcurementConversation(params, config = {}) {
   return request({
     url: "/ai/procurement-conversation/list",
     method: "get",
     params,
+    ...config,
   });
 }
 
-export function getProcurementConversation(id) {
+export function getProcurementConversation(id, config = {}) {
   return request({
     url: "/ai/procurement-conversation/" + encodeURIComponent(id),
     method: "get",
+    ...config,
   });
 }
 
-export function updateProcurementConversationStatus(id, data) {
+export function updateProcurementConversationStatus(id, data, config = {}) {
   return request({
     url: "/ai/procurement-conversation/" + encodeURIComponent(id) + "/status",
     method: "put",
     data,
+    ...config,
   });
 }
 
-export function listProcurementConversationMessages(id) {
+export function listProcurementConversationMessages(id, config = {}) {
   return request({
     url: "/ai/procurement-conversation/" + encodeURIComponent(id) + "/messages",
     method: "get",
+    ...config,
   });
 }
 
-export function sendProcurementConversationMessage(id, data) {
+export function sendProcurementConversationMessage(id, data, config = {}) {
   return request({
     url: "/ai/procurement-conversation/" + encodeURIComponent(id) + "/messages",
     method: "post",
     data,
+    ...config,
   });
 }
