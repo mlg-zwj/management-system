@@ -231,6 +231,85 @@ class ProcedureWorkReportServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload.target_operation_id, '20')
         self.assertEqual(payload.quantity, 2)
 
+    async def test_operation_outsource_transfers_previous_virtual_inventory_to_semi_finished(self):
+        db = SimpleNamespace()
+        rows = [
+            {
+                'reference': 'op-10',
+                'operationplan_status': 'completed',
+                'operation_name': 'P1 rough',
+                'process_name': 'rough',
+                'quantity': 2,
+                'quantity_completed': 2,
+                'operation_sequence': 10,
+                'latest_report_type': 'complete',
+            },
+            {
+                'reference': 'op-20',
+                'operationplan_status': 'confirmed',
+                'operation_name': 'P1 finish',
+                'process_name': 'finish',
+                'quantity': 2,
+                'quantity_completed': 0,
+                'operation_sequence': 20,
+                'latest_report_type': None,
+            },
+            {
+                'reference': 'op-30',
+                'operationplan_status': 'confirmed',
+                'operation_name': 'P1 polish',
+                'process_name': 'polish',
+                'quantity': 2,
+                'quantity_completed': 0,
+                'operation_sequence': 30,
+                'latest_report_type': None,
+            },
+        ]
+
+        with (
+            patch(
+                'module_admin.service.procedure_work_report_service.ProcedureWorkReportDao.get_operation_sequence_rows_by_work_order_no',
+                AsyncMock(return_value=rows),
+            ),
+            patch(
+                'module_admin.service.part_inventory_service.PartInventoryService.outsource_start_services',
+                AsyncMock(return_value={'success': True, 'inventoryNo': 'PI202606050001', 'quantity': 2}),
+            ) as outsource_start,
+        ):
+            result = await ProcedureWorkReportService._sync_virtual_inventory_to_semi_finished_for_outsource(
+                db,
+                snapshot={
+                    'work_order_no': 'WO202606040001',
+                    'mold_code': 'M250238-P7',
+                    'part_code': 'UP-02',
+                    'part_name': 'Part A',
+                    'quantity': 2,
+                },
+                report=ProcedureWorkReportModel(
+                    order_ref='op-20',
+                    report_type='outsource',
+                    resource='CNC03',
+                    operator='Operator A',
+                    report_time=datetime(2026, 6, 4, 14, 10, 0),
+                ),
+                user_id=7,
+                operator_name='Operator A',
+                outsource_id='OS-20260604101010-ABCD',
+            )
+
+        self.assertEqual(result['inventoryNo'], 'PI202606050001')
+        outsource_start.assert_awaited_once()
+        payload = outsource_start.await_args.args[1]
+        self.assertEqual(payload.callback_ref, 'OS-20260604101010-ABCD')
+        self.assertEqual(payload.source_inventory_type, 'virtual')
+        self.assertEqual(payload.source_operation_id, '10')
+        self.assertEqual(payload.source_operation_name, 'rough')
+        self.assertEqual(payload.completed_operations[-1]['operationId'], '10')
+        self.assertEqual(payload.pending_operations[0]['operationId'], '20')
+        self.assertEqual(payload.outsource_operations[0]['operationId'], '20')
+        self.assertEqual(payload.source_system, 'mold-scheduling')
+        self.assertEqual(payload.batch_no, 'WO202606040001')
+
     async def test_same_operation_group_second_face_start_does_not_outbound_again(self):
         db = SimpleNamespace()
         rows = [
@@ -499,7 +578,7 @@ class ProcedureWorkReportServiceTestCase(unittest.IsolatedAsyncioTestCase):
             ) as ensure_order,
             patch(
                 'module_admin.service.procedure_work_report_service.ProcedureWorkReportService.add_procedure_work_report_services',
-                AsyncMock(return_value={'success': True}),
+                AsyncMock(return_value={'success': True, 'syncMessages': ['已转半成品库：PI1']}),
             ) as add_report,
         ):
             result = await ProcedureWorkReportService.run_dashboard_outsource_services(
@@ -509,6 +588,7 @@ class ProcedureWorkReportServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 operator_name='Operator A',
                 reason='outsource',
                 create_outsource_order=True,
+                outsource_scope='operation',
                 supplier_id=11,
                 supplier_name='Supplier A',
             )
@@ -516,8 +596,11 @@ class ProcedureWorkReportServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['status'], 'outsourced')
         self.assertEqual(result['outsource_order_no'], 'OS-20260604101010-ABCD')
         self.assertTrue(result['outsource_order_synced'])
+        self.assertEqual(result['syncMessages'], ['已转半成品库：PI1'])
         ensure_order.assert_awaited_once()
+        self.assertEqual(ensure_order.await_args.kwargs['outsource_scope'], 'operation')
         self.assertEqual(add_report.await_args.kwargs['outsource_id'], 'OS-20260604101010-ABCD')
+        self.assertEqual(add_report.await_args.kwargs['outsource_scope'], 'operation')
 
     async def test_dashboard_order_action_returns_virtual_sync_messages(self):
         db = SimpleNamespace()

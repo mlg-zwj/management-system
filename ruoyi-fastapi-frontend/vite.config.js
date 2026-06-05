@@ -53,6 +53,11 @@ export default defineConfig(({ mode, command }) => {
           changeOrigin: true,
           rewrite: (p) => p.replace(/^\/dev-api/, '')
         },
+        '/scheduling/api/machine-schedule/outsource': {
+          target: 'http://127.0.0.1:9099',
+          ws: true,
+          changeOrigin: true
+        },
         '/scheduling/api': {
           target: env.VITE_FREPPLE_API_URL || 'http://127.0.0.1:8010',
           ws: true,

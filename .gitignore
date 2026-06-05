@@ -33,6 +33,10 @@ MANIFEST
 *.manifest
 *.spec
 
+# Windows batch scripts
+*.bat
+*.cmd
+
 # Installer logs
 pip-log.txt
 pip-delete-this-directory.txt
