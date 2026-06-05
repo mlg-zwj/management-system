@@ -6,6 +6,14 @@
       @files-selected="handleFilesSelected"
     />
 
+    <mold-repair-result-card
+      v-for="card in moldRepairCards"
+      :key="card.id"
+      :card="card"
+      @remove="removeMoldRepairCard"
+      @view-exceptions="goExceptionReport"
+    />
+
     <upload-result-card
       v-for="card in cards"
       :key="card.sessionId"
@@ -18,14 +26,18 @@
 
 <script setup name="DesignUpload">
 import { ref } from "vue";
-import { ElMessage } from "element-plus";
+import { useRouter } from "vue-router";
+import { ElMessage, ElLoading } from "element-plus";
 
-import { confirmDesignUploadImport, parseDesignUpload } from "@/api/design/upload";
+import { confirmDesignUploadImport, parseDesignUpload, uploadMoldRepairDrawing } from "@/api/design/upload";
 import UploadDropZone from "./components/UploadDropZone.vue";
 import UploadResultCard from "./components/UploadResultCard.vue";
+import MoldRepairResultCard from "./components/MoldRepairResultCard.vue";
 
+const router = useRouter();
 const sheetType = ref("hardware");
 const cards = ref([]);
+const moldRepairCards = ref([]);
 
 function normalizeCard(source = {}) {
   return {
@@ -51,6 +63,22 @@ function normalizeCard(source = {}) {
   };
 }
 
+function normalizeMoldRepairCard(source = {}, fileName = "") {
+  return {
+    id: `${Date.now()}-${fileName}`,
+    fileName: source.fileName ?? source.file_name ?? fileName,
+    factoryModel: source.factoryModel ?? source.factory_model ?? "",
+    oldDxf: source.oldDxf ?? source.old_dxf ?? "",
+    summaryModify: Number(source.summaryModify ?? source.summary_modify ?? 0),
+    summaryAdd: Number(source.summaryAdd ?? source.summary_add ?? 0),
+    summaryDelete: Number(source.summaryDelete ?? source.summary_delete ?? 0),
+    totalExceptions: Number(source.totalExceptions ?? source.total_exceptions ?? 0),
+    exceptions: Array.isArray(source.exceptions) ? source.exceptions : [],
+    warnings: Array.isArray(source.warnings) ? source.warnings : [],
+    statusText: source.message ?? "已上报异常",
+  };
+}
+
 function updateCard(sessionId, patch) {
   cards.value = cards.value.map((item) => (item.sessionId === sessionId ? { ...item, ...patch } : item));
 }
@@ -59,7 +87,42 @@ function handleCancelCard(card) {
   cards.value = cards.value.filter((item) => item.sessionId !== card.sessionId);
 }
 
+function removeMoldRepairCard(card) {
+  moldRepairCards.value = moldRepairCards.value.filter((item) => item.id !== card.id);
+}
+
+function goExceptionReport() {
+  router.push({ path: "/abnormal/report/index", query: { type: "mold_repair_modify" } });
+}
+
+async function handleMoldRepairUpload(file) {
+  const formData = new FormData();
+  formData.append("file", file);
+  const loading = ElLoading.service({
+    lock: true,
+    text: "正在解析改模图纸并创建异常，请稍候...",
+    background: "rgba(0, 0, 0, 0.35)",
+  });
+  try {
+    const response = await uploadMoldRepairDrawing(formData);
+    const data = response.data || response;
+    moldRepairCards.value.unshift(normalizeMoldRepairCard(data, file.name));
+    ElMessage.success(data.message || `已创建 ${data.totalExceptions ?? 0} 条修模改模异常`);
+  } catch (error) {
+    ElMessage.error(error?.message || `修模改模处理失败：${file.name}`);
+  } finally {
+    loading.close();
+  }
+}
+
 async function handleFilesSelected(files) {
+  if (sheetType.value === "mold_repair") {
+    for (const file of files) {
+      await handleMoldRepairUpload(file);
+    }
+    return;
+  }
+
   for (const file of files) {
     const formData = new FormData();
     formData.append("file", file);
