@@ -213,6 +213,20 @@ class HardwareDrawingSettings(BaseSettings):
     hardware_attached_order_dir: str = ''
 
 
+class MoldRepairSettings(BaseSettings):
+    """
+    修模改模图纸目录配置
+    """
+
+    mold_repair_old_dxf_dir: str = 'vf_admin/mold_repair/old_drawings'
+    mold_repair_work_dir: str = 'vf_admin/mold_repair/work'
+
+    def ensure_dirs(self) -> None:
+        for path in (self.mold_repair_old_dxf_dir, self.mold_repair_work_dir):
+            if path and not os.path.exists(path):
+                os.makedirs(path, exist_ok=True)
+
+
 class GenSettings:
     """
     代码生成配置
@@ -361,6 +375,11 @@ class GetConfig:
     def get_hardware_drawing_config(self) -> HardwareDrawingSettings:
         return HardwareDrawingSettings()
 
+    def get_mold_repair_config(self) -> MoldRepairSettings:
+        config = MoldRepairSettings()
+        config.ensure_dirs()
+        return config
+
     def get_gen_config(self) -> GenSettings:
         """
         获取代码生成配置
@@ -437,6 +456,7 @@ CompanyConfig = get_config.get_company_config()
 CostDbConfig = get_config.get_cost_db_config()
 OutsourceDbConfig = get_config.get_outsource_db_config()
 HardwareDrawingConfig = get_config.get_hardware_drawing_config()
+MoldRepairConfig = get_config.get_mold_repair_config()
 # 代码生成配置
 GenConfig = get_config.get_gen_config()
 # 上传配置

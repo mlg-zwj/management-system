@@ -704,6 +704,7 @@ const addFormRef = ref()
 const actionFormRef = ref()
 
 const typeOptions = [
+  { label: '修模改模', value: 'mold_repair_modify', sourceTypes: ['design'] },
   { label: '图纸/版本变更', value: 'design_change', sourceTypes: ['design'] },
   { label: '资料缺失/不一致', value: 'design_data_issue', sourceTypes: ['design'] },
   { label: '采购延期', value: 'purchase_delay', sourceTypes: ['purchase', 'material', 'hardware'] },
@@ -747,6 +748,7 @@ const sourceTypeOptions = [
 const sourceModuleMap = {
   design: [
     { label: '设计清单', value: '设计清单' },
+    { label: '设计上传-修模改模', value: '设计上传-修模改模' },
     { label: '图纸版本', value: '图纸版本' },
     { label: '设变申请', value: '设变申请' }
   ],

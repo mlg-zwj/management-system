@@ -48,6 +48,33 @@ class DesignUploadConfirmImportRequestModel(BaseModel):
     preview_rows: list[dict] = Field(default_factory=list, description="Preview rows")
 
 
+class DesignMoldRepairExceptionItemModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    exception_id: int | None = Field(default=None, description="Created exception ID")
+    part_key: str | None = Field(default=None, description="Part key")
+    part_no: str | None = Field(default=None, description="Part no")
+    change_type: str | None = Field(default=None, description="Change type")
+    summary: str | None = Field(default=None, description="Change summary")
+    material: str | None = Field(default=None, description="Material")
+
+
+class DesignMoldRepairResultModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    file_name: str = Field(description="Uploaded file name")
+    factory_model: str = Field(description="Factory mold code")
+    old_dxf: str | None = Field(default=None, description="Matched old DXF path")
+    summary_modify: int = Field(default=0, description="Modified part count")
+    summary_add: int = Field(default=0, description="Added part count")
+    summary_delete: int = Field(default=0, description="Deleted part count")
+    total_exceptions: int = Field(default=0, description="Created exception count")
+    exceptions: list[DesignMoldRepairExceptionItemModel] = Field(default_factory=list, description="Created exceptions")
+    items: list[dict] = Field(default_factory=list, description="Parsed change items")
+    warnings: list[str] = Field(default_factory=list, description="Warnings")
+    message: str = Field(default="", description="Result message")
+
+
 class DesignUploadChangeSubmitRequestModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 

@@ -14,11 +14,13 @@ from exceptions.exception import ServiceException
 from module_admin.entity.vo.design_upload_vo import (
     DesignUploadChangeSubmitRequestModel,
     DesignUploadConfirmImportRequestModel,
+    DesignMoldRepairResultModel,
     DesignUploadParseResultModel,
     DesignUploadValidateRequestModel,
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.design_change_submit_service import DesignChangeSubmitService
+from module_admin.service.design_mold_repair_service import DesignMoldRepairService
 from module_admin.service.design_upload_import_service import DesignUploadImportService
 from module_admin.service.design_upload_parse_service import DesignUploadParseService
 from module_admin.service.design_upload_validation_service import DesignUploadValidationService
@@ -162,4 +164,28 @@ async def submit_design_upload_change(
         current_user.user.nick_name or current_user.user.user_name,
     )
     logger.info("设计上传变更提交成功")
+    return ResponseUtil.success(data=result)
+
+
+@design_upload_controller.post(
+    "/mold-repair",
+    summary="上传修模改模图纸并自动上报异常",
+    response_model=DynamicResponseModel[DesignMoldRepairResultModel],
+    dependencies=[UserInterfaceAuthDependency("design:upload:parse")],
+)
+async def upload_mold_repair_drawing(
+    request: Request,
+    file: Annotated[UploadFile, File(...)],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+    skip_vision: Annotated[bool, Form(alias="skipVision")] = False,
+) -> Response:
+    result = await DesignMoldRepairService.process_mold_repair_upload_services(
+        query_db,
+        file,
+        current_user.user.user_id,
+        current_user.user.nick_name or current_user.user.user_name,
+        skip_vision=skip_vision,
+    )
+    logger.info("修模改模图纸处理成功")
     return ResponseUtil.success(data=result)
