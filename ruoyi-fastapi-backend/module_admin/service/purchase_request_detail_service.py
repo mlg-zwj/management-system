@@ -10,6 +10,7 @@ from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDet
 from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.purchase_direct_delivery_do import PurchaseDirectDelivery
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
+from module_admin.entity.do.purchase_request_detail_scrap_decision_do import PurchaseRequestDetailScrapDecision
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
 from module_admin.entity.vo.purchase_request_detail_vo import (
     DeletePurchaseRequestDetailModel,
@@ -304,14 +305,23 @@ class PurchaseRequestDetailService:
                 or 0
             )
             inbound_quantity = round(warehouse_inbound_quantity + direct_inbound_quantity, 3)
+            idle_used_quantity = float(
+                await db.scalar(
+                    select(func.coalesce(func.sum(PurchaseRequestDetailScrapDecision.used_quantity), 0)).where(
+                        PurchaseRequestDetailScrapDecision.request_detail_id == request_detail_id,
+                        PurchaseRequestDetailScrapDecision.status == 'used',
+                    )
+                )
+                or 0
+            )
             request_quantity = float(purchase_request_detail.quantity or 0)
             if request_quantity > 0 and inbound_quantity >= request_quantity:
                 status = 4
             elif inbound_quantity > 0:
                 status = 3
-            elif request_quantity > 0 and ordered_quantity >= request_quantity:
+            elif request_quantity > 0 and ordered_quantity + idle_used_quantity >= request_quantity:
                 status = 2
-            elif ordered_quantity > 0:
+            elif ordered_quantity > 0 or idle_used_quantity > 0:
                 status = 1
             else:
                 status = 0

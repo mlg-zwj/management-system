@@ -36,7 +36,7 @@ export function runDashboardOrderAction(data) {
     url: '/scheduling/api/dashboard/order-action/',
     method: 'post',
     data
-  })
+  }).then((response) => ({ data: response }))
 }
 
 export function outsourceDashboardOrder(data) {

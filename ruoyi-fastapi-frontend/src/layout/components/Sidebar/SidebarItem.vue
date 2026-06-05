@@ -4,7 +4,13 @@
       <app-link v-if="onlyOneChild.meta" :to="resolvePath(onlyOneChild.path, onlyOneChild.query)">
         <el-menu-item :index="resolvePath(onlyOneChild.path)" :class="{ 'submenu-title-noDropdown': !isNest }">
           <svg-icon :icon-class="onlyOneChild.meta.icon || (item.meta && item.meta.icon)"/>
-          <template #title><span class="menu-title" :title="hasTitle(onlyOneChild.meta.title)">{{ onlyOneChild.meta.title }}</span></template>
+          <template #title>
+            <span class="menu-title" :title="hasTitle(onlyOneChild.meta.title)">{{ onlyOneChild.meta.title }}</span>
+            <el-badge v-if="isChatMenu && chatStore.totalUnread > 0"
+                      :value="chatStore.totalUnread"
+                      :max="99"
+                      class="chat-menu-badge" />
+          </template>
         </el-menu-item>
       </app-link>
     </template>
@@ -31,6 +37,9 @@
 import { isExternal } from '@/utils/validate'
 import AppLink from './Link'
 import { getNormalPath } from '@/utils/ruoyi'
+import useChatStore from '@/store/modules/chat'
+
+const chatStore = useChatStore()
 
 const props = defineProps({
   // route object
@@ -100,4 +109,21 @@ function hasTitle(title){
     return "";
   }
 }
+
+const isChatMenu = computed(() => {
+  const p = resolvePath(onlyOneChild.value.path)
+  return typeof p === 'string' && p === '/outsource/chat'
+})
 </script>
+
+<style scoped>
+.chat-menu-badge {
+  margin-left: 6px;
+}
+.chat-menu-badge :deep(.el-badge__content) {
+  font-size: 10px;
+  height: 16px;
+  line-height: 16px;
+  padding: 0 5px;
+}
+</style>

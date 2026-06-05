@@ -295,8 +295,14 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 "design_change_impact_note": None,
             }
         ]
-        with patch.object(DesignOrderService, "_query_design_order_detail_header", AsyncMock(return_value=header_row)), patch.object(
-            DesignOrderService, "_query_design_order_detail_rows", AsyncMock(return_value=detail_rows)
+        with (
+            patch.object(DesignOrderService, "_query_design_order_detail_header", AsyncMock(return_value=header_row)),
+            patch.object(DesignOrderService, "_query_design_order_detail_rows", AsyncMock(return_value=detail_rows)),
+            patch.object(DesignOrderService, "_load_available_scraps_for_detail_rows", AsyncMock(return_value=[])),
+            patch(
+                "module_admin.service.design_order_service.PurchaseRequestDetailScrapDecisionDao.get_latest_by_detail_ids",
+                AsyncMock(return_value=[]),
+            ),
         ):
             result = await DesignOrderService.get_design_order_detail_services(object(), 18)
         self.assertEqual(result["currentStageCode"], "split_group")
@@ -354,8 +360,14 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 "design_change_impact_note": None,
             },
         ]
-        with patch.object(DesignOrderService, "_query_design_order_detail_header", AsyncMock(return_value=header_row)), patch.object(
-            DesignOrderService, "_query_design_order_detail_rows", AsyncMock(return_value=detail_rows)
+        with (
+            patch.object(DesignOrderService, "_query_design_order_detail_header", AsyncMock(return_value=header_row)),
+            patch.object(DesignOrderService, "_query_design_order_detail_rows", AsyncMock(return_value=detail_rows)),
+            patch.object(DesignOrderService, "_load_available_scraps_for_detail_rows", AsyncMock(return_value=[])),
+            patch(
+                "module_admin.service.design_order_service.PurchaseRequestDetailScrapDecisionDao.get_latest_by_detail_ids",
+                AsyncMock(return_value=[]),
+            ),
         ):
             result = await DesignOrderService.get_design_order_detail_services(object(), 18)
         self.assertEqual(result["currentStageCode"], "follow_up")
@@ -423,6 +435,107 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(detail.design_change_impact_note, "设计变更")
         self.assertEqual(result["materialMark"], "P20")
         self.assertEqual(result["modifyReason"], "设计变更")
+
+    async def test_approve_design_order_allows_unselected_idle_matches(self):
+        request = SimpleNamespace(
+            id=18,
+            request_no="PR202606040001",
+            title="设计上传测试",
+            source_system="design_upload",
+            applicant_id=7,
+            applicant_name="admin",
+            approval_status=None,
+            workflow_instance_id=None,
+            current_stage_code="upload_import",
+            stage_snapshot=None,
+            updated_by=None,
+            updated_at=None,
+        )
+        fake_db = SimpleNamespace(get=AsyncMock(return_value=request), commit=AsyncMock())
+        header = {
+            "id": 18,
+            "status": 0,
+            "approval_status": None,
+            "purchase_order_count": 0,
+        }
+
+        with (
+            patch.object(DesignOrderService, "_query_design_order_detail_header", AsyncMock(return_value=header)),
+            patch.object(
+                DesignOrderService,
+                "_query_design_order_detail_rows",
+                AsyncMock(side_effect=AssertionError("闲置料未选择时不应阻止转采购审批")),
+            ),
+            patch(
+                "module_admin.service.design_order_service.WorkflowService.start_process_services",
+                AsyncMock(return_value=SimpleNamespace(id=8801)),
+            ) as start_process,
+        ):
+            result = await DesignOrderService.approve_design_order_services(fake_db, 18, 7)
+
+        self.assertEqual(result["approvalStatus"], "pending")
+        self.assertEqual(request.workflow_instance_id, 8801)
+        self.assertEqual(request.approval_status, "pending")
+        start_process.assert_awaited_once()
+        fake_db.commit.assert_awaited_once()
+
+    async def test_delete_design_order_releases_idle_and_soft_deletes_request(self):
+        request = SimpleNamespace(
+            id=18,
+            source_system="design_upload",
+            is_deleted=0,
+            status=0,
+            approval_status=None,
+            approval_comment=None,
+            last_approval_time=None,
+            current_stage_code="approval_confirm",
+            stage_snapshot={"currentStageCode": "approval_confirm"},
+            updated_by=None,
+            updated_at=None,
+        )
+        fake_db = SimpleNamespace(get=AsyncMock(return_value=request), commit=AsyncMock())
+
+        with (
+            patch.object(DesignOrderService, "_query_design_order_detail_ids", AsyncMock(return_value=[101, 102])),
+            patch.object(DesignOrderService, "_has_purchase_order_details", AsyncMock(return_value=False)),
+            patch.object(
+                DesignOrderService,
+                "_release_active_scrap_decisions_for_details",
+                AsyncMock(return_value=2),
+            ) as release_decisions,
+            patch(
+                "module_admin.service.design_order_service.PurchaseRequestSplitGroupDao.delete_groups_by_request_ids",
+                AsyncMock(),
+            ) as delete_groups,
+            patch.object(DesignOrderService, "_cancel_pending_workflows_for_request", AsyncMock(return_value=1)) as cancel_workflows,
+        ):
+            result = await DesignOrderService.delete_design_order_services(fake_db, 18, 7)
+
+        self.assertTrue(result["deleted"])
+        self.assertEqual(result["releasedIdleDecisionCount"], 2)
+        self.assertEqual(result["cancelledWorkflowCount"], 1)
+        self.assertEqual(request.status, 4)
+        self.assertEqual(request.approval_status, "cancelled")
+        self.assertEqual(request.current_stage_code, "cancelled")
+        self.assertEqual(request.is_deleted, 1)
+        release_decisions.assert_awaited_once_with(fake_db, [101, 102], 7)
+        delete_groups.assert_awaited_once_with(fake_db, [18], operator_id=7)
+        cancel_workflows.assert_awaited_once_with(fake_db, 18)
+        fake_db.commit.assert_awaited_once()
+
+    async def test_delete_design_order_rejects_ordered_request(self):
+        request = SimpleNamespace(id=18, source_system="design_upload", is_deleted=0)
+        fake_db = SimpleNamespace(get=AsyncMock(return_value=request), commit=AsyncMock())
+
+        with (
+            patch.object(DesignOrderService, "_query_design_order_detail_ids", AsyncMock(return_value=[101])),
+            patch.object(DesignOrderService, "_has_purchase_order_details", AsyncMock(return_value=True)),
+        ):
+            with self.assertRaises(Exception) as context:
+                await DesignOrderService.delete_design_order_services(fake_db, 18, 7)
+
+        self.assertEqual(getattr(context.exception, "message", ""), "已下单的设计订单不能删除")
+        fake_db.commit.assert_not_awaited()
 
 
 if __name__ == "__main__":

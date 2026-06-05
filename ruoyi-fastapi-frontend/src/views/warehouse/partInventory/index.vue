@@ -1,5 +1,16 @@
 <template>
   <div class="app-container">
+    <div v-if="!fixedInventoryType" class="inventory-type-bar">
+      <el-tabs v-model="activeInventoryType" class="inventory-type-tabs" @tab-change="handleInventoryTabChange">
+        <el-tab-pane
+          v-for="item in inventoryTabs"
+          :key="item.value"
+          :label="item.label"
+          :name="item.value"
+        />
+      </el-tabs>
+    </div>
+
     <el-form ref="queryRef" :model="queryParams" :inline="true" v-show="showSearch" class="part-inventory-query">
       <el-form-item label="模具编号" prop="moldNo">
         <el-input
@@ -31,7 +42,7 @@
       <el-form-item label="仓库" prop="warehouseId">
         <el-select v-model="queryParams.warehouseId" placeholder="请选择仓库" clearable filterable style="width: 180px">
           <el-option
-            v-for="item in warehouseOptions"
+            v-for="item in activeWarehouseOptions"
             :key="item.id"
             :label="`${item.warehouseNo || ''} ${item.warehouseName || ''}`"
             :value="item.id"
@@ -53,7 +64,7 @@
           @click="handleAdd"
           v-hasPermi="['warehouse:partInventory:add']"
         >
-          新增
+          新增{{ currentInventoryMeta.label }}
         </el-button>
       </el-col>
       <el-col :span="1.5">
@@ -111,13 +122,6 @@
         </template>
       </el-table-column>
       <el-table-column label="单位" align="center" prop="unit" width="70" />
-      <el-table-column label="库存类别" align="center" prop="inventoryType" width="100">
-        <template #default="scope">
-          <el-tag :type="getInventoryTypeTag(scope.row.inventoryType)" effect="plain">
-            {{ scope.row.inventoryTypeLabel || getInventoryTypeLabel(scope.row.inventoryType) }}
-          </el-tag>
-        </template>
-      </el-table-column>
       <el-table-column label="仓库" align="center" min-width="170" :show-overflow-tooltip="true">
         <template #default="scope">
           <span>{{ formatWarehouse(scope.row) }}</span>
@@ -215,7 +219,7 @@
         <el-row :gutter="20">
           <el-col :span="12">
             <el-form-item label="库存类别" prop="inventoryType">
-              <el-select v-model="form.inventoryType" placeholder="请选择库存类别" style="width: 100%" @change="handleFormTypeChange">
+              <el-select v-model="form.inventoryType" placeholder="库存类别由当前页签决定" disabled style="width: 100%">
                 <el-option label="半成品" value="semi_finished" />
                 <el-option label="成品" value="finished" />
               </el-select>
@@ -293,12 +297,14 @@
         </el-row>
         <el-row :gutter="20">
           <el-col :span="12">
-            <el-form-item label="已完成工序" prop="completedOperationText">
+            <el-form-item v-if="form.inventoryType === 'semi_finished'" label="已完成工序" prop="completedOperationText">
               <el-input
                 v-model="form.completedOperationText"
                 placeholder="半成品必填，如 S-Z-QC"
-                :disabled="form.inventoryType === 'finished'"
               />
+            </el-form-item>
+            <el-form-item v-else label="完成状态">
+              <el-input :model-value="'全部工序完成'" disabled />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -364,7 +370,8 @@
 </template>
 
 <script setup name="PartInventory">
-import { computed, getCurrentInstance, onMounted, reactive, ref, toRefs } from "vue";
+import { computed, getCurrentInstance, onMounted, reactive, ref, toRefs, watch } from "vue";
+import { useRoute } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
   addPartInventory,
@@ -379,11 +386,24 @@ import { listPart } from "@/api/system/part";
 import { parseTime } from "@/utils/ruoyi";
 
 const { proxy } = getCurrentInstance();
+const route = useRoute();
 
 const inventoryList = ref([]);
 const warehouseOptions = ref([]);
 const moldOptions = ref([]);
 const partOptions = ref([]);
+const allowedInventoryTypes = ["semi_finished", "finished"];
+const fixedInventoryType = computed(() => {
+  const rawValue = route.query.fixedInventoryType ?? route.meta?.fixedInventoryType;
+  const value = Array.isArray(rawValue) ? rawValue[0] : rawValue;
+  return allowedInventoryTypes.includes(value) ? value : "";
+});
+const routeInventoryType = computed(() => {
+  const rawValue = fixedInventoryType.value || route.query.inventoryType;
+  const value = Array.isArray(rawValue) ? rawValue[0] : rawValue;
+  return allowedInventoryTypes.includes(value) ? value : "semi_finished";
+});
+const activeInventoryType = ref(routeInventoryType.value);
 const open = ref(false);
 const formOpen = ref(false);
 const loading = ref(false);
@@ -401,11 +421,20 @@ const sourceTypeOptions = [
   { label: "手工调整", value: "manual", tag: "info" }
 ];
 
+const inventoryTabs = [
+  { label: "半成品库存", value: "semi_finished" },
+  { label: "成品库存", value: "finished" }
+];
+
+const currentInventoryMeta = computed(() => {
+  return inventoryTabs.find(item => item.value === activeInventoryType.value) || inventoryTabs[0];
+});
+
 const data = reactive({
   queryParams: {
     pageNum: 1,
     pageSize: 10,
-    inventoryType: undefined,
+    inventoryType: "semi_finished",
     warehouseId: undefined,
     moldNo: undefined,
     partNo: undefined,
@@ -417,6 +446,10 @@ const data = reactive({
 });
 
 const { queryParams } = toRefs(data);
+
+const activeWarehouseOptions = computed(() => {
+  return getPartWarehouseOptions(activeInventoryType.value);
+});
 
 const form = ref(getDefaultForm());
 const rules = {
@@ -465,8 +498,7 @@ const rules = {
 };
 
 const formWarehouseOptions = computed(() => {
-  const targetType = form.value.inventoryType === "finished" ? 5 : 4;
-  return warehouseOptions.value.filter(item => Number(item.warehouseType) === targetType);
+  return getPartWarehouseOptions(form.value.inventoryType);
 });
 
 function getDefaultForm() {
@@ -500,6 +532,14 @@ function getInventoryTypeLabel(value) {
     finished: "成品"
   };
   return map[value] || value || "-";
+}
+
+function getInventoryTypeFullLabel(value) {
+  const map = {
+    semi_finished: "半成品库存",
+    finished: "成品库存"
+  };
+  return map[value] || getInventoryTypeLabel(value);
 }
 
 function getInventoryTypeTag(value) {
@@ -549,7 +589,7 @@ function formatQuantity(value) {
 
 function formatCompletedOperation(row = {}) {
   if (row.inventoryType === "finished" && !row.completedOperationText) {
-    return "最终QC合格";
+    return "全部工序完成";
   }
   return row.completedOperationText || "-";
 }
@@ -560,6 +600,67 @@ function formatDeliveryNo(row = {}) {
 
 function formatSourceNo(row = {}) {
   return row.sourceNo || "-";
+}
+
+function getWarehouseKind(row = {}) {
+  return row.warehouseKind ?? row.warehouse_kind;
+}
+
+function getWarehouseBusinessScope(row = {}) {
+  return row.businessScope ?? row.business_scope;
+}
+
+function getWarehouseDefaultInventoryType(row = {}) {
+  return row.defaultInventoryType ?? row.default_inventory_type;
+}
+
+function isWarehouseEnabled(row = {}) {
+  return row.status === undefined || row.status === null || Number(row.status) === 1;
+}
+
+function isPhysicalWarehouse(row = {}) {
+  const kind = getWarehouseKind(row);
+  return kind !== "virtual";
+}
+
+function isPartWarehouse(row = {}) {
+  const scope = getWarehouseBusinessScope(row);
+  if (scope) {
+    return ["part", "general"].includes(scope);
+  }
+  const legacyType = Number(row.warehouseType ?? row.warehouse_type);
+  return [4, 5].includes(legacyType);
+}
+
+function getWarehouseInventoryPriority(row = {}, inventoryType) {
+  const defaultInventoryType = getWarehouseDefaultInventoryType(row);
+  if (defaultInventoryType === inventoryType) {
+    return 0;
+  }
+  if (!defaultInventoryType && getWarehouseBusinessScope(row) === "general") {
+    return 1;
+  }
+  return 2;
+}
+
+function getPartWarehouseOptions(inventoryType) {
+  const availableWarehouses = warehouseOptions.value
+    .filter(item => isWarehouseEnabled(item) && isPhysicalWarehouse(item) && isPartWarehouse(item));
+  const matchedDefaultWarehouses = availableWarehouses
+    .filter(item => getWarehouseDefaultInventoryType(item) === inventoryType);
+  const fallbackGeneralWarehouses = availableWarehouses
+    .filter(item => !getWarehouseDefaultInventoryType(item) && getWarehouseBusinessScope(item) === "general");
+  const candidateWarehouses = matchedDefaultWarehouses.length ? matchedDefaultWarehouses : fallbackGeneralWarehouses;
+
+  return candidateWarehouses
+    .slice()
+    .sort((a, b) => {
+      const priorityDiff = getWarehouseInventoryPriority(a, inventoryType) - getWarehouseInventoryPriority(b, inventoryType);
+      if (priorityDiff !== 0) {
+        return priorityDiff;
+      }
+      return String(a.warehouseNo || a.warehouseName || "").localeCompare(String(b.warehouseNo || b.warehouseName || ""), "zh-Hans-CN");
+    });
 }
 
 function getSourceNoPlaceholder(sourceType) {
@@ -574,18 +675,8 @@ function getSourceNoPlaceholder(sourceType) {
 
 async function loadWarehouseOptions() {
   try {
-    const responses = await Promise.all([
-      listWarehouse({ pageNum: 1, pageSize: 200, warehouseType: 4, status: 1 }),
-      listWarehouse({ pageNum: 1, pageSize: 200, warehouseType: 5, status: 1 })
-    ]);
-    const rows = responses.flatMap(response => response.rows || []);
-    const map = new Map();
-    rows.forEach(item => {
-      if (item?.id != null) {
-        map.set(item.id, item);
-      }
-    });
-    warehouseOptions.value = Array.from(map.values());
+    const response = await listWarehouse({ pageNum: 1, pageSize: 1000, status: 1 });
+    warehouseOptions.value = response.rows || [];
   } catch (error) {
     ElMessage.error("获取仓库列表失败");
   }
@@ -607,6 +698,10 @@ async function loadPartOptions(moldId) {
 
 function getList() {
   loading.value = true;
+  if (fixedInventoryType.value) {
+    activeInventoryType.value = fixedInventoryType.value;
+  }
+  queryParams.value.inventoryType = activeInventoryType.value;
   listPartInventory(queryParams.value)
     .then(response => {
       inventoryList.value = response.rows || [];
@@ -624,6 +719,7 @@ function handleQuery() {
 
 function resetQuery() {
   proxy.resetForm("queryRef");
+  queryParams.value.inventoryType = activeInventoryType.value;
   handleQuery();
 }
 
@@ -645,13 +741,19 @@ function resetForm() {
   proxy.resetForm("partInventoryRef");
 }
 
-function handleFormTypeChange() {
-  form.value.warehouseId = undefined;
-  if (form.value.inventoryType === "finished") {
-    form.value.completedOperationText = "最终QC合格";
-  } else if (form.value.completedOperationText === "最终QC合格") {
-    form.value.completedOperationText = undefined;
+function handleInventoryTabChange(name) {
+  if (fixedInventoryType.value) {
+    activeInventoryType.value = fixedInventoryType.value;
+    queryParams.value.inventoryType = fixedInventoryType.value;
+    return;
   }
+  activeInventoryType.value = name;
+  queryParams.value.inventoryType = name;
+  queryParams.value.warehouseId = undefined;
+  queryParams.value.pageNum = 1;
+  ids.value = [];
+  multiple.value = true;
+  getList();
 }
 
 function handleSourceTypeChange(value) {
@@ -712,8 +814,9 @@ function ensurePartOptionFromRecord(record = {}) {
 
 function handleAdd() {
   resetForm();
+  form.value.inventoryType = activeInventoryType.value;
   isEdit.value = false;
-  title.value = "新增零件库存";
+  title.value = `新增${currentInventoryMeta.value.label}`;
   formOpen.value = true;
 }
 
@@ -724,7 +827,7 @@ function normalizeFormPayload() {
     deliveryNo: isProduction ? undefined : form.value.deliveryNo,
     quantity: Number(form.value.quantity || 0),
     completedOperationText: form.value.inventoryType === "finished" && !form.value.completedOperationText
-      ? "最终QC合格"
+      ? "全部工序完成"
       : form.value.completedOperationText
   };
 }
@@ -757,7 +860,7 @@ function handleUpdate(row) {
       quantity: data.quantity == null ? 1 : Number(data.quantity)
     };
     isEdit.value = true;
-    title.value = "修改零件库存";
+    title.value = `修改${getInventoryTypeFullLabel(form.value.inventoryType)}`;
     formOpen.value = true;
     await hydrateSelectedMoldAndPart();
   });
@@ -796,14 +899,52 @@ async function handleDelete(row) {
   getList();
 }
 
+watch(
+  () => routeInventoryType.value,
+  value => {
+    activeInventoryType.value = value;
+    queryParams.value.inventoryType = value;
+    queryParams.value.warehouseId = undefined;
+    queryParams.value.pageNum = 1;
+    getList();
+  }
+);
+
 onMounted(() => {
   loadWarehouseOptions();
   loadMoldOptions();
+  queryParams.value.inventoryType = activeInventoryType.value;
   getList();
 });
 </script>
 
 <style scoped>
+.inventory-type-bar {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.inventory-type-tabs {
+  width: 100%;
+}
+
+.inventory-type-tabs :deep(.el-tabs__header) {
+  margin: 0;
+}
+
+.inventory-type-tabs :deep(.el-tabs__nav-wrap::after) {
+  display: none;
+}
+
+.inventory-type-tabs :deep(.el-tabs__item) {
+  height: 40px;
+  padding: 0 22px;
+  font-weight: 600;
+}
+
 .part-inventory-query {
   row-gap: 0;
 }

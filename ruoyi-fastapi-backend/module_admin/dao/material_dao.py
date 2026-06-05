@@ -148,6 +148,31 @@ class MaterialDao:
         return list(result.scalars().all())
 
     @classmethod
+    async def get_stock_by_mold_part_no(cls, db: AsyncSession, mold_no: str, part_no: str) -> list[dict[str, Any]]:
+        """通过模具编号+零件编号查询物料库存（join mold/part 表匹配字符串编号）"""
+        await cls.ensure_schema(db)
+        bound_part = aliased(Part)
+        result = await db.execute(
+            select(
+                Material.id,
+                Material.material_no,
+                Material.material_name,
+                Material.stock_quantity,
+                Material.specification,
+            )
+            .select_from(Material)
+            .outerjoin(Mold, and_(Material.mold_id == Mold.id, Mold.is_deleted == 0))
+            .outerjoin(bound_part, and_(Material.part_id == bound_part.id, bound_part.is_deleted == 0))
+            .where(
+                Material.is_deleted == 0,
+                Material.status == 'active',
+                func.upper(func.trim(Mold.mold_no)) == func.upper(func.trim(mold_no)),
+                func.upper(func.trim(bound_part.part_no)) == func.upper(func.trim(part_no)),
+            )
+        )
+        return [dict(row) for row in result.mappings().all()]
+
+    @classmethod
     async def get_latest_material_no_by_prefix(cls, db: AsyncSession, prefix: str) -> str | None:
         await cls.ensure_schema(db)
         if not str(prefix or '').strip():

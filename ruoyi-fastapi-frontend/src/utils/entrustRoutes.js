@@ -1,1 +1,9 @@
-export const ENTRUST_CHAT_PATH = '/outsource/chat'
+export const ENTRUST_BASE_PATH = '/outsource'
+export const ENTRUST_CHAT_PATH = `${ENTRUST_BASE_PATH}/chat`
+export const ENTRUST_MY_ORDER_PATH = `${ENTRUST_BASE_PATH}/my-order`
+export const ENTRUST_MATERIAL_RECEIPT_PATH = `${ENTRUST_BASE_PATH}/material-receipt`
+export const ENTRUST_PRODUCT_SHIP_PATH = `${ENTRUST_BASE_PATH}/product-ship`
+export const ENTRUST_PROCESSOR_DRAWING_PATH = `${ENTRUST_BASE_PATH}/processor-drawing`
+export const ENTRUST_PROCESSOR_INQUIRY_PATH = `${ENTRUST_BASE_PATH}/processor-inquiry`
+export const ENTRUST_PROCESSOR_EXCEPTION_PATH = `${ENTRUST_BASE_PATH}/processor-exception`
+export const ENTRUST_PROCESSOR_PATH = `${ENTRUST_BASE_PATH}/processor`

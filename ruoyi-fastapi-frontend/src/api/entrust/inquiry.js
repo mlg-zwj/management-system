@@ -86,6 +86,15 @@ export function awardInquiry(inquiryId, quotationId) {
   })
 }
 
+// 更新询价单交付日期
+export function updateDeliveryDate(inquiryId, deliveryDate) {
+  return request({
+    url: '/entrust/inquiry/' + inquiryId + '/delivery-date',
+    method: 'put',
+    params: { delivery_date: deliveryDate }
+  })
+}
+
 // 按加工方直接发工单（无需加工方报价）
 export function assignOrderBySupplier(projectId, data) {
   return request({

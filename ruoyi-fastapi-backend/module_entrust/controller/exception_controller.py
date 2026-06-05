@@ -11,7 +11,7 @@ from common.router import APIRouterPro
 from common.vo import DataResponseModel, PageResponseModel
 from utils.response_util import ResponseUtil
 from module_entrust.service.exception_service import ExceptionService
-from module_entrust.entity.do.entrust_do import EntrustOutsourceOrder
+from module_entrust.entity.do.entrust_do import EntrustOutsourceOrder, EntrustOutsourceRequest
 from module_entrust.service.supplier_service import SupplierService
 from sqlalchemy import select
 
@@ -26,15 +26,13 @@ exception_controller = APIRouterPro(
 
 class ExceptionCreate(BaseModel):
     order_id: int = Field(..., description='关联工单ID')
+    mold_code: str | None = Field(default=None, description='模具编号')
     part_no: str | None = Field(default=None, description='关联零件编号')
-    exception_type: str = Field(..., description='异常类型')
-    severity: str = Field(default='normal', description='严重程度')
-    title: str = Field(..., min_length=1, max_length=255, description='异常标题')
     description: str | None = Field(default=None, description='详细描述')
-    stage: str | None = Field(default=None, description='所处阶段')
     reporter_name: str | None = Field(default=None, description='上报人')
     reporter_contact: str | None = Field(default=None, description='联系方式')
     images: list[str] = Field(default_factory=list, description='图片URL列表')
+    is_delay: str = Field(default='no', description='是否延期: yes/no')
     new_deadline: date | None = Field(default=None, description='延期后的新交期')
     reporter_role: str = Field(default='processor', description='上报方角色')
 
@@ -57,7 +55,18 @@ async def get_orders_for_select(
         stmt = stmt.where(EntrustOutsourceOrder.supplier_id == sup.id)
     stmt = stmt.order_by(EntrustOutsourceOrder.created_at.desc()).limit(100)
     orders = (await query_db.execute(stmt)).scalars().all()
-    return ResponseUtil.success(data=[{'id': o.id, 'order_no': o.order_no} for o in orders])
+    result = []
+    for o in orders:
+        item = {'id': o.id, 'order_no': o.order_no}
+        # 查询关联询价单的 scope_json，提取模具号/零件号
+        if o.request_id:
+            req = (await query_db.execute(
+                select(EntrustOutsourceRequest.scope_json).where(EntrustOutsourceRequest.id == o.request_id)
+            )).scalar_one_or_none()
+            if req:
+                item['scope_json'] = req
+        result.append(item)
+    return ResponseUtil.success(data=result)
 
 
 @exception_controller.get('/list', summary='异常列表', response_model=PageResponseModel)
@@ -82,12 +91,13 @@ async def list_exceptions(
     result = []
     for r in rows:
         item = {
-            'id': r.id, 'order_id': r.order_id, 'part_no': r.part_no,
-            'exception_type': r.exception_type, 'severity': r.severity,
-            'title': r.title, 'description': r.description,
-            'stage': r.stage, 'reporter_name': r.reporter_name,
+            'id': r.id, 'order_id': r.order_id, 'mold_code': r.mold_code,
+            'part_no': r.part_no,
+            'description': r.description,
+            'reporter_name': r.reporter_name,
             'reporter_contact': r.reporter_contact,
             'images': r.images, 'new_deadline': str(r.new_deadline) if r.new_deadline else None,
+            'is_delay': 'yes' if r.new_deadline else 'no',
             'reporter_role': r.reporter_role, 'status': r.status,
             'resolution': r.resolution,
             'created_at': r.created_at.isoformat() if r.created_at else None,

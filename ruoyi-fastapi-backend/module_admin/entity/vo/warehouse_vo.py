@@ -5,37 +5,45 @@ from pydantic.alias_generators import to_camel
 
 
 class WarehouseModel(BaseModel):
-    model_config = ConfigDict(alias_generator=to_camel, from_attributes=True)
+    model_config = ConfigDict(alias_generator=to_camel, from_attributes=True, populate_by_name=True)
 
-    id: int | None = Field(default=None, description='主键')
-    warehouse_no: str | None = Field(default=None, description='仓库编号')
-    warehouse_name: str | None = Field(default=None, description='仓库名称')
-    warehouse_type: int | None = Field(default=1, description='仓库类型')
-    location: str | None = Field(default=None, description='仓库位置')
-    manager_id: int | None = Field(default=None, description='负责人ID')
-    manager_name: str | None = Field(default=None, description='负责人姓名')
-    phone: str | None = Field(default=None, description='联系电话')
-    status: int | None = Field(default=1, description='状态')
-    remark: str | None = Field(default=None, description='备注')
-    created_by: int | None = Field(default=None, description='创建人')
-    created_at: datetime | None = Field(default=None, description='创建时间')
-    updated_by: int | None = Field(default=None, description='更新人')
-    updated_at: datetime | None = Field(default=None, description='更新时间')
-    is_deleted: int | None = Field(default=0, description='软删除标记')
+    id: int | None = Field(default=None, description='primary key')
+    warehouse_no: str | None = Field(default=None, description='warehouse no')
+    warehouse_name: str | None = Field(default=None, description='warehouse name')
+    warehouse_type: int | None = Field(default=1, description='legacy warehouse type')
+    warehouse_kind: str | None = Field(default='physical', description='physical/virtual')
+    business_scope: str | None = Field(default='general', description='material/part/general')
+    default_inventory_type: str | None = Field(default=None, description='semi_finished/finished')
+    location_enabled: int | None = Field(default=1, description='0/1')
+    is_system: int | None = Field(default=0, description='0/1')
+    location: str | None = Field(default=None, description='warehouse location')
+    manager_id: int | None = Field(default=None, description='manager id')
+    manager_name: str | None = Field(default=None, description='manager name')
+    phone: str | None = Field(default=None, description='phone')
+    status: int | None = Field(default=1, description='status')
+    remark: str | None = Field(default=None, description='remark')
+    created_by: int | None = Field(default=None, description='created by')
+    created_at: datetime | None = Field(default=None, description='created at')
+    updated_by: int | None = Field(default=None, description='updated by')
+    updated_at: datetime | None = Field(default=None, description='updated at')
+    is_deleted: int | None = Field(default=0, description='soft delete flag')
 
 
 class WarehouseQueryModel(WarehouseModel):
-    warehouse_type: int | None = Field(default=None, description='仓库类型')
-    status: int | None = Field(default=None, description='状态')
-    begin_time: str | None = Field(default=None, description='开始时间')
-    end_time: str | None = Field(default=None, description='结束时间')
+    warehouse_type: int | None = Field(default=None, description='legacy warehouse type')
+    warehouse_kind: str | None = Field(default=None, description='physical/virtual')
+    business_scope: str | None = Field(default=None, description='material/part/general')
+    default_inventory_type: str | None = Field(default=None, description='semi_finished/finished')
+    status: int | None = Field(default=None, description='status')
+    begin_time: str | None = Field(default=None, description='begin time')
+    end_time: str | None = Field(default=None, description='end time')
 
 
 class WarehousePageQueryModel(WarehouseQueryModel):
-    page_num: int = Field(default=1, description='当前页码')
-    page_size: int = Field(default=10, description='每页记录数')
+    page_num: int = Field(default=1, description='page number')
+    page_size: int = Field(default=10, description='page size')
 
 
 class DeleteWarehouseModel(BaseModel):
-    model_config = ConfigDict(alias_generator=to_camel)
-    ids: str = Field(description='需要删除的仓库ID列表')
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+    ids: str = Field(description='ids')

@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from common.vo import PageModel
 from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
+from module_admin.dao.purchase_request_detail_scrap_decision_dao import PurchaseRequestDetailScrapDecisionDao
 from module_admin.dao.purchase_request_split_group_dao import PurchaseRequestSplitGroupDao
 from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
@@ -63,6 +64,36 @@ class PurchaseRequestService:
         if not normalized:
             return None
         return cls.PROCUREMENT_META_LABELS.get(normalized, value)
+
+    @classmethod
+    def _is_design_upload_request(cls, purchase_request) -> bool:
+        return getattr(purchase_request, 'source_system', None) == 'design_upload'
+
+    @classmethod
+    def _assert_not_design_upload_request_for_legacy_mutation(cls, purchase_request, action_label: str) -> None:
+        if cls._is_design_upload_request(purchase_request):
+            raise ValueError(f'设计上传单不能在采购申请中{action_label}，请在设计订单或采购审批流程中处理')
+
+    @classmethod
+    async def _release_active_scrap_decisions_for_details(
+        cls,
+        db: AsyncSession,
+        detail_ids: list[int],
+        user_id: int | None = None,
+        *,
+        release_reason: str = '采购申请删除释放闲置料占用',
+    ) -> None:
+        normalized_detail_ids = [int(detail_id) for detail_id in detail_ids if detail_id is not None]
+        if not normalized_detail_ids:
+            return
+        decisions = await PurchaseRequestDetailScrapDecisionDao.get_active_by_detail_ids(db, normalized_detail_ids)
+        for decision in decisions:
+            await DesignOrderService._release_scrap_decision(
+                db,
+                decision,
+                user_id,
+                release_reason=release_reason,
+            )
 
     @classmethod
     def _join_summary_values(cls, values: list[str]) -> str | None:
@@ -567,6 +598,7 @@ class PurchaseRequestService:
                 purchase_request = await PurchaseRequestDao.get_purchase_request_by_id(db, request_id)
                 if not purchase_request:
                     raise ValueError(f'采购申请不存在: {request_id}')
+                cls._assert_not_design_upload_request_for_legacy_mutation(purchase_request, '删除')
                 current_status = int(getattr(purchase_request, 'status', 0) or 0)
                 if current_status not in {0, 4}:
                     raise ValueError('只有待审批或已取消状态的采购申请允许删除')
@@ -575,6 +607,7 @@ class PurchaseRequestService:
                 bom_ids.update(int(detail.bom_id) for detail in detail_list if detail.bom_id is not None)
             await PurchaseRequestDetailService.assert_no_related_order_details(db, detail_ids)
             if detail_ids:
+                await cls._release_active_scrap_decisions_for_details(db, detail_ids)
                 await PurchaseRequestDetailService.cleanup_stage4_artifacts_for_details(db, detail_ids)
                 await PurchaseRequestDetailDao.delete_purchase_request_detail_dao(db, detail_ids)
             await PurchaseRequestSplitGroupDao.delete_groups_by_request_ids(db, request_ids)
@@ -630,6 +663,7 @@ class PurchaseRequestService:
         purchase_request = await PurchaseRequestDao.get_purchase_request_by_id(db, purchase_request_id)
         if not purchase_request:
             raise ValueError('采购申请不存在')
+        cls._assert_not_design_upload_request_for_legacy_mutation(purchase_request, '取消')
         if purchase_request.status not in [
             PurchaseStatusRegistry.REQUEST_STATUS_PENDING,
             PurchaseStatusRegistry.REQUEST_STATUS_APPROVED,

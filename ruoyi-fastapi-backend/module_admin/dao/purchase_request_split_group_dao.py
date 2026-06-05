@@ -82,8 +82,9 @@ class PurchaseRequestSplitGroupDao:
         now = datetime.now()
         for group in groups:
             request_nos = group.get('request_nos') or []
+            effective_group_status = group.get('group_status') or PurchaseStatusRegistry.GROUP_STATUS_PENDING_SUPPLIER_CONFIRM
             flow_fields = UnifiedProcurementFlowService.build_group_flow_fields(
-                group_status=PurchaseStatusRegistry.GROUP_STATUS_PENDING_SUPPLIER_CONFIRM,
+                group_status=effective_group_status,
                 has_order=False,
                 has_delivery=False,
                 has_arrival=False,
@@ -103,7 +104,7 @@ class PurchaseRequestSplitGroupDao:
                 category_name=group.get('category_name'),
                 match_rule_ids=group.get('match_rule_ids') or [],
                 split_status=group.get('split_status') or 'grouped',
-                group_status=PurchaseStatusRegistry.GROUP_STATUS_PENDING_SUPPLIER_CONFIRM,
+                group_status=effective_group_status,
                 current_stage_code=flow_fields['current_stage_code'],
                 stage_snapshot=flow_fields['stage_snapshot'],
                 abnormal_flag=flow_fields['abnormal_flag'],
@@ -184,8 +185,9 @@ class PurchaseRequestSplitGroupDao:
     ) -> dict:
         now = datetime.now()
         request_nos = group.get('request_nos') or []
+        effective_group_status = group.get('group_status') or PurchaseStatusRegistry.GROUP_STATUS_PENDING_SUPPLIER_CONFIRM
         flow_fields = UnifiedProcurementFlowService.build_group_flow_fields(
-            group_status=PurchaseStatusRegistry.GROUP_STATUS_PENDING_SUPPLIER_CONFIRM,
+            group_status=effective_group_status,
             has_order=False,
             has_delivery=False,
             has_arrival=False,
@@ -205,7 +207,7 @@ class PurchaseRequestSplitGroupDao:
             category_name=group.get('category_name'),
             match_rule_ids=group.get('match_rule_ids') or [],
             split_status=group.get('split_status') or 'grouped',
-            group_status=group.get('group_status') or PurchaseStatusRegistry.GROUP_STATUS_PENDING_SUPPLIER_CONFIRM,
+            group_status=effective_group_status,
             current_stage_code=flow_fields['current_stage_code'],
             stage_snapshot=flow_fields['stage_snapshot'],
             abnormal_flag=flow_fields['abnormal_flag'],
@@ -229,6 +231,12 @@ class PurchaseRequestSplitGroupDao:
             suggested_price=float(group.get('suggested_price')) if group.get('suggested_price') is not None else None,
             final_confirmed_price=float(group.get('final_confirmed_price')) if group.get('final_confirmed_price') is not None else None,
             pricing_remark=group.get('pricing_remark'),
+            decision_confirmed_by=operator_id
+            if effective_group_status == PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED
+            else None,
+            decision_confirmed_at=now
+            if effective_group_status == PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED
+            else None,
             source_group_id=cls._optional_int(group.get('source_group_id')),
             source_order_id=cls._optional_int(group.get('source_order_id')),
             source_order_no=group.get('source_order_no'),
@@ -419,6 +427,32 @@ class PurchaseRequestSplitGroupDao:
             .values(
                 snapshot_supplier_id=int(supplier_id),
                 snapshot_supplier_name=supplier_name,
+            )
+        )
+
+    @classmethod
+    async def update_group_detail_price_snapshot(
+        cls,
+        db: AsyncSession,
+        *,
+        group_id: int,
+        request_detail_id: int,
+        supplier_id: int,
+        supplier_name: str | None,
+        unit_price: float,
+        total_price: float,
+    ) -> None:
+        await db.execute(
+            update(PurchaseRequestSplitGroupDetail)
+            .where(
+                PurchaseRequestSplitGroupDetail.group_id == int(group_id),
+                PurchaseRequestSplitGroupDetail.request_detail_id == int(request_detail_id),
+            )
+            .values(
+                snapshot_supplier_id=int(supplier_id),
+                snapshot_supplier_name=supplier_name,
+                unit_price=float(unit_price),
+                total_price=float(total_price),
             )
         )
 

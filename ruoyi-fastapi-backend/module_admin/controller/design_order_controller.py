@@ -13,6 +13,7 @@ from common.vo import DataResponseModel, DynamicResponseModel, PageResponseModel
 from module_admin.entity.vo.design_order_vo import (
     DesignOrderDetailModel,
     DesignOrderItemDetailModel,
+    DesignOrderItemScrapDecisionModel,
     DesignOrderItemUpdateModel,
     DesignOrderModel,
     DesignOrderPageQueryModel,
@@ -60,6 +61,96 @@ async def get_design_order_detail(
     result = await DesignOrderService.get_design_order_detail_services(query_db, request_id)
     logger.info("获取设计订单详情成功")
     return ResponseUtil.success(data=result)
+
+
+@design_order_controller.delete(
+    "/{request_id}",
+    summary="删除设计订单",
+    response_model=DataResponseModel[dict],
+    dependencies=[UserInterfaceAuthDependency("design:order:edit")],
+)
+@Log(title="设计订单删除", business_type=BusinessType.DELETE)
+async def delete_design_order(
+    request: Request,
+    request_id: int,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await DesignOrderService.delete_design_order_services(
+        query_db,
+        request_id,
+        current_user.user.user_id if current_user and current_user.user else None,
+    )
+    logger.info("删除设计订单成功")
+    return ResponseUtil.success(data=result, msg="删除成功")
+
+
+@design_order_controller.post(
+    "/{request_id}/approve",
+    summary="设计主管确认设计订单并转采购审批",
+    response_model=DataResponseModel[dict],
+    dependencies=[UserInterfaceAuthDependency("design:order:edit")],
+)
+@Log(title="设计订单转采购审批", business_type=BusinessType.UPDATE)
+async def approve_design_order(
+    request: Request,
+    request_id: int,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await DesignOrderService.approve_design_order_services(
+        query_db,
+        request_id,
+        current_user.user.user_id if current_user and current_user.user else None,
+    )
+    logger.info("设计订单转采购审批成功")
+    return ResponseUtil.success(data=result, msg="已转采购审批")
+
+
+@design_order_controller.post(
+    "/item/{detail_id}/scrap-decision",
+    summary="保存设计订单明细闲置料决策",
+    response_model=DataResponseModel[dict],
+    dependencies=[UserInterfaceAuthDependency("design:order:edit")],
+)
+@Log(title="设计订单闲置料决策", business_type=BusinessType.UPDATE)
+async def save_design_order_item_scrap_decision(
+    request: Request,
+    detail_id: int,
+    model: DesignOrderItemScrapDecisionModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await DesignOrderService.save_scrap_decision_services(
+        query_db,
+        detail_id,
+        model,
+        current_user.user.user_id if current_user and current_user.user else None,
+    )
+    logger.info("保存设计订单明细闲置料决策成功")
+    return ResponseUtil.success(data=result, msg="保存成功")
+
+
+@design_order_controller.post(
+    "/item/{detail_id}/scrap-release",
+    summary="释放设计订单明细闲置料占用",
+    response_model=DataResponseModel[dict],
+    dependencies=[UserInterfaceAuthDependency("design:order:edit")],
+)
+@Log(title="设计订单闲置料释放", business_type=BusinessType.UPDATE)
+async def release_design_order_item_scrap_decision(
+    request: Request,
+    detail_id: int,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await DesignOrderService.release_scrap_decision_services(
+        query_db,
+        detail_id,
+        current_user.user.user_id if current_user and current_user.user else None,
+    )
+    logger.info("释放设计订单明细闲置料占用成功")
+    return ResponseUtil.success(data=result, msg="释放成功")
 
 
 @design_order_controller.put(

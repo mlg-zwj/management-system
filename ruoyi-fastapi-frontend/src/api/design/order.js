@@ -15,10 +15,39 @@ export function getDesignOrderDetail(requestId) {
   });
 }
 
+export function approveDesignOrder(requestId) {
+  return request({
+    url: `/design/order/${requestId}/approve`,
+    method: "post",
+  });
+}
+
+export function deleteDesignOrder(requestId) {
+  return request({
+    url: `/design/order/${requestId}`,
+    method: "delete",
+  });
+}
+
 export function updateDesignOrderItem(detailId, data) {
   return request({
     url: `/design/order/item/${detailId}`,
     method: "put",
     data,
+  });
+}
+
+export function saveDesignOrderItemScrapDecision(detailId, data) {
+  return request({
+    url: `/design/order/item/${detailId}/scrap-decision`,
+    method: "post",
+    data,
+  });
+}
+
+export function releaseDesignOrderItemScrapDecision(detailId) {
+  return request({
+    url: `/design/order/item/${detailId}/scrap-release`,
+    method: "post",
   });
 }

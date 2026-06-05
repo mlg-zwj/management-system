@@ -72,7 +72,7 @@ class EntrustProject(Base):
     confirmed_at = Column(DateTime, comment='确认时间')
     created_at = Column(DateTime, default=datetime.now, comment='创建时间')
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, comment='更新时间')
-    drawing_status = Column(String(32), default='none', comment='拆图状态：none/splitting/done/error')
+    drawing_status = Column(String(32), default='none', comment='拆图状态：none/splitting/done/partial/error')
     drawing_message = Column(Text, default=None, comment='拆图结果信息')
     outsource_type = Column(String(32), default='part', comment='委外类型：part/operation')
 
@@ -250,6 +250,7 @@ class EntrustOutsourceRequest(Base):
     inquiry_date = Column(Date, comment='询价日期')
     delivery_date = Column(Date, comment='交付日期')
     material_preparation = Column(String(32), default='our_side', comment='备料情况：our_side-我方备料 supplier-加工方备料')
+    merged_drawing_path = Column(String(512), comment='合并图纸文件路径')
 
 
 class EntrustInvitation(Base):
@@ -287,6 +288,26 @@ class EntrustQuotation(Base):
     created_at = Column(DateTime, default=datetime.now, comment='创建时间')
 
 
+class EntrustQuotationHistory(Base):
+    """报价历史（同一邀请再次报价时归档上一版）"""
+    __tablename__ = 'entrust_quotation_history'
+    __table_args__ = {'comment': '委外报价历史'}
+
+    id = Column(Integer, primary_key=True, autoincrement=True, comment='主键')
+    invitation_id = Column(Integer, nullable=False, comment='邀请ID')
+    project_id = Column(Integer, comment='项目ID')
+    supplier_id = Column(Integer, comment='加工方ID')
+    source_quotation_id = Column(Integer, comment='被归档的报价单ID')
+    unit_price = Column(Numeric(14, 2), comment='单价')
+    lead_time_days = Column(Integer, comment='交期(天)')
+    note = Column(Text, comment='备注')
+    lines_json = Column(JSONB, comment='逐项报价明细')
+    submitted_by = Column(BigInteger, comment='报价人')
+    submitted_at = Column(DateTime, comment='原报价时间')
+    archived_at = Column(DateTime, nullable=False, default=datetime.now, comment='归档时间')
+    created_at = Column(DateTime, default=datetime.now, comment='创建时间')
+
+
 class EntrustOutsourceOrder(Base):
     """委外工单"""
     __tablename__ = 'entrust_outsource_orders'
@@ -316,6 +337,7 @@ class EntrustOutsourceOrder(Base):
     created_by = Column(BigInteger, comment='创建人')
     created_at = Column(DateTime, default=datetime.now, comment='创建时间')
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, comment='更新时间')
+    outsource_type = Column(String(20), default='part', comment='委外类型：part-零件委外 operation-工序委外')
 
 
 class EntrustOrderPart(Base):
@@ -351,6 +373,12 @@ class EntrustMaterialShipment(Base):
     remark = Column(Text)
     created_by = Column(BigInteger)
     created_at = Column(DateTime, default=datetime.now)
+    source_type = Column(String(32), nullable=False, default='material_stock', comment='供料来源：material_stock/semi_finished_stock/purchase_direct')
+    ship_to_name = Column(String(255), comment='送货目标-公司名（采购直发时为加工商）')
+    ship_to_address = Column(Text, comment='送货目标-完整地址')
+    ship_to_contact = Column(String(64), comment='送货目标-联系人')
+    ship_to_phone = Column(String(32), comment='送货目标-电话')
+    delivery_status = Column(String(32), default='shipped', comment='发货状态：shipped=已发货/pending=待供应商发货')
 
 
 class EntrustMaterialShipmentLine(Base):
@@ -382,6 +410,12 @@ class EntrustProductShipment(Base):
     ship_to = Column(Text)
     shipped_at = Column(DateTime)
     status = Column(String(32), nullable=False, default='in_transit')
+    outsource_type = Column(String(20), default='part', comment='委外类型：part/operation')
+    arrival_status = Column(String(32), default='pending_arrival_confirm', comment='到货确认状态')
+    arrival_confirmed_qty = Column(Integer, nullable=False, default=0, comment='累计到货确认数量')
+    arrival_exception_qty = Column(Integer, nullable=False, default=0, comment='累计到货异常数量')
+    inbound_received_qty = Column(Integer, nullable=False, default=0, comment='仓储已入库数量')
+    return_qty = Column(Integer, nullable=False, default=0, comment='已退回数量')
     remark = Column(Text)
     created_by = Column(BigInteger)
     created_at = Column(DateTime, default=datetime.now)
@@ -397,7 +431,13 @@ class EntrustProductShipmentLine(Base):
     order_part_id = Column(Integer, nullable=False)
     part_no = Column(String(64), nullable=False)
     part_name = Column(String(255))
+    mold_no = Column(String(64), comment='模具号')
+    is_end_operation = Column(Boolean, comment='是否最后一道工序')
     qty = Column(Integer, nullable=False, default=1)
+    arrival_confirmed_qty = Column(Integer, nullable=False, default=0, comment='累计到货确认数量')
+    arrival_exception_qty = Column(Integer, nullable=False, default=0, comment='累计到货异常数量')
+    inbound_received_qty = Column(Integer, nullable=False, default=0, comment='仓储已入库数量')
+    return_qty = Column(Integer, nullable=False, default=0, comment='已退回数量')
     receipt_status = Column(String(32), nullable=False, default='pending')
     received_qty = Column(Integer, nullable=False, default=0)
     received_at = Column(DateTime)
@@ -430,12 +470,13 @@ class EntrustDrawing(Base):
     mold_code = Column(String(64), nullable=False, comment='模具编号 如 M250247-P6')
     part_code = Column(String(64), nullable=False, comment='零件编号 如 DIE-10, B03')
     file_name = Column(String(255), nullable=False, comment='文件名 如 DIE-10_v2.dwg')
-    file_path = Column(String(512), nullable=False, comment='项目内相对路径')
+    file_path = Column(String(512), nullable=False, comment='项目内相对路径或本地绝对路径')
     file_size_kb = Column(Integer, comment='文件大小(KB)')
     version = Column(Integer, nullable=False, default=1, comment='版本号')
     is_latest = Column(Boolean, nullable=False, default=True, comment='是否最新版')
-    source_type = Column(String(32), default='auto_split', comment='来源：auto_split/manual')
+    source_type = Column(String(32), default='auto_split', comment='来源：auto_split/manual/preview_image')
     split_at = Column(DateTime, comment='拆分/上传时间')
+    file_3d = Column(String(512), comment='3D图纸相对路径（如 3D/M250238-P2.prt）')
     status = Column(String(32), default='available', comment='状态：available/unavailable')
     remark = Column(Text, comment='备注')
     created_at = Column(DateTime, default=datetime.now, comment='创建时间')
@@ -518,6 +559,7 @@ class EntrustUploadBatch(Base):
     status = Column(String(32), nullable=False, default='draft')
     project_id = Column(Integer)
     inquiry_id = Column(Integer)
+    source_system = Column(String(32), comment='来源系统：mold-scheduling / excel_upload')
     remark = Column(Text)
     created_by = Column(BigInteger)
     created_at = Column(DateTime, default=datetime.now)
@@ -555,9 +597,18 @@ class EntrustUploadLine(Base):
     required_receive_date = Column(Date)
     drawing_id = Column(Integer)
     excel_json = Column(JSONB)
+    # 排产直推字段
+    callback_ref = Column(String(128), comment='排产侧关联键（幂等去重）')
+    is_first_operation = Column(Boolean, comment='是否第一道工序')
+    is_end_operation = Column(Boolean, comment='是否最后一道工序')
+    outbound_source_type = Column(String(32), comment='material/semi_finished')
+    completed_operations = Column(JSONB, comment='已完成工序')
+    pending_operations = Column(JSONB, comment='待加工工序')
+    outsource_operations = Column(JSONB, comment='委外工序')
     remark = Column(Text)
     created_at = Column(DateTime, default=datetime.now)
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
+
 
 
 class EntrustException(Base):
@@ -567,6 +618,7 @@ class EntrustException(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     order_id = Column(Integer, nullable=False, comment='关联工单ID')
+    mold_code = Column(String(64), comment='模具编号')
     part_no = Column(String(64), comment='关联零件编号')
     exception_type = Column(String(32), nullable=False, comment='异常类型')
     severity = Column(String(16), nullable=False, default='normal', comment='严重程度')

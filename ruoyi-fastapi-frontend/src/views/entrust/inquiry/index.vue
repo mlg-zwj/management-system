@@ -5,12 +5,44 @@
       </el-row>
 
       <!-- 主表：按项目分组 -->
-      <el-table ref="groupedTableRef" v-loading="loading" :data="groupedList" @expand-change="handleExpandChange">
+      <el-table ref="groupedTableRef" v-loading="loading" :data="groupedList" @expand-change="handleExpandChange" :row-class-name="rowClassName">
          <el-table-column type="expand">
             <template #default="scope">
                <div style="padding: 12px 20px">
                   <div style="font-weight:bold;margin-bottom:8px">加工方报价排名</div>
-                  <el-table :data="scope.row.suppliers" border size="small">
+                  <el-table :data="scope.row.suppliers" border size="small" row-key="supplier_id">
+                     <el-table-column type="expand" width="40">
+                        <template #default="s">
+                           <div v-if="s.row.quote_history && s.row.quote_history.length" style="padding:8px 12px 8px 48px">
+                              <div style="font-weight:600;margin-bottom:6px;color:#606266">历史报价</div>
+                              <el-table :data="s.row.quote_history" border size="small">
+                                 <el-table-column label="报价时间" width="160" align="center">
+                                    <template #default="h">
+                                       {{ h.row.quoted_at ? String(h.row.quoted_at).replace('T',' ').substring(0,16) : '-' }}
+                                    </template>
+                                 </el-table-column>
+                                 <el-table-column label="报价总额" width="120" align="center">
+                                    <template #default="h">
+                                       <span v-if="h.row.unit_price" style="color:#909399">¥{{ h.row.unit_price }}</span>
+                                       <span v-else>-</span>
+                                    </template>
+                                 </el-table-column>
+                                 <el-table-column label="备注" prop="note" min-width="120" :show-overflow-tooltip="true" />
+                                 <el-table-column label="报价明细" min-width="200">
+                                    <template #default="h">
+                                       <template v-if="h.row.lines_json && h.row.lines_json.length">
+                                          <span v-for="(line, idx) in h.row.lines_json" :key="idx" style="margin-right:12px">
+                                             {{ line.part_name || line.part_no }}：¥{{ line.total_price || 0 }}
+                                          </span>
+                                       </template>
+                                       <span v-else style="color:#999">-</span>
+                                    </template>
+                                 </el-table-column>
+                              </el-table>
+                           </div>
+                           <div v-else style="padding:8px 48px;color:#999;font-size:13px">暂无历史报价</div>
+                        </template>
+                     </el-table-column>
                      <el-table-column label="排名" width="70" align="center">
                         <template #default="s">
                            <span v-if="s.row.rank" style="font-weight:bold;color:#409EFF">#{{ s.row.rank }}</span>
@@ -31,10 +63,18 @@
                            <span v-else style="color:#999">-</span>
                         </template>
                      </el-table-column>
-                     <el-table-column label="交付日期" width="120" align="center">
+                     <el-table-column label="交付日期" width="160" align="center">
                         <template #default="s">
-                           <span v-if="s.row.delivery_date">{{ s.row.delivery_date }}</span>
-                           <span v-else style="color:#999">-</span>
+                           <el-date-picker
+                              v-model="s.row.delivery_date"
+                              type="date"
+                              value-format="YYYY-MM-DD"
+                              placeholder="选择日期"
+                              size="small"
+                              style="width:130px"
+                              :clearable="true"
+                              @change="onDeliveryDateChange(s.row)"
+                           />
                         </template>
                      </el-table-column>
                      <el-table-column label="状态" width="110" align="center">
@@ -68,15 +108,36 @@
                      <el-table-column label="备注" width="140" :show-overflow-tooltip="true">
                         <template #default="s">{{ s.row.note || '-' }}</template>
                      </el-table-column>
-                     <el-table-column label="操作" width="250" align="center">
+                     <el-table-column label="操作" width="300" align="center">
                         <template #default="s">
-                           <el-button link type="primary" @click="doAward(scope.row, s.row)" v-if="s.row.unit_price && !scope.row.has_order">确认下单</el-button>
-                           <el-tag v-if="scope.row.has_order" type="success" size="small" style="margin-right:8px">已下单</el-tag>
+                           <el-button
+                              link type="primary"
+                              @click="doAward(scope.row, s.row)"
+                              v-if="canAward && s.row.unit_price && !s.row.has_effective_order"
+                           >确认下单</el-button>
+                           <el-tooltip
+                              v-else-if="canAward && s.row.unit_price && s.row.has_effective_order"
+                              :content="s.row.award_blocked_reason || '已存在有效订单，暂不可重复下单'"
+                              placement="top"
+                           >
+                              <span class="award-disabled-tip">不可下单</span>
+                           </el-tooltip>
+                           <el-tag v-if="s.row.has_effective_order" type="warning" size="small" style="margin-right:8px">已有有效订单</el-tag>
                            <el-button link type="warning" @click="goChat(s.row)">对话</el-button>
                            <el-button link type="primary" @click="exportQuotationForSupplier(scope.row, s.row)" v-if="s.row.lines_json && s.row.lines_json.length">导出报价单</el-button>
                         </template>
                      </el-table-column>
                   </el-table>
+
+                  <div style="margin-top: 16px">
+                     <div style="font-weight:bold;margin-bottom:8px">项目图纸</div>
+                     <EntrustDrawingBrowse
+                        :fixed-project-no="scope.row.project_no"
+                        :show-project-select="false"
+                        :page-size="20"
+                        table-size="small"
+                     />
+                  </div>
                </div>
             </template>
          </el-table-column>
@@ -95,6 +156,13 @@
                <span> / {{ scope.row.total_supplier_count }}</span>
             </template>
          </el-table-column>
+         <el-table-column label="下单状态" width="120" align="center">
+            <template #default="scope">
+               <el-tag v-if="scope.row.has_order" type="success" size="large" effect="dark">已下单</el-tag>
+               <el-tag v-else-if="scope.row.quoted_supplier_count > 0" type="warning" size="large" effect="dark">待下单</el-tag>
+               <el-tag v-else type="info" size="large">未报价</el-tag>
+            </template>
+         </el-table-column>
          <el-table-column label="最近询价时间" prop="latest_inquiry_at" width="180" align="center">
             <template #default="scope">
                {{ scope.row.latest_inquiry_at ? scope.row.latest_inquiry_at.replace('T', ' ').substring(0, 19) : '-' }}
@@ -102,7 +170,10 @@
          </el-table-column>
          <el-table-column label="操作" align="center" width="280" class-name="small-padding fixed-width">
             <template #default="scope">
-               <el-button link type="primary" icon="Trophy" @click="handleAward(scope.row)" v-if="!scope.row.has_order">确认下单</el-button>
+               <el-button link type="primary" icon="Trophy" @click="handleAward(scope.row)" v-if="canAward && !scope.row.has_order">展开比价下单</el-button>
+               <el-tooltip v-else-if="canAward && scope.row.has_order" content="该项目已有加工方存在有效订单，请在列表中查看各加工方状态" placement="top">
+                  <span class="award-disabled-tip">已有有效订单</span>
+               </el-tooltip>
                <el-button link type="primary" icon="Refresh" @click="refreshGroup(scope.row)">刷新</el-button>
                <el-button link type="primary" icon="Download" @click="exportInquiryXlsx(scope.row)">导出询价单</el-button>
                <el-button link type="warning" icon="Picture" @click="openDrawingPanel(scope.row)">图纸</el-button>
@@ -112,39 +183,45 @@
 
       <pagination v-show="total > 0" :total="total" v-model:page="queryParams.page_num" v-model:limit="queryParams.page_size" @pagination="getList" />
 
-      <!-- 图纸下载面板（按零件匹配） -->
-      <el-dialog title="图纸下载" v-model="drawingPanelOpen" width="700px" append-to-body>
-         <el-table :data="drawingPanelParts" border size="small" v-if="drawingPanelParts.length">
-            <el-table-column label="零件编号" prop="part_no" width="120" />
-            <el-table-column label="零件名称" prop="part_name" :show-overflow-tooltip="true" />
-            <el-table-column label="匹配图纸" width="100" align="center">
-               <template #default="scope">
-                  <span v-if="scope.row._matchedDrawing">{{ scope.row._matchedDrawing.part_code }}</span>
-                  <span v-else style="color:#999">-</span>
-               </template>
-            </el-table-column>
-            <el-table-column label="图纸" width="80" align="center">
-               <template #default="scope">
-                  <el-button v-if="scope.row._matchedDrawing" link type="primary" icon="Download" @click="downloadDrawing(scope.row._matchedDrawing.id)">下载</el-button>
-                  <span v-else style="color:#999">无</span>
-               </template>
-            </el-table-column>
-         </el-table>
-         <div v-else style="text-align:center;color:#999;padding:20px">暂无零件数据</div>
-      </el-dialog>
+      <!-- 图纸查看抽屉 -->
+      <el-drawer
+         v-model="drawingDrawerOpen"
+         :title="drawingDrawerTitle"
+         size="85%"
+         destroy-on-close
+         append-to-body
+      >
+         <EntrustDrawingBrowse
+            v-if="drawingDrawerOpen"
+            :fixed-project-no="drawingDrawerProjectNo"
+            :show-project-select="false"
+            :page-size="50"
+         />
+      </el-drawer>
    </div>
 </template>
 
 <script setup name="Inquiry">
-import { getGroupedInquiryList, awardInquiry } from "@/api/entrust/inquiry";
+import { getGroupedInquiryList, awardInquiry, updateDeliveryDate } from "@/api/entrust/inquiry";
 import { useRouter, useRoute } from 'vue-router'
-import { ref, onActivated, onDeactivated, onMounted } from 'vue'
+import { ref, computed, onActivated, onDeactivated, onMounted } from 'vue'
 import * as XLSX from 'xlsx-js-style'
 import { ENTRUST_CHAT_PATH } from '@/utils/entrustRoutes'
+import useUserStore from '@/store/modules/user'
+import EntrustDrawingBrowse from '@/components/EntrustDrawingBrowse/index.vue'
 
 const { proxy } = getCurrentInstance();
 const router = useRouter();
 const route = useRoute();
+const userStore = useUserStore();
+
+// 只有采购主管（及admin等）可以确认下单，采购人员无权下单
+const canAward = computed(() => {
+   const roles = userStore.roles || [];
+   if (roles.includes('purchase_manager') || roles.includes('admin')) return true;
+   if (roles.includes('purchase_user')) return false;
+   return true; // 其他角色默认允许
+});
 
 const groupedList = ref([]);
 const loading = ref(true);
@@ -177,7 +254,27 @@ function expandProjectFromQuery() {
    }
 }
 
+function rowClassName({ row }) {
+   if (row.has_order) return 'ordered-row'
+   if (row.quoted_supplier_count > 0) return 'pending-order-row'
+   return ''
+}
+
 function handleExpandChange(row, expandedRows) {}
+
+function onDeliveryDateChange(supplierRow) {
+   const requestId = supplierRow.request_id
+   if (!requestId) {
+      proxy.$modal.msgWarning('无法更新：缺少询价单信息')
+      return
+   }
+   const dateVal = supplierRow.delivery_date || ''
+   updateDeliveryDate(requestId, dateVal).then(() => {
+      proxy.$modal.msgSuccess('交付日期已更新')
+   }).catch(() => {
+      proxy.$modal.msgWarning('更新失败')
+   })
+}
 
 function handleAward(row) {
    if (groupedTableRef.value) {
@@ -190,6 +287,10 @@ function refreshGroup(row) {
 }
 
 function doAward(groupRow, supplier) {
+   if (supplier.has_effective_order) {
+      proxy.$modal.msgWarning(supplier.award_blocked_reason || '已存在有效订单，暂不可重复下单');
+      return;
+   }
    const inquiryId = supplier.request_id
    const quotationId = supplier.quotation_id
    if (!inquiryId || !quotationId) {
@@ -277,54 +378,16 @@ function mergeScopeJson(inquiries) {
    return allParts
 }
 
-// ---- 图纸下载面板（按零件匹配） ----
-const drawingPanelOpen = ref(false)
-const drawingPanelParts = ref([])
-
-/**
- * 前缀匹配：用零件编号去匹配图纸 part_code 前缀
- * part_no='A08' 能匹配 part_code='A08-M250082-P2'
- */
-function matchDrawingForPart(partNo, drawings) {
-   if (!partNo || !drawings || !drawings.length) return null
-   const upper = partNo.toUpperCase()
-   return drawings.find(d => (d.part_code || '').toUpperCase().startsWith(upper)) || null
-}
+// ---- 图纸查看 ----
+const drawingDrawerOpen = ref(false)
+const drawingDrawerProjectNo = ref('')
+const drawingDrawerTitle = computed(() =>
+   drawingDrawerProjectNo.value ? `项目图纸 · ${drawingDrawerProjectNo.value}` : '项目图纸'
+)
 
 function openDrawingPanel(row) {
-   const parts = mergeScopeJson(row.inquiries || [])
-   const drawings = row.project_drawings || []
-   drawingPanelParts.value = parts.map(p => ({
-      ...p,
-      _matchedDrawing: matchDrawingForPart(p.part_no, drawings),
-   }))
-   drawingPanelOpen.value = true
-}
-
-function downloadDrawing(drawingId) {
-   import('@/utils/auth').then(({ getToken }) => {
-      const baseURL = import.meta.env.VITE_APP_BASE_API
-      const token = getToken()
-      fetch(`${baseURL}/entrust/drawing/download/${drawingId}`, {
-         headers: { 'Authorization': `Bearer ${token}` }
-      }).then(res => {
-         if (!res.ok) throw new Error('下载失败')
-         const disposition = res.headers.get('Content-Disposition') || ''
-         const filename = disposition.match(/filename\*?=(?:UTF-8'')?["']?([^;"'\n]+)/)?.[1]
-            || disposition.match(/filename="?([^";\n]+)"?/)?.[1]
-            || 'drawing.dwg'
-         return res.blob().then(blob => ({ blob, filename: decodeURIComponent(filename) }))
-      }).then(({ blob, filename }) => {
-         const url = URL.createObjectURL(blob)
-         const a = document.createElement('a')
-         a.href = url
-         a.download = filename
-         a.click()
-         URL.revokeObjectURL(url)
-      }).catch(() => {
-         proxy.$modal.msgWarning('图纸下载失败')
-      })
-   })
+   drawingDrawerProjectNo.value = row.project_no || ''
+   drawingDrawerOpen.value = true
 }
 
 // ---- 导出询价单 ----
@@ -477,4 +540,19 @@ startPolling();
 <style scoped>
 .mr4 { margin-right: 4px; }
 .mb8 { margin-bottom: 8px; }
+.award-disabled-tip {
+  color: #c0c4cc;
+  font-size: 12px;
+  cursor: not-allowed;
+  margin-right: 8px;
+}
+</style>
+
+<style>
+.el-table .ordered-row {
+   background-color: #f0f9eb !important;
+}
+.el-table .pending-order-row {
+   background-color: #fdf6ec !important;
+}
 </style>

@@ -9,6 +9,32 @@ export function listDrawings(params) {
   })
 }
 
+/** 图纸库中所有模具编号（下拉选项） */
+export function listDrawingMoldCodes(params) {
+  return request({
+    url: '/entrust/drawing/mold-codes',
+    method: 'get',
+    params,
+  })
+}
+
+/** 委外项目下拉（图纸查看） */
+export function listDrawingProjectOptions() {
+  return request({
+    url: '/entrust/drawing/project-options',
+    method: 'get',
+  })
+}
+
+/** 图纸库零件编号（下拉选项，可按模具筛选） */
+export function listDrawingPartCodes(params) {
+  return request({
+    url: '/entrust/drawing/part-codes',
+    method: 'get',
+    params,
+  })
+}
+
 /** 加工方图纸列表（默认仅展示收到的询价相关模具） */
 export function listProcessorDrawings(params) {
   return request({
@@ -68,4 +94,14 @@ export function deleteDrawing(drawingId) {
     url: `/entrust/drawing/${drawingId}`,
     method: 'delete',
   })
+}
+
+/** 下载询价单合并图纸 */
+export function downloadMergedDrawingUrl(inquiryId) {
+  return `/entrust/inquiry/${inquiryId}/merged-drawing`
+}
+
+/** 下载3D图纸（PRT） */
+export function download3dDrawingUrl(drawingId) {
+  return `/entrust/drawing/download-3d/${drawingId}`
 }

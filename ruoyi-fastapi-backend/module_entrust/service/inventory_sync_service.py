@@ -43,9 +43,11 @@ _INSERT_SQL = text("""
 """)
 
 
-def _map_inventory_type(outsource_type: str) -> str:
-    """委外类型 → 库存类别"""
+def _map_inventory_type(outsource_type: str, is_end_operation: bool | None = None) -> str:
+    """委外类型 + 是否末道工序 → 库存类别"""
     if outsource_type == 'operation':
+        if is_end_operation is True:
+            return 'finished'
         return 'semi_finished'
     return 'finished'
 
@@ -76,6 +78,7 @@ async def sync_receipt_to_inventory(
     project_id: int | None,
     line_receipts: list[dict],
     user_id: int | None = None,
+    outsource_type: str | None = None,
 ) -> int:
     """
     确认收货后，将收货零件批量写入远程 part_inventory。
@@ -88,14 +91,13 @@ async def sync_receipt_to_inventory(
             logger.warning('[入库同步] 未配置 OUTSOURCE_DB 连接，跳过')
             return 0
 
-        inventory_type = _map_inventory_type('part')  # 默认
-        if project_id:
+        default_inventory_type = _map_inventory_type(outsource_type or 'part')
+        if project_id and not outsource_type:
             project = (await local_db.execute(
                 select(EntrustProject.outsource_type).where(EntrustProject.id == project_id)
             )).scalar_one_or_none()
             if project:
-                inventory_type = _map_inventory_type(project)
-        warehouse = _WAREHOUSE_MAP[inventory_type]
+                default_inventory_type = _map_inventory_type(project)
         delivery_no = tracking_no or ''
         source_no = order_no or ''
         now = datetime.now()
@@ -174,7 +176,7 @@ async def sync_receipt_to_inventory(
         for item in line_receipts:
             status = item.get('receipt_status', 'received')
             if status == 'problem':
-                continue  # 异常的不入库
+                continue
             received_qty = int(item.get('received_qty') or 0)
             if received_qty <= 0:
                 continue
@@ -189,7 +191,13 @@ async def sync_receipt_to_inventory(
             pno = line_info['part_no'] or ''
             pname = line_info['part_name'] or ''
 
-            # 查 accounting_process
+            is_end_operation = item.get('is_end_operation')
+            inventory_type = _map_inventory_type(
+                outsource_type or 'part',
+                is_end_operation if is_end_operation is not None else None,
+            )
+            warehouse = _WAREHOUSE_MAP[inventory_type]
+
             completed_op = ''
             if mold_no and pno:
                 completed_op = process_map.get((mold_no.upper().strip(), pno.upper().strip()), '')

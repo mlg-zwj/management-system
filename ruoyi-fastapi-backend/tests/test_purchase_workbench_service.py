@@ -209,6 +209,23 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIn('upper(procure_steel_long_fee_rule.material_mark) =', compiled_sql.lower())
         self.assertIn("upper('Cr12MoV')".lower(), compiled_sql.lower())
 
+    async def test_load_active_hardware_price_rows_matches_material_name_or_no(self):
+        db = _CaptureScalarExecuteDb()
+
+        await PurchaseWorkbenchService._load_active_hardware_price_rows(
+            db,
+            material_no='GP-20-120',
+            material_name='Guide Pin',
+        )
+
+        compiled_sql = str(db.statements[0].compile(compile_kwargs={'literal_binds': True}))
+        self.assertIn('procure_hardware_price', compiled_sql.lower())
+        self.assertIn('upper(procure_hardware_price.material_no)', compiled_sql.lower())
+
+    def test_hardware_business_type_accepts_sheet_and_category_codes(self):
+        self.assertTrue(PurchaseWorkbenchService._is_hardware_biz_type('hardware'))
+        self.assertTrue(PurchaseWorkbenchService._is_hardware_biz_type('hardware_standard'))
+
     def test_build_workbench_pending_detail_excludes_decision_price_fields(self):
         detail = PurchaseWorkbenchService._build_workbench_pending_detail(
             {
@@ -300,6 +317,93 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(candidates[0]['split_status'], 'grouped')
         self.assertFalse(candidates[0]['abnormal_flag'])
         self.assertIsNone(candidates[0]['abnormal_reason'])
+
+    def test_build_split_candidates_marks_hardware_without_price_for_pricing_review(self):
+        candidates = PurchaseWorkbenchService._build_split_candidates_from_workbench_rows(
+            [
+                {
+                    'detail_id': 502,
+                    'request_id': 9002,
+                    'request_no': 'PR9002',
+                    'quantity': 2,
+                    'ordered_quantity': 0,
+                    'remaining_quantity': 2,
+                    'weight': 0,
+                    'unit_price': None,
+                    'supplier_id': None,
+                    'supplier_name': None,
+                    'mold_id': None,
+                    'mold_no': 'M-9002',
+                    'material_no': 'GP-20-120',
+                    'material_name': 'Guide Pin',
+                    'material_mark': None,
+                    'material_category': 'hardware_standard',
+                    'receive_mode': 'company_warehouse',
+                    'receive_site_id': None,
+                    'receive_site_name': None,
+                    'receive_site_type': None,
+                    'receive_address_snapshot': None,
+                }
+            ]
+        )
+
+        self.assertEqual(candidates[0]['split_status'], 'pending_pricing_confirm')
+        self.assertTrue(candidates[0]['abnormal_flag'])
+        self.assertEqual(candidates[0]['abnormal_reason'], 'hardware_price_missing')
+
+    def test_build_split_groups_separates_hardware_priced_and_unpriced(self):
+        candidates = PurchaseWorkbenchService._build_split_candidates_from_workbench_rows(
+            [
+                {
+                    'detail_id': 601,
+                    'request_id': 9601,
+                    'request_no': 'PR9601',
+                    'quantity': 2,
+                    'ordered_quantity': 0,
+                    'remaining_quantity': 2,
+                    'weight': 0,
+                    'unit_price': Decimal('12.5'),
+                    'supplier_id': 88,
+                    'supplier_name': 'Hardware Supplier',
+                    'mold_id': None,
+                    'mold_no': 'M-9601',
+                    'material_no': 'GP-20-120',
+                    'material_name': 'Guide Pin',
+                    'material_category': 'hardware_standard',
+                    'receive_mode': 'company_warehouse',
+                },
+                {
+                    'detail_id': 602,
+                    'request_id': 9601,
+                    'request_no': 'PR9601',
+                    'quantity': 1,
+                    'ordered_quantity': 0,
+                    'remaining_quantity': 1,
+                    'weight': 0,
+                    'unit_price': None,
+                    'supplier_id': None,
+                    'supplier_name': None,
+                    'mold_id': None,
+                    'mold_no': 'M-9601',
+                    'material_no': 'UNKNOWN-HW',
+                    'material_name': 'Unknown Hardware',
+                    'material_category': 'hardware_standard',
+                    'receive_mode': 'company_warehouse',
+                },
+            ]
+        )
+
+        groups = PurchaseWorkbenchService._build_workbench_split_groups(candidates)
+        grouped_by_price = {group['price_status']: group for group in groups}
+
+        self.assertEqual(set(grouped_by_price.keys()), {'priced', 'unpriced'})
+        self.assertEqual(grouped_by_price['priced']['supplier_id'], 88)
+        self.assertEqual(grouped_by_price['priced']['total_amount'], 25.0)
+        self.assertEqual(grouped_by_price['priced']['final_confirmed_price'], 25.0)
+        self.assertEqual(grouped_by_price['priced']['group_status'], 'decision_confirmed')
+        self.assertEqual(grouped_by_price['priced']['split_status'], 'ready_order')
+        self.assertEqual(grouped_by_price['unpriced']['group_status'], 'pending_pricing_confirm')
+        self.assertTrue(grouped_by_price['unpriced']['abnormal_flag'])
 
     def test_pick_lowest_steel_price_row_ignores_specification(self):
         price_rows = [
@@ -1856,6 +1960,105 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(persisted_group['abnormal_flag'])
         self.assertIsNone(persisted_group['abnormal_reason'])
         self.assertIsNone(persisted_group['candidate_supplier_summary'])
+
+    async def test_enrich_rows_with_split_pricing_applies_hardware_price_snapshot(self):
+        db = SimpleNamespace(execute=AsyncMock())
+        hardware_price = SimpleNamespace(
+            id=901,
+            material_no='GP-20-120',
+            material_name='Guide Pin',
+            specification='20x120',
+            brand='MISUMI',
+            unit_price=Decimal('12.5'),
+            supplier_id=920208,
+            supplier_name='MISUMI Supplier',
+        )
+        db.execute.return_value = _FakeScalarResult([hardware_price])
+        rows = [
+            {
+                'detail_id': 47,
+                'request_id': 470,
+                'request_no': 'PR470',
+                'quantity': 2,
+                'ordered_quantity': 0,
+                'remaining_quantity': 2,
+                'supplier_id': None,
+                'supplier_name': None,
+                'mold_id': 8,
+                'mold_no': 'M-08',
+                'material_no': 'GP-20-120',
+                'material_name': 'Guide Pin',
+                'specification': '20x120',
+                'brand': 'MISUMI',
+                'material_category': 'hardware_standard',
+                'unit_price': None,
+            }
+        ]
+
+        enriched_rows = await PurchaseWorkbenchService._enrich_rows_with_split_pricing(db, rows)
+
+        self.assertEqual(enriched_rows[0]['unit_price'], 12.5)
+        self.assertEqual(enriched_rows[0]['total_price'], 25.0)
+        self.assertEqual(enriched_rows[0]['final_price_source'], 'hardware_price:901')
+        self.assertEqual(enriched_rows[0]['supplier_id'], 920208)
+
+    async def test_confirm_split_workbench_marks_hardware_missing_price_for_pricing_review(self):
+        db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock(), execute=AsyncMock())
+        detail_rows = [
+            {
+                'detail_id': 48,
+                'request_id': 480,
+                'request_no': 'PR480',
+                'quantity': 1,
+                'supplier_id': None,
+                'supplier_name': None,
+                'supplier_confirmed_flag': 0,
+                'mold_id': 8,
+                'mold_no': 'M-08',
+                'receive_mode': 'company_warehouse',
+                'receive_site_id': 88,
+                'material_no': 'UNKNOWN-HW',
+                'material_name': 'Unknown Hardware',
+                'specification': 'M8',
+                'brand': None,
+                'material_category': 'hardware_standard',
+                'expected_date': None,
+            }
+        ]
+
+        with (
+            patch.object(PurchaseWorkbenchService, '_load_request_detail_rows', AsyncMock(return_value=detail_rows)),
+            patch.object(PurchaseWorkbenchService, '_load_ordered_quantity_map', AsyncMock(return_value={})),
+            patch.object(
+                PurchaseWorkbenchService,
+                '_load_active_hardware_price_rows',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseRequestSupplierCandidateDao.list_rules',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseRequestSplitGroupDao.create_group',
+                AsyncMock(return_value={'id': 6, 'group_no': 'PG20260512006'}),
+            ) as create_group,
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseGroupSupplierCandidateService.build_payloads',
+                AsyncMock(return_value=[]),
+            ),
+        ):
+            await PurchaseWorkbenchService.confirm_split_workbench_services(
+                db,
+                request_id=480,
+                assignments=[],
+                operator_id=1,
+                operator_name='tester',
+            )
+
+        persisted_group = create_group.await_args.kwargs['group']
+        self.assertEqual(persisted_group['split_status'], 'pending_pricing_confirm')
+        self.assertTrue(persisted_group['abnormal_flag'])
+        self.assertEqual(persisted_group['abnormal_reason'], 'hardware_price_missing')
 
     async def test_workbench_arrival_items_point_to_arrival_confirm_page(self):
         db = SimpleNamespace()

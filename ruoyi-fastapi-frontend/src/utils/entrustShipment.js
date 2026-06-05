@@ -1,12 +1,14 @@
 /** 成品发货单状态 */
 export const PRODUCT_SHIPMENT_STATUS_LABELS = {
   in_transit: '在途',
+  arrival_confirmed: '待到入库',
   partial_received: '部分收货',
   received: '已收货',
 }
 
 export const PRODUCT_SHIPMENT_STATUS_TYPES = {
   in_transit: 'warning',
+  arrival_confirmed: 'success',
   partial_received: 'info',
   received: 'success',
 }

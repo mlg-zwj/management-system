@@ -14,11 +14,35 @@ export const ORDER_STAGE_LABELS = {
   delivered: '已交付',
 }
 
+/** 委外方原料供料发货状态（加工商工单列表在原料阶段展示） */
+export const MATERIAL_SUPPLY_STATUS_LABELS = {
+  not_shipped: '未发货',
+  partial: '部分发货',
+  shipped: '已发货',
+}
+
+export function shouldShowMaterialSupplyStatus(row) {
+  if (row?.material_preparation === 'supplier') return false
+  const status = row?.material_supply_status
+  if (!status || status === 'not_required') return false
+  if (['accepted', 'material_receiving'].includes(row.stage)) return true
+  if (row.stage === 'producing' && ['not_shipped', 'partial'].includes(status)) return true
+  return false
+}
+
 export function displayOrderStatus(row) {
   if (row.status === 'rejected') return '已拒绝'
   if (row.status === 'cancelled') return '已取消'
   if (row.status === 'closed' || row.stage === 'delivered') return '已交付'
+  if (shouldShowMaterialSupplyStatus(row)) {
+    return MATERIAL_SUPPLY_STATUS_LABELS[row.material_supply_status] || row.material_supply_status
+  }
   return ORDER_STAGE_LABELS[row.stage] || row.stage || row.status || '-'
+}
+
+export function materialSupplyStatusTagType(row) {
+  const map = { not_shipped: 'info', partial: 'warning', shipped: 'success' }
+  return map[row?.material_supply_status] || 'warning'
 }
 
 export function isPendingAccept(row) {

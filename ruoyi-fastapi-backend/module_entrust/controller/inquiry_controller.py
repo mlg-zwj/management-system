@@ -19,9 +19,12 @@ from module_entrust.entity.vo.entrust_vo import (
     QuoteDraftSave, QuoteDecline, AssignOrderBySupplier,
     SendContractRequest, BatchSendContractRequest,
 )
-from module_entrust.entity.do.entrust_do import EntrustInvitation, EntrustOutsourceRequest, EntrustSupplier, EntrustProject
+from module_entrust.entity.do.entrust_do import (
+    EntrustInvitation, EntrustOutsourceRequest, EntrustSupplier, EntrustProject, EntrustQuotation,
+)
 from module_entrust.service.inquiry_service import InquiryService
 from module_entrust.service.supplier_service import SupplierService
+from module_entrust.service.process_service import ProcessService
 from module_entrust.service.contract_service import ContractService
 from utils.response_util import ResponseUtil
 from sqlalchemy import select
@@ -76,11 +79,23 @@ async def get_my_invitations(
             proj = (await query_db.execute(select(EntrustProject).where(EntrustProject.id == project_id))).scalar_one_or_none()
             outsource_type = proj.outsource_type if proj else None
 
+            scope_json = await ProcessService.enrich_scope_json(
+                query_db, req.scope_json, req.project_id,
+            )
+
+            submitted_lines_json = None
+            if inv.status == 'quoted':
+                q = (await query_db.execute(
+                    select(EntrustQuotation).where(EntrustQuotation.invitation_id == inv.id)
+                )).scalar_one_or_none()
+                if q and q.lines_json:
+                    submitted_lines_json = q.lines_json
+
             result.append({
                 'invitation_id': inv.id,
                 'inquiry_id': req.id,
                 'title': req.title,
-                'scope_json': req.scope_json,
+                'scope_json': scope_json,
                 'deadline': req.deadline.isoformat() if req.deadline else None,
                 'inquiry_status': req.status,
                 'invitation_status': inv.status,
@@ -88,6 +103,7 @@ async def get_my_invitations(
                 'quoted_at': inv.quoted_at.isoformat() if inv.quoted_at else None,
                 'decline_remark': inv.decline_remark,
                 'draft_quote_json': inv.draft_quote_json,
+                'submitted_lines_json': submitted_lines_json,
                 # 完整询价单信息
                 'customer_name': req.customer_name,
                 'customer_contact': req.customer_contact,
@@ -154,6 +170,11 @@ async def get_inquiry_detail(
 
     data = result.model_dump()
 
+    # 补全 scope_json 中的所需工艺
+    data['scope_json'] = await ProcessService.enrich_scope_json(
+        query_db, data.get('scope_json'), result.project_id,
+    )
+
     # 查询项目图纸拆图状态
     project_id = result.project_id
     from module_entrust.entity.do.entrust_do import EntrustProject, EntrustDrawing, EntrustMold
@@ -167,7 +188,7 @@ async def get_inquiry_detail(
 
     # 给 scope_json 中每个零件追加图纸信息
     scope_json = data.get('scope_json') or []
-    if scope_json and drawing_status == 'done':
+    if scope_json and drawing_status in ('done', 'partial'):
         # 查项目下所有模具号
         molds = (await query_db.execute(
             select(EntrustMold).where(EntrustMold.project_id == project_id)
@@ -322,6 +343,12 @@ async def award_inquiry(
     inquiry_id: int = Path(..., description='询价单ID'),
     quotation_id: int = Path(..., description='报价单ID'),
 ):
+    # 采购人员(purchase_user)无权下单，需采购主管操作
+    roles = current_user.roles or []
+    if 'purchase_user' in roles and not any(
+        r in roles for r in ('purchase_manager', 'admin')
+    ):
+        return ResponseUtil.failure(msg='采购人员无权确认下单，请联系采购主管操作')
     try:
         result = await InquiryService.award_inquiry(
             query_db, inquiry_id, quotation_id, current_user.user.user_id if current_user.user else 0
@@ -331,6 +358,33 @@ async def award_inquiry(
     if not result:
         return ResponseUtil.failure(msg='选标失败')
     return ResponseUtil.success(data=result.model_dump(), msg='确认下单成功，等待加工商接单')
+
+
+@inquiry_controller.put(
+    '/{inquiry_id}/delivery-date',
+    summary='更新询价单交付日期',
+    response_model=ResponseBaseModel,
+)
+async def update_delivery_date(
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+    inquiry_id: int = Path(..., description='询价单ID'),
+    delivery_date: str = Query(..., description='交付日期 YYYY-MM-DD'),
+):
+    from module_entrust.entity.do.entrust_do import EntrustOutsourceRequest
+    from datetime import date as date_type
+    stmt = select(EntrustOutsourceRequest).where(EntrustOutsourceRequest.id == inquiry_id)
+    req = (await query_db.execute(stmt)).scalar_one_or_none()
+    if not req:
+        return ResponseUtil.failure(msg='询价单不存在')
+    try:
+        parts = delivery_date.split('-')
+        req.delivery_date = date_type(int(parts[0]), int(parts[1]), int(parts[2]))
+    except Exception:
+        return ResponseUtil.failure(msg='日期格式错误，需要 YYYY-MM-DD')
+    await query_db.flush()
+    await query_db.commit()
+    return ResponseUtil.success(msg='交付日期已更新')
 
 
 @inquiry_controller.post(
@@ -344,6 +398,12 @@ async def assign_order_by_supplier(
     data: AssignOrderBySupplier,
     project_id: int = Path(..., description='项目ID'),
 ):
+    # 采购人员(purchase_user)无权下单，需采购主管操作
+    roles = current_user.roles or []
+    if 'purchase_user' in roles and not any(
+        r in roles for r in ('purchase_manager', 'admin')
+    ):
+        return ResponseUtil.failure(msg='采购人员无权确认下单，请联系采购主管操作')
     try:
         result = await InquiryService.assign_order_by_supplier(
             query_db,
@@ -554,3 +614,96 @@ async def reject_order(
     except ValueError as e:
         return ResponseUtil.failure(msg=str(e))
     return ResponseUtil.success(data=result.model_dump(), msg='已拒绝接单')
+
+
+@inquiry_controller.get(
+    '/{inquiry_id}/merged-drawing',
+    summary='下载询价单合并图纸',
+)
+async def download_merged_drawing(
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    inquiry_id: int = Path(..., description='询价单ID'),
+):
+    """下载询价单的合并图纸（从 EntrustDrawing 中查找 part_code='merged' 的记录）"""
+    import os
+    import io
+    import zipfile
+    import re
+    from fastapi.responses import StreamingResponse
+    from module_entrust.entity.do.entrust_do import EntrustDrawing
+    from module_entrust.service.drawing_service import _drawing_abs_path, normalize_mold_code
+
+    stmt = select(EntrustOutsourceRequest).where(EntrustOutsourceRequest.id == inquiry_id)
+    inquiry = (await query_db.execute(stmt)).scalar_one_or_none()
+    if not inquiry or not inquiry.scope_json:
+        return ResponseUtil.failure(msg='该询价单暂无合并图纸')
+
+    # 从 scope_json 提取所有 mold_code
+    mold_codes = list({
+        normalize_mold_code(item.get('mold_code', ''))
+        for item in (inquiry.scope_json or [])
+        if item.get('mold_code')
+    })
+    if not mold_codes:
+        return ResponseUtil.failure(msg='该询价单暂无合并图纸')
+
+    # 查询每个模具的合并图纸记录
+    merged_drawings = (await query_db.execute(
+        select(EntrustDrawing).where(
+            EntrustDrawing.mold_code.in_(mold_codes),
+            EntrustDrawing.part_code == 'merged',
+            EntrustDrawing.source_type == 'merged',
+            EntrustDrawing.status == 'available',
+        )
+    )).scalars().all()
+
+    if not merged_drawings:
+        return ResponseUtil.failure(msg='该询价单暂无合并图纸')
+
+    # 单个文件直接返回
+    if len(merged_drawings) == 1:
+        d = merged_drawings[0]
+        abs_path = _drawing_abs_path(d)
+        # 优先返回 DWG
+        if abs_path.lower().endswith('.dxf'):
+            dwg_path = abs_path[:-4] + '.dwg'
+            if os.path.exists(dwg_path):
+                abs_path = dwg_path
+        if not os.path.exists(abs_path):
+            return ResponseUtil.failure(msg='合并图纸文件不存在')
+        from fastapi.responses import FileResponse
+        filename = os.path.basename(abs_path)
+        return FileResponse(abs_path, filename=filename, media_type='application/octet-stream')
+
+    # 多个文件打包为 zip
+    buffer = io.BytesIO()
+    used_names = set()
+    with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as zf:
+        for d in merged_drawings:
+            abs_path = _drawing_abs_path(d)
+            if abs_path.lower().endswith('.dxf'):
+                dwg_path = abs_path[:-4] + '.dwg'
+                if os.path.exists(dwg_path):
+                    abs_path = dwg_path
+            if not os.path.exists(abs_path):
+                continue
+            fname = os.path.basename(abs_path)
+            if fname in used_names:
+                base, ext = os.path.splitext(fname)
+                n = 1
+                while fname in used_names:
+                    fname = f'{base}_{n}{ext}'
+                    n += 1
+            used_names.add(fname)
+            zf.write(abs_path, fname)
+
+    if not used_names:
+        return ResponseUtil.failure(msg='合并图纸文件不存在')
+
+    buffer.seek(0)
+    safe_name = re.sub(r'[\\/:*?"<>|]+', '_', inquiry.title or f'inquiry_{inquiry_id}')[:60]
+    return StreamingResponse(
+        buffer,
+        media_type='application/zip',
+        headers={'Content-Disposition': f'attachment; filename={safe_name}_合并图纸.zip'},
+    )
