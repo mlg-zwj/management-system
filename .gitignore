@@ -169,3 +169,4 @@ cython_debug/
 *.dxf
 
 !ruoyi-fastapi-frontend/src/config/*.json
+ruoyi-fastapi-backend/redis
