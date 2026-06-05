@@ -1028,10 +1028,10 @@ class PurchaseWorkbenchService:
             biz_type = cls._derive_biz_type(row)
             category_name = cls._derive_category_name(row)
             price_status = cls._resolve_hardware_price_status(row, biz_type=biz_type)
-            process_type = 'direct_order' if price_status == 'priced' else 'inquiry_required' if price_status == 'unpriced' else None
-            action_type = 'order' if process_type == 'direct_order' else 'inquiry' if process_type == 'inquiry_required' else 'split'
-            supplier_id = cls._optional_int(row.get('supplier_id')) if price_status == 'priced' else None
-            supplier_name = row.get('supplier_name') if price_status == 'priced' else None
+            process_type = None if price_status == 'priced' else 'inquiry_required' if price_status == 'unpriced' else None
+            action_type = 'inquiry' if process_type == 'inquiry_required' else 'split'
+            supplier_id = None
+            supplier_name = None
             unit_price = float(row.get('unit_price')) if price_status == 'priced' and row.get('unit_price') is not None else None
             total_price = (
                 cls._calculate_split_total_price(row, unit_price=unit_price, biz_type=biz_type)
@@ -1209,11 +1209,11 @@ class PurchaseWorkbenchService:
             if group.get('price_status') == 'priced' and cls._is_hardware_biz_type(group.get('biz_type')):
                 group['total_amount'] = group_total_amount
                 group['suggested_price'] = group_total_amount
-                group['final_confirmed_price'] = group_total_amount
+                group['final_confirmed_price'] = None
                 group['pricing_mode'] = 'hardware_price'
-                group['pricing_remark'] = 'Hardware price matched during split'
-                group['group_status'] = PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED
-                group['split_status'] = 'ready_order'
+                group['pricing_remark'] = 'Hardware price matched during split; pending manual supplier decision'
+                group['group_status'] = PurchaseStatusRegistry.GROUP_STATUS_PENDING_SUPPLIER_CONFIRM
+                group['split_status'] = 'pending_supplier_decision'
                 group['abnormal_flag'] = False
                 group['abnormal_reason'] = None
                 group['abnormal_note'] = None
@@ -1310,7 +1310,7 @@ class PurchaseWorkbenchService:
     def _build_workbench_pending_detail(cls, row: dict) -> PurchaseWorkbenchSplitDetailItemModel:
         biz_type = cls._derive_biz_type(row)
         price_status = cls._resolve_hardware_price_status(row, biz_type=biz_type)
-        process_type = 'direct_order' if price_status == 'priced' else 'inquiry_required' if price_status == 'unpriced' else None
+        process_type = None if price_status == 'priced' else 'inquiry_required' if price_status == 'unpriced' else None
         return PurchaseWorkbenchSplitDetailItemModel(
             requestDetailId=int(row.get('detail_id')),
             requestId=int(row.get('request_id')),
@@ -1359,9 +1359,9 @@ class PurchaseWorkbenchService:
         if hardware_rows:
             if priced_count and not unpriced_count:
                 price_summary = '有价格'
-                process_summary = '可直接下单'
-                split_status_label = '待下单确认'
-                action_type = 'order'
+                process_summary = '需人工决策'
+                split_status_label = '待供应商决策'
+                action_type = 'split'
             elif unpriced_count and not priced_count:
                 price_summary = '无价格'
                 process_summary = '需先询价'
@@ -1727,11 +1727,11 @@ class PurchaseWorkbenchService:
             }
             if recalculated_group.get('price_status') == 'priced' and cls._is_hardware_biz_type(recalculated_group.get('biz_type')):
                 recalculated_group['suggested_price'] = total_amount
-                recalculated_group['final_confirmed_price'] = total_amount
+                recalculated_group['final_confirmed_price'] = None
                 recalculated_group['pricing_mode'] = 'hardware_price'
-                recalculated_group['pricing_remark'] = 'Hardware price matched during split'
-                recalculated_group['group_status'] = PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED
-                recalculated_group['split_status'] = 'ready_order'
+                recalculated_group['pricing_remark'] = 'Hardware price matched during split; pending manual supplier decision'
+                recalculated_group['group_status'] = PurchaseStatusRegistry.GROUP_STATUS_PENDING_SUPPLIER_CONFIRM
+                recalculated_group['split_status'] = 'pending_supplier_decision'
                 recalculated_group['abnormal_flag'] = False
                 recalculated_group['abnormal_reason'] = None
                 recalculated_group['abnormal_note'] = None

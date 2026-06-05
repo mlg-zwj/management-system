@@ -1,10 +1,13 @@
 """
 委外加工 — 加工方管理 Service
 """
-from sqlalchemy import func, select, delete as sa_delete
+from types import SimpleNamespace
+
+from sqlalchemy import func, or_, select, delete as sa_delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from exceptions.exception import ServiceException
+from module_admin.entity.do.partner_do import Partner
 from module_entrust.entity.do.entrust_do import (
     EntrustSupplier, EntrustSupplierCapability, EntrustProcessCode,
     EntrustCategoryProcessMapping,
@@ -29,7 +32,7 @@ class SupplierService:
         db: AsyncSession,
         user_id: int | None,
         partner_id: int | None = None,
-    ) -> EntrustSupplier | None:
+    ) -> EntrustSupplier | SimpleNamespace | None:
         """Resolve the processor supplier linked to a login user.
 
         Newer processor accounts are linked through sys_user.partner_id, while
@@ -51,12 +54,30 @@ class SupplierService:
             partner_id = user.partner_id if user else None
 
         if partner_id:
-            return (await db.execute(
+            supplier = (await db.execute(
                 select(EntrustSupplier).where(
                     EntrustSupplier.id == partner_id,
                     EntrustSupplier.status == 'active',
                 )
             )).scalar_one_or_none()
+            if supplier:
+                return supplier
+
+            partner = (await db.execute(
+                select(Partner).where(
+                    Partner.id == partner_id,
+                    Partner.status == 'active',
+                    or_(Partner.is_deleted == 0, Partner.is_deleted.is_(None)),
+                )
+            )).scalar_one_or_none()
+            if partner:
+                return SimpleNamespace(
+                    id=partner.id,
+                    name=partner.partner_name,
+                    contact_name=partner.contact_name,
+                    contact_phone=partner.contact_phone,
+                    status=partner.status,
+                )
 
         return None
 

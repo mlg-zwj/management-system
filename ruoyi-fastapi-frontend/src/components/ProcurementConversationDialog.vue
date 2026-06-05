@@ -317,8 +317,18 @@ watch(
 async function handleOpened() {
   if (shouldOpenLaunchForm()) {
     launchForm.value = createLaunchFormFromContext(props.contextForm);
-    const target = await loadSessions();
-    launchFormOpen.value = !target;
+    const reuseExistingConversation = shouldReuseExistingLaunchConversation();
+    if (reuseExistingConversation) {
+      launchFormOpen.value = false;
+      const existingSession = await loadSessions();
+      if (existingSession) {
+        return;
+      }
+    }
+    launchFormOpen.value = true;
+    if (!reuseExistingConversation) {
+      await loadSessions();
+    }
   } else if (props.resolvePayload && currentApi.value.resolve) {
     await resolveCurrentConversation();
   } else {
@@ -534,6 +544,10 @@ function roleLabel(role) {
 function shouldOpenLaunchForm() {
   if (props.mode !== "purchase" || !props.resolvePayload || !currentApi.value.resolve) return false;
   return ["decision", "direct_order"].includes(String(props.resolvePayload.bizStage || ""));
+}
+
+function shouldReuseExistingLaunchConversation() {
+  return String(props.resolvePayload?.bizStage || "") === "decision";
 }
 
 function createEmptyLaunchForm() {
