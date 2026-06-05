@@ -548,7 +548,7 @@ class WorkshopVirtualLibraryService:
             raise ServiceException(message='临时库记录不存在')
 
         existing_ids = [int(row.get('id')) for row in rows]
-        inventory_nos = [cls._clean_text(row.get('inventory_no')) for row in rows if cls._clean_text(row.get('inventory_no'))]
+        inventory_nos = [cls._clean_text(row.get('inventory_no')) for row in rows if cls._clean_text(row.get('inventory_no'))] or ['']
 
         await db.execute(
             text(
