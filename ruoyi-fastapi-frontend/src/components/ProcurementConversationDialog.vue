@@ -496,7 +496,7 @@ async function submitLaunchForm() {
   }
 }
 
-async function loadSessions(preferredId) {
+async function loadSessions(preferredId, options = {}) {
   sessionLoading.value = true;
   try {
     const baseParams = props.listParams || {};
@@ -1104,11 +1104,6 @@ function buildSupplierQuoteMessage(form) {
   return lines.join("\n");
 }
 
-function formatMoney(value) {
-  const number = Number(value);
-  if (!Number.isFinite(number)) return "-";
-  return number.toFixed(2);
-}
 </script>
 
 <style scoped>
@@ -1482,6 +1477,8 @@ function formatMoney(value) {
 
   .proc-chat-bubble {
     max-width: calc(100% - 44px);
+  }
+
   .proc-chat-form-grid {
     grid-template-columns: 1fr;
   }
