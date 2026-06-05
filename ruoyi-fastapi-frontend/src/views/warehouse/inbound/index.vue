@@ -36,6 +36,9 @@
         <el-button type="info" plain icon="Plus" @click="handleSupplierInboundAdd" v-hasPermi="['material:inbound:add']">供应商入库</el-button>
       </el-col>
       <el-col :span="1.5">
+        <el-button type="info" plain icon="Plus" @click="handleProcessorInboundAdd" v-hasPermi="['material:inbound:add']">加工商入库</el-button>
+      </el-col>
+      <el-col :span="1.5">
         <el-button type="success" plain icon="Edit" :disabled="single" @click="handleUpdate" v-hasPermi="['material:inbound:edit']">修改</el-button>
       </el-col>
       <el-col :span="1.5">
@@ -118,7 +121,25 @@
       <el-form ref="inboundRef" :model="form" :rules="rules" label-width="120px">
         <el-row :gutter="20">
           <el-col :span="12">
-            <el-form-item :label="isSupplierEntryMode ? '发货单' : '采购订单'" :prop="isSupplierEntryMode ? 'deliveryId' : 'orderId'">
+            <el-form-item :label="partnerSelectLabel" prop="partnerId">
+              <el-select
+                v-model="form.partnerId"
+                :placeholder="partnerSelectPlaceholder"
+                style="width: 100%"
+                clearable
+                filterable
+                :disabled="isPartnerSelectDisabled"
+                @change="handlePartnerChange"
+              >
+                <el-option v-for="item in formPartnerOptions" :key="item.id" :label="getPartnerOptionLabel(item)" :value="item.id" />
+              </el-select>
+              <div v-if="showSupplierInboundHint" class="inbound-field-hint">选择供应商和发货单后，系统会自动带出该发货单下全部待入库明细。</div>
+              <div v-else-if="showProcessorInboundHint" class="inbound-field-hint">选择加工商和发货单后，系统会带出该委外发货单下的待入库零件明细。</div>
+              <div v-else-if="showPurchaseInboundHint" class="inbound-field-hint">采购订单入库按所选采购订单逐次追加明细，供应商信息由订单自动带出。</div>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item :label="sourceSelectLabel" :prop="sourceSelectProp">
               <el-select
                 v-if="isSupplierEntryMode"
                 v-model="form.deliveryId"
@@ -131,6 +152,23 @@
               >
                 <el-option
                   v-for="item in filteredSupplierDeliveryOptions"
+                  :key="item.id"
+                  :label="item.optionLabel"
+                  :value="item.id"
+                />
+              </el-select>
+              <el-select
+                v-else-if="isProcessorEntryMode"
+                v-model="form.deliveryId"
+                :placeholder="processorDeliverySelectPlaceholder"
+                style="width: 100%"
+                clearable
+                filterable
+                @change="handleDeliveryChange"
+                :disabled="isReadOnly"
+              >
+                <el-option
+                  v-for="item in filteredProcessorDeliveryOptions"
                   :key="item.id"
                   :label="item.optionLabel"
                   :value="item.id"
@@ -150,29 +188,16 @@
               </el-select>
             </el-form-item>
           </el-col>
-          <el-col :span="12">
-            <el-form-item label="供应商" prop="partnerId">
-              <el-select
-                v-model="form.partnerId"
-                placeholder="请选择供应商"
-                style="width: 100%"
-                clearable
-                filterable
-                :disabled="isPartnerSelectDisabled"
-                @change="handlePartnerChange"
-              >
-                <el-option v-for="item in partnerOptions" :key="item.id" :label="item.partnerName" :value="item.id" />
-              </el-select>
-              <div v-if="showSupplierInboundHint" class="inbound-field-hint">选择供应商和发货单后，系统会自动带出该发货单下全部待入库明细。</div>
-              <div v-else-if="showPurchaseInboundHint" class="inbound-field-hint">采购订单入库按所选采购订单逐次追加明细，供应商信息由订单自动带出。</div>
-            </el-form-item>
-          </el-col>
         </el-row>
 
         <el-row :gutter="20">
           <el-col :span="12">
             <el-form-item label="入库类型" prop="inboundType">
-              <el-select v-model="form.inboundType" placeholder="请选择" style="width: 100%" :disabled="isReadOnly">
+              <el-select v-if="isProcessorEntryMode" v-model="form.processorInboundTarget" placeholder="请选择入库目标" style="width: 100%" :disabled="isReadOnly">
+                <el-option label="成品入库" value="finished" />
+                <el-option label="半成品入库" value="semi_finished" />
+              </el-select>
+              <el-select v-else v-model="form.inboundType" placeholder="请选择" style="width: 100%" :disabled="isReadOnly">
                 <el-option label="采购入库" :value="1" />
                 <el-option label="退货入库" :value="2" />
                 <el-option label="其他入库" :value="3" />
@@ -182,7 +207,7 @@
           <el-col :span="12">
             <el-form-item label="入库仓库" prop="warehouse">
               <el-select v-model="form.warehouse" placeholder="请选择入库仓库" style="width: 100%" clearable :disabled="isReadOnly">
-                <el-option v-for="item in warehouseOptions" :key="item.id" :label="item.warehouseName" :value="item.warehouseName" />
+                <el-option v-for="item in inboundWarehouseOptions" :key="item.id" :label="item.warehouseName" :value="item.warehouseName" />
               </el-select>
             </el-form-item>
           </el-col>
@@ -212,13 +237,14 @@
         <el-form-item label="入库明细">
           <div class="inbound-detail-header">
             <div class="inbound-detail-hint">{{ detailHeaderHint }}</div>
-            <el-button v-if="!isReadOnly && !isPurchaseInboundType" type="primary" link icon="Plus" @click="addDetail">添加明细</el-button>
+            <el-button v-if="!isReadOnly && !isPurchaseInboundType && !isProcessorEntryMode" type="primary" link icon="Plus" @click="addDetail">添加明细</el-button>
           </div>
             <el-table :data="detailList" border style="width: 100%" max-height="400">
               <el-table-column type="index" label="序号" align="center" width="60" />
               <el-table-column label="来源" align="center" width="90">
                 <template #default="scope">
                   <el-tag v-if="isSupplierDeliveryLinkedDetail(scope.row)" type="success" size="small">供应商发货</el-tag>
+                  <el-tag v-else-if="isProcessorDeliveryLinkedDetail(scope.row)" type="warning" size="small">加工商发货</el-tag>
                   <el-tag v-else-if="isOrderLinkedDetail(scope.row)" type="primary" size="small">采购订单</el-tag>
                   <el-tag v-else type="info" size="small">手工新增</el-tag>
                 </template>
@@ -228,7 +254,7 @@
             <el-table-column label="物料名称" align="center" width="220">
               <template #default="scope">
                 <el-select
-                  v-if="!isReadOnly && !isOrderLinkedDetail(scope.row)"
+                  v-if="!isReadOnly && !isLinkedInboundDetail(scope.row)"
                   v-model="scope.row.materialId"
                   placeholder="请选择物料"
                   style="width: 100%"
@@ -366,6 +392,8 @@ import {
 } from "@/api/material/inbound";
 import { listPurchaseOrder, getPurchaseOrderDetailList } from "@/api/purchase/order";
 import { listPurchaseSupplierDelivery, getPurchaseSupplierDelivery } from "@/api/purchase/supplierDelivery";
+import { listOutsourceBatch, listOutsourceBatchItems } from "@/api/production/outsourceBatch";
+import { listEntrustPendingInbound, getEntrustPendingInboundLines, listEntrustArrivalSuppliers } from "@/api/entrust/arrivalConfirm";
 import { listProcureSupplier } from "@/api/master/procureSupplier";
 import { listMaterial } from "@/api/master/material";
 import { listWarehouse } from "@/api/master/warehouse";
@@ -377,9 +405,11 @@ const router = useRouter();
 
 const inboundList = ref([]);
 const partnerOptions = ref([]);
+const processorPartnerOptions = ref([]);
 const materialOptions = ref([]);
 const purchaseOrderOptions = ref([]);
 const supplierDeliveryOptions = ref([]);
+const processorDeliveryOptions = ref([]);
 const warehouseOptions = ref([]);
 const detailList = ref([]);
 const open = ref(false);
@@ -425,6 +455,16 @@ const data = reactive({
       },
       trigger: "change"
     }],
+    deliveryId: [{
+      validator: (_rule, value, callback) => {
+        if ((isSupplierEntryMode.value || isProcessorEntryMode.value) && !value) {
+          callback(new Error("发货单不能为空"));
+          return;
+        }
+        callback();
+      },
+      trigger: "change"
+    }],
     partnerId: [{
       validator: (_rule, value, callback) => {
         if (Number(form.value.inboundType) === 1) {
@@ -440,7 +480,20 @@ const data = reactive({
       trigger: "change"
     }],
     inboundType: [{ required: true, message: "入库类型不能为空", trigger: "change" }],
-    warehouse: [{ required: true, message: "入库仓库不能为空", trigger: "change" }]
+    warehouse: [{
+      validator: (_rule, value, callback) => {
+        if (!value) {
+          callback(new Error("入库仓库不能为空"));
+          return;
+        }
+        if (isProcessorEntryMode.value && !isProcessorWarehouseName(value)) {
+          callback(new Error("加工商入库只能选择半成品库或成品库"));
+          return;
+        }
+        callback();
+      },
+      trigger: "change"
+    }]
   }
 });
 
@@ -448,25 +501,40 @@ const { queryParams, form, rules } = toRefs(data);
 
 const isReadOnly = computed(() => dialogMode.value === "view");
 const isPurchaseInboundType = computed(() => Number(form.value?.inboundType) === 1);
-const isOtherInboundType = computed(() => Number(form.value?.inboundType) === 3);
+const isProcessorEntryMode = computed(() => createEntryMode.value === "processor");
+const isOtherInboundType = computed(() => Number(form.value?.inboundType) === 3 && !isProcessorEntryMode.value);
 const isSupplierEntryMode = computed(() => createEntryMode.value === "supplier");
+const formPartnerOptions = computed(() =>
+  isProcessorEntryMode.value ? processorPartnerOptions.value : partnerOptions.value
+);
 const isOrderSelectDisabled = computed(() =>
-  isReadOnly.value || isOtherInboundType.value || (isPurchaseInboundType.value && isSupplierEntryMode.value)
+  isReadOnly.value || isOtherInboundType.value || isProcessorEntryMode.value || (isPurchaseInboundType.value && isSupplierEntryMode.value)
 );
 const isPartnerSelectDisabled = computed(() =>
   isReadOnly.value || (isPurchaseInboundType.value && !isSupplierEntryMode.value)
 );
 const showSupplierInboundHint = computed(() => isPurchaseInboundType.value && isSupplierEntryMode.value);
-const showPurchaseInboundHint = computed(() => isPurchaseInboundType.value && !isSupplierEntryMode.value);
+const showProcessorInboundHint = computed(() => isProcessorEntryMode.value);
+const showPurchaseInboundHint = computed(() => isPurchaseInboundType.value && !isSupplierEntryMode.value && !isProcessorEntryMode.value);
+const sourceSelectLabel = computed(() => isSupplierEntryMode.value || isProcessorEntryMode.value ? "发货单" : "采购订单");
+const sourceSelectProp = computed(() => isSupplierEntryMode.value || isProcessorEntryMode.value ? "deliveryId" : "orderId");
+const partnerSelectLabel = computed(() => isProcessorEntryMode.value ? "加工商" : "供应商");
+const partnerSelectPlaceholder = computed(() => isProcessorEntryMode.value ? "请选择加工商" : "请选择供应商");
 const orderSelectPlaceholder = computed(() =>
   showSupplierInboundHint.value ? "供应商入库将按发货单带出明细" : "请选择采购订单（可切换追加）"
 );
 const deliverySelectPlaceholder = computed(() =>
   form.value?.partnerId ? "请选择供应商发货单" : "请先选择供应商"
 );
+const processorDeliverySelectPlaceholder = computed(() =>
+  form.value?.partnerId ? "请选择加工商发货单" : "请先选择加工商"
+);
 const detailHeaderHint = computed(() => {
   if (isOtherInboundType.value) {
     return "其他入库不关联采购订单/BOM，请直接手工填写入库明细。";
+  }
+  if (showProcessorInboundHint.value) {
+    return "加工商入库支持成品入库和半成品入库；当前发货单来源先使用委外批次，仓库仅允许选择半成品库或成品库。";
   }
   if (showSupplierInboundHint.value) {
     return "选择供应商发货单后会自动带出该发货单全部待入库明细。";
@@ -485,6 +553,19 @@ const filteredSupplierDeliveryOptions = computed(() => {
   }
   return supplierDeliveryOptions.value.filter(item => Number(item.partnerId) === Number(form.value.partnerId));
 });
+const filteredProcessorDeliveryOptions = computed(() => {
+  if (!form.value?.partnerId) {
+    return [];
+  }
+  return processorDeliveryOptions.value.filter(item => Number(item.partnerId) === Number(form.value.partnerId));
+});
+const processorTargetInventoryType = computed(() => form.value?.processorInboundTarget || "finished");
+const inboundWarehouseOptions = computed(() => {
+  if (!isProcessorEntryMode.value) {
+    return warehouseOptions.value;
+  }
+  return getProcessorWarehouseOptions(processorTargetInventoryType.value);
+});
 
 function createDefaultDetail() {
   return withDetailUiState({
@@ -494,7 +575,17 @@ function createDefaultDetail() {
     orderDetailId: undefined,
     supplierDeliveryId: undefined,
     supplierDeliveryDetailId: undefined,
+    processorDeliveryId: undefined,
+    processorDeliveryDetailId: undefined,
+    outsourceOrderId: undefined,
+    outsourceScope: undefined,
+    isLastOperation: undefined,
+    processId: undefined,
+    processName: undefined,
+    operationId: undefined,
+    operationName: undefined,
     deliveryNo: undefined,
+    batchNo: undefined,
     bomId: undefined,
     materialId: undefined,
     materialNo: undefined,
@@ -541,6 +632,46 @@ function toNumber(value, precision = 3) {
   return Number(numberValue.toFixed(precision));
 }
 
+function normalizeLastOperationFlag(value) {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+  if (value === true || value === 1 || value === "1") {
+    return 1;
+  }
+  if (value === false || value === 0 || value === "0") {
+    return 0;
+  }
+  const normalized = String(value).trim().toLowerCase();
+  if (["true", "yes", "y"].includes(normalized)) {
+    return 1;
+  }
+  if (["false", "no", "n"].includes(normalized)) {
+    return 0;
+  }
+  return undefined;
+}
+
+function resolveProcessorDetailTarget(detail = {}) {
+  const scope = String(detail.outsourceScope ?? detail.outsource_scope ?? "").trim().toLowerCase();
+  if (scope === "part") {
+    return "finished";
+  }
+  if (scope !== "operation") {
+    return undefined;
+  }
+  const isLastOperation = normalizeLastOperationFlag(detail.isLastOperation ?? detail.is_last_operation);
+  if (isLastOperation === undefined) {
+    return undefined;
+  }
+  return isLastOperation === 1 ? "finished" : "semi_finished";
+}
+
+function resolveProcessorTargetFromDetails(details = []) {
+  const targets = [...new Set(details.map(resolveProcessorDetailTarget).filter(Boolean))];
+  return targets.length === 1 ? targets[0] : undefined;
+}
+
 function withDetailUiState(detail = {}) {
   return {
     ...detail,
@@ -585,9 +716,17 @@ function isSupplierDeliveryLinkedDetail(detail = {}) {
   return detail.supplierDeliveryDetailId !== undefined && detail.supplierDeliveryDetailId !== null && detail.supplierDeliveryDetailId !== "";
 }
 
+function isProcessorDeliveryLinkedDetail(detail = {}) {
+  return detail.processorDeliveryDetailId !== undefined && detail.processorDeliveryDetailId !== null && detail.processorDeliveryDetailId !== "";
+}
+
+function isLinkedInboundDetail(detail = {}) {
+  return isOrderLinkedDetail(detail) || isSupplierDeliveryLinkedDetail(detail) || isProcessorDeliveryLinkedDetail(detail);
+}
+
 function keepManualDetails(details = []) {
   return details
-    .filter(item => !isOrderLinkedDetail(item))
+    .filter(item => !isOrderLinkedDetail(item) && !isSupplierDeliveryLinkedDetail(item) && !isProcessorDeliveryLinkedDetail(item))
     .map(item => normalizeInboundDetail(item));
 }
 
@@ -604,8 +743,13 @@ function getPurchaseOrderById(orderId) {
   return purchaseOrderOptions.value.find(item => Number(item.id) === Number(orderId));
 }
 
+function getPartnerOptionLabel(item = {}) {
+  return item.partnerName ?? item.name ?? "";
+}
+
 function getPartnerById(partnerId) {
-  return partnerOptions.value.find(item => Number(item.id) === Number(partnerId));
+  const options = isProcessorEntryMode.value ? processorPartnerOptions.value : partnerOptions.value;
+  return options.find(item => Number(item.id) === Number(partnerId));
 }
 
 function getMaterialOptionById(materialId) {
@@ -752,6 +896,27 @@ function normalizeSupplierDelivery(source = {}) {
   };
 }
 
+function normalizeProcessorDelivery(source = {}) {
+  const batchNo = source.batchNo ?? source.batch_no;
+  const scope = source.outsourceScope ?? source.outsource_scope;
+  const scopeLabel = scope === "operation" ? "工序委外" : "零件委外";
+  const itemCount = Number(source.itemCount ?? source.item_count ?? 0);
+  const totalQuantity = toNumber(source.totalQuantity ?? source.total_quantity, 3);
+  return {
+    id: source.id,
+    batchNo,
+    deliveryNo: batchNo,
+    partnerId: source.supplierId ?? source.supplier_id,
+    partnerName: source.supplierName ?? source.supplier_name,
+    outsourceScope: scope,
+    status: source.status,
+    moldNo: source.moldNo ?? source.mold_no,
+    itemCount,
+    totalQuantity,
+    optionLabel: [batchNo, scopeLabel, source.moldNo ?? source.mold_no].filter(Boolean).join(" / ")
+  };
+}
+
 function normalizeInboundForm(source = {}) {
   const detailList = source.detailList ?? source.detail_list ?? [];
   const supplierDeliveryIds = [...new Set(
@@ -776,6 +941,7 @@ function normalizeInboundForm(source = {}) {
     partnerId: source.partnerId ?? source.partner_id,
     partnerName: source.partnerName ?? source.partner_name,
     inboundType: source.inboundType ?? source.inbound_type,
+    processorInboundTarget: source.processorInboundTarget ?? source.processor_inbound_target ?? "finished",
     totalQuantity: source.totalQuantity ?? source.total_quantity ?? 0,
     totalAmount: source.totalAmount ?? source.total_amount ?? 0,
     status: source.status,
@@ -800,7 +966,17 @@ function normalizeInboundDetail(source = {}) {
     orderDetailId: source.orderDetailId ?? source.order_detail_id,
     supplierDeliveryId: source.supplierDeliveryId ?? source.supplier_delivery_id,
     supplierDeliveryDetailId: source.supplierDeliveryDetailId ?? source.supplier_delivery_detail_id,
+    processorDeliveryId: source.processorDeliveryId ?? source.processor_delivery_id,
+    processorDeliveryDetailId: source.processorDeliveryDetailId ?? source.processor_delivery_detail_id,
+    outsourceOrderId: source.outsourceOrderId ?? source.outsource_order_id,
+    outsourceScope: source.outsourceScope ?? source.outsource_scope,
+    isLastOperation: normalizeLastOperationFlag(source.isLastOperation ?? source.is_last_operation),
+    processId: source.processId ?? source.process_id,
+    processName: source.processName ?? source.process_name,
+    operationId: source.operationId ?? source.operation_id,
+    operationName: source.operationName ?? source.operation_name,
     deliveryNo: source.deliveryNo ?? source.delivery_no,
+    batchNo: source.batchNo ?? source.batch_no,
     bomId: source.bomId ?? source.bom_id,
     materialRequirementId: source.materialRequirementId ?? source.material_requirement_id,
     materialId: source.materialId ?? source.material_id,
@@ -837,6 +1013,65 @@ function normalizeInboundDetail(source = {}) {
     unitPrice: toNumber(source.unitPrice ?? source.unit_price, 2),
     totalPrice: toNumber(source.totalPrice ?? source.total_price, 2),
     remark: source.remark
+  }), source);
+}
+
+function normalizeProcessorDeliveryDetail(source = {}, currentDetail = undefined, delivery = undefined) {
+  const quantity = toNumber(source.quantity ?? source.totalQuantity ?? source.total_quantity, 3);
+  const currentInboundQuantity = toNumber(currentDetail?.inboundQuantity ?? currentDetail?.inbound_quantity, 3);
+  const inboundQuantity = currentDetail ? currentInboundQuantity : quantity;
+  const unitPrice = toNumber(source.unitPrice ?? source.unit_price ?? currentDetail?.unitPrice ?? currentDetail?.unit_price, 2);
+  const length = toNumber(source.length, 3);
+  const width = toNumber(source.width, 3);
+  const height = toNumber(source.height, 3);
+  return applyMaterialSnapshot(withDetailUiState({
+    id: currentDetail?.id,
+    orderId: undefined,
+    orderNo: source.orderNo ?? source.order_no,
+    orderDetailId: undefined,
+    supplierDeliveryId: undefined,
+    supplierDeliveryDetailId: undefined,
+    processorDeliveryId: source.batchId ?? source.batch_id ?? delivery?.id,
+    processorDeliveryDetailId: source.id,
+    outsourceOrderId: source.outsourceOrderId ?? source.outsource_order_id,
+    outsourceScope: source.outsourceScope ?? source.outsource_scope ?? delivery?.outsourceScope,
+    isLastOperation: normalizeLastOperationFlag(
+      source.isLastOperation ?? source.is_last_operation ?? delivery?.isLastOperation ?? delivery?.is_last_operation
+    ),
+    processId: source.processId ?? source.process_id,
+    processName: source.processName ?? source.process_name,
+    operationId: source.operationId ?? source.operation_id,
+    operationName: source.operationName ?? source.operation_name,
+    deliveryNo: source.batchNo ?? source.batch_no ?? delivery?.batchNo,
+    batchNo: source.batchNo ?? source.batch_no ?? delivery?.batchNo,
+    materialId: source.materialId ?? source.material_id,
+    materialNo: source.partNo ?? source.part_no ?? source.materialNo ?? source.material_no,
+    materialName: source.partName ?? source.part_name ?? source.materialName ?? source.material_name,
+    materialMark: source.material ?? source.materialMark ?? source.material_mark,
+    specification: [length ? `L${length}` : "", width ? `W${width}` : "", height ? `H${height}` : ""].filter(Boolean).join(" ") || undefined,
+    unit: source.unit ?? "件",
+    length,
+    width,
+    height,
+    weight: toNumber(source.theoreticalWeight ?? source.theoretical_weight ?? source.weight, 3),
+    moldId: source.moldId ?? source.mold_id,
+    moldNo: source.moldNo ?? source.mold_no,
+    partId: source.partId ?? source.part_id,
+    partName: source.partName ?? source.part_name,
+    boardPartCode: source.partNo ?? source.part_no,
+    boardPartName: source.partName ?? source.part_name,
+    orderQuantity: quantity,
+    receivedQuantity: 0,
+    occupiedQuantity: 0,
+    remainingQuantity: quantity,
+    inboundQuantity,
+    assignedQuantity: toNumber(currentDetail?.assignedQuantity ?? currentDetail?.assigned_quantity, 3),
+    unassignedQuantity: toNumber(currentDetail?.unassignedQuantity ?? currentDetail?.unassigned_quantity, 3),
+    assignmentStatus: currentDetail?.assignmentStatus ?? currentDetail?.assignment_status,
+    assignmentStatusLabel: currentDetail?.assignmentStatusLabel ?? currentDetail?.assignment_status_label,
+    unitPrice,
+    totalPrice: toNumber(currentDetail?.totalPrice ?? currentDetail?.total_price ?? inboundQuantity * unitPrice, 2),
+    remark: currentDetail?.remark ?? source.remark
   }), source);
 }
 
@@ -1231,6 +1466,82 @@ async function loadSupplierDeliveryDetailList(deliveryId, currentDetails = [], s
   ElMessage.success(`已带出 ${mappedDetails.length} 条发货明细`);
 }
 
+async function loadProcessorDeliveryOptions(partnerId, currentDetails = [], showTips = true) {
+  processorDeliveryOptions.value = [];
+  const manualDetails = keepManualDetails(currentDetails);
+  form.value.deliveryId = undefined;
+  form.value.deliveryNo = undefined;
+  form.value.orderId = undefined;
+  form.value.orderNo = undefined;
+  detailList.value = manualDetails;
+  calculateTotal();
+  if (!partnerId) {
+    return;
+  }
+  const response = await listEntrustPendingInbound({ supplierId: partnerId });
+  processorDeliveryOptions.value = (response.rows || [])
+    .map(item => normalizeProcessorDelivery(item))
+    .filter(item => Number(item.itemCount || 0) > 0);
+  if (showTips && !processorDeliveryOptions.value.length) {
+    ElMessage.warning("该加工商暂无可入库发货单");
+  }
+}
+
+async function loadProcessorDeliveryDetailList(deliveryId, currentDetails = [], showTips = true) {
+  const manualDetails = keepManualDetails(currentDetails);
+  if (!deliveryId) {
+    form.value.deliveryNo = undefined;
+    form.value.orderId = undefined;
+    form.value.orderNo = undefined;
+    detailList.value = manualDetails;
+    calculateTotal();
+    return;
+  }
+  const delivery = processorDeliveryOptions.value.find(item => Number(item.id) === Number(deliveryId));
+  const response = await getEntrustPendingInboundLines(deliveryId);
+  const rows = response.rows || response.data || [];
+  const currentDetailMap = new Map(
+    currentDetails
+      .filter(item => isProcessorDeliveryLinkedDetail(item))
+      .map(item => [Number(item.processorDeliveryDetailId), normalizeInboundDetail(item)])
+  );
+  const mappedDetails = rows
+    .map(item =>
+      normalizeProcessorDeliveryDetail(
+        {
+          ...item,
+          batchId: deliveryId,
+          batchNo: item.batchNo ?? item.batch_no ?? delivery?.batchNo
+        },
+        currentDetailMap.get(Number(item.id)),
+        delivery
+      )
+    )
+    .filter(item => item.remainingQuantity > 0 || item.inboundQuantity > 0);
+  detailList.value = [...mappedDetails, ...manualDetails];
+  form.value.deliveryNo = delivery?.batchNo;
+  form.value.orderId = undefined;
+  form.value.orderNo = delivery?.batchNo;
+  const inferredProcessorTarget = resolveProcessorTargetFromDetails(mappedDetails);
+  if (inferredProcessorTarget) {
+    form.value.processorInboundTarget = inferredProcessorTarget;
+  } else if (delivery?.outsourceScope === "operation") {
+    form.value.processorInboundTarget = "semi_finished";
+  } else if (delivery?.outsourceScope === "part") {
+    form.value.processorInboundTarget = "finished";
+  }
+  ensureDefaultWarehouse();
+  calculateTotal();
+  if (!showTips) {
+    return;
+  }
+  if (!mappedDetails.length) {
+    ElMessage.warning("该发货单暂无待入库明细");
+    return;
+  }
+  ElMessage.success(`已带出 ${mappedDetails.length} 条加工商发货明细`);
+}
+
 async function getList() {
   loading.value = true;
   try {
@@ -1472,8 +1783,16 @@ function connectMaterialInboundSocket(candidateIndex = 0) {
 }
 
 async function getPartnerOptions() {
-  const response = await listProcureSupplier({ pageSize: 1000 });
-  partnerOptions.value = response.rows || [];
+  const [procureResponse, processorResponse] = await Promise.all([
+    listProcureSupplier({ pageSize: 1000 }),
+    listEntrustArrivalSuppliers(),
+  ]);
+  partnerOptions.value = procureResponse.rows || [];
+  processorPartnerOptions.value = (processorResponse.data || []).map(item => ({
+    id: item.id,
+    name: item.name,
+    partnerName: item.name,
+  }));
 }
 
 async function getMaterialOptions() {
@@ -1494,8 +1813,61 @@ async function getWarehouseOptions() {
   ensureDefaultWarehouse();
 }
 
+function getWarehouseKind(row = {}) {
+  return row.warehouseKind ?? row.warehouse_kind;
+}
+
+function getWarehouseBusinessScope(row = {}) {
+  return row.businessScope ?? row.business_scope;
+}
+
+function getWarehouseDefaultInventoryType(row = {}) {
+  return row.defaultInventoryType ?? row.default_inventory_type;
+}
+
+function isWarehouseEnabled(row = {}) {
+  return row.status === undefined || row.status === null || Number(row.status) === 1;
+}
+
+function isPhysicalWarehouse(row = {}) {
+  return getWarehouseKind(row) !== "virtual";
+}
+
+function isPartWarehouse(row = {}) {
+  const scope = getWarehouseBusinessScope(row);
+  if (scope) {
+    return ["part", "general"].includes(scope);
+  }
+  const legacyType = Number(row.warehouseType ?? row.warehouse_type);
+  return [4, 5].includes(legacyType);
+}
+
+function getProcessorWarehouseOptions(inventoryType) {
+  const enabledPartWarehouses = warehouseOptions.value.filter(item =>
+    isWarehouseEnabled(item) &&
+    isPhysicalWarehouse(item) &&
+    isPartWarehouse(item) &&
+    ["semi_finished", "finished"].includes(getWarehouseDefaultInventoryType(item))
+  );
+  const matchedWarehouses = enabledPartWarehouses.filter(item => getWarehouseDefaultInventoryType(item) === inventoryType);
+  const candidates = matchedWarehouses.length ? matchedWarehouses : enabledPartWarehouses;
+  return candidates.slice().sort((a, b) =>
+    String(a.warehouseNo || a.warehouseName || "").localeCompare(String(b.warehouseNo || b.warehouseName || ""), "zh-Hans-CN")
+  );
+}
+
+function isProcessorWarehouseName(warehouseName) {
+  return getProcessorWarehouseOptions(processorTargetInventoryType.value)
+    .some(item => item.warehouseName === warehouseName);
+}
+
 function ensureDefaultWarehouse() {
   if (form.value.warehouse) {
+    return;
+  }
+  if (isProcessorEntryMode.value) {
+    const defaultWarehouse = getProcessorWarehouseOptions(processorTargetInventoryType.value)[0];
+    form.value.warehouse = defaultWarehouse?.warehouseName;
     return;
   }
   const defaultWarehouse = warehouseOptions.value.find(item => item.warehouseName === "物料库");
@@ -1569,7 +1941,13 @@ function handleMaterialChange(row, materialId) {
 
 async function handlePartnerChange(partnerId) {
   const partner = getPartnerById(partnerId);
-  form.value.partnerName = partnerId ? partner?.partnerName : undefined;
+  form.value.partnerName = partnerId ? getPartnerOptionLabel(partner) : undefined;
+  if (isProcessorEntryMode.value) {
+    const currentDetails = [...detailList.value];
+    await loadProcessorDeliveryOptions(partnerId, currentDetails, true);
+    ensureDefaultWarehouse();
+    return;
+  }
   if (!isPurchaseInboundType.value || !isSupplierEntryMode.value) {
     return;
   }
@@ -1578,6 +1956,11 @@ async function handlePartnerChange(partnerId) {
 }
 
 async function handleDeliveryChange(deliveryId) {
+  if (isProcessorEntryMode.value) {
+    const currentDetails = [...detailList.value];
+    await loadProcessorDeliveryDetailList(deliveryId, currentDetails, true);
+    return;
+  }
   if (!isPurchaseInboundType.value || !isSupplierEntryMode.value) {
     return;
   }
@@ -1648,6 +2031,14 @@ function handleSupplierInboundAdd() {
   dialogMode.value = "edit";
   open.value = true;
   title.value = "新增入库确认";
+}
+
+function handleProcessorInboundAdd() {
+  reset("processor");
+  dialogMode.value = "edit";
+  open.value = true;
+  title.value = "新增加工商入库";
+  ensureDefaultWarehouse();
 }
 
 async function openInboundDialog(row, mode = "edit") {
@@ -1783,7 +2174,7 @@ async function submitForm() {
     return;
   }
   const detailWithoutMaterial = validDetails.find(
-    item => !item.materialId && !isOrderLinkedDetail(item) && !isSupplierDeliveryLinkedDetail(item)
+    item => !item.materialId && !isOrderLinkedDetail(item) && !isSupplierDeliveryLinkedDetail(item) && !isProcessorDeliveryLinkedDetail(item)
   );
   if (detailWithoutMaterial) {
     ElMessage.warning("请先为入库明细选择物料");
@@ -1794,9 +2185,17 @@ async function submitForm() {
     ElMessage.warning(`物料${invalidDetail.materialName || invalidDetail.materialNo}的入库数量超过剩余可入库数量`);
     return;
   }
+  const invalidProcessorDetail = validDetails.find(
+    item => isProcessorDeliveryLinkedDetail(item) && Number(item.inboundQuantity || 0) > Number(item.remainingQuantity || item.orderQuantity || 0)
+  );
+  if (invalidProcessorDetail) {
+    ElMessage.warning(`零件${invalidProcessorDetail.partName || invalidProcessorDetail.materialName || invalidProcessorDetail.materialNo}的入库数量超过发货单数量`);
+    return;
+  }
 
-  const submittingAsPurchaseInbound = Number(form.value.inboundType) === 1;
-  const submittingAsOtherInbound = Number(form.value.inboundType) === 3;
+  const submittingAsProcessorInbound = isProcessorEntryMode.value;
+  const submittingAsPurchaseInbound = Number(form.value.inboundType) === 1 && !submittingAsProcessorInbound;
+  const submittingAsOtherInbound = Number(form.value.inboundType) === 3 && !submittingAsProcessorInbound;
   const linkedDetails = validDetails.filter(item => isOrderLinkedDetail(item));
   if (submittingAsPurchaseInbound && !linkedDetails.length) {
     ElMessage.warning("采购入库至少需要一条关联采购订单的明细");
@@ -1841,6 +2240,8 @@ async function submitForm() {
 
   const payload = {
     ...form.value,
+    inboundType: submittingAsProcessorInbound ? 3 : form.value.inboundType,
+    processorInboundTarget: submittingAsProcessorInbound ? form.value.processorInboundTarget : undefined,
     orderId: headerOrderId,
     orderNo: headerOrderNo,
     partnerId: resolvedPartnerId,
@@ -1852,6 +2253,15 @@ async function submitForm() {
       orderDetailId: submittingAsOtherInbound ? undefined : item.orderDetailId,
       supplierDeliveryId: submittingAsOtherInbound ? undefined : item.supplierDeliveryId,
       supplierDeliveryDetailId: submittingAsOtherInbound ? undefined : item.supplierDeliveryDetailId,
+      processorDeliveryId: item.processorDeliveryId,
+      processorDeliveryDetailId: item.processorDeliveryDetailId,
+      outsourceOrderId: item.outsourceOrderId,
+      outsourceScope: item.outsourceScope,
+      isLastOperation: normalizeLastOperationFlag(item.isLastOperation),
+      processId: item.processId,
+      processName: item.processName,
+      operationId: item.operationId,
+      operationName: item.operationName,
       bomId: submittingAsOtherInbound ? undefined : item.bomId,
       materialRequirementId: item.materialRequirementId,
       materialId: item.materialId,
@@ -1872,10 +2282,11 @@ async function submitForm() {
       height: item.height,
       weight: item.weight,
       orderQuantity: submittingAsOtherInbound ? undefined : item.orderQuantity,
-      moldId: submittingAsOtherInbound ? undefined : item.moldId,
-      moldNo: submittingAsOtherInbound ? undefined : item.moldNo,
-      partId: submittingAsOtherInbound ? undefined : item.partId,
-      partName: submittingAsOtherInbound ? undefined : item.partName,
+      moldId: item.moldId,
+      moldNo: item.moldNo,
+      partId: item.partId,
+      partName: item.partName,
+      batchNo: item.batchNo,
       inboundQuantity: item.inboundQuantity,
       unitPrice: item.unitPrice,
       totalPrice: item.totalPrice,
@@ -1898,6 +2309,7 @@ function reset(entryMode = "purchaseOrder") {
   dialogMode.value = "edit";
   createEntryMode.value = entryMode;
   supplierDeliveryOptions.value = [];
+  processorDeliveryOptions.value = [];
   form.value = {
     id: undefined,
     orderId: undefined,
@@ -1906,8 +2318,9 @@ function reset(entryMode = "purchaseOrder") {
     deliveryNo: undefined,
     partnerId: undefined,
     partnerName: undefined,
-    inboundType: 1,
-    warehouse: "物料库",
+    inboundType: entryMode === "processor" ? 3 : 1,
+    processorInboundTarget: "finished",
+    warehouse: entryMode === "processor" ? undefined : "物料库",
     inboundDate: undefined,
     inspectResult: 0,
     totalQuantity: 0,
@@ -1976,6 +2389,20 @@ watch(
     if (Number(newValue) === 3) {
       syncOtherInboundMode(oldValue !== undefined && oldValue !== null && Number(oldValue) !== 3);
     }
+  }
+);
+
+watch(
+  () => form.value?.processorInboundTarget,
+  () => {
+    if (!isProcessorEntryMode.value) {
+      return;
+    }
+    if (!isProcessorWarehouseName(form.value.warehouse)) {
+      form.value.warehouse = undefined;
+      ensureDefaultWarehouse();
+    }
+    proxy.$refs.inboundRef?.clearValidate?.(["warehouse"]);
   }
 );
 

@@ -127,6 +127,8 @@ class WorkflowDao:
                     ProcessInstance.is_deleted == 0
                 )
             )
+            .order_by(ProcessInstance.id.desc())
+            .limit(1)
         )
         return result.scalar_one_or_none()
 

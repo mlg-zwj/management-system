@@ -17,6 +17,7 @@ from module_admin.entity.vo.purchase_direct_delivery_vo import (
     PurchaseDirectDeliveryModel,
     PurchaseDirectDeliveryPageQueryModel,
     PurchaseDirectDeliveryShipModel,
+    PurchaseDirectDeliveryVirtualOutboundModel,
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.purchase_direct_delivery_service import PurchaseDirectDeliveryService
@@ -235,3 +236,51 @@ async def cancel_purchase_direct_delivery(
     )
     logger.info('Cancel purchase direct delivery successfully')
     return ResponseUtil.success(msg='取消成功')
+
+
+@purchase_direct_delivery_controller.post(
+    '/{direct_delivery_id}/virtual-inbound',
+    summary='Create virtual inbound for purchase direct delivery',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('purchase:directDelivery:edit')],
+)
+@Log(title='Purchase Direct Delivery Virtual Inbound', business_type=BusinessType.INSERT)
+async def create_purchase_direct_delivery_virtual_inbound(
+    request: Request,
+    direct_delivery_id: Annotated[int, Path(description='Direct delivery ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    await PurchaseDirectDeliveryService.create_virtual_inbound_services(
+        query_db,
+        direct_delivery_id,
+        current_user.user.user_id,
+        current_user.user.nick_name or getattr(current_user.user, 'user_name', None),
+    )
+    logger.info('Create purchase direct delivery virtual inbound successfully')
+    return ResponseUtil.success(msg='生成虚拟入库成功')
+
+
+@purchase_direct_delivery_controller.post(
+    '/{direct_delivery_id}/virtual-outbound',
+    summary='Create virtual outbound for purchase direct delivery',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('purchase:directDelivery:edit')],
+)
+@Log(title='Purchase Direct Delivery Virtual Outbound', business_type=BusinessType.INSERT)
+async def create_purchase_direct_delivery_virtual_outbound(
+    request: Request,
+    direct_delivery_id: Annotated[int, Path(description='Direct delivery ID')],
+    payload: PurchaseDirectDeliveryVirtualOutboundModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    await PurchaseDirectDeliveryService.create_virtual_outbound_services(
+        query_db,
+        direct_delivery_id,
+        payload,
+        current_user.user.user_id,
+        current_user.user.nick_name or getattr(current_user.user, 'user_name', None),
+    )
+    logger.info('Create purchase direct delivery virtual outbound successfully')
+    return ResponseUtil.success(msg='生成虚拟出库成功')

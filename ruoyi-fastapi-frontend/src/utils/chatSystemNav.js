@@ -26,18 +26,18 @@ export function getSystemMessageNav(extra, isProcessor) {
     switch (event) {
       case 'inquiry_sent':
         if (invitationId) {
-          return { path: '/entrust/processor-inquiry', query: q({ invitation_id: invitationId }) }
+          return { path: '/outsource/processor-inquiry', query: q({ invitation_id: invitationId }) }
         }
-        return { path: '/entrust/processor-inquiry', query: q({ status: 'sent' }) }
+        return { path: '/outsource/processor-inquiry', query: q({ status: 'sent' }) }
       case 'order_pending_accept':
-        return { path: '/entrust/my-order', query: q({ stage: 'pending_accept', order_id: orderId }) }
+        return { path: '/outsource/my-order', query: q({ stage: 'pending_accept', order_id: orderId }) }
       case 'material_ship':
-        return { path: '/entrust/material-receipt' }
+        return { path: '/outsource/material-receipt' }
       case 'product_receipt':
-        return { path: '/entrust/product-ship' }
+        return { path: '/outsource/product-ship' }
       case 'exception_create':
       case 'exception_resolve':
-        return { path: '/entrust/processor-exception', query: q({ order_id: orderId, exception_id: exceptionId }) }
+        return { path: '/outsource/processor-exception', query: q({ order_id: orderId, exception_id: exceptionId }) }
       default:
         return null
     }
@@ -45,20 +45,20 @@ export function getSystemMessageNav(extra, isProcessor) {
 
   switch (event) {
     case 'quote_submitted':
-      return { path: '/entrust/inquiry', query: q({ project_id: projectId }) }
+      return { path: '/outsource/inquiry', query: q({ project_id: projectId }) }
     case 'order_pending_accept':
     case 'order_accepted':
     case 'order_rejected':
-      return { path: '/entrust/order', query: q({ order_id: orderId }) }
+      return { path: '/outsource/order', query: q({ order_id: orderId }) }
     case 'material_ship':
     case 'material_receipt':
-      return { path: '/entrust/material-ship', query: q({ order_id: orderId }) }
+      return { path: '/outsource/material-ship', query: q({ order_id: orderId }) }
     case 'product_ship':
     case 'product_receipt':
-      return { path: '/entrust/product-receipt' }
+      return { path: '/outsource/product-receipt' }
     case 'exception_create':
     case 'exception_resolve':
-      return { path: '/entrust/our-exception', query: q({ order_id: orderId, exception_id: exceptionId }) }
+      return { path: '/outsource/our-exception', query: q({ order_id: orderId, exception_id: exceptionId }) }
     default:
       return null
   }

@@ -54,4 +54,5 @@ pdfplumber>=0.10.0
 PyMuPDF>=1.23.0
 rapidocr-onnxruntime>=1.3.0
 numpy>=1.24.0
+matplotlib>=3.8.0
 python-docx>=0.8.11

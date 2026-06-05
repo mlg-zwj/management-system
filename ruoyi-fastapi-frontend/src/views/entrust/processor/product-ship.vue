@@ -13,6 +13,11 @@
 
     <el-table v-loading="loading" :data="shipments" border>
       <el-table-column label="发货单号" prop="shipment_no" width="180" />
+      <el-table-column label="委外类型" width="100" align="center">
+        <template #default="scope">
+          {{ scope.row.outsource_type === 'operation' ? '工序委外' : '零件委外' }}
+        </template>
+      </el-table-column>
       <el-table-column label="物流" prop="logistics_company" width="120" show-overflow-tooltip />
       <el-table-column label="状态" width="100" align="center">
         <template #default="scope">
@@ -45,6 +50,13 @@
         <el-table-column label="零件号" prop="part_no" min-width="120" />
         <el-table-column label="订单量" prop="order_qty" width="80" align="center" />
         <el-table-column label="已发" prop="product_shipped_qty" width="68" align="center" />
+        <el-table-column label="目标仓库" width="100" align="center">
+          <template #default="scope">
+            <el-tag v-if="scope.row.target_warehouse === '成品库'" type="success" size="small">成品库</el-tag>
+            <el-tag v-else-if="scope.row.target_warehouse === '半成品库'" type="warning" size="small">半成品库</el-tag>
+            <span v-else>-</span>
+          </template>
+        </el-table-column>
         <el-table-column label="本次" min-width="148" align="center" class-name="col-ship-qty">
           <template #default="scope">
             <el-input-number

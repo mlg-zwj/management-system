@@ -609,7 +609,18 @@ class ProcedureWorkReportDao:
                     op.reference,
                     coalesce(op.status, '') AS operationplan_status,
                     coalesce(op.operation_id, '') AS operation_name,
-                    regexp_replace(trim(coalesce(op.operation_id, '')), '\\s+[^ ]+$', '') AS part_code,
+                    coalesce(
+                        nullif(wo.part_no, ''),
+                        nullif(i.part_code, ''),
+                        regexp_replace(trim(coalesce(op.operation_id, '')), '\\s+[^ ]+$', '')
+                    ) AS part_code,
+                    coalesce(
+                        nullif(wo.part_name, ''),
+                        nullif(i.description, ''),
+                        nullif(wo.part_no, ''),
+                        nullif(i.part_code, ''),
+                        regexp_replace(trim(coalesce(op.operation_id, '')), '\\s+[^ ]+$', '')
+                    ) AS part_name,
                     regexp_replace(
                         regexp_replace(trim(coalesce(op.operation_id, '')), '^.*\\s', ''),
                         '-U[0-9A-Fa-f]{8}$',
@@ -632,6 +643,7 @@ class ProcedureWorkReportDao:
                         ''
                     ) AS operator,
                     extract(epoch from op_meta.duration_per) / 3600 AS plan_hours,
+                    op_meta.sequence AS operation_sequence,
                     op.quantity,
                     op.quantity_completed,
                     op.startdate,
@@ -647,6 +659,9 @@ class ProcedureWorkReportDao:
                   ON op.operation_id = op_meta.name
                 LEFT JOIN item i
                   ON i.name = regexp_replace(trim(coalesce(op.operation_id, '')), '\\s+[^ ]+$', '')
+                LEFT JOIN work_order wo
+                  ON wo.order_no = op.gongdan_id
+                 AND coalesce(wo.is_deleted, 0) = 0
                 LEFT JOIN LATERAL (
                     SELECT resource_id
                     FROM operationplanresource opr
@@ -704,6 +719,7 @@ class ProcedureWorkReportDao:
         quality_disposition: str | None = None,
         quality_disposition_text: str | None = None,
         quality_remark: str | None = None,
+        outsource_id: str | None = None,
     ) -> None:
         snapshot = await cls.get_operation_snapshot(db, order_ref)
         if not snapshot:
@@ -726,6 +742,8 @@ class ProcedureWorkReportDao:
 
         if report_type in {'complete', 'quality'}:
             next_status = 'completed'
+        elif report_type == 'outsource':
+            next_status = 'outsourced'
         elif report_type in {'sendback', 'cancel'}:
             next_status = 'proposed'
         else:
@@ -772,7 +790,13 @@ class ProcedureWorkReportDao:
                     END,
                     is_outsourced = CASE
                         WHEN :mark_outsourced THEN TRUE
+                        WHEN :clear_outsourced THEN FALSE
                         ELSE COALESCE(is_outsourced, FALSE)
+                    END,
+                    outsource_id = CASE
+                        WHEN :mark_outsourced THEN COALESCE(NULLIF(:outsource_id, ''), outsource_id)
+                        WHEN :clear_outsourced THEN NULL
+                        ELSE outsource_id
                     END,
                     quality_status = CASE
                         WHEN :update_quality_result THEN :quality_result
@@ -820,6 +844,8 @@ class ProcedureWorkReportDao:
                 'actual_end_value': None if actual_end in {None, 'now()'} else actual_end,
                 'clear_actual_end': report_type in {'pause', 'sendback', 'cancel'},
                 'mark_outsourced': report_type == 'outsource',
+                'clear_outsourced': report_type in {'start', 'progress', 'complete', 'quality'},
+                'outsource_id': outsource_id,
                 'update_quality_result': report_type == 'quality',
                 'quality_result': quality_result,
                 'quality_result_text': quality_result_text,

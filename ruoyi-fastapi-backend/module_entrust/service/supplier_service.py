@@ -170,6 +170,12 @@ class SupplierService:
 
     @staticmethod
     async def create_supplier(db: AsyncSession, data: SupplierCreate, user_id: int):
+        exists = (await db.execute(
+            select(EntrustSupplier.id).where(EntrustSupplier.name == data.name)
+        )).scalar_one_or_none()
+        if exists:
+            raise ServiceException(message=f'加工方名称「{data.name}」已存在，请更换名称或在列表中修改/删除后重试')
+
         link_user_id = None
         if data.link_username:
             pwd = data.link_password or DEFAULT_PASSWORD
@@ -343,30 +349,29 @@ class SupplierService:
             return
 
         # 1. 解析分类：按 / 分隔，兼容旧数据中的 、和，
-        import re
-        parts = re.split(r'[/、,，]', category_str)
-        parts = [p.strip() for p in parts if p.strip()]
+        from module_entrust.utils.category_mapping_util import (
+            resolve_category_part,
+            split_supplier_category,
+        )
+        parts = split_supplier_category(category_str)
         if not parts:
             return
 
-        # 2. 查询映射表：每个分类 → process_code_ids
+        # 2. 加载全部映射（含别名条目）
         mappings = (await db.execute(
             select(EntrustCategoryProcessMapping).where(
-                EntrustCategoryProcessMapping.category_name.in_(parts),
                 EntrustCategoryProcessMapping.is_active == 1,
             )
         )).scalars().all()
 
-        # 构建 category_name → process_code_ids 映射
-        mapping_map: dict[str, list] = {}
+        mapping_map: dict[str, set[int]] = {}
         for m in mappings:
-            mapping_map[m.category_name] = m.process_code_ids or []
+            mapping_map[m.category_name] = {int(i) for i in (m.process_code_ids or []) if i is not None}
 
-        # 3. 合并所有 process_code_ids（去重）
+        # 3. 合并所有 process_code_ids（去重，支持别名解析）
         all_code_ids: set[int] = set()
         for part in parts:
-            ids = mapping_map.get(part, [])
-            all_code_ids.update(ids)
+            all_code_ids.update(resolve_category_part(part, mapping_map))
 
         if not all_code_ids:
             # 映射表中没找到对应工序，只清空不插入

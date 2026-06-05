@@ -1,6 +1,8 @@
+import mimetypes
 from typing import Annotated
 
-from fastapi import File, Form, Request, Response, UploadFile
+from fastapi import File, Form, Query, Request, Response, UploadFile
+from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.aspect.db_seesion import DBSessionDependency
@@ -8,6 +10,7 @@ from common.aspect.interface_auth import UserInterfaceAuthDependency
 from common.aspect.pre_auth import CurrentUserDependency, PreAuthDependency
 from common.router import APIRouterPro
 from common.vo import DynamicResponseModel
+from exceptions.exception import ServiceException
 from module_admin.entity.vo.design_upload_vo import (
     DesignUploadChangeSubmitRequestModel,
     DesignUploadConfirmImportRequestModel,
@@ -19,6 +22,7 @@ from module_admin.service.design_change_submit_service import DesignChangeSubmit
 from module_admin.service.design_upload_import_service import DesignUploadImportService
 from module_admin.service.design_upload_parse_service import DesignUploadParseService
 from module_admin.service.design_upload_validation_service import DesignUploadValidationService
+from module_admin.service.hardware_drawing_service import HardwareDrawingService
 from utils.log_util import logger
 from utils.response_util import ResponseUtil
 
@@ -48,6 +52,45 @@ async def parse_design_upload_file(
     )
     logger.info("解析设计上传文件成功")
     return ResponseUtil.success(data=result)
+
+
+@design_upload_controller.get(
+    "/standard-drawing-preview",
+    summary="预览厂内标准件图纸",
+    dependencies=[UserInterfaceAuthDependency("design:upload:parse")],
+)
+async def preview_standard_hardware_drawing(
+    request: Request,
+    file_name: Annotated[str, Query(alias="fileName")],
+) -> FileResponse:
+    file_path = DesignUploadParseService.resolve_standard_hardware_drawing_file(file_name)
+    if file_path is None:
+        raise ServiceException(message="厂内标准件图纸不存在")
+    return FileResponse(
+        path=file_path,
+        filename=file_path.name,
+        media_type=mimetypes.guess_type(file_path.name)[0] or "application/octet-stream",
+    )
+
+
+@design_upload_controller.get(
+    "/misumi-drawing-preview",
+    summary="预览米思米图纸",
+    dependencies=[UserInterfaceAuthDependency("design:upload:parse")],
+)
+async def preview_misumi_hardware_drawing(
+    request: Request,
+    category: Annotated[str, Query()],
+    file_name: Annotated[str, Query(alias="fileName")],
+) -> FileResponse:
+    file_path = HardwareDrawingService.resolve_misumi_drawing_file(category, file_name)
+    if file_path is None:
+        raise ServiceException(message="米思米图纸不存在")
+    return FileResponse(
+        path=file_path,
+        filename=file_path.name,
+        media_type="application/pdf",
+    )
 
 
 @design_upload_controller.post(
@@ -85,6 +128,7 @@ async def confirm_design_upload_import(
         body.design_order_type,
         body.design_order_sub_type,
         body.urgency_level,
+        body.expected_date,
         body.import_mode,
         body.has_existing_purchase_context,
     )

@@ -134,6 +134,37 @@ class OrderFulfillmentService:
         )).scalar() or 0
 
     @staticmethod
+    async def calc_material_supply_ship_status(db: AsyncSession, order_id: int) -> str:
+        """
+        工单级委外方原料供料发货状态（加工商视角）：
+        not_required / not_shipped / partial / shipped
+        """
+        parts = (await db.execute(
+            select(EntrustOrderPart).where(
+                EntrustOrderPart.order_id == order_id,
+                EntrustOrderPart.material_required == 1,
+            )
+        )).scalars().all()
+        if not parts:
+            return 'not_required'
+
+        any_shipped = False
+        all_shipped = True
+        for part in parts:
+            shipped = int(await OrderFulfillmentService._material_shipped_qty(db, part.id) or 0)
+            order_qty = int(part.order_qty or 0)
+            if shipped > 0:
+                any_shipped = True
+            if shipped < order_qty:
+                all_shipped = False
+
+        if not any_shipped:
+            return 'not_shipped'
+        if all_shipped:
+            return 'shipped'
+        return 'partial'
+
+    @staticmethod
     async def _material_received_qty(db: AsyncSession, order_part_id: int) -> int:
         return (await db.execute(
             select(func.coalesce(func.sum(EntrustMaterialShipmentLine.received_qty), 0)).where(
@@ -153,9 +184,8 @@ class OrderFulfillmentService:
     @staticmethod
     async def _product_received_qty(db: AsyncSession, order_part_id: int) -> int:
         return (await db.execute(
-            select(func.coalesce(func.sum(EntrustProductShipmentLine.received_qty), 0)).where(
+            select(func.coalesce(func.sum(EntrustProductShipmentLine.inbound_received_qty), 0)).where(
                 EntrustProductShipmentLine.order_part_id == order_part_id,
-                EntrustProductShipmentLine.receipt_status.in_(['received', 'partial']),
             )
         )).scalar() or 0
 
@@ -281,6 +311,7 @@ class OrderFulfillmentService:
             change_before=order.stage, change_after=stage,
         )
         await db.commit()
+        await db.refresh(order)
         return order
 
     @staticmethod
@@ -317,15 +348,36 @@ class OrderFulfillmentService:
         await OrderFulfillmentService.ensure_order_parts(db, order)
         await db.commit()
 
+        # 获取委外类型
+        project = (await db.execute(
+            select(EntrustProject).where(EntrustProject.id == order.project_id)
+        )).scalar_one_or_none() if order.project_id else None
+        outsource_type = order.outsource_type or (project.outsource_type if project else 'part')
+
         parts = (await db.execute(
             select(EntrustOrderPart).where(EntrustOrderPart.order_id == order_id).order_by(EntrustOrderPart.id)
         )).scalars().all()
+
+        # 批量查询 is_end_operation 标志
+        from module_entrust.utils.upload_line_lookup import build_end_operation_map
+        end_op_map = {}
+        if project and outsource_type == 'operation':
+            lookup_pairs = [(p.mold_code, p.part_no) for p in parts if p.mold_code and p.part_no]
+            end_op_map = await build_end_operation_map(db, project_id=project.id, parts=lookup_pairs)
+
         result = []
         for p in parts:
             shipped = await OrderFulfillmentService._material_shipped_qty(db, p.id)
             received = await OrderFulfillmentService._material_received_qty(db, p.id)
             prod_shipped = await OrderFulfillmentService._product_shipped_qty(db, p.id)
             prod_received = await OrderFulfillmentService._product_received_qty(db, p.id)
+
+            is_end_op = end_op_map.get(((p.mold_code or '').strip().upper(), (p.part_no or '').strip().upper())) if end_op_map else None
+            if outsource_type == 'part' or is_end_op is True:
+                target_warehouse = '成品库'
+            else:
+                target_warehouse = '半成品库'
+
             result.append({
                 'id': p.id,
                 'part_no': p.part_no,
@@ -338,6 +390,9 @@ class OrderFulfillmentService:
                 'material_received_qty': received,
                 'product_shipped_qty': prod_shipped,
                 'product_received_qty': prod_received,
+                'outsource_type': outsource_type,
+                'is_end_operation': is_end_op,
+                'target_warehouse': target_warehouse,
             })
         return result
 
@@ -563,6 +618,16 @@ class OrderFulfillmentService:
             if not await OrderFulfillmentService._has_any_material_received(db, order_id):
                 raise ValueError('原料尚未收货确认，不可成品发货')
 
+        from module_entrust.entity.do.entrust_do import EntrustProject
+        from module_entrust.utils.upload_line_lookup import lookup_upload_line_flags
+
+        project = None
+        if order.project_id:
+            project = (await db.execute(
+                select(EntrustProject).where(EntrustProject.id == order.project_id)
+            )).scalar_one_or_none()
+        outsource_type = order.outsource_type or (project.outsource_type if project else 'part')
+
         shipment = EntrustProductShipment(
             order_id=order_id,
             shipment_no=await OrderFulfillmentService._gen_shipment_no('PS', order_id),
@@ -574,6 +639,8 @@ class OrderFulfillmentService:
             remark=remark,
             created_by=supplier_user_id,
             status='in_transit',
+            outsource_type=outsource_type,
+            arrival_status='pending_arrival_confirm',
         )
         db.add(shipment)
         await db.flush()
@@ -591,11 +658,19 @@ class OrderFulfillmentService:
             )).scalar_one_or_none()
             if not part:
                 continue
+            flags = await lookup_upload_line_flags(
+                db,
+                project_id=order.project_id,
+                mold_code=part.mold_code,
+                part_no=part.part_no,
+            )
             db.add(EntrustProductShipmentLine(
                 shipment_id=shipment.id,
                 order_part_id=part_id,
                 part_no=part.part_no,
                 part_name=part.part_name,
+                mold_no=part.mold_code,
+                is_end_operation=flags.get('is_end_operation'),
                 qty=qty,
             ))
 
@@ -650,6 +725,8 @@ class OrderFulfillmentService:
                 'ship_to': s.ship_to,
                 'shipped_at': s.shipped_at.isoformat() if s.shipped_at else None,
                 'status': s.status,
+                'outsource_type': s.outsource_type,
+                'arrival_status': s.arrival_status,
                 'remark': s.remark,
                 'created_at': s.created_at.isoformat() if s.created_at else None,
                 'lines': [{
@@ -657,7 +734,12 @@ class OrderFulfillmentService:
                     'order_part_id': ln.order_part_id,
                     'part_no': ln.part_no,
                     'part_name': ln.part_name,
+                    'mold_no': ln.mold_no,
+                    'is_end_operation': ln.is_end_operation,
                     'qty': ln.qty,
+                    'arrival_confirmed_qty': ln.arrival_confirmed_qty,
+                    'arrival_exception_qty': ln.arrival_exception_qty,
+                    'inbound_received_qty': ln.inbound_received_qty,
                     'receipt_status': ln.receipt_status,
                     'received_qty': ln.received_qty,
                     'problem_note': ln.problem_note,
@@ -672,87 +754,44 @@ class OrderFulfillmentService:
         line_receipts: list[dict],
         user_id: int | None = None,
     ):
-        shipment = (await db.execute(
-            select(EntrustProductShipment).where(EntrustProductShipment.id == shipment_id)
-        )).scalar_one_or_none()
-        if not shipment:
-            raise ValueError('发货单不存在')
+        """兼容旧接口：转为到货确认（不再直接入库）"""
+        from module_entrust.entity.vo.entrust_arrival_confirm_vo import (
+            EntrustArrivalConfirmSubmitItemModel,
+            EntrustArrivalConfirmSubmitModel,
+        )
+        from module_entrust.service.entrust_arrival_confirm_service import EntrustArrivalConfirmService
 
-        order = (await db.execute(
-            select(EntrustOutsourceOrder).where(EntrustOutsourceOrder.id == shipment.order_id)
-        )).scalar_one_or_none()
-        if not order:
-            raise ValueError('工单不存在')
-
-        all_received = True
+        confirm_details = []
         for item in line_receipts:
             line_id = item.get('line_id')
+            if not line_id:
+                continue
             status = item.get('receipt_status', 'received')
             received_qty = int(item.get('received_qty') or 0)
-            problem_note = item.get('problem_note')
-            line = (await db.execute(
-                select(EntrustProductShipmentLine).where(
-                    EntrustProductShipmentLine.id == line_id,
-                    EntrustProductShipmentLine.shipment_id == shipment_id,
-                )
-            )).scalar_one_or_none()
-            if not line:
-                continue
-            if line.receipt_status == 'received':
-                continue
-            line.receipt_status = status
-            line.received_qty = min(received_qty, line.qty) if status != 'problem' else received_qty
-            line.received_at = datetime.now()
-            line.problem_note = problem_note
-            if line.received_qty < line.qty and status != 'problem':
-                all_received = False
-
-        shipment.status = 'received' if all_received else 'partial_received'
-        order.updated_at = datetime.now()
-        await db.flush()
-        await OrderFulfillmentService.recalc_stage(db, order)
-        # 操作日志
-        from module_entrust.service.operation_log_service import OperationLogService
-        await OperationLogService.add_log(
-            db, order_id=order.id, action='receive', target_type='shipment',
-            target_id=shipment_id, detail=f'我方确认成品收货 {shipment.shipment_no}',
-            operator_id=user_id,
+            if status == 'problem':
+                confirm_details.append(EntrustArrivalConfirmSubmitItemModel(
+                    shipment_line_id=int(line_id),
+                    confirmed_arrival_qty=0,
+                    missing_qty=received_qty,
+                    damaged_qty=0,
+                    remark=item.get('problem_note'),
+                ))
+            else:
+                confirm_details.append(EntrustArrivalConfirmSubmitItemModel(
+                    shipment_line_id=int(line_id),
+                    confirmed_arrival_qty=received_qty,
+                    missing_qty=0,
+                    damaged_qty=0,
+                    remark=item.get('problem_note'),
+                ))
+        if not confirm_details:
+            raise ValueError('请至少填写一条到货确认明细')
+        await EntrustArrivalConfirmService.confirm_arrival_services(
+            db,
+            shipment_id=shipment_id,
+            payload=EntrustArrivalConfirmSubmitModel(confirm_details=confirm_details),
+            operator_id=user_id or 0,
         )
-        from module_entrust.service.chat_notify_service import ChatNotifyService
-        our_uid = user_id or await ChatNotifyService._resolve_our_user_id(db, order=order)
-
-        # commit 前提取入库同步所需的值（commit 后 ORM 对象会过期）
-        _inv_tracking_no = shipment.tracking_no
-        _inv_order_no = order.order_no
-        _inv_project_id = order.project_id
-
-        if not our_uid:
-            await db.commit()
-            # 入库同步
-            from module_entrust.service.inventory_sync_service import sync_receipt_to_inventory
-            await sync_receipt_to_inventory(
-                db, _inv_tracking_no, _inv_order_no, _inv_project_id,
-                line_receipts, user_id,
-            )
-            return True
-        ws = await ChatNotifyService.notify_order(
-            db, order,
-            actor_user_id=our_uid,
-            actor_side='our',
-            content=f'【系统】我方已确认成品收货，单号 {shipment.shipment_no}',
-            event='product_receipt',
-            extra={'shipment_id': shipment_id, 'shipment_no': shipment.shipment_no},
-        )
-        await db.commit()
-        await ChatNotifyService.push_after_commit(ws)
-
-        # 入库同步：将收货零件写入远程 part_inventory（失败不影响主流程）
-        from module_entrust.service.inventory_sync_service import sync_receipt_to_inventory
-        await sync_receipt_to_inventory(
-            db, _inv_tracking_no, _inv_order_no, _inv_project_id,
-            line_receipts, user_id,
-        )
-
         return True
 
     @staticmethod

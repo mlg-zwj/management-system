@@ -3,6 +3,7 @@ from datetime import datetime
 from common.vo import PageModel
 from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
+from module_admin.dao.purchase_request_detail_scrap_decision_dao import PurchaseRequestDetailScrapDecisionDao
 from module_admin.dao.workflow_dao import WorkflowDao
 from module_admin.dao.user_dao import UserDao
 from module_admin.entity.do.workflow_do import TodoTask
@@ -19,6 +20,9 @@ class PurchaseApprovalService:
 
     @classmethod
     def _value(cls, row, field_name: str):
+        camel_name = ''.join(
+            [part if index == 0 else part[:1].upper() + part[1:] for index, part in enumerate(field_name.split('_'))]
+        )
         if isinstance(row, dict):
             if field_name in row:
                 return row.get(field_name)
@@ -72,12 +76,21 @@ class PurchaseApprovalService:
             'createdAt': cls._value(task, 'created_at'),
             'applicantName': request_payload.get('applicantName'),
             'department': request_payload.get('department'),
+            'itemCount': 0,
             'totalAmount': request_payload.get('totalAmount'),
             'expectedDate': request_payload.get('expectedDate'),
             'approvalStatus': request_payload.get('approvalStatus'),
             'sourceMode': cls.WORKFLOW_SOURCE_MODE,
             'sourceLabel': 'workflow审批待办',
         }
+
+    @classmethod
+    def _is_purchase_approval_ready_request(cls, purchase_request) -> bool:
+        if not purchase_request:
+            return False
+        if cls._value(purchase_request, 'source_system') != 'design_upload':
+            return True
+        return cls._value(purchase_request, 'approval_status') == 'pending'
 
     @classmethod
     def _build_legacy_todo_row(cls, purchase_request: dict) -> dict:
@@ -94,6 +107,7 @@ class PurchaseApprovalService:
             'createdAt': request_payload.get('createdAt'),
             'applicantName': request_payload.get('applicantName'),
             'department': request_payload.get('department'),
+            'itemCount': 0,
             'totalAmount': request_payload.get('totalAmount'),
             'expectedDate': request_payload.get('expectedDate'),
             'approvalStatus': request_payload.get('approvalStatus'),
@@ -166,6 +180,9 @@ class PurchaseApprovalService:
         request_row = await PurchaseRequestDao.get_purchase_request_base_by_id(db, int(action_model.request_id))
         if not request_row:
             raise ValueError('采购申请不存在')
+
+        if not cls._is_purchase_approval_ready_request(request_row):
+            raise ValueError('设计上传单需要先由设计主管确认后，才能进入采购审批')
 
         instance = await WorkflowDao.get_process_instance_by_business(db, 'purchase_request', int(action_model.request_id))
         if not instance:
@@ -248,6 +265,8 @@ class PurchaseApprovalService:
             purchase_request = request_map.get(business_id)
             if not purchase_request:
                 continue
+            if not cls._is_purchase_approval_ready_request(purchase_request):
+                continue
             workflow_rows.append(cls._build_workflow_todo_row(item, purchase_request))
 
         if query.request_no:
@@ -262,6 +281,9 @@ class PurchaseApprovalService:
         )
         legacy_rows = await cls._filter_unbootstrapped_legacy_rows(db, legacy_rows)
         merged_rows = workflow_rows + [cls._build_legacy_todo_row(row) for row in legacy_rows]
+        for row in merged_rows:
+            request_id = int(row.get('requestId') or 0)
+            row['itemCount'] = len(await cls._load_purchase_approval_details(db, request_id)) if request_id > 0 else 0
         merged_rows.sort(key=cls._sort_key, reverse=True)
 
         return PageUtil.get_page_obj(merged_rows, query.page_num, query.page_size)
@@ -296,11 +318,54 @@ class PurchaseApprovalService:
         await db.commit()
 
     @classmethod
-    async def get_task_detail_services(cls, db, task_id: int, user_id: int) -> dict:
+    def _to_float(cls, value) -> float:
+        try:
+            return float(value or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    @classmethod
+    def _approval_detail_payload(cls, detail, adjusted_quantity: float) -> dict:
+        return {
+            'id': cls._value(detail, 'id'),
+            'materialNo': cls._value(detail, 'material_no'),
+            'materialName': cls._value(detail, 'material_name'),
+            'materialMark': cls._value(detail, 'material_mark'),
+            'specification': cls._value(detail, 'specification'),
+            'quantity': adjusted_quantity,
+            'supplierName': cls._value(detail, 'supplier_name'),
+            'orderedQuantity': cls._value(detail, 'ordered_quantity'),
+            'arrivalConfirmedQuantity': cls._value(detail, 'arrival_confirmed_quantity'),
+            'inboundQuantity': cls._value(detail, 'inbound_quantity'),
+            'originalQuantity': cls._value(detail, 'quantity'),
+        }
+
+    @classmethod
+    async def _load_purchase_approval_details(cls, db, request_id: int) -> list[dict]:
+        details = await PurchaseRequestDetailDao.get_purchase_request_detail_list_by_request_id(db, request_id)
+        detail_ids = [int(cls._value(item, 'id') or 0) for item in details if cls._value(item, 'id')]
+        latest_decisions = await PurchaseRequestDetailScrapDecisionDao.get_latest_by_detail_ids(db, detail_ids)
+        decision_map = {int(item.request_detail_id): item for item in latest_decisions}
+
+        approval_details: list[dict] = []
+        for detail in details:
+            detail_id = int(cls._value(detail, 'id') or 0)
+            original_quantity = cls._to_float(cls._value(detail, 'quantity'))
+            adjusted_quantity = original_quantity
+            decision = decision_map.get(detail_id)
+            if decision and getattr(decision, 'status', None) in {'active', 'used'}:
+                adjusted_quantity = cls._to_float(getattr(decision, 'purchase_quantity_after_deduction', None))
+            if adjusted_quantity <= 0:
+                continue
+            approval_details.append(cls._approval_detail_payload(detail, adjusted_quantity))
+        return approval_details
+
+    @classmethod
+    async def get_task_detail_services(cls, db, task_id: int, user_id: int, is_admin: bool = False) -> dict:
         task = await WorkflowDao.get_todo_task_by_id(db, task_id)
         if not task:
             raise ValueError('待办任务不存在')
-        if int(task.assignee_id or 0) != int(user_id):
+        if int(task.assignee_id or 0) != int(user_id) and not is_admin:
             raise ValueError('无权查看该待办任务')
 
         instance = await WorkflowDao.get_process_instance_by_id(db, task.instance_id)
@@ -311,11 +376,11 @@ class PurchaseApprovalService:
         if not purchase_request:
             raise ValueError('采购申请不存在')
 
-        details = await PurchaseRequestDetailDao.get_purchase_request_detail_list_by_request_id(db, int(task.business_id))
+        details = await cls._load_purchase_approval_details(db, int(task.business_id))
         records = await WorkflowDao.get_approval_records_by_instance_id(db, task.instance_id)
 
         request_payload = cls._build_request_payload(purchase_request)
-        request_payload['totalQuantity'] = sum(float(getattr(item, 'quantity', 0) or 0) for item in details)
+        request_payload['totalQuantity'] = sum(cls._to_float(cls._value(item, 'quantity')) for item in details)
 
         return {
             'task': {
@@ -337,7 +402,7 @@ class PurchaseApprovalService:
         if not purchase_request:
             raise ValueError('采购申请不存在')
 
-        details = await PurchaseRequestDetailDao.get_purchase_request_detail_list_by_request_id(db, request_id)
+        details = await cls._load_purchase_approval_details(db, request_id)
         instance = await WorkflowDao.get_process_instance_by_business(db, 'purchase_request', request_id)
         records = []
         pending_task = None
@@ -357,7 +422,7 @@ class PurchaseApprovalService:
                 pending_task = next(iter(pending_tasks), None)
 
         request_payload = cls._build_request_payload(purchase_request)
-        request_payload['totalQuantity'] = sum(float(getattr(item, 'quantity', 0) or 0) for item in details)
+        request_payload['totalQuantity'] = sum(cls._to_float(cls._value(item, 'quantity')) for item in details)
 
         return {
             'task': {

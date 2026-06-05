@@ -30,6 +30,7 @@
       <el-table-column label="申请标题" align="center" prop="title" min-width="180" show-overflow-tooltip />
       <el-table-column label="申请人" align="center" prop="applicantName" width="100" />
       <el-table-column label="部门" align="center" prop="department" width="120" />
+      <el-table-column label="物料数" align="center" prop="itemCount" width="90" />
       <el-table-column label="预估金额" align="center" prop="totalAmount" width="100" />
       <el-table-column label="期望到货日期" align="center" prop="expectedDate" width="120">
         <template #default="scope">

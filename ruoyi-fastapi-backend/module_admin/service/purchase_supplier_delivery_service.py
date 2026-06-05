@@ -1,3 +1,4 @@
+import json
 from datetime import datetime
 
 from sqlalchemy import func, select, update
@@ -13,6 +14,7 @@ from module_admin.dao.receive_site_dao import ReceiveSiteDao
 from module_admin.service.purchase_reject_transfer_service import PurchaseRejectTransferService
 from module_admin.dao.purchase_supplier_arrival_confirm_dao import PurchaseSupplierArrivalConfirmDao
 from module_admin.dao.purchase_supplier_delivery_dao import (
+    PurchaseSupplierDeliveryChangeLogDao,
     PurchaseSupplierDeliveryDao,
     PurchaseSupplierDeliveryDetailDao,
     PurchaseSupplierDeliveryExceptionDao,
@@ -39,6 +41,7 @@ from module_admin.entity.vo.purchase_supplier_delivery_vo import (
     PurchaseSupplierDeliveryExceptionPageQueryModel,
     PurchaseSupplierDeliveryPageQueryModel,
     PurchaseSupplierDeliveryProcessModel,
+    PurchaseSupplierDeliveryUpdateModel,
     SupplierDeliveryAvailableDestinationModel,
     SupplierDeliveryAvailableDetailModel,
     SupplierDeliveryAvailableDetailQueryModel,
@@ -524,7 +527,7 @@ class PurchaseSupplierDeliveryService:
             if not detail_model.mold_no and order_detail is not None:
                 detail_model.mold_no = order_detail.mold_no
             if not detail_model.material_mark and order_detail is not None:
-                detail_model.material_mark = order_detail.material_mark
+                detail_model.material_mark = getattr(order_detail, 'material_mark', None)
             if not detail_model.part_no and order_detail is not None and order_detail.part_id is not None:
                 detail_model.part_no = part_no_map.get(int(order_detail.part_id))
             pending_snapshot = cls._build_delivery_pending_snapshot(detail_model)
@@ -1304,6 +1307,7 @@ class PurchaseSupplierDeliveryService:
             delivery.receiver_address = delivery.receiver_address or factory_destination.get('receiver_address')
 
         seen_detail_keys: set[tuple[int, int | None]] = set()
+        destination_keys: set[str] = set()
         source_direct_delivery_ids: set[int] = set()
         direct_delivery_cache: dict[int, PurchaseDirectDelivery] = {}
         order_cache: dict[int, dict] = {}
@@ -1358,12 +1362,29 @@ class PurchaseSupplierDeliveryService:
                     partner_id,
                     direct_delivery_cache,
                 )
+                destination_key = cls._destination_key(
+                    cls.DIRECT_TO_OUTSOURCE,
+                    direct_delivery.receive_site_id,
+                    direct_delivery.outsource_processor_id,
+                    direct_delivery.external_receiver_name or direct_delivery.outsource_processor_name,
+                    direct_delivery.external_receiver_address,
+                )
                 source_direct_delivery_ids.add(int(direct_delivery.id))
             else:
                 purchase_order_receive_mode = purchase_order.get('receive_mode', purchase_order.get('receiveMode'))
                 if cls._normalize_receive_mode(purchase_order_receive_mode) == cls.DIRECT_TO_OUTSOURCE:
                     raise ValueError('采购订单为委外直送，不能按本厂收货发货')
                 await cls._fill_delivery_detail_snapshot(db, delivery, detail, purchase_order)
+                destination_key = cls._destination_key(
+                    cls.COMPANY_WAREHOUSE,
+                    delivery.receive_site_id,
+                    delivery.receiver_partner_id,
+                    delivery.receiver_partner_name,
+                    delivery.receiver_address,
+                )
+            destination_keys.add(destination_key)
+            if len(destination_keys) > 1:
+                raise ValueError('同一张发货单只能包含同一个送货去向')
             total_qty += float(detail.delivery_qty or 0)
             order_ids_in_delivery.append(order_id)
             order_nos_in_delivery.append(purchase_order.get('order_no'))
@@ -1556,6 +1577,206 @@ class PurchaseSupplierDeliveryService:
         await PurchaseSupplierDeliveryExceptionDao.delete_by_delivery_id(db, delivery_id)
         await PurchaseSupplierDeliveryDao.delete(db, [delivery_id])
         await db.commit()
+
+    @classmethod
+    async def assert_delivery_editable(cls, db: AsyncSession, delivery_id: int, partner_id: int | None = None) -> PurchaseSupplierDelivery:
+        await cls.sync_delivery_tracking(db, {delivery_id})
+        delivery = await PurchaseSupplierDeliveryDao.get_by_id(db, delivery_id)
+        if not delivery:
+            raise ValueError('渚涘簲鍟嗗彂璐у崟涓嶅瓨鍦?')
+        if partner_id is not None and int(delivery.partner_id or 0) != int(partner_id):
+            raise ValueError('鏃犳潈缂栬緫璇ュ彂璐у崟')
+        if cls._clean_text(getattr(delivery, 'status', None)) == cls.CANCELLED:
+            raise ValueError('宸插彇娑堢殑鍙戣揣鍗曚笉鑳界紪杈?')
+        if float(delivery.received_qty or 0) > 0 or float(delivery.return_qty or 0) > 0:
+            raise ValueError('鍙戣揣鍗曞凡鍏ュ簱锛屼笉鑳界紪杈?')
+        detail_list = await PurchaseSupplierDeliveryDetailDao.get_list_by_delivery_id(db, delivery_id)
+        if not detail_list:
+            raise ValueError('鍙戣揣鍗曟槑缁嗕笉瀛樺湪')
+        for detail in detail_list:
+            if float(detail.received_qty or 0) > 0 or float(detail.return_qty or 0) > 0:
+                raise ValueError('鍙戣揣鍗曟槑缁嗗凡鍏ュ簱锛屼笉鑳界紪杈?')
+            if detail.purchase_order_detail_id is None:
+                raise ValueError('鍙戣揣鏄庣粏缂哄皯閲囪喘璁㈠崟缁戝畾')
+        return delivery
+
+    @classmethod
+    def _serialize_delivery_snapshot(cls, delivery: PurchaseSupplierDelivery, detail_list: list[PurchaseSupplierDeliveryDetail]) -> dict:
+        return {
+            'delivery': {
+                'id': int(getattr(delivery, 'id', 0) or 0),
+                'delivery_no': getattr(delivery, 'delivery_no', None),
+                'logistics_no': getattr(delivery, 'logistics_no', None),
+                'delivery_time': getattr(delivery, 'delivery_time', None).isoformat() if getattr(delivery, 'delivery_time', None) else None,
+                'expected_arrival_time': getattr(delivery, 'expected_arrival_time', None).isoformat() if getattr(delivery, 'expected_arrival_time', None) else None,
+                'receive_site_id': getattr(delivery, 'receive_site_id', None),
+                'receive_site_name': getattr(delivery, 'receive_site_name', None),
+                'receive_site_type': getattr(delivery, 'receive_site_type', None),
+                'receiver_partner_id': getattr(delivery, 'receiver_partner_id', None),
+                'receiver_partner_name': getattr(delivery, 'receiver_partner_name', None),
+                'receiver_address': getattr(delivery, 'receiver_address', None),
+                'remark': getattr(delivery, 'remark', None),
+                'delivery_qty': float(delivery.delivery_qty or 0),
+                'status': getattr(delivery, 'status', None),
+                'arrival_status': getattr(delivery, 'arrival_status', None),
+            },
+            'details': [
+                {
+                    'id': int(detail.id or 0),
+                    'delivery_qty': float(detail.delivery_qty or 0),
+                    'remark': getattr(detail, 'remark', None),
+                }
+                for detail in detail_list
+            ],
+        }
+
+    @classmethod
+    def _resolve_delivery_change_type(cls, before_snapshot: dict, after_snapshot: dict) -> str:
+        before_delivery = before_snapshot.get('delivery', {})
+        after_delivery = after_snapshot.get('delivery', {})
+        before_details = before_snapshot.get('details', [])
+        after_details = after_snapshot.get('details', [])
+        header_changed = any(before_delivery.get(key) != after_delivery.get(key) for key in (
+            'logistics_no',
+            'delivery_time',
+            'expected_arrival_time',
+            'receive_site_id',
+            'receive_site_name',
+            'receive_site_type',
+            'receiver_partner_id',
+            'receiver_partner_name',
+            'receiver_address',
+            'remark',
+        ))
+        detail_changed = any(
+            before_item.get('delivery_qty') != after_item.get('delivery_qty') or before_item.get('remark') != after_item.get('remark')
+            for before_item, after_item in zip(before_details, after_details)
+        )
+        if header_changed and detail_changed:
+            return 'edit_full'
+        if detail_changed:
+            return 'edit_detail'
+        return 'edit_header'
+
+    @classmethod
+    async def update_delivery_services(
+        cls,
+        db: AsyncSession,
+        delivery_id: int,
+        payload: PurchaseSupplierDeliveryUpdateModel,
+        partner_id: int | None,
+        user_id: int | None,
+        user_name: str | None,
+    ) -> PurchaseSupplierDelivery:
+        delivery = await cls.assert_delivery_editable(db, delivery_id, partner_id)
+        detail_list = await PurchaseSupplierDeliveryDetailDao.get_list_by_delivery_id(db, delivery_id)
+        if len(payload.detail_list or []) != len(detail_list):
+            raise ValueError('鍙戣揣鍗曟槑缁嗕笉鍏佽鏂板鎴栧垹闄?')
+        detail_map = {int(detail.id): detail for detail in detail_list if detail.id is not None}
+        updated_details: list[PurchaseSupplierDeliveryDetail] = []
+        order_detail_ids = set()
+        for item in payload.detail_list:
+            detail = detail_map.get(int(item.id))
+            if detail is None:
+                raise ValueError('鍙戣揣鍗曟槑缁嗕笉灞炰簬褰撳墠鍙戣揣鍗?')
+            if float(item.delivery_qty or 0) <= 0:
+                raise ValueError('鍙戣揣鏁伴噺蹇呴』澶т簬0')
+            order_detail_ids.add(int(detail.purchase_order_detail_id or 0))
+            updated_details.append(detail)
+
+        if any(detail.purchase_order_detail_id is None for detail in updated_details):
+            raise ValueError('鍙戣揣鏄庣粏缂哄皯閲囪喘璁㈠崟缁戝畾')
+
+        order_detail_map = {}
+        if order_detail_ids:
+            order_detail_rows = (
+                await db.execute(
+                    select(
+                        PurchaseOrderDetail.id,
+                        PurchaseOrderDetail.quantity,
+                    ).where(PurchaseOrderDetail.id.in_(sorted(order_detail_ids)))
+                )
+            ).mappings().all()
+            order_detail_map = {
+                int(row.get('id')): float(row.get('quantity') or 0)
+                for row in order_detail_rows
+                if row.get('id') is not None
+            }
+
+        for item in payload.detail_list:
+            detail = detail_map[int(item.id)]
+            order_detail_id = int(detail.purchase_order_detail_id or 0)
+            order_quantity = float(order_detail_map.get(order_detail_id, 0))
+            delivered_qty = await cls._get_delivered_quantity(db, order_detail_id, exclude_delivery_id=delivery_id)
+            direct_occupied_qty = 0.0
+            if cls._clean_text(getattr(delivery, 'receive_mode', None)) != cls.DIRECT_TO_OUTSOURCE:
+                direct_occupied_qty = float(
+                    await db.scalar(
+                        select(func.coalesce(func.sum(PurchaseDirectDelivery.delivery_qty), 0))
+                        .select_from(PurchaseDirectDelivery)
+                        .where(
+                            PurchaseDirectDelivery.purchase_order_detail_id == order_detail_id,
+                            PurchaseDirectDelivery.status != cls.CANCELLED,
+                            func.coalesce(PurchaseDirectDelivery.is_deleted, 0) != 1,
+                        )
+                    )
+                    or 0
+                )
+            available_qty = max(order_quantity - delivered_qty - direct_occupied_qty, 0)
+            if float(item.delivery_qty or 0) > available_qty:
+                material_name = detail.material_name or detail.material_no or detail.id
+                raise ValueError(f'鐗╂枡[{material_name}]淇敼鍚庣殑鍙戣揣鏁伴噺涓嶈兘瓒呰繃鍓╀綑鍙彂鏁伴噺 {available_qty:g}')
+
+        before_snapshot = cls._serialize_delivery_snapshot(delivery, detail_list)
+        await PurchaseSupplierDeliveryDao.edit(
+            db,
+            {
+                'id': delivery_id,
+                'logistics_no': payload.logistics_no if payload.logistics_no is not None else delivery.logistics_no,
+                'delivery_time': payload.delivery_time if payload.delivery_time is not None else delivery.delivery_time,
+                'expected_arrival_time': (
+                    payload.expected_arrival_time if payload.expected_arrival_time is not None else delivery.expected_arrival_time
+                ),
+                'receive_site_id': payload.receive_site_id if payload.receive_site_id is not None else delivery.receive_site_id,
+                'receive_site_name': payload.receive_site_name if payload.receive_site_name is not None else delivery.receive_site_name,
+                'receive_site_type': payload.receive_site_type if payload.receive_site_type is not None else delivery.receive_site_type,
+                'receiver_partner_id': payload.receiver_partner_id if payload.receiver_partner_id is not None else delivery.receiver_partner_id,
+                'receiver_partner_name': payload.receiver_partner_name if payload.receiver_partner_name is not None else delivery.receiver_partner_name,
+                'receiver_address': payload.receiver_address if payload.receiver_address is not None else delivery.receiver_address,
+                'remark': payload.remark if payload.remark is not None else delivery.remark,
+                'updated_at': datetime.now(),
+                'updated_by': user_id,
+            },
+        )
+        for item in payload.detail_list:
+            detail = detail_map[int(item.id)]
+            update_dict = {
+                'id': int(detail.id),
+                'delivery_qty': float(item.delivery_qty or 0),
+                'remark': item.remark if item.remark is not None else detail.remark,
+                'updated_at': datetime.now(),
+            }
+            await PurchaseSupplierDeliveryDetailDao.edit(db, update_dict)
+        await cls.sync_delivery_tracking(db, {delivery_id})
+        updated_delivery = await PurchaseSupplierDeliveryDao.get_by_id(db, delivery_id)
+        after_snapshot = cls._serialize_delivery_snapshot(updated_delivery or delivery, await PurchaseSupplierDeliveryDetailDao.get_list_by_delivery_id(db, delivery_id))
+        change_type = cls._resolve_delivery_change_type(before_snapshot, after_snapshot)
+        await PurchaseSupplierDeliveryChangeLogDao.add(
+            db,
+            {
+                'delivery_id': delivery_id,
+                'delivery_no': delivery.delivery_no,
+                'change_type': change_type,
+                'before_payload': json.dumps(before_snapshot, ensure_ascii=False),
+                'after_payload': json.dumps(after_snapshot, ensure_ascii=False),
+                'change_reason': cls._clean_text(payload.change_reason) or None,
+                'changed_by': user_id,
+                'changed_by_name': user_name,
+                'changed_at': datetime.now(),
+            },
+        )
+        await db.commit()
+        return updated_delivery or delivery
 
     @classmethod
     async def process_delivery_services(

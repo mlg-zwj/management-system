@@ -2,6 +2,7 @@ import argparse
 import configparser
 import os
 import sys
+from pathlib import Path
 from typing import Literal
 
 from dotenv import load_dotenv
@@ -130,6 +131,10 @@ class LogSettings(BaseSettings):
     log_service_name: str = 'ruoyi-fastapi-backend'
     log_worker_id: str = 'auto'
 
+    # CAD 工具配置（ODA File Converter + DWG 搜索根目录）
+    oda_file_converter_path: str = r'D:\ODAFileConverter_title 21.5.0\ODAFileConverter.exe'
+    cad_search_root: str = 'D:\\'
+
 
 class ProgramSheetSettings(BaseSettings):
     """
@@ -197,6 +202,15 @@ class OutsourceDbSettings(BaseSettings):
     outsource_db_username: str = 'postgres'
     outsource_db_password: str = ''
     outsource_db_database: str = 'postgres'
+
+
+class HardwareDrawingSettings(BaseSettings):
+    """
+    五金图纸目录配置
+    """
+
+    hardware_drawing_total_dir: str = str(Path(__file__).resolve().parents[3] / 'total')
+    hardware_attached_order_dir: str = ''
 
 
 class GenSettings:
@@ -344,6 +358,9 @@ class GetConfig:
     def get_outsource_db_config(self) -> OutsourceDbSettings:
         return OutsourceDbSettings()
 
+    def get_hardware_drawing_config(self) -> HardwareDrawingSettings:
+        return HardwareDrawingSettings()
+
     def get_gen_config(self) -> GenSettings:
         """
         获取代码生成配置
@@ -384,13 +401,15 @@ class GetConfig:
             os.environ['APP_ENV'] = args.env if args.env else 'dev'
         # 读取运行环境
         run_env = os.environ.get('APP_ENV', '')
+        # 基于项目后端根目录解析 .env 文件路径
+        backend_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         # 运行环境未指定时默认加载.env.dev
         env_file = '.env.dev'
         # 运行环境不为空时按命令行参数加载对应.env文件
         if run_env != '':
             env_file = f'.env.{run_env}'
         # 加载配置
-        load_dotenv(env_file)
+        load_dotenv(os.path.join(backend_root, env_file))
 
 
 # 实例化获取配置类
@@ -417,6 +436,7 @@ CompanyConfig = get_config.get_company_config()
 # External read-only databases used by entrust module
 CostDbConfig = get_config.get_cost_db_config()
 OutsourceDbConfig = get_config.get_outsource_db_config()
+HardwareDrawingConfig = get_config.get_hardware_drawing_config()
 # 代码生成配置
 GenConfig = get_config.get_gen_config()
 # 上传配置

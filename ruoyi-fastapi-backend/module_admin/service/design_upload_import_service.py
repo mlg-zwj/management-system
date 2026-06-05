@@ -13,9 +13,20 @@ from module_admin.service.design_upload_parse_service import DesignUploadParseSe
 from module_admin.service.material_service import MaterialService
 from module_admin.service.purchase_request_detail_service import PurchaseRequestDetailService
 from module_admin.service.purchase_request_service import PurchaseRequestService
+from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
 
 
 class DesignUploadImportService:
+    REPAIR_AND_OTHER_ORDER_TYPE = "repair_other"
+    LEGACY_REPAIR_AND_OTHER_TYPES = {
+        "customer_change",
+        "process_abnormal",
+        "process_improve",
+        "repair",
+        "repair_other",
+        "other",
+    }
+
     @classmethod
     def _resolve_import_material_category(cls, sheet_type: str) -> str:
         if sheet_type == "steel":
@@ -142,8 +153,31 @@ class DesignUploadImportService:
 
     @classmethod
     def _build_expected_date(cls, preview_rows: list[dict]) -> datetime:
-        total_quantity = sum(float(row.get("qty") or row.get("quantity") or 0) for row in preview_rows)
-        return datetime.now() + timedelta(days=3 if total_quantity > 10 else 2)
+        line_count = len(preview_rows or [])
+        return datetime.now() + timedelta(days=2 if line_count < 10 else 3)
+
+    @classmethod
+    def _resolve_expected_date(cls, preview_rows: list[dict], expected_date: str | datetime | None = None) -> datetime:
+        if isinstance(expected_date, datetime):
+            return expected_date
+        normalized = str(expected_date or "").strip()
+        if normalized:
+            for fmt in ("%Y-%m-%d", "%Y-%m-%d %H:%M:%S"):
+                try:
+                    return datetime.strptime(normalized, fmt)
+                except ValueError:
+                    continue
+            raise ServiceException("交期格式异常，请使用 YYYY-MM-DD")
+        return cls._build_expected_date(preview_rows)
+
+    @classmethod
+    def _normalize_design_order_type(cls, value: str | None) -> str:
+        normalized = str(value or "new_model").strip()
+        if normalized == "new_model":
+            return "new_model"
+        if normalized in cls.LEGACY_REPAIR_AND_OTHER_TYPES:
+            return cls.REPAIR_AND_OTHER_ORDER_TYPE
+        return cls.REPAIR_AND_OTHER_ORDER_TYPE
 
     @classmethod
     async def confirm_import_services(
@@ -158,6 +192,7 @@ class DesignUploadImportService:
         design_order_type: str = "new_model",
         design_order_sub_type: str | None = None,
         urgency_level: str = "normal",
+        expected_date: str | datetime | None = None,
         import_mode: str = "new_request",
         has_existing_purchase_context: bool = False,
     ) -> dict:
@@ -176,10 +211,12 @@ class DesignUploadImportService:
 
         request_no = await PurchaseRequestService.generate_request_no(db)
         source_type = sheet_type if import_mode == "new_request" else f"{sheet_type}:{import_mode}"
-        expected_date = cls._build_expected_date(preview_rows)
-        normalized_design_order_type = str(design_order_type or "new_model").strip()
+        resolved_expected_date = cls._resolve_expected_date(preview_rows, expected_date)
+        raw_design_order_type = str(design_order_type or "new_model").strip()
+        normalized_design_order_type = cls._normalize_design_order_type(raw_design_order_type)
         normalized_design_order_sub_type = str(design_order_sub_type or "").strip() or None
-        is_process_abnormal = normalized_design_order_type == "process_abnormal"
+        is_legacy_process_abnormal = raw_design_order_type == "process_abnormal"
+        design_pending_snapshot = UnifiedProcurementFlowService._build_snapshot({"upload_import"}, "approval_confirm")
         purchase_request = PurchaseRequest(
             request_no=request_no,
             request_type=1,
@@ -188,10 +225,13 @@ class DesignUploadImportService:
             applicant_id=user_id,
             applicant_name=user_name,
             design_order_type=normalized_design_order_type,
-            change_reason_type="PROCESS_ABNORMAL" if is_process_abnormal else None,
-            change_reason_sub_type=normalized_design_order_sub_type if is_process_abnormal else None,
+            change_reason_type="PROCESS_ABNORMAL" if is_legacy_process_abnormal else None,
+            change_reason_sub_type=normalized_design_order_sub_type if is_legacy_process_abnormal else None,
             urgency_level=urgency_level,
-            expected_date=expected_date,
+            expected_date=resolved_expected_date,
+            approval_status="design_pending",
+            current_stage_code="approval_confirm",
+            stage_snapshot=design_pending_snapshot,
             source_system="design_upload",
             source_type=source_type,
             source_file_name=session.file_name,

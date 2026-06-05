@@ -24,3 +24,21 @@ export function confirmDesignUploadImport(data) {
     data,
   });
 }
+
+export function previewStandardDrawing(fileName) {
+  return request({
+    url: "/design/upload/standard-drawing-preview",
+    method: "get",
+    params: { fileName },
+    responseType: "blob",
+  });
+}
+
+export function previewMisumiDrawing(category, fileName) {
+  return request({
+    url: "/design/upload/misumi-drawing-preview",
+    method: "get",
+    params: { category, fileName },
+    responseType: "blob",
+  });
+}

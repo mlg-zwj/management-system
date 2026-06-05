@@ -1,6 +1,7 @@
 import sys
 import types
 import unittest
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -385,7 +386,7 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(db.added[0].urgency_level, "normal")
         db.commit.assert_awaited_once()
 
-    async def test_confirm_import_persists_process_abnormal_sub_type(self):
+    async def test_confirm_import_keeps_legacy_process_abnormal_reason_under_repair_other(self):
         db = FakeDb()
         session = SimpleNamespace(file_name="hardware.csv", status="parsed")
 
@@ -410,9 +411,36 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
             )
 
         purchase_request = db.added[0]
-        self.assertEqual(purchase_request.design_order_type, "process_abnormal")
+        self.assertEqual(purchase_request.design_order_type, "repair_other")
         self.assertEqual(purchase_request.change_reason_type, "PROCESS_ABNORMAL")
         self.assertEqual(purchase_request.change_reason_sub_type, "machining")
+
+    async def test_confirm_import_normalizes_hardware_legacy_order_type_to_repair_other(self):
+        db = FakeDb()
+        session = SimpleNamespace(file_name="hardware.csv", status="parsed")
+
+        with (
+            patch.object(DesignUploadImportService, "_load_session", AsyncMock(return_value=session)),
+            patch(
+                "module_admin.service.design_upload_import_service.PurchaseRequestService.generate_request_no",
+                AsyncMock(return_value="PR202605300001"),
+            ),
+        ):
+            await DesignUploadImportService.confirm_import_services(
+                db=db,
+                session_id=30,
+                mold_code="M250238-P4",
+                sheet_type="hardware",
+                preview_rows=[{"item_name": "GuidePin", "spec_raw": "20x120", "qty": 2}],
+                user_id=1,
+                user_name="admin",
+                design_order_type="customer_change",
+                urgency_level="normal",
+            )
+
+        purchase_request = db.added[0]
+        self.assertEqual(purchase_request.design_order_type, "repair_other")
+        self.assertIsNone(purchase_request.change_reason_type)
 
     async def test_confirm_import_cleans_material_mark_to_uppercase(self):
         db = FakeDb()
@@ -713,6 +741,50 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertEqual(result["requestId"], 1001)
+
+    def test_build_expected_date_uses_preview_row_count_threshold(self):
+        with patch("module_admin.service.design_upload_import_service.datetime") as mock_datetime:
+            mock_datetime.now.return_value = datetime(2026, 5, 30, 12, 0, 0)
+            self.assertEqual(
+                DesignUploadImportService._build_expected_date([{"qty": 1} for _ in range(9)]).strftime("%Y-%m-%d"),
+                "2026-06-01",
+            )
+            self.assertEqual(
+                DesignUploadImportService._build_expected_date([{"qty": 1} for _ in range(10)]).strftime("%Y-%m-%d"),
+                "2026-06-02",
+            )
+
+    def test_build_expected_date_ignores_total_quantity(self):
+        with patch("module_admin.service.design_upload_import_service.datetime") as mock_datetime:
+            mock_datetime.now.return_value = datetime(2026, 5, 30, 12, 0, 0)
+            expected_date = DesignUploadImportService._build_expected_date([{"qty": 20}, {"qty": 20}])
+
+        self.assertEqual(expected_date.strftime("%Y-%m-%d"), "2026-06-01")
+
+    async def test_confirm_import_uses_designer_expected_date(self):
+        db = FakeDb()
+        session = SimpleNamespace(file_name="hardware.csv", status="parsed")
+
+        with (
+            patch.object(DesignUploadImportService, "_load_session", AsyncMock(return_value=session)),
+            patch(
+                "module_admin.service.design_upload_import_service.PurchaseRequestService.generate_request_no",
+                AsyncMock(return_value="PR202605310001"),
+            ),
+        ):
+            await DesignUploadImportService.confirm_import_services(
+                db=db,
+                session_id=31,
+                mold_code="M250230-P1",
+                sheet_type="hardware",
+                preview_rows=[{"item_name": "GuidePin", "spec_raw": "20x120", "qty": 2}],
+                user_id=1,
+                user_name="admin",
+                expected_date="2026-06-05",
+            )
+
+        purchase_request = db.added[0]
+        self.assertEqual(purchase_request.expected_date.strftime("%Y-%m-%d"), "2026-06-05")
 
 
 if __name__ == "__main__":

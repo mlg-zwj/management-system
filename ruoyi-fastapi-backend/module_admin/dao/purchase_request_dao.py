@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -111,6 +111,8 @@ class PurchaseRequestDao:
             'remark',
             'approval_status',
             'workflow_instance_id',
+            'source_system',
+            'source_type',
             'current_stage_code',
             'stage_snapshot',
             'abnormal_flag',
@@ -162,6 +164,7 @@ class PurchaseRequestDao:
             'created_at',
             'approval_status',
             'workflow_instance_id',
+            'source_system',
             'remark',
         )
         select_columns = await cls._build_select_columns(db, select_fields)
@@ -175,6 +178,14 @@ class PurchaseRequestDao:
             conditions.append(PurchaseRequest.applicant_name.like(f'%{applicant_name}%'))
         if 'workflow_instance_id' in existing_columns:
             conditions.append(PurchaseRequest.workflow_instance_id.is_(None))
+        if 'source_system' in existing_columns and 'approval_status' in existing_columns:
+            conditions.append(
+                or_(
+                    PurchaseRequest.source_system.is_(None),
+                    PurchaseRequest.source_system != 'design_upload',
+                    PurchaseRequest.approval_status == 'pending',
+                )
+            )
         rows = (
             await db.execute(select(*select_columns).where(*conditions).order_by(PurchaseRequest.created_at.desc()))
         ).mappings().all()

@@ -295,6 +295,10 @@ class PurchaseRequestServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(),
             ),
             patch(
+                'module_admin.service.purchase_request_service.PurchaseRequestService._release_active_scrap_decisions_for_details',
+                AsyncMock(),
+            ) as release_scrap,
+            patch(
                 'module_admin.service.purchase_request_service.PurchaseRequestDetailService.cleanup_stage4_artifacts_for_details',
                 AsyncMock(),
             ),
@@ -320,8 +324,60 @@ class PurchaseRequestServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 DeletePurchaseRequestModel(ids='48'),
             )
 
+        release_scrap.assert_awaited_once_with(db, [501])
         delete_groups.assert_awaited_once_with(db, [48])
         db.commit.assert_awaited_once()
+
+    async def test_delete_purchase_request_releases_active_scrap_decisions_before_delete(self):
+        decision = SimpleNamespace(id=9, request_detail_id=502)
+
+        with (
+            patch(
+                'module_admin.service.purchase_request_service.PurchaseRequestDetailScrapDecisionDao.get_active_by_detail_ids',
+                AsyncMock(return_value=[decision]),
+            ) as get_decisions,
+            patch(
+                'module_admin.service.purchase_request_service.DesignOrderService._release_scrap_decision',
+                AsyncMock(),
+            ) as release_decision,
+        ):
+            await PurchaseRequestService._release_active_scrap_decisions_for_details(
+                SimpleNamespace(),
+                [502],
+            )
+
+        get_decisions.assert_awaited_once()
+        release_decision.assert_awaited_once()
+        self.assertEqual(release_decision.await_args.kwargs['release_reason'], '采购申请删除释放闲置料占用')
+
+    async def test_delete_design_upload_purchase_request_is_blocked(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        purchase_request = SimpleNamespace(id=49, status=0, source_system='design_upload')
+
+        with patch(
+            'module_admin.service.purchase_request_service.PurchaseRequestDao.get_purchase_request_by_id',
+            AsyncMock(return_value=purchase_request),
+        ):
+            with self.assertRaisesRegex(ValueError, '设计上传单不能在采购申请中删除'):
+                await PurchaseRequestService.delete_purchase_request_services(
+                    db,
+                    DeletePurchaseRequestModel(ids='49'),
+                )
+
+        db.commit.assert_not_awaited()
+
+    async def test_cancel_design_upload_purchase_request_is_blocked(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        purchase_request = SimpleNamespace(id=50, status=0, source_system='design_upload')
+
+        with patch(
+            'module_admin.service.purchase_request_service.PurchaseRequestDao.get_purchase_request_by_id',
+            AsyncMock(return_value=purchase_request),
+        ):
+            with self.assertRaisesRegex(ValueError, '设计上传单不能在采购申请中取消'):
+                await PurchaseRequestService.cancel_purchase_request_services(db, 50, 'admin')
+
+        db.commit.assert_not_awaited()
 
     async def test_resubmit_rejected_purchase_request_creates_new_workflow_instance(self):
         db = SimpleNamespace(commit=AsyncMock())

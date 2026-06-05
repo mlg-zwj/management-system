@@ -13,10 +13,12 @@ from module_entrust.entity.do.entrust_do import (
     EntrustUploadBatch, EntrustUploadLine, EntrustDrawing,
     EntrustOutsourceRequest, EntrustInvitation, EntrustQuotation, EntrustOutsourceOrder,
     EntrustException, EntrustProductionProgress, EntrustOperationLog,
+    EntrustProductShipment, EntrustProductShipmentLine,
+    EntrustMaterialShipment, EntrustMaterialShipmentLine,
 )
 from module_entrust.service.external_cost_service import ExternalCostService
 from module_entrust.service.process_service import ProcessService
-from module_entrust.service.drawing_service import latest_drawing_order
+from module_entrust.service.drawing_service import latest_drawing_order, normalize_mold_code, normalize_part_code
 from module_entrust.utils.spec_lwt import format_spec_lwt, parse_spec_lwt
 from module_entrust.entity.vo.entrust_vo import (
     ProjectCreate, ProjectUpdate, ProjectQuery, ProjectResponse,
@@ -124,6 +126,24 @@ class ProjectService:
             'queried': len(part_molds),
             'matched': matched,
         }
+
+    @staticmethod
+    def _part_drawing_matches(part_no: str, drawing_part_code: str, mold_code: str | None = None) -> bool:
+        """与 lookup_drawings / 加工方图纸页一致的双向前缀匹配。"""
+        pn = (part_no or '').strip().upper()
+        pc = (drawing_part_code or '').strip().upper()
+        if not pn or not pc:
+            return False
+        if pc.startswith(pn) or pn.startswith(pc):
+            return True
+        if not mold_code:
+            return False
+        norm_mc = normalize_mold_code(mold_code)
+        norm_pn = normalize_part_code(norm_mc, part_no)
+        for token in (p.strip().upper() for p in norm_pn.split(',') if p.strip()):
+            if pc.startswith(token) or token.startswith(pc):
+                return True
+        return False
 
     @staticmethod
     def _part_to_response(
@@ -294,7 +314,7 @@ class ProjectService:
 
     @staticmethod
     async def _delete_project_orders(db: AsyncSession, project_id: int) -> None:
-        """删除项目下工单及其子表（异常/进度/日志等无级联外键需先删）"""
+        """删除项目下工单及其子表（发货明细/发货单/异常/进度/日志等无级联外键需先删）"""
         order_ids = list(
             (await db.execute(
                 select(EntrustOutsourceOrder.id).where(EntrustOutsourceOrder.project_id == project_id)
@@ -302,6 +322,40 @@ class ProjectService:
         )
         if not order_ids:
             return
+
+        # 删除成品发货明细 → 成品发货单
+        product_shipment_ids = list(
+            (await db.execute(
+                select(EntrustProductShipment.id).where(EntrustProductShipment.order_id.in_(order_ids))
+            )).scalars().all()
+        )
+        if product_shipment_ids:
+            await db.execute(
+                sa_delete(EntrustProductShipmentLine).where(
+                    EntrustProductShipmentLine.shipment_id.in_(product_shipment_ids)
+                )
+            )
+            await db.execute(
+                sa_delete(EntrustProductShipment).where(EntrustProductShipment.id.in_(product_shipment_ids))
+            )
+
+        # 删除原料发货明细 → 原料发货单
+        material_shipment_ids = list(
+            (await db.execute(
+                select(EntrustMaterialShipment.id).where(EntrustMaterialShipment.order_id.in_(order_ids))
+            )).scalars().all()
+        )
+        if material_shipment_ids:
+            await db.execute(
+                sa_delete(EntrustMaterialShipmentLine).where(
+                    EntrustMaterialShipmentLine.shipment_id.in_(material_shipment_ids)
+                )
+            )
+            await db.execute(
+                sa_delete(EntrustMaterialShipment).where(EntrustMaterialShipment.id.in_(material_shipment_ids))
+            )
+
+        # 删除工单子表
         await db.execute(sa_delete(EntrustException).where(EntrustException.order_id.in_(order_ids)))
         await db.execute(
             sa_delete(EntrustProductionProgress).where(EntrustProductionProgress.order_id.in_(order_ids))
@@ -440,20 +494,48 @@ class ProjectService:
                 r, mold_map.get(r.mold_id), process_display=disp,
             ))
 
-        # 图纸匹配：查询项目模具对应的可用图纸，前缀匹配 part_no → drawing.part_code
-        mold_names = [m.name for m in molds]
-        if mold_names:
+        # 图纸匹配：优先读上传批次拆图结果，再按模具+零件编号匹配图纸库
+        batch = (await db.execute(
+            select(EntrustUploadBatch).where(EntrustUploadBatch.project_id == project_id)
+        )).scalar_one_or_none()
+        if batch:
+            lines = (await db.execute(
+                select(EntrustUploadLine).where(
+                    EntrustUploadLine.batch_id == batch.id,
+                    EntrustUploadLine.drawing_id.isnot(None),
+                )
+            )).scalars().all()
+            line_drawing_map = {
+                (ln.part_no or '').strip().upper(): ln.drawing_id
+                for ln in lines if ln.part_no and ln.drawing_id
+            }
+            for i, r in enumerate(parts):
+                did = line_drawing_map.get((r.part_no or '').strip().upper())
+                if did:
+                    out[i].drawing_id = did
+
+        mold_codes = list({normalize_mold_code(m.name) for m in molds if m.name})
+        unmatched = [i for i, r in enumerate(parts) if not out[i].drawing_id and r.part_no]
+        if mold_codes and unmatched:
             drawing_stmt = select(EntrustDrawing).where(
-                EntrustDrawing.mold_code.in_(mold_names),
+                EntrustDrawing.mold_code.in_(mold_codes),
                 EntrustDrawing.status == 'available',
             ).order_by(*latest_drawing_order())
             drawings = (await db.execute(drawing_stmt)).scalars().all()
-            for i, r in enumerate(parts):
-                if r.part_no:
-                    upper = r.part_no.upper()
-                    matched = next((d for d in drawings if (d.part_code or '').upper().startswith(upper)), None)
-                    if matched:
-                        out[i].drawing_id = matched.id
+            for i in unmatched:
+                r = parts[i]
+                mold_row = mold_map.get(r.mold_id) if r.mold_id else None
+                part_mold_code = normalize_mold_code(mold_row.name) if mold_row and mold_row.name else None
+                matched = next(
+                    (
+                        d for d in drawings
+                        if (not part_mold_code or d.mold_code == part_mold_code)
+                        and ProjectService._part_drawing_matches(r.part_no, d.part_code, part_mold_code)
+                    ),
+                    None,
+                )
+                if matched:
+                    out[i].drawing_id = matched.id
 
         return out
 

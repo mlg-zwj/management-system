@@ -21,29 +21,24 @@
     </el-row>
 
     <el-table v-loading="loading" :data="exceptionList" border>
-      <el-table-column label="异常编号" prop="id" width="90" align="center" />
-      <el-table-column label="工单号" prop="order_no" width="180" />
-      <el-table-column label="零件" prop="part_no" width="120">
+      <el-table-column label="工单号" prop="order_no" width="200" />
+      <el-table-column label="模具号" prop="mold_code" width="150">
+        <template #default="scope">{{ scope.row.mold_code || '-' }}</template>
+      </el-table-column>
+      <el-table-column label="零件号" prop="part_no" width="120">
         <template #default="scope">{{ scope.row.part_no || '-' }}</template>
       </el-table-column>
-      <el-table-column label="异常类型" width="120" align="center">
-        <template #default="scope">
-          <el-tag :type="exceptionTypeTag(scope.row.exception_type)" size="small">{{ exceptionTypeLabel(scope.row.exception_type) }}</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="严重程度" width="90" align="center">
-        <template #default="scope">
-          <el-tag :type="severityType(scope.row.severity)" size="small">{{ severityLabel(scope.row.severity) }}</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="标题" prop="title" :show-overflow-tooltip="true" />
-      <el-table-column label="上报方" width="90" align="center">
-        <template #default="scope">
-          <el-tag v-if="scope.row.reporter_role === 'processor'" type="warning" size="small">加工方</el-tag>
-          <el-tag v-else type="primary" size="small">我方</el-tag>
-        </template>
-      </el-table-column>
+      <el-table-column label="描述" prop="description" :show-overflow-tooltip="true" min-width="200" />
       <el-table-column label="上报人" prop="reporter_name" width="100" />
+      <el-table-column label="是否延期" width="90" align="center">
+        <template #default="scope">
+          <el-tag v-if="scope.row.is_delay === 'yes'" type="danger" size="small">延期</el-tag>
+          <el-tag v-else type="info" size="small">否</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="确认交期" width="110" align="center">
+        <template #default="scope">{{ scope.row.new_deadline || '-' }}</template>
+      </el-table-column>
       <el-table-column label="状态" width="90" align="center">
         <template #default="scope">
           <el-tag v-if="scope.row.status === 'open'" type="danger" size="small">待处理</el-tag>
@@ -68,19 +63,28 @@
     <el-dialog title="上报异常" v-model="createOpen" width="600px" destroy-on-close>
       <el-form :model="createForm" label-width="100px" :rules="formRules" ref="createFormRef">
         <el-form-item label="工单号" prop="order_id">
-          <el-select v-model="createForm.order_id" filterable placeholder="选择工单" style="width:100%">
+          <el-select v-model="createForm.order_id" filterable placeholder="选择工单" style="width:100%" @change="onOrderChange">
             <el-option v-for="o in orderOptions" :key="o.id" :label="o.order_no" :value="o.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="异常类型" prop="exception_type">
-          <el-select v-model="createForm.exception_type" placeholder="选择类型" style="width:100%">
-            <el-option label="来料质量问题" value="material_quality" />
-            <el-option label="原料短缺/数量不符" value="material_shortage" />
-            <el-option label="加工过程异常" value="processing_error" />
-            <el-option label="尺寸偏差" value="dimension_error" />
-            <el-option label="质检不合格" value="quality_fail" />
-            <el-option label="其他" value="other" />
+        <el-form-item label="模具号" prop="mold_code">
+          <el-select v-model="createForm.mold_code" filterable placeholder="选择模具号" style="width:100%" @change="onMoldChange">
+            <el-option v-for="m in moldOptions" :key="m" :label="m" :value="m" />
           </el-select>
+        </el-form-item>
+        <el-form-item label="零件号" prop="part_no">
+          <el-select v-model="createForm.part_no" filterable placeholder="选择零件号" style="width:100%">
+            <el-option v-for="p in partOptions" :key="p" :label="p" :value="p" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="描述" prop="description">
+          <el-input v-model="createForm.description" type="textarea" :rows="3" placeholder="详细描述异常情况" />
+        </el-form-item>
+        <el-form-item label="上报人">
+          <el-input v-model="createForm.reporter_name" placeholder="姓名" />
+        </el-form-item>
+        <el-form-item label="联系方式">
+          <el-input v-model="createForm.reporter_contact" placeholder="电话" />
         </el-form-item>
         <el-form-item label="是否延期">
           <el-radio-group v-model="createForm.is_delay">
@@ -90,32 +94,6 @@
         </el-form-item>
         <el-form-item v-if="createForm.is_delay === 'yes'" label="确认交期" prop="new_deadline">
           <el-date-picker v-model="createForm.new_deadline" type="date" value-format="YYYY-MM-DD" placeholder="选择延期后的新交期" style="width:100%" />
-        </el-form-item>
-        <el-form-item label="严重程度">
-          <el-radio-group v-model="createForm.severity">
-            <el-radio value="normal">一般</el-radio>
-            <el-radio value="warning">警告</el-radio>
-            <el-radio value="critical">严重</el-radio>
-          </el-radio-group>
-        </el-form-item>
-        <el-form-item label="所处阶段">
-          <el-select v-model="createForm.stage" placeholder="选择阶段" style="width:100%">
-            <el-option label="原料收货阶段" value="receiving" />
-            <el-option label="加工阶段" value="producing" />
-            <el-option label="成品发货阶段" value="shipping" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="异常标题" prop="title">
-          <el-input v-model="createForm.title" placeholder="简要描述异常" maxlength="255" />
-        </el-form-item>
-        <el-form-item label="详细描述">
-          <el-input v-model="createForm.description" type="textarea" :rows="3" placeholder="详细描述异常情况" />
-        </el-form-item>
-        <el-form-item label="上报人">
-          <el-input v-model="createForm.reporter_name" placeholder="姓名" />
-        </el-form-item>
-        <el-form-item label="联系方式">
-          <el-input v-model="createForm.reporter_contact" placeholder="电话" />
         </el-form-item>
         <el-form-item label="上传附件">
           <el-upload :file-list="fileList" :auto-upload="false" :limit="5" accept=".jpg,.jpeg,.png" list-type="picture-card" :on-change="onFileChange" :on-remove="onFileRemove">
@@ -133,24 +111,33 @@
     <el-dialog title="异常详情" v-model="detailOpen" width="600px">
       <el-descriptions :column="2" border v-if="detailData">
         <el-descriptions-item label="工单号">{{ detailData.order_no }}</el-descriptions-item>
-        <el-descriptions-item label="零件">{{ detailData.part_no || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="异常类型">{{ exceptionTypeLabel(detailData.exception_type) }}</el-descriptions-item>
-        <el-descriptions-item label="严重程度">{{ severityLabel(detailData.severity) }}</el-descriptions-item>
-        <el-descriptions-item label="阶段">{{ stageLabel(detailData.stage) }}</el-descriptions-item>
-        <el-descriptions-item label="状态">{{ detailData.status }}</el-descriptions-item>
-        <el-descriptions-item label="标题" :span="2">{{ detailData.title }}</el-descriptions-item>
+        <el-descriptions-item label="模具号">{{ detailData.mold_code || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="零件号">{{ detailData.part_no || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="是否延期">
+          <el-tag v-if="detailData.is_delay === 'yes'" type="danger" size="small">延期</el-tag>
+          <el-tag v-else type="info" size="small">否</el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item v-if="detailData.new_deadline" label="确认交期">{{ detailData.new_deadline }}</el-descriptions-item>
+        <el-descriptions-item label="状态">
+          <el-tag v-if="detailData.status === 'open'" type="danger" size="small">待处理</el-tag>
+          <el-tag v-else-if="detailData.status === 'processing'" type="warning" size="small">处理中</el-tag>
+          <el-tag v-else type="success" size="small">已解决</el-tag>
+        </el-descriptions-item>
         <el-descriptions-item label="描述" :span="2">{{ detailData.description || '-' }}</el-descriptions-item>
         <el-descriptions-item label="上报人">{{ detailData.reporter_name || '-' }}</el-descriptions-item>
         <el-descriptions-item label="联系方式">{{ detailData.reporter_contact || '-' }}</el-descriptions-item>
-        <el-descriptions-item v-if="detailData.new_deadline" label="新交期">{{ detailData.new_deadline }}</el-descriptions-item>
         <el-descriptions-item v-if="detailData.resolution" label="处理结果" :span="2">{{ detailData.resolution }}</el-descriptions-item>
       </el-descriptions>
+      <div v-if="detailData && detailData.images && detailData.images.length" style="margin-top:12px">
+        <div style="font-weight:bold;margin-bottom:8px">附件图片</div>
+        <el-image v-for="(img, idx) in detailData.images" :key="idx" :src="img" :preview-src-list="detailData.images" style="width:100px;height:100px;margin-right:8px" fit="cover" />
+      </div>
     </el-dialog>
   </div>
 </template>
 
 <script setup name="OurException">
-import { ref, onMounted, getCurrentInstance } from 'vue'
+import { ref, computed, onMounted, getCurrentInstance } from 'vue'
 import { useRoute } from 'vue-router'
 import { listExceptions, createException, resolveException, getOrdersForSelect } from '@/api/entrust/exception'
 import { Plus } from '@element-plus/icons-vue'
@@ -163,35 +150,59 @@ const total = ref(0)
 const queryParams = ref({ page_num: 1, page_size: 20, status: '' })
 const orderOptions = ref([])
 
+// 新建
 const createOpen = ref(false)
 const createFormRef = ref(null)
 const fileList = ref([])
 const createForm = ref(getEmptyForm())
 
 function getEmptyForm() {
-  return { order_id: null, exception_type: '', is_delay: 'no', severity: 'normal', title: '', description: '', stage: '', reporter_name: '', reporter_contact: '', new_deadline: null, images: [], reporter_role: 'our_side' }
+  return { order_id: null, mold_code: '', part_no: '', description: '', reporter_name: '', reporter_contact: '', is_delay: 'no', new_deadline: null, images: [], reporter_role: 'our_side' }
 }
 
 const formRules = {
   order_id: [{ required: true, message: '请选择工单', trigger: 'change' }],
-  exception_type: [{ required: true, message: '请选择异常类型', trigger: 'change' }],
-  title: [{ required: true, message: '请输入标题', trigger: 'blur' }],
+  description: [{ required: true, message: '请输入描述', trigger: 'blur' }],
 }
 
+// 从选中工单的 scope_json 提取模具号和零件号
+const currentOrderScope = computed(() => {
+  if (!createForm.value.order_id) return []
+  const order = orderOptions.value.find(o => o.id === createForm.value.order_id)
+  return order?.scope_json || []
+})
+
+const moldOptions = computed(() => {
+  const set = new Set()
+  for (const item of currentOrderScope.value) {
+    if (item.mold_code) set.add(item.mold_code)
+  }
+  return [...set]
+})
+
+const partOptions = computed(() => {
+  if (!createForm.value.mold_code) return []
+  const parts = new Set()
+  for (const item of currentOrderScope.value) {
+    if (item.mold_code === createForm.value.mold_code && item.part_no) {
+      parts.add(item.part_no)
+    }
+  }
+  return [...parts]
+})
+
+function onOrderChange() {
+  createForm.value.mold_code = ''
+  createForm.value.part_no = ''
+}
+
+function onMoldChange() {
+  createForm.value.part_no = ''
+}
+
+// 详情
 const detailOpen = ref(false)
 const detailData = ref(null)
-
-function exceptionTypeLabel(type) {
-  const m = { material_quality: '来料质量问题', material_shortage: '原料短缺', processing_error: '加工异常', dimension_error: '尺寸偏差', delay: '生产延期', quality_fail: '质检不合格', other: '其他' }
-  return m[type] || type
-}
-function exceptionTypeTag(type) {
-  const m = { material_quality: 'warning', material_shortage: 'danger', processing_error: 'danger', dimension_error: 'warning', delay: 'danger', quality_fail: 'danger', other: 'info' }
-  return m[type] || 'info'
-}
-function severityLabel(s) { return { normal: '一般', warning: '警告', critical: '严重' }[s] || s }
-function severityType(s) { return { normal: 'info', warning: 'warning', critical: 'danger' }[s] || 'info' }
-function stageLabel(s) { return { receiving: '收货', producing: '加工', shipping: '发货' }[s] || '-' }
 
 function getList() {
   loading.value = true
@@ -219,14 +230,10 @@ function submitCreate() {
   createFormRef.value.validate(valid => {
     if (!valid) return
     const data = { ...createForm.value }
-    if (data.is_delay === 'yes') {
-      if (!data.new_deadline) {
-        proxy.$modal.msgWarning('请选择延期后的确认交期')
-        return
-      }
-      data.exception_type = 'delay'
+    if (data.is_delay === 'yes' && !data.new_deadline) {
+      proxy.$modal.msgWarning('请选择延期后的确认交期')
+      return
     }
-    delete data.is_delay
     data.images = fileList.value.map(f => f.url || f.name)
     createException(data).then(() => {
       proxy.$modal.msgSuccess('异常已上报')
@@ -236,11 +243,16 @@ function submitCreate() {
   })
 }
 
-function viewDetail(row) { detailData.value = row; detailOpen.value = true }
+function viewDetail(row) {
+  detailData.value = row
+  detailOpen.value = true
+}
 
 function handleResolve(row) {
   proxy.$prompt('请输入处理结果', '处理异常', {
-    confirmButtonText: '确认', cancelButtonText: '取消', inputPlaceholder: '处理结果',
+    confirmButtonText: '确认',
+    cancelButtonText: '取消',
+    inputPlaceholder: '处理结果',
   }).then(({ value }) => resolveException(row.id, value || '')).then(() => {
     proxy.$modal.msgSuccess('已处理')
     getList()

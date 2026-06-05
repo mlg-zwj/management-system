@@ -24,7 +24,8 @@ import { ref, computed, watch, nextTick } from 'vue'
 import { DxfViewer } from 'dxf-viewer'
 import * as THREE from 'three'
 import { getToken } from '@/utils/auth'
-// 通过 Vite 打包字体，避免 /public 路径 404；拉丁文优先（尺寸数字），中文兜底
+// 拉丁数字/符号优先等宽字体（公差表列对齐），再拉丁比例字体，最后中文
+import notoSansMono from '@fontsource/noto-sans-mono/files/noto-sans-mono-latin-400-normal.woff?url'
 import notoSansLatin from '@fontsource/noto-sans/files/noto-sans-latin-400-normal.woff?url'
 import notoSansSc from '@fontsource/noto-sans-sc/files/noto-sans-sc-chinese-simplified-400-normal.woff?url'
 
@@ -33,8 +34,9 @@ function publicFontUrl(name) {
   return new URL(`fonts/${name}`, new URL(base, window.location.origin)).href
 }
 
-/** dxf-viewer 按顺序查找字形：拉丁数字/符号 → CAD 符号 → 简体中文 */
+/** dxf-viewer 按顺序查找字形：等宽数字 → 拉丁 → CAD 符号 → 简体中文 */
 const PREVIEW_FONTS = [
+  notoSansMono,
   notoSansLatin,
   publicFontUrl('seguisym.ttf'),
   notoSansSc,
@@ -190,7 +192,7 @@ async function loadPreview() {
   } catch (e) {
     const raw = e?.message || '预览失败'
     errorMsg.value = raw === 'Empty file'
-      ? 'DXF 内容无效（多为 DWG 转 DXF 失败或生成了空文件），请重启后端后重试，或先删除同目录下空的 .dxf/.preview.dxf 缓存'
+      ? 'DXF 内容无效（多为 DWG 转 DXF 失败或生成了空文件），请重启后端后重试，或先删除同目录下空的 .dxf/.preview.v*.dxf 缓存'
       : raw
     destroyViewer()
   } finally {
