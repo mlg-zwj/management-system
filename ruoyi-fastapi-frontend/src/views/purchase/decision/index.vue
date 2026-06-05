@@ -156,7 +156,7 @@
                       v-if="isHardwarePricingGroup(detail)"
                       link
                       type="warning"
-                      @click="openCandidateTestConversation(row, 'inquiry')"
+                      @click="openCandidateInquiryTest(row)"
                     >
                       询价测试
                     </el-button>
@@ -296,6 +296,7 @@ import {
   confirmPurchaseDecision,
   getPurchaseDecisionDetail,
   listPurchaseDecisionGroups,
+  sendPurchaseDecisionInquiry,
   submitHardwareQuoteApproval,
 } from "@/api/purchase/decision";
 import { listProcureSupplier } from "@/api/master/procureSupplier";
@@ -472,10 +473,25 @@ function isHardwarePricingGroup(row = {}) {
   return String(row.bizType || row.biz_type || "").trim().startsWith("hardware");
 }
 
+function hasDetailPrice(item = {}) {
+  const unitPrice = Number(item.unitPrice ?? item.unit_price ?? 0);
+  const totalPrice = Number(item.totalPrice ?? item.total_price ?? 0);
+  return unitPrice > 0 || totalPrice > 0;
+}
+
+function hasAvailableHardwarePrice(row = {}) {
+  const details = row.details || [];
+  return (
+    (details.length > 0 && details.every(item => hasDetailPrice(item))) ||
+    (row.candidates || []).some(item => hasCandidatePrice(item))
+  );
+}
+
 function canSubmitHardwareQuote(row = {}) {
   return (
     isHardwarePricingGroup(row) &&
     !isDecisionFinalized(row.groupStatus) &&
+    !hasAvailableHardwarePrice(row) &&
     (
       row.groupStatus === PURCHASE_GROUP_STATUS.PENDING_PRICING_CONFIRM ||
       row.abnormalReason === "hardware_price_missing"
@@ -621,11 +637,12 @@ function hasCandidatePrice(candidate = {}) {
 }
 
 function defaultSupplierId(detail = {}) {
-  if (detail.supplierId !== undefined && detail.supplierId !== null) {
-    return detail.supplierId;
-  }
   if (isHardwarePricingGroup(detail)) {
-    return detail.candidates?.[0]?.partnerId;
+    return detail.candidates?.[0]?.partnerId ?? detail.supplierId;
+  }
+  const candidateIds = new Set((detail.candidates || []).map(item => String(item.partnerId)));
+  if (detail.supplierId !== undefined && detail.supplierId !== null && candidateIds.has(String(detail.supplierId))) {
+    return detail.supplierId;
   }
   return detail.candidates?.find(item => hasCandidatePrice(item))?.partnerId;
 }
@@ -638,13 +655,20 @@ function defaultConfirmedPrice(detail = {}, supplierId) {
   return isSteelPricingGroup(detail) && detail.totalAmount > 0 ? detail.totalAmount : undefined;
 }
 
+function defaultPricingMode(detail = {}, fallback = "") {
+  if (isHardwarePricingGroup(detail)) {
+    return "detail_sum";
+  }
+  return detail.pricingMode || fallback || (isSteelPricingGroup(detail) ? "weight_based" : "");
+}
+
 function createDecisionFormDefaults(detail = {}) {
   const supplierId = defaultSupplierId(detail);
   const defaultDecisionPrice = defaultConfirmedPrice(detail, supplierId);
   return {
     supplierId,
     deliveryDate: detail.deliveryDate || "",
-    pricingMode: detail.pricingMode || (isSteelPricingGroup(detail) ? "weight_based" : (isHardwarePricingGroup(detail) ? "detail_sum" : "")),
+    pricingMode: defaultPricingMode(detail),
     suggestedPrice: detail.suggestedPrice ?? defaultDecisionPrice,
     finalConfirmedPrice: detail.finalConfirmedPrice ?? defaultDecisionPrice,
     pricingRemark: detail.pricingRemark || "",
@@ -657,6 +681,7 @@ function preserveDecisionFormSelection(nextDetail, previousForm = form.value) {
   return {
     ...previousForm,
     supplierId,
+    pricingMode: defaultPricingMode(nextDetail, previousForm.pricingMode),
     suggestedPrice: nextDetail.suggestedPrice ?? defaultDecisionPrice,
     finalConfirmedPrice: nextDetail.finalConfirmedPrice ?? defaultDecisionPrice,
   };
@@ -805,6 +830,25 @@ function openCandidateConversation(candidate = {}) {
 
 function openCandidateTestConversation(candidate = {}, type = "inquiry") {
   openCandidateConversationByType(candidate, type === "direct_order" ? "direct_order" : "inquiry");
+}
+
+async function openCandidateInquiryTest(candidate = {}) {
+  if (!detail.value?.groupId || !candidate.partnerId) {
+    ElMessage.warning("缺少采购分组或供应商信息");
+    return;
+  }
+  try {
+    const currentGroupId = detail.value.groupId;
+    const currentGroupNo = detail.value.groupNo;
+    const response = await sendPurchaseDecisionInquiry(currentGroupId, { supplierId: candidate.partnerId });
+    ElMessage.success(response?.msg || "询价已发送给供应商");
+    await loadRows();
+    if (detail.value?.groupId === currentGroupId) {
+      await openDecisionDrawer(normalizeRow({ ...activeRow.value, groupId: currentGroupId, groupNo: currentGroupNo }));
+    }
+  } catch (error) {
+    ElMessage.error(error?.message || "发送询价失败");
+  }
 }
 
 function openCandidateConversationByType(candidate = {}, type = "inquiry") {
