@@ -26,6 +26,7 @@ from module_entrust.service.inquiry_service import InquiryService
 from module_entrust.service.supplier_service import SupplierService
 from module_entrust.service.process_service import ProcessService
 from module_entrust.service.contract_service import ContractService
+from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
 from utils.response_util import ResponseUtil
 from sqlalchemy import select
 
@@ -49,7 +50,9 @@ async def get_my_invitations(
 ):
     """加工方角色：查看自己收到的询价邀请列表（含完整询价单信息）"""
     user_id = current_user.user.user_id if current_user.user else None
-    partner_id = current_user.user.partner_id if current_user.user else None
+    partner_id = PurchaseSupplierDeliveryService.require_supplier_partner_id(
+        current_user.user.partner_id if current_user.user else None
+    )
     supplier = await SupplierService.resolve_supplier_for_user(query_db, user_id, partner_id)
     if not supplier:
         return ResponseUtil.success(data=[])

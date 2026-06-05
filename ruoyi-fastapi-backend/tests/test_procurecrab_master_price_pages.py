@@ -62,10 +62,9 @@ class ProcureCrabMasterPricePagesSqlTestCase(unittest.TestCase):
             'master:splitRule:list',
             'master:steelPrice:list',
             'master:hardwarePrice:list',
+            'master:hardwarePrice:edit',
             'purchase:priceCompare:list',
             'purchase:priceException:list',
-            'purchase:priceApproval:approve',
-            'purchase:priceApproval:reject',
         ):
             self.assertIn(permission, content)
 
@@ -173,12 +172,21 @@ class ProcureCrabHardwarePricePageTestCase(unittest.TestCase):
         self.assertIn('taxIncludedLabel(row.taxIncluded)', content)
         self.assertIn('effectiveStatusLabel(row.effectiveStatus)', content)
         self.assertIn('exceptionLabel(row.exceptionLevel, row.exceptionCount)', content)
+        self.assertIn('approvalLabel(row.approvalStatus)', content)
         self.assertIn('v-model="form.currency"', content)
         self.assertIn('v-model="form.taxRate"', content)
         self.assertIn('v-model="form.taxIncluded"', content)
         self.assertIn('v-model="form.effectiveStatus"', content)
+        self.assertIn('v-model="form.approvalStatus"', content)
+        self.assertIn('<el-option label="已驳回" value="rejected" />', content)
         self.assertNotIn('sourceInfoLabel(form)', content)
         self.assertNotIn('鏉ユ簮淇℃伅', content)
+
+    def test_standalone_purchase_price_approval_page_is_not_used(self):
+        frontend_root = BACKEND_ROOT.parent / 'ruoyi-fastapi-frontend'
+
+        self.assertFalse((frontend_root / 'src' / 'views' / 'purchase' / 'priceApproval' / 'index.vue').exists())
+        self.assertFalse((frontend_root / 'src' / 'api' / 'purchase' / 'priceApproval.js').exists())
 
     def test_steel_long_fee_page_contains_range_and_fee_fields(self):
         page_path = BACKEND_ROOT.parent / 'ruoyi-fastapi-frontend' / 'src' / 'views' / 'master' / 'price' / 'steelLongFee' / 'index.vue'

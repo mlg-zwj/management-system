@@ -12,6 +12,7 @@ from module_admin.entity.do.menu_do import SysMenu
 from module_admin.entity.vo.menu_vo import DeleteMenuModel, MenuModel, MenuQueryModel, MenuTreeModel
 from module_admin.entity.vo.role_vo import RoleMenuQueryModel
 from module_admin.entity.vo.user_vo import CurrentUserModel
+from module_admin.utils.menu_display_name import get_display_menu_name, normalize_menu_display_names
 from utils.common_util import CamelCaseUtil
 from utils.string_util import StringUtil
 
@@ -79,7 +80,9 @@ class MenuService:
             query_db, page_object, current_user.user.user_id, current_user.user.role
         )
 
-        return CamelCaseUtil.transform_result(menu_list_result)
+        result = CamelCaseUtil.transform_result(menu_list_result)
+        normalize_menu_display_names(result)
+        return result
 
     @classmethod
     async def check_menu_name_unique_services(cls, query_db: AsyncSession, page_object: MenuModel) -> bool:
@@ -194,7 +197,8 @@ class MenuService:
         :return: 菜单树形嵌套数据
         """
         _permission_list = [
-            MenuTreeModel(id=item.menu_id, label=item.menu_name, parentId=item.parent_id) for item in permission_list
+            MenuTreeModel(id=item.menu_id, label=get_display_menu_name(item), parentId=item.parent_id)
+            for item in permission_list
         ]
         # 转成id为key的字典
         mapping: dict[int, MenuTreeModel] = dict(zip([i.id for i in _permission_list], _permission_list, strict=False))

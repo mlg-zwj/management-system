@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import CHAR, Column, DateTime, Integer, LargeBinary, String
+from sqlalchemy import CHAR, Column, DateTime, Integer, LargeBinary, String, Text
 from sqlalchemy.dialects import mysql
 
 from config.database import Base
@@ -31,7 +31,7 @@ class SysNotice(Base):
     update_by = Column(String(64), nullable=True, server_default="''", comment='更新者')
     update_time = Column(DateTime, nullable=True, comment='更新时间', default=datetime.now())
     remark = Column(
-        String(255),
+        Text,
         nullable=True,
         server_default=SqlalchemyUtil.get_server_default_null(DataBaseConfig.db_type),
         comment='备注',

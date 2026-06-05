@@ -10,6 +10,12 @@
                       :value="chatStore.totalUnread"
                       :max="99"
                       class="chat-menu-badge" />
+            <span
+              v-if="isApprovalMessageMenu && messageStore.approvalUnread > 0"
+              class="menu-count-badge"
+            >
+              {{ formatMenuCount(messageStore.approvalUnread) }}
+            </span>
           </template>
         </el-menu-item>
       </app-link>
@@ -38,8 +44,10 @@ import { isExternal } from '@/utils/validate'
 import AppLink from './Link'
 import { getNormalPath } from '@/utils/ruoyi'
 import useChatStore from '@/store/modules/chat'
+import useMessageStore from '@/store/modules/message'
 
 const chatStore = useChatStore()
+const messageStore = useMessageStore()
 
 const props = defineProps({
   // route object
@@ -114,6 +122,19 @@ const isChatMenu = computed(() => {
   const p = resolvePath(onlyOneChild.value.path)
   return typeof p === 'string' && p === '/outsource/chat'
 })
+
+const isApprovalMessageMenu = computed(() => {
+  const p = resolvePath(onlyOneChild.value.path)
+  const routeName = onlyOneChild.value.name || onlyOneChild.value.routeName
+  return routeName === 'ApprovalMessage'
+    || onlyOneChild.value.component === 'message/index'
+    || (typeof p === 'string' && p === '/workflow/approvalMessage')
+})
+
+function formatMenuCount(value) {
+  const count = Number(value || 0)
+  return count > 99 ? '99+' : String(count)
+}
 </script>
 
 <style scoped>
@@ -125,5 +146,23 @@ const isChatMenu = computed(() => {
   height: 16px;
   line-height: 16px;
   padding: 0 5px;
+}
+
+.menu-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 24px;
+  height: 16px;
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #409eff;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  box-shadow: 0 2px 6px rgba(64, 158, 255, 0.28);
 }
 </style>

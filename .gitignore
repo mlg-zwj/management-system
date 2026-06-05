@@ -19,6 +19,7 @@ parts/
 sdist/
 var/
 vf_admin/
+aiduihua-wujin-danduihua/
 doc/
 wheels/
 share/python-wheels/

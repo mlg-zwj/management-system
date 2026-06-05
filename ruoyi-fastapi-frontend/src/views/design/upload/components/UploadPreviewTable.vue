@@ -2,6 +2,7 @@
   <el-table :data="rows" size="small" border :height="previewHeight">
     <template v-if="sheetType === 'hardware'">
       <el-table-column prop="item_name" label="名称" min-width="140" />
+      <el-table-column prop="item_code_full" label="编号" min-width="140" />
       <el-table-column prop="spec_raw" label="规格" min-width="180" />
       <el-table-column prop="qty" label="数量" width="90" />
       <el-table-column prop="brand" label="品牌" min-width="120" />

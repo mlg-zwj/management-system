@@ -469,8 +469,18 @@ onBeforeUnmount(() => {
 async function handleOpened() {
   if (shouldOpenLaunchForm()) {
     launchForm.value = createLaunchFormFromContext(props.contextForm);
-    const target = await loadSessions();
-    launchFormOpen.value = !target || target.status === "pending_launch";
+    const reuseExistingConversation = shouldReuseExistingLaunchConversation();
+    if (reuseExistingConversation) {
+      launchFormOpen.value = false;
+      const existingSession = await loadSessions();
+      if (existingSession) {
+        return;
+      }
+    }
+    launchFormOpen.value = true;
+    if (!reuseExistingConversation) {
+      await loadSessions();
+    }
   } else if (props.resolvePayload && currentApi.value.resolve) {
     await resolveCurrentConversation();
   } else {
@@ -1048,6 +1058,10 @@ function shouldOpenLaunchForm() {
   if (props.mode !== "purchase" || !props.resolvePayload || !currentApi.value.resolve) return false;
   const stage = props.resolvePayload?.bizStage;
   return stage === "decision" || stage === "direct_order";
+}
+
+function shouldReuseExistingLaunchConversation() {
+  return String(props.resolvePayload?.bizStage || "") === "decision";
 }
 
 function createEmptyLaunchForm() {

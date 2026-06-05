@@ -51,8 +51,8 @@
         <template #default="{ row }">{{ taxIncludedLabel(row.taxIncluded) }}</template>
       </el-table-column>
       <el-table-column label="供应商" prop="supplierName" min-width="220" show-overflow-tooltip />
-      <el-table-column label="审批" prop="approvalStatus" width="100">
-        <template #default="{ row }">{{ approvalLabel(row.approvalStatus) }}</template>
+      <el-table-column label="审批状态" prop="approvalStatus" width="100">
+        <template #default="{ row }"><el-tag :type="row.approvalStatus === 'approved' ? 'success' : row.approvalStatus === 'rejected' ? 'danger' : 'warning'">{{ approvalLabel(row.approvalStatus) }}</el-tag></template>
       </el-table-column>
       <el-table-column label="有效状态" prop="effectiveStatus" width="100">
         <template #default="{ row }">{{ effectiveStatusLabel(row.effectiveStatus) }}</template>
@@ -105,8 +105,25 @@
           </el-col>
         </el-row>
         <el-row :gutter="16">
-          <el-col :span="12"><el-form-item label="供应商编码" prop="supplierCode"><el-input v-model="form.supplierCode" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="供应商" prop="supplierName"><el-input v-model="form.supplierName" /></el-form-item></el-col>
+          <el-col :span="12">
+            <el-form-item label="审批状态" prop="approvalStatus">
+              <el-select v-model="form.approvalStatus" style="width: 100%">
+                <el-option label="已通过" value="approved" />
+                <el-option label="待审批" value="pending" />
+                <el-option label="已驳回" value="rejected" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="16">
+          <el-col :span="12"><el-form-item label="供应商编码"><el-input :model-value="form.supplierCode" disabled /></el-form-item></el-col>
+          <el-col :span="12">
+            <el-form-item label="供应商" prop="supplierId">
+              <el-select v-model="form.supplierId" placeholder="请选择供应商" filterable clearable style="width: 100%" @change="handleSupplierChange">
+                <el-option v-for="item in dialogSupplierOptions" :key="item.id" :label="item.partnerName" :value="item.id" />
+              </el-select>
+            </el-form-item>
+          </el-col>
         </el-row>
         <el-form-item label="备注" prop="remark"><el-input v-model="form.remark" type="textarea" :rows="3" /></el-form-item>
       </el-form>
@@ -115,13 +132,21 @@
         <el-button @click="cancel">取消</el-button>
       </template>
     </el-dialog>
+
   </div>
 </template>
 
 <script setup name="MasterHardwarePrice">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { addHardwarePrice, delHardwarePrice, getHardwarePrice, listHardwarePrice, updateHardwarePrice } from "@/api/master/price/hardware";
+import {
+  addHardwarePrice,
+  delHardwarePrice,
+  getHardwarePrice,
+  listHardwarePrice,
+  updateHardwarePrice,
+} from "@/api/master/price/hardware";
+import { listProcureSupplier } from "@/api/master/procureSupplier";
 
 const queryRef = ref();
 const formRef = ref();
@@ -134,12 +159,14 @@ const total = ref(0);
 const ids = ref([]);
 const single = ref(true);
 const multiple = ref(true);
+const supplierOptions = ref([]);
 const queryParams = ref(newQuery());
 const form = ref(newForm());
 const rules = {
   materialNo: [{ required: true, message: "物料编码不能为空", trigger: "blur" }],
   materialName: [{ required: true, message: "物料名称不能为空", trigger: "blur" }],
   unitPrice: [{ required: true, message: "价格不能为空", trigger: "blur" }],
+  supplierId: [{ required: true, message: "供应商不能为空", trigger: "change" }],
 };
 
 function newQuery() {
@@ -167,15 +194,58 @@ function newForm() {
   };
 }
 
+function normalizeSupplier(item) {
+  return {
+    id: item?.id,
+    partnerCode: item?.partnerCode ?? item?.partner_code,
+    partnerName: item?.partnerName ?? item?.partner_name,
+  };
+}
+
+function withSelectedSupplierFallback(options, supplierId, supplierName, supplierCode) {
+  if (!supplierId || !supplierName) {
+    return options;
+  }
+  const exists = options.some((item) => String(item.id) === String(supplierId));
+  if (exists) {
+    return options;
+  }
+  return [{ id: supplierId, partnerCode: supplierCode, partnerName: supplierName }, ...options];
+}
+
+const dialogSupplierOptions = computed(() =>
+  withSelectedSupplierFallback(
+    supplierOptions.value,
+    form.value.supplierId,
+    form.value.supplierName,
+    form.value.supplierCode
+  )
+);
+
 function dataOf(res) { return res?.data ?? res ?? {}; }
 function money(value) { return value === undefined || value === null || value === "" ? "-" : Number(value).toFixed(4); }
 function specBrandLabel(specification, brand) { return [specification || "-", brand || "-"].join("/"); }
 function currencyLabel(value) { return value || "-"; }
 function taxRateLabel(value) { return value === undefined || value === null || value === "" ? "-" : `${Number(value).toFixed(2)}%`; }
 function taxIncludedLabel(value) { return Number(value) === 1 ? "含税" : "未税"; }
-function approvalLabel(value) { return { approved: "已通过", pending: "已通过", rejected: "已驳回" }[value] || value || "-"; }
+function approvalLabel(value) { return { approved: "已通过", pending: "待审批", rejected: "已驳回" }[value] || value || "-"; }
 function effectiveStatusLabel(value) { return value === "active" ? "启用" : "停用"; }
 function exceptionLabel(level, count) { return level === "high" && count > 0 ? `high (${count})` : "正常"; }
+
+async function loadSupplierOptions() {
+  if (supplierOptions.value.length) {
+    return supplierOptions.value;
+  }
+  const response = await listProcureSupplier({ pageNum: 1, pageSize: 1000, categoryName: "五金", status: "active" });
+  supplierOptions.value = (response?.rows || response?.data || []).map((item) => normalizeSupplier(item));
+  return supplierOptions.value;
+}
+
+function handleSupplierChange(value) {
+  const supplier = dialogSupplierOptions.value.find((item) => String(item.id) === String(value));
+  form.value.supplierCode = value ? supplier?.partnerCode : undefined;
+  form.value.supplierName = value ? supplier?.partnerName : undefined;
+}
 
 async function getList() {
   loading.value = true;
@@ -192,12 +262,18 @@ function handleQuery() { queryParams.value.pageNum = 1; getList(); }
 function resetQuery() { queryRef.value?.resetFields(); queryParams.value = newQuery(); handleQuery(); }
 function handleSelectionChange(selection) { ids.value = selection.map(item => item.id); single.value = selection.length !== 1; multiple.value = selection.length === 0; }
 function resetForm() { formRef.value?.resetFields(); form.value = newForm(); }
-function handleAdd() { resetForm(); title.value = "新增五金价格"; open.value = true; }
+async function handleAdd() {
+  resetForm();
+  await loadSupplierOptions();
+  title.value = "新增五金价格";
+  open.value = true;
+}
 
 async function handleUpdate(row) {
   resetForm();
   const id = row?.id || ids.value[0];
   if (!id) return ElMessage.warning("请选择一条价格数据");
+  await loadSupplierOptions();
   form.value = { ...newForm(), ...dataOf(await getHardwarePrice(id)) };
   title.value = "修改五金价格";
   open.value = true;
@@ -206,8 +282,8 @@ async function handleUpdate(row) {
 function submitForm() {
   formRef.value?.validate(async valid => {
     if (!valid) return;
-    if (!form.value.supplierCode && form.value.supplierId) {
-      form.value.supplierId = undefined;
+    if (form.value.supplierId && (!form.value.supplierCode || !form.value.supplierName)) {
+      handleSupplierChange(form.value.supplierId);
     }
     await (form.value.id ? updateHardwarePrice : addHardwarePrice)(form.value);
     ElMessage.success(form.value.id ? "修改成功" : "新增成功");

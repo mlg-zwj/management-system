@@ -72,5 +72,36 @@ class MessageCenterServiceTestCase(unittest.TestCase):
         self.assertEqual(item.action_label, '查看审批')
 
 
+    def test_targeted_notice_visibility_uses_recipient_user_ids(self):
+        notice = SimpleNamespace(remark='[MSG_META]{"ru":[10009,10010]}')
+
+        self.assertTrue(MessageCenterService._is_notice_visible_to_user(notice, 10009))
+        self.assertFalse(MessageCenterService._is_notice_visible_to_user(notice, 10011))
+
+    def test_build_notice_item_uses_explicit_route_metadata(self):
+        notice = SimpleNamespace(
+            notice_id=301,
+            notice_title='工序委外已回厂',
+            notice_content='是否需要排产？'.encode('utf-8'),
+            notice_type='1',
+            create_by='system',
+            create_time=None,
+            status='0',
+            remark=(
+                '[MSG_META]{"bt":"outsource_operation_return","bi":9,"bn":"WO1",'
+                '"mt":"business","rp":"/scheduling/planning/order",'
+                '"rq":{"order":"WO1","part":"P1","autoRun":"1"}}'
+            ),
+        )
+
+        item = MessageCenterService._build_notice_item(notice, None)
+
+        self.assertEqual(item.route_path, '/scheduling/planning/order')
+        self.assertEqual(item.route_query['order'], 'WO1')
+        self.assertEqual(item.route_query['part'], 'P1')
+        self.assertEqual(item.route_query['autoRun'], '1')
+        self.assertEqual(item.action_label, '查看并排程')
+
+
 if __name__ == '__main__':
     unittest.main()

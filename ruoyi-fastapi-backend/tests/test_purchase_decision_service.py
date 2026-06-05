@@ -165,6 +165,18 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             for index, candidate in enumerate(candidates, start=1)
         ]
 
+    def test_normalize_group_status_does_not_auto_confirm_from_price_and_delivery(self):
+        group = {
+            'group_status': 'pending_supplier_confirm',
+            'final_confirmed_price': 25,
+            'delivery_date': datetime(2026, 5, 1, 8, 0, 0),
+        }
+
+        self.assertEqual(
+            PurchaseDecisionService._normalize_group_status(group),
+            'pending_supplier_confirm',
+        )
+
     def test_sort_supplier_category_configs_puts_null_priority_after_ranked_items(self):
         rows = [
             SimpleNamespace(supplier_id=2, enabled=1, priority_no=None),
@@ -833,6 +845,61 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.candidates[0].partner_name, '供应商A')
         self.assertEqual(result.candidates[0].match_reason, '命中规则#31')
 
+    async def test_hardware_price_group_candidates_come_from_matched_price_rows(self):
+        db = SimpleNamespace()
+        group = SimpleNamespace(
+            id=5,
+            request_id=23,
+            group_uid='PG-5',
+            biz_type='hardware_standard',
+            category_name='五金',
+            pricing_mode='detail_sum',
+            supplier_id=920214,
+            group_status='decision_confirmed',
+        )
+        details = [
+            SimpleNamespace(
+                request_detail_id=301,
+                material_no='SGPH 25-140',
+                material_name='内导柱',
+                specification='SGPH 25-140/-',
+                group_quantity=8,
+            )
+        ]
+        stale_candidates = [
+            SimpleNamespace(partner_id=1, partner_name='青岛致达精密机械有限公司', metadata_json={}),
+            SimpleNamespace(partner_id=2, partner_name='米思米（中国）精密机械贸易有限公司', metadata_json={}),
+            SimpleNamespace(partner_id=3, partner_name='东莞市金捷精密模具配件有限公司', metadata_json={}),
+        ]
+        hardware_price = SimpleNamespace(
+            id=11,
+            material_no='SGPH 25-140',
+            material_name='内导柱',
+            specification='SGPH 25-140/-',
+            brand=None,
+            unit_price=6,
+            supplier_id=920214,
+            supplier_name='青岛鹏信五金制品有限公司',
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierCandidateDao.list_group_candidates_by_split_group_id',
+                AsyncMock(return_value=stale_candidates),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseWorkbenchService._load_active_hardware_price_rows',
+                AsyncMock(return_value=[hardware_price]),
+            ),
+        ):
+            result = await PurchaseDecisionService._get_or_rebuild_group_candidates(db, 5, group, details)
+
+        self.assertEqual([item.partner_id for item in result], [920214])
+        self.assertEqual(result[0].partner_name, '青岛鹏信五金制品有限公司')
+        self.assertEqual(result[0].price, 48)
+        self.assertEqual(result[0].rank_no, 1)
+        self.assertEqual(result[0].status, 'selected')
+
     async def test_get_group_detail_exposes_biz_type_for_steel_pricing_defaults(self):
         db = SimpleNamespace()
         group = SimpleNamespace(
@@ -1124,6 +1191,87 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.details[0].unit_price, 6.5)
         self.assertEqual(result.details[0].steel_base_amount, 131.37)
         self.assertEqual(result.details[0].total_price, 131.37)
+
+    async def test_hardware_preview_supplier_ignores_stale_detail_price_snapshot(self):
+        db = SimpleNamespace(execute=AsyncMock())
+        group = SimpleNamespace(
+            id=60,
+            group_no='PG20260514006',
+            request_id=160,
+            request_no='PR160',
+            supplier_id=None,
+            supplier_name=None,
+            biz_type='hardware_standard',
+            category_name='hardware',
+            mold_no='M-160',
+            receive_mode=None,
+            detail_count=1,
+            total_quantity=3,
+            total_amount=0,
+            delivery_date=datetime(2026, 5, 18, 0, 0, 0),
+            group_status='pending_pricing_confirm',
+        )
+        detail = SimpleNamespace(
+            request_detail_id=6001,
+            material_no='SWF 10-50',
+            material_name='Yellow Spring',
+            specification='SWF 10-50/-',
+            material_mark=None,
+            part_name=None,
+            group_quantity=3,
+            unit_price=99,
+            total_price=297,
+        )
+        request_detail = SimpleNamespace(
+            id=6001,
+            material_no='SWF 10-50',
+            material_name='Yellow Spring',
+            specification='SWF 10-50/-',
+            brand=None,
+            quantity=3,
+            weight=0,
+            unit_price=None,
+            total_price=None,
+        )
+        selected_supplier_price = SimpleNamespace(
+            id=1,
+            supplier_id=920214,
+            supplier_name='Hardware Supplier',
+            material_no='SWF 10-50',
+            material_name='Yellow Spring',
+            specification='SWF 10-50/-',
+            brand=None,
+            unit_price=2,
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.list_group_details',
+                AsyncMock(return_value=[detail]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierCandidateDao.list_group_candidates_by_split_group_id',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestDetailDao.get_purchase_request_detail_by_ids',
+                AsyncMock(return_value=[request_detail]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseWorkbenchService._load_active_hardware_price_rows',
+                AsyncMock(return_value=[selected_supplier_price]),
+            ),
+        ):
+            result = await PurchaseDecisionService.get_group_detail_services(db, 60, preview_supplier_id=920214)
+
+        self.assertEqual(result.supplier_id, 920214)
+        self.assertEqual(result.details[0].unit_price, 2)
+        self.assertEqual(result.details[0].total_price, 6)
+        self.assertEqual(result.total_amount, 6)
 
     async def test_get_group_detail_exposes_steel_long_fee_breakdown(self):
         db = SimpleNamespace(execute=AsyncMock())
@@ -2495,6 +2643,62 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(update_dict['abnormal_reason'])
         self.assertIsNone(update_dict['abnormal_note'])
 
+    async def test_confirm_group_decision_clears_resolved_hardware_price_exception(self):
+        db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())
+        group = SimpleNamespace(
+            id=39,
+            group_no='PG20260513003',
+            request_id=67,
+            supplier_id=920214,
+            supplier_name='Hardware Supplier',
+            biz_type='hardware_standard',
+            group_status='pending_pricing_confirm',
+            abnormal_flag=True,
+            abnormal_reason='hardware_price_missing',
+            abnormal_note='No approved hardware price matched',
+            frozen_flag=False,
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.list_group_details',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.update_group',
+                AsyncMock(),
+            ) as update_group,
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.update_group_detail_supplier_snapshot',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierCandidateDao.mark_group_candidate_selected',
+                AsyncMock(),
+            ),
+        ):
+            await PurchaseDecisionService.confirm_group_decision_services(
+                db,
+                group_id=39,
+                payload=PurchaseDecisionConfirmModel(
+                    deliveryDate=datetime(2026, 5, 15, 0, 0, 0),
+                    pricingMode='detail_sum',
+                    finalConfirmedPrice=37,
+                    pricingRemark='approved hardware quote confirmed',
+                ),
+                operator_id=7,
+                operator_name='tester',
+            )
+
+        update_dict = update_group.await_args.args[2]
+        self.assertFalse(update_dict['abnormal_flag'])
+        self.assertIsNone(update_dict['abnormal_reason'])
+        self.assertIsNone(update_dict['abnormal_note'])
+
     async def test_confirm_group_decision_keeps_group_no_after_commit_expiration(self):
         class ExpiringGroup:
             def __init__(self):
@@ -2575,6 +2779,7 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             delivery_date=datetime(2026, 5, 1, 8, 0, 0),
             final_confirmed_price=1234.5,
             pricing_remark='鎸夌粍鎬讳环',
+            group_status='decision_confirmed',
         )
 
         with (
