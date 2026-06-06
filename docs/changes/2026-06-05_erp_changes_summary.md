@@ -175,6 +175,8 @@ VITE_CAIGOU_WEB_URL 或 http://127.0.0.1:19081
 
 - ERP 后端启动不再依赖 `conda activate ruoyi`。默认使用 `ruoyi-fastapi-backend\.venv`，缺失时由 uv 自动创建并按 `requirements.txt` 安装依赖。
 - 如确实需要兼容旧环境，可以在 `.env` 里设置 `PYTHON_ENV` 指向已有 Python/conda 环境；未设置时走 uv。
+- CAI_GOU 后端同样补齐清理后的自恢复：缺 `CAI_GOU\.venv` 时自动执行 `python -m uv sync --frozen`，避免 Alembic 迁移落到系统 Python 后报 `No module named alembic`。
+- CAI_GOU 前端和 ERP 前端缺 `node_modules` 时，启动脚本会在启动 dev server 前自动执行 `npm install`。
 - 启动脚本增加 `PATH/Path` 环境变量归一化，避免 Windows 下 `Start-Process` 因重复环境变量失败。
 - ERP 后端启动环境增加 `APP_RELOAD=false`，避免 uvicorn reload 子进程遗留 9099 端口。
 
@@ -226,6 +228,8 @@ VITE_CAIGOU_WEB_URL 或 http://127.0.0.1:19081
 - 已清理本机 conda 环境 `C:\Users\lutonglin\.conda\envs\ruoyi`。
 - 已删除 ERP 后端本地 `.venv`，再通过 `start_all.bat` 重新拉起。
 - 启动时 uv 成功重建 `ruoyi-fastapi-backend\.venv` 并安装依赖。
+- 针对清理后 CAI_GOU Alembic 报 `No module named alembic` 的问题，已修复 `start_all.ps1`，让 CAI_GOU 缺 `.venv` 时自动走 uv sync。
+- 两个前端缺 `node_modules` 时已验证会自动 `npm install` 后继续启动。
 - CAI_GOU `/health` 返回 HTTP 200。
 - ERP 采购桥接 `/api/agent/procurement/health` 返回 HTTP 200，业务响应 `code=200`、`success=true`。
 - ERP 前端、CAI_GOU 前端均可访问。
@@ -274,6 +278,8 @@ VITE_CAIGOU_WEB_URL 或 http://127.0.0.1:19081
 - 已实际删除 conda `ruoyi` 环境和 ERP 后端 `.venv` 后，通过 `start_all.bat` 走 uv 重新拉起整套服务。
 - 已验证 CAI_GOU 健康检查、ERP 采购桥接健康检查、ERP/CAI_GOU 前端访问。
 - 打包清理后已确认核心业务端口不再监听，CAI_GOU compose 容器不在运行。
+- 发现并修复清理后 CAI_GOU `.venv` 缺失导致的 `No module named alembic` 问题；修复后重新执行 `start_all.bat` 返回成功。
+- 修复后再次验证：CAI_GOU `/health` HTTP 200，ERP 采购桥 HTTP 200 且 `success=true`，CAI_GOU 前端 `/chat` HTTP 200，ERP 前端 HTTP 200。
 
 ## 后续需要注意
 

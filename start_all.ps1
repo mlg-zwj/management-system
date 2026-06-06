@@ -203,6 +203,21 @@ function Wait-Http {
 }
 
 function Resolve-CaiGouPython {
+    $pythonEnv = Get-EnvFileSetting -Directory $CaiGouRoot -Name 'PYTHON_ENV' -Default ''
+    if (-not [string]::IsNullOrWhiteSpace($pythonEnv)) {
+        $configuredCandidates = @(
+            (Join-Path $pythonEnv 'python.exe'),
+            (Join-Path $pythonEnv 'Scripts\python.exe')
+        )
+        foreach ($candidate in $configuredCandidates) {
+            if (Test-Path $candidate) {
+                Write-Host "CAI_GOU backend uses configured PYTHON_ENV: $pythonEnv"
+                return $candidate
+            }
+        }
+        throw "Configured CAI_GOU PYTHON_ENV does not contain python.exe or Scripts\python.exe: $pythonEnv"
+    }
+
     $candidates = @(
         (Join-Path $CaiGouRoot '.venv\Scripts\python.exe'),
         (Join-Path $CaiGouRoot 'venv\Scripts\python.exe'),
@@ -213,7 +228,20 @@ function Resolve-CaiGouPython {
             return $candidate
         }
     }
-    return 'python'
+
+    $pyproject = Join-Path $CaiGouRoot 'pyproject.toml'
+    if (-not (Test-Path $pyproject)) {
+        throw "CAI_GOU pyproject.toml not found: $pyproject"
+    }
+
+    Write-Host 'Creating CAI_GOU Python virtual environment with uv sync...'
+    Invoke-Uv -Arguments @('sync', '--frozen') -WorkingDirectory $CaiGouRoot
+
+    $python = Join-Path $CaiGouRoot '.venv\Scripts\python.exe'
+    if (-not (Test-Path $python)) {
+        throw "CAI_GOU Python virtual environment was not created: $python"
+    }
+    return $python
 }
 
 function Get-EnvFileSetting {
@@ -331,6 +359,27 @@ function Resolve-Npm {
     return 'npm'
 }
 
+function Ensure-NpmDependencies {
+    param(
+        [string]$Name,
+        [string]$Directory,
+        [string]$NpmPath
+    )
+
+    $packageJson = Join-Path $Directory 'package.json'
+    if (-not (Test-Path $packageJson)) {
+        throw "$Name package.json not found: $packageJson"
+    }
+
+    $nodeModules = Join-Path $Directory 'node_modules'
+    if (Test-Path $nodeModules) {
+        return
+    }
+
+    Write-Host "Installing $Name dependencies with npm install..."
+    Invoke-LoggedCommand -Name "$Name-npm-install" -FilePath $NpmPath -ArgumentList @('install') -WorkingDirectory $Directory
+}
+
 function Start-ErpInfra {
     if ($ErpDbMode -eq 'none') {
         Write-Host 'ERP infra skipped'
@@ -435,6 +484,7 @@ Wait-Http -Name 'CAI_GOU backend' -Url "$ProcurementAiBaseUrl/health" -TimeoutSe
 
 $caiGouFrontendDir = Join-Path $CaiGouRoot 'frontend'
 $npm = Resolve-Npm
+Ensure-NpmDependencies -Name 'caigou-frontend' -Directory $caiGouFrontendDir -NpmPath $npm
 Start-LoggedProcess -Name 'caigou-frontend' -FilePath $npm -ArgumentList @('run', 'dev', '--', '-H', '127.0.0.1', '-p', [string]$CaiGouFrontendPort) -WorkingDirectory $caiGouFrontendDir -Environment $caiGouFrontendEnv
 Wait-Http -Name 'CAI_GOU frontend' -Url "$ProcurementAiWebUrl/chat" -TimeoutSec 90
 
@@ -444,6 +494,7 @@ $erpPython = Resolve-ErpPython -BackendDir $erpBackendDir
 Start-LoggedProcess -Name 'erp-backend' -FilePath $erpPython -ArgumentList @('app.py', '--env=dev') -WorkingDirectory $erpBackendDir -Environment $erpEnv
 Wait-Http -Name 'ERP procurement AI bridge' -Url "$ErpBackendBaseUrl/api/agent/procurement/health" -Headers @{ 'x-admin-token' = $ProcurementAiAdminToken } -TimeoutSec 90
 
+Ensure-NpmDependencies -Name 'erp-frontend' -Directory $erpFrontendDir -NpmPath $npm
 Start-LoggedProcess -Name 'erp-frontend' -FilePath $npm -ArgumentList @('run', 'dev') -WorkingDirectory $erpFrontendDir -Environment $erpFrontendEnv
 
 Write-Host ''

@@ -118,10 +118,21 @@ Test-Path D:\ERP_CAIGOU_DEPLOY\CAI_GOU\docker-compose.yml
 
 ### 5.1 CAI_GOU 后端依赖
 
+`ERPsystem\start_all.ps1` 会在发现 `CAI_GOU\.venv\Scripts\python.exe` 不存在时自动执行：
+
+```powershell
+Set-Location D:\ERP_CAIGOU_DEPLOY\CAI_GOU
+python -m uv sync --frozen
+```
+
+因此最简单方式是先确认 uv 可用，然后直接双击 `ERPsystem\start_all.bat`。
+
+如果希望启动前手动准备一次，也可以执行：
+
 ```powershell
 Set-Location D:\ERP_CAIGOU_DEPLOY\CAI_GOU
 python -m pip install --user uv
-python -m uv sync
+python -m uv sync --frozen
 ```
 
 如果 `.env` 不存在：
@@ -148,6 +159,10 @@ DEEPSEEK_API_KEY=你的 key
 ```
 
 ### 5.2 CAI_GOU 前端依赖
+
+`start_all.ps1` 会在发现 `CAI_GOU\frontend\node_modules` 不存在时自动执行 `npm install`。
+
+如果希望启动前手动准备一次，也可以执行：
 
 ```powershell
 Set-Location D:\ERP_CAIGOU_DEPLOY\CAI_GOU\frontend
@@ -191,6 +206,10 @@ D:\ERP_CAIGOU_DEPLOY\ERPsystem\ruoyi-fastapi-backend\.venv\Scripts\python.exe -c
 ```
 
 ### 5.4 ERP 前端依赖
+
+`start_all.ps1` 会在发现 `ERPsystem\ruoyi-fastapi-frontend\node_modules` 不存在时自动执行 `npm install`。
+
+如果希望启动前手动准备一次，也可以执行：
 
 ```powershell
 Set-Location D:\ERP_CAIGOU_DEPLOY\ERPsystem\ruoyi-fastapi-frontend
@@ -301,17 +320,22 @@ D:\ERP_CAIGOU_DEPLOY\ERPsystem\start_all.bat
    - `PROCUREMENT_CALLBACK_ACCEPTANCE_PATH=/api/agent/procurement/order-acceptance`
    - `PROCUREMENT_CALLBACK_EXCEPTION_PATH=/api/agent/procurement/exceptions`
    - `PROCUREMENT_CALLBACK_FOLLOWUP_PATH=/api/agent/procurement/followups`
-5. 执行 CAI_GOU Alembic 迁移。
-6. 启动 CAI_GOU 后端：`http://127.0.0.1:19080`。
-7. 启动 CAI_GOU 前端：`http://127.0.0.1:19081`。
-8. 解析 ERP 后端 Python 环境：优先 `PYTHON_ENV`，否则使用 uv 创建并使用 `ruoyi-fastapi-backend\.venv`。
-9. 启动 ERP 后端：`http://127.0.0.1:9099`。
-10. 启动 ERP 前端：默认 `http://127.0.0.1`。
+5. 解析 CAI_GOU 后端 Python 环境：优先 `PYTHON_ENV`，否则缺 `.venv` 时执行 `python -m uv sync --frozen`。
+6. 执行 CAI_GOU Alembic 迁移。
+7. 启动 CAI_GOU 后端：`http://127.0.0.1:19080`。
+8. 如 CAI_GOU 前端缺 `node_modules`，自动执行 `npm install`。
+9. 启动 CAI_GOU 前端：`http://127.0.0.1:19081`。
+10. 解析 ERP 后端 Python 环境：优先 `PYTHON_ENV`，否则使用 uv 创建并使用 `ruoyi-fastapi-backend\.venv`。
+11. 启动 ERP 后端：`http://127.0.0.1:9099`。
+12. 如 ERP 前端缺 `node_modules`，自动执行 `npm install`。
+13. 启动 ERP 前端：默认 `http://127.0.0.1`。
 
 已验证场景：
 
 - 删除 `C:\Users\lutonglin\.conda\envs\ruoyi` 后仍可启动。
 - 删除 `ERPsystem\ruoyi-fastapi-backend\.venv` 后，`start_all.bat` 会通过 uv 重新创建。
+- 删除 `CAI_GOU\.venv` 后，`start_all.bat` 会通过 `python -m uv sync --frozen` 重新创建。
+- 删除两个前端 `node_modules` 后，`start_all.bat` 会在启动前自动 `npm install`。
 - ERP 采购桥健康检查返回 `code=200`、`success=true`。
 
 如 CAI_GOU 不在兄弟目录，使用：
@@ -475,7 +499,35 @@ $env:PYTHON_ENV = "C:\Users\你的用户\.conda\envs\ruoyi"
 
 两个命令为空时，`start_all.bat` 会走 uv 默认模式。
 
-### 11.3 ERP 前端端口 80 被占用
+### 11.3 `No module named alembic`
+
+如果启动时出现：
+
+```text
+python.exe: No module named alembic
+caigou-alembic failed with exit code 1
+```
+
+原因通常是 `CAI_GOU\.venv` 被清理后，旧脚本退回到了系统 Python，而系统 Python 没有安装 CAI_GOU 依赖。当前 `start_all.ps1` 已修正为：
+
+- 优先使用 `CAI_GOU\.venv\Scripts\python.exe`。
+- 如果 `.venv` 不存在，自动执行 `python -m uv sync --frozen`。
+- 然后再执行 `python -m alembic upgrade head`。
+
+处理方式：
+
+```powershell
+Set-Location D:\ERP_CAIGOU_DEPLOY\ERPsystem
+.\start_all.bat
+```
+
+如果仍失败，先确认 uv 可用：
+
+```powershell
+python -m uv --version
+```
+
+### 11.4 ERP 前端端口 80 被占用
 
 `ruoyi-fastapi-frontend\vite.config.js` 里当前写死：
 
@@ -487,7 +539,7 @@ server: {
 
 如果新电脑端口 80 被占用，可以先停掉占用进程，或把端口改成其他值后再启动。
 
-### 11.4 ERP 后端连不上数据库
+### 11.5 ERP 后端连不上数据库
 
 模式 A 下先检查：
 
