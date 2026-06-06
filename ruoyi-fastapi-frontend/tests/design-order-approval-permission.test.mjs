@@ -15,6 +15,24 @@ assert.match(
 
 assert.match(
   pageSource,
+  /const canOperateDesignOrder = computed\(\(\) => \{/,
+  'design order item actions should share one operation permission guard'
+)
+
+assert.match(
+  pageSource,
+  /v-if="canOperateDesignOrder && row\.scrapMatchAvailable/,
+  'idle material decision popover should only be visible to users allowed to call the backend action'
+)
+
+assert.match(
+  pageSource,
+  /v-if="canOperateDesignOrder && row\.scrapDecisionStatus === 'active'"/,
+  'idle material release action should only be visible to users allowed to call the backend action'
+)
+
+assert.match(
+  pageSource,
   /checkRole\(\["design_manager", "design_supervisor", "design_director", "entrust_design_manager"\]\)/,
   'design order transfer button should accept common design supervisor role keys'
 )
