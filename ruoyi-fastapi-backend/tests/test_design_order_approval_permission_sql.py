@@ -18,6 +18,19 @@ class DesignOrderApprovalPermissionSqlTestCase(unittest.TestCase):
         self.assertIn('DESIGN_ORDER_APPROVE_PERMISSIONS = {"*:*:*", "design:order:approve", "design:order:edit"}', content)
         self.assertIn('_ensure_design_order_approve_auth(current_user)', content)
 
+    def test_scrap_decision_endpoints_accept_design_manager_compatible_auth(self):
+        content = (
+            BACKEND_ROOT / 'module_admin' / 'controller' / 'design_order_controller.py'
+        ).read_text(encoding='utf-8')
+
+        for route in ('"/item/{detail_id}/scrap-decision"', '"/item/{detail_id}/scrap-release"'):
+            route_index = content.index(route)
+            function_index = content.index(') -> Response:', route_index)
+            endpoint_block = content[route_index:function_index]
+            self.assertNotIn('UserInterfaceAuthDependency("design:order:edit")', endpoint_block)
+
+        self.assertGreaterEqual(content.count('_ensure_design_order_approve_auth(current_user)'), 3)
+
     def test_fix_sql_creates_dynamic_approve_permission_and_grants_design_manager(self):
         content = (SQL_DIR / '2026-06-05_fix_design_order_approve_permission.sql').read_text(encoding='utf-8')
 

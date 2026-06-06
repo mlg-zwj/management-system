@@ -171,7 +171,7 @@
                 <el-table-column label="闲置匹配" width="130" align="center">
                   <template #default="{ row }">
                     <el-popover
-                      v-if="row.scrapMatchAvailable && !['active', 'skipped'].includes(String(row.scrapDecisionStatus || ''))"
+                      v-if="canOperateDesignOrder && row.scrapMatchAvailable && !['active', 'skipped'].includes(String(row.scrapDecisionStatus || ''))"
                       placement="left"
                       width="360"
                       trigger="hover"
@@ -219,7 +219,7 @@
                     </div>
                     <span v-else>-</span>
                     <el-button
-                      v-if="row.scrapDecisionStatus === 'active'"
+                      v-if="canOperateDesignOrder && row.scrapDecisionStatus === 'active'"
                       type="primary"
                       link
                       class="idle-release-link"
@@ -338,9 +338,13 @@ const queryParams = ref({
   status: "",
 });
 
+const canOperateDesignOrder = computed(() => {
+  return isDesignManagerUser() || checkPermi(["design:order:approve", "design:order:edit"]);
+});
+
 const canShowDesignApproveButton = computed(() => {
   if (!detailData.value?.canDesignApprove) return false;
-  return isDesignManagerUser() || checkPermi(["design:order:approve", "design:order:edit"]);
+  return canOperateDesignOrder.value;
 });
 
 function isDesignManagerUser() {

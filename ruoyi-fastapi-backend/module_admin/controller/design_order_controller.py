@@ -141,7 +141,6 @@ async def approve_design_order(
     "/item/{detail_id}/scrap-decision",
     summary="保存设计订单明细闲置料决策",
     response_model=DataResponseModel[dict],
-    dependencies=[UserInterfaceAuthDependency("design:order:edit")],
 )
 @Log(title="设计订单闲置料决策", business_type=BusinessType.UPDATE)
 async def save_design_order_item_scrap_decision(
@@ -151,6 +150,7 @@ async def save_design_order_item_scrap_decision(
     query_db: Annotated[AsyncSession, DBSessionDependency()],
     current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
 ) -> Response:
+    _ensure_design_order_approve_auth(current_user)
     result = await DesignOrderService.save_scrap_decision_services(
         query_db,
         detail_id,
@@ -165,7 +165,6 @@ async def save_design_order_item_scrap_decision(
     "/item/{detail_id}/scrap-release",
     summary="释放设计订单明细闲置料占用",
     response_model=DataResponseModel[dict],
-    dependencies=[UserInterfaceAuthDependency("design:order:edit")],
 )
 @Log(title="设计订单闲置料释放", business_type=BusinessType.UPDATE)
 async def release_design_order_item_scrap_decision(
@@ -174,6 +173,7 @@ async def release_design_order_item_scrap_decision(
     query_db: Annotated[AsyncSession, DBSessionDependency()],
     current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
 ) -> Response:
+    _ensure_design_order_approve_auth(current_user)
     result = await DesignOrderService.release_scrap_decision_services(
         query_db,
         detail_id,
