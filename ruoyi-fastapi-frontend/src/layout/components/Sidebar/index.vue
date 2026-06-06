@@ -44,6 +44,7 @@ const theme = computed(() => settingsStore.theme);
 const isCollapse = computed(() => !appStore.sidebar.opened);
 
 function buildDashboardSidebarRoutes(routes = []) {
+  normalizeDashboardTitles(routes)
   if (routes.some(route => route.path === '/dashboard' && route.meta?.title === '仪表盘')) {
     return routes
   }
@@ -61,6 +62,12 @@ function buildDashboardSidebarRoutes(routes = []) {
     const visualScreenRoute = normalizeVisualScreenRoute(route)
     if (visualScreenRoute) {
       dashboardChildren.push(visualScreenRoute)
+      return
+    }
+
+    const partStatusRoute = normalizePartStatusRoute(route)
+    if (partStatusRoute) {
+      dashboardChildren.push(partStatusRoute)
       return
     }
 
@@ -126,6 +133,40 @@ function normalizeVisualScreenRoute(route) {
       icon: firstChild.meta?.icon || route.meta?.icon || 'monitor',
     },
   }
+}
+
+function normalizePartStatusRoute(route) {
+  if (route.path !== '/part-status/query' && route.path !== 'part-status/query' && route.name !== 'PartStatusQuery') {
+    return null
+  }
+  const firstChild = route.children?.[0] || route
+  return {
+    ...firstChild,
+    path: '/part-status/query',
+    meta: {
+      ...(firstChild.meta || {}),
+      title: '零件状态查询',
+      icon: firstChild.meta?.icon || route.meta?.icon || 'search',
+    },
+  }
+}
+
+function normalizeDashboardTitles(routes = []) {
+  routes.forEach(route => {
+    if (route.path === '/part-status/query' || route.path === 'part-status/query' || route.name === 'PartStatusQuery') {
+      route.meta = {
+        ...(route.meta || {}),
+        title: '零件状态查询',
+        icon: route.meta?.icon || 'search',
+      }
+    }
+    if (route.path === '/dashboard') {
+      route.children = (route.children || []).map(child => normalizePartStatusRoute(child) || child)
+    }
+    if (route.children?.length) {
+      normalizeDashboardTitles(route.children)
+    }
+  })
 }
 
 function normalizeSchedulingMonitorRoute(route) {

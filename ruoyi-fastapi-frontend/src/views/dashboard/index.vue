@@ -183,6 +183,26 @@
         </div>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="partStatusDialogOpen" title="零件状态查询" width="520px" append-to-body>
+      <el-form :model="partStatusQuery" label-width="82px" @submit.prevent>
+        <el-form-item label="模具号" required>
+          <el-input v-model.trim="partStatusQuery.moldNo" clearable placeholder="请输入模具号" @keyup.enter="submitPartStatusQuery" />
+        </el-form-item>
+        <el-form-item label="零件号" required>
+          <el-input v-model.trim="partStatusQuery.partNo" clearable placeholder="请输入零件号" @keyup.enter="submitPartStatusQuery" />
+        </el-form-item>
+        <el-form-item label="项目号">
+          <el-input v-model.trim="partStatusQuery.projectNo" clearable placeholder="可选" @keyup.enter="submitPartStatusQuery" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button @click="partStatusDialogOpen = false">取消</el-button>
+          <el-button type="primary" @click="submitPartStatusQuery">查询</el-button>
+        </div>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -199,6 +219,7 @@ import {
   List,
   Promotion,
   RefreshRight,
+  Search,
   Setting,
   Sunny,
   Tickets,
@@ -208,7 +229,7 @@ import {
 } from '@element-plus/icons-vue'
 import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { getMyTodoList } from '@/api/workflow'
 import { listMessage } from '@/api/system/message'
@@ -230,6 +251,7 @@ const now = ref(new Date())
 const periodType = ref('today')
 const activeTodoTab = ref('all')
 const quickConfigOpen = ref(false)
+const partStatusDialogOpen = ref(false)
 const quickTreeRef = ref()
 const customQuickKeys = ref([])
 const messageRows = ref([])
@@ -242,6 +264,11 @@ const stats = ref({
   todoCount: 0,
   unreadCount: 0,
   unreadApprovalCount: 0
+})
+const partStatusQuery = reactive({
+  moldNo: '',
+  partNo: '',
+  projectNo: ''
 })
 
 let clockTimer = null
@@ -362,12 +389,11 @@ const kpiCards = computed(() => [
 ])
 
 const toolEntries = [
-  { key: 'tax', label: '价税换算', icon: DataAnalysis },
+  { key: 'partStatus', label: '零件状态', icon: Search },
   { key: 'weight', label: '重量计算', icon: Finished },
   { key: 'exchange', label: '汇率换算', icon: TrendCharts },
   { key: 'calendar', label: '生产日历', icon: Calendar }
 ]
-
 const quickEntries = computed(() => {
   const defaultEntries = [
     {
@@ -763,7 +789,31 @@ function openTodo(item) {
 }
 
 function openTool(tool) {
+  if (tool.key === 'partStatus') {
+    openPartStatusDialog()
+    return
+  }
   ElMessage.info(`${tool.label}暂未接入`)
+}
+
+function openPartStatusDialog() {
+  partStatusDialogOpen.value = true
+}
+
+function submitPartStatusQuery() {
+  if (!partStatusQuery.moldNo || !partStatusQuery.partNo) {
+    ElMessage.warning('请先填写模具号和零件号')
+    return
+  }
+  const query = {
+    moldNo: partStatusQuery.moldNo,
+    partNo: partStatusQuery.partNo
+  }
+  if (partStatusQuery.projectNo) {
+    query.projectNo = partStatusQuery.projectNo
+  }
+  partStatusDialogOpen.value = false
+  navigate({ path: '/part-status/query', query })
 }
 
 function setPeriodType(value) {

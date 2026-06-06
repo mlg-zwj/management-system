@@ -125,6 +125,12 @@ function buildDashboardSidebarRoutes(constantRouteList, sidebarRouteList) {
       return
     }
 
+    const partStatusRoute = normalizePartStatusRoute(route)
+    if (partStatusRoute) {
+      dashboardChildren.push(partStatusRoute)
+      return
+    }
+
     const schedulingMonitorRoute = normalizeSchedulingMonitorRoute(route)
     if (schedulingMonitorRoute) {
       dashboardChildren.push(schedulingMonitorRoute)
@@ -186,6 +192,22 @@ function normalizeVisualScreenRoute(route) {
       ...(firstChild.meta || {}),
       title: '工单运营看板',
       icon: firstChild.meta?.icon || route.meta?.icon || 'monitor',
+    },
+  }
+}
+
+function normalizePartStatusRoute(route) {
+  if (route.path !== '/part-status/query' && route.path !== 'part-status/query') {
+    return null
+  }
+  const firstChild = route.children?.[0] || route
+  return {
+    ...firstChild,
+    path: '/part-status/query',
+    meta: {
+      ...(firstChild.meta || {}),
+      title: '零件状态查询',
+      icon: firstChild.meta?.icon || 'search',
     },
   }
 }
