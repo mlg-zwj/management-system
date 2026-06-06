@@ -61,15 +61,17 @@ export default defineConfig(({ mode, command }) => {
         '/scheduling/api': {
           target: env.VITE_FREPPLE_API_URL || 'http://127.0.0.1:8010',
           ws: true,
-          changeOrigin: true
+          // Preserve the browser-facing host for Django CSRF checks when the
+          // app is opened from a LAN address such as http://192.168.3.173.
+          changeOrigin: false
         },
         '/api/input': {
           target: env.VITE_FREPPLE_API_URL || 'http://127.0.0.1:8010',
-          changeOrigin: true
+          changeOrigin: false
         },
         '/data': {
           target: env.VITE_FREPPLE_API_URL || 'http://127.0.0.1:8010',
-          changeOrigin: true
+          changeOrigin: false
         }
       }
     },

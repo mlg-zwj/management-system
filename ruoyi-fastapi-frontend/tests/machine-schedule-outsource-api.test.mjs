@@ -22,3 +22,11 @@ assert.ok(outsourceProxyIndex > -1)
 assert.ok(schedulingProxyIndex > -1)
 assert.ok(outsourceProxyIndex < schedulingProxyIndex)
 assert.match(viteConfig.slice(outsourceProxyIndex, schedulingProxyIndex), /target:\s*['"]http:\/\/127\.0\.0\.1:9099['"]/)
+
+const schedulingProxyBlock = viteConfig.slice(schedulingProxyIndex, viteConfig.indexOf("'/api/input'", schedulingProxyIndex))
+const apiInputProxyBlock = viteConfig.slice(viteConfig.indexOf("'/api/input'"), viteConfig.indexOf("'/data'"))
+const dataProxyBlock = viteConfig.slice(viteConfig.indexOf("'/data'"), viteConfig.indexOf('}', viteConfig.indexOf("'/data'")) + 1)
+
+assert.match(schedulingProxyBlock, /changeOrigin:\s*false/)
+assert.match(apiInputProxyBlock, /changeOrigin:\s*false/)
+assert.match(dataProxyBlock, /changeOrigin:\s*false/)
