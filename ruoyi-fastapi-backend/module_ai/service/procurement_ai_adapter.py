@@ -24,6 +24,14 @@ class ProcurementAiAdapter:
         return os.getenv('PROCUREMENT_AI_ADMIN_TOKEN', 'change-me').strip()
 
     @classmethod
+    def _callback_base_url(cls) -> str:
+        return os.getenv('PROCUREMENT_AI_CALLBACK_BASE_URL', 'http://127.0.0.1:9099').strip().rstrip('/')
+
+    @classmethod
+    def _callback_url(cls, path: str = 'events') -> str:
+        return f"{cls._callback_base_url()}/api/agent/procurement/{path.strip('/')}"
+
+    @classmethod
     async def _request(
         cls,
         method: str,
@@ -36,11 +44,16 @@ class ProcurementAiAdapter:
         base_url = cls._base_url()
         if not base_url:
             raise ServiceException(message='采购 AI 服务地址未配置')
-        headers = {'x-admin-token': cls._admin_token()} if admin else None
+        headers = {}
+        token = cls._admin_token()
+        if token:
+            headers['x-procurement-token'] = token
+            if admin:
+                headers['x-admin-token'] = token
         url = f'{base_url}{path}'
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:
-                response = await client.request(method, url, params=params, json=json, headers=headers)
+                response = await client.request(method, url, params=params, json=json, headers=headers or None)
         except httpx.RequestError as exc:
             raise ServiceException(message=f'采购 AI 服务不可用：{exc}') from exc
         if response.status_code >= 400:
@@ -51,6 +64,11 @@ class ProcurementAiAdapter:
             return response.json()
         except ValueError as exc:
             raise ServiceException(message='采购 AI 服务返回内容不是 JSON') from exc
+
+    @classmethod
+    async def health_check(cls) -> dict[str, Any]:
+        payload = await cls._request('GET', '/health', admin=False)
+        return payload if isinstance(payload, dict) else {'status': 'ok', 'data': payload}
 
     @classmethod
     def _unwrap_list(cls, payload: Any, *keys: str) -> list[dict[str, Any]]:
@@ -99,7 +117,7 @@ class ProcurementAiAdapter:
             'supplierCodes': [supplier_code],
             'category': category or 'hardware',
             'deliveryDueAt': delivery_due_at.isoformat() if delivery_due_at else None,
-            'callbackUrl': 'demo://management-system-procurement-callback',
+            'callbackUrl': cls._callback_url(),
             'demoOptions': {
                 'autoAwardAfterQuote': False,
                 'procurementGroupKey': external_inquiry_id,
@@ -130,7 +148,7 @@ class ProcurementAiAdapter:
             'supplierName': supplier_name,
             'category': category or 'hardware',
             'deliveryDueAt': delivery_due_at.isoformat() if delivery_due_at else datetime.now().isoformat(),
-            'callbackUrl': 'demo://management-system-procurement-callback',
+            'callbackUrl': cls._callback_url(),
             'demoOptions': demo_options or {},
             'items': [
                 {

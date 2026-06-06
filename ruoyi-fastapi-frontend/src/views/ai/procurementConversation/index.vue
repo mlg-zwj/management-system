@@ -1,132 +1,156 @@
 <template>
-  <div class="app-container procurement-conversation-page">
-    <el-form :model="queryParams" :inline="true">
-      <el-form-item label="关键词">
-        <el-input v-model="queryParams.keyword" clearable placeholder="订单号/供应商" style="width: 220px" @keyup.enter="getList" />
-      </el-form-item>
-      <el-form-item label="状态">
-        <el-select v-model="queryParams.status" clearable placeholder="全部" style="width: 150px">
-          <el-option v-for="item in statusOptions" :key="item.value" :label="item.label" :value="item.value" />
-        </el-select>
-      </el-form-item>
-      <el-form-item>
-        <el-button type="primary" icon="Search" @click="getList">搜索</el-button>
-        <el-button icon="Refresh" @click="resetQuery">重置</el-button>
-      </el-form-item>
-    </el-form>
-
-    <el-table v-loading="loading" :data="rows">
-      <el-table-column label="外部询价单" prop="externalInquiryId" min-width="170" show-overflow-tooltip />
-      <el-table-column label="供应商" min-width="190" show-overflow-tooltip>
-        <template #default="{ row }">{{ row.supplierName || row.supplierCode || "-" }}</template>
-      </el-table-column>
-      <el-table-column label="状态" width="120">
-        <template #default="{ row }">
-          <el-tag :type="statusTagType(row.status)">{{ statusLabel(row.status) }}</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="外部会话" prop="externalSessionId" min-width="230" show-overflow-tooltip />
-      <el-table-column label="外部任务" prop="externalOrderId" min-width="230" show-overflow-tooltip />
-      <el-table-column label="更新时间" width="170">
-        <template #default="{ row }">{{ formatTime(row.lastMessageAt || row.updatedAt || row.createdAt) }}</template>
-      </el-table-column>
-      <el-table-column label="操作" width="120" fixed="right">
-        <template #default="{ row }">
-          <el-button link type="primary" @click="openConversation(row)">查看会话</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
-
-    <pagination
-      v-show="total > 0"
-      :total="total"
-      v-model:page="queryParams.pageNum"
-      v-model:limit="queryParams.pageSize"
-      @pagination="getList"
-    />
-
-    <ProcurementConversationDialog
-      v-model="conversationOpen"
-      mode="admin"
-      title="采购会话管理"
-      :list-params="conversationListParams"
-    />
+  <div class="app-container caigou-agent-page">
+    <section class="caigou-agent-shell">
+      <header class="caigou-agent-toolbar">
+        <div>
+          <h2>采购 AI 会话</h2>
+          <span>{{ caiGouUrl }}</span>
+        </div>
+        <div class="caigou-agent-actions">
+          <el-button @click="reloadFrame">刷新</el-button>
+          <el-button type="primary" @click="openStandalone">新窗口打开</el-button>
+        </div>
+      </header>
+      <iframe
+        ref="frameRef"
+        :key="frameKey"
+        :src="caiGouUrl"
+        class="caigou-agent-frame"
+        title="CAI_GOU 采购 AI 会话"
+        @load="postErpTokenToFrame"
+      />
+    </section>
   </div>
 </template>
 
 <script setup name="AiProcurementConversation">
-import { ref } from "vue";
-import ProcurementConversationDialog from "@/components/ProcurementConversationDialog.vue";
-import { listProcurementConversation } from "@/api/ai/procurementConversation";
+import { computed, ref } from "vue";
+import { getToken } from "@/utils/auth";
 
-const statusOptions = [
-  { label: "已发询价", value: "inquiry_sent" },
-  { label: "报价待确认", value: "quote_draft_from_file" },
-  { label: "已报价", value: "quote_submitted" },
-  { label: "已中标", value: "awarded" },
-  { label: "未中标", value: "not_awarded" },
-  { label: "已接单", value: "order_accepted" },
-  { label: "已拒单", value: "order_rejected" },
-];
-
-const loading = ref(false);
-const rows = ref([]);
-const total = ref(0);
-const conversationOpen = ref(false);
-const conversationListParams = ref({});
-const queryParams = ref({
-  pageNum: 1,
-  pageSize: 10,
-  keyword: undefined,
-  status: undefined,
+const frameKey = ref(0);
+const frameRef = ref(null);
+const caiGouBaseUrl = String(import.meta.env.VITE_CAIGOU_WEB_URL || "http://127.0.0.1:19081").replace(/\/$/, "");
+const caiGouOrigin = computed(() => {
+  try {
+    return new URL(caiGouBaseUrl).origin;
+  } catch (error) {
+    return "*";
+  }
+});
+const caiGouUrl = computed(() => `${caiGouBaseUrl}/chat?embedded=erp`);
+const caiGouStandaloneUrl = computed(() => {
+  const url = new URL(`${caiGouBaseUrl}/chat`);
+  url.searchParams.set("embedded", "erp");
+  const token = getToken();
+  if (token) {
+    url.searchParams.set("erpToken", token);
+  }
+  return url.toString();
 });
 
-async function getList() {
-  loading.value = true;
-  try {
-    const response = await listProcurementConversation(queryParams.value);
-    rows.value = response.rows || [];
-    total.value = response.total || 0;
-  } finally {
-    loading.value = false;
+function reloadFrame() {
+  frameKey.value += 1;
+}
+
+function postErpTokenToFrame() {
+  sendErpTokenToFrame();
+  window.setTimeout(sendErpTokenToFrame, 300);
+  window.setTimeout(sendErpTokenToFrame, 1000);
+}
+
+function sendErpTokenToFrame() {
+  const token = getToken();
+  const targetWindow = frameRef.value?.contentWindow;
+  if (!token || !targetWindow) {
+    return;
   }
+  targetWindow.postMessage(
+    {
+      type: "caigou.erpToken",
+      token,
+    },
+    caiGouOrigin.value,
+  );
 }
 
-function resetQuery() {
-  queryParams.value = {
-    pageNum: 1,
-    pageSize: 10,
-    keyword: undefined,
-    status: undefined,
-  };
-  getList();
+function openStandalone() {
+  window.open(caiGouStandaloneUrl.value, "_blank", "noopener,noreferrer");
 }
-
-function openConversation(row = {}) {
-  conversationListParams.value = row.externalInquiryId ? { keyword: row.externalInquiryId } : {};
-  conversationOpen.value = true;
-}
-
-function statusLabel(status) {
-  return Object.fromEntries(statusOptions.map((item) => [item.value, item.label]))[status] || "未知状态";
-}
-
-function statusTagType(status) {
-  return {
-    inquiry_sent: "primary",
-    quote_draft_from_file: "warning",
-    quote_submitted: "success",
-    awarded: "success",
-    not_awarded: "info",
-    order_accepted: "success",
-    order_rejected: "danger",
-  }[status] || "info";
-}
-
-function formatTime(value) {
-  if (!value) return "-";
-  return String(value).replace("T", " ").slice(0, 19);
-}
-
-getList();
 </script>
+
+<style scoped>
+.caigou-agent-page {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  min-height: 0;
+  padding: 10px;
+  background: #f3f6fb;
+  box-sizing: border-box;
+}
+
+:global(html.dark .caigou-agent-page) {
+  background: #0f1117;
+}
+
+:global(.app-main:has(.caigou-agent-page)) {
+  padding-bottom: 0 !important;
+  overflow: hidden !important;
+}
+
+:global(.app-main:has(.caigou-agent-page) .copyright) {
+  display: none !important;
+}
+
+.caigou-agent-shell {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 8px;
+  background: var(--el-bg-color);
+  overflow: hidden;
+}
+
+.caigou-agent-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex: 0 0 auto;
+  min-height: 58px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+  background: var(--el-bg-color);
+}
+
+.caigou-agent-toolbar h2 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.3;
+  color: var(--el-text-color-primary);
+}
+
+.caigou-agent-toolbar span {
+  display: block;
+  margin-top: 4px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.caigou-agent-actions {
+  display: flex;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.caigou-agent-frame {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  background: #fff;
+}
+</style>
