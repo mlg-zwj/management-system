@@ -17,7 +17,7 @@ class SysNotice(Base):
     __table_args__ = {'comment': '通知公告表'}
 
     notice_id = Column(Integer, primary_key=True, nullable=False, autoincrement=True, comment='公告ID')
-    notice_title = Column(String(50), nullable=False, comment='公告标题')
+    notice_title = Column(String(255), nullable=False, comment='公告标题')
     notice_type = Column(CHAR(1), nullable=False, comment='公告类型（1通知 2公告）')
     notice_content = Column(
         mysql.LONGBLOB if DataBaseConfig.db_type == 'mysql' else LargeBinary,
