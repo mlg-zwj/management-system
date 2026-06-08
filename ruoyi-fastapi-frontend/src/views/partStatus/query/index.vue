@@ -53,7 +53,42 @@
           <span>来源记录</span>
           <strong>{{ summary.sourceCount || 0 }}</strong>
         </div>
+        <div>
+          <span>总数量</span>
+          <strong>{{ formatQty(quantitySummary.totalQty) }} {{ quantitySummary.unit || '件' }}</strong>
+        </div>
       </div>
+    </section>
+
+    <section class="quantity-panel">
+      <div class="section-head">
+        <h3>数量分布</h3>
+        <span class="quantity-total">
+          已覆盖 {{ formatQty(quantitySummary.allocatedQty) }} / {{ formatQty(quantitySummary.totalQty) }}
+          {{ quantitySummary.unit || '件' }}
+        </span>
+      </div>
+      <div v-if="quantityBuckets.length" class="quantity-list">
+        <div v-for="bucket in quantityBuckets" :key="bucket.key" class="quantity-row">
+          <div class="quantity-row__head">
+            <el-tag :type="bucket.type || 'info'" effect="light">{{ bucket.label }}</el-tag>
+            <strong>{{ formatQty(bucket.qty) }} {{ bucket.unit || quantitySummary.unit || '件' }}</strong>
+          </div>
+          <el-progress
+            :percentage="bucketPercent(bucket)"
+            :stroke-width="8"
+            :show-text="false"
+            :status="progressStatus(bucket.type)"
+          />
+          <div class="quantity-sources">
+            <span v-for="source in bucket.sources" :key="`${bucket.key}-${source.docNo}-${source.qty}`">
+              {{ source.docNo || source.docTypeLabel || '-' }} · {{ source.statusLabel || '-' }}
+            </span>
+            <span v-if="!bucket.sources?.length">-</span>
+          </div>
+        </div>
+      </div>
+      <el-empty v-else :image-size="70" description="暂无数量分布" />
     </section>
 
     <section class="flow-panel">
@@ -137,7 +172,9 @@ const partInfo = computed(() => statusData.value.part || {})
 const nodes = computed(() => statusData.value.nodes || [])
 const sourceRows = computed(() => statusData.value.sourceRows || [])
 const summary = computed(() => statusData.value.summary || {})
-const phaseLabel = computed(() => statusData.value.phase?.label || '第一阶段')
+const quantitySummary = computed(() => statusData.value.quantitySummary || {})
+const quantityBuckets = computed(() => quantitySummary.value.buckets || [])
+const phaseLabel = computed(() => statusData.value.phase?.label || '第二阶段：采购/委外/生产/异常全链路')
 const drawingText = computed(() => {
   const drawingNo = partInfo.value.drawingNo || '-'
   const version = partInfo.value.drawingVersion ? ` / ${partInfo.value.drawingVersion}` : ''
@@ -191,6 +228,20 @@ function formatQty(value) {
   return Number.isInteger(number) ? String(number) : number.toFixed(3).replace(/0+$/, '').replace(/\.$/, '')
 }
 
+function bucketPercent(bucket) {
+  const total = Number(quantitySummary.value.totalQty || 0)
+  const qty = Number(bucket.qty || 0)
+  if (!total || !Number.isFinite(total) || !Number.isFinite(qty)) return 0
+  return Math.min(100, Math.round((qty / total) * 100))
+}
+
+function progressStatus(type) {
+  if (type === 'success') return 'success'
+  if (type === 'warning') return 'warning'
+  if (type === 'danger') return 'exception'
+  return undefined
+}
+
 function formatTime(value) {
   return parseTime(value) || '-'
 }
@@ -218,6 +269,7 @@ onMounted(() => {
 
 .query-panel,
 .status-panel,
+.quantity-panel,
 .flow-panel,
 .evidence-panel {
   border: 1px solid #e5eaf3;
@@ -303,6 +355,55 @@ onMounted(() => {
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 10px;
   margin-top: 12px;
+}
+
+.quantity-total {
+  color: #718096;
+  font-size: 13px;
+}
+
+.quantity-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.quantity-row {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid #e7edf5;
+  border-radius: 8px;
+  background: #fbfcff;
+}
+
+.quantity-row__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.quantity-row__head strong {
+  color: #25364a;
+  white-space: nowrap;
+}
+
+.quantity-sources {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-height: 20px;
+  color: #718096;
+  font-size: 12px;
+}
+
+.quantity-sources span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .flow-node {
