@@ -2,7 +2,7 @@
 委外加工 — 询价/报价 Service
 """
 import logging
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 logger = logging.getLogger(__name__)
@@ -233,6 +233,7 @@ class InquiryService:
             'request_id': request_id,
             'unit_price': float(quote.unit_price) if quote.unit_price is not None else None,
             'lead_time_days': quote.lead_time_days,
+            'delivery_date': quote.delivery_date,
             'lines_json': quote.lines_json,
             'note': quote.note,
             'quoted_at': quote.submitted_at,
@@ -247,6 +248,7 @@ class InquiryService:
             'request_id': request_id,
             'unit_price': float(row.unit_price) if row.unit_price is not None else None,
             'lead_time_days': row.lead_time_days,
+            'delivery_date': row.delivery_date,
             'lines_json': row.lines_json,
             'note': row.note,
             'quoted_at': row.submitted_at,
@@ -303,6 +305,7 @@ class InquiryService:
             source_quotation_id=quote.id,
             unit_price=quote.unit_price,
             lead_time_days=quote.lead_time_days,
+            delivery_date=quote.delivery_date,
             note=quote.note,
             lines_json=quote.lines_json,
             submitted_by=quote.submitted_by,
@@ -583,6 +586,12 @@ class InquiryService:
         supplier_id = invitation.supplier_id
 
         now = datetime.now()
+        parsed_delivery_date = None
+        if data.delivery_date:
+            try:
+                parsed_delivery_date = date.fromisoformat(data.delivery_date)
+            except (ValueError, TypeError):
+                pass
         existing = (await db.execute(
             select(EntrustQuotation).where(EntrustQuotation.invitation_id == invitation_id)
         )).scalar_one_or_none()
@@ -592,6 +601,7 @@ class InquiryService:
             )
             existing.unit_price = data.unit_price
             existing.lead_time_days = data.lead_time_days
+            existing.delivery_date = parsed_delivery_date
             existing.note = data.note
             existing.lines_json = data.lines
             existing.submitted_by = user_id
@@ -602,6 +612,7 @@ class InquiryService:
                 invitation_id=invitation_id,
                 unit_price=data.unit_price,
                 lead_time_days=data.lead_time_days,
+                delivery_date=parsed_delivery_date,
                 note=data.note,
                 lines_json=data.lines,
                 submitted_by=user_id,
@@ -739,6 +750,11 @@ class InquiryService:
         import time
         order_no = f'EO-{int(time.time())}-{inquiry_id:04d}'
 
+        # 将加工商报价的交付日期写入工单计划交付日期
+        plan_delivery = None
+        if quote.delivery_date:
+            plan_delivery = datetime.combine(quote.delivery_date, datetime.min.time())
+
         order = EntrustOutsourceOrder(
             request_id=inquiry_id,
             quotation_id=quotation_id,
@@ -747,6 +763,7 @@ class InquiryService:
             order_no=order_no,
             unit_price=quote.unit_price,
             lead_time_days=quote.lead_time_days,
+            plan_delivery_date=plan_delivery,
             status=ORDER_STATUS_OPEN,
             stage='pending_accept',
             created_by=user_id,
@@ -981,6 +998,7 @@ class InquiryService:
                         'unit_price': latest.get('unit_price') if latest else None,
                         'lead_time_days': latest.get('lead_time_days') if latest else None,
                         'delivery_date': req_delivery_map.get(req_id),
+                        'quote_delivery_date': latest.get('delivery_date') if latest else None,
                         'lines_json': latest.get('lines_json') if latest else inv.draft_quote_json,
                         'note': latest.get('note') if latest else None,
                         'quoted_at': latest.get('quoted_at') if latest else None,

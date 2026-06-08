@@ -32,6 +32,14 @@ class SupplyShipmentRequest(BaseModel):
     remark: Optional[str] = Field(default=None, description='备注')
 
 
+class AutoSplitShipmentRequest(BaseModel):
+    """自动拆分发货请求（物料库优先，不足走采购直发）"""
+    lines: list[dict] = Field(..., description='发货明细 [{order_part_id, qty}]')
+    logistics_company: Optional[str] = Field(default=None, description='物流公司')
+    tracking_no: Optional[str] = Field(default=None, description='运单号')
+    remark: Optional[str] = Field(default=None, description='备注')
+
+
 @material_supply_controller.get(
     '/order/{order_id}',
     summary='查询工单供料处理数据',
@@ -77,6 +85,36 @@ async def create_supply_shipment(
         order_id=order_id,
         lines=req.lines,
         source_type=req.source_type,
+        logistics_company=req.logistics_company,
+        tracking_no=req.tracking_no,
+        remark=req.remark,
+        user_id=user_id or 0,
+    )
+    return ResponseUtil.success(data=result)
+
+
+@material_supply_controller.post(
+    '/order/{order_id}/auto-split-ship',
+    summary='自动拆分发货（物料库优先，不足走采购直发）',
+    response_model=DataResponseModel,
+)
+async def create_auto_split_shipment(
+    db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+    order_id: int = Path(..., description='工单ID'),
+    req: AutoSplitShipmentRequest = None,
+):
+    """
+    自动拆分发货：
+    - 零件委外 / 工序委外第一道：物料库优先发，不足部分自动走采购直发
+    - 工序委外非第一道：全部走半成品库
+    - 数量由系统根据库存和采购量自动计算，无需手动选择来源
+    """
+    user_id = current_user.user.user_id if current_user and current_user.user else None
+    result = await MaterialSupplyService.create_auto_split_shipment(
+        db=db,
+        order_id=order_id,
+        lines=req.lines,
         logistics_company=req.logistics_company,
         tracking_no=req.tracking_no,
         remark=req.remark,

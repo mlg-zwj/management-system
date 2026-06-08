@@ -169,6 +169,18 @@
 
             <div class="quote-footer-meta">
                <el-checkbox v-model="showRefCols" size="small">显示参考价列</el-checkbox>
+               <span class="delivery-date-field">
+                  承诺交付日期：
+                  <el-date-picker
+                     v-model="quoteDeliveryDate"
+                     type="date"
+                     value-format="YYYY-MM-DD"
+                     placeholder="选择交付日期"
+                     size="small"
+                     style="width:150px"
+                     :clearable="true"
+                  />
+               </span>
                <span class="inquiry-note-inline">分项：填单价自动算总计；整单总价：只填上方总价。</span>
             </div>
             <el-input v-model="quoteNote" type="textarea" :rows="1" placeholder="备注（选填）" class="quote-remark" />
@@ -458,6 +470,7 @@ const quoteFormDrawings = ref([])
 const quoteMode = ref('item')
 const lumpSumPrice = ref(0)
 const showRefCols = ref(false)
+const quoteDeliveryDate = ref(null)
 
 function lineQty(item) { const q = Number(item?.qty); return Number.isFinite(q) && q > 0 ? q : 1 }
 function calcLineTotal(item) { return Number(((Number(item?.unit_price) || 0) * lineQty(item)).toFixed(2)) }
@@ -496,8 +509,9 @@ function buildDraftQuoteJson() {
       unit_price: quoteMode.value === 'item' ? l.unit_price : 0,
       total_price: quoteMode.value === 'item' ? calcLineTotal(l) : 0,
    }))
-   if (quoteMode.value === 'lump') return [{ part_no: QUOTE_META_PART_NO, quote_mode: 'lump', lump_sum: Number(lumpSumPrice.value) || 0 }, ...itemLines]
-   return itemLines
+   const metaObj = { part_no: QUOTE_META_PART_NO, delivery_date: quoteDeliveryDate.value || null }
+   if (quoteMode.value === 'lump') return [{ ...metaObj, quote_mode: 'lump', lump_sum: Number(lumpSumPrice.value) || 0 }, ...itemLines]
+   return [metaObj, ...itemLines]
 }
 
 function buildSubmitLines() {
@@ -534,6 +548,7 @@ function openQuoteForm(row) {
    const meta = parseDraftMeta(row.draft_quote_json)
    if (meta?.quote_mode === 'lump') { quoteMode.value = 'lump'; lumpSumPrice.value = Number(meta.lump_sum) || 0 }
    else { quoteMode.value = 'item'; lumpSumPrice.value = 0 }
+   quoteDeliveryDate.value = meta?.delivery_date || null
    const draftSource = (row.draft_quote_json && row.draft_quote_json.length)
       ? row.draft_quote_json
       : (row.submitted_lines_json || [])
@@ -556,7 +571,7 @@ async function sendFromForm() {
    syncAllLineTotals()
    try {
       await apiSaveDraft(currentInvitationId.value, { draft_quote_json: buildDraftQuoteJson() })
-      await submitQuote(currentInvitationId.value, { unit_price: parseFloat(grandTotal.value), lines: buildSubmitLines(), note: (quoteMode.value === 'lump' ? '【整单总价】' : '') + (quoteNote.value || '') })
+      await submitQuote(currentInvitationId.value, { unit_price: parseFloat(grandTotal.value), delivery_date: quoteDeliveryDate.value || null, lines: buildSubmitLines(), note: (quoteMode.value === 'lump' ? '【整单总价】' : '') + (quoteNote.value || '') })
       proxy.$modal.msgSuccess('报价已发送')
       quoteFormOpen.value = false
       await loadList()
@@ -573,7 +588,8 @@ async function doSendQuote(row) {
    else { totalPrice = draftLines.reduce((sum, l) => sum + (l.total_price || 0), 0) }
    if (!totalPrice) { proxy.$modal.msgWarning('请先填写报价再发送'); return }
    try {
-      await submitQuote(inv.invitation_id, { unit_price: totalPrice, lines: draftLines, note: meta?.quote_mode === 'lump' ? '【整单总价】' : '' })
+      const dd = meta?.delivery_date || null
+      await submitQuote(inv.invitation_id, { unit_price: totalPrice, delivery_date: dd, lines: draftLines, note: meta?.quote_mode === 'lump' ? '【整单总价】' : '' })
       proxy.$modal.msgSuccess('报价已发送')
       await loadList()
    } catch (e) {}
@@ -751,6 +767,7 @@ onActivated(() => loadList().then(() => applyRouteQuery()))
 .no-drawing { color: #999; font-size: 11px; }
 .qc-lump-total { text-align: right; padding-right: 10px !important; font-weight: bold; font-size: 14px; white-space: nowrap; }
 .quote-footer-meta { flex-shrink: 0; display: flex; align-items: center; gap: 12px; font-size: 12px; color: #909399; }
+.delivery-date-field { display: flex; align-items: center; gap: 4px; font-size: 13px; color: #303133; font-weight: 500; }
 .inquiry-note-inline { flex: 1; line-height: 1.4; }
 .quote-remark { flex-shrink: 0; }
 .quote-remark :deep(.el-textarea__inner) { min-height: 32px !important; padding: 4px 8px; }
