@@ -85,6 +85,25 @@ class OutsourceDeliveryReceiptDao:
             )
         )
 
+    @staticmethod
+    async def get_latest_by_plan_ids(db: AsyncSession, plan_ids: list[int]) -> dict[int, OutsourceDeliveryReceipt]:
+        if not plan_ids:
+            return {}
+        result = await db.execute(
+            select(OutsourceDeliveryReceipt)
+            .where(
+                OutsourceDeliveryReceipt.delivery_plan_id.in_(plan_ids),
+                OutsourceDeliveryReceipt.is_deleted != 1,
+            )
+            .order_by(OutsourceDeliveryReceipt.delivery_plan_id.asc(), OutsourceDeliveryReceipt.id.desc())
+        )
+        receipt_map: dict[int, OutsourceDeliveryReceipt] = {}
+        for receipt in result.scalars().all():
+            plan_id = int(receipt.delivery_plan_id)
+            if plan_id not in receipt_map:
+                receipt_map[plan_id] = receipt
+        return receipt_map
+
 
 class OutsourceDeliveryCompanyConfirmDao:
     @staticmethod
@@ -93,6 +112,44 @@ class OutsourceDeliveryCompanyConfirmDao:
         await db.flush()
         return confirm
 
+    @staticmethod
+    async def get_by_plan_receipt(
+        db: AsyncSession,
+        delivery_plan_id: int,
+        receipt_id: int,
+    ) -> OutsourceDeliveryCompanyConfirm | None:
+        return await db.scalar(
+            select(OutsourceDeliveryCompanyConfirm)
+            .where(
+                OutsourceDeliveryCompanyConfirm.delivery_plan_id == delivery_plan_id,
+                OutsourceDeliveryCompanyConfirm.receipt_id == receipt_id,
+                OutsourceDeliveryCompanyConfirm.is_deleted != 1,
+            )
+            .order_by(OutsourceDeliveryCompanyConfirm.id.desc())
+        )
+
+    @staticmethod
+    async def get_latest_by_plan_ids(db: AsyncSession, plan_ids: list[int]) -> dict[int, OutsourceDeliveryCompanyConfirm]:
+        if not plan_ids:
+            return {}
+        result = await db.execute(
+            select(OutsourceDeliveryCompanyConfirm)
+            .where(
+                OutsourceDeliveryCompanyConfirm.delivery_plan_id.in_(plan_ids),
+                OutsourceDeliveryCompanyConfirm.is_deleted != 1,
+            )
+            .order_by(
+                OutsourceDeliveryCompanyConfirm.delivery_plan_id.asc(),
+                OutsourceDeliveryCompanyConfirm.id.desc(),
+            )
+        )
+        confirm_map: dict[int, OutsourceDeliveryCompanyConfirm] = {}
+        for confirm in result.scalars().all():
+            plan_id = int(confirm.delivery_plan_id)
+            if plan_id not in confirm_map:
+                confirm_map[plan_id] = confirm
+        return confirm_map
+
 
 class PurchaseVirtualStockFlowDao:
     @staticmethod
@@ -100,3 +157,32 @@ class PurchaseVirtualStockFlowDao:
         db.add(flow)
         await db.flush()
         return flow
+
+    @staticmethod
+    async def get_by_company_confirm_and_type(
+        db: AsyncSession,
+        company_confirm_id: int,
+        flow_type: str,
+    ) -> PurchaseVirtualStockFlow | None:
+        return await db.scalar(
+            select(PurchaseVirtualStockFlow)
+            .where(
+                PurchaseVirtualStockFlow.company_confirm_id == company_confirm_id,
+                PurchaseVirtualStockFlow.flow_type == flow_type,
+                PurchaseVirtualStockFlow.is_deleted != 1,
+            )
+            .order_by(PurchaseVirtualStockFlow.id.desc())
+        )
+
+    @staticmethod
+    async def get_by_ids(db: AsyncSession, flow_ids: list[int]) -> dict[int, PurchaseVirtualStockFlow]:
+        normalized_ids = sorted({int(flow_id) for flow_id in flow_ids if flow_id is not None})
+        if not normalized_ids:
+            return {}
+        result = await db.execute(
+            select(PurchaseVirtualStockFlow).where(
+                PurchaseVirtualStockFlow.id.in_(normalized_ids),
+                PurchaseVirtualStockFlow.is_deleted != 1,
+            )
+        )
+        return {int(flow.id): flow for flow in result.scalars().all()}

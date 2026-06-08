@@ -77,6 +77,14 @@ class PurchaseDeliveryPlanVirtualFlowTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(side_effect=lambda db, confirm: setattr(confirm, 'id', 80) or confirm),
             ),
             patch(
+                'module_admin.service.purchase_delivery_plan_service.OutsourceDeliveryCompanyConfirmDao.get_by_plan_receipt',
+                AsyncMock(return_value=None),
+            ),
+            patch(
+                'module_admin.service.purchase_delivery_plan_service.PurchaseVirtualStockFlowDao.get_by_company_confirm_and_type',
+                AsyncMock(return_value=None),
+            ),
+            patch(
                 'module_admin.service.purchase_delivery_plan_service.PurchaseVirtualStockFlowDao.add',
                 AsyncMock(
                     side_effect=lambda db, flow: setattr(
