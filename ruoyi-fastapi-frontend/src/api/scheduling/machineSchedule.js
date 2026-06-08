@@ -1,5 +1,4 @@
-﻿import http from '@/api/scheduling'
-import request from '@/utils/request'
+import http from '@/api/scheduling'
 
 export function fetchMachineSchedule(params) {
   return http.get('/scheduling/api/machine-schedule/', { params })
@@ -14,11 +13,5 @@ export function moveMachineScheduleTask(payload) {
 }
 
 export function outsourceMachineScheduleTask(payload, config = {}) {
-  return request({
-    url: '/scheduling/api/machine-schedule/outsource/',
-    method: 'post',
-    data: payload,
-    ...config,
-  }).then((response) => ({ data: response }))
+  return http.post('/scheduling/api/machine-schedule/outsource/', payload, config)
 }
-
