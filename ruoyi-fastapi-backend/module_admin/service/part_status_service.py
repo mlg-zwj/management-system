@@ -2,13 +2,16 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import desc, or_, select
+from sqlalchemy import and_, desc, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.material_inbound_do import MaterialInbound
+from module_admin.entity.do.outsource_batch_do import OutsourceBatch, OutsourceBatchItem
+from module_admin.entity.do.outsource_order_do import OutsourceOrder
 from module_admin.entity.do.part_do import Part
 from module_admin.entity.do.part_inventory_do import PartInventory
+from module_admin.entity.do.production_exception_do import ProductionException
 from module_admin.entity.do.purchase_delivery_plan_do import PurchaseDeliveryPlan
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
@@ -18,6 +21,8 @@ from module_admin.entity.do.purchase_supplier_delivery_do import (
     PurchaseSupplierDelivery,
     PurchaseSupplierDeliveryDetail,
 )
+from module_admin.entity.do.work_order_do import WorkOrder
+from module_admin.entity.do.work_report_do import WorkReport
 from module_admin.entity.vo.part_status_vo import PartStatusQueryModel
 
 
@@ -85,6 +90,59 @@ QUALITY_STATUS_LABELS = {
     'unqualified': '不合格',
 }
 
+OUTSOURCE_ORDER_STATUS_LABELS = {
+    0: '待发单',
+    1: '已发单',
+    2: '生产中',
+    3: '已完成',
+    4: '已取消',
+}
+
+OUTSOURCE_BATCH_STATUS_LABELS = {
+    0: '草稿',
+    1: '已导出',
+    2: '已发出',
+    3: '已完成',
+    4: '已作废',
+}
+
+OUTSOURCE_QUALITY_STATUS_LABELS = {
+    0: '待检',
+    1: '合格',
+    2: '不合格',
+}
+
+WORK_ORDER_STATUS_LABELS = {
+    0: '待开工',
+    1: '进行中',
+    2: '暂停',
+    3: '已完成',
+    4: '已关闭',
+    5: '待质检',
+}
+
+WORK_ORDER_SCHEDULE_STATUS_LABELS = {
+    0: '待排产',
+    1: '已排产',
+    2: '排产失败',
+}
+
+WORK_REPORT_TYPE_LABELS = {
+    1: '开工',
+    2: '报工',
+    3: '完工',
+    4: '关闭',
+    5: '质检',
+}
+
+EXCEPTION_STATUS_LABELS = {
+    'open': '待处理',
+    'processing': '处理中',
+    'closed': '已关闭',
+    'resolved': '已解决',
+    'cancelled': '已取消',
+}
+
 NODE_DEFINITIONS = [
     ('design', '零件资料'),
     ('request', '采购申请'),
@@ -138,9 +196,15 @@ class PartStatusService:
         source_rows.extend(await cls._collect_supplier_delivery_rows(query_db, mold_no, part_no))
         source_rows.extend(await cls._collect_inbound_rows(query_db, mold_no, part_no, part_id))
         source_rows.extend(await cls._collect_inventory_rows(query_db, mold_no, part_no, part_id, project_no))
+        source_rows.extend(await cls._collect_outsource_order_rows(query_db, mold_no, part_no, part_id, project_no))
+        source_rows.extend(await cls._collect_outsource_batch_rows(query_db, mold_no, part_no, part_id, project_no))
+        source_rows.extend(await cls._collect_work_order_rows(query_db, mold_no, part_no, part_id, project_no))
+        source_rows.extend(await cls._collect_work_report_rows(query_db, mold_no, part_no, part_id, project_no))
+        source_rows.extend(await cls._collect_exception_rows(query_db, mold_no, part_no, project_no))
 
         current_status = cls._resolve_current_status(source_rows, part)
         nodes = cls._build_nodes(source_rows, current_status.get('stage'))
+        quantity_summary = cls._build_quantity_summary(source_rows, part)
         source_rows = sorted(
             source_rows,
             key=lambda item: (item.get('eventTime') or '', item.get('priority') or 0),
@@ -155,6 +219,7 @@ class PartStatusService:
             },
             'part': cls._part_payload(part),
             'currentStatus': current_status,
+            'quantitySummary': quantity_summary,
             'nodes': nodes,
             'sourceRows': source_rows,
             'summary': {
@@ -163,8 +228,8 @@ class PartStatusService:
                 'coveredStages': sorted({row['stage'] for row in source_rows}),
             },
             'phase': {
-                'code': 'phase1',
-                'label': '第一阶段：采购到入库/库存主链路',
+                'code': 'phase2',
+                'label': '第二阶段：采购/委外/生产/异常全链路',
             },
         }
 
@@ -508,6 +573,270 @@ class PartStatusService:
         return rows
 
     @classmethod
+    async def _collect_outsource_order_rows(
+        cls,
+        query_db: AsyncSession,
+        mold_no: str,
+        part_no: str,
+        part_id: int | None,
+        project_no: str | None,
+    ) -> list[dict[str, Any]]:
+        conditions = [
+            OutsourceOrder.mold_no == mold_no,
+            cls._part_match(OutsourceOrder, part_no, part_id, 'part_no'),
+            or_(OutsourceOrder.is_deleted == 0, OutsourceOrder.is_deleted.is_(None)),
+        ]
+        if project_no:
+            conditions.append(or_(OutsourceOrder.project_no == project_no, OutsourceOrder.project_no.is_(None)))
+
+        stmt = (
+            select(OutsourceOrder)
+            .where(*conditions)
+            .order_by(desc(OutsourceOrder.updated_at), desc(OutsourceOrder.created_at))
+            .limit(20)
+        )
+        result = await query_db.execute(stmt)
+        rows = []
+        for item in result.scalars().all():
+            status_label = cls._label(OUTSOURCE_ORDER_STATUS_LABELS, item.status)
+            quality_label = cls._label(OUTSOURCE_QUALITY_STATUS_LABELS, item.quality_status)
+            if cls._clean(quality_label) and quality_label != '-':
+                status_label = f'{status_label} / {quality_label}'
+            rows.append(
+                cls._row(
+                    stage='outsource',
+                    source_type='outsource_order',
+                    source_type_label='委外工单',
+                    doc_type='outsource_order',
+                    doc_type_label='委外工单',
+                    doc_no=item.order_no,
+                    line_id=item.id,
+                    status=item.status,
+                    status_label=status_label,
+                    qty=item.quantity,
+                    unit='件',
+                    event_time=item.outsource_end_time or item.outsource_start_time or item.updated_at or item.created_at,
+                    module='委外管理',
+                    remark=item.supplier_name or item.process_name or item.part_name,
+                    route={'path': '/production/outsourceOrder', 'query': {'orderNo': item.order_no}},
+                    priority=100 + cls._outsource_priority(item.status),
+                )
+            )
+        return rows
+
+    @classmethod
+    async def _collect_outsource_batch_rows(
+        cls,
+        query_db: AsyncSession,
+        mold_no: str,
+        part_no: str,
+        part_id: int | None,
+        project_no: str | None,
+    ) -> list[dict[str, Any]]:
+        conditions = [
+            OutsourceBatchItem.mold_no == mold_no,
+            cls._part_match(OutsourceBatchItem, part_no, part_id, 'part_no'),
+            or_(OutsourceBatchItem.is_deleted == 0, OutsourceBatchItem.is_deleted.is_(None)),
+            or_(OutsourceBatch.id.is_(None), OutsourceBatch.is_deleted == 0, OutsourceBatch.is_deleted.is_(None)),
+        ]
+        if project_no:
+            conditions.append(or_(OutsourceBatchItem.project_no == project_no, OutsourceBatchItem.project_no.is_(None)))
+
+        stmt = (
+            select(OutsourceBatchItem, OutsourceBatch)
+            .outerjoin(OutsourceBatch, OutsourceBatchItem.batch_id == OutsourceBatch.id)
+            .where(*conditions)
+            .order_by(desc(OutsourceBatchItem.updated_at), desc(OutsourceBatch.updated_at), desc(OutsourceBatchItem.created_at))
+            .limit(20)
+        )
+        result = await query_db.execute(stmt)
+        rows = []
+        for item, batch in result.all():
+            status = getattr(batch, 'status', None)
+            rows.append(
+                cls._row(
+                    stage='outsource',
+                    source_type='outsource_batch',
+                    source_type_label='委外批次',
+                    doc_type='outsource_batch',
+                    doc_type_label='委外批次',
+                    doc_no=item.batch_no or getattr(batch, 'batch_no', None),
+                    line_id=item.id,
+                    status=status,
+                    status_label=cls._label(OUTSOURCE_BATCH_STATUS_LABELS, status),
+                    qty=item.quantity,
+                    unit='件',
+                    event_time=item.updated_at or getattr(batch, 'updated_at', None) or item.created_at or getattr(batch, 'created_at', None),
+                    module='委外管理',
+                    remark=item.supplier_name or item.order_no or item.part_name,
+                    route={'path': '/production/outsourceBatch', 'query': {'batchNo': item.batch_no}},
+                    priority=101 + cls._outsource_priority(status),
+                )
+            )
+        return rows
+
+    @classmethod
+    async def _collect_work_order_rows(
+        cls,
+        query_db: AsyncSession,
+        mold_no: str,
+        part_no: str,
+        part_id: int | None,
+        project_no: str | None,
+    ) -> list[dict[str, Any]]:
+        conditions = [
+            WorkOrder.mold_no == mold_no,
+            cls._part_match(WorkOrder, part_no, part_id, 'part_no'),
+            or_(WorkOrder.is_deleted == 0, WorkOrder.is_deleted.is_(None)),
+        ]
+        if project_no:
+            conditions.append(or_(WorkOrder.project_no == project_no, WorkOrder.project_no.is_(None)))
+
+        stmt = (
+            select(WorkOrder)
+            .where(*conditions)
+            .order_by(desc(WorkOrder.updated_at), desc(WorkOrder.created_at), desc(WorkOrder.id))
+            .limit(20)
+        )
+        result = await query_db.execute(stmt)
+        rows = []
+        for item in result.scalars().all():
+            status_label = cls._label(WORK_ORDER_STATUS_LABELS, item.status)
+            schedule_label = cls._label(WORK_ORDER_SCHEDULE_STATUS_LABELS, item.schedule_status)
+            if schedule_label and schedule_label != '-':
+                status_label = f'{status_label} / {schedule_label}'
+            rows.append(
+                cls._row(
+                    stage='workOrder',
+                    source_type='work_order',
+                    source_type_label='生产工单',
+                    doc_type='work_order',
+                    doc_type_label='生产工单',
+                    doc_no=item.order_no,
+                    line_id=item.id,
+                    status=item.status,
+                    status_label=status_label,
+                    qty=item.plan_quantity,
+                    unit='件',
+                    event_time=item.actual_end_time or item.actual_start_time or item.updated_at or item.created_at,
+                    module='生产管理',
+                    remark=item.operation_name or item.process_name or item.part_name,
+                    route={'path': f'/production/workOrder-execution/index/{item.id}'},
+                    priority=120 + cls._work_order_priority(item.status),
+                )
+            )
+        return rows
+
+    @classmethod
+    async def _collect_work_report_rows(
+        cls,
+        query_db: AsyncSession,
+        mold_no: str,
+        part_no: str,
+        part_id: int | None,
+        project_no: str | None,
+    ) -> list[dict[str, Any]]:
+        order_conditions = [
+            WorkOrder.mold_no == mold_no,
+            cls._part_match(WorkOrder, part_no, part_id, 'part_no'),
+            or_(WorkOrder.is_deleted == 0, WorkOrder.is_deleted.is_(None)),
+        ]
+        if project_no:
+            order_conditions.append(or_(WorkOrder.project_no == project_no, WorkOrder.project_no.is_(None)))
+
+        matched_orders = (
+            select(WorkOrder.id, WorkOrder.order_no)
+            .where(*order_conditions)
+            .subquery()
+        )
+        stmt = (
+            select(WorkReport)
+            .outerjoin(matched_orders, or_(WorkReport.order_id == matched_orders.c.id, WorkReport.order_no == matched_orders.c.order_no))
+            .where(
+                or_(
+                    matched_orders.c.id.is_not(None),
+                    and_(WorkReport.mold_no == mold_no, WorkReport.part_no == part_no),
+                )
+            )
+            .order_by(desc(WorkReport.updated_at), desc(WorkReport.created_at), desc(WorkReport.id))
+            .limit(20)
+        )
+        result = await query_db.execute(stmt)
+        rows = []
+        for item in result.scalars().all():
+            report_type = item.report_type
+            rows.append(
+                cls._row(
+                    stage='workOrder',
+                    source_type='work_report',
+                    source_type_label='生产报工',
+                    doc_type='work_report',
+                    doc_type_label='报工记录',
+                    doc_no=item.order_no,
+                    line_id=item.id,
+                    status=report_type,
+                    status_label=cls._label(WORK_REPORT_TYPE_LABELS, report_type),
+                    qty=item.report_quantity or item.qualified_quantity,
+                    unit='件',
+                    event_time=item.end_time or item.start_time or item.updated_at or item.created_at,
+                    module='生产管理',
+                    remark=item.worker_name or item.equipment_name or item.part_name,
+                    route={'path': '/production/workOrder', 'query': {'orderNo': item.order_no}},
+                    priority=125 + cls._work_report_priority(report_type),
+                )
+            )
+        return rows
+
+    @classmethod
+    async def _collect_exception_rows(
+        cls,
+        query_db: AsyncSession,
+        mold_no: str,
+        part_no: str,
+        project_no: str | None,
+    ) -> list[dict[str, Any]]:
+        conditions = [
+            ProductionException.mold_no == mold_no,
+            ProductionException.part_no == part_no,
+        ]
+        if project_no:
+            conditions.append(or_(ProductionException.project_no == project_no, ProductionException.project_no.is_(None)))
+
+        stmt = (
+            select(ProductionException)
+            .where(*conditions)
+            .order_by(desc(ProductionException.lastmodified), desc(ProductionException.created_at), desc(ProductionException.id))
+            .limit(20)
+        )
+        result = await query_db.execute(stmt)
+        rows = []
+        for item in result.scalars().all():
+            status_label = cls._label(EXCEPTION_STATUS_LABELS, item.status)
+            if item.sub_status:
+                status_label = f'{status_label} / {item.sub_status}'
+            rows.append(
+                cls._row(
+                    stage='exception',
+                    source_type='production_exception',
+                    source_type_label='异常',
+                    doc_type=item.related_doc_type or 'production_exception',
+                    doc_type_label='异常记录',
+                    doc_no=item.work_id or item.related_doc_no or item.id,
+                    line_id=item.id,
+                    status=item.status,
+                    status_label=status_label,
+                    qty=item.affected_qty,
+                    unit=item.unit,
+                    event_time=item.closed_at or item.lastmodified or item.created_at,
+                    module=item.source_module or '异常中心',
+                    remark=item.description or item.type or item.level,
+                    route={'path': '/scheduling/planning/exception-center', 'query': {'id': item.id}},
+                    priority=140 + cls._exception_priority(item.status),
+                )
+            )
+        return rows
+
+    @classmethod
     def _build_nodes(cls, source_rows: list[dict[str, Any]], current_stage: str | None) -> list[dict[str, Any]]:
         counts: dict[str, int] = {}
         latest: dict[str, str] = {}
@@ -520,10 +849,8 @@ class PartStatusService:
         nodes = []
         for key, label in NODE_DEFINITIONS:
             covered = counts.get(key, 0) > 0
-            phase_status = 'pending' if key in {'outsource', 'workOrder', 'exception'} else 'available'
+            phase_status = 'available'
             state = 'current' if key == current_stage else ('done' if covered else 'pending')
-            if phase_status == 'pending' and not covered:
-                state = 'uncovered'
             nodes.append(
                 {
                     'key': key,
@@ -535,6 +862,220 @@ class PartStatusService:
                 }
             )
         return nodes
+
+    @classmethod
+    def _build_quantity_summary(cls, source_rows: list[dict[str, Any]], part: Part | None = None) -> dict[str, Any]:
+        total_qty = cls._number(getattr(part, 'quantity', None))
+        qty_basis = 'part'
+        if total_qty <= 0:
+            total_qty = max([cls._number(row.get('qty')) for row in source_rows] or [0])
+            qty_basis = 'sourceMax' if total_qty > 0 else 'none'
+
+        unit = cls._quantity_unit(source_rows)
+        remaining_qty = total_qty
+        buckets: list[dict[str, Any]] = []
+        bucket_index: dict[str, dict[str, Any]] = {}
+
+        for row in cls._quantity_candidate_rows(source_rows):
+            if remaining_qty <= 0:
+                break
+            row_qty = cls._number(row.get('qty'))
+            if row_qty <= 0:
+                continue
+            qty = min(row_qty, remaining_qty)
+            if qty <= 0:
+                continue
+            bucket_def = cls._quantity_bucket(row)
+            if not bucket_def:
+                continue
+            bucket = bucket_index.get(bucket_def['key'])
+            if not bucket:
+                bucket = {
+                    'key': bucket_def['key'],
+                    'stage': row.get('stage'),
+                    'label': bucket_def['label'],
+                    'type': bucket_def['type'],
+                    'qty': 0,
+                    'unit': row.get('unit') or unit,
+                    'sourceCount': 0,
+                    'sources': [],
+                }
+                bucket_index[bucket_def['key']] = bucket
+                buckets.append(bucket)
+            bucket['qty'] = cls._normalize_quantity(bucket['qty'] + qty)
+            bucket['sourceCount'] += 1
+            if len(bucket['sources']) < 5:
+                bucket['sources'].append(
+                    {
+                        'sourceTypeLabel': row.get('sourceTypeLabel'),
+                        'docTypeLabel': row.get('docTypeLabel'),
+                        'docNo': row.get('docNo'),
+                        'statusLabel': row.get('statusLabel'),
+                        'qty': cls._normalize_quantity(qty),
+                        'unit': row.get('unit') or unit,
+                    }
+                )
+            remaining_qty -= qty
+
+        if total_qty > 0 and remaining_qty > 0:
+            buckets.append(
+                {
+                    'key': 'uncovered',
+                    'stage': 'design',
+                    'label': '暂无流转来源',
+                    'type': 'info',
+                    'qty': cls._normalize_quantity(remaining_qty),
+                    'unit': unit,
+                    'sourceCount': 0,
+                    'sources': [],
+                }
+            )
+
+        allocated_qty = sum(cls._number(bucket.get('qty')) for bucket in buckets)
+        return {
+            'totalQty': cls._normalize_quantity(total_qty),
+            'allocatedQty': cls._normalize_quantity(allocated_qty),
+            'unknownQty': cls._normalize_quantity(max(total_qty - allocated_qty, 0)),
+            'unit': unit,
+            'basis': qty_basis,
+            'buckets': buckets,
+        }
+
+    @classmethod
+    def _quantity_candidate_rows(cls, source_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        stage_rank = {
+            'exception': 0,
+            'workOrder': 1,
+            'outsource': 2,
+            'inventory': 3,
+            'inbound': 4,
+            'arrival': 5,
+            'delivery': 6,
+            'supplier': 7,
+            'order': 8,
+            'request': 9,
+            'design': 10,
+        }
+        rows = [row for row in source_rows if cls._quantity_bucket(row)]
+        source_rank = {
+            'work_order': 0,
+            'work_report': 1,
+            'outsource_order': 0,
+            'outsource_batch': 1,
+        }
+        rows.sort(
+            key=lambda row: (
+                stage_rank.get(row.get('stage'), 99),
+                source_rank.get(row.get('sourceType'), 0),
+                -(row.get('priority') or 0),
+                -cls._timestamp(row.get('eventTime')),
+            )
+        )
+
+        candidates = []
+        seen_keys: set[tuple[str, str, str]] = set()
+        seen_work_docs: set[str] = set()
+        outsource_order_exists = any(row.get('sourceType') == 'outsource_order' for row in rows)
+
+        for row in rows:
+            source_type = row.get('sourceType')
+            doc_no = cls._clean(row.get('docNo'))
+            if source_type == 'work_order' and doc_no:
+                seen_work_docs.add(doc_no)
+            if source_type == 'work_report' and doc_no in seen_work_docs:
+                continue
+            if source_type == 'outsource_batch' and outsource_order_exists:
+                continue
+
+            key = (cls._clean(row.get('stage')), cls._clean(source_type), doc_no or str(row.get('lineId') or ''))
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            candidates.append(row)
+        return candidates
+
+    @classmethod
+    def _quantity_bucket(cls, row: dict[str, Any]) -> dict[str, str] | None:
+        stage = row.get('stage')
+        status = row.get('status')
+        status_int = cls._int(status)
+        status_text = cls._clean(status).lower()
+
+        if stage == 'exception':
+            if status_text in {'closed', 'resolved', 'cancelled'}:
+                return None
+            return {'key': 'exception_active', 'label': '异常处理中', 'type': 'danger'}
+        if stage == 'workOrder':
+            if row.get('sourceType') == 'work_report':
+                return {'key': 'work_reported', 'label': '生产已报工', 'type': 'primary'}
+            if status_int == 0:
+                return {'key': 'work_pending', 'label': '待开工', 'type': 'info'}
+            if status_int == 1:
+                return {'key': 'work_processing', 'label': '生产加工中', 'type': 'primary'}
+            if status_int == 2:
+                return {'key': 'work_paused', 'label': '生产暂停', 'type': 'warning'}
+            if status_int == 3:
+                return {'key': 'work_completed', 'label': '生产已完成', 'type': 'success'}
+            if status_int == 5:
+                return {'key': 'work_quality', 'label': '待质检', 'type': 'warning'}
+            if status_int == 4:
+                return None
+            return {'key': 'work_unknown', 'label': row.get('statusLabel') or '生产状态', 'type': 'info'}
+        if stage == 'outsource':
+            if status_int == 0:
+                return {'key': 'outsource_pending', 'label': '待委外发单', 'type': 'warning'}
+            if status_int == 1:
+                return {'key': 'outsource_sent', 'label': '委外已发单', 'type': 'primary'}
+            if status_int == 2:
+                return {'key': 'outsource_processing', 'label': '委外加工中', 'type': 'primary'}
+            if status_int == 3:
+                return {'key': 'outsource_completed', 'label': '委外完成', 'type': 'success'}
+            if status_int == 4:
+                return None
+            return {'key': 'outsource_unknown', 'label': row.get('statusLabel') or '委外状态', 'type': 'info'}
+        if stage == 'inventory':
+            if cls._number(row.get('qty')) <= 0:
+                return None
+            return {'key': f'inventory_{status_text or "unknown"}', 'label': '库存中', 'type': 'success'}
+        if stage == 'inbound':
+            if status_int == 1:
+                return {'key': 'inbound_done', 'label': '已入库', 'type': 'success'}
+            if status_int == 0:
+                return {'key': 'inbound_pending', 'label': '待入库', 'type': 'warning'}
+            return None
+        if stage == 'arrival':
+            if status_text == 'arrival_confirmed':
+                return {'key': 'arrival_done', 'label': '到货已确认', 'type': 'success'}
+            if status_text == 'cancelled':
+                return None
+            return {'key': 'arrival_pending', 'label': '待到货确认', 'type': 'warning'}
+        if stage == 'delivery':
+            if status_text in {'shipping', 'partial_received'}:
+                return {'key': 'delivery_shipping', 'label': '采购途中', 'type': 'primary'}
+            if status_text in {'pending_ship', ''}:
+                return {'key': 'delivery_pending', 'label': '待发货', 'type': 'warning'}
+            if status_text == 'cancelled':
+                return None
+            return {'key': 'delivery_done', 'label': row.get('statusLabel') or '发货完成', 'type': 'info'}
+        if stage == 'supplier':
+            if status_int == 2:
+                return {'key': 'supplier_rejected', 'label': '供应商拒绝', 'type': 'danger'}
+            if status_int == 1:
+                return {'key': 'supplier_accepted', 'label': '供应商已接单', 'type': 'primary'}
+            return {'key': 'supplier_pending', 'label': '刚下单待接单', 'type': 'warning'}
+        if stage == 'order':
+            if status_int == 4:
+                return None
+            if status_int == 0:
+                return {'key': 'order_pending', 'label': '刚下单待确认', 'type': 'warning'}
+            return {'key': 'order_confirmed', 'label': '已下采购订单', 'type': 'primary'}
+        if stage == 'request':
+            if status_int == 4:
+                return None
+            return {'key': 'request', 'label': row.get('statusLabel') or '采购申请', 'type': 'info'}
+        if stage == 'design':
+            return {'key': 'design', 'label': '零件资料已建档', 'type': 'info'}
+        return None
 
     @classmethod
     def _resolve_current_status(cls, source_rows: list[dict[str, Any]], part: Part | None = None) -> dict[str, Any]:
@@ -556,7 +1097,7 @@ class PartStatusService:
             'stage': None,
             'label': '未查询到状态来源',
             'type': 'info',
-            'description': '当前模具号和零件号未匹配到第一阶段覆盖的数据源',
+            'description': '当前模具号和零件号未匹配到已接入的数据源',
             'eventTime': None,
             'priority': 0,
         }
@@ -569,6 +1110,45 @@ class PartStatusService:
         event_time = row.get('eventTime')
         priority = row.get('priority') or 0
 
+        if stage == 'exception':
+            status_text = cls._clean(status).lower()
+            if status_text in {'closed', 'resolved', 'cancelled'}:
+                return cls._candidate(stage, '异常已关闭', 'info', f'{row.get("docNo") or "-"}：{label}', event_time, priority)
+            if status_text == 'processing':
+                return cls._candidate(stage, '异常处理中', 'warning', f'{row.get("docNo") or "-"}：{label}', event_time, priority)
+            return cls._candidate(stage, '异常待处理', 'danger', f'{row.get("docNo") or "-"}：{label}', event_time, priority)
+        if stage == 'workOrder':
+            if row.get('sourceType') == 'work_report':
+                report_type = cls._int(status)
+                if report_type == 5:
+                    return cls._candidate(stage, '已质检', 'success', f'{row.get("docNo") or "-"}：{label}', event_time, priority)
+                if report_type == 3:
+                    return cls._candidate(stage, '已完工待质检', 'warning', f'{row.get("docNo") or "-"}：{label}', event_time, priority)
+                if report_type == 1:
+                    return cls._candidate(stage, '生产进行中', 'primary', f'{row.get("docNo") or "-"}：{label}', event_time, priority)
+            status_int = cls._int(status)
+            if status_int == 4:
+                return cls._candidate(stage, '工单已关闭', 'info', f'{row.get("docNo") or "-"}：{label}', event_time, priority)
+            if status_int == 3:
+                return cls._candidate(stage, '生产已完成', 'success', f'{row.get("docNo") or "-"}：{label}', event_time, priority)
+            if status_int == 5:
+                return cls._candidate(stage, '待质检', 'warning', f'{row.get("docNo") or "-"}：{label}', event_time, priority)
+            if status_int == 2:
+                return cls._candidate(stage, '生产暂停', 'warning', f'{row.get("docNo") or "-"}：{label}', event_time, priority)
+            if status_int == 1:
+                return cls._candidate(stage, '生产进行中', 'primary', f'{row.get("docNo") or "-"}：{label}', event_time, priority)
+            return cls._candidate(stage, '待开工', 'info', f'{row.get("docNo") or "-"}：{label}', event_time, priority)
+        if stage == 'outsource':
+            status_int = cls._int(status)
+            if status_int == 4:
+                return cls._candidate(stage, '委外已取消', 'danger', f'{row.get("docNo") or "-"}：{label}', event_time, priority)
+            if status_int == 3:
+                return cls._candidate(stage, '委外完成', 'success', f'{row.get("docNo") or "-"}：{label}', event_time, priority)
+            if status_int == 2:
+                return cls._candidate(stage, '委外加工中', 'primary', f'{row.get("docNo") or "-"}：{label}', event_time, priority)
+            if status_int == 1:
+                return cls._candidate(stage, '委外已发单', 'primary', f'{row.get("docNo") or "-"}：{label}', event_time, priority)
+            return cls._candidate(stage, '待委外发单', 'warning', f'{row.get("docNo") or "-"}：{label}', event_time, priority)
         if stage == 'inventory' and cls._number(row.get('qty')) > 0:
             return cls._candidate(stage, '库存中', 'success', f'{row.get("docNo") or "-"}：{label}', event_time, priority)
         if stage == 'inbound':
@@ -668,10 +1248,19 @@ class PartStatusService:
             'moldNo': part.mold_no,
             'drawingNo': part.drawing_no,
             'drawingVersion': part.drawing_version,
+            'quantity': PartStatusService._normalize_quantity(getattr(part, 'quantity', None)),
             'status': part.status,
             'statusLabel': PartStatusService._part_status_label(part.status),
             'ncProgramStatusLabel': part.nc_program_status_label,
         }
+
+    @staticmethod
+    def _quantity_unit(source_rows: list[dict[str, Any]]) -> str:
+        for row in source_rows:
+            unit = PartStatusService._clean(row.get('unit'))
+            if unit:
+                return unit
+        return '件'
 
     @staticmethod
     def _part_match(model, part_no: str, part_id: int | None, *text_fields: str):
@@ -737,6 +1326,28 @@ class PartStatusService:
         return 3
 
     @staticmethod
+    def _outsource_priority(value: Any) -> int:
+        return {0: 1, 1: 3, 2: 5, 3: 6, 4: -5}.get(PartStatusService._int(value), 0)
+
+    @staticmethod
+    def _work_order_priority(value: Any) -> int:
+        return {0: 1, 1: 5, 2: 4, 3: 7, 4: 0, 5: 6}.get(PartStatusService._int(value), 0)
+
+    @staticmethod
+    def _work_report_priority(value: Any) -> int:
+        return {1: 5, 2: 5, 3: 6, 4: 0, 5: 7}.get(PartStatusService._int(value), 0)
+
+    @staticmethod
+    def _exception_priority(value: Any) -> int:
+        return {
+            'open': 10,
+            'processing': 9,
+            'resolved': 2,
+            'closed': 1,
+            'cancelled': -1,
+        }.get(PartStatusService._clean(value).lower(), 8)
+
+    @staticmethod
     def _number(value: Any) -> float:
         if value is None:
             return 0
@@ -746,6 +1357,11 @@ class PartStatusService:
             return float(value)
         except (TypeError, ValueError):
             return 0
+
+    @staticmethod
+    def _normalize_quantity(value: Any) -> int | float:
+        number = PartStatusService._number(value)
+        return int(number) if number.is_integer() else round(number, 3)
 
     @staticmethod
     def _int(value: Any) -> int | None:
@@ -763,3 +1379,14 @@ class PartStatusService:
         if not value:
             return None
         return value.isoformat()
+
+    @staticmethod
+    def _timestamp(value: Any) -> float:
+        if not value:
+            return 0
+        if isinstance(value, datetime):
+            return value.timestamp()
+        try:
+            return datetime.fromisoformat(str(value)).timestamp()
+        except (TypeError, ValueError):
+            return 0
