@@ -9,7 +9,6 @@ from common.aspect.pre_auth import CurrentUserDependency
 from common.aspect.pre_auth import PreAuthDependency
 from common.router import APIRouterPro
 from common.vo import DataResponseModel
-from exceptions.exception import ServiceException
 from module_admin.entity.vo.purchase_decision_vo import PurchaseDecisionSplitSubmitResultModel
 from module_admin.entity.vo.purchase_workbench_vo import (
     PurchaseWorkbenchNodeHistoryModel,
@@ -20,9 +19,7 @@ from module_admin.entity.vo.purchase_workbench_vo import (
     PurchaseWorkbenchSummaryModel,
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
-from module_admin.service.purchase_decision_service import PurchaseDecisionService
 from module_admin.service.purchase_workbench_service import PurchaseWorkbenchService
-from module_ai.service.procurement_ai_adapter import ProcurementAiAdapter
 from utils.log_util import logger
 from utils.response_util import ResponseUtil
 
@@ -131,25 +128,5 @@ async def confirm_purchase_workbench_split(
         operator_id=current_user.user.user_id,
         operator_name=current_user.user.nick_name or getattr(current_user.user, 'user_name', None),
     )
-    await _push_split_groups_to_procurement_agent(query_db, result)
     logger.info('Confirm purchase workbench split successfully')
     return ResponseUtil.success(data=result, msg='拆单已提交，请进入采购决策')
-
-
-async def _push_split_groups_to_procurement_agent(
-    query_db: AsyncSession,
-    result: PurchaseDecisionSplitSubmitResultModel,
-) -> None:
-    for group in result.groups:
-        group_id = int(group.group_id)
-        try:
-            detail = await PurchaseDecisionService.get_group_detail_services(query_db, group_id)
-            await ProcurementAiAdapter.push_decision_group_task(
-                detail=detail,
-                order_type='quote',
-                request_key=f'erp-split:{result.request_id}:{group_id}:quote',
-            )
-        except ServiceException as exc:
-            logger.warning(f'Push split quote task to procurement AI failed, group_id={group_id}: {exc.message or exc}')
-        except Exception as exc:
-            logger.warning(f'Push split quote task to procurement AI failed, group_id={group_id}: {exc}')
