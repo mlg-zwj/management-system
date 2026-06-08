@@ -52,7 +52,7 @@ class ProcurementAiAdapter:
                 headers['x-admin-token'] = token
         url = f'{base_url}{path}'
         try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
+            async with httpx.AsyncClient(timeout=30.0, trust_env=False) as client:
                 response = await client.request(method, url, params=params, json=json, headers=headers or None)
         except httpx.RequestError as exc:
             raise ServiceException(message=f'采购 AI 服务不可用：{exc}') from exc

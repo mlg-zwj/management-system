@@ -24,11 +24,12 @@
 </template>
 
 <script setup name="AiProcurementConversation">
-import { computed, ref } from "vue";
+import { computed, nextTick, ref } from "vue";
 import { getToken } from "@/utils/auth";
 
 const frameKey = ref(0);
 const frameRef = ref(null);
+const reloadNonce = ref(Date.now());
 const caiGouBaseUrl = String(import.meta.env.VITE_CAIGOU_WEB_URL || "http://127.0.0.1:19081").replace(/\/$/, "");
 const caiGouOrigin = computed(() => {
   try {
@@ -37,7 +38,12 @@ const caiGouOrigin = computed(() => {
     return "*";
   }
 });
-const caiGouUrl = computed(() => `${caiGouBaseUrl}/chat?embedded=erp`);
+const caiGouUrl = computed(() => {
+  const url = new URL(`${caiGouBaseUrl}/chat`);
+  url.searchParams.set("embedded", "erp");
+  url.searchParams.set("_reload", String(reloadNonce.value));
+  return url.toString();
+});
 const caiGouStandaloneUrl = computed(() => {
   const url = new URL(`${caiGouBaseUrl}/chat`);
   url.searchParams.set("embedded", "erp");
@@ -48,14 +54,18 @@ const caiGouStandaloneUrl = computed(() => {
   return url.toString();
 });
 
-function reloadFrame() {
+async function reloadFrame() {
   frameKey.value += 1;
+  reloadNonce.value = Date.now();
+  await nextTick();
+  postErpTokenToFrame();
 }
 
 function postErpTokenToFrame() {
   sendErpTokenToFrame();
   window.setTimeout(sendErpTokenToFrame, 300);
   window.setTimeout(sendErpTokenToFrame, 1000);
+  window.setTimeout(sendErpTokenToFrame, 2000);
 }
 
 function sendErpTokenToFrame() {

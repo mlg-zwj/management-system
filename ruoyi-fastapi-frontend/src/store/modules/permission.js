@@ -36,9 +36,10 @@ const usePermissionStore = defineStore(
         return new Promise(resolve => {
           // 向后端请求路由数据
           getRouters().then(res => {
-            const sdata = JSON.parse(JSON.stringify(res.data))
-            const rdata = JSON.parse(JSON.stringify(res.data))
-            const defaultData = JSON.parse(JSON.stringify(res.data))
+            const routeData = keepOnlyProcurementAiConversation(res.data)
+            const sdata = JSON.parse(JSON.stringify(routeData))
+            const rdata = JSON.parse(JSON.stringify(routeData))
+            const defaultData = JSON.parse(JSON.stringify(routeData))
             const sidebarRoutes = filterAsyncRouter(sdata)
             const rewriteRoutes = filterAsyncRouter(rdata, false, true)
             const defaultRoutes = filterAsyncRouter(defaultData)
@@ -58,6 +59,43 @@ const usePermissionStore = defineStore(
     }
   })
 
+const LEGACY_AI_MENU_TITLES = new Set(['模型管理', 'AI 对话', 'AI对话', '技能管理'])
+const LEGACY_AI_COMPONENTS = new Set(['ai/model/index', 'ai/chat/index', 'ai/skill/index'])
+const LEGACY_AI_PATHS = new Set(['model', 'chat', 'skill'])
+
+function keepOnlyProcurementAiConversation(routes = []) {
+  return routes
+    .map(route => pruneLegacyAiRoute(route))
+    .filter(Boolean)
+}
+
+function pruneLegacyAiRoute(route) {
+  if (!route) {
+    return null
+  }
+  const title = route.meta?.title || route.name || ''
+  const component = typeof route.component === 'string' ? route.component : ''
+  const path = String(route.path || '')
+  const isLegacyAiRoute =
+    LEGACY_AI_MENU_TITLES.has(title) ||
+    LEGACY_AI_COMPONENTS.has(component) ||
+    LEGACY_AI_PATHS.has(path)
+
+  if (isLegacyAiRoute) {
+    return null
+  }
+
+  const nextRoute = { ...route }
+  if (Array.isArray(route.children)) {
+    nextRoute.children = keepOnlyProcurementAiConversation(route.children)
+  }
+
+  const isAiParent = path === 'ai' || path === '/ai' || title === 'AI 管理' || title === 'AI管理'
+  if (isAiParent && (!nextRoute.children || nextRoute.children.length === 0)) {
+    return null
+  }
+  return nextRoute
+}
 // 遍历后台传来的路由字符串，转换为组件对象
 function filterAsyncRouter(asyncRouterMap, lastRouter = false, type = false) {
   return asyncRouterMap.filter(route => {
