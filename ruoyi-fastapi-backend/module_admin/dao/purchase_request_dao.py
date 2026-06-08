@@ -247,6 +247,7 @@ class PurchaseRequestDao:
             .outerjoin(detail_subquery, PurchaseRequest.id == detail_subquery.c.request_id)
             .where(
                 PurchaseRequest.request_no.like(f'%{query_object.request_no}%') if query_object.request_no else True,
+                detail_subquery.c.mold_no.like(f'%{query_object.mold_no}%') if query_object.mold_no else True,
                 PurchaseRequest.title.like(f'%{query_object.title}%') if query_object.title else True,
                 PurchaseRequest.status == query_object.status if query_object.status is not None else True,
                 PurchaseRequest.request_type.in_(sorted(request_types)) if request_types else True,

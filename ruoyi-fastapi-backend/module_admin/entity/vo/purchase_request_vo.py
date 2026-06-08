@@ -30,6 +30,7 @@ class PurchaseRequestModel(BaseModel):
     abnormal_note: str | None = Field(default=None, description="Abnormal note")
     tech_requirements: dict | None = Field(default=None, description="Technical requirements snapshot")
     remark: str | None = Field(default=None, description="Remark")
+    mold_no: str | None = Field(default=None, description="Mold no")
     material_category_summary: str | None = Field(default=None, description="Material category summary")
     procurement_strategy_summary: str | None = Field(default=None, description="Procurement strategy summary")
     decision_status: str | None = Field(default=None, description="Decision status")

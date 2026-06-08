@@ -10,6 +10,15 @@
           @keyup.enter="handleQuery"
         />
       </el-form-item>
+      <el-form-item label="模具号" prop="moldNo">
+        <el-input
+          v-model="queryParams.moldNo"
+          placeholder="请输入模具号"
+          clearable
+          style="width: 200px"
+          @keyup.enter="handleQuery"
+        />
+      </el-form-item>
       <el-form-item label="状态" prop="status">
         <el-select v-model="queryParams.status" placeholder="请选择" clearable style="width: 150px">
           <el-option label="待审批" :value="0" />
@@ -590,6 +599,7 @@ const data = reactive({
     pageNum: 1,
     pageSize: 10,
     requestNo: undefined,
+    moldNo: undefined,
     status: undefined,
     requestTypeList: '1,2,3'
   },

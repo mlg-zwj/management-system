@@ -1,12 +1,21 @@
 <template>
   <div class="purchase-decision-page">
-    <section class="page-header">
-      <div>
-        <h1 class="page-title">采购决策</h1>
-      </div>
-      <div class="page-actions">
-        <el-button type="primary" icon="Refresh" :loading="loading" @click="loadPage">刷新</el-button>
-      </div>
+    <section class="search-panel">
+      <el-form :model="queryParams" :inline="true">
+        <el-form-item label="模具号">
+          <el-input
+            v-model="queryParams.moldNo"
+            placeholder="请输入模具号"
+            clearable
+            style="width: 220px"
+            @keyup.enter="handleQuery"
+          />
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" icon="Search" @click="handleQuery">搜索</el-button>
+          <el-button icon="Refresh" @click="resetQuery">重置</el-button>
+        </el-form-item>
+      </el-form>
     </section>
 
     <section class="list-card">
@@ -314,6 +323,9 @@ const creatingOrder = ref(false);
 const quoteDialogOpen = ref(false);
 const quoteSubmitting = ref(false);
 const rows = ref([]);
+const queryParams = ref({
+  moldNo: undefined,
+});
 const activeRow = ref(null);
 const detail = ref(null);
 const form = ref(createEmptyForm());
@@ -689,7 +701,7 @@ function preserveDecisionFormSelection(nextDetail, previousForm = form.value) {
 }
 
 async function loadRows() {
-  const response = await listPurchaseDecisionGroups();
+  const response = await listPurchaseDecisionGroups(queryParams.value);
   rows.value = (response.data || response || []).map(item => normalizeRow(item));
 }
 
@@ -906,6 +918,7 @@ function openCandidateConversationByType(candidate = {}, type = "inquiry") {
 
 function buildConversationContextForm(candidate = {}, hasPrice = false) {
   const currentDetail = detail.value || {};
+  const isSteelOrder = hasPrice && isSteelPricingGroup(currentDetail);
   return {
     type: hasPrice ? "direct_order" : "inquiry",
     title: hasPrice ? "供应商接单确认通知" : "采购询价信息",
@@ -914,6 +927,7 @@ function buildConversationContextForm(candidate = {}, hasPrice = false) {
     requestNo: currentDetail.requestNo || "",
     bizType: currentDetail.bizType || "",
     moldNo: currentDetail.moldNo || "",
+    totalAmount: hasPrice ? (form.value.finalConfirmedPrice ?? currentDetail.finalConfirmedPrice ?? currentDetail.totalAmount) : undefined,
     supplierId: candidate.partnerId,
     supplierName: candidate.partnerName || "",
     deliveryDueAt: form.value.deliveryDate || currentDetail.deliveryDate || "",
@@ -926,9 +940,21 @@ function buildConversationContextForm(candidate = {}, hasPrice = false) {
       quantity: item.groupQuantity || 1,
       unit: "件",
       unitPrice: hasPrice ? item.unitPrice : undefined,
+      weight: isSteelOrder ? item.splitWeight : undefined,
+      steelBaseAmount: isSteelOrder ? item.steelBaseAmount : undefined,
+      steelLongFeeAmount: isSteelOrder ? item.steelLongFeeAmount : undefined,
       totalPrice: hasPrice ? item.totalPrice : undefined,
     })),
   };
+}
+
+function handleQuery() {
+  loadPage();
+}
+
+function resetQuery() {
+  queryParams.value.moldNo = undefined;
+  handleQuery();
 }
 
 async function submitDecision() {
@@ -1003,41 +1029,16 @@ onMounted(async () => {
   background: linear-gradient(180deg, #f7f8fb 0%, #eef2f7 100%);
 }
 
-.page-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 24px;
-  padding: 24px 28px;
-  border: 1px solid #e3e8f1;
-  border-radius: 18px;
-  background: #ffffff;
-}
-
-.page-eyebrow {
-  font-size: 12px;
-  letter-spacing: 0.12em;
-  color: #6b7280;
-  text-transform: uppercase;
-}
-
-.page-title {
-  margin: 10px 0 12px;
-  font-size: 30px;
-  line-height: 1.1;
-  color: #111827;
-}
-
-.page-desc {
-  margin: 0;
-  max-width: 840px;
-  color: #4b5563;
-  line-height: 1.7;
-}
-
 .list-card {
   margin-top: 18px;
   padding: 20px;
+  border-radius: 18px;
+  border: 1px solid #e4e8f1;
+  background: #fff;
+}
+
+.search-panel {
+  padding: 18px 20px 0;
   border-radius: 18px;
   border: 1px solid #e4e8f1;
   background: #fff;
@@ -1190,14 +1191,9 @@ onMounted(async () => {
 }
 
 @media (max-width: 768px) {
-  .page-header,
   .list-card,
   .drawer-section {
     padding: 16px;
-  }
-
-  .page-header {
-    flex-direction: column;
   }
 }
 </style>

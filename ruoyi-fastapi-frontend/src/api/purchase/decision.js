@@ -1,9 +1,10 @@
 import request from '@/utils/request'
 
-export function listPurchaseDecisionGroups() {
+export function listPurchaseDecisionGroups(query) {
   return request({
     url: '/purchase/decision/list',
-    method: 'get'
+    method: 'get',
+    params: query
   })
 }
 

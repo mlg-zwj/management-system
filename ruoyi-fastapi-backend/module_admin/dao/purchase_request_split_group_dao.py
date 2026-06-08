@@ -291,10 +291,13 @@ class PurchaseRequestSplitGroupDao:
         return cls._build_group_snapshot(db_group)
 
     @classmethod
-    async def list_group_rows(cls, db: AsyncSession) -> list[PurchaseRequestSplitGroup]:
+    async def list_group_rows(cls, db: AsyncSession, mold_no: str | None = None) -> list[PurchaseRequestSplitGroup]:
         rows = await db.execute(
             select(PurchaseRequestSplitGroup)
-            .where(PurchaseRequestSplitGroup.is_deleted == 0)
+            .where(
+                PurchaseRequestSplitGroup.is_deleted == 0,
+                PurchaseRequestSplitGroup.mold_no.like(f'%{mold_no}%') if mold_no else True,
+            )
             .order_by(PurchaseRequestSplitGroup.created_at.desc(), PurchaseRequestSplitGroup.id.desc())
         )
         return list(rows.scalars().all())

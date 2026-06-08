@@ -167,6 +167,7 @@ class PurchaseOrderDao:
             .outerjoin(delay_summary, delay_summary.c.order_id == PurchaseOrder.id)
             .where(
                 PurchaseOrder.order_no.like(f'%{query_object.order_no}%') if query_object.order_no else True,
+                PurchaseOrder.mold_no.like(f'%{query_object.mold_no}%') if query_object.mold_no else True,
                 PurchaseOrder.partner_id == query_object.partner_id if query_object.partner_id is not None else True,
                 PurchaseOrder.receive_mode == query_object.receive_mode if query_object.receive_mode else True,
                 PurchaseOrder.receive_party_id == query_object.receive_party_id

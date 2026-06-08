@@ -8,6 +8,9 @@
         <el-form-item label="采购单号" prop="purchaseOrderNo">
           <el-input v-model="queryParams.purchaseOrderNo" placeholder="请输入采购单号" clearable style="width: 220px" @keyup.enter="handleQuery" />
         </el-form-item>
+        <el-form-item label="模具号" prop="moldNo">
+          <el-input v-model="queryParams.moldNo" placeholder="请输入模具号" clearable style="width: 220px" @keyup.enter="handleQuery" />
+        </el-form-item>
         <el-form-item label="供应商" prop="materialSupplierId">
           <el-select v-model="queryParams.materialSupplierId" placeholder="请选择供应商" clearable filterable style="width: 220px">
             <el-option v-for="item in supplierOptions" :key="item.id" :label="item.partnerName" :value="item.id" />
@@ -393,6 +396,7 @@ const queryParams = ref({
   deliveryNo: undefined,
   purchaseOrderId: undefined,
   purchaseOrderNo: undefined,
+  moldNo: undefined,
   materialSupplierId: undefined,
   outsourceProcessorId: undefined,
   status: undefined,

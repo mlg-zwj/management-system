@@ -38,6 +38,7 @@ class PurchaseDirectDeliveryDao:
                 PurchaseDirectDelivery.purchase_order_detail_id == query_object.purchase_order_detail_id
                 if query_object.purchase_order_detail_id is not None
                 else True,
+                PurchaseDirectDelivery.mold_no.like(f'%{query_object.mold_no}%') if query_object.mold_no else True,
                 PurchaseDirectDelivery.material_supplier_id == query_object.material_supplier_id
                 if query_object.material_supplier_id is not None
                 else True,

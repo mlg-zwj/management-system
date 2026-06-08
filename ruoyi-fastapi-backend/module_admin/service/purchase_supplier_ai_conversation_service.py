@@ -1905,6 +1905,10 @@ class PurchaseSupplierAiConversationService:
                 'quantity': cls._number(item.get('group_quantity'), default=1),
                 'unit': '件',
                 'unitPrice': cls._number(item.get('unit_price'), default=0),
+                'totalAmount': cls._number(item.get('total_price'), default=0),
+                'weight': cls._number(item.get('split_weight'), default=0),
+                'steelBaseAmount': item.get('steel_base_amount'),
+                'steelLongFeeAmount': item.get('steel_long_fee_amount'),
             }
             for index, item in enumerate(priced_rows)
         ]

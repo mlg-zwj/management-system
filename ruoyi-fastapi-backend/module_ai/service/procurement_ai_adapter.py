@@ -186,6 +186,9 @@ class ProcurementAiAdapter:
         for payload_item, source_item in zip(payload['items'], items):
             if source_item.get('unitPrice') is not None:
                 payload_item['unitPrice'] = source_item.get('unitPrice')
+            for key in ('totalAmount', 'weight', 'steelBaseAmount', 'steelLongFeeAmount'):
+                if source_item.get(key) is not None:
+                    payload_item[key] = source_item.get(key)
         result = await cls._request('POST', '/api/external/procurement-orders', json=payload)
         return result if isinstance(result, dict) else {}
 

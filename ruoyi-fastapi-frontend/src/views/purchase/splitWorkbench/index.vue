@@ -1,14 +1,5 @@
 <template>
   <div class="purchase-workbench-page">
-    <section class="page-header">
-      <div>
-        <h1 class="page-title">拆单分组</h1>
-      </div>
-      <div class="page-actions">
-        <el-button type="primary" icon="Refresh" :loading="loading" @click="loadPage">刷新</el-button>
-      </div>
-    </section>
-
     <section class="list-card">
       <div class="list-card__header">
         <div>
@@ -659,40 +650,7 @@ onMounted(async () => {
   background: linear-gradient(180deg, #f7f8fb 0%, #eef2f7 100%);
 }
 
-.page-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 24px;
-  padding: 24px 28px;
-  border: 1px solid #e3e8f1;
-  border-radius: 18px;
-  background: #ffffff;
-}
-
-.page-eyebrow {
-  font-size: 12px;
-  letter-spacing: 0.12em;
-  color: #6b7280;
-  text-transform: uppercase;
-}
-
-.page-title {
-  margin: 10px 0 12px;
-  font-size: 30px;
-  line-height: 1.1;
-  color: #111827;
-}
-
-.page-desc {
-  margin: 0;
-  max-width: 840px;
-  color: #4b5563;
-  line-height: 1.7;
-}
-
 .list-card {
-  margin-top: 18px;
   padding: 20px;
   border-radius: 18px;
   border: 1px solid #e4e8f1;
@@ -926,7 +884,6 @@ onMounted(async () => {
 }
 
 @media (max-width: 768px) {
-  .page-header,
   .list-card,
   .pane {
     padding: 16px;
@@ -936,8 +893,7 @@ onMounted(async () => {
     grid-template-columns: 1fr;
   }
 
-  .pane__header,
-  .page-header {
+  .pane__header {
     flex-direction: column;
   }
 

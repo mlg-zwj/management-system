@@ -59,6 +59,10 @@
           </header>
           <div class="proc-chat-form-panel">
             <el-form :model="launchForm" label-width="96px">
+              <div v-if="launchForm.type === 'direct_order'" class="proc-chat-order-total">
+                <span>总订单价格</span>
+                <strong>{{ formatMoney(launchForm.totalAmount) }}</strong>
+              </div>
               <div class="proc-chat-form-grid">
                 <el-form-item label="分组号">
                   <el-input v-model="launchForm.groupNo" disabled />
@@ -81,6 +85,15 @@
                   <el-table-column prop="quantity" label="数量" width="100" align="right" />
                   <el-table-column prop="unit" label="单位" width="80" align="center" />
                   <el-table-column v-if="launchForm.type === 'direct_order'" prop="unitPrice" label="单价" width="110" align="right" />
+                  <el-table-column v-if="isLaunchSteelOrder" prop="weight" label="重量" width="110" align="right">
+                    <template #default="{ row }">{{ formatNumber(row.weight) }}</template>
+                  </el-table-column>
+                  <el-table-column v-if="isLaunchSteelOrder" prop="steelBaseAmount" label="基础价" width="120" align="right">
+                    <template #default="{ row }">{{ formatMoney(row.steelBaseAmount) }}</template>
+                  </el-table-column>
+                  <el-table-column v-if="isLaunchSteelOrder" prop="steelLongFeeAmount" label="长条费" width="120" align="right">
+                    <template #default="{ row }">{{ formatMoney(row.steelLongFeeAmount) }}</template>
+                  </el-table-column>
                   <el-table-column v-if="launchForm.type === 'direct_order'" prop="totalPrice" label="金额" width="120" align="right" />
                 </el-table>
               </el-form-item>
@@ -146,8 +159,11 @@
                             <th>名称</th>
                             <th>规格</th>
                             <th>数量</th>
-                            <th v-if="isQuoteArtifact(message.uiArtifact)">单价</th>
-                            <th v-if="isQuoteArtifact(message.uiArtifact)">金额</th>
+                            <th v-if="hasArtifactPriceColumns(message.uiArtifact)">单价</th>
+                            <th v-if="isSteelArtifact(message.uiArtifact)">重量</th>
+                            <th v-if="isSteelArtifact(message.uiArtifact)">基础价</th>
+                            <th v-if="isSteelArtifact(message.uiArtifact)">长条费</th>
+                            <th v-if="hasArtifactPriceColumns(message.uiArtifact)">金额</th>
                             <th>备注</th>
                           </tr>
                         </thead>
@@ -157,8 +173,11 @@
                             <td>{{ item.partName || "-" }}</td>
                             <td>{{ item.spec || "-" }}</td>
                             <td>{{ formatNumber(item.quantity) }} {{ item.unit || "" }}</td>
-                            <td v-if="isQuoteArtifact(message.uiArtifact)">{{ formatMoney(item.unitPrice) }}</td>
-                            <td v-if="isQuoteArtifact(message.uiArtifact)">{{ formatMoney(item.totalAmount) }}</td>
+                            <td v-if="hasArtifactPriceColumns(message.uiArtifact)">{{ formatMoney(item.unitPrice) }}</td>
+                            <td v-if="isSteelArtifact(message.uiArtifact)">{{ formatNumber(item.weight) }}</td>
+                            <td v-if="isSteelArtifact(message.uiArtifact)">{{ formatMoney(item.steelBaseAmount) }}</td>
+                            <td v-if="isSteelArtifact(message.uiArtifact)">{{ formatMoney(item.steelLongFeeAmount) }}</td>
+                            <td v-if="hasArtifactPriceColumns(message.uiArtifact)">{{ formatMoney(artifactItemAmount(item)) }}</td>
                             <td>{{ localizeProcurementText(item.remark || item.riskFlag || "-") }}</td>
                           </tr>
                         </tbody>
@@ -436,6 +455,7 @@ const dialogTitle = computed(() => props.title || "采购供应商会话");
 const sidebarTitle = computed(() => (props.mode === "supplier" ? "供应商会话列表" : "采购会话列表"));
 const isConversationClosed = computed(() => terminalStatuses.has(currentSession.value?.status));
 const canUploadQuote = computed(() => props.mode === "supplier" && currentSession.value?.id);
+const isLaunchSteelOrder = computed(() => launchForm.value.type === "direct_order" && isSteelBizType(launchForm.value.bizType));
 const canSubmitSupplierQuote = computed(() => {
   if (props.mode !== "supplier" || !currentSession.value?.id) return false;
   return !["awarded", "order_accepted", "order_rejected", "not_awarded"].includes(String(currentSession.value.status || ""));
@@ -896,6 +916,10 @@ function artifactItems(artifact = {}) {
   return Array.isArray(artifact.items) ? artifact.items : [];
 }
 
+function artifactItemAmount(item = {}) {
+  return item.totalAmount ?? item.totalPrice ?? item.amount;
+}
+
 function artifactTotal(artifact = {}) {
   if (artifact.totalAmount === undefined || artifact.totalAmount === null || artifact.totalAmount === "") {
     return "";
@@ -931,6 +955,29 @@ function isTableArtifact(artifact = {}) {
 
 function isQuoteArtifact(artifact = {}) {
   return ["quote_table", "quote_draft_table"].includes(artifactType(artifact));
+}
+
+function isSteelBizType(value) {
+  return ["steel", "steel_plate"].includes(String(value || "").trim());
+}
+
+function isSteelArtifact(artifact = {}) {
+  if (isSteelBizType(artifact.bizType || artifact.biz_type || artifact.category)) {
+    return true;
+  }
+  return artifactItems(artifact).some(item => (
+    item.weight !== undefined ||
+    item.steelBaseAmount !== undefined ||
+    item.steelLongFeeAmount !== undefined
+  ));
+}
+
+function hasArtifactPriceColumns(artifact = {}) {
+  return isQuoteArtifact(artifact) || artifactType(artifact) === "inquiry_table" && artifactItems(artifact).some(item => (
+    item.unitPrice !== undefined ||
+    item.totalAmount !== undefined ||
+    item.totalPrice !== undefined
+  ));
 }
 
 function canConfirmQuoteDraft(artifact = {}) {
@@ -1075,6 +1122,7 @@ function createEmptyLaunchForm() {
     moldNo: "",
     supplierName: "",
     deliveryDueAt: "",
+    totalAmount: undefined,
     remark: "",
     items: [],
   };
@@ -1092,8 +1140,12 @@ function createLaunchFormFromContext(context = {}) {
     quantity: item.quantity || 1,
     unit: item.unit || "件",
     unitPrice: item.unitPrice,
+    weight: item.weight ?? item.splitWeight ?? item.split_weight,
+    steelBaseAmount: item.steelBaseAmount ?? item.steel_base_amount,
+    steelLongFeeAmount: item.steelLongFeeAmount ?? item.steel_long_fee_amount,
     totalPrice: item.totalPrice ?? item.totalAmount ?? computeLineAmount(item.quantity || 1, item.unitPrice),
   })) : [];
+  form.totalAmount = form.totalAmount ?? computeOrderAmount(form.items);
   return form;
 }
 
@@ -1105,6 +1157,7 @@ function buildLaunchMessage(form) {
     `订单号：${form.orderNo || "暂未生成"}`,
     `供应商：${form.supplierName || "-"}`,
     `期望交期：${form.deliveryDueAt || "-"}`,
+    ...(form.type === "direct_order" ? [`总订单价格：${formatMoney(form.totalAmount)}`] : []),
     `备注：${form.remark || "-"}`,
     "",
     "明细：",
@@ -1112,7 +1165,10 @@ function buildLaunchMessage(form) {
       const base = `${index + 1}. ${item.partName || "-"} | 规格：${item.spec || "-"} | 数量：${item.quantity || 0}${item.unit || ""}`;
       if (form.type !== "direct_order") return base;
       const amount = item.totalPrice ?? item.totalAmount ?? computeLineAmount(item.quantity || 0, item.unitPrice);
-      return `${base} | 单价：${formatMoney(item.unitPrice)} | 金额：${formatMoney(amount)}`;
+      const steelParts = isSteelBizType(form.bizType)
+        ? ` | 重量：${formatNumber(item.weight)} | 基础价：${formatMoney(item.steelBaseAmount)} | 长条费：${formatMoney(item.steelLongFeeAmount)}`
+        : "";
+      return `${base} | 单价：${formatMoney(item.unitPrice)}${steelParts} | 金额：${formatMoney(amount)}`;
     }),
   ];
   return lines.join("\n");
@@ -1123,6 +1179,14 @@ function computeLineAmount(quantity, unitPrice) {
   const price = Number(unitPrice || 0);
   if (!Number.isFinite(qty) || !Number.isFinite(price) || qty <= 0 || price <= 0) return undefined;
   return qty * price;
+}
+
+function computeOrderAmount(items = []) {
+  const total = items.reduce((sum, item) => {
+    const value = Number(item.totalPrice ?? item.totalAmount ?? computeLineAmount(item.quantity || 0, item.unitPrice) ?? 0);
+    return Number.isFinite(value) ? sum + value : sum;
+  }, 0);
+  return total > 0 ? total : undefined;
 }
 
 function createEmptySupplierQuoteForm() {
@@ -1468,6 +1532,28 @@ function buildSupplierQuoteMessage(form) {
   padding: 20px 24px;
   overflow: auto;
   background: #fff;
+}
+
+.proc-chat-order-total {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border: 1px solid #dbe3ef;
+  border-radius: 6px;
+  background: #f8fafc;
+}
+
+.proc-chat-order-total span {
+  color: #4b5563;
+  font-size: 13px;
+}
+
+.proc-chat-order-total strong {
+  color: #111827;
+  font-size: 18px;
 }
 
 .proc-chat-form-grid {

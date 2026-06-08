@@ -42,8 +42,9 @@ purchase_decision_controller = APIRouterPro(
 async def list_purchase_decision_groups(
     request: Request,
     query_db: Annotated[AsyncSession, DBSessionDependency()],
+    mold_no: Annotated[str | None, Query(alias='moldNo', description='Mold no')] = None,
 ) -> Response:
-    rows = await PurchaseDecisionService.list_group_rows_services(query_db)
+    rows = await PurchaseDecisionService.list_group_rows_services(query_db, mold_no=mold_no)
     logger.info('List purchase decision groups successfully')
     return ResponseUtil.success(data=rows)
 

@@ -4,6 +4,9 @@
       <el-form-item label="订单号" prop="orderNo">
         <el-input v-model="queryParams.orderNo" placeholder="请输入订单号" clearable style="width: 200px" @keyup.enter="handleQuery" />
       </el-form-item>
+      <el-form-item label="模具号" prop="moldNo">
+        <el-input v-model="queryParams.moldNo" placeholder="请输入模具号" clearable style="width: 200px" @keyup.enter="handleQuery" />
+      </el-form-item>
       <el-form-item label="供应商" prop="partnerId">
         <el-select v-model="queryParams.partnerId" placeholder="请选择供应商" clearable style="width: 200px">
           <el-option v-for="item in partnerOptions" :key="item.id" :label="item.partnerName" :value="item.id" />
@@ -232,6 +235,7 @@ const queryParams = ref({
   pageNum: 1,
   pageSize: 10,
   orderNo: undefined,
+  moldNo: undefined,
   partnerId: undefined,
   requestId: undefined,
 });

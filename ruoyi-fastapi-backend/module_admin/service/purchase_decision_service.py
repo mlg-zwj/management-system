@@ -1181,7 +1181,7 @@ class PurchaseDecisionService:
         return payload_supplier_id, getattr(matched_candidate, 'partner_name', None)
 
     @classmethod
-    async def list_group_rows_services(cls, db: AsyncSession) -> list[PurchaseDecisionRowModel]:
+    async def list_group_rows_services(cls, db: AsyncSession, mold_no: str | None = None) -> list[PurchaseDecisionRowModel]:
         try:
             from module_admin.service.purchase_supplier_ai_conversation_service import (
                 PurchaseSupplierAiConversationService,
@@ -1190,7 +1190,7 @@ class PurchaseDecisionService:
             await PurchaseSupplierAiConversationService.sync_pending_decision_ai_orders_services(db)
         except Exception as exc:
             logger.warning('采购决策列表刷新时同步 AI 接单状态失败: {}', exc)
-        rows = await PurchaseRequestSplitGroupDao.list_group_rows(db)
+        rows = await PurchaseRequestSplitGroupDao.list_group_rows(db, mold_no=mold_no)
         result: list[PurchaseDecisionRowModel] = []
         for group in rows:
             group_snapshot = cls._snapshot_group(group)
