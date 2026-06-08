@@ -564,6 +564,20 @@ export const dynamicRoutes = [
     ]
   },
   {
+    path: '/part-status/query',
+    component: Layout,
+    hidden: false,
+    permissions: ['partStatus:query'],
+    children: [
+      {
+        path: '',
+        component: () => import('@/views/partStatus/query/index.vue'),
+        name: 'PartStatusQuery',
+        meta: { title: '零件状态查询', icon: 'search', activeMenu: '/part-status/query' }
+      }
+    ]
+  },
+  {
     path: '/purchase/split-workbench',
     redirect: '/purchase/split-workbench/index',
     component: Layout,
