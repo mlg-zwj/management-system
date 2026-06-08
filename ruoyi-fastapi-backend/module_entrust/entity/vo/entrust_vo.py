@@ -179,6 +179,7 @@ class ProjectQuery(PageQuery):
     customer: Optional[str] = None
     status: Optional[str] = None
     outsource_type: Optional[str] = None
+    mold_no: Optional[str] = None
 
 
 class ProjectResponse(BaseModel):
@@ -547,6 +548,7 @@ class InquiryGroupedResponse(BaseModel):
     has_order: bool = False
     project_drawings: list[DrawingBrief] = Field(default_factory=list)
     outsource_type: Optional[str] = None
+    mold_nos: Optional[str] = None
 
 
 # ============================================================================

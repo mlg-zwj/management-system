@@ -1038,6 +1038,10 @@ class InquiryService:
             # 查询项目图纸
             project_drawings = await InquiryService._query_project_drawings(db, project_id)
 
+            # 查询项目模具号
+            from module_entrust.service.project_service import ProjectService
+            project_summary = await ProjectService._project_summary(db, project_id)
+
             results.append(InquiryGroupedResponse(
                 project_id=project_id,
                 project_name=project.name,
@@ -1051,6 +1055,7 @@ class InquiryService:
                 has_order=has_order,
                 project_drawings=project_drawings,
                 outsource_type=project.outsource_type,
+                mold_nos=project_summary.get('mold_nos'),
             ))
 
         return results, total

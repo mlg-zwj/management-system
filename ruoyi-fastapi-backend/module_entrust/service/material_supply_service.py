@@ -131,6 +131,47 @@ class MaterialSupplyService:
         return float(total)
 
     @classmethod
+    async def _find_purchase_order_info(
+        cls,
+        db: AsyncSession,
+        mold_code: str | None,
+        part_no: str | None,
+    ) -> list[dict]:
+        """查询关联的采购订单信息列表（订单号、供应商名称、数量）。"""
+        mold_key = cls._normalize_mold_key(mold_code)
+        part_key = cls._normalize_part_key(part_no)
+        if not mold_key or not part_key:
+            return []
+        rows = (await db.execute(
+            select(
+                PurchaseOrder.order_no.label('order_no'),
+                PurchaseOrder.partner_name.label('partner_name'),
+                PurchaseOrderDetail.quantity,
+            )
+            .select_from(PurchaseOrderDetail)
+            .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderDetail.order_id)
+            .outerjoin(
+                Part,
+                and_(Part.id == PurchaseOrderDetail.part_id, Part.is_deleted == 0),
+            )
+            .where(
+                PurchaseOrder.status.in_([1, 2, 3]),
+                func.coalesce(PurchaseOrder.is_deleted, 0) == 0,
+                cls._purchase_mold_match_clause(mold_key),
+                cls._purchase_part_match_clause(part_key),
+            )
+            .order_by(PurchaseOrderDetail.id.desc())
+        )).all()
+        return [
+            {
+                'order_no': r.order_no,
+                'partner_name': r.partner_name,
+                'quantity': float(r.quantity or 0),
+            }
+            for r in rows
+        ]
+
+    @classmethod
     async def _find_latest_purchase_order_detail_row(
         cls,
         db: AsyncSession,
@@ -335,6 +376,11 @@ class MaterialSupplyService:
                 part_key = MaterialSupplyService._normalize_part_key(p.part_no)
                 purchase_qty = purchase_map.get((mold_key, part_key), 0)
 
+            # 查询关联的采购订单信息（订单号+供应商）
+            purchase_orders = []
+            if 'purchase_direct' in allowed_sources and p.mold_code and p.part_no:
+                purchase_orders = await MaterialSupplyService._find_purchase_order_info(db, p.mold_code, p.part_no)
+
             parts_data.append({
                 'id': p.id,
                 'part_no': p.part_no,
@@ -351,6 +397,7 @@ class MaterialSupplyService:
                 'inventory_qty': inventory_qty,
                 'semi_finished_qty': semi_finished_qty,
                 'purchase_qty': purchase_qty,
+                'purchase_orders': purchase_orders,
             })
 
         # 已有发货记录
@@ -499,6 +546,16 @@ class MaterialSupplyService:
                     f'零件 {part.part_no} 不允许使用供料来源 {source_type}，'
                     f'可选来源：{allowed}'
                 )
+
+            # 采购直发时，强制校验物料库优先：物料库有库存时不能跳过走采购直发
+            if source_type == 'purchase_direct' and 'material_stock' in allowed and part.mold_code and part.part_no:
+                material_rows = await MaterialDao.get_stock_by_mold_part_no(db, part.mold_code, part.part_no)
+                total_stock = sum(float(r.get('stock_quantity') or 0) for r in material_rows)
+                if total_stock > 0:
+                    raise ValueError(
+                        f'零件 {part.part_no} 物料库还有 {total_stock} 件库存，'
+                        f'必须优先从物料库发货，不能直接走采购直发'
+                    )
 
             # 已发货数量校验
             shipped_qty = (await db.execute(

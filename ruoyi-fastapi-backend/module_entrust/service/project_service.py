@@ -189,6 +189,27 @@ class ProjectService:
     @staticmethod
     async def get_project_list(db: AsyncSession, query: ProjectQuery, user_id: int):
         """获取项目列表"""
+        # 如果有 mold_no 过滤，先查关联的项目 ID
+        mold_project_ids = None
+        if getattr(query, 'mold_no', None):
+            from sqlalchemy import or_
+            mold_keyword = query.mold_no.strip()
+            # 从 entrust_molds 表查
+            mold_stmt = select(EntrustMold.project_id).where(
+                EntrustMold.name.ilike(f'%{mold_keyword}%')
+            )
+            mold_pids = list(set((await db.execute(mold_stmt)).scalars().all()))
+            # 从 entrust_upload_lines 表查（排产导入的模具号）
+            upload_mold_stmt = (
+                select(EntrustUploadBatch.project_id)
+                .join(EntrustUploadLine, EntrustUploadLine.batch_id == EntrustUploadBatch.id)
+                .where(EntrustUploadLine.mold_no.ilike(f'%{mold_keyword}%'))
+            )
+            upload_pids = list(set((await db.execute(upload_mold_stmt)).scalars().all()))
+            mold_project_ids = set(mold_pids + upload_pids)
+            if not mold_project_ids:
+                return [], 0
+
         stmt = select(EntrustProject).where(EntrustProject.id > 0)
         if query.name:
             stmt = stmt.where(EntrustProject.name.ilike(f'%{query.name}%'))
@@ -198,6 +219,8 @@ class ProjectService:
             stmt = stmt.where(EntrustProject.status == query.status)
         if getattr(query, 'outsource_type', None):
             stmt = stmt.where(EntrustProject.outsource_type == query.outsource_type)
+        if mold_project_ids is not None:
+            stmt = stmt.where(EntrustProject.id.in_(mold_project_ids))
 
         # 总数
         count_stmt = select(func.count()).select_from(stmt.subquery())
@@ -208,7 +231,13 @@ class ProjectService:
         stmt = stmt.order_by(EntrustProject.created_at.desc()).offset(offset).limit(query.page_size)
         result = (await db.execute(stmt)).scalars().all()
 
-        rows = [ProjectResponse.model_validate(r) for r in result]
+        rows = []
+        for r in result:
+            row_data = ProjectResponse.model_validate(r)
+            # 列表页也填充 mold_nos 汇总
+            summary = await ProjectService._project_summary(db, r.id)
+            row_data.mold_nos = summary.get('mold_nos')
+            rows.append(row_data)
         return rows, total
 
     @staticmethod

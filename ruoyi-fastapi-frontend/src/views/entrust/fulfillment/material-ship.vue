@@ -68,6 +68,17 @@
               <span>{{ scope.row.purchase_qty }}</span>
             </template>
           </el-table-column>
+          <el-table-column label="采购订单" min-width="180">
+            <template #default="scope">
+              <template v-if="scope.row.purchase_orders && scope.row.purchase_orders.length">
+                <div v-for="po in scope.row.purchase_orders" :key="po.order_no" class="po-info">
+                  <span class="po-order">{{ po.order_no }}</span>
+                  <span class="po-supplier">（{{ po.partner_name }}，{{ po.quantity }}）</span>
+                </div>
+              </template>
+              <span v-else style="color:#c0c4cc">—</span>
+            </template>
+          </el-table-column>
           <el-table-column label="物料库发货" width="100" align="center">
             <template #default="scope">
               <span v-if="scope.row.stock_qty > 0" class="text-stock">{{ scope.row.stock_qty }}</span>
@@ -240,4 +251,8 @@ onMounted(() => {
 .text-stock { color: #67C23A; font-weight: 600; }
 .text-direct { color: #E6A23C; font-weight: 600; }
 .text-semi { color: #409EFF; font-weight: 600; }
+
+.po-info { margin-bottom: 2px; font-size: 13px; }
+.po-order { color: #409EFF; font-weight: 500; }
+.po-supplier { color: #909399; }
 </style>

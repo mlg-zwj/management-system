@@ -72,20 +72,6 @@
                            <span v-else style="color:#999">-</span>
                         </template>
                      </el-table-column>
-                     <el-table-column label="需求交期" width="160" align="center">
-                        <template #default="s">
-                           <el-date-picker
-                              v-model="s.row.delivery_date"
-                              type="date"
-                              value-format="YYYY-MM-DD"
-                              placeholder="选择日期"
-                              size="small"
-                              style="width:130px"
-                              :clearable="true"
-                              @change="onDeliveryDateChange(s.row)"
-                           />
-                        </template>
-                     </el-table-column>
                      <el-table-column label="状态" width="110" align="center">
                         <template #default="s">
                            <el-tag v-if="s.row.invitation_status === 'sent' || s.row.invitation_status === 'draft_quoted'" type="info" size="small">待回复</el-tag>
@@ -152,6 +138,19 @@
          </el-table-column>
          <el-table-column label="项目编号" prop="project_no" width="140" />
          <el-table-column label="项目名称" prop="project_name" :show-overflow-tooltip="true" />
+         <el-table-column label="模具号" width="180" align="center">
+            <template #default="scope">
+               <template v-if="scope.row.mold_nos">
+                  <template v-if="formatMoldNos(scope.row.mold_nos).collapsed">
+                     <el-tooltip :content="scope.row.mold_nos" placement="top" :show-after="200">
+                        <span>{{ formatMoldNos(scope.row.mold_nos).short }}</span>
+                     </el-tooltip>
+                  </template>
+                  <span v-else>{{ scope.row.mold_nos }}</span>
+               </template>
+               <span v-else style="color:#c0c4cc">—</span>
+            </template>
+         </el-table-column>
          <el-table-column label="委外类型" width="100" align="center">
             <template #default="scope">
                <el-tag v-if="scope.row.outsource_type === 'operation'" type="warning" size="small">工序委外</el-tag>
@@ -298,6 +297,13 @@ function getDaysLabel(dateStr) {
    if (diffDays === 0) return '今天'
    if (diffDays === 1) return '明天'
    return diffDays + '天后'
+}
+
+function formatMoldNos(moldNos) {
+   if (!moldNos) return { short: '', collapsed: false };
+   const list = moldNos.split('、').filter(Boolean);
+   if (list.length <= 2) return { short: moldNos, collapsed: false };
+   return { short: list.slice(0, 2).join('、') + ' 等' + list.length + '个', collapsed: true };
 }
 
 function getDeliveryClass(s) {
