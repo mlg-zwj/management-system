@@ -82,6 +82,9 @@
           <el-tooltip content="修改" placement="top">
             <el-button link type="primary" icon="Edit" @click.stop="handleUpdate(scope.row)" v-hasPermi="['system:part:edit']" />
           </el-tooltip>
+          <el-tooltip content="零件委外" placement="top">
+            <el-button link type="success" icon="Position" @click.stop="handleLaunchPartOutsource(scope.row)" v-hasPermi="['system:part:edit']" />
+          </el-tooltip>
           <el-tooltip content="删除" placement="top">
             <el-button link type="primary" icon="Delete" @click.stop="handleDelete(scope.row)" v-hasPermi="['system:part:remove']" />
           </el-tooltip>
@@ -297,7 +300,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { addPart, delPart, exportPartByMold, getPart, importPartJson, listPart, updatePart } from "@/api/system/part";
+import { addPart, delPart, exportPartByMold, getPart, importPartJson, launchPartOutsource, listPart, updatePart } from "@/api/system/part";
 import { getMold, listMold } from "@/api/system/mold";
 import { listProcess } from "@/api/system/process";
 import { loadViewState, saveViewState } from "@/utils/viewStateCache";
@@ -638,6 +641,36 @@ function handleLaunchDesignChange(row) {
       partName: selectedPart.partName,
       moldId: selectedPart.moldId,
       changeType: 1,
+    },
+  });
+}
+
+async function handleLaunchPartOutsource(row) {
+  const selectedPart = getSelectedPart(row);
+  if (!selectedPart?.id) {
+    ElMessage.warning("请选择一条零件数据");
+    return;
+  }
+  const moldNo = selectedPart.moldNo || selectedPart.mold_no || "";
+  const partNo = selectedPart.partNo || selectedPart.part_no || selectedPart.id;
+  await ElMessageBox.confirm(
+    `确认按零件「${partNo}」发起零件委外？`,
+    "发起零件委外",
+    {
+      confirmButtonText: "确认",
+      cancelButtonText: "取消",
+      type: "warning",
+    }
+  );
+  const res = await launchPartOutsource(selectedPart.id);
+  const data = dataOf(res);
+  ElMessage.success(data.created === false ? "已存在零件委外项目" : "已发起零件委外");
+  await router.push({
+    path: "/entrust/project",
+    query: {
+      outsource_type: "part",
+      mold_no: moldNo,
+      t: Date.now(),
     },
   });
 }

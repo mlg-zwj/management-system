@@ -6,7 +6,6 @@
           <h2>零件状态查询</h2>
           <p>按模具号和零件号追踪采购、发货、入库和库存状态</p>
         </div>
-        <el-tag effect="plain">{{ phaseLabel }}</el-tag>
       </div>
 
       <el-form :model="queryForm" inline class="query-form" @submit.prevent>
@@ -118,7 +117,7 @@
           刷新
         </el-button>
       </div>
-      <el-table v-loading="loading" :data="sourceRows" border height="360" empty-text="暂无来源记录">
+      <el-table v-loading="loading" :data="sourceRows" border height="100%" empty-text="暂无来源记录">
         <el-table-column label="阶段" prop="sourceTypeLabel" min-width="120" />
         <el-table-column label="单据类型" prop="docTypeLabel" min-width="120" />
         <el-table-column label="单据号" prop="docNo" min-width="160" show-overflow-tooltip />
@@ -174,7 +173,6 @@ const sourceRows = computed(() => statusData.value.sourceRows || [])
 const summary = computed(() => statusData.value.summary || {})
 const quantitySummary = computed(() => statusData.value.quantitySummary || {})
 const quantityBuckets = computed(() => quantitySummary.value.buckets || [])
-const phaseLabel = computed(() => statusData.value.phase?.label || '第二阶段：采购/委外/生产/异常全链路')
 const drawingText = computed(() => {
   const drawingNo = partInfo.value.drawingNo || '-'
   const version = partInfo.value.drawingVersion ? ` / ${partInfo.value.drawingVersion}` : ''
@@ -261,9 +259,12 @@ onMounted(() => {
 
 <style scoped>
 .part-status-page {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: calc(100vh - 84px);
+  min-height: 0;
+  overflow: hidden;
   background: #f5f7fb;
 }
 
@@ -275,7 +276,8 @@ onMounted(() => {
   border: 1px solid #e5eaf3;
   border-radius: 8px;
   background: #fff;
-  padding: 16px;
+  padding: 12px 16px;
+  min-height: 0;
 }
 
 .query-title,
@@ -302,13 +304,17 @@ onMounted(() => {
 }
 
 .query-title p {
-  margin: 6px 0 0;
+  margin: 4px 0 0;
   color: #718096;
   font-size: 13px;
 }
 
 .query-form {
-  margin-top: 14px;
+  margin-top: 12px;
+}
+
+.query-form :deep(.el-form-item) {
+  margin-bottom: 0;
 }
 
 .status-main {
@@ -316,7 +322,7 @@ onMounted(() => {
 }
 
 .status-label {
-  margin-bottom: 8px;
+  margin-bottom: 6px;
   color: #718096;
   font-size: 13px;
 }
@@ -346,15 +352,15 @@ onMounted(() => {
 
 .part-summary strong {
   display: block;
-  margin-top: 6px;
+  margin-top: 4px;
   color: #25364a;
 }
 
 .flow-list {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 10px;
-  margin-top: 12px;
+  gap: 8px;
+  margin-top: 10px;
 }
 
 .quantity-total {
@@ -365,14 +371,16 @@ onMounted(() => {
 .quantity-list {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 10px;
-  margin-top: 12px;
+  gap: 8px;
+  margin-top: 10px;
+  max-height: 100%;
+  overflow: auto;
 }
 
 .quantity-row {
   display: grid;
-  gap: 8px;
-  padding: 12px;
+  gap: 6px;
+  padding: 10px;
   border: 1px solid #e7edf5;
   border-radius: 8px;
   background: #fbfcff;
@@ -408,8 +416,8 @@ onMounted(() => {
 
 .flow-node {
   gap: 10px;
-  min-height: 62px;
-  padding: 10px;
+  min-height: 52px;
+  padding: 8px 10px;
   border: 1px solid #e7edf5;
   border-radius: 8px;
   background: #fbfcff;
@@ -418,9 +426,9 @@ onMounted(() => {
 .node-dot {
   display: grid;
   place-items: center;
-  flex: 0 0 30px;
-  width: 30px;
-  height: 30px;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   background: #edf2f7;
   color: #718096;
@@ -437,9 +445,41 @@ onMounted(() => {
 }
 
 .node-body span {
-  margin-top: 4px;
+  margin-top: 2px;
   color: #718096;
   font-size: 12px;
+}
+
+.quantity-panel,
+.flow-panel,
+.evidence-panel {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.quantity-panel {
+  flex: 0 1 138px;
+}
+
+.flow-panel {
+  flex: 0 0 auto;
+}
+
+.evidence-panel {
+  flex: 1 1 190px;
+}
+
+.quantity-panel :deep(.el-empty) {
+  flex: 1;
+  min-height: 0;
+  padding: 8px 0;
+}
+
+.evidence-panel :deep(.el-table) {
+  flex: 1;
+  min-height: 0;
+  margin-top: 8px;
 }
 
 .flow-node--done .node-dot {

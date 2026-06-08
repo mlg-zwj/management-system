@@ -44,11 +44,16 @@
       <el-table-column label="变更类型" prop="changeType" width="100" align="center" />
       <el-table-column label="异常ID" prop="exceptionId" width="90" align="center" />
       <el-table-column label="变更摘要" prop="summary" min-width="280" show-overflow-tooltip />
+      <el-table-column label="操作" width="110" align="center" fixed="right">
+        <template #default="{ row }">
+          <el-button type="primary" link @click="$emit('view-exceptions', card, row)">追踪进度</el-button>
+        </template>
+      </el-table-column>
     </el-table>
 
     <div class="mold-repair-result-card__footer">
       <el-button @click="$emit('remove', card)">关闭</el-button>
-      <el-button type="primary" @click="$emit('view-exceptions')">查看异常上报</el-button>
+      <el-button type="primary" @click="$emit('view-exceptions', card)">查看异常中心</el-button>
     </div>
   </el-card>
 </template>

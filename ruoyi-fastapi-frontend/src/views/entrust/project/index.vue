@@ -9,6 +9,7 @@
                <el-select v-model="queryParams.outsource_type" placeholder="全部" clearable style="width: 140px">
                   <el-option label="零件委外" value="part" />
                   <el-option label="工序委外" value="operation" />
+                  <el-option label="模具委外" value="mold" />
                </el-select>
             </el-form-item>
             <el-form-item label="模具号" prop="mold_no">
@@ -52,6 +53,7 @@
             <el-table-column label="类型" align="center" width="100">
                <template #default="scope">
                   <el-tag v-if="scope.row.outsource_type === 'operation'" type="warning" size="small">工序委外</el-tag>
+                  <el-tag v-else-if="scope.row.outsource_type === 'mold'" type="success" size="small">模具委外</el-tag>
                   <el-tag v-else type="primary" size="small">零件委外</el-tag>
                </template>
             </el-table-column>
@@ -152,16 +154,16 @@
                   <el-table-column label="所需工艺" min-width="300">
                      <template #default="scope">
                         <div class="process-cell">
-                           <template v-if="scope.row.process_method_ids && scope.row.process_method_ids.length">
+                           <span
+                              v-if="scope.row.accounting_process_display"
+                              class="process-route-text"
+                              :title="scope.row.accounting_process_display"
+                           >{{ scope.row.accounting_process_display }}</span>
+                           <template v-else-if="scope.row.process_method_ids && scope.row.process_method_ids.length">
                               <el-tag v-for="pm in scope.row.process_method_ids" :key="pm" class="process-tag mr4">
                                  {{ getProcessName(pm) }}
                               </el-tag>
                            </template>
-                           <span
-                              v-else-if="scope.row.accounting_process_display || scope.row.accounting_process"
-                              class="process-route-text"
-                              :title="scope.row.accounting_process"
-                           >{{ scope.row.accounting_process_display || scope.row.accounting_process }}</span>
                            <span v-else class="process-empty">未设置</span>
                         </div>
                      </template>
@@ -587,11 +589,12 @@ import { listProject, getProject, delProject,
          submitProject, getMatchResult } from "@/api/entrust/project";
 import { addInquiry, sendInquiry, assignOrderBySupplier } from "@/api/entrust/inquiry";
 import useUserStore from '@/store/modules/user'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ENTRUST_CHAT_PATH } from '@/utils/entrustRoutes'
 
 const { proxy } = getCurrentInstance();
 const route = useRoute();
+const router = useRouter();
 const userStore = useUserStore();
 const isAdmin = computed(() => {
    const roles = userStore.roles || [];
@@ -609,6 +612,7 @@ const projectList = ref([]);
 const loading = ref(true);
 const showSearch = ref(true);
 const total = ref(0);
+let syncingListQuery = false;
 
 const data = reactive({
    queryParams: { page_num: 1, page_size: 10, outsource_type: undefined, mold_no: undefined, status: undefined },
@@ -623,6 +627,14 @@ function getList() {
       loading.value = false;
       startPollingIfSplitting();
    });
+}
+
+function applyListQueryFromRoute() {
+   const outsourceType = route.query.outsource_type;
+   const moldNo = route.query.mold_no;
+   queryParams.value.outsource_type = typeof outsourceType === 'string' && outsourceType ? outsourceType : undefined;
+   queryParams.value.mold_no = typeof moldNo === 'string' && moldNo ? moldNo : undefined;
+   queryParams.value.page_num = 1;
 }
 
 // ---- 图纸状态轮询 ----
@@ -662,8 +674,44 @@ onBeforeUnmount(() => {
    }
 });
 
-function handleQuery() { queryParams.value.page_num = 1; getList(); }
-function resetQuery() { proxy.resetForm("queryRef"); handleQuery(); }
+async function syncListQueryToRoute() {
+   const nextQuery = { ...route.query };
+   if (queryParams.value.outsource_type) {
+      nextQuery.outsource_type = queryParams.value.outsource_type;
+   } else {
+      delete nextQuery.outsource_type;
+   }
+   if (queryParams.value.mold_no) {
+      nextQuery.mold_no = queryParams.value.mold_no;
+   } else {
+      delete nextQuery.mold_no;
+   }
+
+   const currentOutsourceType = typeof route.query.outsource_type === 'string' ? route.query.outsource_type : undefined;
+   const currentMoldNo = typeof route.query.mold_no === 'string' ? route.query.mold_no : undefined;
+   if (currentOutsourceType === nextQuery.outsource_type && currentMoldNo === nextQuery.mold_no) {
+      return;
+   }
+
+   syncingListQuery = true;
+   await router.replace({ path: route.path, query: nextQuery });
+   await nextTick();
+   syncingListQuery = false;
+}
+
+async function handleQuery() {
+   queryParams.value.page_num = 1;
+   await syncListQueryToRoute();
+   getList();
+}
+
+async function resetQuery() {
+   proxy.resetForm("queryRef");
+   queryParams.value.outsource_type = undefined;
+   queryParams.value.mold_no = undefined;
+   queryParams.value.status = undefined;
+   await handleQuery();
+}
 
 function handleDelete(row) {
    proxy.$modal.confirm('是否确认删除项目"' + row.name + '"？').then(() => delProject(row.id)).then(() => {
@@ -1031,6 +1079,13 @@ watch(() => route.query.projectId, () => {
    openProjectFromQuery();
 });
 
+watch(() => [route.query.outsource_type, route.query.mold_no], () => {
+   if (syncingListQuery) return;
+   applyListQueryFromRoute();
+   getList();
+});
+
+applyListQueryFromRoute();
 getList();
 openProjectFromQuery();
 </script>

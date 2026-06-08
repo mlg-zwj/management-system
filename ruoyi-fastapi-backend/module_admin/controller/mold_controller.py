@@ -130,6 +130,34 @@ async def recheck_system_mold(
 
 
 @mold_controller.post(
+    '/{mold_id}/launch-mold-outsource',
+    summary='发起整套模具委外接口',
+    response_model=DataResponseModel[dict],
+    dependencies=[UserInterfaceAuthDependency('system:mold:edit')],
+)
+@Log(title='模具管理', business_type=BusinessType.UPDATE)
+async def launch_system_mold_outsource(
+    request: Request,
+    mold_id: Annotated[int, Path(description='模具ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    try:
+        result = await MoldService.launch_mold_outsource_project_services(
+            query_db,
+            mold_id,
+            current_user.user.user_id,
+        )
+        msg = '已发起模具委外' if result.get('created') else '已存在模具委外项目'
+        logger.info(f'用户 {current_user.user.user_name} 发起模具委外成功 mold_id={mold_id}')
+        return ResponseUtil.success(data=result, msg=msg)
+    except Exception as e:
+        await query_db.rollback()
+        logger.error(f'发起模具委外失败 mold_id={mold_id}: {e}')
+        return ResponseUtil.error(msg=f'发起模具委外失败: {str(e)}')
+
+
+@mold_controller.post(
     '/import-task/{task_id}/retry',
     summary='重试模具导入任务接口',
     response_model=DataResponseModel[MoldImportTaskLaunchResultModel],

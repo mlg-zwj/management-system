@@ -1,26 +1,11 @@
 <template>
   <div class="exception-center-page">
-    <section class="hero-panel">
-      <div>
-        <h1>零件状态查看</h1>
-        <p>
-          这版只做状态查看，不作为业务操作台。输入或定位到项目号、模具号、零件号后，
-          页面展示当前状态、异常来源、关联单据和历史轨迹，后续处理在统一异常记录中跟进。
-        </p>
-      </div>
-      <div class="readonly-area">
-        <span class="pill green">只读状态视图</span>
-        <span>异常来源全量收口，当前页只展示命中结果</span>
-      </div>
-    </section>
-
     <section class="status-layout">
       <aside class="stack left-stack">
         <div class="panel">
           <div class="panel-head">
             <div>
               <h2>查询对象</h2>
-              <p>状态查看的唯一入口对象</p>
             </div>
             <span class="pill green">模具 + 零件</span>
           </div>
@@ -45,7 +30,6 @@
           <div class="panel-head">
             <div>
               <h2>当前状态包</h2>
-              <p>不是单一状态，而是一组判断依据</p>
             </div>
             <span class="pill red" v-if="partState.currentExceptionStatus === '异常中'">异常命中</span>
             <span class="pill green" v-else>{{ partState.currentExceptionStatus || '未查询' }}</span>
@@ -76,7 +60,6 @@
           <div class="panel-head">
             <div>
               <h2>零件当前位置</h2>
-              <p>一眼看清它在哪个业务阶段，以及异常是否覆盖了正常状态</p>
             </div>
             <span class="pill red" v-if="partState.currentMainStatus">{{ partState.currentMainStatus }}</span>
             <span class="pill" v-else>等待查询</span>
@@ -101,11 +84,11 @@
               </div>
               <div>
                 <span>来源明细</span>
-                <b>{{ partState.sourceBuckets?.length || 0 }} 条</b>
+                <b>{{ displaySourceBuckets.length || 0 }} 条</b>
               </div>
             </div>
-            <div v-if="partState.sourceBuckets?.length" class="bucket-list">
-              <div v-for="item in partState.sourceBuckets" :key="`${item.exceptionId}-${item.relatedDocLineId || item.relatedDocNo || ''}`">
+            <div v-if="displaySourceBuckets.length" class="bucket-list">
+              <div v-for="item in displaySourceBuckets" :key="item.key">
                 <b>{{ item.sourceTypeLabel || item.sourceType }}</b>
                 <span>{{ item.relatedDocNo || '未绑定源单' }}</span>
                 <em>{{ quantityText(item.qty, item.unit) }}</em>
@@ -143,7 +126,6 @@
           <div class="panel-head">
             <div>
               <h2>历史轨迹</h2>
-              <p>按时间记录状态来源，回答“它怎么走到现在这一步”</p>
             </div>
             <span class="pill blue">时间线</span>
           </div>
@@ -175,7 +157,6 @@
           <div class="panel-head">
             <div>
               <h2>异常来源总览</h2>
-              <p>静态展示全量来源，命中项高亮</p>
             </div>
             <span class="pill amber">全入口</span>
           </div>
@@ -192,7 +173,6 @@
           <div class="panel-head">
             <div>
               <h2>关联单据</h2>
-              <p>状态判断的证据来源</p>
             </div>
             <span class="pill blue">证据链</span>
           </div>
@@ -212,10 +192,12 @@
 </template>
 
 <script setup name="ExceptionCenter">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { getPartState, listExceptionCenter } from '@/api/production/exception'
+import { getExceptionCenterDetail, getPartState, listExceptionCenter } from '@/api/production/exception'
 
+const route = useRoute()
 const loadingExceptions = ref(false)
 const loadingPartState = ref(false)
 const exceptions = ref([])
@@ -309,6 +291,34 @@ const sourceCards = computed(() => {
     hit: Boolean(counts[item.key]) || currentException.value?.sourceType === item.key
   }))
 })
+const displaySourceBuckets = computed(() => {
+  const grouped = new Map()
+  ;(partState.sourceBuckets || []).forEach((item) => {
+    const key = [
+      item.sourceType || '',
+      item.sourceTypeLabel || '',
+      item.relatedDocNo || '',
+      item.status || '',
+      item.statusLabel || ''
+    ].join('|')
+    const existing = grouped.get(key)
+    const qty = Number(item.qty)
+    if (existing) {
+      if (Number.isFinite(qty)) {
+        existing.qty = Number(existing.qty || 0) + qty
+      }
+      existing.count += 1
+      return
+    }
+    grouped.set(key, {
+      ...item,
+      key,
+      qty: Number.isFinite(qty) ? qty : item.qty,
+      count: 1
+    })
+  })
+  return Array.from(grouped.values())
+})
 const mergedHistory = computed(() => {
   const history = partState.history || []
   return [...history].slice(0, 30).sort((a, b) => String(a.eventTime || '').localeCompare(String(b.eventTime || '')))
@@ -373,6 +383,15 @@ function buildQueryKeyword() {
   return exceptionKeyword.value || partQuery.projectNo
 }
 
+function syncQueryFromRoute() {
+  partQuery.projectNo = String(route.query.projectNo || '')
+  partQuery.moldNo = String(route.query.moldNo || '')
+  partQuery.partNo = String(route.query.partNo || '')
+  exceptionKeyword.value = String(route.query.keyword || '')
+  exceptionStatus.value = String(route.query.status || '')
+  exceptionSource.value = String(route.query.sourceType || '')
+}
+
 async function loadExceptions() {
   loadingExceptions.value = true
   try {
@@ -391,18 +410,25 @@ async function loadExceptions() {
 }
 
 async function loadPartState() {
-  if (!partQuery.moldNo && !partQuery.partNo) {
+  const exceptionId = route.query.exceptionId
+  if (!partQuery.moldNo && !partQuery.partNo && !exceptionId) {
     ElMessage.warning('请至少输入模具号或零件号')
     return
   }
   loadingPartState.value = true
   try {
-    const response = await getPartState({
-      projectNo: partQuery.projectNo || undefined,
-      moldNo: partQuery.moldNo || undefined,
-      partNo: partQuery.partNo || undefined
-    })
-    Object.assign(partState, response.data || {})
+    if (exceptionId) {
+      const response = await getExceptionCenterDetail(exceptionId)
+      const detail = response.data || {}
+      Object.assign(partState, detail.partState || {})
+    } else {
+      const response = await getPartState({
+        projectNo: partQuery.projectNo || undefined,
+        moldNo: partQuery.moldNo || undefined,
+        partNo: partQuery.partNo || undefined
+      })
+      Object.assign(partState, response.data || {})
+    }
     await loadExceptions()
   } finally {
     loadingPartState.value = false
@@ -410,8 +436,25 @@ async function loadPartState() {
 }
 
 onMounted(() => {
-  loadExceptions()
+  syncQueryFromRoute()
+  if (partQuery.moldNo || partQuery.partNo || route.query.exceptionId) {
+    loadPartState()
+  } else {
+    loadExceptions()
+  }
 })
+
+watch(
+  () => route.query,
+  () => {
+    syncQueryFromRoute()
+    if (partQuery.moldNo || partQuery.partNo || route.query.exceptionId) {
+      loadPartState()
+    } else {
+      loadExceptions()
+    }
+  }
+)
 </script>
 
 <style lang="scss" scoped>
@@ -441,46 +484,11 @@ onMounted(() => {
   --violet-soft: #ebe6f3;
 }
 
-.hero-panel,
 .panel {
   border: 1px solid var(--line);
   border-radius: 14px;
   background: var(--paper);
   box-shadow: none;
-}
-
-.hero-panel {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 12px;
-  flex: none;
-  align-items: start;
-  margin: 2px 6px 6px;
-  padding: 10px 12px;
-
-  h1 {
-    margin: 0 0 4px;
-    font-size: 24px;
-    line-height: 1.2;
-  }
-
-  p {
-    max-width: 980px;
-    margin: 0;
-    color: var(--muted);
-    font-size: 13px;
-    line-height: 1.55;
-  }
-}
-
-.readonly-area {
-  display: grid;
-  gap: 8px;
-  justify-items: end;
-  color: var(--muted);
-  font-size: 12px;
-  min-width: 260px;
-  text-align: right;
 }
 
 .status-layout {
@@ -963,10 +971,6 @@ onMounted(() => {
     padding: 6px 6px 10px;
   }
 
-  .hero-panel {
-    padding: 12px 10px;
-  }
-
   .panel-head {
     padding: 10px;
   }
@@ -975,7 +979,6 @@ onMounted(() => {
     padding: 10px;
   }
 
-  .hero-panel,
   .status-layout,
   .right-stack,
   .evidence-grid {
@@ -983,11 +986,6 @@ onMounted(() => {
     width: 100%;
     margin-left: 0;
     margin-right: 0;
-  }
-
-  .readonly-area {
-    justify-items: start;
-    text-align: left;
   }
 
   .node-grid,

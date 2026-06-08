@@ -91,8 +91,18 @@ function removeMoldRepairCard(card) {
   moldRepairCards.value = moldRepairCards.value.filter((item) => item.id !== card.id);
 }
 
-function goExceptionReport() {
-  router.push({ path: "/abnormal/report/index", query: { type: "mold_repair_modify" } });
+function goExceptionReport(card = {}, exceptionRow = null) {
+  const firstException = exceptionRow || (Array.isArray(card.exceptions) ? card.exceptions[0] : null);
+  router.push({
+    path: "/scheduling/planning/exception-center",
+    query: {
+      sourceType: "design",
+      type: "mold_repair_modify",
+      moldNo: card.factoryModel || undefined,
+      partNo: firstException?.partNo || firstException?.partKey || undefined,
+      exceptionId: firstException?.exceptionId || undefined,
+    },
+  });
 }
 
 async function handleMoldRepairUpload(file) {

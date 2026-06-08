@@ -69,6 +69,14 @@ export function getMoldImportTask(taskId) {
   })
 }
 
+// 发起整套模具委外
+export function launchMoldOutsource(moldId) {
+  return request({
+    url: '/system/mold/' + moldId + '/launch-mold-outsource',
+    method: 'post'
+  })
+}
+
 // 发起模具重校验
 export function recheckMold(moldId) {
   return request({
