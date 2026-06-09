@@ -24,6 +24,7 @@ from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.purchase_direct_delivery_do import PurchaseDirectDelivery
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
+from module_admin.entity.do.purchase_supplier_delivery_do import PurchaseSupplierDelivery
 from module_admin.entity.do.role_do import SysRole, SysRoleMenu
 from module_admin.entity.do.user_do import SysUser, SysUserRole
 from module_admin.entity.vo.material_batch_vo import MaterialBatchModel
@@ -211,6 +212,45 @@ class MaterialInboundService:
             'material_token': str(material_token or '').strip(),
             'inventory_identity_key': identity_key,
         }
+
+    @classmethod
+    async def _load_purchase_notice_recipient_ids(cls, db: AsyncSession) -> list[int]:
+        role_keys = {
+            'purchase_user',
+            'purchase_staff',
+            'purchaser',
+            'purchase_manager',
+            'purchase_supervisor',
+            'admin',
+        }
+        rows = (
+            await db.execute(
+                select(SysUser.user_id)
+                .select_from(SysUser)
+                .outerjoin(SysUserRole, SysUserRole.user_id == SysUser.user_id)
+                .outerjoin(
+                    SysRole,
+                    (SysRole.role_id == SysUserRole.role_id)
+                    & (SysRole.status == '0')
+                    & (SysRole.del_flag == '0'),
+                )
+                .where(
+                    SysUser.del_flag == '0',
+                    SysUser.status == '0',
+                    (SysRole.role_key.in_(role_keys)) | (SysUser.user_id == 1),
+                )
+                .distinct()
+            )
+        ).scalars().all()
+        return sorted({int(user_id) for user_id in rows if user_id is not None})
+
+    @staticmethod
+    def _format_quantity(value) -> str:
+        decimal_value = MaterialInboundService._to_decimal(value)
+        text = format(decimal_value, 'f')
+        if '.' in text:
+            text = text.rstrip('0').rstrip('.')
+        return text or '0'
 
     @classmethod
     def _resolve_detail_effective_quantity(cls, detail: MaterialInboundDetailModel | MaterialInboundDetail) -> Decimal:
@@ -722,6 +762,154 @@ class MaterialInboundService:
         )
 
     @classmethod
+    async def _send_purchase_inbound_notice(
+        cls,
+        db: AsyncSession,
+        material_inbound: MaterialInbound,
+        inbound_model: MaterialInboundModel,
+        operator_name: str,
+    ) -> None:
+        delivery_ids = sorted(
+            {
+                int(detail.supplier_delivery_id)
+                for detail in inbound_model.detail_list or []
+                if getattr(detail, 'supplier_delivery_id', None) is not None
+            }
+        )
+        if not delivery_ids:
+            return
+        recipient_ids = await cls._load_purchase_notice_recipient_ids(db)
+        if not recipient_ids:
+            return
+
+        delivery_rows = (
+            await db.execute(select(PurchaseSupplierDelivery).where(PurchaseSupplierDelivery.id.in_(delivery_ids)))
+        ).scalars().all()
+        delivery_by_id = {
+            int(delivery.id): delivery
+            for delivery in delivery_rows
+            if getattr(delivery, 'id', None) is not None
+        }
+        qty_by_delivery_id: dict[int, Decimal] = {}
+        for detail in inbound_model.detail_list or []:
+            delivery_id = getattr(detail, 'supplier_delivery_id', None)
+            if delivery_id is None:
+                continue
+            qty = cls._resolve_detail_effective_quantity(detail)
+            qty_by_delivery_id[int(delivery_id)] = qty_by_delivery_id.get(int(delivery_id), Decimal('0')) + qty
+
+        for delivery_id in delivery_ids:
+            delivery = delivery_by_id.get(delivery_id)
+            if delivery is None:
+                continue
+            inbound_qty = qty_by_delivery_id.get(delivery_id, Decimal('0'))
+            delivery_no = getattr(delivery, 'delivery_no', None) or '-'
+            order_no = getattr(delivery, 'purchase_order_no', None) or material_inbound.order_no or '-'
+            await MessageCenterService.create_targeted_business_notice(
+                db,
+                title=f'采购到货通知-{material_inbound.inbound_no or delivery_no}',
+                content=(
+                    f'仓库已确认供应商发货单 {delivery_no} 到货入库，'
+                    f'采购单 {order_no}，入库单 {material_inbound.inbound_no or "-"}，'
+                    f'入库数量 {cls._format_quantity(inbound_qty)}。'
+                ),
+                module_name='采购到货通知',
+                business_type='purchase_arrival_notice',
+                business_id=delivery_id,
+                business_no=delivery_no,
+                operator_name=operator_name,
+                operation_type='warehouse_inbound',
+                operation_type_label='仓库入库',
+                operation_status='received',
+                operation_status_label='已到货',
+                recipient_user_ids=recipient_ids,
+                message_type='business',
+                action_label='查看通知',
+                route_path='/purchase/arrival-confirm/index',
+                route_query={
+                    'deliveryId': str(delivery_id),
+                    'deliveryNo': delivery_no,
+                    'autoOpen': '1',
+                    'from': 'message',
+                },
+            )
+
+    @classmethod
+    async def _send_entrust_inbound_notice(
+        cls,
+        db: AsyncSession,
+        material_inbound: MaterialInbound,
+        inbound_model: MaterialInboundModel,
+        operator_name: str,
+    ) -> None:
+        shipment_ids = sorted(
+            {
+                int(detail.processor_delivery_id)
+                for detail in inbound_model.detail_list or []
+                if getattr(detail, 'processor_delivery_id', None) is not None
+            }
+        )
+        if not shipment_ids:
+            return
+        recipient_ids = await cls._load_purchase_notice_recipient_ids(db)
+        if not recipient_ids:
+            return
+
+        from module_entrust.entity.do.entrust_do import EntrustProductShipment
+
+        shipment_rows = (
+            await db.execute(select(EntrustProductShipment).where(EntrustProductShipment.id.in_(shipment_ids)))
+        ).scalars().all()
+        shipment_by_id = {
+            int(shipment.id): shipment
+            for shipment in shipment_rows
+            if getattr(shipment, 'id', None) is not None
+        }
+        qty_by_shipment_id: dict[int, Decimal] = {}
+        for detail in inbound_model.detail_list or []:
+            shipment_id = getattr(detail, 'processor_delivery_id', None)
+            if shipment_id is None:
+                continue
+            qty = cls._resolve_detail_effective_quantity(detail)
+            qty_by_shipment_id[int(shipment_id)] = qty_by_shipment_id.get(int(shipment_id), Decimal('0')) + qty
+
+        for shipment_id in shipment_ids:
+            shipment = shipment_by_id.get(shipment_id)
+            if shipment is None:
+                continue
+            inbound_qty = qty_by_shipment_id.get(shipment_id, Decimal('0'))
+            shipment_no = getattr(shipment, 'shipment_no', None) or '-'
+            order_no = getattr(shipment, 'order_no', None) or material_inbound.order_no or '-'
+            await MessageCenterService.create_targeted_business_notice(
+                db,
+                title=f'委外到货通知-{material_inbound.inbound_no or shipment_no}',
+                content=(
+                    f'仓库已确认委外发货单 {shipment_no} 回厂入库，'
+                    f'委外工单 {order_no}，入库单 {material_inbound.inbound_no or "-"}，'
+                    f'入库数量 {cls._format_quantity(inbound_qty)}。'
+                ),
+                module_name='委外到货通知',
+                business_type='entrust_arrival_notice',
+                business_id=shipment_id,
+                business_no=shipment_no,
+                operator_name=operator_name,
+                operation_type='warehouse_inbound',
+                operation_type_label='仓库入库',
+                operation_status='received',
+                operation_status_label='已到货',
+                recipient_user_ids=recipient_ids,
+                message_type='business',
+                action_label='查看通知',
+                route_path='/entrust/arrivalConfirm/index',
+                route_query={
+                    'shipmentId': str(shipment_id),
+                    'shipmentNo': shipment_no,
+                    'autoOpen': '1',
+                    'from': 'message',
+                },
+            )
+
+    @classmethod
     async def _send_processor_callback_tasks(cls, db: AsyncSession, callback_tasks: list[dict] | None) -> None:
         for task in callback_tasks or []:
             flow_id = task.get('flow_id')
@@ -788,13 +976,6 @@ class MaterialInboundService:
 
             snap = EntrustArrivalConfirmService._build_line_snapshot(line)
             pending = snap['pending_inbound_qty']
-            if inbound_qty > pending:
-                shortfall = inbound_qty - pending
-                max_arrival = max(snap['delivery_qty'] - snap['arrival_exception_qty'], 0)
-                if shortfall > 0 and snap['arrival_confirmed_qty'] < max_arrival:
-                    line.arrival_confirmed_qty = min(snap['arrival_confirmed_qty'] + shortfall, max_arrival)
-                    snap = EntrustArrivalConfirmService._build_line_snapshot(line)
-                    pending = snap['pending_inbound_qty']
             if inbound_qty > pending:
                 raise ValueError(
                     f'零件 {line.part_no} 入库数量不能超过委外待入库数量 {pending}'
@@ -1527,6 +1708,7 @@ class MaterialInboundService:
                             psdd.source_direct_delivery_id,
                             psdd.delivery_qty,
                             psdd.arrival_confirmed_qty,
+                            psdd.arrival_exception_qty,
                             psdd.return_qty,
                             psdd.material_name,
                             psdd.material_no,
@@ -1558,6 +1740,7 @@ class MaterialInboundService:
                             psdd.source_direct_delivery_id,
                             psdd.delivery_qty,
                             psdd.arrival_confirmed_qty,
+                            psdd.arrival_exception_qty,
                             psdd.return_qty,
                             psdd.material_name,
                             psdd.material_no
@@ -1574,10 +1757,10 @@ class MaterialInboundService:
                 raise ValueError(f'委外直发送货明细不能生成本厂入库 {delivery_detail_id}')
 
             delivery_quantity = float(row.get('delivery_qty') or 0)
-            arrival_confirmed_quantity = float(row.get('arrival_confirmed_qty') or delivery_quantity or 0)
+            arrival_exception_quantity = float(row.get('arrival_exception_qty') or 0)
             received_quantity = float(row.get('received_qty') or 0)
             return_quantity = float(row.get('return_qty') or 0)
-            available_quantity = max(arrival_confirmed_quantity - received_quantity - return_quantity, 0)
+            available_quantity = max(delivery_quantity - received_quantity - return_quantity - arrival_exception_quantity, 0)
             if requested_quantity > available_quantity:
                 material_name = row.get('material_name') or row.get('material_no') or delivery_detail_id
                 raise ValueError(f'物料[{material_name}]入库数量不能超过发货单剩余可入库数量{available_quantity:g}')
@@ -2383,6 +2566,8 @@ class MaterialInboundService:
                     await PurchaseRequestService.refresh_purchase_request_flow_fields(db, int(request_id))
         await cls._sync_entrust_product_shipment_from_material_inbound(db, inbound_model, user_id)
         operator_name = user_name or str(user_id or '系统')
+        await cls._send_purchase_inbound_notice(db, material_inbound, inbound_model, operator_name)
+        await cls._send_entrust_inbound_notice(db, material_inbound, inbound_model, operator_name)
         await MessageCenterService.create_business_trace(
             db,
             title=f'入库申请审批通过-{material_inbound.inbound_no}',

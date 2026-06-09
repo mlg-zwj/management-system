@@ -40,6 +40,7 @@ class MessageCenterService:
         'statusLabel': 'sl',
         'msgType': 'mt',
         'action': 'ac',
+        'actionLabel': 'al',
         'routePath': 'rp',
         'routeQuery': 'rq',
         'recipientUserIds': 'ru',
@@ -131,6 +132,7 @@ class MessageCenterService:
         action_code: str | None = None,
         route_path: str | None = None,
         route_query: dict | None = None,
+        action_label: str | None = None,
     ) -> None:
         normalized_recipient_ids = sorted({int(item) for item in recipient_user_ids if item})
         if not normalized_recipient_ids:
@@ -148,6 +150,7 @@ class MessageCenterService:
             'statusLabel': operation_status_label,
             'msgType': message_type,
             'action': action_code,
+            'actionLabel': action_label,
             'routePath': route_path,
             'routeQuery': route_query,
             'recipientUserIds': normalized_recipient_ids,
@@ -827,7 +830,7 @@ class MessageCenterService:
         explicit_route_path = metadata.get('routePath')
         if explicit_route_path:
             route_query = metadata.get('routeQuery') if isinstance(metadata.get('routeQuery'), dict) else None
-            return str(explicit_route_path), route_query, '查看并排程'
+            return str(explicit_route_path), route_query, metadata.get('actionLabel') or '查看详情'
         business_type = metadata.get('bizType')
         business_id = cls._safe_int(metadata.get('bizId'))
         business_no = metadata.get('bizNo')
