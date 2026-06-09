@@ -42,6 +42,16 @@
           <el-tag v-else type="warning">待接单</el-tag>
         </template>
       </el-table-column>
+      <el-table-column label="撤单反馈" align="center" width="150">
+        <template #default="scope">
+          <el-tooltip v-if="scope.row.hasCancelConfirm" :content="cancelConfirmTooltip(scope.row)" placement="top">
+            <el-tag :type="cancelConfirmTagType(scope.row)">
+              {{ scope.row.cancelConfirmStatusLabel || "-" }}
+            </el-tag>
+          </el-tooltip>
+          <span v-else>-</span>
+        </template>
+      </el-table-column>
       <el-table-column label="执行阶段" align="center" prop="currentStageLabel" width="120">
         <template #default="scope">
           <el-tag :type="executionStageTagType(scope.row.currentStageCode)">{{ scope.row.currentStageLabel || "-" }}</el-tag>
@@ -83,6 +93,12 @@
           </el-tooltip>
           <el-tooltip v-if="canTrackExecution(scope.row)" content="执行跟进" placement="top">
             <el-button link type="primary" icon="Right" @click="openExecution(scope.row)" v-hasPermi="['purchase:order:list']" />
+          </el-tooltip>
+          <el-tooltip v-if="Number(scope.row.supplierConfirmStatus ?? scope.row.supplier_confirm_status ?? 0) !== 0" content="申请撤单" placement="top">
+            <el-button link type="warning" icon="DocumentRemove" @click="requestCancelConfirm(scope.row)" v-hasPermi="['supplierProcessConfirm:create']" />
+          </el-tooltip>
+          <el-tooltip content="执行撤单" placement="top">
+            <el-button link type="danger" icon="CircleClose" @click="executeCancel(scope.row)" v-hasPermi="['supplierProcessConfirm:cancel']" />
           </el-tooltip>
         </template>
       </el-table-column>
@@ -204,12 +220,13 @@
 
 <script setup name="PurchaseOrder">
 import { getCurrentInstance, onMounted, ref } from "vue";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { useRoute, useRouter } from "vue-router";
 import { parseTime } from "@/utils/ruoyi";
 import { listProcureSupplier } from "@/api/master/procureSupplier";
 import { getPurchaseOrder, getPurchaseOrderDetailList, listPurchaseOrder } from "@/api/purchase/order";
 import { confirmRejectTransfer, getRejectTransferTask, listRejectTransferTask } from "@/api/purchase/rejectTransfer";
+import { createSupplierProcessConfirm, executeSupplierProcessCancel, listSupplierProcessConfirm } from "@/api/supplierProcessConfirm";
 import ProcurementConversationDialog from "@/components/ProcurementConversationDialog.vue";
 
 const { proxy } = getCurrentInstance();
@@ -297,6 +314,21 @@ function executionStageTagType(stageCode) {
     cancelled: "danger",
   };
   return map[stageCode] || "info";
+}
+
+function cancelConfirmTagType(row = {}) {
+  if (row.isCancelRejectedBySupplier || row.cancelProcessedResult === "processed") return "danger";
+  if (row.isCancelAllowedBySupplier || row.cancelProcessedResult === "not_processed") return "success";
+  if (row.hasPendingCancelConfirm || row.cancelConfirmStatus === "pending") return "warning";
+  return "info";
+}
+
+function cancelConfirmTooltip(row = {}) {
+  const parts = [];
+  if (row.cancelProcessedResultLabel) parts.push(row.cancelProcessedResultLabel);
+  if (row.cancelSupplierRemark) parts.push(`供应商备注：${row.cancelSupplierRemark}`);
+  if (row.cancelRequestReason) parts.push(`申请原因：${row.cancelRequestReason}`);
+  return parts.join("；") || row.cancelConfirmStatusLabel || "撤单确认";
 }
 
 function canHandleRejectTransfer(row = {}) {
@@ -462,6 +494,71 @@ async function submitRejectTransfer() {
   await confirmRejectTransfer(rejectTransferForm.value.id, rejectTransferSubmit.value);
   ElMessage.success("转单成功");
   rejectTransferOpen.value = false;
+  getList();
+}
+
+async function requestCancelConfirm(row = {}) {
+  if (!row?.id) return;
+  if (Number(row.supplierConfirmStatus ?? row.supplier_confirm_status ?? 0) === 0) {
+    ElMessage.info("供应商待接单，可直接执行撤单");
+    return;
+  }
+  const result = await ElMessageBox.prompt("请输入撤单原因", `申请撤单：${row.orderNo || row.id}`, {
+    confirmButtonText: "提交",
+    cancelButtonText: "取消",
+    inputType: "textarea",
+    inputValidator: value => Boolean(String(value || "").trim()),
+    inputErrorMessage: "请填写撤单原因",
+  });
+  await createSupplierProcessConfirm({
+    sourceType: "purchase_order",
+    sourceId: row.id,
+    operationType: "cancel",
+    requestReason: result.value,
+  });
+  ElMessage.success("已发起供应商确认");
+}
+
+async function findLatestConfirmedCancel(row = {}) {
+  const response = await listSupplierProcessConfirm({
+    pageNum: 1,
+    pageSize: 1,
+    sourceType: "purchase_order",
+    sourceId: row.id,
+    operationType: "cancel",
+    confirmStatus: "confirmed",
+  });
+  return (response.rows || [])[0];
+}
+
+async function executeCancel(row = {}) {
+  if (!row?.id) return;
+  if (Number(row.supplierConfirmStatus ?? row.supplier_confirm_status ?? 0) === 0) {
+    await ElMessageBox.confirm(`供应商尚未接单，确认直接撤销采购单“${row.orderNo || row.id}”？`, "提示", { type: "warning" });
+    await executeSupplierProcessCancel({
+      sourceType: "purchase_order",
+      sourceId: row.id,
+    });
+    ElMessage.success("撤单成功");
+    getList();
+    return;
+  }
+  const confirm = await findLatestConfirmedCancel(row);
+  if (!confirm) {
+    ElMessage.warning("未找到已确认的供应商撤单确认任务");
+    return;
+  }
+  if (confirm.processedResult === "processed") {
+    ElMessage.warning("供应商已加工，不允许撤单");
+    return;
+  }
+  await ElMessageBox.confirm(`确认撤销采购单“${row.orderNo || row.id}”？`, "提示", { type: "warning" });
+  await executeSupplierProcessCancel({
+    sourceType: "purchase_order",
+    sourceId: row.id,
+    confirmId: confirm.id,
+  });
+  ElMessage.success("撤单成功");
   getList();
 }
 

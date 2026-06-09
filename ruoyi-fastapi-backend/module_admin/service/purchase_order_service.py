@@ -16,6 +16,7 @@ from module_admin.dao.purchase_order_dao import PurchaseOrderDao
 from module_admin.dao.purchase_order_detail_dao import PurchaseOrderDetailDao
 from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
+from module_admin.dao.supplier_process_confirm_dao import SupplierProcessConfirmDao
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.purchase_direct_delivery_do import PurchaseDirectDelivery
@@ -148,6 +149,59 @@ class PurchaseOrderService:
             'rejectTransferTargetOrderId': target_order_id,
             'rejectTransferTargetOrderNo': task.get('target_order_no'),
             'hasOpenRejectTransferTask': task_status in cls.OPEN_REJECT_TRANSFER_STATUSES and target_order_id is None,
+        }
+
+    @classmethod
+    def _build_cancel_confirm_fields(cls, confirm) -> dict:
+        if not confirm:
+            return {
+                'cancelConfirmId': None,
+                'cancelConfirmNo': None,
+                'cancelConfirmStatus': None,
+                'cancelConfirmStatusLabel': None,
+                'cancelProcessedResult': None,
+                'cancelProcessedResultLabel': None,
+                'cancelRequestReason': None,
+                'cancelSupplierRemark': None,
+                'cancelConfirmTime': None,
+                'hasCancelConfirm': False,
+                'hasPendingCancelConfirm': False,
+                'isCancelRejectedBySupplier': False,
+                'isCancelAllowedBySupplier': False,
+            }
+
+        confirm_status = getattr(confirm, 'confirm_status', None)
+        processed_result = getattr(confirm, 'processed_result', None)
+        is_pending = confirm_status == 'pending'
+        is_rejected = confirm_status == 'confirmed' and processed_result == 'processed'
+        is_allowed = confirm_status == 'confirmed' and processed_result == 'not_processed'
+        if is_pending:
+            status_label = '待供应商确认'
+            result_label = None
+        elif is_rejected:
+            status_label = '供应商拒绝撤单'
+            result_label = '已加工，不可撤'
+        elif is_allowed:
+            status_label = '供应商同意撤单'
+            result_label = '未加工，可撤单'
+        else:
+            status_label = '已反馈'
+            result_label = None
+
+        return {
+            'cancelConfirmId': getattr(confirm, 'id', None),
+            'cancelConfirmNo': getattr(confirm, 'confirm_no', None),
+            'cancelConfirmStatus': confirm_status,
+            'cancelConfirmStatusLabel': status_label,
+            'cancelProcessedResult': processed_result,
+            'cancelProcessedResultLabel': result_label,
+            'cancelRequestReason': getattr(confirm, 'request_reason', None),
+            'cancelSupplierRemark': getattr(confirm, 'supplier_remark', None),
+            'cancelConfirmTime': getattr(confirm, 'confirm_time', None),
+            'hasCancelConfirm': True,
+            'hasPendingCancelConfirm': is_pending,
+            'isCancelRejectedBySupplier': is_rejected,
+            'isCancelAllowedBySupplier': is_allowed,
         }
 
     @staticmethod
@@ -871,13 +925,32 @@ class PurchaseOrderService:
         order_ids = [int(row.get('id')) for row in rows if row.get('id') is not None]
         snapshot_map = await cls._load_order_execution_snapshot_map(db, order_ids)
         reject_transfer_task_map = await cls._load_reject_transfer_task_map(db, order_ids)
+        cancel_confirm_map = await cls._load_latest_cancel_confirm_map(db, order_ids)
         enriched_rows: list[dict] = []
         for row in rows:
             order_id = int(row.get('id') or 0)
             execution_fields = cls._build_order_execution_fields(row, snapshot_map.get(order_id, {}))
             reject_transfer_fields = cls._build_reject_transfer_fields(row, reject_transfer_task_map.get(order_id))
-            enriched_rows.append({**row, **execution_fields, **reject_transfer_fields})
+            cancel_confirm_fields = cls._build_cancel_confirm_fields(cancel_confirm_map.get(order_id))
+            enriched_rows.append({**row, **execution_fields, **reject_transfer_fields, **cancel_confirm_fields})
         return enriched_rows
+
+    @classmethod
+    async def _load_latest_cancel_confirm_map(cls, db: AsyncSession, order_ids: list[int]) -> dict[int, object]:
+        normalized_order_ids = sorted({int(order_id) for order_id in order_ids if order_id is not None})
+        if not normalized_order_ids:
+            return {}
+        confirms = await SupplierProcessConfirmDao.get_latest_by_sources(
+            db,
+            'purchase_order',
+            normalized_order_ids,
+            'cancel',
+        )
+        return {
+            int(confirm.source_id): confirm
+            for confirm in confirms
+            if getattr(confirm, 'source_id', None) is not None
+        }
 
     @classmethod
     async def _load_reject_transfer_task_map(cls, db: AsyncSession, order_ids: list[int]) -> dict[int, dict]:

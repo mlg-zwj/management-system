@@ -40,6 +40,19 @@ class PurchaseOrderDao:
         'reject_transfer_target_order_id',
         'reject_transfer_target_order_no',
         'has_open_reject_transfer_task',
+        'cancel_confirm_id',
+        'cancel_confirm_no',
+        'cancel_confirm_status',
+        'cancel_confirm_status_label',
+        'cancel_processed_result',
+        'cancel_processed_result_label',
+        'cancel_request_reason',
+        'cancel_supplier_remark',
+        'cancel_confirm_time',
+        'has_cancel_confirm',
+        'has_pending_cancel_confirm',
+        'is_cancel_rejected_by_supplier',
+        'is_cancel_allowed_by_supplier',
     }
     """
     采购订单数据库操作层

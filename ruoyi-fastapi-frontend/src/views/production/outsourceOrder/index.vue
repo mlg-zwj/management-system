@@ -76,11 +76,23 @@
       <el-table-column label="需求收货日期" align="center" prop="requiredReceiveDate" width="130">
         <template #default="scope">{{ formatDate(scope.row.requiredReceiveDate) }}</template>
       </el-table-column>
-      <el-table-column label="操作" align="center" width="140" class-name="small-padding fixed-width" fixed="right">
+      <el-table-column label="操作" align="center" width="210" class-name="small-padding fixed-width" fixed="right">
         <template #default="scope">
-          <el-button link type="primary" icon="View" @click="handleDetail(scope.row)" v-hasPermi="['system:outsourceOrder:query']"></el-button>
-          <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['system:outsourceOrder:edit']"></el-button>
-          <el-button link type="primary" icon="Delete" @click="handleDelete(scope.row)" v-hasPermi="['system:outsourceOrder:remove']"></el-button>
+          <el-tooltip content="详情" placement="top">
+            <el-button link type="primary" icon="View" @click="handleDetail(scope.row)" v-hasPermi="['system:outsourceOrder:query']"></el-button>
+          </el-tooltip>
+          <el-tooltip content="修改" placement="top">
+            <el-button link type="primary" icon="Edit" @click="handleUpdate(scope.row)" v-hasPermi="['system:outsourceOrder:edit']"></el-button>
+          </el-tooltip>
+          <el-tooltip content="删除" placement="top">
+            <el-button link type="primary" icon="Delete" @click="handleDelete(scope.row)" v-hasPermi="['system:outsourceOrder:remove']"></el-button>
+          </el-tooltip>
+          <el-tooltip content="申请撤单" placement="top">
+            <el-button link type="warning" icon="DocumentRemove" @click="requestCancelConfirm(scope.row)" v-hasPermi="['supplierProcessConfirm:create']"></el-button>
+          </el-tooltip>
+          <el-tooltip content="执行撤单" placement="top">
+            <el-button link type="danger" icon="CircleClose" @click="executeCancel(scope.row)" v-hasPermi="['supplierProcessConfirm:cancel']"></el-button>
+          </el-tooltip>
         </template>
       </el-table-column>
     </el-table>
@@ -299,6 +311,7 @@
 
 <script setup name="OutsourceOrder">
 import { listOutsourceOrder, listOutsourceOrderMold, getOutsourceOrder, delOutsourceOrder, addOutsourceOrder, updateOutsourceOrder, exportOutsourcePurchaseByMold } from "@/api/production/outsourceOrder";
+import { createSupplierProcessConfirm, executeSupplierProcessCancel, listSupplierProcessConfirm } from "@/api/supplierProcessConfirm";
 import { parseTime } from "@/utils/ruoyi";
 import { ref, reactive, toRefs, getCurrentInstance, onMounted, watch } from 'vue';
 import { useRoute } from 'vue-router';
@@ -648,6 +661,57 @@ function handleDelete(row) {
 function handleDetail(row) {
   detailForm.value = normalizeOutsourceOrder(row);
   detailOpen.value = true;
+}
+
+async function requestCancelConfirm(row = {}) {
+  if (!row?.id) return;
+  const result = await ElMessageBox.prompt("请输入撤单原因", `申请撤单：${row.orderNo || row.id}`, {
+    confirmButtonText: "提交",
+    cancelButtonText: "取消",
+    inputType: "textarea",
+    inputValidator: value => Boolean(String(value || "").trim()),
+    inputErrorMessage: "请填写撤单原因",
+  });
+  await createSupplierProcessConfirm({
+    sourceType: "outsourcing_order",
+    sourceId: row.id,
+    operationType: "cancel",
+    requestReason: result.value,
+  });
+  ElMessage.success("已发起供应商确认");
+}
+
+async function findLatestConfirmedCancel(row = {}) {
+  const response = await listSupplierProcessConfirm({
+    pageNum: 1,
+    pageSize: 1,
+    sourceType: "outsourcing_order",
+    sourceId: row.id,
+    operationType: "cancel",
+    confirmStatus: "confirmed",
+  });
+  return (response.rows || [])[0];
+}
+
+async function executeCancel(row = {}) {
+  if (!row?.id) return;
+  const confirm = await findLatestConfirmedCancel(row);
+  if (!confirm) {
+    ElMessage.warning("未找到已确认的供应商撤单确认任务");
+    return;
+  }
+  if (confirm.processedResult === "processed") {
+    ElMessage.warning("供应商已加工，不允许撤单");
+    return;
+  }
+  await ElMessageBox.confirm(`确认撤销委外单“${row.orderNo || row.id}”？`, "提示", { type: "warning" });
+  await executeSupplierProcessCancel({
+    sourceType: "outsourcing_order",
+    sourceId: row.id,
+    confirmId: confirm.id,
+  });
+  ElMessage.success("撤单成功");
+  getList();
 }
 
 function moldStatusLabel(value) {
