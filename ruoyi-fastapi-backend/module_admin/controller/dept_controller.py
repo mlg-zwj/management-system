@@ -12,6 +12,7 @@ from common.aspect.db_seesion import DBSessionDependency
 from common.aspect.interface_auth import UserInterfaceAuthDependency
 from common.aspect.pre_auth import CurrentUserDependency, PreAuthDependency
 from common.enums import BusinessType
+from common.constant import with_exception_form_read_perms
 from common.router import APIRouterPro
 from common.vo import DataResponseModel, ResponseBaseModel
 from module_admin.entity.do.dept_do import SysDept
@@ -51,7 +52,7 @@ async def get_system_dept_tree_for_edit_option(
     summary='获取部门列表接口',
     description='用于获取部门列表',
     response_model=DataResponseModel[list[DeptModel]],
-    dependencies=[UserInterfaceAuthDependency('system:dept:list')],
+    dependencies=[UserInterfaceAuthDependency(with_exception_form_read_perms('system:dept:list'))],
 )
 async def get_system_dept_list(
     request: Request,

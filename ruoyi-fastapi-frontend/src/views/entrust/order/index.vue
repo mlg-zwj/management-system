@@ -37,6 +37,7 @@
          <el-table-column label="委外类型" width="100" align="center">
             <template #default="scope">
                <el-tag v-if="scope.row.outsource_type === 'operation'" type="warning" size="small">工序委外</el-tag>
+               <el-tag v-else-if="scope.row.outsource_type === 'mold'" type="success" size="small">模具委外</el-tag>
                <el-tag v-else type="primary" size="small">零件委外</el-tag>
             </template>
          </el-table-column>
@@ -92,6 +93,7 @@
                <el-descriptions-item label="工单号">{{ supplyData.order.order_no }}</el-descriptions-item>
                <el-descriptions-item label="委外类型">
                   <el-tag v-if="supplyData.order.outsource_type === 'operation'" type="warning" size="small">工序委外</el-tag>
+                  <el-tag v-else-if="supplyData.order.outsource_type === 'mold'" type="success" size="small">模具委外</el-tag>
                   <el-tag v-else type="primary" size="small">零件委外</el-tag>
                </el-descriptions-item>
                <el-descriptions-item label="阶段">{{ displayStatus(supplyData.order) }}</el-descriptions-item>
@@ -105,7 +107,10 @@
             </el-descriptions>
 
             <!-- 零件列表 + 供料发货 -->
-            <h4 style="margin:12px 0 8px">零件供料状态</h4>
+            <div style="display:flex;align-items:center;justify-content:space-between;margin:12px 0 8px">
+               <h4 style="margin:0">零件供料状态</h4>
+               <el-button size="small" type="success" plain @click="autoFillAll">一键全填满</el-button>
+            </div>
             <el-table :data="supplyData.parts || []" border size="small" class="mb8">
                <el-table-column label="零件号" prop="part_no" width="130" show-overflow-tooltip />
                <el-table-column label="零件名称" prop="part_name" width="120" show-overflow-tooltip />
@@ -138,6 +143,17 @@
                   <template #default="scope">
                      <span v-if="scope.row.purchase_qty > 0" style="color:#409EFF;font-weight:600">{{ scope.row.purchase_qty }}</span>
                      <span v-else style="color:#909399">0</span>
+                  </template>
+               </el-table-column>
+               <el-table-column v-if="showSupplyColumn('purchase_direct')" label="采购订单" min-width="200">
+                  <template #default="scope">
+                     <template v-if="scope.row.purchase_orders && scope.row.purchase_orders.length">
+                        <div v-for="po in scope.row.purchase_orders" :key="po.order_no" style="margin-bottom:2px;font-size:13px">
+                           <span style="color:#409EFF;font-weight:500">{{ po.order_no }}</span>
+                           <span style="color:#909399">（{{ po.partner_name }}，{{ po.quantity }}）</span>
+                        </div>
+                     </template>
+                     <span v-else style="color:#c0c4cc">—</span>
                   </template>
                </el-table-column>
                <el-table-column label="本次发货量" width="120" align="center">
@@ -503,6 +519,16 @@ function canShowSupplyBtn(row) {
 function showSupplyColumn(source) {
    const parts = supplyData.value.parts || []
    return parts.some(p => (p.allowed_sources || []).includes(source))
+}
+
+function autoFillAll() {
+   const parts = supplyData.value.parts || []
+   parts.forEach(p => {
+      if (p.remaining_qty > 0 && p.material_required) {
+         const max = supplyMaxQty(p)
+         p._ship_qty = max > 0 ? max : 0
+      }
+   })
 }
 
 async function openSupplyDialog(row) {

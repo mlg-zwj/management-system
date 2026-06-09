@@ -493,3 +493,17 @@ class GenConstant:
             'GEOMETRYCOLLECTION': 'bytes',
         }
     )
+
+
+EXCEPTION_FORM_READ_PERMS = [
+    'production:exception:add',
+    'production:exception:list',
+    'production:exception:query',
+    'entrust:exception:list',
+    'entrust:exception:our',
+]
+
+
+def with_exception_form_read_perms(*perms: str) -> list[str]:
+    """Allow exception reporters to load master-data dropdowns."""
+    return list(dict.fromkeys([*perms, *EXCEPTION_FORM_READ_PERMS]))

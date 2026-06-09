@@ -70,6 +70,7 @@ class ProductionExceptionModel(BaseModel):
     created_at: datetime | None = Field(default=None, description='Created at')
     closed_at: datetime | None = Field(default=None, description='Closed at')
     source: str | None = Field(default=None, description='Source')
+    created_by: int | None = Field(default=None, description='Reporter user ID')
     lastmodified: datetime | None = Field(default=None, description='Last modified')
     machine_fault_detail: ProductionExceptionMachineFaultModel | None = Field(default=None, description='Machine fault detail')
 

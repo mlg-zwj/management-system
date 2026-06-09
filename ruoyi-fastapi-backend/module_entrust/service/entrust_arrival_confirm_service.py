@@ -35,6 +35,7 @@ from utils.page_util import PageUtil
 _OUTSOURCE_LABELS = {
     'part': '零件委外',
     'operation': '工序委外',
+    'mold': '模具委外',
 }
 
 _ARRIVAL_LABELS = {

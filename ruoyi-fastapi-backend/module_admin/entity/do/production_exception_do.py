@@ -50,4 +50,5 @@ class ProductionException(Base):
     created_at = Column(DateTime, nullable=True, default=datetime.now, comment='created at')
     closed_at = Column(DateTime, nullable=True, comment='closed at')
     source = Column(String(20), nullable=True, comment='source')
+    created_by = Column(BigInteger, nullable=True, comment='reporter user id')
     lastmodified = Column(DateTime, nullable=True, default=datetime.now, onupdate=datetime.now, comment='last modified')

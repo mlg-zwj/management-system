@@ -12,7 +12,7 @@ class ProductionExceptionDao:
 
     _schema_ready = False
     _schema_ready_version = 0
-    _required_schema_version = 2
+    _required_schema_version = 3
 
     @classmethod
     async def ensure_schema(cls, db: AsyncSession) -> None:
@@ -43,6 +43,8 @@ class ProductionExceptionDao:
             "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS need_remold INTEGER",
             "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS need_plan INTEGER",
             "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS repair_order_id BIGINT",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS created_by BIGINT",
+            "CREATE INDEX IF NOT EXISTS idx_prod_exception_created_by ON production_exception (created_by, source_type)",
             """
             UPDATE production_exception
             SET part_no = part_id
@@ -114,7 +116,12 @@ class ProductionExceptionDao:
 
     @classmethod
     async def get_production_exception_list(
-        cls, db: AsyncSession, query: ProductionExceptionListQueryModel
+        cls,
+        db: AsyncSession,
+        query: ProductionExceptionListQueryModel,
+        *,
+        created_by_user_id: int | None = None,
+        allowed_source_types: list[str] | None = None,
     ) -> list[ProductionException]:
         await cls.ensure_schema(db)
         keyword = (query.keyword or '').strip()
@@ -145,7 +152,15 @@ class ProductionExceptionDao:
                 if keyword
                 else True,
             )
-            .order_by(
+        )
+        if created_by_user_id is not None:
+            statement = statement.where(ProductionException.created_by == int(created_by_user_id))
+        if allowed_source_types is not None:
+            if not allowed_source_types:
+                return []
+            statement = statement.where(ProductionException.source_type.in_(allowed_source_types))
+        statement = (
+            statement.order_by(
                 case(
                     (ProductionException.status == 'open', 0),
                     (ProductionException.status == 'processing', 1),
