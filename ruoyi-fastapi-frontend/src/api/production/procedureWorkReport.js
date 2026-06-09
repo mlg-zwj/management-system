@@ -1,4 +1,5 @@
 import request from '@/utils/request'
+import schedulingHttp from '@/api/scheduling'
 
 export function listProcedureWorkReport(query) {
   return request({
@@ -40,11 +41,7 @@ export function runDashboardOrderAction(data) {
 }
 
 export function outsourceDashboardOrder(data) {
-  return request({
-    url: '/scheduling/api/machine-schedule/outsource/',
-    method: 'post',
-    data
-  })
+  return schedulingHttp.post('/scheduling/api/machine-schedule/outsource/', data)
 }
 
 export function addProcedureWorkReport(data) {
