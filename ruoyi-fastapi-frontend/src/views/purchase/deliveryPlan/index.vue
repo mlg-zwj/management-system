@@ -26,6 +26,20 @@
       <el-table-column label="收货点/委外商" min-width="180">
         <template #default="{ row }">{{ row.receiveSiteName || row.receiverPartnerName || '-' }}</template>
       </el-table-column>
+      <el-table-column label="实收" width="110" align="right">
+        <template #default="{ row }">{{ row.receiptReceivedQuantity ?? row.receivedQuantity ?? '-' }}</template>
+      </el-table-column>
+      <el-table-column label="收货单" min-width="150" :show-overflow-tooltip="true">
+        <template #default="{ row }">{{ row.receiptNo || '-' }}</template>
+      </el-table-column>
+      <el-table-column label="虚拟流水" min-width="220" :show-overflow-tooltip="true">
+        <template #default="{ row }">
+          <div class="flow-stack">
+            <span>入：{{ row.virtualInboundFlowNo || '-' }}</span>
+            <span>出：{{ row.virtualOutboundFlowNo || '-' }}</span>
+          </div>
+        </template>
+      </el-table-column>
       <el-table-column label="地址" prop="addressSnapshot" min-width="220" />
       <el-table-column label="状态" prop="status" width="140" />
       <el-table-column label="操作" width="180" fixed="right">
@@ -70,6 +84,7 @@
 
 <script setup>
 import { reactive, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import { companyConfirmPurchaseDeliveryPlan, listPurchaseDeliveryPlan } from '@/api/purchase/deliveryPlan'
 
 const loading = ref(false)
@@ -119,19 +134,30 @@ function resetQuery() {
 }
 
 function openCompanyConfirm(row) {
+  if (!row.receiptId) {
+    ElMessage.warning('请先完成加工商收货确认')
+    return
+  }
   companyConfirm.row = row
   companyConfirm.form.deliveryPlanId = row.id
   companyConfirm.form.receiptId = row.receiptId
-  companyConfirm.form.confirmedQuantity = row.receivedQuantity || row.plannedQuantity || 0
-  companyConfirm.form.qualifiedQuantity = row.receivedQuantity || row.plannedQuantity || 0
+  companyConfirm.form.confirmedQuantity = row.receiptReceivedQuantity || row.receivedQuantity || row.plannedQuantity || 0
+  companyConfirm.form.qualifiedQuantity = row.receiptQualifiedQuantity || row.receiptReceivedQuantity || row.receivedQuantity || row.plannedQuantity || 0
   companyConfirm.form.purchaseInPrice = row.purchaseInPrice || 0
   companyConfirm.form.outsourceOutPrice = row.outsourceOutPrice || 0
   companyConfirm.form.priceDiffReason = ''
+  companyConfirm.form.createVirtualFlows = true
   companyConfirm.open = true
 }
 
 function submitCompanyConfirm() {
+  if (!companyConfirm.form.receiptId) {
+    ElMessage.warning('缺少加工商收货记录，不能复核')
+    return
+  }
+  companyConfirm.form.createVirtualFlows = true
   companyConfirmPurchaseDeliveryPlan(companyConfirm.form).then(() => {
+    ElMessage.success('复核成功，虚拟出入库流水已生成')
     companyConfirm.open = false
     getList()
   })
@@ -139,3 +165,12 @@ function submitCompanyConfirm() {
 
 getList()
 </script>
+
+<style scoped>
+.flow-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  line-height: 1.35;
+}
+</style>

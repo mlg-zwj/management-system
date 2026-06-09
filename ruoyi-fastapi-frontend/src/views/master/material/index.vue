@@ -1,5 +1,11 @@
 <template>
   <div class="app-container">
+    <el-tabs v-model="activeTab" class="material-tabs" @tab-change="handleTabChange">
+      <el-tab-pane label="物料库存" name="stock" />
+      <el-tab-pane label="物料流水" name="flow" />
+    </el-tabs>
+
+    <template v-if="activeTab === 'stock'">
     <el-form ref="queryRef" :model="queryParams" :inline="true" v-show="showSearch" class="query-form">
       <el-form-item label="物料种类" prop="materialCategory">
         <el-select v-model="queryParams.materialCategory" placeholder="请选择物料种类" clearable style="width: 150px">
@@ -217,6 +223,98 @@
         </template>
       </el-table-column>
     </el-table>
+    </template>
+
+    <template v-else>
+      <el-form :model="flowQueryParams" :inline="true" class="query-form">
+        <el-form-item label="流水类型">
+          <el-select v-model="flowQueryParams.flowType" placeholder="全部" clearable style="width: 130px">
+            <el-option label="入库" value="inbound" />
+            <el-option label="出库" value="outbound" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="出库标志">
+          <el-select v-model="flowQueryParams.outboundFlag" placeholder="全部" clearable style="width: 130px">
+            <el-option label="委外" value="outsource" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="物料/零件">
+          <el-input
+            v-model="flowQueryParams.materialKeyword"
+            placeholder="编号、名称、规格"
+            clearable
+            style="width: 240px"
+            @keyup.enter="handleQuery"
+          />
+        </el-form-item>
+        <el-form-item label="单号">
+          <el-input
+            v-model="flowQueryParams.sourceNo"
+            placeholder="发货单号"
+            clearable
+            style="width: 180px"
+            @keyup.enter="handleQuery"
+          />
+        </el-form-item>
+        <el-form-item label="模号">
+          <el-input
+            v-model="flowQueryParams.moldNo"
+            placeholder="模具编号"
+            clearable
+            style="width: 160px"
+            @keyup.enter="handleQuery"
+          />
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" icon="Search" @click="handleQuery">搜索</el-button>
+          <el-button icon="Refresh" @click="resetQuery">重置</el-button>
+        </el-form-item>
+      </el-form>
+
+      <el-table class="material-flow-table" v-loading="flowLoading" :data="flowList">
+        <el-table-column label="流水号" prop="flowNo" width="170" show-overflow-tooltip />
+        <el-table-column label="类型" prop="flowTypeLabel" width="80" align="center">
+          <template #default="{ row }">
+            <el-tag :type="row.flowType === 'inbound' ? 'success' : 'warning'" effect="light">
+              {{ row.flowTypeLabel || row.flowType || '-' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="业务" prop="businessTypeLabel" width="120" align="center" />
+        <el-table-column label="出库标志" prop="outboundFlagLabel" width="100" align="center">
+          <template #default="{ row }">
+            <el-tag v-if="row.outboundFlag" type="primary" effect="light">
+              {{ row.outboundFlagLabel || row.outboundFlag }}
+            </el-tag>
+            <span v-else>-</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="物料/零件" min-width="220" show-overflow-tooltip>
+          <template #default="{ row }">
+            <div>{{ row.materialNo || row.partNo || '-' }} / {{ row.materialName || row.partName || '-' }}</div>
+            <div class="text-muted">{{ row.specification || row.moldNo || '-' }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="数量" prop="quantity" width="100" align="right" />
+        <el-table-column label="单位" prop="unit" width="70" align="center" />
+        <el-table-column label="供应商" prop="supplierName" min-width="140" show-overflow-tooltip />
+        <el-table-column label="委外商" prop="outsourceName" min-width="140" show-overflow-tooltip />
+        <el-table-column label="来源单号" prop="sourceNo" width="150" show-overflow-tooltip />
+        <el-table-column label="委外单" prop="orderNo" width="150" show-overflow-tooltip />
+        <el-table-column label="时间" prop="flowTime" width="160">
+          <template #default="{ row }">{{ formatFlowTime(row.flowTime) }}</template>
+        </el-table-column>
+        <el-table-column label="备注" prop="remark" min-width="220" show-overflow-tooltip />
+      </el-table>
+
+      <pagination
+        v-show="flowTotal > 0"
+        :total="flowTotal"
+        v-model:page="flowQueryParams.pageNum"
+        v-model:limit="flowQueryParams.pageSize"
+        @pagination="loadFlowList"
+      />
+    </template>
 
     <el-dialog :title="title" v-model="open" width="900px" append-to-body>
       <el-form ref="formRef" :model="form" :rules="rules" label-width="120px">
@@ -744,6 +842,7 @@ import {
   listMaterialRequirement,
   updateMaterialRequirement,
 } from "@/api/system/materialRequirement";
+import { listMaterialStockFlow } from "@/api/warehouse/materialStockFlow";
 import {
   DIMENSION_CONTROL_MODE_OPTIONS,
   INVENTORY_MODE_OPTIONS,
@@ -769,10 +868,14 @@ const formRef = ref();
 const requirementFormRef = ref();
 const supplierFormRef = ref();
 const showSearch = ref(true);
+const activeTab = ref("stock");
 
 const materialList = ref([]);
 const requirementList = ref([]);
 const loading = ref(false);
+const flowList = ref([]);
+const flowLoading = ref(false);
+const flowTotal = ref(0);
 
 const ids = ref([]);
 const rows = ref([]);
@@ -823,6 +926,18 @@ const queryParams = ref({
   ownershipMode: undefined,
   materialKeyword: undefined,
   status: undefined,
+});
+
+const flowQueryParams = ref({
+  pageNum: 1,
+  pageSize: 10,
+  flowType: undefined,
+  businessType: undefined,
+  outboundFlag: undefined,
+  materialKeyword: undefined,
+  sourceNo: undefined,
+  orderNo: undefined,
+  moldNo: undefined,
 });
 
 function newForm() {
@@ -1707,16 +1822,61 @@ async function getList() {
   }
 }
 
+async function loadFlowList() {
+  flowLoading.value = true;
+  try {
+    const response = await listMaterialStockFlow(flowQueryParams.value);
+    flowList.value = response?.rows || [];
+    flowTotal.value = response?.total || 0;
+  } finally {
+    flowLoading.value = false;
+  }
+}
+
+function handleTabChange(name) {
+  if (name === "flow" && !flowList.value.length) {
+    loadFlowList();
+  }
+}
+
 function handleQuery() {
+  if (activeTab.value === "flow") {
+    flowQueryParams.value.pageNum = 1;
+    loadFlowList();
+    return;
+  }
   queryParams.value.pageNum = 1;
   getList();
 }
 
 function resetQuery() {
+  if (activeTab.value === "flow") {
+    flowQueryParams.value = {
+      pageNum: 1,
+      pageSize: flowQueryParams.value.pageSize || 10,
+      flowType: undefined,
+      businessType: undefined,
+      outboundFlag: undefined,
+      materialKeyword: undefined,
+      sourceNo: undefined,
+      orderNo: undefined,
+      moldNo: undefined,
+    };
+    loadFlowList();
+    return;
+  }
   queryRef.value?.resetFields();
   queryParams.value.pageNum = 1;
   queryParams.value.pageSize = 10;
   getList();
+}
+
+function formatFlowTime(value) {
+  if (!value) return "-";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  const pad = (num) => String(num).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
 function selectableRow(row) {

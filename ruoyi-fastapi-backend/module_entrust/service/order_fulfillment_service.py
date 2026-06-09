@@ -540,6 +540,7 @@ class OrderFulfillmentService:
         if not order or order.supplier_id != sup.id:
             raise ValueError('无权操作此发货单')
 
+        flow_candidates = []
         for item in line_receipts:
             line_id = item.get('line_id')
             status = item.get('receipt_status', 'received')
@@ -559,6 +560,29 @@ class OrderFulfillmentService:
             line.received_qty = min(received_qty, line.qty) if status != 'problem' else received_qty
             line.received_at = datetime.now()
             line.problem_note = problem_note
+            if (shipment.source_type or '') == 'purchase_direct' and status in ('received', 'partial') and line.received_qty > 0:
+                flow_candidates.append(line)
+
+        if flow_candidates:
+            from module_admin.service.material_stock_flow_service import MaterialStockFlowService
+
+            for line in flow_candidates:
+                part = (await db.execute(
+                    select(EntrustOrderPart).where(EntrustOrderPart.id == line.order_part_id)
+                )).scalar_one_or_none()
+                if not part:
+                    continue
+                await MaterialStockFlowService.ensure_purchase_direct_outsource_flows(
+                    db,
+                    shipment=shipment,
+                    line=line,
+                    order=order,
+                    part=part,
+                    supplier=sup,
+                    quantity=line.received_qty,
+                    operator_id=supplier_user_id,
+                    operator_name=getattr(sup, 'name', None),
+                )
 
         order.updated_at = datetime.now()
         await db.flush()
