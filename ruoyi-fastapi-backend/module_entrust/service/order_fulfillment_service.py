@@ -19,6 +19,7 @@ from module_entrust.entity.do.entrust_do import (
     EntrustMaterialShipmentLine,
     EntrustProductShipment,
     EntrustProductShipmentLine,
+    EntrustProductionProgress,
 )
 from module_entrust.service.order_fulfillment_constants import (
     ORDER_STATUS_OPEN,
@@ -970,12 +971,21 @@ class OrderFulfillmentService:
         )).scalar() > 0
 
     @classmethod
+    async def _has_any_production_progress(cls, db: AsyncSession, order_id: int) -> bool:
+        """加工商是否上报过生产进度"""
+        return (await db.execute(
+            select(func.count()).select_from(EntrustProductionProgress).where(
+                EntrustProductionProgress.order_id == order_id,
+            )
+        )).scalar() > 0
+
+    @classmethod
     async def get_cancel_info(cls, db: AsyncSession, order_id: int) -> dict:
         """
         返回撤单前置信息，判断属于哪种场景：
           scenario 1: 未发货 → 直接撤单
-          scenario 2: 已发货但加工商未收货 → 撤单 + 立即恢复库存
-          scenario 3: 加工商已收货（含 producing 阶段）→ 进入退货流程
+          scenario 2: 已发货但加工商未确认收货 → 撤单 + 立即恢复库存
+          加工商已确认收货 / 成品已发货 → 不允许撤单
         """
         order = await db.get(EntrustOutsourceOrder, order_id)
         if not order:
@@ -993,6 +1003,10 @@ class OrderFulfillmentService:
         if has_product:
             return {'can_cancel': False, 'message': '已有成品发货记录，不允许撤单。'}
 
+        # 加工商已确认收货 = 已进入生产，不允许撤单
+        if has_received:
+            return {'can_cancel': False, 'message': '加工商已确认收货，已进入生产阶段，不允许撤单。'}
+
         if not has_shipments:
             # 场景1: 无发货，直接撤
             return {
@@ -1000,19 +1014,12 @@ class OrderFulfillmentService:
                 'scenario': 1,
                 'message': '尚未发货，可直接撤单，撤单后将通知加工商。',
             }
-        elif not has_received:
-            # 场景2: 已发货但加工商未收货，立即恢复库存
+        else:
+            # 场景2: 已发货但加工商未确认收货，立即恢复库存
             return {
                 'can_cancel': True,
                 'scenario': 2,
                 'message': '已发货但加工商尚未确认收货，撤单后将立即恢复库存，并通知加工商。',
-            }
-        else:
-            # 场景3: 加工商已收货，需走退货流程
-            return {
-                'can_cancel': True,
-                'scenario': 3,
-                'message': '加工商已确认收货，撤单后工单进入"退货中"状态，待加工商退回原料、我方确认退货到货后恢复库存。',
             }
 
     @classmethod
@@ -1035,17 +1042,16 @@ class OrderFulfillmentService:
         if has_product:
             raise ValueError('已有成品发货记录，不允许撤单')
 
+        # 加工商已确认收货 = 已进入生产，不允许撤单
+        has_received = await cls._has_any_material_received_for_cancel(db, order_id)
+        if has_received:
+            raise ValueError('加工商已确认收货，已进入生产阶段，不允许撤单')
+
         old_stage = order.stage
         has_shipments = await cls._has_any_shipments(db, order_id)
-        has_received = await cls._has_any_material_received_for_cancel(db, order_id)
 
         # 判断场景
-        if not has_shipments:
-            scenario = 1
-        elif not has_received:
-            scenario = 2
-        else:
-            scenario = 3
+        scenario = 1 if not has_shipments else 2
 
         from module_entrust.service.operation_log_service import OperationLogService
         from module_entrust.service.material_supply_service import MaterialSupplyService
@@ -1054,14 +1060,19 @@ class OrderFulfillmentService:
             # ── 场景1: 直接撤单 ──
             order.status = ORDER_STATUS_CANCELLED
             order.updated_at = datetime.now()
+            # 也需要取消采购直发记录（可能存在独立的 PurchaseDirectDelivery）
+            changed_po_ids = await MaterialSupplyService.cancel_purchase_direct_for_order(db, order_id, updated_by=operator_id)
+            detail_parts = [f'直接撤单（未发货）：阶段={old_stage}，原因={reason or "无"}']
+            if changed_po_ids:
+                detail_parts.append(f'采购直发取消：{changed_po_ids}')
             await OperationLogService.add_log(
                 db, action='cancel_order', order_id=order_id,
                 target_type='entrust_outsource_order', target_id=order_id,
-                detail=f'直接撤单（未发货）：阶段={old_stage}，原因={reason or "无"}',
+                detail='；'.join(detail_parts),
                 operator_id=operator_id,
             )
 
-        elif scenario == 2:
+        else:
             # ── 场景2: 撤单 + 立即恢复库存 ──
             order.status = ORDER_STATUS_CANCELLED
             order.updated_at = datetime.now()
@@ -1085,33 +1096,12 @@ class OrderFulfillmentService:
                 operator_id=operator_id,
             )
 
-        else:
-            # ── 场景3: 进入退货流程 ──
-            order.status = ORDER_STATUS_RETURNING
-            order.updated_at = datetime.now()
-
-            # 取消采购直发记录（加工商需要退回我们再恢复，但采购直发部分直接取消）
-            changed_po_ids = await MaterialSupplyService.cancel_purchase_direct_for_order(db, order_id, updated_by=operator_id)
-
-            detail_parts = [f'撤单进入退货流程（加工商已收货）：阶段={old_stage}，原因={reason or "无"}']
-            if changed_po_ids:
-                detail_parts.append(f'采购直发取消：{changed_po_ids}')
-
-            await OperationLogService.add_log(
-                db, action='cancel_order', order_id=order_id,
-                target_type='entrust_outsource_order', target_id=order_id,
-                detail='；'.join(detail_parts),
-                operator_id=operator_id,
-            )
-
         # 通知加工商
         from module_entrust.service.chat_notify_service import ChatNotifyService
         try:
             notify_msg = f'【系统】工单 {order.order_no} 已被撤单'
             if reason:
                 notify_msg += f'，原因：{reason}'
-            if scenario == 3:
-                notify_msg += '，请安排退回原料。'
             ws = await ChatNotifyService.notify_order(
                 db, order,
                 actor_user_id=operator_id,

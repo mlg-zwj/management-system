@@ -79,7 +79,8 @@
     <el-dialog title="发货详情" v-model="detailOpen" width="980px" append-to-body>
       <el-descriptions :column="2" border>
         <el-descriptions-item label="发货单号">{{ detailForm.deliveryNo }}</el-descriptions-item>
-        <el-descriptions-item label="物流单号">{{ detailForm.logisticsNo }}</el-descriptions-item>
+        <el-descriptions-item label="物流单号">{{ detailForm.logisticsNo || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="送货去向" :span="2">{{ destinationDisplay }}</el-descriptions-item>
       </el-descriptions>
       <el-table :data="historyDetailList" border style="margin-top: 16px">
         <el-table-column label="物料" prop="materialName" min-width="160" show-overflow-tooltip />
@@ -100,6 +101,38 @@
         </el-table-column>
       </el-table>
       <el-empty v-else description="当前没有退回或异常记录" style="margin-top: 16px" />
+      <template #footer>
+        <el-button
+          v-if="canEditDetail"
+          type="primary"
+          @click="openEditFromDetail"
+        >
+          修改发货数量
+        </el-button>
+        <el-button @click="detailOpen = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog title="修改发货数量" v-model="editOpen" width="700px" append-to-body>
+      <el-table :data="editDetailList" border>
+        <el-table-column label="物料" prop="materialName" min-width="160" show-overflow-tooltip />
+        <el-table-column label="规格" prop="specification" width="140" show-overflow-tooltip />
+        <el-table-column label="原数量" prop="originalQty" width="100" />
+        <el-table-column label="修改数量" width="160">
+          <template #default="scope">
+            <el-input-number
+              v-model="scope.row.deliveryQty"
+              :precision="3"
+              :min="0"
+              style="width: 100%"
+            />
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button type="primary" @click="submitEdit">确定</el-button>
+        <el-button @click="editOpen = false">取消</el-button>
+      </template>
     </el-dialog>
 
     <el-dialog title="新增发货单" v-model="open" width="1180px" append-to-body>
@@ -182,6 +215,7 @@ import {
   listSupplierDelivery,
   listSupplierDeliveryAvailableDestinations,
   listSupplierDeliveryAvailableDetails,
+  updateSupplierDelivery,
 } from "@/api/supplier/delivery";
 
 const { proxy } = getCurrentInstance();
@@ -196,6 +230,8 @@ const availableDestinationList = ref([]);
 const detailForm = ref({});
 const historyDetailList = ref([]);
 const historyExceptionList = ref([]);
+const editOpen = ref(false);
+const editDetailList = ref([]);
 const queryParams = ref({ pageNum: 1, pageSize: 10, deliveryNo: undefined, status: undefined });
 const form = ref({});
 const selectedDestinationKey = ref("");
@@ -327,6 +363,62 @@ async function openDetail(row) {
   historyDetailList.value = (detailForm.value.detailList || detailForm.value.detail_list || []).map(item => normalizeDeliveryDetail(item));
   historyExceptionList.value = detailForm.value.exceptionList || detailForm.value.exception_list || [];
   detailOpen.value = true;
+}
+
+const destinationDisplay = computed(() => {
+  const d = detailForm.value || {};
+  const parts = [];
+  const mode = d.receiveMode ?? d.receive_mode ?? '';
+  if (mode === 'direct_to_outsource') {
+    parts.push('委外直发');
+  } else if (mode === 'company_warehouse') {
+    parts.push('本厂收货');
+  }
+  const name = d.receiverPartnerName ?? d.receiver_partner_name;
+  const site = d.receiveSiteName ?? d.receive_site_name;
+  const addr = d.receiverAddress ?? d.receiver_address;
+  if (name) parts.push(name);
+  else if (site) parts.push(site);
+  if (addr) parts.push(addr);
+  return parts.join(' · ') || '-';
+});
+
+const canEditDetail = computed(() => {
+  const d = detailForm.value || {};
+  const receivedQty = Number(d.receivedQty || 0);
+  const returnQty = Number(d.returnQty || 0);
+  const status = d.status ?? '';
+  return receivedQty <= 0 && returnQty <= 0 && status !== 'cancelled';
+});
+
+function openEditFromDetail() {
+  editDetailList.value = historyDetailList.value.map(item => ({
+    ...item,
+    originalQty: item.deliveryQty,
+    deliveryQty: Number(item.deliveryQty || 0),
+  }));
+  editOpen.value = true;
+}
+
+async function submitEdit() {
+  const details = editDetailList.value;
+  if (!details.length) return;
+  const hasChange = details.some(item => Number(item.deliveryQty || 0) !== Number(item.originalQty || 0));
+  if (!hasChange) {
+    ElMessage.warning('未修改任何数量');
+    return;
+  }
+  const payload = {
+    detailList: details.map(item => ({
+      id: item.id,
+      deliveryQty: Number(item.deliveryQty || 0),
+    })),
+  };
+  await updateSupplierDelivery(detailForm.value.id, payload);
+  ElMessage.success('修改成功');
+  editOpen.value = false;
+  detailOpen.value = false;
+  getList();
 }
 
 async function handleAdd() {

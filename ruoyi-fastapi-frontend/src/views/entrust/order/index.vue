@@ -111,10 +111,11 @@
             </el-descriptions>
 
             <!-- 零件列表 + 供料发货 -->
-            <div style="display:flex;align-items:center;justify-content:space-between;margin:12px 0 8px">
+            <div v-if="!supplyReadOnly" style="display:flex;align-items:center;justify-content:space-between;margin:12px 0 8px">
                <h4 style="margin:0">零件供料状态</h4>
                <el-button size="small" type="success" plain @click="autoFillAll">一键全填满</el-button>
             </div>
+            <h4 v-else style="margin:12px 0 8px">零件供料状态</h4>
             <el-table :data="supplyData.parts || []" border size="small" class="mb8">
                <el-table-column label="零件号" prop="part_no" width="130" show-overflow-tooltip />
                <el-table-column label="零件名称" prop="part_name" width="120" show-overflow-tooltip />
@@ -160,7 +161,7 @@
                      <span v-else style="color:#c0c4cc">—</span>
                   </template>
                </el-table-column>
-               <el-table-column label="本次发货量" width="120" align="center">
+               <el-table-column v-if="!supplyReadOnly" label="本次发货量" width="120" align="center">
                   <template #default="scope">
                      <el-input-number
                         v-if="scope.row.remaining_qty > 0 && scope.row.material_required && supplyMaxQty(scope.row) > 0"
@@ -179,7 +180,8 @@
                </el-table-column>
             </el-table>
 
-            <!-- 发货信息 -->
+            <!-- 发货信息（仅有效工单可操作） -->
+            <template v-if="!supplyReadOnly">
             <el-divider content-position="left">发货信息</el-divider>
             <el-form :inline="true" size="small">
                <el-form-item label="供料来源">
@@ -199,8 +201,7 @@
                   <el-input v-model="supplyRemark" placeholder="可选" style="width:180px" />
                </el-form-item>
             </el-form>
-
-            <!-- 已发货记录 -->
+            </template>
             <div v-if="supplyData.shipments && supplyData.shipments.length">
                <h4 style="margin:12px 0 8px">发货记录</h4>
                <el-table :data="supplyData.shipments" border size="small" max-height="200">
@@ -214,7 +215,8 @@
                   </el-table-column>
                   <el-table-column label="发货状态" width="110" align="center">
                      <template #default="scope">
-                        <el-tag v-if="scope.row.delivery_status === 'shipped'" type="success" size="small">已发货</el-tag>
+                        <el-tag v-if="scope.row.delivery_status === 'cancelled'" type="info" size="small">已取消</el-tag>
+                        <el-tag v-else-if="scope.row.delivery_status === 'shipped'" type="success" size="small">已发货</el-tag>
                         <el-tag v-else-if="scope.row.delivery_status === 'pending'" type="warning" size="small">待供应商发货</el-tag>
                      </template>
                   </el-table-column>
@@ -240,7 +242,7 @@
 
          <template #footer>
             <el-button @click="supplyOpen = false">关闭</el-button>
-            <el-button type="primary" :loading="supplySubmitting" :disabled="!hasShipLines" @click="submitSupply">确认发货</el-button>
+            <el-button v-if="!supplyReadOnly" type="primary" :loading="supplySubmitting" :disabled="!hasShipLines" @click="submitSupply">确认发货</el-button>
          </template>
       </el-dialog>
 
@@ -270,7 +272,7 @@
          <template #footer>
             <el-button @click="cancelOpen = false">取消</el-button>
             <el-button v-if="cancelInfo?.can_cancel" type="danger" :loading="cancelSubmitting" @click="submitCancel">
-               {{ cancelInfo?.scenario === 3 ? '确认撤单（进入退货流程）' : '确认撤单' }}
+               确认撤单
             </el-button>
          </template>
       </el-dialog>
@@ -548,9 +550,16 @@ function supplyMaxQty(part) {
 }
 
 function canShowSupplyBtn(row) {
-   if (row.status !== 'open') return false
-   return ['accepted', 'material_receiving', 'producing'].includes(row.stage)
+   if (row.status === 'open') return ['accepted', 'material_receiving', 'producing'].includes(row.stage)
+   // cancelled / returning 也可以查看（只读）
+   if (row.status === 'cancelled' || row.status === 'returning') return true
+   return false
 }
+
+const supplyReadOnly = computed(() => {
+   const s = supplyData.value?.order?.status
+   return s === 'cancelled' || s === 'returning'
+})
 
 function showSupplyColumn(source) {
    const parts = supplyData.value.parts || []
@@ -668,7 +677,7 @@ async function openCancelDialog(row) {
       } else if (stage === 'material_receiving') {
          cancelInfo.value = { can_cancel: true, scenario: 2, message: '已发货但加工商尚未确认收货，撤单后将立即恢复库存。' }
       } else if (stage === 'producing') {
-         cancelInfo.value = { can_cancel: true, scenario: 3, message: '加工商已确认收货，撤单后工单进入退货流程，待退货到货后恢复库存。' }
+         cancelInfo.value = { can_cancel: false, message: '加工商已确认收货进入生产阶段，不允许撤单。' }
       } else {
          cancelInfo.value = { can_cancel: false, message: '当前阶段不允许撤单。' }
       }

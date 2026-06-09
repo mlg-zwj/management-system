@@ -7,7 +7,7 @@ from decimal import Decimal
 
 logger = logging.getLogger(__name__)
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.dao.procure_price_dao import ProcurePriceDao
@@ -17,7 +17,7 @@ from module_admin.entity.vo.procure_price_vo import ProcureHardwarePriceModel, P
 from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
 from module_entrust.entity.do.entrust_do import (
     EntrustOutsourceRequest, EntrustInvitation, EntrustQuotation, EntrustQuotationHistory,
-    EntrustOutsourceOrder, EntrustSupplier, EntrustProject, EntrustDrawing,
+    EntrustOutsourceOrder, EntrustOrderPart, EntrustSupplier, EntrustProject, EntrustDrawing,
 )
 from module_entrust.entity.vo.entrust_vo import (
     InquiryCreate, InquirySend, InquiryQuery, InquiryResponse,
@@ -29,6 +29,7 @@ from module_entrust.entity.vo.entrust_vo import (
 from module_entrust.service.order_fulfillment_service import OrderFulfillmentService
 from module_entrust.service.order_fulfillment_constants import (
     ORDER_STATUS_OPEN,
+    ORDER_STATUS_CANCELLED,
     ORDER_STATUS_REJECTED,
     ACTIVE_ORDER_STATUSES,
     EFFECTIVE_ORDER_STATUSES,
@@ -222,6 +223,80 @@ class InquiryService:
             )
         )).scalars().all()
         return {int(sid) for sid in rows if sid is not None}
+
+    @staticmethod
+    async def _reuse_or_create_order(
+        db: AsyncSession,
+        *,
+        request_id: int,
+        project_id: int,
+        supplier_id: int,
+        user_id: int,
+        quotation_id: int | None = None,
+        unit_price=...,
+        lead_time_days: int | None = None,
+        plan_delivery_date=None,
+    ) -> EntrustOutsourceOrder:
+        """复用同一 request_id 的已取消工单，否则新建"""
+        existing = (await db.execute(
+            select(EntrustOutsourceOrder).where(
+                EntrustOutsourceOrder.request_id == request_id,
+                EntrustOutsourceOrder.status == ORDER_STATUS_CANCELLED,
+            ).limit(1)
+        )).scalar_one_or_none()
+
+        if existing:
+            # 复用：更新供应商和价格信息，重置状态
+            old_supplier_id = existing.supplier_id
+            existing.supplier_id = supplier_id
+            existing.quotation_id = quotation_id
+            if unit_price is not ...:
+                existing.unit_price = unit_price
+            existing.lead_time_days = lead_time_days
+            existing.plan_delivery_date = plan_delivery_date
+            existing.status = ORDER_STATUS_OPEN
+            existing.stage = 'pending_accept'
+            existing.created_by = user_id
+            existing.actual_delivery_date = None
+            existing.quality_status = None
+            existing.updated_at = datetime.now()
+            # 清理旧的生产进度和工单零件行（重新接单时会重建）
+            from module_entrust.entity.do.entrust_do import EntrustProductionProgress
+            await db.execute(
+                delete(EntrustProductionProgress).where(
+                    EntrustProductionProgress.order_id == existing.id
+                )
+            )
+            await db.execute(
+                delete(EntrustOrderPart).where(EntrustOrderPart.order_id == existing.id)
+            )
+            # 记录操作日志
+            from module_entrust.service.operation_log_service import OperationLogService
+            await OperationLogService.add_log(
+                db, action='reuse_cancelled_order', order_id=existing.id,
+                target_type='entrust_outsource_order', target_id=existing.id,
+                detail=f'复用已取消工单重新下单：原供应商ID={old_supplier_id}，新供应商ID={supplier_id}',
+                operator_id=user_id,
+            )
+            return existing
+
+        # 无可复用工单，创建新的
+        import time
+        order_no = f'EO-{int(time.time())}-{request_id:04d}'
+        order = EntrustOutsourceOrder(
+            request_id=request_id,
+            quotation_id=quotation_id,
+            supplier_id=supplier_id,
+            project_id=project_id,
+            order_no=order_no,
+            unit_price=unit_price if unit_price is not ... else None,
+            lead_time_days=lead_time_days,
+            plan_delivery_date=plan_delivery_date,
+            status=ORDER_STATUS_OPEN,
+            stage='pending_accept',
+            created_by=user_id,
+        )
+        return order
 
     @staticmethod
     def _quote_snapshot_from_quotation(
@@ -746,27 +821,22 @@ class InquiryService:
         if await InquiryService._has_effective_order_for_supplier(db, inquiry.project_id, supplier_id):
             raise ValueError(InquiryService.AWARD_BLOCKED_EFFECTIVE_ORDER)
 
-        # 生成委外工单（待接单状态）
-        import time
-        order_no = f'EO-{int(time.time())}-{inquiry_id:04d}'
-
         # 将加工商报价的交付日期写入工单计划交付日期
         plan_delivery = None
         if quote.delivery_date:
             plan_delivery = datetime.combine(quote.delivery_date, datetime.min.time())
 
-        order = EntrustOutsourceOrder(
+        # 复用已取消工单或创建新工单
+        order = await InquiryService._reuse_or_create_order(
+            db,
             request_id=inquiry_id,
-            quotation_id=quotation_id,
-            supplier_id=invitation.supplier_id if invitation else None,
             project_id=inquiry.project_id,
-            order_no=order_no,
+            supplier_id=invitation.supplier_id if invitation else None,
+            user_id=user_id,
+            quotation_id=quotation_id,
             unit_price=quote.unit_price,
             lead_time_days=quote.lead_time_days,
             plan_delivery_date=plan_delivery,
-            status=ORDER_STATUS_OPEN,
-            stage='pending_accept',
-            created_by=user_id,
         )
         # 从项目继承委外类型
         if inquiry.project_id:
@@ -787,7 +857,7 @@ class InquiryService:
             db, order,
             actor_user_id=user_id,
             actor_side='our',
-            content=f'【系统】您有新的委外工单待接单：{order_no}',
+            content=f'【系统】您有新的委外工单待接单：{order.order_no}',
             event='order_pending_accept',
         )
         await db.commit()
@@ -826,18 +896,15 @@ class InquiryService:
         if not inv:
             raise ValueError('该加工方未收到本项目的询价邀请，请先发送询价')
 
-        import time
-        order_no = f'EO-{int(time.time())}-{inquiry.id:04d}'
-        order = EntrustOutsourceOrder(
+        # 复用已取消工单或创建新工单
+        order = await InquiryService._reuse_or_create_order(
+            db,
             request_id=inquiry.id,
-            quotation_id=None,
-            supplier_id=supplier_id,
             project_id=project_id,
-            order_no=order_no,
+            supplier_id=supplier_id,
+            user_id=user_id,
+            quotation_id=None,
             unit_price=unit_price,
-            status=ORDER_STATUS_OPEN,
-            stage='pending_accept',
-            created_by=user_id,
         )
         # 从项目继承委外类型
         if project_id:
@@ -856,7 +923,7 @@ class InquiryService:
             db, order,
             actor_user_id=user_id,
             actor_side='our',
-            content=f'【系统】您有新的委外工单待接单：{order_no}',
+            content=f'【系统】您有新的委外工单待接单：{order.order_no}',
             event='order_pending_accept',
         )
         await db.commit()
