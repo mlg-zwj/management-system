@@ -43,6 +43,7 @@
           <el-descriptions-item label="工单">{{ supplyInfo.order?.order_no }}</el-descriptions-item>
           <el-descriptions-item label="委外类型">
             <el-tag v-if="supplyInfo.order?.outsource_type === 'operation'" type="warning" size="small">工序委外</el-tag>
+            <el-tag v-else-if="supplyInfo.order?.outsource_type === 'mold'" type="success" size="small">模具委外</el-tag>
             <el-tag v-else type="primary" size="small">零件委外</el-tag>
           </el-descriptions-item>
           <el-descriptions-item label="加工方">{{ supplyInfo.supplier?.name || '-' }}</el-descriptions-item>

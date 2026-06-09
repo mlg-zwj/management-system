@@ -154,6 +154,7 @@
          <el-table-column label="委外类型" width="100" align="center">
             <template #default="scope">
                <el-tag v-if="scope.row.outsource_type === 'operation'" type="warning" size="small">工序委外</el-tag>
+               <el-tag v-else-if="scope.row.outsource_type === 'mold'" type="success" size="small">模具委外</el-tag>
                <el-tag v-else type="primary" size="small">零件委外</el-tag>
             </template>
          </el-table-column>

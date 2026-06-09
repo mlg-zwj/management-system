@@ -81,7 +81,7 @@
             <el-table-column label="操作" align="center" width="200" class-name="small-padding fixed-width">
                <template #default="scope">
                   <el-button link type="primary" icon="View" @click="openDetail(scope.row)">详情</el-button>
-                  <el-button v-if="scope.row.status === 'drafted' || scope.row.status === 'pending_decision'" link type="success" icon="Position" @click="handleSubmit(scope.row)">{{ scope.row.status === 'pending_decision' ? '决策' : '确认' }}</el-button>
+                  <el-button v-if="scope.row.status === 'drafted' || scope.row.status === 'pending_decision'" link type="success" icon="Position" @click="handleSubmit(scope.row)">决策</el-button>
                   <el-button v-if="scope.row.status === 'drafted' || scope.row.status === 'pending_decision' || isAdmin" link type="danger" icon="Delete" @click="handleDelete(scope.row)">删除</el-button>
                </template>
             </el-table-column>
@@ -720,8 +720,7 @@ function handleDelete(row) {
 }
 
 function handleSubmit(row) {
-   const actionText = row.status === 'pending_decision' ? '决策' : '确认';
-   proxy.$modal.confirm(`${actionText}项目"${row.name}"？${actionText}后将自动拆图、核算价格、匹配加工商。`).then(() => {
+   proxy.$modal.confirm(`决策项目"${row.name}"？决策后将自动拆图、核算价格、匹配加工商。`).then(() => {
       return submitProject(row.id);
    }).then(() => {
       proxy.$modal.msgSuccess("项目已确认，拆图与匹配进行中");
