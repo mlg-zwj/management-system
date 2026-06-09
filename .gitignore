@@ -37,6 +37,8 @@ MANIFEST
 # Windows batch scripts
 *.bat
 *.cmd
+!start_all.bat
+!stop_all.bat
 
 # Installer logs
 pip-log.txt
@@ -161,6 +163,7 @@ cython_debug/
 .superpowers/
 .trae/
 .worktrees/
+.runtime/
 
 # CAD point cloud artifacts
 *.pcd

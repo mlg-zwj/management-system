@@ -127,6 +127,24 @@ export const constantRoutes = [
     hidden: true
   },
   {
+    path: '/ai/procurementConversation',
+    redirect: to => ({ path: '/ai/procurement-conversation', query: to.query }),
+    hidden: true
+  },
+  {
+    path: '/ai/procurement-conversation',
+    component: Layout,
+    hidden: true,
+    children: [
+      {
+        path: '',
+        component: () => import('@/views/ai/procurementConversation/index.vue'),
+        name: 'AiProcurementConversationFallback',
+        meta: { title: '采购 AI 会话', activeMenu: '/ai/procurement-conversation' }
+      }
+    ]
+  },
+  {
     path: '/scheduling/smart',
     redirect: to => ({ path: '/scheduling/planning/smart', query: to.query }),
     hidden: true

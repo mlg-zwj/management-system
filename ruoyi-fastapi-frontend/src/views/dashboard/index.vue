@@ -413,12 +413,12 @@ const quickEntries = computed(() => {
       route: { path: '/visualScreen/index' }
     },
     {
-      key: 'aiChat',
-      label: 'AI 对话',
+      key: 'procurementAiConversation',
+      label: '采购 AI 会话',
       icon: ChatDotRound,
       tone: 'amber',
-      permission: 'ai:chat:list',
-      route: { path: '/ai/chat' }
+      permission: 'ai:procurementConversation:list',
+      route: { path: '/ai/procurement-conversation' }
     },
     {
       key: 'message',
