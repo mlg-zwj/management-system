@@ -1162,4 +1162,42 @@ class MaterialSupplyService:
                 )
             )
 
+        # 同步关联的供应商发货单：送货去向改回本厂收货
+        if direct_ids:
+            from sqlalchemy import update as sa_update
+            from module_admin.entity.do.purchase_supplier_delivery_do import (
+                PurchaseSupplierDelivery as PSD,
+                PurchaseSupplierDeliveryDetail as PSDD,
+            )
+            # 通过 header 或 detail 的 source_direct_delivery_id 关联
+            header_linked = set((await db.execute(
+                select(PSD.id).where(
+                    PSD.source_direct_delivery_id.in_(direct_ids),
+                    PSD.status != 'cancelled',
+                    func.coalesce(PSD.is_deleted, 0) != 1,
+                )
+            )).scalars().all())
+            detail_linked = set((await db.execute(
+                select(PSDD.delivery_id).where(
+                    PSDD.source_direct_delivery_id.in_(direct_ids),
+                )
+            )).scalars().all())
+            psd_ids = list(header_linked | detail_linked)
+            if psd_ids:
+                await db.execute(
+                    sa_update(PSD).where(PSD.id.in_(psd_ids)).values(
+                        receive_mode='company_warehouse',
+                        receiver_partner_id=None,
+                        receiver_partner_name=None,
+                        updated_at=now,
+                        remark=case(
+                            (
+                                func.coalesce(func.nullif(func.trim(PSD.remark), ''), '') != '',
+                                func.concat(PSD.remark, '；', reason),
+                            ),
+                            else_=reason,
+                        ),
+                    )
+                )
+
         return purchase_order_ids
