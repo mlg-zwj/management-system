@@ -3,6 +3,7 @@ export const ORDER_STATUS_LABELS = {
   closed: '已结案',
   cancelled: '已取消',
   rejected: '已拒绝',
+  returning: '退货中',
 }
 
 export const ORDER_STAGE_LABELS = {
@@ -33,6 +34,7 @@ export function shouldShowMaterialSupplyStatus(row) {
 export function displayOrderStatus(row) {
   if (row.status === 'rejected') return '已拒绝'
   if (row.status === 'cancelled') return '已取消'
+  if (row.status === 'returning') return '退货中'
   if (row.status === 'closed' || row.stage === 'delivered') return '已交付'
   if (shouldShowMaterialSupplyStatus(row)) {
     return MATERIAL_SUPPLY_STATUS_LABELS[row.material_supply_status] || row.material_supply_status

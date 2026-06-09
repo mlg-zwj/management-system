@@ -47,3 +47,15 @@ export function confirmProductReceipt(shipmentId, data) {
 export function forceOrderStage(orderId, stage) {
   return request({ url: `/entrust/fulfillment/order/${orderId}/stage`, method: 'put', data: { stage } })
 }
+
+export function getCancelInfo(orderId) {
+  return request({ url: `/entrust/fulfillment/order/${orderId}/cancel-info`, method: 'get' })
+}
+
+export function cancelEntrustOrder(orderId, data) {
+  return request({ url: `/entrust/fulfillment/order/${orderId}/cancel`, method: 'post', data })
+}
+
+export function confirmReturnReceived(orderId) {
+  return request({ url: `/entrust/fulfillment/order/${orderId}/confirm-return`, method: 'post' })
+}

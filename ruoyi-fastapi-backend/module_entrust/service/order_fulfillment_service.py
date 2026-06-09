@@ -23,7 +23,9 @@ from module_entrust.entity.do.entrust_do import (
 from module_entrust.service.order_fulfillment_constants import (
     ORDER_STATUS_OPEN,
     ORDER_STATUS_CLOSED,
+    ORDER_STATUS_CANCELLED,
     ORDER_STATUS_REJECTED,
+    ORDER_STATUS_RETURNING,
     ORDER_STAGES,
     ACTIVE_ORDER_STATUSES,
     QUOTE_META_PART_NO,
@@ -930,3 +932,265 @@ class OrderFulfillmentService:
                 'material_preparation': material_preparation,
             })
         return result
+
+    # ── 撤单 ──────────────────────────────────────────────
+
+    @classmethod
+    async def _has_any_shipments(cls, db: AsyncSession, order_id: int) -> bool:
+        """是否存在原料发货单"""
+        return (await db.execute(
+            select(func.count()).select_from(EntrustMaterialShipment).where(
+                EntrustMaterialShipment.order_id == order_id,
+                EntrustMaterialShipment.delivery_status != 'cancelled',
+            )
+        )).scalar() > 0
+
+    @classmethod
+    async def _has_any_material_received_for_cancel(cls, db: AsyncSession, order_id: int) -> bool:
+        """是否存在已被加工商确认收货的原料（receipt_status in received/partial）"""
+        return (await db.execute(
+            select(func.count()).select_from(EntrustMaterialShipmentLine).where(
+                EntrustMaterialShipmentLine.receipt_status.in_(['received', 'partial']),
+                EntrustMaterialShipmentLine.shipment_id.in_(
+                    select(EntrustMaterialShipment.id).where(
+                        EntrustMaterialShipment.order_id == order_id,
+                        EntrustMaterialShipment.delivery_status != 'cancelled',
+                    )
+                ),
+            )
+        )).scalar() > 0
+
+    @classmethod
+    async def _has_any_product_shipped(cls, db: AsyncSession, order_id: int) -> bool:
+        """是否存在成品发货"""
+        return (await db.execute(
+            select(func.count()).select_from(EntrustProductShipment).where(
+                EntrustProductShipment.order_id == order_id,
+            )
+        )).scalar() > 0
+
+    @classmethod
+    async def get_cancel_info(cls, db: AsyncSession, order_id: int) -> dict:
+        """
+        返回撤单前置信息，判断属于哪种场景：
+          scenario 1: 未发货 → 直接撤单
+          scenario 2: 已发货但加工商未收货 → 撤单 + 立即恢复库存
+          scenario 3: 加工商已收货（含 producing 阶段）→ 进入退货流程
+        """
+        order = await db.get(EntrustOutsourceOrder, order_id)
+        if not order:
+            raise ValueError('工单不存在')
+        if order.status != ORDER_STATUS_OPEN:
+            return {'can_cancel': False, 'message': '工单已结束，无法撤单。'}
+        if order.stage in ('shipping', 'delivered'):
+            return {'can_cancel': False, 'message': '成品已发货/已交付，不允许撤单。'}
+
+        has_shipments = await cls._has_any_shipments(db, order_id)
+        has_received = await cls._has_any_material_received_for_cancel(db, order_id)
+        has_product = await cls._has_any_product_shipped(db, order_id)
+
+        # 成品已发不允许撤
+        if has_product:
+            return {'can_cancel': False, 'message': '已有成品发货记录，不允许撤单。'}
+
+        if not has_shipments:
+            # 场景1: 无发货，直接撤
+            return {
+                'can_cancel': True,
+                'scenario': 1,
+                'message': '尚未发货，可直接撤单，撤单后将通知加工商。',
+            }
+        elif not has_received:
+            # 场景2: 已发货但加工商未收货，立即恢复库存
+            return {
+                'can_cancel': True,
+                'scenario': 2,
+                'message': '已发货但加工商尚未确认收货，撤单后将立即恢复库存，并通知加工商。',
+            }
+        else:
+            # 场景3: 加工商已收货，需走退货流程
+            return {
+                'can_cancel': True,
+                'scenario': 3,
+                'message': '加工商已确认收货，撤单后工单进入"退货中"状态，待加工商退回原料、我方确认退货到货后恢复库存。',
+            }
+
+    @classmethod
+    async def cancel_order(
+        cls,
+        db: AsyncSession,
+        order_id: int,
+        reason: str | None,
+        operator_id: int,
+    ) -> dict:
+        order = await db.get(EntrustOutsourceOrder, order_id)
+        if not order:
+            raise ValueError('工单不存在')
+        if order.status != ORDER_STATUS_OPEN:
+            raise ValueError('工单状态不允许撤单')
+        if order.stage in ('shipping', 'delivered'):
+            raise ValueError('成品已发货/已交付，不允许撤单')
+
+        has_product = await cls._has_any_product_shipped(db, order_id)
+        if has_product:
+            raise ValueError('已有成品发货记录，不允许撤单')
+
+        old_stage = order.stage
+        has_shipments = await cls._has_any_shipments(db, order_id)
+        has_received = await cls._has_any_material_received_for_cancel(db, order_id)
+
+        # 判断场景
+        if not has_shipments:
+            scenario = 1
+        elif not has_received:
+            scenario = 2
+        else:
+            scenario = 3
+
+        from module_entrust.service.operation_log_service import OperationLogService
+        from module_entrust.service.material_supply_service import MaterialSupplyService
+
+        if scenario == 1:
+            # ── 场景1: 直接撤单 ──
+            order.status = ORDER_STATUS_CANCELLED
+            order.updated_at = datetime.now()
+            await OperationLogService.add_log(
+                db, action='cancel_order', order_id=order_id,
+                target_type='entrust_outsource_order', target_id=order_id,
+                detail=f'直接撤单（未发货）：阶段={old_stage}，原因={reason or "无"}',
+                operator_id=operator_id,
+            )
+
+        elif scenario == 2:
+            # ── 场景2: 撤单 + 立即恢复库存 ──
+            order.status = ORDER_STATUS_CANCELLED
+            order.updated_at = datetime.now()
+
+            # 恢复物料库/半成品库库存
+            restore_result = await MaterialSupplyService.restore_inventory_for_order(db, order_id)
+
+            # 处理采购直发
+            changed_po_ids = await MaterialSupplyService.cancel_purchase_direct_for_order(db, order_id, updated_by=operator_id)
+
+            detail_parts = [f'撤单并恢复库存（已发货未收货）：阶段={old_stage}，原因={reason or "无"}']
+            if restore_result.get('restored_lines'):
+                detail_parts.append(f'恢复库存行数：{len(restore_result["restored_lines"])}')
+            if changed_po_ids:
+                detail_parts.append(f'采购直发改公司仓库：{changed_po_ids}')
+
+            await OperationLogService.add_log(
+                db, action='cancel_order', order_id=order_id,
+                target_type='entrust_outsource_order', target_id=order_id,
+                detail='；'.join(detail_parts),
+                operator_id=operator_id,
+            )
+
+        else:
+            # ── 场景3: 进入退货流程 ──
+            order.status = ORDER_STATUS_RETURNING
+            order.updated_at = datetime.now()
+
+            # 取消采购直发记录（加工商需要退回我们再恢复，但采购直发部分直接取消）
+            changed_po_ids = await MaterialSupplyService.cancel_purchase_direct_for_order(db, order_id, updated_by=operator_id)
+
+            detail_parts = [f'撤单进入退货流程（加工商已收货）：阶段={old_stage}，原因={reason or "无"}']
+            if changed_po_ids:
+                detail_parts.append(f'采购直发取消：{changed_po_ids}')
+
+            await OperationLogService.add_log(
+                db, action='cancel_order', order_id=order_id,
+                target_type='entrust_outsource_order', target_id=order_id,
+                detail='；'.join(detail_parts),
+                operator_id=operator_id,
+            )
+
+        # 通知加工商
+        from module_entrust.service.chat_notify_service import ChatNotifyService
+        try:
+            notify_msg = f'【系统】工单 {order.order_no} 已被撤单'
+            if reason:
+                notify_msg += f'，原因：{reason}'
+            if scenario == 3:
+                notify_msg += '，请安排退回原料。'
+            ws = await ChatNotifyService.notify_order(
+                db, order,
+                actor_user_id=operator_id,
+                actor_side='our',
+                content=notify_msg,
+                event='cancel_order',
+            )
+            await db.commit()
+            await ChatNotifyService.push_after_commit(ws)
+        except Exception:
+            await db.commit()
+
+        return {
+            'id': order.id,
+            'order_no': order.order_no,
+            'old_stage': old_stage,
+            'status': order.status,
+            'scenario': scenario,
+        }
+
+    # ── 退货到货确认 ──────────────────────────────────────
+
+    @classmethod
+    async def confirm_return_received(
+        cls,
+        db: AsyncSession,
+        order_id: int,
+        operator_id: int,
+    ) -> dict:
+        """
+        场景3退货到货确认：恢复库存，关闭工单。
+        仅 returning 状态可操作。
+        """
+        order = await db.get(EntrustOutsourceOrder, order_id)
+        if not order:
+            raise ValueError('工单不存在')
+        if order.status != ORDER_STATUS_RETURNING:
+            raise ValueError('工单不在退货中状态，无法确认退货到货')
+
+        from module_entrust.service.material_supply_service import MaterialSupplyService
+        from module_entrust.service.operation_log_service import OperationLogService
+
+        # 恢复物料库/半成品库库存
+        restore_result = await MaterialSupplyService.restore_inventory_for_order(db, order_id)
+
+        # 关闭工单
+        order.status = ORDER_STATUS_CANCELLED
+        order.updated_at = datetime.now()
+
+        detail_parts = ['退货到货确认，库存已恢复，工单关闭']
+        if restore_result.get('restored_lines'):
+            detail_parts.append(f'恢复库存行数：{len(restore_result["restored_lines"])}')
+
+        await OperationLogService.add_log(
+            db, action='confirm_return', order_id=order_id,
+            target_type='entrust_outsource_order', target_id=order_id,
+            detail='；'.join(detail_parts),
+            operator_id=operator_id,
+        )
+
+        # 通知
+        from module_entrust.service.chat_notify_service import ChatNotifyService
+        try:
+            ws = await ChatNotifyService.notify_order(
+                db, order,
+                actor_user_id=operator_id,
+                actor_side='our',
+                content=f'【系统】工单 {order.order_no} 退货已确认到货，库存已恢复，工单已关闭。',
+                event='return_confirmed',
+            )
+            await db.commit()
+            await ChatNotifyService.push_after_commit(ws)
+        except Exception:
+            await db.commit()
+
+        return {
+            'id': order.id,
+            'order_no': order.order_no,
+            'status': ORDER_STATUS_CANCELLED,
+            'restored_lines': restore_result.get('restored_lines', []),
+        }
+

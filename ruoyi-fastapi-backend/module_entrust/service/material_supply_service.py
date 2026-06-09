@@ -985,3 +985,181 @@ class MaterialSupplyService:
             'split_details': split_details,
             'shipments': results,
         }
+
+    # ── 撤单库存恢复 ────────────────────────────────────────
+
+    @staticmethod
+    async def restore_inventory_for_order(db: AsyncSession, order_id: int) -> dict:
+        """
+        撤单时恢复已扣减的库存。
+        仅恢复 material_stock / semi_finished_stock 来源的发货数量。
+        采购直发的处理由 _cancel_purchase_direct_shipments 单独处理。
+        返回恢复明细。
+        """
+        # 查找该工单所有非取消状态的原料发货单
+        shipments = (await db.execute(
+            select(EntrustMaterialShipment).where(
+                EntrustMaterialShipment.order_id == order_id,
+                EntrustMaterialShipment.delivery_status != 'cancelled',
+            )
+        )).scalars().all()
+
+        if not shipments:
+            return {'restored_lines': [], 'total_shipments': 0}
+
+        shipment_ids = [s.id for s in shipments]
+        restored_lines = []
+
+        for ship in shipments:
+            lines = (await db.execute(
+                select(EntrustMaterialShipmentLine, EntrustOrderPart)
+                .join(EntrustOrderPart, EntrustOrderPart.id == EntrustMaterialShipmentLine.order_part_id)
+                .where(EntrustMaterialShipmentLine.shipment_id == ship.id)
+            )).all()
+
+            source_type = ship.source_type or 'material_stock'
+
+            for line, part in lines:
+                qty = int(line.qty or 0)
+                if qty <= 0:
+                    continue
+
+                if source_type == 'material_stock' and part.mold_code and part.part_no:
+                    # 恢复物料库存：找到对应物料记录加回
+                    material_rows = await MaterialDao.get_stock_by_mold_part_no(db, part.mold_code, part.part_no)
+                    if material_rows:
+                        # 优先恢复到第一个有库存的记录
+                        remaining = qty
+                        for mr in material_rows:
+                            if remaining <= 0:
+                                break
+                            mat_obj = (await db.execute(
+                                select(Material).where(Material.id == mr['id'])
+                            )).scalar_one_or_none()
+                            if not mat_obj:
+                                continue
+                            restore_amt = remaining
+                            mat_obj.stock_quantity = float(mat_obj.stock_quantity or 0) + restore_amt
+                            remaining -= restore_amt
+                            if remaining <= 0:
+                                break
+                        # 如果还有剩余未恢复的，找任意物料记录恢复
+                        if remaining > 0 and material_rows:
+                            mat_obj = (await db.execute(
+                                select(Material).where(Material.id == material_rows[0]['id'])
+                            )).scalar_one_or_none()
+                            if mat_obj:
+                                mat_obj.stock_quantity = float(mat_obj.stock_quantity or 0) + remaining
+                    restored_lines.append({
+                        'shipment_id': ship.id,
+                        'order_part_id': part.id,
+                        'part_no': part.part_no,
+                        'qty': qty,
+                        'source_type': source_type,
+                        'action': 'material_stock_restored',
+                    })
+
+                elif source_type == 'semi_finished_stock' and part.mold_code and part.part_no:
+                    # 恢复半成品库存
+                    inv_rows = (await db.execute(
+                        select(PartInventory).where(
+                            PartInventory.inventory_type == 'semi_finished',
+                            func.upper(func.trim(PartInventory.mold_no)) == func.upper(func.trim(part.mold_code)),
+                            func.upper(func.trim(PartInventory.part_no)) == func.upper(func.trim(part.part_no)),
+                        ).order_by(PartInventory.id.asc())
+                    )).scalars().all()
+                    if inv_rows:
+                        # 优先恢复到第一个可用记录
+                        inv_rows[0].quantity = float(inv_rows[0].quantity or 0) + qty
+                        if inv_rows[0].inventory_status == 'depleted':
+                            inv_rows[0].inventory_status = 'available'
+                    else:
+                        # 没找到已有记录，记录未恢复
+                        restored_lines.append({
+                            'shipment_id': ship.id,
+                            'order_part_id': part.id,
+                            'part_no': part.part_no,
+                            'qty': qty,
+                            'source_type': source_type,
+                            'action': 'semi_finished_no_existing_row',
+                        })
+                        continue
+                    restored_lines.append({
+                        'shipment_id': ship.id,
+                        'order_part_id': part.id,
+                        'part_no': part.part_no,
+                        'qty': qty,
+                        'source_type': source_type,
+                        'action': 'semi_finished_stock_restored',
+                    })
+
+            # 标记发货单为已取消
+            ship.delivery_status = 'cancelled'
+
+        return {
+            'restored_lines': restored_lines,
+            'total_shipments': len(shipments),
+        }
+
+    @staticmethod
+    async def cancel_purchase_direct_for_order(db: AsyncSession, order_id: int, updated_by: int = 0) -> list[int]:
+        """
+        撤单时处理采购直发：将 PurchaseDirectDelivery 标记取消，
+        对应采购订单 receive_mode 改回 company_warehouse。
+        返回受影响的采购订单 ID 列表。
+        """
+        # 通过委外工单号查找采购直发记录
+        order = (await db.execute(
+            select(EntrustOutsourceOrder).where(EntrustOutsourceOrder.id == order_id)
+        )).scalar_one_or_none()
+        if not order:
+            return []
+
+        # 查找关联的采购直发记录
+        direct_rows = (await db.execute(
+            select(PurchaseDirectDelivery).where(
+                PurchaseDirectDelivery.external_order_no == order.order_no,
+                PurchaseDirectDelivery.source_type == 'entrust_outsource',
+                PurchaseDirectDelivery.status == 'shipping',
+                func.coalesce(PurchaseDirectDelivery.is_deleted, 0) != 1,
+            )
+        )).scalars().all()
+
+        if not direct_rows:
+            return []
+
+        purchase_order_ids = list(set(d.purchase_order_id for d in direct_rows if d.purchase_order_id))
+        direct_ids = [d.id for d in direct_rows]
+
+        now = datetime.now()
+        reason = f'委外撤单，采购直送取消 - {order.order_no}'
+
+        # 取消采购直发记录
+        for dd in direct_rows:
+            dd.status = 'cancelled'
+            dd.updated_by = updated_by
+            dd.updated_at = now
+            dd.remark = (dd.remark or '') + f'；{reason}'
+
+        # 将采购订单收货方式改回公司仓库
+        if purchase_order_ids:
+            from sqlalchemy import update, case
+            await db.execute(
+                update(PurchaseOrder).where(PurchaseOrder.id.in_(purchase_order_ids)).values(
+                    receive_mode='company_warehouse',
+                    receive_party_type='company',
+                    receive_party_id=None,
+                    receive_party_name=None,
+                    updated_by=updated_by,
+                    updated_at=now,
+                    remark=case(
+                        (
+                            func.coalesce(func.nullif(func.trim(PurchaseOrder.remark), ''), '') != '',
+                            func.concat(PurchaseOrder.remark, '；', reason),
+                        ),
+                        else_=reason,
+                    ),
+                )
+            )
+
+        return purchase_order_ids

@@ -4,6 +4,7 @@
          <el-form-item label="状态">
             <el-select v-model="queryParams.status" placeholder="全部" clearable style="width:140px">
                <el-option label="进行中" value="open" />
+               <el-option label="退货中" value="returning" />
                <el-option label="已结案" value="closed" />
                <el-option label="已拒绝" value="rejected" />
                <el-option label="已取消" value="cancelled" />
@@ -55,6 +56,7 @@
             <template #default="scope">
                <el-tag v-if="scope.row.status === 'rejected'" type="danger" size="small">已拒绝</el-tag>
                <el-tag v-else-if="scope.row.status === 'cancelled'" type="danger" size="small">已取消</el-tag>
+               <el-tag v-else-if="scope.row.status === 'returning'" type="warning" size="small">退货中</el-tag>
                <el-tag v-else :type="scope.row.stage === 'delivered' ? 'success' : 'warning'" size="small">
                   {{ displayStatus(scope.row) }}
                </el-tag>
@@ -65,11 +67,13 @@
                {{ scope.row.created_at ? scope.row.created_at.replace('T', ' ').substring(0, 19) : '-' }}
             </template>
          </el-table-column>
-         <el-table-column label="操作" align="center" width="280">
+         <el-table-column label="操作" align="center" width="340">
             <template #default="scope">
                <el-button link type="primary" icon="View" @click="openPreview(scope.row)">预览</el-button>
                <el-button link type="primary" icon="Download" @click="exportOrderPdf(scope.row)">导出工单</el-button>
                <el-button v-if="canShowSupplyBtn(scope.row)" link type="warning" icon="Box" @click="openSupplyDialog(scope.row)">供料处理</el-button>
+               <el-button v-if="canCancelOrder(scope.row)" link type="danger" icon="CircleClose" @click="openCancelDialog(scope.row)">撤单</el-button>
+               <el-button v-if="canConfirmReturn(scope.row)" link type="success" icon="CircleCheck" @click="handleConfirmReturn(scope.row)">退货到货</el-button>
             </template>
          </el-table-column>
       </el-table>
@@ -239,6 +243,37 @@
             <el-button type="primary" :loading="supplySubmitting" :disabled="!hasShipLines" @click="submitSupply">确认发货</el-button>
          </template>
       </el-dialog>
+
+      <!-- 撤单对话框 -->
+      <el-dialog title="撤单" v-model="cancelOpen" width="600px" append-to-body destroy-on-close>
+         <el-descriptions :column="2" border class="mb8">
+            <el-descriptions-item label="工单号">{{ cancelRow?.order_no }}</el-descriptions-item>
+            <el-descriptions-item label="供应商">{{ cancelRow?.supplier_name }}</el-descriptions-item>
+            <el-descriptions-item label="当前阶段">{{ displayStatus(cancelRow) }}</el-descriptions-item>
+            <el-descriptions-item label="委外类型">
+               <el-tag v-if="cancelRow?.outsource_type === 'operation'" type="warning" size="small">工序委外</el-tag>
+               <el-tag v-else-if="cancelRow?.outsource_type === 'mold'" type="success" size="small">模具委外</el-tag>
+               <el-tag v-else type="primary" size="small">零件委外</el-tag>
+            </el-descriptions-item>
+         </el-descriptions>
+
+         <el-alert v-if="cancelInfo" :type="cancelInfo.can_cancel ? 'warning' : 'error'" :closable="false" class="mb8" show-icon>
+            <template #title>{{ cancelInfo.message }}</template>
+         </el-alert>
+
+         <el-form v-if="cancelInfo?.can_cancel" label-width="80px" style="margin-top:12px">
+            <el-form-item label="撤单原因">
+               <el-input v-model="cancelReason" type="textarea" :rows="3" placeholder="请输入撤单原因" maxlength="500" show-word-limit />
+            </el-form-item>
+         </el-form>
+
+         <template #footer>
+            <el-button @click="cancelOpen = false">取消</el-button>
+            <el-button v-if="cancelInfo?.can_cancel" type="danger" :loading="cancelSubmitting" @click="submitCancel">
+               {{ cancelInfo?.scenario === 3 ? '确认撤单（进入退货流程）' : '确认撤单' }}
+            </el-button>
+         </template>
+      </el-dialog>
    </div>
 </template>
 
@@ -247,6 +282,7 @@ import { ref, computed, getCurrentInstance, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { listOrder } from '@/api/entrust/order'
 import { getSupplyInfo, createSupplyShipment } from '@/api/entrust/materialSupply'
+import { cancelEntrustOrder, getCancelInfo, confirmReturnReceived } from '@/api/entrust/fulfillment'
 import { displayOrderStatus } from '@/utils/entrustOrder'
 
 const { proxy } = getCurrentInstance()
@@ -585,6 +621,75 @@ async function submitSupply() {
       // error handled by interceptor
    } finally {
       supplySubmitting.value = false
+   }
+}
+
+// ---- 撤单 ----
+const cancelOpen = ref(false)
+const cancelRow = ref(null)
+const cancelInfo = ref(null)
+const cancelReason = ref('')
+const cancelSubmitting = ref(false)
+
+function canCancelOrder(row) {
+   if (row.status !== 'open') return false
+   // shipping/delivered 不允许撤单，其他阶段由后端判断场景
+   return !['shipping', 'delivered'].includes(row.stage)
+}
+
+function canConfirmReturn(row) {
+   return row.status === 'returning'
+}
+
+async function handleConfirmReturn(row) {
+   try {
+      await proxy.$modal.confirm(`确认工单 ${row.order_no} 的退货原料已到货？确认后将恢复库存并关闭工单。`)
+      const res = await confirmReturnReceived(row.id)
+      proxy.$modal.msgSuccess(res.msg || '退货到货已确认，库存已恢复')
+      getList()
+   } catch (e) {
+      // cancelled or error
+   }
+}
+
+async function openCancelDialog(row) {
+   cancelRow.value = row
+   cancelReason.value = ''
+   cancelInfo.value = null
+   cancelOpen.value = true
+   try {
+      const res = await getCancelInfo(row.id)
+      cancelInfo.value = res.data || {}
+   } catch (e) {
+      // fallback
+      const stage = row.stage
+      if (stage === 'pending_accept' || stage === 'accepted') {
+         cancelInfo.value = { can_cancel: true, scenario: 1, message: '当前阶段可直接撤单，撤单后将通知加工商。' }
+      } else if (stage === 'material_receiving') {
+         cancelInfo.value = { can_cancel: true, scenario: 2, message: '已发货但加工商尚未确认收货，撤单后将立即恢复库存。' }
+      } else if (stage === 'producing') {
+         cancelInfo.value = { can_cancel: true, scenario: 3, message: '加工商已确认收货，撤单后工单进入退货流程，待退货到货后恢复库存。' }
+      } else {
+         cancelInfo.value = { can_cancel: false, message: '当前阶段不允许撤单。' }
+      }
+   }
+}
+
+async function submitCancel() {
+   if (!cancelReason.value.trim()) {
+      proxy.$modal.msgWarning('请填写撤单原因')
+      return
+   }
+   cancelSubmitting.value = true
+   try {
+      await cancelEntrustOrder(cancelRow.value.id, { reason: cancelReason.value })
+      proxy.$modal.msgSuccess('撤单成功')
+      cancelOpen.value = false
+      getList()
+   } catch (e) {
+      // error handled by interceptor
+   } finally {
+      cancelSubmitting.value = false
    }
 }
 

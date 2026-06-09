@@ -4,6 +4,7 @@ ORDER_STATUS_OPEN = 'open'
 ORDER_STATUS_CLOSED = 'closed'
 ORDER_STATUS_CANCELLED = 'cancelled'
 ORDER_STATUS_REJECTED = 'rejected'
+ORDER_STATUS_RETURNING = 'returning'
 
 ORDER_STAGES = (
     'pending_accept',
