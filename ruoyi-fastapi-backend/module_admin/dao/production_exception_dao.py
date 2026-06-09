@@ -1,8 +1,9 @@
 from datetime import datetime
 
-from sqlalchemy import case, delete, or_, select, text, update
+from sqlalchemy import delete, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from config.database import async_engine
 from module_admin.entity.do.production_exception_do import ProductionException
 from module_admin.entity.vo.production_exception_vo import ProductionExceptionListQueryModel, ProductionExceptionModel
 
@@ -12,7 +13,7 @@ class ProductionExceptionDao:
 
     _schema_ready = False
     _schema_ready_version = 0
-    _required_schema_version = 3
+    _required_schema_version = 5
 
     @classmethod
     async def ensure_schema(cls, db: AsyncSession) -> None:
@@ -44,6 +45,7 @@ class ProductionExceptionDao:
             "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS need_plan INTEGER",
             "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS repair_order_id BIGINT",
             "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS created_by BIGINT",
+            "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS attachments TEXT",
             "CREATE INDEX IF NOT EXISTS idx_prod_exception_created_by ON production_exception (created_by, source_type)",
             """
             UPDATE production_exception
@@ -56,8 +58,21 @@ class ProductionExceptionDao:
             "CREATE INDEX IF NOT EXISTS idx_prod_exception_source_line ON production_exception (related_doc_type, related_doc_id, related_doc_line_id)",
             "CREATE INDEX IF NOT EXISTS idx_prod_exception_status_source ON production_exception (status, source_type)",
         ]
-        for statement in statements:
-            await db.execute(text(statement))
+        async with async_engine.begin() as conn:
+            for statement in statements:
+                await conn.execute(text(statement))
+            result = await conn.execute(
+                text(
+                    """
+                    SELECT 1
+                    FROM information_schema.columns
+                    WHERE table_name = 'production_exception'
+                      AND column_name = 'attachments'
+                    """
+                )
+            )
+            if result.first() is None:
+                raise RuntimeError('production_exception.attachments column was not created')
         cls._schema_ready = True
         cls._schema_ready_version = cls._required_schema_version
 
@@ -161,19 +176,6 @@ class ProductionExceptionDao:
             statement = statement.where(ProductionException.source_type.in_(allowed_source_types))
         statement = (
             statement.order_by(
-                case(
-                    (ProductionException.status == 'open', 0),
-                    (ProductionException.status == 'processing', 1),
-                    (ProductionException.status == 'closed', 2),
-                    else_=3,
-                ),
-                case(
-                    (ProductionException.level == 'urgent', 0),
-                    (ProductionException.level == 'important', 1),
-                    (ProductionException.level == 'normal', 2),
-                    else_=3,
-                ),
-                ProductionException.lastmodified.desc(),
                 ProductionException.created_at.desc(),
                 ProductionException.id.desc(),
             )

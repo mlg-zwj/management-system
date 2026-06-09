@@ -67,6 +67,7 @@ class ProductionExceptionModel(BaseModel):
     status: str | None = Field(default=None, description='Status')
     handler: str | None = Field(default=None, description='Handler')
     resolution: str | None = Field(default=None, description='Resolution')
+    attachments: str | None = Field(default=None, description='Exception attachments')
     created_at: datetime | None = Field(default=None, description='Created at')
     closed_at: datetime | None = Field(default=None, description='Closed at')
     source: str | None = Field(default=None, description='Source')
@@ -124,6 +125,7 @@ class ProductionExceptionSaveModel(BaseModel):
     need_remold: int | None = Field(default=None, description='Need remold')
     need_plan: int | None = Field(default=None, description='Need scheduling')
     machine_fault_detail: ProductionExceptionMachineFaultSaveModel | None = Field(default=None, description='Machine fault detail')
+    attachments: str | None = Field(default=None, description='Exception attachments')
 
 
 class ExceptionCenterQueryModel(BaseModel):
@@ -254,3 +256,4 @@ class ProductionExceptionActionModel(BaseModel):
     need_remold: int | None = Field(default=None, description='Need remold')
     need_plan: int | None = Field(default=None, description='Need scheduling')
     machine_fault_detail: ProductionExceptionMachineFaultSaveModel | None = Field(default=None, description='Machine fault detail')
+    attachments: str | None = Field(default=None, description='Exception attachments')
