@@ -583,6 +583,7 @@ class ProductionExceptionService:
             handle_type=handle_type,
             status=cls._resolve_initial_status(handle_type),
             resolution=cls._resolve_initial_resolution(handle_type),
+            attachments=cls._clean_text(payload.attachments) or None,
             source='manual',
             created_by=current_user_id,
             created_at=now,
@@ -618,7 +619,13 @@ class ProductionExceptionService:
                 'owner_dept': model.owner_dept,
                 'owner_user': model.owner_user,
                 'content': description,
-                'evidence': {'handleType': handle_type, 'needRepair': payload.need_repair, 'needRemold': payload.need_remold, 'needPlan': payload.need_plan},
+                'evidence': {
+                    'handleType': handle_type,
+                    'needRepair': payload.need_repair,
+                    'needRemold': payload.need_remold,
+                    'needPlan': payload.need_plan,
+                    'attachments': model.attachments,
+                },
                 'created_at': now,
             },
             operator=model.owner_user or model.handler or '系统',
@@ -864,6 +871,7 @@ class ProductionExceptionService:
             'description': description,
             'est_hours': payload.est_hours,
             'handle_type': handle_type,
+            'attachments': cls._clean_text(payload.attachments) or None,
         }
 
         before_status = getattr(row, 'status', None)
@@ -920,6 +928,7 @@ class ProductionExceptionService:
                     'needRepair': payload.need_repair,
                     'needRemold': payload.need_remold,
                     'needPlan': payload.need_plan,
+                    'attachments': update_payload['attachments'],
                 },
                 'created_at': datetime.now(),
             },
@@ -1316,7 +1325,7 @@ class ProductionExceptionService:
                 JOIN purchase_supplier_arrival_confirm h ON h.id = d.arrival_confirm_id
                 JOIN purchase_supplier_delivery_detail sd ON sd.id = d.delivery_detail_id
                 LEFT JOIN part p ON p.part_no = sd.part_no AND (p.mold_no = sd.mold_no OR sd.mold_no IS NULL)
-                WHERE h.arrival_confirm_no = :doc_no
+                WHERE (h.arrival_confirm_no = :doc_no OR h.delivery_no = :doc_no)
                   AND COALESCE(h.is_deleted, 0) = 0
                   AND (:mold_no = '' OR COALESCE(sd.mold_no, '') = :mold_no)
                   AND (:part_no = '' OR COALESCE(sd.part_no, '') = :part_no)
@@ -1595,6 +1604,7 @@ class ProductionExceptionService:
             abnormal_stage=abnormal_stage,
             abnormal_type=abnormal_type,
             abnormal_desc=cls._clean_text(getattr(row, 'description', None)) or 'Exception linked repair order',
+            evidence_files=cls._clean_text(getattr(row, 'attachments', None)) or None,
             priority=priority,
             repair_level=repair_level,
             responsible_dept_id=payload.responsible_dept_id,

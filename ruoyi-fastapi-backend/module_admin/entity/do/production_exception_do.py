@@ -47,6 +47,7 @@ class ProductionException(Base):
     status = Column(String(32), nullable=True, comment='status')
     handler = Column(String(100), nullable=True, comment='handler')
     resolution = Column(Text, nullable=True, comment='resolution')
+    attachments = Column(Text, nullable=True, comment='exception attachments')
     created_at = Column(DateTime, nullable=True, default=datetime.now, comment='created at')
     closed_at = Column(DateTime, nullable=True, comment='closed at')
     source = Column(String(20), nullable=True, comment='source')
