@@ -9,6 +9,7 @@ from common.aspect.db_seesion import DBSessionDependency
 from common.aspect.interface_auth import UserInterfaceAuthDependency
 from common.aspect.pre_auth import CurrentUserDependency, PreAuthDependency
 from common.enums import BusinessType
+from common.constant import with_exception_form_read_perms
 from common.router import APIRouterPro
 from common.vo import DataResponseModel, DynamicResponseModel, PageResponseModel, ResponseBaseModel
 from module_admin.entity.vo.mold_import_task_vo import MoldImportTaskLaunchResultModel, MoldImportTaskProgressModel
@@ -28,7 +29,7 @@ mold_controller = APIRouterPro(
     '/list',
     summary='获取模具分页列表接口',
     response_model=PageResponseModel[MoldModel],
-    dependencies=[UserInterfaceAuthDependency('system:mold:list')],
+    dependencies=[UserInterfaceAuthDependency(with_exception_form_read_perms('system:mold:list'))],
 )
 async def get_system_mold_list(
     request: Request,

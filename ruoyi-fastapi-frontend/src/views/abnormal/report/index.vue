@@ -4,8 +4,8 @@
       <div class="toolbar">
         <div class="toolbar-left">
           <div>
-            <div class="page-title">异常上报</div>
-            <div class="page-subtitle">统一承接采购、仓库、委外、生产、试模、装配等异常，上报后进入异常中心汇总。</div>
+            <div class="page-title">{{ pageTitleText }}</div>
+            <div class="page-subtitle">{{ pageSubtitleText }}</div>
           </div>
           <el-tag v-if="activeCount > 0" type="danger" effect="dark">{{ activeCount }} 项需跟进</el-tag>
           <el-tag v-else type="success" effect="dark">全部已处理</el-tag>
@@ -23,7 +23,13 @@
           <el-select v-model="filterType" placeholder="异常类型" clearable style="width: 156px">
             <el-option v-for="item in typeOptions" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
-          <el-select v-model="filterSource" placeholder="异常来源" clearable style="width: 156px">
+          <el-select
+            v-if="!lockSourceType"
+            v-model="filterSource"
+            placeholder="异常来源"
+            clearable
+            style="width: 156px"
+          >
             <el-option v-for="item in sourceTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
           <el-select
@@ -51,7 +57,7 @@
             <el-option v-for="item in filterPartOptions" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
           <el-button @click="loadData">刷新</el-button>
-          <el-button type="primary" @click="openAddDialog" v-hasPermi="['production:exception:add']">上报异常</el-button>
+          <el-button type="primary" @click="openAddDialog" v-hasPermi="exceptionAddPerms">上报异常</el-button>
         </div>
       </div>
     </el-card>
@@ -138,36 +144,38 @@
           <template #default="{ row }">
             <el-button link type="primary" @click="showDetail(row)">详情</el-button>
             <el-button
+              v-if="!processorMode"
               link
               type="primary"
               @click="openEditDialog(row)"
-              v-hasPermi="['production:exception:handle']"
+              v-hasPermi="exceptionHandlePerms"
             >
               修改
             </el-button>
             <el-button
-              v-if="row.status === 'open'"
+              v-if="!processorMode && row.status === 'open'"
               link
               type="warning"
               @click="openActionDialog(row, 'process')"
-              v-hasPermi="['production:exception:handle']"
+              v-hasPermi="exceptionHandlePerms"
             >
               处理
             </el-button>
             <el-button
-              v-if="row.status === 'processing'"
+              v-if="!processorMode && row.status === 'processing'"
               link
               type="success"
               @click="openActionDialog(row, 'close')"
-              v-hasPermi="['production:exception:handle']"
+              v-hasPermi="exceptionHandlePerms"
             >
               关闭
             </el-button>
             <el-button
+              v-if="!processorMode"
               link
               type="danger"
               @click="handleDelete(row)"
-              v-hasPermi="['production:exception:handle']"
+              v-hasPermi="exceptionHandlePerms"
             >
               删除
             </el-button>
@@ -182,8 +190,14 @@
         <el-row :gutter="16">
           <el-col :span="12">
             <el-form-item label="异常环节" prop="sourceType">
-              <el-select v-model="addForm.sourceType" style="width: 100%" placeholder="请选择异常环节" @change="handleSourceTypeChange">
-                <el-option v-for="item in sourceTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
+              <el-select
+                v-model="addForm.sourceType"
+                style="width: 100%"
+                placeholder="请选择异常环节"
+                :disabled="lockSourceType"
+                @change="handleSourceTypeChange"
+              >
+                <el-option v-for="item in addFormSourceTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
               </el-select>
             </el-form-item>
           </el-col>
@@ -490,7 +504,7 @@
             type="primary"
             :loading="saving"
             @click="submitAdd"
-            v-hasPermi="[addDialogMode === 'edit' ? 'production:exception:handle' : 'production:exception:add']"
+            v-hasPermi="addDialogMode === 'edit' ? exceptionHandlePerms : exceptionAddPerms"
           >
             {{ addDialogSubmitText }}
           </el-button>
@@ -524,7 +538,7 @@
       <template #footer>
         <div class="dialog-footer">
           <el-button @click="actionDialogVisible = false">取消</el-button>
-          <el-button type="primary" :loading="saving" @click="submitAction" v-hasPermi="['production:exception:handle']">
+          <el-button type="primary" :loading="saving" @click="submitAction" v-hasPermi="exceptionHandlePerms">
             提交
           </el-button>
         </div>
@@ -656,9 +670,52 @@ import {
 import { buildAutoFlowNodes, buildAutoProcessingSummary, buildWorkOrderRouteTarget } from './autoProcessingSummary'
 import { buildPartOptionsByWorkOrder, buildWorkOrderOptions } from './workOrderSelector'
 
+const props = defineProps({
+  pageTitle: { type: String, default: '' },
+  pageSubtitle: { type: String, default: '' },
+  defaultSourceType: { type: String, default: '' },
+  fixedSourceType: { type: String, default: '' },
+  lockSourceType: { type: Boolean, default: false },
+  defaultRelatedDocType: { type: String, default: '' },
+  outsourcingMode: { type: Boolean, default: false },
+  processorMode: { type: Boolean, default: false }
+})
+
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+
+const pageTitleText = computed(() => {
+  return props.pageTitle || '异常上报'
+})
+
+const pageSubtitleText = computed(() => {
+  return (
+    props.pageSubtitle ||
+    '统一承接采购、仓库、委外、生产、试模、装配等异常，上报后进入异常中心汇总。'
+  )
+})
+
+const exceptionAddPerms = computed(() => {
+  if (props.outsourcingMode) {
+    return ['production:exception:add', 'entrust:exception:list', 'entrust:exception:our']
+  }
+  return ['production:exception:add']
+})
+
+const exceptionHandlePerms = computed(() => {
+  if (props.outsourcingMode) {
+    return ['production:exception:handle', 'entrust:exception:our']
+  }
+  return ['production:exception:handle']
+})
+
+const addFormSourceTypeOptions = computed(() => {
+  if (props.lockSourceType && props.fixedSourceType) {
+    return sourceTypeOptions.filter((item) => item.value === props.fixedSourceType)
+  }
+  return sourceTypeOptions
+})
 
 const loading = ref(false)
 const saving = ref(false)
@@ -1143,7 +1200,13 @@ function defaultOwnerDept(sourceType) {
 }
 
 function createEmptyAddForm() {
-  const sourceType = queryText('sourceType', 'source_type') || 'manual'
+  const sourceType =
+    queryText('sourceType', 'source_type') ||
+    props.defaultSourceType ||
+    (props.lockSourceType ? props.fixedSourceType : '') ||
+    'manual'
+  const relatedDocType =
+    queryText('relatedDocType', 'related_doc_type') || props.defaultRelatedDocType || ''
   return {
     sourceType,
     sourceModule: queryText('sourceModule', 'source_module'),
@@ -1156,8 +1219,8 @@ function createEmptyAddForm() {
     moldNo: queryText('moldNo', 'mold_no'),
     drawingNo: queryText('drawingNo', 'drawing_no'),
     drawingVersion: queryText('drawingVersion', 'drawing_version'),
-    relatedDocType: queryText('relatedDocType', 'related_doc_type'),
-    relatedDocNo: queryText('relatedDocNo', 'related_doc_no'),
+    relatedDocType,
+    relatedDocNo: queryText('relatedDocNo', 'related_doc_no', 'order_no'),
     relatedDocId: undefined,
     relatedDocLineId: undefined,
     affectedQty: undefined,
@@ -1454,9 +1517,14 @@ async function loadWorkOrderOptions() {
 }
 
 async function loadDeptOptions() {
-  const response = await listDept({ status: '0' })
-  deptRows.value = response.data || []
-  deptOptions.value = buildDeptTree(deptRows.value)
+  try {
+    const response = await listDept({ status: '0' })
+    deptRows.value = response.data || []
+    deptOptions.value = buildDeptTree(deptRows.value)
+  } catch {
+    deptRows.value = []
+    deptOptions.value = []
+  }
 }
 
 async function loadOwnerUserOptions(ownerDept = addForm.ownerDept) {
@@ -1476,6 +1544,8 @@ async function loadOwnerUserOptions(ownerDept = addForm.ownerDept) {
         userId: item.userId ?? item.user_id
       }
     }).filter((item) => item.value)
+  } catch {
+    ownerUserOptions.value = []
   } finally {
     ownerUserLoading.value = false
   }
@@ -1486,6 +1556,8 @@ async function loadProjectOptions() {
   try {
     const response = await listProject({ pageNum: 1, pageSize: 1000 })
     projectRows.value = response.rows || []
+  } catch {
+    projectRows.value = []
   } finally {
     projectLoading.value = false
   }
@@ -1498,6 +1570,8 @@ async function loadMoldOptions(projectId = addForm.projectId) {
     if (projectId) params.projectId = projectId
     const response = await listMold(params)
     moldRows.value = response.rows || []
+  } catch {
+    moldRows.value = []
   } finally {
     moldLoading.value = false
   }
@@ -1794,6 +1868,9 @@ async function handleSourceTypeChange(value) {
     addForm.relatedDocType = 'purchase_order'
     await loadPurchaseOrderOptions()
   }
+  if (value === 'outsourcing' && !addForm.relatedDocType) {
+    addForm.relatedDocType = props.defaultRelatedDocType || 'outsourcing_order'
+  }
 }
 
 async function loadData() {
@@ -1805,7 +1882,7 @@ async function loadData() {
       status: filterStatus.value && filterStatus.value !== 'all' ? filterStatus.value : undefined,
       level: filterLevel.value || undefined,
       type: filterType.value || undefined,
-      sourceType: filterSource.value || undefined,
+      sourceType: filterSource.value || props.fixedSourceType || undefined,
       moldNo: cleanText(filterMoldNo.value) || undefined,
       partNo: cleanText(filterPartNo.value) || undefined
     })
@@ -1932,11 +2009,21 @@ function resetActionForm(row = null) {
   actionFormRef.value?.clearValidate?.()
 }
 
+async function loadAddDialogOptions() {
+  const tasks = [loadDeptOptions(), loadProjectOptions()]
+  if (props.outsourcingMode) {
+    tasks.push(loadMoldOptions())
+  } else {
+    tasks.push(loadEquipmentOptions(), loadWorkOrderOptions(), loadPurchaseOrderOptions())
+  }
+  await Promise.all(tasks)
+}
+
 async function openAddDialog() {
   addDialogMode.value = 'create'
   editingExceptionId.value = undefined
   resetAddForm()
-  await Promise.all([loadDeptOptions(), loadProjectOptions(), loadEquipmentOptions(), loadWorkOrderOptions(), loadPurchaseOrderOptions()])
+  await loadAddDialogOptions()
   await hydrateSelectedContext()
   addDialogVisible.value = true
 }
@@ -1946,7 +2033,7 @@ async function openEditDialog(row) {
   editingExceptionId.value = row.id
   const response = await getProductionException(row.id)
   const detail = normalizeRow(response.data || row)
-  await Promise.all([loadDeptOptions(), loadProjectOptions(), loadEquipmentOptions(), loadWorkOrderOptions(), loadPurchaseOrderOptions()])
+  await loadAddDialogOptions()
   fillAddFormFromRow(detail)
   await hydrateSelectedContext()
   addFormRef.value?.clearValidate?.()
@@ -2053,11 +2140,32 @@ function handleDelete(row) {
     .catch(() => {})
 }
 
-onMounted(() => {
+onMounted(async () => {
   filterType.value = queryText('type', 'exceptionType', 'exception_type')
-  loadWorkOrderOptions()
-  loadFilterMoldOptions()
-  loadData()
+  if (props.fixedSourceType) {
+    filterSource.value = props.fixedSourceType
+  }
+  if (!props.outsourcingMode) {
+    loadWorkOrderOptions()
+    loadFilterMoldOptions()
+  }
+  await loadData()
+  const exceptionId = queryText('exception_id', 'exceptionId')
+  if (exceptionId) {
+    const target = rows.value.find((item) => String(item.id) === String(exceptionId))
+    if (target) {
+      await showDetail(target)
+    } else {
+      try {
+        const response = await getProductionException(exceptionId)
+        if (response.data) {
+          await showDetail(normalizeRow(response.data))
+        }
+      } catch {
+        // ignore invalid deep-link
+      }
+    }
+  }
 })
 </script>
 

@@ -37,7 +37,14 @@ export function getSystemMessageNav(extra, isProcessor) {
         return { path: '/outsource/product-ship' }
       case 'exception_create':
       case 'exception_resolve':
-        return { path: '/outsource/processor-exception', query: q({ order_id: orderId, exception_id: exceptionId }) }
+        return {
+          path: '/outsource/processor-exception',
+          query: q({
+            order_id: orderId,
+            exception_id: exceptionId,
+            related_doc_no: ex.order_no ?? ex.orderNo ?? ex.related_doc_no ?? ex.relatedDocNo
+          })
+        }
       default:
         return null
     }
@@ -58,7 +65,14 @@ export function getSystemMessageNav(extra, isProcessor) {
       return { path: '/outsource/product-receipt' }
     case 'exception_create':
     case 'exception_resolve':
-      return { path: '/outsource/our-exception', query: q({ order_id: orderId, exception_id: exceptionId }) }
+      return {
+        path: '/outsource/our-exception',
+        query: q({
+          order_id: orderId,
+          exception_id: exceptionId,
+          related_doc_no: ex.order_no ?? ex.orderNo ?? ex.related_doc_no ?? ex.relatedDocNo
+        })
+      }
     default:
       return null
   }
