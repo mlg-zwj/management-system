@@ -1,6 +1,7 @@
 """
 委外加工 — 项目管理 Service
 """
+import json
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Optional
@@ -87,6 +88,108 @@ class ProjectService:
         if mold_map:
             return next(iter(mold_map.values())).name or ''
         return ''
+
+    @staticmethod
+    async def _resolve_accounting_process_display(
+        db: AsyncSession,
+        part: EntrustPart,
+        mold: EntrustMold | None,
+        code_map: dict[str, dict],
+    ) -> str | None:
+        from module_admin.entity.do.mold_do import Mold
+        from module_admin.entity.do.part_do import Part
+        from module_admin.service.part_service import PartService
+
+        raw_process = str(part.accounting_process or '').strip()
+        route_code = PartService._resolve_process_text_code_route(raw_process)
+        if route_code:
+            return route_code
+
+        raw_codes = ProcessService.parse_route_codes(raw_process)
+        if raw_codes and all(code in code_map for code in raw_codes):
+            return '-'.join(raw_codes)
+
+        mold_no = str(getattr(mold, 'name', '') or '').strip()
+        part_no = str(part.part_no or '').strip()
+        if not mold_no or not part_no:
+            return route_code
+
+        normal_part = (
+            await db.execute(
+                select(Part)
+                .outerjoin(Mold, Mold.id == Part.mold_id)
+                .where(
+                    Part.part_no == part_no,
+                    ((Part.mold_no == mold_no) | (Mold.mold_no == mold_no)),
+                    Part.is_deleted == 0,
+                )
+                .order_by(Part.id.desc())
+            )
+        ).scalars().first()
+        if not normal_part:
+            return await ProjectService._resolve_method_ids_code_route(
+                db, part.process_method_ids, code_map, PartService,
+            )
+        normal_route = await PartService.resolve_part_process_code_route(db, normal_part)
+        if normal_route:
+            return normal_route
+        return await ProjectService._resolve_method_ids_code_route(
+            db, part.process_method_ids, code_map, PartService,
+        )
+
+    @staticmethod
+    async def _resolve_method_ids_code_route(
+        db: AsyncSession,
+        process_method_ids,
+        code_map: dict[str, dict],
+        part_service,
+    ) -> str | None:
+        from module_entrust.entity.do.entrust_do import EntrustProcessMethod
+
+        method_ids = ProjectService._normalize_process_method_ids(process_method_ids)
+        if not method_ids:
+            return None
+
+        rows = (
+            await db.execute(select(EntrustProcessMethod).where(EntrustProcessMethod.id.in_(method_ids)))
+        ).scalars().all()
+        method_name_map = {int(row.id): row.name for row in rows}
+        name_to_code = {
+            str(info.get('name') or '').strip(): code
+            for code, info in code_map.items()
+            if str(info.get('name') or '').strip()
+        }
+
+        codes: list[str] = []
+        for method_id in method_ids:
+            method_name = method_name_map.get(method_id)
+            code = name_to_code.get(str(method_name or '').strip()) or part_service._map_known_process_token(method_name)
+            if code:
+                codes.append(code)
+        return '-'.join(codes) if codes else None
+
+    @staticmethod
+    def _normalize_process_method_ids(process_method_ids) -> list[int]:
+        if not process_method_ids:
+            return []
+        raw_value = process_method_ids
+        if isinstance(raw_value, str):
+            try:
+                raw_value = json.loads(raw_value)
+            except json.JSONDecodeError:
+                return []
+        if not isinstance(raw_value, list):
+            return []
+
+        ids: list[int] = []
+        for item in raw_value:
+            try:
+                method_id = int(item)
+            except (TypeError, ValueError):
+                continue
+            if method_id not in ids:
+                ids.append(method_id)
+        return ids
 
     @staticmethod
     async def _refresh_parts_cost_from_91(
@@ -189,6 +292,27 @@ class ProjectService:
     @staticmethod
     async def get_project_list(db: AsyncSession, query: ProjectQuery, user_id: int):
         """获取项目列表"""
+        # 如果有 mold_no 过滤，先查关联的项目 ID
+        mold_project_ids = None
+        if getattr(query, 'mold_no', None):
+            from sqlalchemy import or_
+            mold_keyword = query.mold_no.strip()
+            # 从 entrust_molds 表查
+            mold_stmt = select(EntrustMold.project_id).where(
+                EntrustMold.name.ilike(f'%{mold_keyword}%')
+            )
+            mold_pids = list(set((await db.execute(mold_stmt)).scalars().all()))
+            # 从 entrust_upload_lines 表查（排产导入的模具号）
+            upload_mold_stmt = (
+                select(EntrustUploadBatch.project_id)
+                .join(EntrustUploadLine, EntrustUploadLine.batch_id == EntrustUploadBatch.id)
+                .where(EntrustUploadLine.mold_no.ilike(f'%{mold_keyword}%'))
+            )
+            upload_pids = list(set((await db.execute(upload_mold_stmt)).scalars().all()))
+            mold_project_ids = set(mold_pids + upload_pids)
+            if not mold_project_ids:
+                return [], 0
+
         stmt = select(EntrustProject).where(EntrustProject.id > 0)
         if query.name:
             stmt = stmt.where(EntrustProject.name.ilike(f'%{query.name}%'))
@@ -198,6 +322,8 @@ class ProjectService:
             stmt = stmt.where(EntrustProject.status == query.status)
         if getattr(query, 'outsource_type', None):
             stmt = stmt.where(EntrustProject.outsource_type == query.outsource_type)
+        if mold_project_ids is not None:
+            stmt = stmt.where(EntrustProject.id.in_(mold_project_ids))
 
         # 总数
         count_stmt = select(func.count()).select_from(stmt.subquery())
@@ -208,7 +334,13 @@ class ProjectService:
         stmt = stmt.order_by(EntrustProject.created_at.desc()).offset(offset).limit(query.page_size)
         result = (await db.execute(stmt)).scalars().all()
 
-        rows = [ProjectResponse.model_validate(r) for r in result]
+        rows = []
+        for r in result:
+            row_data = ProjectResponse.model_validate(r)
+            # 列表页也填充 mold_nos 汇总
+            summary = await ProjectService._project_summary(db, r.id)
+            row_data.mold_nos = summary.get('mold_nos')
+            rows.append(row_data)
         return rows, total
 
     @staticmethod
@@ -487,9 +619,7 @@ class ProjectService:
         code_map = await ProcessService.get_code_map(db)
         out = []
         for r in parts:
-            disp = None
-            if r.accounting_process:
-                disp = ProcessService.format_route_display(r.accounting_process, code_map)
+            disp = await ProjectService._resolve_accounting_process_display(db, r, mold_map.get(r.mold_id), code_map)
             out.append(ProjectService._part_to_response(
                 r, mold_map.get(r.mold_id), process_display=disp,
             ))

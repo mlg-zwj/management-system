@@ -18,6 +18,14 @@ export function getPart(partId) {
   })
 }
 
+// 发起零件委外
+export function launchPartOutsource(partId) {
+  return request({
+    url: '/system/part/' + partId + '/launch-part-outsource',
+    method: 'post'
+  })
+}
+
 // 重校验零件
 export function recheckPart(partId) {
   return request({

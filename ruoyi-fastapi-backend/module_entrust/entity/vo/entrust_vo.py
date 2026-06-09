@@ -179,6 +179,7 @@ class ProjectQuery(PageQuery):
     customer: Optional[str] = None
     status: Optional[str] = None
     outsource_type: Optional[str] = None
+    mold_no: Optional[str] = None
 
 
 class ProjectResponse(BaseModel):
@@ -369,6 +370,7 @@ class InquiryResponse(BaseModel):
 class QuoteSubmit(BaseModel):
     unit_price: Optional[float] = None
     lead_time_days: Optional[int] = None
+    delivery_date: Optional[str] = None
     note: Optional[str] = None
     lines: Optional[list[dict]] = None
 
@@ -386,6 +388,7 @@ class QuoteResponse(BaseModel):
     invitation_id: int
     unit_price: Optional[float] = None
     lead_time_days: Optional[int] = None
+    delivery_date: Optional[date] = None
     note: Optional[str] = None
     lines_json: Optional[Any] = None
     submitted_by: Optional[int] = None
@@ -469,6 +472,7 @@ class QuoteHistoryBrief(BaseModel):
     request_id: Optional[int] = None
     unit_price: Optional[float] = None
     lead_time_days: Optional[int] = None
+    delivery_date: Optional[date] = None
     lines_json: Optional[Any] = None
     note: Optional[str] = None
     quoted_at: Optional[datetime] = None
@@ -488,6 +492,7 @@ class GroupedSupplierQuote(BaseModel):
     unit_price: Optional[float] = None
     lead_time_days: Optional[int] = None
     delivery_date: Optional[date] = None  # 询价单中用户指定的交付日期
+    quote_delivery_date: Optional[date] = None  # 加工商报价时承诺的交付日期
     lines_json: Optional[Any] = None
     note: Optional[str] = None
     quoted_at: Optional[datetime] = None
@@ -543,6 +548,7 @@ class InquiryGroupedResponse(BaseModel):
     has_order: bool = False
     project_drawings: list[DrawingBrief] = Field(default_factory=list)
     outsource_type: Optional[str] = None
+    mold_nos: Optional[str] = None
 
 
 # ============================================================================

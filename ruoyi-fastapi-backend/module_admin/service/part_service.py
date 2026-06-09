@@ -38,6 +38,7 @@ from module_admin.entity.vo.process_vo import ProcessModel
 from module_admin.service.external_hours_lookup_service import ExternalHoursLookupService
 from module_admin.service.operation_code_mapping import OperationCodeMapping
 from module_admin.service.program_sheet_check_service import ProgramSheetCheckService
+from module_entrust.entity.do.entrust_do import EntrustMold, EntrustPart, EntrustProject
 from utils.excel_util import ExcelUtil
 from utils.log_util import logger
 
@@ -62,6 +63,7 @@ class PartService:
         NC_PROGRAM_STATUS_VERIFYING: '校验中',
         NC_PROGRAM_STATUS_VERIFY_FAILED: '校验失败',
     }
+    _PROCESS_TEXT_SPLIT_RE = re.compile(r'\s*(?:->|→|[-－—,，、])\s*')
 
     QUOTE_SHEET_NC_FIELD_MAPPING = {
         'NC主视图(h)': {'field': 'nc_main_view_hours', 'face_code': 'A'},
@@ -175,6 +177,146 @@ class PartService:
         part_dict = {**part.__dict__}
         part_dict.pop('_sa_instance_state', None)
         return part_dict
+
+    @classmethod
+    async def launch_part_outsource_project_services(
+        cls, db: AsyncSession, part_id: int, current_user_id: int
+    ) -> dict:
+        part = await PartDao.get_part_by_id(db, part_id)
+        if not part or getattr(part, 'is_deleted', 0) == 1:
+            raise ServiceException('零件不存在')
+
+        part_no = str(getattr(part, 'part_no', '') or '').strip()
+        if not part_no:
+            raise ServiceException('零件编号不能为空')
+
+        mold_no = str(getattr(part, 'mold_no', '') or '').strip()
+        mold_id = cls._parse_int(getattr(part, 'mold_id', None))
+        if not mold_no and mold_id is not None:
+            mold = await MoldDao.get_mold_by_id(db, mold_id)
+            mold_no = str(getattr(mold, 'mold_no', '') or '').strip() if mold else ''
+        if not mold_no:
+            raise ServiceException('当前零件未关联模具号，无法发起零件委外')
+
+        existing_project = (
+            await db.execute(
+                select(EntrustProject)
+                .join(EntrustMold, EntrustMold.project_id == EntrustProject.id)
+                .join(
+                    EntrustPart,
+                    (EntrustPart.project_id == EntrustProject.id) & (EntrustPart.mold_id == EntrustMold.id),
+                )
+                .where(
+                    EntrustProject.outsource_type == 'part',
+                    EntrustProject.status != 'completed',
+                    EntrustMold.name == mold_no,
+                    EntrustPart.part_no == part_no,
+                )
+                .order_by(EntrustProject.id.desc())
+            )
+        ).scalars().first()
+        if existing_project:
+            return cls._build_part_outsource_result(existing_project, created=False)
+
+        project_no = await cls._generate_entrust_project_no(db)
+        now = datetime.now()
+        project = EntrustProject(
+            project_no=project_no,
+            name=cls._build_part_outsource_project_name(part, mold_no),
+            customer='',
+            status='drafted',
+            drawing_status='none',
+            created_by=current_user_id,
+            created_at=now,
+            outsource_type='part',
+        )
+        db.add(project)
+        await db.flush()
+
+        entrust_mold = EntrustMold(
+            project_id=project.id,
+            name=mold_no,
+            sort_no=1,
+            created_at=now,
+        )
+        db.add(entrust_mold)
+        await db.flush()
+
+        db.add(
+            EntrustPart(
+                project_id=project.id,
+                mold_id=entrust_mold.id,
+                part_no=part_no,
+                part_name=getattr(part, 'part_name', None),
+                material=getattr(part, 'material', None),
+                qty=int(getattr(part, 'quantity', None) or 1),
+                spec=getattr(part, 'dimension', None),
+                length_val=getattr(part, 'length', None),
+                width_val=getattr(part, 'width', None),
+                thickness_val=getattr(part, 'height', None),
+                height_val=getattr(part, 'height', None),
+                weight_kg=getattr(part, 'weight', None),
+                accounting_process=await cls.resolve_part_process_code_route(db, part),
+                part_type=getattr(part, 'category', None),
+                created_at=now,
+            )
+        )
+        await db.commit()
+        return cls._build_part_outsource_result(project, created=True)
+
+    @classmethod
+    async def resolve_part_process_code_route(cls, db: AsyncSession, part: Part) -> str | None:
+        process_id = cls._parse_int(getattr(part, 'process_id', None))
+        if process_id is not None:
+            operation_rows = await ProcessDao.get_process_operations(db, process_id)
+            codes: list[str] = []
+            for operation in operation_rows:
+                code = OperationCodeMapping.resolve_code(
+                    getattr(operation, 'operation_name', None),
+                    getattr(operation, 'operation_no', None),
+                )
+                if code:
+                    codes.append(code)
+            if codes:
+                return '-'.join(codes)
+
+        process_name = cls._clean(getattr(part, 'process_name', None))
+        return cls._resolve_process_text_code_route(process_name)
+
+    @classmethod
+    def _resolve_process_text_code_route(cls, process_text: str | None) -> str | None:
+        process_text = cls._clean(process_text)
+        if not process_text:
+            return None
+
+        direct_code = cls._map_known_process_token(process_text)
+        if direct_code:
+            return direct_code
+        if '工艺路线' in process_text or '/' in process_text:
+            return None
+
+        tokens = [token for token in cls._PROCESS_TEXT_SPLIT_RE.split(process_text) if token]
+        if len(tokens) <= 1:
+            return None
+
+        codes: list[str] = []
+        for token in tokens:
+            code = cls._map_known_process_token(token)
+            if not code:
+                return None
+            codes.append(code)
+        return '-'.join(codes) if codes else None
+
+    @staticmethod
+    def _map_known_process_token(token: str | None) -> str | None:
+        normalized = OperationCodeMapping.normalize_name(token)
+        if not normalized:
+            return None
+        mapped = OperationCodeMapping.NAME_TO_CODE.get(normalized)
+        if mapped:
+            return mapped
+        known_codes = {str(code).strip() for code in OperationCodeMapping.NAME_TO_CODE.values() if str(code).strip()}
+        return normalized if normalized in known_codes else None
 
     @classmethod
     async def export_parts_by_mold_services(cls, db: AsyncSession, mold_id: int) -> bytes:
@@ -1991,6 +2133,37 @@ class PartService:
         process = await ProcessDao.get_process_by_id(db, process_id)
         if process:
             part.process_name = cls._clean(process.process_name)
+
+    @classmethod
+    async def _generate_entrust_project_no(cls, db: AsyncSession) -> str:
+        year_suffix = datetime.now().strftime('%y')
+        count = (await db.execute(select(func.count()).select_from(EntrustProject))).scalar() or 0
+        seq = count + 1
+        while True:
+            project_no = f'E{year_suffix}-{seq:04d}'
+            exists = (
+                await db.execute(select(EntrustProject.id).where(EntrustProject.project_no == project_no))
+            ).scalar_one_or_none()
+            if exists is None:
+                return project_no
+            seq += 1
+
+    @staticmethod
+    def _build_part_outsource_project_name(part: Part, mold_no: str) -> str:
+        part_no = str(getattr(part, 'part_no', '') or '').strip()
+        part_name = str(getattr(part, 'part_name', '') or '').strip()
+        return '零件委外-' + ' / '.join([item for item in [mold_no, part_no, part_name] if item])
+
+    @staticmethod
+    def _build_part_outsource_result(project: EntrustProject, created: bool) -> dict:
+        return {
+            'projectId': project.id,
+            'projectNo': project.project_no,
+            'name': project.name,
+            'outsourceType': project.outsource_type,
+            'status': project.status,
+            'created': created,
+        }
 
     @staticmethod
     def _find_import_header_row(dataframe: pd.DataFrame) -> int | None:

@@ -30,7 +30,7 @@
     <section class="list-card">
       <div class="list-card__header">
         <div>
-          <div class="list-card__title">到货确认列表</div>
+          <div class="list-card__title">到货列表</div>
           <div class="list-card__desc">一行一张发货单，先确认到货数量，再进入入库确认页处理合格入库。</div>
         </div>
       </div>

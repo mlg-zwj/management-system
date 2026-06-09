@@ -7,6 +7,7 @@ import shutil
 from uuid import uuid4
 from zipfile import ZipFile
 
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -24,6 +25,7 @@ from module_admin.entity.do.mold_do import Mold
 from module_admin.entity.vo.mold_vo import DeleteMoldModel, MoldAmountModel, MoldModel, MoldPageQueryModel
 from module_admin.service.part_service import PartService
 from module_admin.service.program_sheet_check_service import ProgramSheetCheckService
+from module_entrust.entity.do.entrust_do import EntrustMold, EntrustPart, EntrustProject
 
 
 class MoldService:
@@ -220,6 +222,107 @@ class MoldService:
         return mold
 
     @classmethod
+    async def launch_mold_outsource_project_services(
+        cls, db: AsyncSession, mold_id: int, current_user_id: int
+    ) -> dict:
+        mold = await MoldDao.get_mold_by_id(db, mold_id)
+        if not mold or getattr(mold, 'is_deleted', 0) == 1:
+            raise ServiceException('模具不存在')
+
+        mold_no = str(getattr(mold, 'mold_no', '') or '').strip()
+        if not mold_no:
+            raise ServiceException('模具编号不能为空')
+
+        existing_project = (
+            await db.execute(
+                select(EntrustProject)
+                .join(EntrustMold, EntrustMold.project_id == EntrustProject.id)
+                .where(
+                    EntrustProject.outsource_type == 'mold',
+                    EntrustProject.status != 'completed',
+                    EntrustMold.name == mold_no,
+                )
+                .order_by(EntrustProject.id.desc())
+            )
+        ).scalars().first()
+        if existing_project:
+            await MoldDao.edit_mold_dao(
+                db,
+                {
+                    'id': mold.id,
+                    'is_outsourced': 1,
+                    'outsource_status': existing_project.status,
+                    'outsource_id': str(existing_project.id),
+                    'updated_by': current_user_id,
+                    'updated_at': datetime.now(),
+                },
+            )
+            await db.commit()
+            return cls._build_mold_outsource_result(existing_project, created=False)
+
+        parts = await PartDao.get_part_list_by_mold_id(db, int(mold.id))
+        project_no = await cls._generate_entrust_project_no(db)
+        project_name = cls._build_mold_outsource_project_name(mold)
+        now = datetime.now()
+
+        project = EntrustProject(
+            project_no=project_no,
+            name=project_name,
+            customer='',
+            status='drafted',
+            drawing_status='none',
+            created_by=current_user_id,
+            created_at=now,
+            outsource_type='mold',
+        )
+        db.add(project)
+        await db.flush()
+
+        entrust_mold = EntrustMold(
+            project_id=project.id,
+            name=mold_no,
+            sort_no=1,
+            remark=getattr(mold, 'mold_name', None),
+            created_at=now,
+        )
+        db.add(entrust_mold)
+        await db.flush()
+
+        for part in parts:
+            entrust_part = EntrustPart(
+                project_id=project.id,
+                mold_id=entrust_mold.id,
+                part_no=str(getattr(part, 'part_no', '') or ''),
+                part_name=getattr(part, 'part_name', None),
+                material=getattr(part, 'material', None),
+                qty=int(getattr(part, 'quantity', None) or 1),
+                spec=getattr(part, 'dimension', None),
+                length_val=getattr(part, 'length', None),
+                width_val=getattr(part, 'width', None),
+                thickness_val=getattr(part, 'height', None),
+                height_val=getattr(part, 'height', None),
+                weight_kg=getattr(part, 'weight', None),
+                accounting_process=await PartService.resolve_part_process_code_route(db, part),
+                part_type=getattr(part, 'category', None),
+                created_at=now,
+            )
+            db.add(entrust_part)
+
+        await MoldDao.edit_mold_dao(
+            db,
+            {
+                'id': mold.id,
+                'is_outsourced': 1,
+                'outsource_status': 'drafted',
+                'outsource_id': str(project.id),
+                'updated_by': current_user_id,
+                'updated_at': now,
+            },
+        )
+        await db.commit()
+        return cls._build_mold_outsource_result(project, created=True)
+
+    @classmethod
     async def get_mold_amount_services(cls, db: AsyncSession, mold_id: int) -> MoldAmountModel | None:
         amount = await MoldDao.get_mold_amount(db, mold_id)
         return MoldAmountModel.model_validate(amount) if amount else None
@@ -264,6 +367,37 @@ class MoldService:
         derived_mold_type = cls._derive_mold_type_from_project(project)
         if cls._is_blank_mold_type(mold.mold_type) and derived_mold_type:
             mold.mold_type = derived_mold_type
+
+    @classmethod
+    async def _generate_entrust_project_no(cls, db: AsyncSession) -> str:
+        year_suffix = datetime.now().strftime('%y')
+        count = (await db.execute(select(func.count()).select_from(EntrustProject))).scalar() or 0
+        seq = count + 1
+        while True:
+            project_no = f'E{year_suffix}-{seq:04d}'
+            exists = (
+                await db.execute(select(EntrustProject.id).where(EntrustProject.project_no == project_no))
+            ).scalar_one_or_none()
+            if exists is None:
+                return project_no
+            seq += 1
+
+    @staticmethod
+    def _build_mold_outsource_project_name(mold: Mold) -> str:
+        mold_no = str(getattr(mold, 'mold_no', '') or '').strip()
+        mold_name = str(getattr(mold, 'mold_name', '') or '').strip()
+        return '模具委外-' + ' / '.join([item for item in [mold_no, mold_name] if item])
+
+    @staticmethod
+    def _build_mold_outsource_result(project: EntrustProject, created: bool) -> dict:
+        return {
+            'projectId': project.id,
+            'projectNo': project.project_no,
+            'name': project.name,
+            'outsourceType': project.outsource_type,
+            'status': project.status,
+            'created': created,
+        }
 
     @staticmethod
     def _is_blank_mold_type(value: str | None) -> bool:

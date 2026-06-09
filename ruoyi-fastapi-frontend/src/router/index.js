@@ -578,6 +578,20 @@ export const dynamicRoutes = [
     ]
   },
   {
+    path: '/entrust/project',
+    component: Layout,
+    hidden: true,
+    permissions: ['system:mold:edit'],
+    children: [
+      {
+        path: '',
+        component: () => import('@/views/entrust/project/index.vue'),
+        name: 'EntrustProjectMoldOutsourceFallback',
+        meta: { title: '模具委外项目', activeMenu: '/entrust/project' }
+      }
+    ]
+  },
+  {
     path: '/purchase/split-workbench',
     redirect: '/purchase/split-workbench/index',
     component: Layout,

@@ -48,6 +48,9 @@ const isSchedulingModule = computed(
 const isExceptionCenter = computed(
     () => route.path === "/scheduling/planning/exception-center",
 );
+const isPartStatusQuery = computed(
+    () => route.path === "/part-status/query",
+);
 const showCopyright = computed(() => {
     const routeKeys = [
         route.path,
@@ -62,7 +65,7 @@ const showCopyright = computed(() => {
                 String(item).includes("/visualScreen") ||
                 item === "ProductionVisualScreen",
         );
-    return route.name !== "ProductionDrive" && !isExceptionCenter.value && !isVisualScreen;
+    return route.name !== "ProductionDrive" && !isExceptionCenter.value && !isPartStatusQuery.value && !isVisualScreen;
 });
 
 watch(

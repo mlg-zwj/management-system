@@ -74,6 +74,9 @@
       <el-col :span="1.5">
         <el-button type="warning" plain icon="Position" @click="handleLaunchDesignChange()" v-hasPermi="['system:designChange:add']">发起设变</el-button>
       </el-col>
+      <el-col :span="1.5">
+        <el-button type="success" plain icon="Position" :disabled="single" @click="handleLaunchMoldOutsource()" v-hasPermi="['system:mold:edit']">模具委外</el-button>
+      </el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
     </el-row>
 
@@ -116,13 +119,16 @@
           </el-tooltip>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" min-width="96" class-name="mold-action-column small-padding fixed-width">
+      <el-table-column label="操作" align="center" min-width="124" class-name="mold-action-column small-padding fixed-width">
         <template #default="scope">
           <el-tooltip content="详情" placement="top">
             <el-button link type="primary" icon="View" @click.stop="handleDetail(scope.row)" v-hasPermi="['system:mold:query']"></el-button>
           </el-tooltip>
           <el-tooltip content="修改" placement="top">
             <el-button link type="primary" icon="Edit" @click.stop="handleUpdate(scope.row)" v-hasPermi="['system:mold:edit']" />
+          </el-tooltip>
+          <el-tooltip content="模具委外" placement="top">
+            <el-button link type="success" icon="Position" @click.stop="handleLaunchMoldOutsource(scope.row)" v-hasPermi="['system:mold:edit']" />
           </el-tooltip>
           <el-tooltip content="删除" placement="top">
             <el-button link type="primary" icon="Delete" @click.stop="handleDelete(scope.row)" v-hasPermi="['system:mold:remove']" />
@@ -395,7 +401,7 @@
 import { computed, getCurrentInstance, onBeforeUnmount, onMounted, reactive, ref, toRefs, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { addMold, delMold, getMold, getMoldImportTask, importMoldZip, listMold, updateMold } from "@/api/system/mold";
+import { addMold, delMold, getMold, getMoldImportTask, importMoldZip, launchMoldOutsource, listMold, updateMold } from "@/api/system/mold";
 import { listProject } from "@/api/system/project";
 import { parseTime } from "@/utils/ruoyi";
 import { loadViewState, saveViewState } from "@/utils/viewStateCache";
@@ -972,6 +978,35 @@ async function handleLaunchRepair(row) {
       abnormalDesc: "由模具管理页面发起的整修单",
       priority: "1",
       repairLevel: "1",
+    },
+  });
+}
+
+async function handleLaunchMoldOutsource(row) {
+  const pickedRow = getSelectedMold(row);
+  if (!pickedRow?.id) {
+    ElMessage.warning("请选择一条模具数据");
+    return;
+  }
+  const moldNo = pickedRow.moldNo || pickedRow.mold_no || pickedRow.id;
+  await ElMessageBox.confirm(
+    `确认按模具号「${moldNo}」汇总零件并发起整套模具委外？`,
+    "发起模具委外",
+    {
+      confirmButtonText: "确认",
+      cancelButtonText: "取消",
+      type: "warning",
+    }
+  );
+  const res = await launchMoldOutsource(pickedRow.id);
+  const data = dataOf(res);
+  ElMessage.success(data.created === false ? "已存在模具委外项目" : "已发起模具委外");
+  await router.push({
+    path: "/entrust/project",
+    query: {
+      outsource_type: "mold",
+      mold_no: moldNo,
+      t: Date.now(),
     },
   });
 }

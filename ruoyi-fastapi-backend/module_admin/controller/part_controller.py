@@ -12,7 +12,7 @@ from common.aspect.interface_auth import UserInterfaceAuthDependency
 from common.aspect.pre_auth import CurrentUserDependency, PreAuthDependency
 from common.enums import BusinessType
 from common.router import APIRouterPro
-from common.vo import DynamicResponseModel, PageResponseModel, ResponseBaseModel, ResultModel
+from common.vo import DataResponseModel, DynamicResponseModel, PageResponseModel, ResponseBaseModel, ResultModel
 from module_admin.entity.vo.part_vo import DeletePartModel, PartModel, PartMoldExportModel, PartPageQueryModel
 from module_admin.entity.vo.process_operation_vo import ProcessOperationModel
 from module_admin.entity.vo.user_vo import CurrentUserModel
@@ -146,6 +146,34 @@ async def delete_system_part(
     await PartService.delete_part_services(query_db, delete_part)
     logger.info('删除零件成功')
     return ResponseUtil.success(msg='删除成功')
+
+
+@part_controller.post(
+    '/{part_id}/launch-part-outsource',
+    summary='发起零件委外接口',
+    response_model=DataResponseModel[dict],
+    dependencies=[UserInterfaceAuthDependency('system:part:edit')],
+)
+@Log(title='零件管理', business_type=BusinessType.UPDATE)
+async def launch_system_part_outsource(
+    request: Request,
+    part_id: Annotated[int, Path(description='零件ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    try:
+        result = await PartService.launch_part_outsource_project_services(
+            query_db,
+            part_id,
+            current_user.user.user_id,
+        )
+        msg = '已发起零件委外' if result.get('created') else '已存在零件委外项目'
+        logger.info(f'用户 {current_user.user.user_name} 发起零件委外成功 part_id={part_id}')
+        return ResponseUtil.success(data=result, msg=msg)
+    except Exception as e:
+        await query_db.rollback()
+        logger.error(f'发起零件委外失败 part_id={part_id}: {e}')
+        return ResponseUtil.error(msg=f'发起零件委外失败: {str(e)}')
 
 
 @part_controller.get(

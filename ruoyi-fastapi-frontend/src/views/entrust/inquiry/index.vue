@@ -63,18 +63,13 @@
                            <span v-else style="color:#999">-</span>
                         </template>
                      </el-table-column>
-                     <el-table-column label="交付日期" width="160" align="center">
+                     <el-table-column label="报价交期" width="180" align="center">
                         <template #default="s">
-                           <el-date-picker
-                              v-model="s.row.delivery_date"
-                              type="date"
-                              value-format="YYYY-MM-DD"
-                              placeholder="选择日期"
-                              size="small"
-                              style="width:130px"
-                              :clearable="true"
-                              @change="onDeliveryDateChange(s.row)"
-                           />
+                           <div v-if="s.row.quote_delivery_date" class="delivery-badge" :class="getDeliveryClass(s)">
+                              <span class="delivery-date-text">{{ s.row.quote_delivery_date }}</span>
+                              <span class="delivery-days-text">{{ getDaysLabel(s.row.quote_delivery_date) }}</span>
+                           </div>
+                           <span v-else style="color:#999">-</span>
                         </template>
                      </el-table-column>
                      <el-table-column label="状态" width="110" align="center">
@@ -143,6 +138,19 @@
          </el-table-column>
          <el-table-column label="项目编号" prop="project_no" width="140" />
          <el-table-column label="项目名称" prop="project_name" :show-overflow-tooltip="true" />
+         <el-table-column label="模具号" width="180" align="center">
+            <template #default="scope">
+               <template v-if="scope.row.mold_nos">
+                  <template v-if="formatMoldNos(scope.row.mold_nos).collapsed">
+                     <el-tooltip :content="scope.row.mold_nos" placement="top" :show-after="200">
+                        <span>{{ formatMoldNos(scope.row.mold_nos).short }}</span>
+                     </el-tooltip>
+                  </template>
+                  <span v-else>{{ scope.row.mold_nos }}</span>
+               </template>
+               <span v-else style="color:#c0c4cc">—</span>
+            </template>
+         </el-table-column>
          <el-table-column label="委外类型" width="100" align="center">
             <template #default="scope">
                <el-tag v-if="scope.row.outsource_type === 'operation'" type="warning" size="small">工序委外</el-tag>
@@ -274,6 +282,44 @@ function onDeliveryDateChange(supplierRow) {
    }).catch(() => {
       proxy.$modal.msgWarning('更新失败')
    })
+}
+
+// ---- 报价交期可视化 ----
+function getDaysLabel(dateStr) {
+   if (!dateStr) return ''
+   const today = new Date()
+   today.setHours(0, 0, 0, 0)
+   const target = new Date(dateStr)
+   target.setHours(0, 0, 0, 0)
+   const diffMs = target - today
+   const diffDays = Math.round(diffMs / (1000 * 60 * 60 * 24))
+   if (diffDays < 0) return '已逾期' + Math.abs(diffDays) + '天'
+   if (diffDays === 0) return '今天'
+   if (diffDays === 1) return '明天'
+   return diffDays + '天后'
+}
+
+function formatMoldNos(moldNos) {
+   if (!moldNos) return { short: '', collapsed: false };
+   const list = moldNos.split('、').filter(Boolean);
+   if (list.length <= 2) return { short: moldNos, collapsed: false };
+   return { short: list.slice(0, 2).join('、') + ' 等' + list.length + '个', collapsed: true };
+}
+
+function getDeliveryClass(s) {
+   // Access the parent scope's suppliers list
+   const data = s.store?.states?.data?.value || []
+   let earliest = null
+   for (const row of data) {
+      if (row.quote_delivery_date) {
+         if (!earliest || row.quote_delivery_date < earliest) {
+            earliest = row.quote_delivery_date
+         }
+      }
+   }
+   if (!s.row.quote_delivery_date) return 'delivery-normal'
+   if (earliest && s.row.quote_delivery_date === earliest) return 'delivery-earliest'
+   return 'delivery-normal'
 }
 
 function handleAward(row) {
@@ -545,6 +591,38 @@ startPolling();
   font-size: 12px;
   cursor: not-allowed;
   margin-right: 8px;
+}
+.delivery-badge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 6px;
+  gap: 2px;
+}
+.delivery-earliest {
+  background: linear-gradient(135deg, #e8f5e9 0%, #c8e6c9 100%);
+  border: 1.5px solid #67C23A;
+}
+.delivery-normal {
+  background: #f5f7fa;
+  border: 1px solid #e4e7ed;
+}
+.delivery-date-text {
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+}
+.delivery-earliest .delivery-date-text {
+  color: #2d8a0e;
+}
+.delivery-days-text {
+  font-size: 11px;
+  color: #909399;
+}
+.delivery-earliest .delivery-days-text {
+  color: #67C23A;
+  font-weight: 600;
 }
 </style>
 
