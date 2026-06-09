@@ -31,11 +31,23 @@
           <el-tag v-else type="warning">待接单</el-tag>
         </template>
       </el-table-column>
+      <el-table-column label="撤单确认" align="center" width="160">
+        <template #default="scope">
+          <el-tooltip v-if="scope.row.hasPendingCancelConfirm" :content="scope.row.pendingProcessRequestReason || '采购发起撤单确认'" placement="top">
+            <el-tag type="warning">待确认</el-tag>
+          </el-tooltip>
+          <span v-else>-</span>
+        </template>
+      </el-table-column>
       <el-table-column label="备注" align="center" prop="supplierConfirmRemark" min-width="160" show-overflow-tooltip />
-      <el-table-column label="操作" align="center" width="310" fixed="right">
+      <el-table-column label="操作" align="center" width="430" fixed="right">
         <template #default="scope">
           <el-button link type="primary" @click="openDetail(scope.row)">详情/进度</el-button>
           <el-button link type="primary" @click="openOrderConversation(scope.row)">会话</el-button>
+          <template v-if="scope.row.hasPendingCancelConfirm">
+            <el-button link type="success" @click="handleProcessConfirm(scope.row, 'not_processed')">未加工，可撤单</el-button>
+            <el-button link type="danger" @click="handleProcessConfirm(scope.row, 'processed')">已加工，不可撤</el-button>
+          </template>
           <el-button v-if="scope.row.supplierConfirmStatus === 0" link type="success" @click="handleAccept(scope.row)">确认接单</el-button>
           <el-button v-if="scope.row.supplierConfirmStatus === 0" link type="danger" @click="handleReject(scope.row)">拒绝</el-button>
         </template>
@@ -128,6 +140,7 @@ import { getCurrentInstance, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { parseTime } from "@/utils/ruoyi";
 import ProcurementConversationDialog from "@/components/ProcurementConversationDialog.vue";
+import { confirmSupplierProcess } from "@/api/supplierProcessConfirm";
 import {
   acceptSupplierPurchaseOrder,
   getSupplierPurchaseOrder,
@@ -215,6 +228,23 @@ async function handleReject(row) {
   });
   await rejectSupplierPurchaseOrder(row.id, { remark: String(value || "").trim() });
   ElMessage.success("已拒绝");
+  getList();
+}
+
+async function handleProcessConfirm(row, processedResult) {
+  const confirmId = row.pendingProcessConfirmId ?? row.pending_process_confirm_id;
+  if (!confirmId) {
+    ElMessage.warning("未找到待确认的撤单任务，请刷新后重试");
+    return;
+  }
+  const actionText = processedResult === "not_processed" ? "未加工，可撤单" : "已加工，不可撤单";
+  await ElMessageBox.confirm(`确认提交“${actionText}”？`, "撤单确认", { type: "warning" });
+  await confirmSupplierProcess({
+    confirmId,
+    processedResult,
+    supplierRemark: actionText,
+  });
+  ElMessage.success("确认成功");
   getList();
 }
 

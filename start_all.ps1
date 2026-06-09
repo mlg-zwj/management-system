@@ -11,7 +11,7 @@ param(
     [switch]$SkipCaiGouMigrations
 )
 
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Stop'  
 
 $Root = $PSScriptRoot
 $RuntimeDir = Join-Path $Root '.runtime\merged'

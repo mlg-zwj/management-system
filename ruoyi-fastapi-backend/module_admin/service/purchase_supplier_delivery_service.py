@@ -13,6 +13,7 @@ from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDa
 from module_admin.dao.receive_site_dao import ReceiveSiteDao
 from module_admin.service.purchase_reject_transfer_service import PurchaseRejectTransferService
 from module_admin.dao.purchase_supplier_arrival_confirm_dao import PurchaseSupplierArrivalConfirmDao
+from module_admin.dao.supplier_process_confirm_dao import SupplierProcessConfirmDao
 from module_admin.dao.purchase_supplier_delivery_dao import (
     PurchaseSupplierDeliveryChangeLogDao,
     PurchaseSupplierDeliveryDao,
@@ -554,6 +555,17 @@ class PurchaseSupplierDeliveryService:
         rows = result.rows if is_page else result
         order_ids = [int(row.get('id')) for row in rows if row.get('id') is not None]
         order_display_map = await cls._get_order_display_map(db, order_ids)
+        pending_cancel_confirms = await SupplierProcessConfirmDao.get_pending_by_sources(
+            db,
+            'purchase_order',
+            order_ids,
+            'cancel',
+        )
+        pending_cancel_map = {
+            int(confirm.source_id): confirm
+            for confirm in pending_cancel_confirms
+            if getattr(confirm, 'source_id', None) is not None
+        }
         for row in rows:
             order_id = row.get('id')
             if order_id is None:
@@ -563,6 +575,15 @@ class PurchaseSupplierDeliveryService:
                 row['moldNo'] = display.get('mold_no')
             if display.get('part_no'):
                 row['partNo'] = display.get('part_no')
+            pending_confirm = pending_cancel_map.get(int(order_id))
+            if pending_confirm:
+                row['pendingProcessConfirmId'] = int(pending_confirm.id)
+                row['pendingProcessConfirmNo'] = pending_confirm.confirm_no
+                row['pendingProcessOperationType'] = pending_confirm.operation_type
+                row['pendingProcessRequestReason'] = pending_confirm.request_reason
+                row['hasPendingCancelConfirm'] = True
+            else:
+                row['hasPendingCancelConfirm'] = False
         return result
 
     @classmethod
