@@ -44,6 +44,13 @@ _ARRIVAL_LABELS = {
 }
 
 
+_ARRIVAL_LABELS.update({
+    'pending_arrival_confirm': '\u5f85\u4ed3\u5e93\u6536\u8d27',
+    'partial_arrival_confirmed': '\u90e8\u5206\u6536\u8d27',
+    'arrival_confirmed': '\u5df2\u6536\u8d27',
+})
+
+
 class EntrustArrivalConfirmService:
     ARRIVAL_PENDING = 'pending_arrival_confirm'
     ARRIVAL_PARTIAL = 'partial_arrival_confirmed'
@@ -85,9 +92,9 @@ class EntrustArrivalConfirmService:
     @classmethod
     def _build_line_snapshot(cls, line: EntrustProductShipmentLine) -> dict:
         delivery_qty = cls._to_int(line.qty)
-        arrival_confirmed_qty = cls._to_int(line.arrival_confirmed_qty)
         arrival_exception_qty = cls._to_int(line.arrival_exception_qty)
         inbound_received_qty = cls._to_int(line.inbound_received_qty)
+        arrival_confirmed_qty = max(cls._to_int(line.arrival_confirmed_qty), inbound_received_qty)
         return_qty = cls._to_int(line.return_qty)
         return {
             'delivery_qty': delivery_qty,
@@ -96,7 +103,7 @@ class EntrustArrivalConfirmService:
             'pending_arrival_qty': max(delivery_qty - arrival_confirmed_qty - arrival_exception_qty, 0),
             'inbound_received_qty': inbound_received_qty,
             'return_qty': return_qty,
-            'pending_inbound_qty': max(arrival_confirmed_qty - inbound_received_qty - return_qty, 0),
+            'pending_inbound_qty': max(delivery_qty - inbound_received_qty - return_qty - arrival_exception_qty, 0),
         }
 
     @classmethod
@@ -618,10 +625,6 @@ class EntrustArrivalConfirmService:
         """查询已到货确认、尚有待入库数量的成品发货单（供仓储入库使用）"""
         filters = [
             EntrustProductShipment.status != 'cancelled',
-            or_(
-                EntrustProductShipment.arrival_status == cls.ARRIVAL_CONFIRMED,
-                EntrustProductShipment.arrival_status == cls.ARRIVAL_PARTIAL,
-            ),
         ]
         if supplier_id:
             filters.append(EntrustOutsourceOrder.supplier_id == supplier_id)

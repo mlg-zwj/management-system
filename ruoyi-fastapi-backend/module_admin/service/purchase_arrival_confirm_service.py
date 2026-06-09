@@ -1,4 +1,4 @@
-from datetime import datetime
+﻿from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -89,8 +89,13 @@ class PurchaseArrivalConfirmService:
     @classmethod
     def _build_arrival_status_label(cls, arrival_status: str | None) -> str:
         normalized = cls._clean_text(arrival_status)
-        label = PurchaseStatusRegistry.label_arrival_status(normalized)
-        return label if label != normalized else '待到货确认'
+        labels = {
+            cls.ARRIVAL_PENDING: '\u5f85\u4ed3\u5e93\u6536\u8d27',
+            cls.ARRIVAL_PARTIAL: '\u90e8\u5206\u6536\u8d27',
+            cls.ARRIVAL_CONFIRMED: '\u5df2\u6536\u8d27',
+            cls.ARRIVAL_CANCELLED: '\u5df2\u53d6\u6d88',
+        }
+        return labels.get(normalized, '\u5f85\u4ed3\u5e93\u6536\u8d27')
 
     @classmethod
     def _build_delivery_snapshot(cls, delivery) -> dict[str, float | str]:
@@ -118,7 +123,7 @@ class PurchaseArrivalConfirmService:
             'pending_arrival_qty': round(max(delivery_qty - arrival_confirmed_qty - arrival_exception_qty, 0), 3),
             'received_qty': received_qty,
             'return_qty': return_qty,
-            'pending_inbound_qty': round(max(arrival_confirmed_qty - received_qty - return_qty, 0), 3),
+            'pending_inbound_qty': round(max(delivery_qty - received_qty - return_qty - arrival_exception_qty, 0), 3),
             'arrival_status': arrival_status,
             'arrival_status_label': cls._build_arrival_status_label(arrival_status),
         }
@@ -189,7 +194,7 @@ class PurchaseArrivalConfirmService:
     async def get_arrival_delivery_detail_services(cls, db: AsyncSession, delivery_id: int) -> PurchaseArrivalConfirmDetailModel:
         delivery = await PurchaseSupplierDeliveryService.get_delivery_detail_services(db, delivery_id)
         if not delivery:
-            raise ValueError('供应商发货单不存在')
+            raise ValueError('\u4f9b\u5e94\u5546\u53d1\u8d27\u5355\u4e0d\u5b58\u5728')
         snapshot = cls._build_delivery_snapshot(delivery)
         return PurchaseArrivalConfirmDetailModel(
             id=int(delivery.id),
@@ -242,13 +247,13 @@ class PurchaseArrivalConfirmService:
     ) -> PurchaseArrivalConfirmSubmitResultModel:
         delivery = await PurchaseSupplierDeliveryDao.get_by_id(db, delivery_id)
         if not delivery:
-            raise ValueError('供应商发货单不存在')
+            raise ValueError('\u4f9b\u5e94\u5546\u53d1\u8d27\u5355\u4e0d\u5b58\u5728')
         if cls._clean_text(getattr(delivery, 'status', None)) == PurchaseSupplierDeliveryService.CANCELLED:
-            raise ValueError('已取消发货单不能做到货确认')
+            raise ValueError('\u5df2\u53d6\u6d88\u53d1\u8d27\u5355\u4e0d\u80fd\u5230\u8d27\u786e\u8ba4')
         detail_list = await PurchaseSupplierDeliveryDetailDao.get_list_by_delivery_id(db, delivery_id)
         detail_map = {int(item.id): item for item in detail_list if getattr(item, 'id', None) is not None}
         if not payload.confirm_details:
-            raise ValueError('请至少填写一条到货确认明细')
+            raise ValueError('\u8bf7\u81f3\u5c11\u586b\u5199\u4e00\u6761\u5230\u8d27\u786e\u8ba4\u660e\u7ec6')
 
         confirm_no = await PurchaseSupplierArrivalConfirmDao.generate_arrival_confirm_no(db)
         now = datetime.now()
@@ -279,7 +284,7 @@ class PurchaseArrivalConfirmService:
         for submit_item in payload.confirm_details:
             delivery_detail = detail_map.get(int(submit_item.delivery_detail_id))
             if delivery_detail is None:
-                raise ValueError(f'发货明细不存在: {submit_item.delivery_detail_id}')
+                raise ValueError(f'鍙戣揣鏄庣粏涓嶅瓨鍦? {submit_item.delivery_detail_id}')
             delivery_qty = cls._to_number(getattr(delivery_detail, 'delivery_qty', 0))
             existing_arrival_confirmed_qty = cls._to_number(getattr(delivery_detail, 'arrival_confirmed_qty', 0))
             existing_arrival_exception_qty = cls._to_number(getattr(delivery_detail, 'arrival_exception_qty', 0))
@@ -289,9 +294,9 @@ class PurchaseArrivalConfirmService:
             submit_processed_qty = round(confirmed_arrival_qty + missing_qty + damaged_qty, 3)
             pending_arrival_qty = round(max(delivery_qty - existing_arrival_confirmed_qty - existing_arrival_exception_qty, 0), 3)
             if submit_processed_qty <= 0:
-                raise ValueError('请至少填写一条大于 0 的到货确认数量')
+                raise ValueError('\u8bf7\u81f3\u5c11\u586b\u5199\u4e00\u6761\u5927\u4e8e0\u7684\u5230\u8d27\u786e\u8ba4\u6570\u91cf')
             if submit_processed_qty > pending_arrival_qty + 1e-6:
-                raise ValueError(f'发货明细 {submit_item.delivery_detail_id} 本次到货确认数量不能超过待确认数量 {pending_arrival_qty:g}')
+                raise ValueError(f'鍙戣揣鏄庣粏 {submit_item.delivery_detail_id} 鏈鍒拌揣纭鏁伴噺涓嶈兘瓒呰繃寰呯‘璁ゆ暟閲?{pending_arrival_qty:g}')
 
             await PurchaseSupplierArrivalConfirmDao.add_confirm_detail(
                 db,
@@ -340,7 +345,7 @@ class PurchaseArrivalConfirmService:
                         material_name=getattr(delivery_detail, 'material_name', None),
                         exception_qty=missing_qty,
                         exception_type='arrival_missing',
-                        remark=cls._clean_text(submit_item.remark) or '到货缺失',
+                        remark=cls._clean_text(submit_item.remark) or '鍒拌揣缂哄け',
                         process_status='created',
                         created_by=operator_id,
                         created_at=now,
@@ -362,7 +367,7 @@ class PurchaseArrivalConfirmService:
                         material_name=getattr(delivery_detail, 'material_name', None),
                         exception_qty=damaged_qty,
                         exception_type='arrival_damaged',
-                        remark=cls._clean_text(submit_item.remark) or '到货破损',
+                        remark=cls._clean_text(submit_item.remark) or '鍒拌揣鐮存崯',
                         process_status='created',
                         created_by=operator_id,
                         created_at=now,

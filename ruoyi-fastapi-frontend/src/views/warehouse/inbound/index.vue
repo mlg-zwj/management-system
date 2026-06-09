@@ -875,7 +875,7 @@ function normalizeSupplierDelivery(source = {}) {
   const arrivalExceptionQty = toNumber(source.arrivalExceptionQty ?? source.arrival_exception_qty, 3);
   const receivedQty = toNumber(source.receivedQty ?? source.received_qty, 3);
   const returnQty = toNumber(source.returnQty ?? source.return_qty, 3);
-  const remainingQty = Math.max(toNumber(source.pendingInboundQty ?? source.pending_inbound_qty ?? arrivalConfirmedQty - receivedQty - returnQty, 3), 0);
+  const remainingQty = Math.max(toNumber(source.pendingInboundQty ?? source.pending_inbound_qty ?? deliveryQty - receivedQty - returnQty - arrivalExceptionQty, 3), 0);
   const deliveryNo = source.deliveryNo ?? source.delivery_no;
   const purchaseOrderNo = source.purchaseOrderNo ?? source.purchase_order_no;
   return {
@@ -902,6 +902,7 @@ function normalizeProcessorDelivery(source = {}) {
   const scopeLabel = scope === "operation" ? "工序委外" : "零件委外";
   const itemCount = Number(source.itemCount ?? source.item_count ?? 0);
   const totalQuantity = toNumber(source.totalQuantity ?? source.total_quantity, 3);
+  const pendingInboundQty = toNumber(source.pendingInboundQty ?? source.pending_inbound_qty, 3);
   return {
     id: source.id,
     batchNo,
@@ -913,6 +914,7 @@ function normalizeProcessorDelivery(source = {}) {
     moldNo: source.moldNo ?? source.mold_no,
     itemCount,
     totalQuantity,
+    pendingInboundQty,
     optionLabel: [batchNo, scopeLabel, source.moldNo ?? source.mold_no].filter(Boolean).join(" / ")
   };
 }
@@ -1139,7 +1141,7 @@ function normalizeSupplierDeliveryDetail(source = {}, currentDetail = undefined)
     0
   );
   const remainingQuantity = Math.max(
-    toNumber(source.pendingInboundQty ?? source.pending_inbound_qty ?? arrivalConfirmedQuantity - occupiedForRemaining, 3),
+    toNumber(source.pendingInboundQty ?? source.pending_inbound_qty ?? deliveryQuantity - occupiedForRemaining - arrivalExceptionQuantity, 3),
     0
   );
   const inboundQuantity = currentDetail ? currentInboundQuantity : remainingQuantity;
@@ -1481,7 +1483,7 @@ async function loadProcessorDeliveryOptions(partnerId, currentDetails = [], show
   const response = await listEntrustPendingInbound({ supplierId: partnerId });
   processorDeliveryOptions.value = (response.rows || [])
     .map(item => normalizeProcessorDelivery(item))
-    .filter(item => Number(item.itemCount || 0) > 0);
+    .filter(item => Number(item.itemCount || 0) > 0 || Number(item.pendingInboundQty || 0) > 0);
   if (showTips && !processorDeliveryOptions.value.length) {
     ElMessage.warning("该加工商暂无可入库发货单");
   }
