@@ -20,6 +20,23 @@ class MaterialInboundDetailService:
     async def get_material_inbound_detail_list_services(
         cls, db: AsyncSession, query_object: MaterialInboundDetailPageQueryModel, is_page: bool = False
     ) -> PageModel | list[MaterialInboundDetailModel]:
+        from module_admin.dao.material_inbound_dao import MaterialInboundDao
+
+        async def _attach_processor_target(rows: list[MaterialInboundDetailModel]) -> list[MaterialInboundDetailModel]:
+            inbound_ids = {
+                int(row.inbound_id)
+                for row in rows
+                if row.inbound_id is not None and int(getattr(row, 'inbound_id', 0) or 0) > 0
+            }
+            target_map = {}
+            for inbound_id in inbound_ids:
+                inbound = await MaterialInboundDao.get_material_inbound_by_id(db, inbound_id)
+                target_map[inbound_id] = getattr(inbound, 'processor_inbound_target', None) if inbound else None
+            for row in rows:
+                if row.inbound_id is not None:
+                    row.processor_inbound_target = target_map.get(int(row.inbound_id))
+            return rows
+
         material_inbound_detail_list_result = await MaterialInboundDetailDao.get_material_inbound_detail_list(
             db, query_object, is_page
         )
@@ -27,8 +44,10 @@ class MaterialInboundDetailService:
             material_inbound_detail_list_result.rows = [
                 MaterialInboundService._enrich_detail_model(item) for item in material_inbound_detail_list_result.rows
             ]
+            material_inbound_detail_list_result.rows = await _attach_processor_target(material_inbound_detail_list_result.rows)
             return material_inbound_detail_list_result
-        return [MaterialInboundService._enrich_detail_model(item) for item in material_inbound_detail_list_result]
+        rows = [MaterialInboundService._enrich_detail_model(item) for item in material_inbound_detail_list_result]
+        return await _attach_processor_target(rows)
 
     @classmethod
     async def get_material_inbound_detail_list_by_inbound_id_services(

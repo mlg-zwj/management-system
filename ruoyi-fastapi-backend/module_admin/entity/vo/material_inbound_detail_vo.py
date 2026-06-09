@@ -10,6 +10,7 @@ class MaterialInboundDetailModel(BaseModel):
     id: int | None = Field(default=None, description='主键')
     inbound_id: int | None = Field(default=None, description='入库单ID')
     inbound_no: str | None = Field(default=None, description='入库单号')
+    processor_inbound_target: str | None = Field(default=None, description='加工商入库目标')
     order_id: int | None = Field(default=None, description='采购订单ID')
     order_no: str | None = Field(default=None, description='采购订单号')
     order_detail_id: int | None = Field(default=None, description='采购订单明细ID')
@@ -69,6 +70,7 @@ class MaterialInboundDetailModel(BaseModel):
 class MaterialInboundDetailQueryModel(MaterialInboundDetailModel):
     begin_time: str | None = Field(default=None, description='开始时间')
     end_time: str | None = Field(default=None, description='结束时间')
+    exclude_processor_part_inventory: bool | None = Field(default=None, description='排除加工商成品/半成品入库明细')
 
 
 class MaterialInboundDetailPageQueryModel(MaterialInboundDetailQueryModel):

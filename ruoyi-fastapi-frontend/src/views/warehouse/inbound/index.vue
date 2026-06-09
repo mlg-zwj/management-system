@@ -57,8 +57,8 @@
       <el-table-column label="供应商" align="center" prop="partnerName" :show-overflow-tooltip="true" />
       <el-table-column label="入库类型" align="center" prop="inboundType" width="100">
         <template #default="scope">
-          <el-tag :type="scope.row.inboundType === 1 ? 'primary' : 'info'" size="small">
-            {{ scope.row.inboundType === 1 ? '采购入库' : scope.row.inboundType === 2 ? '退货入库' : '其他入库' }}
+          <el-tag :type="getInboundTypeTagType(scope.row)" size="small">
+            {{ getInboundTypeLabel(scope.row) }}
           </el-tag>
         </template>
       </el-table-column>
@@ -529,6 +529,37 @@ const deliverySelectPlaceholder = computed(() =>
 const processorDeliverySelectPlaceholder = computed(() =>
   form.value?.partnerId ? "请选择加工商发货单" : "请先选择加工商"
 );
+function getInboundTypeLabel(row = {}) {
+  const inboundType = Number(row.inboundType);
+  if (inboundType === 1) {
+    return "采购入库";
+  }
+  if (inboundType === 2) {
+    return "退货入库";
+  }
+  if (inboundType === 3) {
+    if (row.processorInboundTarget === "finished") {
+      return "成品入库";
+    }
+    if (row.processorInboundTarget === "semi_finished") {
+      return "半成品入库";
+    }
+    return "其他入库";
+  }
+  return "-";
+}
+
+function getInboundTypeTagType(row = {}) {
+  const inboundType = Number(row.inboundType);
+  if (inboundType === 1) {
+    return "primary";
+  }
+  if (inboundType === 3 && row.processorInboundTarget) {
+    return row.processorInboundTarget === "finished" ? "success" : "warning";
+  }
+  return "info";
+}
+
 const detailHeaderHint = computed(() => {
   if (isOtherInboundType.value) {
     return "其他入库不关联采购订单/BOM，请直接手工填写入库明细。";

@@ -382,7 +382,8 @@ async function getPendingDetailList() {
       pageNum: 1,
       pageSize: 500,
       inboundNo: queryParams.value.inboundNo,
-      materialNo: queryParams.value.materialNo
+      materialNo: queryParams.value.materialNo,
+      excludeProcessorPartInventory: true
     });
 
     const moldKeyword = String(queryParams.value.moldNo || "").trim().toLowerCase();
@@ -402,6 +403,12 @@ async function getPendingDetailList() {
         };
       })
       .filter((item) => {
+        if (item.processorInboundTarget === "finished" || item.processorInboundTarget === "semi_finished") {
+          return false;
+        }
+        if (item.processorDeliveryId || item.processorDeliveryDetailId || item.outsourceOrderId) {
+          return false;
+        }
         if (!canShowAllocationDetail(item)) {
           return false;
         }

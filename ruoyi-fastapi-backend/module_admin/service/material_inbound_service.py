@@ -11,6 +11,7 @@ from module_admin.dao.material_inbound_dao import MaterialInboundDao
 from module_admin.dao.material_inbound_detail_dao import MaterialInboundDetailDao
 from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.partner_dao import PartnerDao
+from module_admin.dao.part_dao import PartDao
 from module_admin.dao.part_inventory_dao import PartInventoryDao
 from module_admin.dao.part_inventory_flow_dao import PartInventoryFlowDao
 from module_admin.dao.purchase_order_dao import PurchaseOrderDao
@@ -1479,6 +1480,40 @@ class MaterialInboundService:
         return callback_tasks
 
     @staticmethod
+    async def _resolve_detail_mold_part_binding(db: AsyncSession, detail: MaterialInboundDetailModel) -> None:
+        if detail.mold_id is None and detail.mold_no:
+            mold = await MoldDao.get_mold_by_mold_no(db, str(detail.mold_no).strip())
+            if mold and getattr(mold, 'id', None) is not None:
+                detail.mold_id = int(mold.id)
+                detail.mold_no = getattr(mold, 'mold_no', None) or detail.mold_no
+
+        part_code = str(detail.board_part_code or detail.material_no or '').strip()
+        if detail.part_id is None and detail.mold_id is not None and part_code:
+            part = await PartDao.get_part_by_mold_and_part_no(db, int(detail.mold_id), part_code)
+            if part and getattr(part, 'id', None) is not None:
+                detail.part_id = int(part.id)
+                detail.part_name = getattr(part, 'part_name', None) or detail.part_name
+
+    @staticmethod
+    async def _sync_material_binding_from_detail(
+        db: AsyncSession,
+        material: object | None,
+        detail: MaterialInboundDetailModel,
+    ) -> None:
+        material_id = getattr(material, 'id', None)
+        if material_id is None:
+            return
+        update_data = {'id': int(material_id)}
+        if detail.mold_id is not None and getattr(material, 'mold_id', None) is None:
+            update_data['mold_id'] = int(detail.mold_id)
+        if detail.part_id is not None and getattr(material, 'part_id', None) is None:
+            update_data['part_id'] = int(detail.part_id)
+        if len(update_data) == 1:
+            return
+        await MaterialDao.edit(db, update_data)
+        await db.flush()
+
+    @staticmethod
     async def _fill_detail_snapshot(
         db: AsyncSession, detail: MaterialInboundDetailModel, order_detail_cache: dict[int, object]
     ) -> object | None:
@@ -1520,6 +1555,15 @@ class MaterialInboundService:
         detail: MaterialInboundDetailModel,
         purchase_order_detail: object | None,
     ) -> None:
+        is_processor_part_inventory_detail = any(
+            value not in (None, '')
+            for value in [
+                getattr(detail, 'processor_delivery_id', None),
+                getattr(detail, 'processor_delivery_detail_id', None),
+                getattr(detail, 'outsource_order_id', None),
+                getattr(detail, 'outsource_scope', None),
+            ]
+        )
         request_detail = None
         request_detail_id = getattr(purchase_order_detail, 'request_detail_id', None)
         if request_detail_id:
@@ -1559,6 +1603,7 @@ class MaterialInboundService:
         detail.width = getattr(request_detail, 'width', None) if request_detail is not None else detail.width
         detail.height = getattr(request_detail, 'height', None) if request_detail is not None else detail.height
         detail.weight = getattr(request_detail, 'weight', None) if request_detail is not None else detail.weight
+        await MaterialInboundService._resolve_detail_mold_part_binding(db, detail)
 
         identity_payload = MaterialInboundService.build_detail_identity_payload(
             detail,
@@ -1575,8 +1620,14 @@ class MaterialInboundService:
                 length=detail.length,
                 width=detail.width,
                 height=detail.height,
-            )
+        )
         detail.inventory_identity_key = inventory_identity_key
+
+        if is_processor_part_inventory_detail:
+            detail.material_id = None
+            detail.material_no = detail.board_part_code or detail.material_no
+            material = None
+            return
 
         if not detail.material_id and detail.inventory_identity_key:
             resolved_material = await MaterialService.resolve_material_by_identity(
@@ -1599,6 +1650,7 @@ class MaterialInboundService:
             detail.material_id = getattr(resolved_material, 'id', None)
             detail.material_no = getattr(resolved_material, 'material_no', None) or detail.material_no
             material = resolved_material
+        await MaterialInboundService._sync_material_binding_from_detail(db, material, detail)
 
         if material is not None:
             material_category = MaterialService.normalize_material_category(
