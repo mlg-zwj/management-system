@@ -11,6 +11,8 @@ def test_processor_finished_inbound_branches_to_part_inventory():
     assert '_sync_processor_finished_part_inventory' in source
     assert "processor_inbound_target == 'semi_finished'" in source
     assert '_sync_processor_semi_finished_part_inventory' in source
+    assert 'is_processor_part_inventory_detail' in source
+    assert 'detail.material_id = None' in source
     assert "_sync_material_batch_and_stock(db, inbound_model, detail_list)" in source
     assert '加工商半成品入库确认暂未实现' not in source
 

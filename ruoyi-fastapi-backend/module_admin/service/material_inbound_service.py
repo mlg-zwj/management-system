@@ -11,6 +11,7 @@ from module_admin.dao.material_inbound_dao import MaterialInboundDao
 from module_admin.dao.material_inbound_detail_dao import MaterialInboundDetailDao
 from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.partner_dao import PartnerDao
+from module_admin.dao.part_dao import PartDao
 from module_admin.dao.part_inventory_dao import PartInventoryDao
 from module_admin.dao.part_inventory_flow_dao import PartInventoryFlowDao
 from module_admin.dao.purchase_order_dao import PurchaseOrderDao
@@ -24,6 +25,7 @@ from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.purchase_direct_delivery_do import PurchaseDirectDelivery
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
+from module_admin.entity.do.purchase_supplier_delivery_do import PurchaseSupplierDelivery
 from module_admin.entity.do.role_do import SysRole, SysRoleMenu
 from module_admin.entity.do.user_do import SysUser, SysUserRole
 from module_admin.entity.vo.material_batch_vo import MaterialBatchModel
@@ -211,6 +213,45 @@ class MaterialInboundService:
             'material_token': str(material_token or '').strip(),
             'inventory_identity_key': identity_key,
         }
+
+    @classmethod
+    async def _load_purchase_notice_recipient_ids(cls, db: AsyncSession) -> list[int]:
+        role_keys = {
+            'purchase_user',
+            'purchase_staff',
+            'purchaser',
+            'purchase_manager',
+            'purchase_supervisor',
+            'admin',
+        }
+        rows = (
+            await db.execute(
+                select(SysUser.user_id)
+                .select_from(SysUser)
+                .outerjoin(SysUserRole, SysUserRole.user_id == SysUser.user_id)
+                .outerjoin(
+                    SysRole,
+                    (SysRole.role_id == SysUserRole.role_id)
+                    & (SysRole.status == '0')
+                    & (SysRole.del_flag == '0'),
+                )
+                .where(
+                    SysUser.del_flag == '0',
+                    SysUser.status == '0',
+                    (SysRole.role_key.in_(role_keys)) | (SysUser.user_id == 1),
+                )
+                .distinct()
+            )
+        ).scalars().all()
+        return sorted({int(user_id) for user_id in rows if user_id is not None})
+
+    @staticmethod
+    def _format_quantity(value) -> str:
+        decimal_value = MaterialInboundService._to_decimal(value)
+        text = format(decimal_value, 'f')
+        if '.' in text:
+            text = text.rstrip('0').rstrip('.')
+        return text or '0'
 
     @classmethod
     def _resolve_detail_effective_quantity(cls, detail: MaterialInboundDetailModel | MaterialInboundDetail) -> Decimal:
@@ -722,6 +763,154 @@ class MaterialInboundService:
         )
 
     @classmethod
+    async def _send_purchase_inbound_notice(
+        cls,
+        db: AsyncSession,
+        material_inbound: MaterialInbound,
+        inbound_model: MaterialInboundModel,
+        operator_name: str,
+    ) -> None:
+        delivery_ids = sorted(
+            {
+                int(detail.supplier_delivery_id)
+                for detail in inbound_model.detail_list or []
+                if getattr(detail, 'supplier_delivery_id', None) is not None
+            }
+        )
+        if not delivery_ids:
+            return
+        recipient_ids = await cls._load_purchase_notice_recipient_ids(db)
+        if not recipient_ids:
+            return
+
+        delivery_rows = (
+            await db.execute(select(PurchaseSupplierDelivery).where(PurchaseSupplierDelivery.id.in_(delivery_ids)))
+        ).scalars().all()
+        delivery_by_id = {
+            int(delivery.id): delivery
+            for delivery in delivery_rows
+            if getattr(delivery, 'id', None) is not None
+        }
+        qty_by_delivery_id: dict[int, Decimal] = {}
+        for detail in inbound_model.detail_list or []:
+            delivery_id = getattr(detail, 'supplier_delivery_id', None)
+            if delivery_id is None:
+                continue
+            qty = cls._resolve_detail_effective_quantity(detail)
+            qty_by_delivery_id[int(delivery_id)] = qty_by_delivery_id.get(int(delivery_id), Decimal('0')) + qty
+
+        for delivery_id in delivery_ids:
+            delivery = delivery_by_id.get(delivery_id)
+            if delivery is None:
+                continue
+            inbound_qty = qty_by_delivery_id.get(delivery_id, Decimal('0'))
+            delivery_no = getattr(delivery, 'delivery_no', None) or '-'
+            order_no = getattr(delivery, 'purchase_order_no', None) or material_inbound.order_no or '-'
+            await MessageCenterService.create_targeted_business_notice(
+                db,
+                title=f'采购到货通知-{material_inbound.inbound_no or delivery_no}',
+                content=(
+                    f'仓库已确认供应商发货单 {delivery_no} 到货入库，'
+                    f'采购单 {order_no}，入库单 {material_inbound.inbound_no or "-"}，'
+                    f'入库数量 {cls._format_quantity(inbound_qty)}。'
+                ),
+                module_name='采购到货通知',
+                business_type='purchase_arrival_notice',
+                business_id=delivery_id,
+                business_no=delivery_no,
+                operator_name=operator_name,
+                operation_type='warehouse_inbound',
+                operation_type_label='仓库入库',
+                operation_status='received',
+                operation_status_label='已到货',
+                recipient_user_ids=recipient_ids,
+                message_type='business',
+                action_label='查看通知',
+                route_path='/purchase/arrival-confirm/index',
+                route_query={
+                    'deliveryId': str(delivery_id),
+                    'deliveryNo': delivery_no,
+                    'autoOpen': '1',
+                    'from': 'message',
+                },
+            )
+
+    @classmethod
+    async def _send_entrust_inbound_notice(
+        cls,
+        db: AsyncSession,
+        material_inbound: MaterialInbound,
+        inbound_model: MaterialInboundModel,
+        operator_name: str,
+    ) -> None:
+        shipment_ids = sorted(
+            {
+                int(detail.processor_delivery_id)
+                for detail in inbound_model.detail_list or []
+                if getattr(detail, 'processor_delivery_id', None) is not None
+            }
+        )
+        if not shipment_ids:
+            return
+        recipient_ids = await cls._load_purchase_notice_recipient_ids(db)
+        if not recipient_ids:
+            return
+
+        from module_entrust.entity.do.entrust_do import EntrustProductShipment
+
+        shipment_rows = (
+            await db.execute(select(EntrustProductShipment).where(EntrustProductShipment.id.in_(shipment_ids)))
+        ).scalars().all()
+        shipment_by_id = {
+            int(shipment.id): shipment
+            for shipment in shipment_rows
+            if getattr(shipment, 'id', None) is not None
+        }
+        qty_by_shipment_id: dict[int, Decimal] = {}
+        for detail in inbound_model.detail_list or []:
+            shipment_id = getattr(detail, 'processor_delivery_id', None)
+            if shipment_id is None:
+                continue
+            qty = cls._resolve_detail_effective_quantity(detail)
+            qty_by_shipment_id[int(shipment_id)] = qty_by_shipment_id.get(int(shipment_id), Decimal('0')) + qty
+
+        for shipment_id in shipment_ids:
+            shipment = shipment_by_id.get(shipment_id)
+            if shipment is None:
+                continue
+            inbound_qty = qty_by_shipment_id.get(shipment_id, Decimal('0'))
+            shipment_no = getattr(shipment, 'shipment_no', None) or '-'
+            order_no = getattr(shipment, 'order_no', None) or material_inbound.order_no or '-'
+            await MessageCenterService.create_targeted_business_notice(
+                db,
+                title=f'委外到货通知-{material_inbound.inbound_no or shipment_no}',
+                content=(
+                    f'仓库已确认委外发货单 {shipment_no} 回厂入库，'
+                    f'委外工单 {order_no}，入库单 {material_inbound.inbound_no or "-"}，'
+                    f'入库数量 {cls._format_quantity(inbound_qty)}。'
+                ),
+                module_name='委外到货通知',
+                business_type='entrust_arrival_notice',
+                business_id=shipment_id,
+                business_no=shipment_no,
+                operator_name=operator_name,
+                operation_type='warehouse_inbound',
+                operation_type_label='仓库入库',
+                operation_status='received',
+                operation_status_label='已到货',
+                recipient_user_ids=recipient_ids,
+                message_type='business',
+                action_label='查看通知',
+                route_path='/entrust/arrivalConfirm/index',
+                route_query={
+                    'shipmentId': str(shipment_id),
+                    'shipmentNo': shipment_no,
+                    'autoOpen': '1',
+                    'from': 'message',
+                },
+            )
+
+    @classmethod
     async def _send_processor_callback_tasks(cls, db: AsyncSession, callback_tasks: list[dict] | None) -> None:
         for task in callback_tasks or []:
             flow_id = task.get('flow_id')
@@ -788,13 +977,6 @@ class MaterialInboundService:
 
             snap = EntrustArrivalConfirmService._build_line_snapshot(line)
             pending = snap['pending_inbound_qty']
-            if inbound_qty > pending:
-                shortfall = inbound_qty - pending
-                max_arrival = max(snap['delivery_qty'] - snap['arrival_exception_qty'], 0)
-                if shortfall > 0 and snap['arrival_confirmed_qty'] < max_arrival:
-                    line.arrival_confirmed_qty = min(snap['arrival_confirmed_qty'] + shortfall, max_arrival)
-                    snap = EntrustArrivalConfirmService._build_line_snapshot(line)
-                    pending = snap['pending_inbound_qty']
             if inbound_qty > pending:
                 raise ValueError(
                     f'零件 {line.part_no} 入库数量不能超过委外待入库数量 {pending}'
@@ -1298,6 +1480,42 @@ class MaterialInboundService:
         return callback_tasks
 
     @staticmethod
+    async def _resolve_detail_mold_part_binding(db: AsyncSession, detail: MaterialInboundDetailModel) -> None:
+        if detail.mold_id is None and detail.mold_no:
+            mold = await MoldDao.get_mold_by_mold_no(db, str(detail.mold_no).strip())
+            if mold and getattr(mold, 'id', None) is not None:
+                detail.mold_id = int(mold.id)
+                detail.mold_no = getattr(mold, 'mold_no', None) or detail.mold_no
+
+        part_code = str(detail.board_part_code or detail.material_no or '').strip()
+        if detail.part_id is None and detail.mold_id is not None and part_code:
+            part = await PartDao.get_part_by_mold_and_part_no(db, int(detail.mold_id), part_code)
+            if part and getattr(part, 'id', None) is not None:
+                detail.part_id = int(part.id)
+                detail.part_name = getattr(part, 'part_name', None) or detail.part_name
+
+    @staticmethod
+    async def _sync_material_binding_from_detail(
+        db: AsyncSession,
+        material: object | None,
+        detail: MaterialInboundDetailModel,
+    ) -> None:
+        material_id = getattr(material, 'id', None)
+        if material_id is None:
+            return
+        if not hasattr(material, 'mold_id') and not hasattr(material, 'part_id'):
+            return
+        update_data = {'id': int(material_id)}
+        if detail.mold_id is not None and getattr(material, 'mold_id', None) is None:
+            update_data['mold_id'] = int(detail.mold_id)
+        if detail.part_id is not None and getattr(material, 'part_id', None) is None:
+            update_data['part_id'] = int(detail.part_id)
+        if len(update_data) == 1:
+            return
+        await MaterialDao.edit(db, update_data)
+        await db.flush()
+
+    @staticmethod
     async def _fill_detail_snapshot(
         db: AsyncSession, detail: MaterialInboundDetailModel, order_detail_cache: dict[int, object]
     ) -> object | None:
@@ -1339,6 +1557,15 @@ class MaterialInboundService:
         detail: MaterialInboundDetailModel,
         purchase_order_detail: object | None,
     ) -> None:
+        is_processor_part_inventory_detail = any(
+            value not in (None, '')
+            for value in [
+                getattr(detail, 'processor_delivery_id', None),
+                getattr(detail, 'processor_delivery_detail_id', None),
+                getattr(detail, 'outsource_order_id', None),
+                getattr(detail, 'outsource_scope', None),
+            ]
+        )
         request_detail = None
         request_detail_id = getattr(purchase_order_detail, 'request_detail_id', None)
         if request_detail_id:
@@ -1378,6 +1605,7 @@ class MaterialInboundService:
         detail.width = getattr(request_detail, 'width', None) if request_detail is not None else detail.width
         detail.height = getattr(request_detail, 'height', None) if request_detail is not None else detail.height
         detail.weight = getattr(request_detail, 'weight', None) if request_detail is not None else detail.weight
+        await MaterialInboundService._resolve_detail_mold_part_binding(db, detail)
 
         identity_payload = MaterialInboundService.build_detail_identity_payload(
             detail,
@@ -1394,8 +1622,14 @@ class MaterialInboundService:
                 length=detail.length,
                 width=detail.width,
                 height=detail.height,
-            )
+        )
         detail.inventory_identity_key = inventory_identity_key
+
+        if is_processor_part_inventory_detail:
+            detail.material_id = None
+            detail.material_no = detail.board_part_code or detail.material_no
+            material = None
+            return
 
         if not detail.material_id and detail.inventory_identity_key:
             resolved_material = await MaterialService.resolve_material_by_identity(
@@ -1418,6 +1652,7 @@ class MaterialInboundService:
             detail.material_id = getattr(resolved_material, 'id', None)
             detail.material_no = getattr(resolved_material, 'material_no', None) or detail.material_no
             material = resolved_material
+        await MaterialInboundService._sync_material_binding_from_detail(db, material, detail)
 
         if material is not None:
             material_category = MaterialService.normalize_material_category(
@@ -1527,6 +1762,7 @@ class MaterialInboundService:
                             psdd.source_direct_delivery_id,
                             psdd.delivery_qty,
                             psdd.arrival_confirmed_qty,
+                            psdd.arrival_exception_qty,
                             psdd.return_qty,
                             psdd.material_name,
                             psdd.material_no,
@@ -1558,6 +1794,7 @@ class MaterialInboundService:
                             psdd.source_direct_delivery_id,
                             psdd.delivery_qty,
                             psdd.arrival_confirmed_qty,
+                            psdd.arrival_exception_qty,
                             psdd.return_qty,
                             psdd.material_name,
                             psdd.material_no
@@ -1574,10 +1811,10 @@ class MaterialInboundService:
                 raise ValueError(f'委外直发送货明细不能生成本厂入库 {delivery_detail_id}')
 
             delivery_quantity = float(row.get('delivery_qty') or 0)
-            arrival_confirmed_quantity = float(row.get('arrival_confirmed_qty') or delivery_quantity or 0)
+            arrival_exception_quantity = float(row.get('arrival_exception_qty') or 0)
             received_quantity = float(row.get('received_qty') or 0)
             return_quantity = float(row.get('return_qty') or 0)
-            available_quantity = max(arrival_confirmed_quantity - received_quantity - return_quantity, 0)
+            available_quantity = max(delivery_quantity - received_quantity - return_quantity - arrival_exception_quantity, 0)
             if requested_quantity > available_quantity:
                 material_name = row.get('material_name') or row.get('material_no') or delivery_detail_id
                 raise ValueError(f'物料[{material_name}]入库数量不能超过发货单剩余可入库数量{available_quantity:g}')
@@ -1816,6 +2053,7 @@ class MaterialInboundService:
             [detail.batch_no for detail in original_detail_list or [] if detail.batch_no],
         )
 
+        auto_idle_batch_ids: list[int] = []
         if material_inbound.detail_list:
             for index, detail in enumerate(material_inbound.detail_list):
                 if detail.inbound_quantity is None or float(detail.inbound_quantity or 0) <= 0:
@@ -1824,11 +2062,17 @@ class MaterialInboundService:
                     continue
                 detail.batch_no = detail.batch_no or cls._generate_detail_batch_no(material_inbound.inbound_no, index)
                 batch_quantity = cls._resolve_detail_effective_quantity(detail)
+                detail_material_category = MaterialService.normalize_material_category(detail.material_category)
+                effective_ownership_mode = (
+                    detail.ownership_mode_snapshot
+                    if detail_material_category == MaterialService.MATERIAL_CATEGORY_STEEL
+                    else MaterialService.OWNERSHIP_MODE_ALLOCATE_AFTER_INBOUND
+                )
                 assigned_quantity, unassigned_quantity, assignment_status = cls._resolve_assignment_values(
-                    detail.ownership_mode_snapshot,
+                    effective_ownership_mode,
                     batch_quantity,
                     Decimal('0'),
-                    material_category=detail.material_category,
+                    material_category=detail_material_category,
                 )
                 batch_model = MaterialBatchModel(
                     batch_no=detail.batch_no,
@@ -1838,7 +2082,7 @@ class MaterialInboundService:
                     material_no=detail.material_no,
                     material_name=detail.material_name,
                     material_category=detail.material_category,
-                    ownership_mode_snapshot=detail.ownership_mode_snapshot,
+                    ownership_mode_snapshot=effective_ownership_mode,
                     scope_type=detail.scope_type,
                     shared_group_code=detail.shared_group_code,
                     board_part_code=detail.board_part_code,
@@ -1872,10 +2116,71 @@ class MaterialInboundService:
                 )
                 db_material_batch = await MaterialBatchDao.add_material_batch_dao(db, batch_model)
                 affected_material_ids.add(int(detail.material_id))
+                if cls._should_auto_transfer_steel_detail_to_idle(detail) and db_material_batch.id is not None:
+                    auto_idle_batch_ids.append(int(db_material_batch.id))
 
         await db.flush()
+        if auto_idle_batch_ids:
+            await cls._auto_transfer_unbound_steel_batches_to_idle(
+                db,
+                auto_idle_batch_ids,
+                material_inbound,
+                user_id=getattr(material_inbound, 'updated_by', None),
+            )
         await cls._refresh_material_stock(db, affected_material_ids)
         return affected_material_ids
+
+    @classmethod
+    def _should_auto_transfer_steel_detail_to_idle(cls, detail: MaterialInboundDetailModel) -> bool:
+        material_category = MaterialService.normalize_material_category(detail.material_category)
+        if material_category != MaterialService.MATERIAL_CATEGORY_STEEL:
+            return False
+        if detail.material_id is None:
+            return False
+        identity_key = str(detail.inventory_identity_key or '').strip()
+        has_scoped_identity = bool(
+            str(detail.mold_no or '').strip()
+            or str(detail.board_part_code or '').strip()
+            or identity_key.startswith('mold:')
+            or '|mold:' in identity_key
+        )
+        if not has_scoped_identity:
+            return False
+        return detail.mold_id is None or detail.part_id is None
+
+    @classmethod
+    async def _auto_transfer_unbound_steel_batches_to_idle(
+        cls,
+        db: AsyncSession,
+        batch_ids: list[int],
+        material_inbound: MaterialInboundModel,
+        *,
+        user_id: int | None,
+    ) -> None:
+        from module_admin.entity.vo.scrap_inventory_vo import ScrapInventoryTransferModel
+        from module_admin.service.scrap_inventory_service import ScrapInventoryService
+
+        for batch_id in batch_ids:
+            batch = await MaterialBatchDao.get_material_batch_by_id(db, batch_id)
+            if not batch:
+                continue
+            transfer_quantity = cls._to_decimal(getattr(batch, 'remaining_quantity', None))
+            if transfer_quantity <= 0:
+                continue
+            mold_no = getattr(batch, 'mold_no', None) or '-'
+            part_code = getattr(batch, 'board_part_code', None) or getattr(batch, 'part_name', None) or '-'
+            await ScrapInventoryService._transfer_from_batch(
+                db,
+                ScrapInventoryTransferModel(
+                    source_batch_id=batch_id,
+                    transfer_quantity=transfer_quantity,
+                    warehouse=material_inbound.warehouse,
+                    location=None,
+                    remark=f'钢料未匹配到模具/零件主数据，自动转入闲置库存：{mold_no}/{part_code}',
+                ),
+                user_id,
+                commit=False,
+            )
 
     @classmethod
     async def _create_auto_direct_assign_allocations(
@@ -1890,9 +2195,14 @@ class MaterialInboundService:
         for detail in material_inbound.detail_list or []:
             if detail.id is None:
                 continue
+            if cls._should_auto_transfer_steel_detail_to_idle(detail):
+                continue
+            material_category = MaterialService.normalize_material_category(detail.material_category)
+            if material_category != MaterialService.MATERIAL_CATEGORY_STEEL:
+                continue
             ownership_mode = MaterialService.normalize_ownership_mode(
                 detail.ownership_mode_snapshot,
-                material_category=detail.material_category,
+                material_category=material_category,
             )
             if ownership_mode != MaterialService.OWNERSHIP_MODE_DIRECT_ASSIGN:
                 continue
@@ -2383,6 +2693,8 @@ class MaterialInboundService:
                     await PurchaseRequestService.refresh_purchase_request_flow_fields(db, int(request_id))
         await cls._sync_entrust_product_shipment_from_material_inbound(db, inbound_model, user_id)
         operator_name = user_name or str(user_id or '系统')
+        await cls._send_purchase_inbound_notice(db, material_inbound, inbound_model, operator_name)
+        await cls._send_entrust_inbound_notice(db, material_inbound, inbound_model, operator_name)
         await MessageCenterService.create_business_trace(
             db,
             title=f'入库申请审批通过-{material_inbound.inbound_no}',

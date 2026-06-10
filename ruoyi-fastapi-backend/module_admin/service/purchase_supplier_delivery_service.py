@@ -1465,6 +1465,7 @@ class PurchaseSupplierDeliveryService:
                 row['receivedQty'] = tracking.get('received_qty')
                 row['returnQty'] = tracking.get('return_qty')
                 row['status'] = tracking.get('status')
+                row['pendingInboundQty'] = cls._build_delivery_pending_snapshot(row).get('pending_inbound_qty')
         delivery_display_map = await cls._get_delivery_display_map(db, delivery_ids)
         for row in rows:
             delivery_id = row.get('id')
@@ -1972,7 +1973,7 @@ class PurchaseSupplierDeliveryService:
             'arrival_confirmed_qty': arrival_confirmed_qty,
             'arrival_exception_qty': arrival_exception_qty,
             'pending_arrival_qty': round(max(delivery_qty - arrival_confirmed_qty - arrival_exception_qty, 0), 3),
-            'pending_inbound_qty': round(max(arrival_confirmed_qty - received_qty - return_qty, 0), 3),
+            'pending_inbound_qty': round(max(delivery_qty - received_qty - return_qty - arrival_exception_qty, 0), 3),
         }
 
     @classmethod

@@ -22,6 +22,11 @@ INBOUND_TYPE_LABELS = {
     3: '其他入库',
 }
 
+PROCESSOR_INBOUND_TARGET_LABELS = {
+    'finished': '成品入库',
+    'semi_finished': '半成品入库',
+}
+
 STATUS_LABELS = {
     0: '待入库',
     1: '已入库',
@@ -108,6 +113,12 @@ class MaterialInboundPushService:
         return str(value)
 
     @classmethod
+    def _resolve_inbound_type_label(cls, inbound_type: int | None, processor_inbound_target: str | None) -> str:
+        if inbound_type == 3 and processor_inbound_target:
+            return PROCESSOR_INBOUND_TARGET_LABELS.get(processor_inbound_target, '其他入库')
+        return INBOUND_TYPE_LABELS.get(inbound_type, '-')
+
+    @classmethod
     def serialize_row(cls, source: Any) -> dict[str, Any] | None:
         if source is None:
             return None
@@ -117,6 +128,7 @@ class MaterialInboundPushService:
             getattr(source, 'inspect_result', None) if not isinstance(source, dict) else source.get('inspect_result')
         )
         getter = source.get if isinstance(source, dict) else lambda key, default=None: getattr(source, key, default)
+        processor_inbound_target = getter('processor_inbound_target') or getter('processorInboundTarget')
         changed_at = getter('updated_at') or getter('created_at') or getter('inbound_date')
         return {
             'id': cls._to_int(getter('id')),
@@ -125,7 +137,8 @@ class MaterialInboundPushService:
             'partnerName': getter('partner_name') or getter('partnerName'),
             'warehouse': getter('warehouse'),
             'inboundType': inbound_type,
-            'inboundTypeLabel': INBOUND_TYPE_LABELS.get(inbound_type, '-'),
+            'processorInboundTarget': processor_inbound_target,
+            'inboundTypeLabel': cls._resolve_inbound_type_label(inbound_type, processor_inbound_target),
             'status': status,
             'statusLabel': STATUS_LABELS.get(status, '-'),
             'inspectResult': inspect_result,
@@ -146,6 +159,7 @@ class MaterialInboundPushService:
                 MaterialInbound.partner_name,
                 MaterialInbound.warehouse,
                 MaterialInbound.inbound_type,
+                MaterialInbound.processor_inbound_target,
                 MaterialInbound.status,
                 MaterialInbound.inspect_result,
                 MaterialInbound.total_quantity,
@@ -178,6 +192,7 @@ class MaterialInboundPushService:
                     MaterialInbound.partner_name,
                     MaterialInbound.warehouse,
                     MaterialInbound.inbound_type,
+                    MaterialInbound.processor_inbound_target,
                     MaterialInbound.status,
                     MaterialInbound.inspect_result,
                     MaterialInbound.total_quantity,
@@ -201,6 +216,7 @@ class MaterialInboundPushService:
                 'partner_name': row.get('partner_name'),
                 'warehouse': row.get('warehouse'),
                 'inbound_type': row.get('inbound_type'),
+                'processor_inbound_target': row.get('processor_inbound_target'),
                 'status': row.get('status'),
                 'inspect_result': row.get('inspect_result'),
                 'total_quantity': cls._normalize_decimal(row.get('total_quantity')),

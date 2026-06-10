@@ -15,9 +15,9 @@
         </el-form-item>
         <el-form-item label="到货状态" prop="arrivalStatus">
           <el-select v-model="queryParams.arrivalStatus" placeholder="请选择状态" clearable style="width: 180px">
-            <el-option label="待到货确认" value="pending_arrival_confirm" />
-            <el-option label="部分到货确认" value="partial_arrival_confirmed" />
-            <el-option label="到货确认完成" value="arrival_confirmed" />
+            <el-option label="待仓库收货" value="pending_arrival_confirm" />
+            <el-option label="部分收货" value="partial_arrival_confirmed" />
+            <el-option label="已收货" value="arrival_confirmed" />
           </el-select>
         </el-form-item>
         <el-form-item>
@@ -30,19 +30,19 @@
     <section class="list-card">
       <div class="list-card__header">
         <div>
-          <div class="list-card__title">到货列表</div>
-          <div class="list-card__desc">一行一张发货单，先确认到货数量，再进入入库确认页处理合格入库。</div>
+          <div class="list-card__title">到货通知列表</div>
+          <div class="list-card__desc">仓库确认入库后自动同步到货信息，本页面仅用于查看通知结果。</div>
         </div>
       </div>
 
-      <el-table v-loading="loading" :data="arrivalList" class="arrival-table">
+      <el-table v-loading="loading" :data="arrivalList" class="arrival-table" @row-dblclick="openDrawer">
         <el-table-column prop="deliveryNo" label="发货单号" min-width="170" />
         <el-table-column prop="purchaseOrderNo" label="采购来源" min-width="170" show-overflow-tooltip />
         <el-table-column prop="partnerName" label="供应商" min-width="160" show-overflow-tooltip />
         <el-table-column prop="deliveryQty" label="发货总数量" min-width="110" />
-        <el-table-column prop="arrivalConfirmedQty" label="已确认到货" min-width="120" />
+        <el-table-column prop="arrivalConfirmedQty" label="仓库已收" min-width="120" />
         <el-table-column prop="arrivalExceptionQty" label="到货异常量" min-width="120" />
-        <el-table-column prop="pendingArrivalQty" label="待确认数量" min-width="120" />
+        <el-table-column prop="pendingArrivalQty" label="待收货数量" min-width="120" />
         <el-table-column prop="pendingInboundQty" label="待入库数量" min-width="120" />
         <el-table-column label="预计到货" min-width="140">
           <template #default="{ row }">{{ parseTime(row.expectedArrivalTime, "{y}-{m}-{d}") || "-" }}</template>
@@ -50,12 +50,6 @@
         <el-table-column label="到货状态" min-width="130">
           <template #default="{ row }">
             <el-tag :type="arrivalTagType(row.arrivalStatus)">{{ row.arrivalStatusLabel }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" fixed="right" width="220">
-          <template #default="{ row }">
-            <el-button link type="primary" :disabled="!canConfirmArrival(row)" @click="openDrawer(row)">到货确认</el-button>
-            <el-button link type="primary" :disabled="Number(row.pendingInboundQty || 0) <= 0" @click="openInbound(row)">进入入库</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -119,12 +113,6 @@
             </div>
           </section>
 
-          <el-form :model="form" label-width="100px" class="arrival-form">
-            <el-form-item label="确认备注">
-              <el-input v-model="form.remark" placeholder="请输入到货说明，可留空" />
-            </el-form-item>
-          </el-form>
-
           <el-table :data="form.confirmDetails" border class="detail-table" max-height="520">
             <el-table-column prop="purchaseOrderNo" label="采购单号" min-width="170" show-overflow-tooltip />
             <el-table-column prop="moldNo" label="模具号" min-width="120" show-overflow-tooltip />
@@ -132,35 +120,15 @@
             <el-table-column prop="materialName" label="零件名称" min-width="160" show-overflow-tooltip />
             <el-table-column prop="deliveryQty" label="发货数量" width="100" />
             <el-table-column prop="arrivalExceptionQty" label="累计异常" width="100" />
-            <el-table-column prop="pendingArrivalQty" label="待确认" width="100" />
+            <el-table-column prop="pendingArrivalQty" label="待收货" width="100" />
             <el-table-column prop="returnQty" label="已退回" width="100" />
             <el-table-column prop="pendingInboundQty" label="待入库" width="100" />
-            <el-table-column label="本次到货" width="120">
-              <template #default="{ row }">
-                <el-input-number v-model="row.confirmedArrivalQty" :precision="3" :min="0" :max="Number(row.pendingArrivalQty || 0)" :disabled="!canConfirmArrival(detail)" style="width: 100%" />
-              </template>
-            </el-table-column>
-            <el-table-column label="缺失数量" width="120">
-              <template #default="{ row }">
-                <el-input-number v-model="row.missingQty" :precision="3" :min="0" :max="Number(row.pendingArrivalQty || 0)" :disabled="!canConfirmArrival(detail)" style="width: 100%" />
-              </template>
-            </el-table-column>
-            <el-table-column label="破损数量" width="120">
-              <template #default="{ row }">
-                <el-input-number v-model="row.damagedQty" :precision="3" :min="0" :max="Number(row.pendingArrivalQty || 0)" :disabled="!canConfirmArrival(detail)" style="width: 100%" />
-              </template>
-            </el-table-column>
             <el-table-column label="备注" min-width="180">
               <template #default="{ row }">
-                <el-input v-model="row.remark" placeholder="可填写缺失/破损说明" :disabled="!canConfirmArrival(detail)" />
+                <span>{{ row.remark || "-" }}</span>
               </template>
             </el-table-column>
           </el-table>
-
-          <div class="drawer-actions">
-            <el-button type="primary" :loading="confirming" :disabled="!canConfirmArrival(detail)" @click="submitArrival">提交到货确认</el-button>
-            <el-button :disabled="Number(detail.pendingInboundQty || 0) <= 0" @click="openInbound(detail)">进入入库</el-button>
-          </div>
         </template>
       </div>
     </el-drawer>
@@ -170,18 +138,16 @@
 <script setup name="PurchaseArrivalConfirm">
 import { computed, getCurrentInstance, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
-import { useRoute, useRouter } from "vue-router";
+import { useRoute } from "vue-router";
 import { parseTime } from "@/utils/ruoyi";
 import { listProcureSupplier } from "@/api/master/procureSupplier";
 import {
-  confirmPurchaseArrival,
   getPurchaseArrivalConfirmDetail,
   listPurchaseArrivalConfirm,
 } from "@/api/purchase/arrivalConfirm";
 
 const { proxy } = getCurrentInstance();
 const route = useRoute();
-const router = useRouter();
 
 const loading = ref(false);
 const total = ref(0);
@@ -189,7 +155,6 @@ const arrivalList = ref([]);
 const partnerOptions = ref([]);
 const drawerOpen = ref(false);
 const drawerLoading = ref(false);
-const confirming = ref(false);
 const activeRow = ref(null);
 const detail = ref(null);
 const form = ref(createEmptyForm());
@@ -226,7 +191,7 @@ function normalizeRow(source = {}) {
     returnQty: Number(source.returnQty ?? source.return_qty ?? 0),
     pendingInboundQty: Number(source.pendingInboundQty ?? source.pending_inbound_qty ?? 0),
     arrivalStatus: source.arrivalStatus ?? source.arrival_status ?? "pending_arrival_confirm",
-    arrivalStatusLabel: source.arrivalStatusLabel ?? source.arrival_status_label ?? "待到货确认",
+    arrivalStatusLabel: source.arrivalStatusLabel ?? source.arrival_status_label ?? "待仓库收货",
   };
 }
 
@@ -247,7 +212,7 @@ function normalizeDetail(source = {}) {
     returnQty: Number(source.returnQty ?? source.return_qty ?? 0),
     pendingInboundQty: Number(source.pendingInboundQty ?? source.pending_inbound_qty ?? 0),
     arrivalStatus: source.arrivalStatus ?? source.arrival_status ?? "pending_arrival_confirm",
-    arrivalStatusLabel: source.arrivalStatusLabel ?? source.arrival_status_label ?? "待到货确认",
+    arrivalStatusLabel: source.arrivalStatusLabel ?? source.arrival_status_label ?? "待仓库收货",
     exceptionCount: Number(source.exceptionCount ?? source.exception_count ?? 0),
     details: (source.details || []).map(item => ({
       deliveryId: Number(source.id || 0),
@@ -273,7 +238,7 @@ function normalizeDetail(source = {}) {
   };
 }
 
-const drawerTitle = computed(() => activeRow.value?.deliveryNo ? `到货确认 · ${activeRow.value.deliveryNo}` : "到货确认");
+const drawerTitle = computed(() => activeRow.value?.deliveryNo ? `到货通知 · ${activeRow.value.deliveryNo}` : "到货通知");
 
 function arrivalTagType(status) {
   const map = {
@@ -283,10 +248,6 @@ function arrivalTagType(status) {
     cancelled: "info",
   };
   return map[status] || "info";
-}
-
-function canConfirmArrival(row = {}) {
-  return row.arrivalStatus !== "arrival_confirmed" && Number(row.pendingArrivalQty || 0) > 0;
 }
 
 async function getPartnerOptions() {
@@ -336,63 +297,10 @@ async function openDrawer(row) {
     };
   } catch (error) {
     drawerOpen.value = false;
-    ElMessage.error(error?.message || "加载到货确认详情失败");
+    ElMessage.error(error?.message || "加载到货通知详情失败");
   } finally {
     drawerLoading.value = false;
   }
-}
-
-async function submitArrival() {
-  if (!canConfirmArrival(detail.value)) {
-    ElMessage.warning("当前发货单已完成到货确认，无需重复提交");
-    return;
-  }
-  const confirmDetails = form.value.confirmDetails.filter(item => Number(item.confirmedArrivalQty || 0) > 0 || Number(item.missingQty || 0) > 0 || Number(item.damagedQty || 0) > 0);
-  if (!confirmDetails.length) {
-    ElMessage.warning("请至少填写一条到货确认数量");
-    return;
-  }
-  const invalidItem = confirmDetails.find(item => Number(item.confirmedArrivalQty || 0) + Number(item.missingQty || 0) + Number(item.damagedQty || 0) > Number(item.pendingArrivalQty || 0));
-  if (invalidItem) {
-    ElMessage.warning(`物料 ${invalidItem.materialName || invalidItem.deliveryDetailId} 的本次确认数量不能超过待确认数量`);
-    return;
-  }
-  confirming.value = true;
-  try {
-    const response = await confirmPurchaseArrival(activeRow.value.id, {
-      remark: form.value.remark,
-      confirmDetails: confirmDetails.map(item => ({
-        deliveryDetailId: item.deliveryDetailId,
-        confirmedArrivalQty: Number(item.confirmedArrivalQty || 0),
-        missingQty: Number(item.missingQty || 0),
-        damagedQty: Number(item.damagedQty || 0),
-        remark: item.remark,
-      })),
-    });
-    ElMessage.success(response?.msg || "到货确认成功");
-    await getList();
-    await openDrawer(activeRow.value);
-  } catch (error) {
-    ElMessage.error(error?.message || "提交到货确认失败");
-  } finally {
-    confirming.value = false;
-  }
-}
-
-function openInbound(row = {}) {
-  const deliveryId = row.deliveryId ?? row.id ?? activeRow.value?.id;
-  if (!deliveryId) {
-    ElMessage.warning("缺少发货单ID，无法进入入库");
-    return;
-  }
-  router.push({
-    path: "/warehouse/inbound",
-    query: {
-      supplierEntry: "1",
-      deliveryId: String(deliveryId),
-      t: String(Date.now()),
-    },
-  });
 }
 
 function applyWorkbenchFocus() {
@@ -430,6 +338,8 @@ onMounted(async () => {
   const matched = arrivalList.value.find(item => item.id === deliveryId);
   if (matched) {
     await openDrawer(matched);
+  } else {
+    await openDrawer({ id: deliveryId, deliveryNo: route.query.deliveryNo || "" });
   }
 });
 </script>

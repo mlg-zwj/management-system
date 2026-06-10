@@ -210,8 +210,13 @@ class ScrapInventoryService:
         return result
 
     @classmethod
-    async def transfer_from_batch_services(
-        cls, db: AsyncSession, model: ScrapInventoryTransferModel, user_id: int | None
+    async def _transfer_from_batch(
+        cls,
+        db: AsyncSession,
+        model: ScrapInventoryTransferModel,
+        user_id: int | None,
+        *,
+        commit: bool = True,
     ) -> ScrapInventoryModel:
         from module_admin.service.bom_service import BomService
         from module_admin.service.material_batch_service import MaterialBatchService
@@ -346,8 +351,15 @@ class ScrapInventoryService:
             )
 
         result_model = cls._enrich_model(scrap_entity)
-        await db.commit()
+        if commit:
+            await db.commit()
         return result_model
+
+    @classmethod
+    async def transfer_from_batch_services(
+        cls, db: AsyncSession, model: ScrapInventoryTransferModel, user_id: int | None
+    ) -> ScrapInventoryModel:
+        return await cls._transfer_from_batch(db, model, user_id, commit=True)
 
     @classmethod
     async def edit_services(

@@ -69,6 +69,31 @@ assert.match(
   /rawUnassignedQuantity === undefined \|\| rawUnassignedQuantity === null[\s\S]*inboundQuantity - assignedQuantity/,
   "allocation detail pool should derive unassigned quantity for legacy rows",
 );
+assert.match(
+  pageSource,
+  /excludeProcessorPartInventory:\s*true/,
+  "allocation detail pool should ask backend to exclude processor finished and semi-finished inbound details",
+);
+assert.match(
+  pageSource,
+  /requireActiveMaterial:\s*true/,
+  "allocation detail pool should ask backend to exclude details linked to deleted materials",
+);
+assert.match(
+  pageSource,
+  /if \(!item\.materialId\)[\s\S]*return false/,
+  "allocation detail pool should hide rows without an active material id",
+);
+assert.match(
+  pageSource,
+  /processorInboundTarget === "finished"[\s\S]*processorInboundTarget === "semi_finished"[\s\S]*return false/,
+  "allocation detail pool should hide processor finished and semi-finished rows on the client as a fallback",
+);
+assert.match(
+  pageSource,
+  /processorDeliveryId[\s\S]*processorDeliveryDetailId[\s\S]*outsourceOrderId[\s\S]*return false/,
+  "allocation detail pool should hide processor delivery rows on the client as a fallback",
+);
 
 assert.match(
   controllerSource,
