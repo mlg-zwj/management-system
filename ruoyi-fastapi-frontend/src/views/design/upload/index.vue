@@ -2,7 +2,7 @@
   <div class="app-container design-upload-page">
     <upload-drop-zone
       :sheet-type="sheetType"
-      @change-type="sheetType = $event"
+      @change-type="handleSheetTypeChange"
       @files-selected="handleFilesSelected"
     />
 
@@ -17,14 +17,18 @@
 </template>
 
 <script setup name="DesignUpload">
-import { ref } from "vue";
+import { ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 
 import { confirmDesignUploadImport, parseDesignUpload } from "@/api/design/upload";
 import UploadDropZone from "./components/UploadDropZone.vue";
 import UploadResultCard from "./components/UploadResultCard.vue";
 
-const sheetType = ref("hardware");
+const route = useRoute();
+const router = useRouter();
+const allowedSheetTypes = new Set(["steel", "hardware"]);
+const sheetType = ref(normalizeSheetType(route.query.sheetType));
 const cards = ref([]);
 
 function normalizeCard(source = {}) {
@@ -58,6 +62,33 @@ function updateCard(sessionId, patch) {
 function handleCancelCard(card) {
   cards.value = cards.value.filter((item) => item.sessionId !== card.sessionId);
 }
+
+function normalizeSheetType(value) {
+  const raw = Array.isArray(value) ? value[0] : value;
+  const normalized = String(raw || "").trim();
+  return allowedSheetTypes.has(normalized) ? normalized : "hardware";
+}
+
+function handleSheetTypeChange(value) {
+  const nextType = normalizeSheetType(value);
+  sheetType.value = nextType;
+  if (normalizeSheetType(route.query.sheetType) === nextType) {
+    return;
+  }
+  router.replace({
+    query: {
+      ...route.query,
+      sheetType: nextType,
+    },
+  });
+}
+
+watch(
+  () => route.query.sheetType,
+  (value) => {
+    sheetType.value = normalizeSheetType(value);
+  },
+);
 
 async function handleFilesSelected(files) {
   for (const file of files) {

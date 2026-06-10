@@ -11,6 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from exceptions.exception import PermissionException, ServiceException
 from module_admin.dao.purchase_order_dao import PurchaseOrderDao
 from module_admin.dao.purchase_request_split_group_dao import PurchaseRequestSplitGroupDao
+from module_admin.dao.purchase_supplier_delivery_dao import (
+    PurchaseSupplierDeliveryDao,
+    PurchaseSupplierDeliveryDetailDao,
+    PurchaseSupplierDeliveryExceptionDao,
+)
 from module_admin.entity.do.partner_do import Partner
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
 from module_admin.entity.do.purchase_supplier_ai_dispatch_do import (
@@ -18,10 +23,18 @@ from module_admin.entity.do.purchase_supplier_ai_dispatch_do import (
     PurchaseSupplierAiMessage,
 )
 from module_admin.entity.vo.purchase_decision_vo import PurchaseDecisionConfirmModel
-from module_admin.entity.vo.purchase_supplier_delivery_vo import SupplierOrderConfirmModel
+from module_admin.entity.vo.purchase_supplier_delivery_vo import (
+    PurchaseSupplierDeliveryDetailModel,
+    PurchaseSupplierDeliveryExceptionModel,
+    PurchaseSupplierDeliveryModel,
+    SupplierOrderConfirmModel,
+)
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.procurement_agent_callback_service import ProcurementAgentCallbackService
 from module_admin.service.purchase_decision_service import PurchaseDecisionService
+from module_admin.service.purchase_supplier_ai_dispatch_lifecycle_service import (
+    PurchaseSupplierAiDispatchLifecycleService,
+)
 from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
 
 
@@ -59,7 +72,7 @@ class ProcurementAgentActionService:
         'qc_user',
         'inspector',
     }
-    SUPPLIER_REPLY_TYPES = {'quote_submit', 'accept_order', 'reject_order'}
+    SUPPLIER_REPLY_TYPES = {'quote_submit', 'accept_order', 'reject_order', 'ship_order'}
 
     @classmethod
     async def handle_action(
@@ -103,6 +116,56 @@ class ProcurementAgentActionService:
         if not suppliers:
             raise ServiceException(message='发布询价必须指定供应商范围')
 
+        route_preview = await cls._preview_split_group_route(
+            db,
+            payload=payload,
+            source=source,
+            suppliers=suppliers,
+        )
+        if route_preview is not None and route_preview.route_status == 'blocked':
+            return {
+                'actionName': 'dispatch_quote',
+                'idempotencyKey': idempotency_key,
+                'duplicate': False,
+                'blocked': True,
+                'routePreview': route_preview.model_dump(by_alias=True),
+                'updated': ['dispatch.blocked_by_erp_route_preview'],
+            }
+        if (
+            route_preview is not None
+            and route_preview.route_status == 'manual_review'
+            and route_preview.should_dispatch_quote is False
+            and not cls._dispatch_quote_force_inquiry(payload)
+        ):
+            return {
+                'actionName': 'dispatch_quote',
+                'idempotencyKey': idempotency_key,
+                'duplicate': False,
+                'manualReview': True,
+                'routePreview': route_preview.model_dump(by_alias=True),
+                'updated': ['dispatch.manual_review_by_erp_route_preview'],
+            }
+
+        auto_award_payload = cls._build_priced_split_group_award_payload(
+            payload=payload,
+            route_preview=route_preview,
+            idempotency_key=idempotency_key,
+        )
+        if auto_award_payload is not None:
+            result = await cls.award_supplier_acceptance(
+                db,
+                payload=auto_award_payload,
+                current_user=current_user,
+            )
+            return {
+                **result,
+                'requestedActionName': 'dispatch_quote',
+                'autoRouted': True,
+                'routeReason': route_preview.route_status if route_preview is not None else 'split_group_priced',
+                'routePreview': route_preview.model_dump(by_alias=True) if route_preview is not None else None,
+                'updated': [*result.get('updated', []), 'dispatch.auto_routed_to_accept'],
+            }
+
         now = datetime.now()
         dispatch_ids: list[int] = []
         for index, supplier in enumerate(suppliers, start=1):
@@ -139,8 +202,103 @@ class ProcurementAgentActionService:
             'idempotencyKey': idempotency_key,
             'duplicate': False,
             'dispatchIds': dispatch_ids,
+            'routePreview': route_preview.model_dump(by_alias=True) if route_preview is not None else None,
             'updated': ['dispatch.quote_pending'],
         }
+
+    @classmethod
+    async def _preview_split_group_route(
+        cls,
+        db: AsyncSession,
+        *,
+        payload: dict[str, Any],
+        source: dict[str, Any],
+        suppliers: list[dict[str, Any]],
+    ):
+        if source.get('sourceType') != 'split_group' or not source.get('sourceId'):
+            return None
+        supplier_ids = [
+            int(supplier['supplierId'])
+            for supplier in suppliers
+            if cls._as_int(supplier.get('supplierId')) is not None
+        ]
+        return await PurchaseDecisionService.preview_group_route_services(
+            db,
+            group_id=int(source['sourceId']),
+            supplier_ids=supplier_ids,
+            delivery_date=cls._parse_datetime(
+                cls._value(payload, 'deliveryDate', 'delivery_date', 'expectedDate', 'expected_date')
+            ),
+            pricing_mode=cls._clean_text(cls._value(payload, 'pricingMode', 'pricing_mode')),
+        )
+
+    @classmethod
+    def _build_priced_split_group_award_payload(
+        cls,
+        *,
+        payload: dict[str, Any],
+        route_preview,
+        idempotency_key: str,
+    ) -> dict[str, Any] | None:
+        if not cls._dispatch_quote_auto_award_enabled(payload):
+            return None
+        if route_preview is None or getattr(route_preview, 'route_status', None) != 'direct_award':
+            return None
+        decision_payload = (
+            route_preview.decision_payload
+            if isinstance(getattr(route_preview, 'decision_payload', None), dict)
+            else {}
+        )
+        supplier_id = cls._as_int(decision_payload.get('supplierId') or decision_payload.get('supplier_id'))
+        final_price = cls._number(decision_payload.get('finalConfirmedPrice') or decision_payload.get('final_confirmed_price'))
+        delivery_date = cls._parse_datetime(
+            cls._value(payload, 'deliveryDate', 'delivery_date', 'expectedDate', 'expected_date')
+        ) or decision_payload.get('deliveryDate') or decision_payload.get('delivery_date')
+        pricing_mode = cls._clean_text(
+            cls._value(payload, 'pricingMode', 'pricing_mode')
+            or decision_payload.get('pricingMode')
+            or decision_payload.get('pricing_mode')
+        )
+        if supplier_id is None or final_price is None or delivery_date is None or not pricing_mode:
+            return None
+        remark = (
+            cls._text(cls._value(payload, 'pricingRemark', 'pricing_remark', 'remark', 'message'))
+            or cls._text(decision_payload.get('pricingRemark') or decision_payload.get('pricing_remark'))
+            or 'Agent 按 ERP 路由预览识别到拆单组已有完整价格，自动转入供应商接单确认'
+        )
+        return {
+            **payload,
+            'idempotencyKey': idempotency_key,
+            'groupId': int(route_preview.group_id),
+            'supplierId': supplier_id,
+            'supplierName': decision_payload.get('supplierName') or decision_payload.get('supplier_name'),
+            'deliveryDate': delivery_date,
+            'pricingMode': pricing_mode,
+            'suggestedPrice': cls._number(cls._value(payload, 'suggestedPrice', 'suggested_price')) or final_price,
+            'finalConfirmedPrice': final_price,
+            'pricingRemark': remark,
+            'createOrder': payload.get('createOrder', payload.get('create_order', True)),
+        }
+
+    @classmethod
+    def _dispatch_quote_auto_award_enabled(cls, payload: dict[str, Any]) -> bool:
+        if cls._dispatch_quote_force_inquiry(payload):
+            return False
+        explicit = cls._first_path(payload, 'autoAwardPriced', 'auto_award_priced')
+        return explicit is not False
+
+    @classmethod
+    def _dispatch_quote_force_inquiry(cls, payload: dict[str, Any]) -> bool:
+        return cls._first_path(payload, 'forceInquiry', 'force_inquiry', 'quoteOnly', 'quote_only') is True
+
+    @classmethod
+    def _default_pricing_mode(cls, biz_type: Any) -> str:
+        normalized = cls._clean_text(biz_type).lower()
+        if normalized in {'steel', 'steel_plate'}:
+            return 'weight_based'
+        if normalized in {'hardware', 'hardware_standard'}:
+            return 'detail_sum'
+        return 'system_price'
 
     @classmethod
     async def submit_quote_results(
@@ -256,6 +414,13 @@ class ProcurementAgentActionService:
             current_user=current_user,
             now=now,
         )
+        closed_loser_count = await cls._close_loser_dispatches_after_award(
+            db,
+            group_id=group_id,
+            selected_supplier_id=supplier['supplierId'],
+            source=source,
+            current_user=current_user,
+        )
         await db.commit()
         return {
             'actionName': 'award_supplier_acceptance',
@@ -265,8 +430,45 @@ class ProcurementAgentActionService:
             'orderId': order_id,
             'decision': decision_result,
             'order': order_result,
-            'updated': ['dispatch.accept_pending'],
+            'closedLoserDispatchCount': closed_loser_count,
+            'updated': [
+                'dispatch.accept_pending',
+                *(['dispatch.loser_closed'] if closed_loser_count > 0 else []),
+            ],
         }
+
+    @classmethod
+    async def _close_loser_dispatches_after_award(
+        cls,
+        db: AsyncSession,
+        *,
+        group_id: int | None,
+        selected_supplier_id: int,
+        source: dict[str, Any],
+        current_user: CurrentUserModel,
+    ) -> int:
+        total = 0
+        if group_id:
+            total += await PurchaseSupplierAiDispatchLifecycleService.close_non_selected_dispatches_for_source(
+                db,
+                source_type='split_group',
+                source_id=int(group_id),
+                selected_supplier_id=int(selected_supplier_id),
+                source_no=source.get('sourceNo'),
+                closed_reason='未中标/比价结束',
+                operator_id=cls._user_id(current_user),
+            )
+        if source.get('sourceType') == 'purchase_order' and source.get('sourceId'):
+            total += await PurchaseSupplierAiDispatchLifecycleService.close_non_selected_dispatches_for_source(
+                db,
+                source_type='purchase_order',
+                source_id=int(source['sourceId']),
+                selected_supplier_id=int(selected_supplier_id),
+                source_no=source.get('sourceNo'),
+                closed_reason='未中标/比价结束',
+                operator_id=cls._user_id(current_user),
+            )
+        return total
 
     @classmethod
     async def supplier_reply(
@@ -285,7 +487,7 @@ class ProcurementAgentActionService:
 
         reply_type = cls._supplier_reply_type(payload)
         if reply_type not in cls.SUPPLIER_REPLY_TYPES:
-            raise ServiceException(message='供应商回复必须明确 replyType: quote_submit / accept_order / reject_order')
+            raise ServiceException(message='供应商回复必须明确 replyType: quote_submit / accept_order / reject_order / ship_order')
 
         dispatch = await cls._resolve_dispatch_for_supplier(db, payload, partner_id=partner_id)
         if reply_type == 'quote_submit':
@@ -317,6 +519,14 @@ class ProcurementAgentActionService:
                 current_user=current_user,
                 accepted=True,
             )
+        if reply_type == 'ship_order':
+            return await cls._record_supplier_shipment(
+                db,
+                payload=payload,
+                dispatch=dispatch,
+                idempotency_key=idempotency_key,
+                current_user=current_user,
+            )
         return await cls._record_supplier_order_reply(
             db,
             payload=payload,
@@ -342,19 +552,202 @@ class ProcurementAgentActionService:
             {**payload, 'partnerId': partner_id},
             idempotency_key=idempotency_key,
             current_user=current_user,
-            event_type=cls._clean_text(cls._value(payload, 'eventType', 'event_type')) or 'procurement_ai_exception',
+            event_type=cls._clean_text(cls._value(payload, 'eventType', 'event_type')) or 'supplier_followup_exception',
         )
         result = await ProcurementAgentCallbackService.handle_callback(
             db,
             payload=action_payload,
-            default_event_type='procurement_ai_exception',
+            default_event_type='supplier_followup_exception',
+        )
+        erp_exception_id = await cls._create_supplier_delivery_exception_from_payload(
+            db,
+            payload={**payload, 'partnerId': partner_id},
+            partner_id=partner_id,
+            current_user=current_user,
         )
         await db.commit()
+        updated = list(result.get('updated') or [])
+        if erp_exception_id is not None:
+            updated.append('delivery_exception.created')
         return {
             'actionName': 'supplier_exception',
             'idempotencyKey': idempotency_key,
             **result,
+            'erpExceptionId': erp_exception_id,
+            'updated': updated,
         }
+
+    @classmethod
+    async def _create_supplier_delivery_exception_from_payload(
+        cls,
+        db: AsyncSession,
+        *,
+        payload: dict[str, Any],
+        partner_id: int,
+        current_user: CurrentUserModel,
+    ) -> int | None:
+        delivery_id = cls._as_int(
+            cls._first_path(
+                payload,
+                'deliveryId',
+                'delivery_id',
+                'exception.deliveryId',
+                'exception.delivery_id',
+                'reply.deliveryId',
+                'reply.delivery_id',
+                'reply.exception.deliveryId',
+                'reply.exception.delivery_id',
+            )
+        )
+        delivery_detail_id = cls._as_int(
+            cls._first_path(
+                payload,
+                'deliveryDetailId',
+                'delivery_detail_id',
+                'detailId',
+                'detail_id',
+                'exception.deliveryDetailId',
+                'exception.delivery_detail_id',
+                'reply.deliveryDetailId',
+                'reply.delivery_detail_id',
+                'reply.exception.deliveryDetailId',
+                'reply.exception.delivery_detail_id',
+            )
+        )
+        order_detail_id = cls._as_int(
+            cls._first_path(
+                payload,
+                'purchaseOrderDetailId',
+                'purchase_order_detail_id',
+                'orderDetailId',
+                'order_detail_id',
+                'exception.purchaseOrderDetailId',
+                'exception.orderDetailId',
+                'reply.purchaseOrderDetailId',
+                'reply.orderDetailId',
+                'reply.exception.purchaseOrderDetailId',
+                'reply.exception.orderDetailId',
+            )
+        )
+
+        delivery_detail = None
+        if delivery_detail_id is not None:
+            delivery_detail = await PurchaseSupplierDeliveryDetailDao.get_by_id(db, int(delivery_detail_id))
+            if delivery_detail is not None and delivery_id is None:
+                delivery_id = cls._as_int(getattr(delivery_detail, 'delivery_id', None))
+
+        if delivery_id is None:
+            return None
+
+        delivery = await PurchaseSupplierDeliveryDao.get_by_id(db, int(delivery_id))
+        if delivery is None:
+            return None
+        if getattr(delivery, 'partner_id', None) is not None and int(delivery.partner_id) != int(partner_id):
+            raise PermissionException(message='当前供应商账号无权反馈该发货单异常')
+
+        if delivery_detail is not None and int(getattr(delivery_detail, 'delivery_id', 0) or 0) != int(delivery_id):
+            delivery_detail = None
+        if delivery_detail is None:
+            detail_rows = await PurchaseSupplierDeliveryDetailDao.get_list_by_delivery_id(db, int(delivery_id))
+            if order_detail_id is not None:
+                delivery_detail = next(
+                    (
+                        item
+                        for item in detail_rows
+                        if int(getattr(item, 'purchase_order_detail_id', 0) or 0) == int(order_detail_id)
+                    ),
+                    None,
+                )
+            if delivery_detail is None and len(detail_rows) == 1:
+                delivery_detail = detail_rows[0]
+        if delivery_detail is None:
+            return None
+
+        exception_qty = cls._number(
+            cls._first_path(
+                payload,
+                'exceptionQty',
+                'exception_qty',
+                'affectedQty',
+                'affected_qty',
+                'quantity',
+                'qty',
+                'exception.exceptionQty',
+                'exception.qty',
+                'reply.exceptionQty',
+                'reply.qty',
+                'reply.exception.exceptionQty',
+                'reply.exception.qty',
+            )
+        )
+        exception_type = (
+            cls._clean_text(
+                cls._first_path(
+                    payload,
+                    'exceptionType',
+                    'exception_type',
+                    'reasonType',
+                    'reason_type',
+                    'type',
+                    'eventType',
+                    'event_type',
+                    'exception.exceptionType',
+                    'exception.type',
+                    'reply.exceptionType',
+                    'reply.type',
+                    'reply.exception.exceptionType',
+                    'reply.exception.type',
+                )
+            )
+            or 'supplier_followup_exception'
+        )
+        remark = (
+            cls._text(
+                cls._first_path(
+                    payload,
+                    'remark',
+                    'reason',
+                    'message',
+                    'exceptionRemark',
+                    'exception_remark',
+                    'exception.remark',
+                    'exception.reason',
+                    'exception.message',
+                    'reply.remark',
+                    'reply.reason',
+                    'reply.message',
+                    'reply.exception.remark',
+                    'reply.exception.reason',
+                    'reply.exception.message',
+                )
+            )
+            or '供应商异常反馈'
+        )
+        now = datetime.now()
+        exception_row = await PurchaseSupplierDeliveryExceptionDao.add(
+            db,
+            PurchaseSupplierDeliveryExceptionModel(
+                delivery_id=int(delivery_id),
+                delivery_detail_id=int(delivery_detail.id),
+                purchase_order_id=getattr(delivery_detail, 'purchase_order_id', None)
+                or getattr(delivery, 'purchase_order_id', None),
+                purchase_order_no=getattr(delivery_detail, 'purchase_order_no', None)
+                or getattr(delivery, 'purchase_order_no', None),
+                purchase_order_detail_id=getattr(delivery_detail, 'purchase_order_detail_id', None),
+                partner_id=getattr(delivery, 'partner_id', None),
+                partner_name=getattr(delivery, 'partner_name', None),
+                material_id=getattr(delivery_detail, 'material_id', None),
+                material_no=getattr(delivery_detail, 'material_no', None),
+                material_name=getattr(delivery_detail, 'material_name', None),
+                exception_qty=exception_qty if exception_qty is not None else 0,
+                exception_type=exception_type,
+                remark=remark,
+                process_status='created',
+                created_by=cls._user_id(current_user),
+                created_at=now,
+            ),
+        )
+        return int(exception_row.id) if getattr(exception_row, 'id', None) is not None else None
 
     @classmethod
     async def followup_status(
@@ -494,6 +887,191 @@ class ProcurementAgentActionService:
             'orderId': order_id,
             'updated': [f'order.{"accepted" if accepted else "rejected"}', f'dispatch.{dispatch_status}'],
         }
+
+    @classmethod
+    async def _record_supplier_shipment(
+        cls,
+        db: AsyncSession,
+        *,
+        payload: dict[str, Any],
+        dispatch: PurchaseSupplierAiDispatch,
+        idempotency_key: str,
+        current_user: CurrentUserModel,
+    ) -> dict[str, Any]:
+        partner_id = cls._require_supplier_partner_id(current_user)
+        order_id = await cls._resolve_order_id_for_reply(db, payload, dispatch)
+        delivery_payload = cls._delivery_model_from_supplier_reply(payload, order_id=order_id)
+        delivery = await PurchaseSupplierDeliveryService.add_delivery_services(
+            db,
+            delivery_payload,
+            partner_id,
+            cls._user_id(current_user),
+        )
+
+        now = datetime.now()
+        dispatch.stage = 'followup'
+        dispatch.status = 'shipped'
+        dispatch.reply = {**payload, 'deliveryId': int(delivery.id), 'deliveryNo': delivery.delivery_no}
+        dispatch.replied_at = now
+        dispatch.submitted_to_erp_at = now
+        dispatch.closed_at = None
+        dispatch.closed_reason = None
+        dispatch.updated_by = cls._user_id(current_user)
+        dispatch.updated_at = now
+        await cls._add_message(
+            db,
+            dispatch,
+            payload,
+            event_type='supplier_order_shipped',
+            idempotency_key=idempotency_key,
+            role='supplier',
+            current_user=current_user,
+            now=now,
+        )
+        await db.commit()
+        return {
+            'actionName': 'supplier_reply',
+            'replyType': 'ship_order',
+            'idempotencyKey': idempotency_key,
+            'duplicate': False,
+            'dispatchId': int(dispatch.id),
+            'orderId': order_id,
+            'deliveryId': int(delivery.id),
+            'deliveryNo': delivery.delivery_no,
+            'updated': ['delivery.shipping', 'dispatch.shipped', 'message_center.warehouse_delivery_notice'],
+        }
+
+    @classmethod
+    def _delivery_model_from_supplier_reply(
+        cls,
+        payload: dict[str, Any],
+        *,
+        order_id: int,
+    ) -> PurchaseSupplierDeliveryModel:
+        delivery_source = cls._first_dict(
+            payload,
+            'delivery',
+            'shipment',
+            'ship',
+            'reply.delivery',
+            'reply.shipment',
+            'reply.ship',
+        ) or payload
+        detail_values = cls._first_list(
+            delivery_source,
+            'detailList',
+            'detail_list',
+            'details',
+            'lines',
+            'items',
+        ) or cls._first_list(
+            payload,
+            'detailList',
+            'detail_list',
+            'deliveryDetails',
+            'delivery_details',
+            'shipment.detailList',
+            'shipment.details',
+            'reply.detailList',
+            'reply.deliveryDetails',
+            'reply.delivery.detailList',
+            'reply.delivery.details',
+        )
+        if not detail_values:
+            raise ServiceException(message='供应商发货必须包含发货明细 detailList')
+
+        receive_mode = (
+            cls._clean_text(
+                cls._first_path(
+                    delivery_source,
+                    'receiveMode',
+                    'receive_mode',
+                    'destination.receiveMode',
+                    'destination.receive_mode',
+                )
+            )
+            or PurchaseSupplierDeliveryService.COMPANY_WAREHOUSE
+        )
+        receive_site_id = cls._as_int(
+            cls._first_path(
+                delivery_source,
+                'receiveSiteId',
+                'receive_site_id',
+                'destination.receiveSiteId',
+                'destination.receive_site_id',
+            )
+        )
+        detail_list: list[PurchaseSupplierDeliveryDetailModel] = []
+        for item in detail_values:
+            if not isinstance(item, dict):
+                raise ServiceException(message='供应商发货明细格式不正确')
+            detail_order_id = cls._as_int(cls._value(item, 'orderId', 'order_id', 'purchaseOrderId', 'purchase_order_id'))
+            order_detail_id = cls._as_int(
+                cls._value(
+                    item,
+                    'purchaseOrderDetailId',
+                    'purchase_order_detail_id',
+                    'orderDetailId',
+                    'order_detail_id',
+                    'detailId',
+                    'detail_id',
+                    'id',
+                )
+            )
+            delivery_qty = cls._number(
+                cls._value(item, 'deliveryQty', 'delivery_qty', 'shipQty', 'ship_qty', 'quantity', 'qty')
+            )
+            if order_detail_id is None:
+                raise ServiceException(message='供应商发货明细缺少采购订单明细ID')
+            if delivery_qty is None or delivery_qty <= 0:
+                raise ServiceException(message='供应商发货明细数量必须大于0')
+            detail_list.append(
+                PurchaseSupplierDeliveryDetailModel(
+                    purchase_order_id=detail_order_id or order_id,
+                    purchase_order_detail_id=order_detail_id,
+                    receive_mode=cls._clean_text(cls._value(item, 'receiveMode', 'receive_mode')) or receive_mode,
+                    receive_site_id=cls._as_int(cls._value(item, 'receiveSiteId', 'receive_site_id')) or receive_site_id,
+                    source_direct_delivery_id=cls._as_int(
+                        cls._value(item, 'sourceDirectDeliveryId', 'source_direct_delivery_id', 'directDeliveryId', 'direct_delivery_id')
+                    ),
+                    delivery_qty=delivery_qty,
+                    remark=cls._text(cls._value(item, 'remark', 'message')),
+                )
+            )
+
+        return PurchaseSupplierDeliveryModel(
+            delivery_no=cls._text(cls._value(delivery_source, 'deliveryNo', 'delivery_no', 'shipmentNo', 'shipment_no')),
+            purchase_order_id=order_id,
+            logistics_no=cls._text(cls._value(delivery_source, 'logisticsNo', 'logistics_no', 'trackingNo', 'tracking_no')),
+            delivery_time=cls._parse_datetime(cls._value(delivery_source, 'deliveryTime', 'delivery_time', 'shippedAt', 'shipped_at')),
+            expected_arrival_time=cls._parse_datetime(
+                cls._value(delivery_source, 'expectedArrivalTime', 'expected_arrival_time', 'arrivalEta', 'arrival_eta')
+            ),
+            receive_mode=receive_mode,
+            receive_site_id=receive_site_id,
+            receive_site_name=cls._text(
+                cls._first_path(delivery_source, 'receiveSiteName', 'receive_site_name', 'destination.receiveSiteName')
+            ),
+            receive_site_type=cls._text(
+                cls._first_path(delivery_source, 'receiveSiteType', 'receive_site_type', 'destination.receiveSiteType')
+            ),
+            receiver_partner_id=cls._as_int(
+                cls._first_path(delivery_source, 'receiverPartnerId', 'receiver_partner_id', 'destination.receiverPartnerId')
+            ),
+            receiver_partner_name=cls._text(
+                cls._first_path(
+                    delivery_source,
+                    'receiverPartnerName',
+                    'receiver_partner_name',
+                    'destination.receiverPartnerName',
+                )
+            ),
+            receiver_address=cls._text(
+                cls._first_path(delivery_source, 'receiverAddress', 'receiver_address', 'destination.receiverAddress')
+            ),
+            remark=cls._text(cls._value(delivery_source, 'remark', 'message', 'note')),
+            detail_list=detail_list,
+        )
 
     @classmethod
     async def _upsert_dispatch(
@@ -868,8 +1446,31 @@ class ProcurementAgentActionService:
             'supplier_id',
             'taskId',
             'task_id',
+            'deliveryNo',
+            'delivery_no',
+            'shipmentNo',
+            'shipment_no',
+            'logisticsNo',
+            'logistics_no',
+            'trackingNo',
+            'tracking_no',
         ):
             value = cls._text(cls._value(payload, key))
+            if value:
+                parts.append(value)
+        for path in (
+            'delivery.deliveryNo',
+            'delivery.delivery_no',
+            'delivery.logisticsNo',
+            'delivery.logistics_no',
+            'shipment.deliveryNo',
+            'shipment.logisticsNo',
+            'reply.delivery.deliveryNo',
+            'reply.delivery.logisticsNo',
+            'reply.shipment.deliveryNo',
+            'reply.shipment.logisticsNo',
+        ):
+            value = cls._text(cls._first_path(payload, path))
             if value:
                 parts.append(value)
         if len(parts) > 1:
@@ -912,6 +1513,24 @@ class ProcurementAgentActionService:
             return 'quote_submit'
         if accepted is True:
             return 'accept_order'
+        if cls._first_path(payload, 'shipped', 'isShipped', 'reply.shipped', 'reply.isShipped') is True:
+            return 'ship_order'
+        if cls._has_any(
+            payload,
+            'deliveryNo',
+            'delivery_no',
+            'logisticsNo',
+            'logistics_no',
+            'deliveryDetails',
+            'delivery_details',
+            'detailList',
+            'detail_list',
+            'shipment.detailList',
+            'shipment.details',
+            'reply.delivery.detailList',
+            'reply.delivery.details',
+        ):
+            return 'ship_order'
         return None
 
     @staticmethod
@@ -930,6 +1549,15 @@ class ProcurementAgentActionService:
             'rejected': 'reject_order',
             'reject_order': 'reject_order',
             'order_reject': 'reject_order',
+            'ship': 'ship_order',
+            'shipped': 'ship_order',
+            'shipping': 'ship_order',
+            'shipment': 'ship_order',
+            'delivery': 'ship_order',
+            'delivery_submit': 'ship_order',
+            'supplier_delivery': 'ship_order',
+            'ship_order': 'ship_order',
+            'order_ship': 'ship_order',
         }.get(normalized)
 
     @classmethod
@@ -1010,6 +1638,22 @@ class ProcurementAgentActionService:
     @classmethod
     def _has_any(cls, payload: dict[str, Any], *paths: str) -> bool:
         return any(cls._first_path(payload, path) is not None for path in paths)
+
+    @classmethod
+    def _first_dict(cls, payload: dict[str, Any], *paths: str) -> dict[str, Any] | None:
+        for path in paths:
+            value = cls._first_path(payload, path)
+            if isinstance(value, dict):
+                return value
+        return None
+
+    @classmethod
+    def _first_list(cls, payload: dict[str, Any], *paths: str) -> list[Any] | None:
+        for path in paths:
+            value = cls._first_path(payload, path)
+            if isinstance(value, list):
+                return value
+        return None
 
     @staticmethod
     def _present(value: Any) -> bool:

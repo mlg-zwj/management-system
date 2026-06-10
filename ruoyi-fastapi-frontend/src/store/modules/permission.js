@@ -64,9 +64,11 @@ const LEGACY_AI_COMPONENTS = new Set(['ai/model/index', 'ai/chat/index', 'ai/ski
 const LEGACY_AI_PATHS = new Set(['model', 'chat', 'skill'])
 
 function keepOnlyProcurementAiConversation(routes = []) {
-  return routes
+  const prunedRoutes = routes
     .map(route => pruneLegacyAiRoute(route))
     .filter(Boolean)
+
+  return dedupeAiConversationRoutes(prunedRoutes)
 }
 
 function pruneLegacyAiRoute(route) {
@@ -95,6 +97,80 @@ function pruneLegacyAiRoute(route) {
     return null
   }
   return nextRoute
+}
+
+function dedupeAiConversationRoutes(routes = []) {
+  const routeIndexByKey = new Map()
+  const dedupedRoutes = []
+
+  routes.forEach(route => {
+    const dedupeKey = getAiConversationRouteKey(route)
+    if (!dedupeKey) {
+      dedupedRoutes.push(route)
+      return
+    }
+
+    const existingIndex = routeIndexByKey.get(dedupeKey)
+    if (existingIndex === undefined) {
+      routeIndexByKey.set(dedupeKey, dedupedRoutes.length)
+      dedupedRoutes.push(route)
+      return
+    }
+
+    if (dedupedRoutes[existingIndex]?.hidden && !route.hidden) {
+      dedupedRoutes[existingIndex] = route
+    }
+  })
+
+  return dedupedRoutes
+}
+
+function getAiConversationRouteKey(route) {
+  const title = route.meta?.title || route.name || ''
+  const path = String(route.path || '')
+  const component = typeof route.component === 'string' ? route.component : ''
+  const isAiConversationRoute =
+    component === 'ai/procurementConversation/index' ||
+    path.includes('procurement-conversation') ||
+    title.endsWith('AI对话')
+
+  if (!isAiConversationRoute) {
+    return ''
+  }
+
+  const roleResident = getAiConversationRoleResident(route, path)
+  return `ai-procurement-conversation:${roleResident || title || path}`
+}
+
+function getAiConversationRoleResident(route, path) {
+  const queryRoleResident = getQueryRoleResident(route.query)
+  if (queryRoleResident) {
+    return queryRoleResident
+  }
+
+  const pathRoleResident = path.match(/procurement-conversation\/([^/?#]+)/)?.[1]
+  return pathRoleResident ? pathRoleResident.replace(/-/g, '_') : ''
+}
+
+function getQueryRoleResident(query) {
+  if (!query) {
+    return ''
+  }
+  if (typeof query === 'object') {
+    return String(query.roleResident || '').trim()
+  }
+
+  const queryText = String(query)
+  try {
+    const parsedQuery = JSON.parse(queryText)
+    if (parsedQuery?.roleResident) {
+      return String(parsedQuery.roleResident).trim()
+    }
+  } catch {
+    // 非 JSON query 保持兼容，继续用正则兜底。
+  }
+
+  return queryText.match(/roleResident["'=\s:]+([a-zA-Z0-9_-]+)/)?.[1]?.trim() || ''
 }
 // 遍历后台传来的路由字符串，转换为组件对象
 function filterAsyncRouter(asyncRouterMap, lastRouter = false, type = false) {

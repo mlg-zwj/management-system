@@ -8,6 +8,7 @@ class SupplierDeliveryAvailableDetailQueryModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
     q: str | None = Field(default=None, description='Search keyword')
+    order_id: int | None = Field(default=None, description='Purchase order ID')
     destination_key: str | None = Field(default=None, description='Destination key')
     receive_mode: str | None = Field(default=None, description='Receive mode')
     receive_site_id: int | None = Field(default=None, description='Receive site ID')

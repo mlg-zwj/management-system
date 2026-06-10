@@ -18,6 +18,7 @@ from module_admin.entity.vo.design_order_vo import (
     DesignOrderItemUpdateModel,
     DesignOrderModel,
     DesignOrderPageQueryModel,
+    DesignOrderRejectModel,
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.design_order_service import DesignOrderService
@@ -135,6 +136,30 @@ async def approve_design_order(
     )
     logger.info("设计订单转采购审批成功")
     return ResponseUtil.success(data=result, msg="已转采购审批")
+
+
+@design_order_controller.post(
+    "/{request_id}/reject",
+    summary="设计主管驳回设计订单",
+    response_model=DataResponseModel[dict],
+)
+@Log(title="设计订单驳回", business_type=BusinessType.UPDATE)
+async def reject_design_order(
+    request: Request,
+    request_id: int,
+    model: DesignOrderRejectModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    _ensure_design_order_approve_auth(current_user)
+    result = await DesignOrderService.reject_design_order_services(
+        query_db,
+        request_id,
+        current_user.user.user_id if current_user and current_user.user else None,
+        model.comment,
+    )
+    logger.info("设计订单驳回成功")
+    return ResponseUtil.success(data=result, msg="已驳回")
 
 
 @design_order_controller.post(
