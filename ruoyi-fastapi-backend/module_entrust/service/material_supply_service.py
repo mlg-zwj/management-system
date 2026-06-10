@@ -128,7 +128,12 @@ class MaterialSupplyService:
                 cls._purchase_part_match_clause(part_key),
             )
         )).scalar() or 0
-        return float(total)
+
+        # 扣除供应商已发货数量
+        shipped_map = await cls._build_supplier_delivered_map(db, {(mold_key, part_key)})
+        shipped = shipped_map.get((mold_key, part_key), 0)
+
+        return max(float(total) - shipped, 0)
 
     @classmethod
     async def _find_purchase_order_info(
@@ -257,7 +262,67 @@ class MaterialSupplyService:
             key = (row_mold, part_key)
             if key in wanted_keys:
                 purchase_map[key] = purchase_map.get(key, 0) + float(row.quantity or 0)
+
+        # 扣除供应商已发货数量（非取消状态的发货单），防止撤单后采购数量仍显示原值
+        shipped_map = await cls._build_supplier_delivered_map(db, wanted_keys)
+        for key in list(purchase_map.keys()):
+            shipped = shipped_map.get(key, 0)
+            purchase_map[key] = max(purchase_map[key] - shipped, 0)
+
         return purchase_map
+
+    @classmethod
+    async def _build_supplier_delivered_map(
+        cls,
+        db: AsyncSession,
+        wanted_keys: set[tuple[str, str]],
+    ) -> dict[tuple[str, str], float]:
+        """查询供应商已发货数量（非取消状态），按 (模具号, 零件号) 映射。"""
+        if not wanted_keys:
+            return {}
+
+        from module_admin.entity.do.purchase_supplier_delivery_do import (
+            PurchaseSupplierDelivery as PSD,
+            PurchaseSupplierDeliveryDetail as PSDD,
+        )
+
+        rows = (await db.execute(
+            select(
+                PurchaseOrder.mold_no.label('order_mold_no'),
+                PurchaseOrderDetail.mold_no.label('detail_mold_no'),
+                PurchaseOrderDetail.material_no,
+                Part.part_no,
+                func.coalesce(func.sum(PSDD.delivery_qty), 0).label('shipped_qty'),
+            )
+            .select_from(PSDD)
+            .join(PSD, PSD.id == PSDD.delivery_id)
+            .join(PurchaseOrderDetail, PurchaseOrderDetail.id == PSDD.purchase_order_detail_id)
+            .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderDetail.order_id)
+            .outerjoin(Part, and_(Part.id == PurchaseOrderDetail.part_id, Part.is_deleted == 0))
+            .where(
+                PSD.status != 'cancelled',
+                func.coalesce(PSD.is_deleted, 0) == 0,
+            )
+            .group_by(
+                PurchaseOrder.mold_no,
+                PurchaseOrderDetail.mold_no,
+                PurchaseOrderDetail.material_no,
+                Part.part_no,
+            )
+        )).all()
+
+        shipped_map: dict[tuple[str, str], float] = {}
+        for row in rows:
+            row_mold = cls._normalize_mold_key(row.order_mold_no or row.detail_mold_no)
+            part_key = cls._normalize_part_key(row.material_no)
+            if not part_key:
+                part_key = cls._normalize_part_key(row.part_no)
+            if not row_mold or not part_key:
+                continue
+            key = (row_mold, part_key)
+            if key in wanted_keys:
+                shipped_map[key] = shipped_map.get(key, 0) + float(row.shipped_qty or 0)
+        return shipped_map
 
     @staticmethod
     async def get_supply_info(db: AsyncSession, order_id: int) -> dict:
@@ -1104,8 +1169,10 @@ class MaterialSupplyService:
     @staticmethod
     async def cancel_purchase_direct_for_order(db: AsyncSession, order_id: int, updated_by: int = 0) -> list[int]:
         """
-        撤单时处理采购直发：将 PurchaseDirectDelivery 标记取消，
-        对应采购订单 receive_mode 改回 company_warehouse。
+        撤单时处理采购直发：
+        - 始终取消 PurchaseDirectDelivery（供料处理不再显示采购数量）
+        - 如果供应商已发货：保留供应商发货单但改发本厂（材料到本厂入库进物料库）
+        - 如果供应商未发货：采购订单改回本厂收货
         返回受影响的采购订单 ID 列表。
         """
         # 通过委外工单号查找采购直发记录
@@ -1134,66 +1201,97 @@ class MaterialSupplyService:
         now = datetime.now()
         reason = f'委外撤单，采购直送取消 - {order.order_no}'
 
-        # 取消采购直发记录
+        # 始终取消 PurchaseDirectDelivery
         for dd in direct_rows:
             dd.status = 'cancelled'
             dd.updated_by = updated_by
             dd.updated_at = now
             dd.remark = (dd.remark or '') + f'；{reason}'
 
-        # 将采购订单收货方式改回公司仓库
-        if purchase_order_ids:
-            from sqlalchemy import update, case
+        from sqlalchemy import case as sa_case, update as sa_update
+        from module_admin.entity.do.purchase_supplier_delivery_do import (
+            PurchaseSupplierDelivery as PSD,
+            PurchaseSupplierDeliveryDetail as PSDD,
+        )
+
+        # 检查供应商是否已经发货
+        header_linked = set((await db.execute(
+            select(PSD.id).where(
+                PSD.source_direct_delivery_id.in_(direct_ids),
+                PSD.status != 'cancelled',
+                func.coalesce(PSD.is_deleted, 0) != 1,
+            )
+        )).scalars().all())
+        detail_linked = set((await db.execute(
+            select(PSDD.delivery_id).where(
+                PSDD.source_direct_delivery_id.in_(direct_ids),
+            )
+        )).scalars().all())
+        psd_ids = list(header_linked | detail_linked)
+
+        if psd_ids:
+            # ── 供应商已发货：发货单改发本厂，材料到本厂入库 ──
             await db.execute(
-                update(PurchaseOrder).where(PurchaseOrder.id.in_(purchase_order_ids)).values(
+                sa_update(PSD).where(PSD.id.in_(psd_ids)).values(
                     receive_mode='company_warehouse',
-                    receive_party_type='company',
-                    receive_party_id=None,
-                    receive_party_name=None,
-                    updated_by=updated_by,
+                    receive_site_id=None,
+                    receive_site_name=None,
+                    receive_site_type=None,
+                    receiver_partner_id=None,
+                    receiver_partner_name=None,
+                    receiver_address=None,
+                    source_direct_delivery_id=None,
                     updated_at=now,
-                    remark=case(
+                    remark=sa_case(
                         (
-                            func.coalesce(func.nullif(func.trim(PurchaseOrder.remark), ''), '') != '',
-                            func.concat(PurchaseOrder.remark, '；', reason),
+                            func.coalesce(func.nullif(func.trim(PSD.remark), ''), '') != '',
+                            func.concat(PSD.remark, '；', reason, '，改发本厂'),
                         ),
-                        else_=reason,
+                        else_=f'{reason}，改发本厂',
                     ),
                 )
             )
-
-        # 同步关联的供应商发货单：送货去向改回本厂收货
-        if direct_ids:
-            from sqlalchemy import update as sa_update
-            from module_admin.entity.do.purchase_supplier_delivery_do import (
-                PurchaseSupplierDelivery as PSD,
-                PurchaseSupplierDeliveryDetail as PSDD,
+            # 同步更新发货明细表：清除直发关联，改为本厂收货
+            await db.execute(
+                sa_update(PSDD).where(PSDD.delivery_id.in_(psd_ids)).values(
+                    receive_mode='company_warehouse',
+                    source_direct_delivery_id=None,
+                )
             )
-            # 通过 header 或 detail 的 source_direct_delivery_id 关联
-            header_linked = set((await db.execute(
-                select(PSD.id).where(
-                    PSD.source_direct_delivery_id.in_(direct_ids),
-                    PSD.status != 'cancelled',
-                    func.coalesce(PSD.is_deleted, 0) != 1,
-                )
-            )).scalars().all())
-            detail_linked = set((await db.execute(
-                select(PSDD.delivery_id).where(
-                    PSDD.source_direct_delivery_id.in_(direct_ids),
-                )
-            )).scalars().all())
-            psd_ids = list(header_linked | detail_linked)
-            if psd_ids:
+            # 同步更新采购订单收货方式为本厂
+            if purchase_order_ids:
                 await db.execute(
-                    sa_update(PSD).where(PSD.id.in_(psd_ids)).values(
+                    sa_update(PurchaseOrder).where(PurchaseOrder.id.in_(purchase_order_ids)).values(
                         receive_mode='company_warehouse',
-                        receiver_partner_id=None,
-                        receiver_partner_name=None,
+                        receive_party_type='company',
+                        receive_party_id=None,
+                        receive_party_name=None,
+                        updated_by=updated_by,
                         updated_at=now,
-                        remark=case(
+                        remark=sa_case(
                             (
-                                func.coalesce(func.nullif(func.trim(PSD.remark), ''), '') != '',
-                                func.concat(PSD.remark, '；', reason),
+                                func.coalesce(func.nullif(func.trim(PurchaseOrder.remark), ''), '') != '',
+                                func.concat(PurchaseOrder.remark, '；', reason, '，供应商已发货转本厂'),
+                            ),
+                            else_=f'{reason}，供应商已发货转本厂',
+                        ),
+                    )
+                )
+        else:
+            # ── 供应商未发货：采购订单改回本厂收货 ──
+            if purchase_order_ids:
+                await db.execute(
+                    sa_update(PurchaseOrder).where(PurchaseOrder.id.in_(purchase_order_ids)).values(
+                        receive_mode='company_warehouse',
+                        receive_party_type='company',
+                        receive_party_id=None,
+                        receive_party_name=None,
+                        updated_by=updated_by,
+                        updated_at=now,
+                        remark=sa_case(
+                            (
+                                func.coalesce(func.nullif(func.trim(PurchaseOrder.remark), ''), '') != '',
+                                func.concat(PurchaseOrder.remark, '；', reason),
                             ),
                             else_=reason,
                         ),

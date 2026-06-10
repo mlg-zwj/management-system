@@ -230,6 +230,7 @@ class PurchaseSupplierDeliveryService:
                     PurchaseSupplierDelivery.received_qty.label('received_qty'),
                     PurchaseSupplierDelivery.return_qty.label('return_qty'),
                     PurchaseSupplierDelivery.status.label('status'),
+                    PurchaseSupplierDelivery.arrival_status.label('arrival_status'),
                 ).where(
                     PurchaseSupplierDelivery.id.in_(normalized_delivery_ids),
                     func.coalesce(PurchaseSupplierDelivery.is_deleted, 0) != 1,
@@ -241,6 +242,7 @@ class PurchaseSupplierDeliveryService:
                 'received_qty': float(row.get('received_qty') or 0),
                 'return_qty': float(row.get('return_qty') or 0),
                 'status': row.get('status'),
+                'arrival_status': row.get('arrival_status'),
             }
             for row in rows
             if row.get('id') is not None
@@ -807,12 +809,32 @@ class PurchaseSupplierDeliveryService:
                 .order_by(PurchaseDirectDelivery.id.desc())
             )
         ).scalars().all()
+        if not rows:
+            return []
         shipped_qty_map = await cls._get_direct_supplier_delivery_qty_map(db, [int(row.id) for row in rows])
-        return [
-            row
-            for row in rows
-            if round(float(row.delivery_qty or 0) - shipped_qty_map.get(int(row.id), 0.0), 3) > 0
-        ]
+        # 计算每个采购明细的整体剩余（防止撤单改发本厂后重复发货）
+        order_detail_ids = list({int(row.purchase_order_detail_id) for row in rows if row.purchase_order_detail_id is not None})
+        supply_metric_map = await cls._get_supply_metric_map_by_order_detail_ids(db, order_detail_ids) if order_detail_ids else {}
+        result = []
+        for row in rows:
+            direct_remaining = round(float(row.delivery_qty or 0) - shipped_qty_map.get(int(row.id), 0.0), 3)
+            if direct_remaining <= 0:
+                continue
+            od_id = int(row.purchase_order_detail_id) if row.purchase_order_detail_id else None
+            if od_id is not None:
+                metrics = supply_metric_map.get(od_id, {})
+                # supplier_net = 供应商发货净占用（不含直送单占用）
+                supplier_net = round(
+                    float(metrics.get('delivery_quantity') or 0) - float(metrics.get('return_quantity') or 0),
+                    3,
+                )
+                od_qty = float(metrics.get('order_quantity') or 0)
+                overall_pool = max(od_qty - supplier_net, 0)
+                effective_remaining = min(direct_remaining, overall_pool)
+                if effective_remaining <= 0:
+                    continue
+            result.append(row)
+        return result
 
     @classmethod
     async def get_supplier_available_delivery_destination_services(
@@ -1215,9 +1237,33 @@ class PurchaseSupplierDeliveryService:
         delivery_qty = round(float(detail.delivery_qty or 0), 3)
         if delivery_qty <= 0:
             raise ValueError('发货数量必须大于0')
-        if delivery_qty > available_qty:
+
+        # 额外校验：采购明细整体剩余（防止撤单改发本厂后重新下单导致重复发货）
+        purchase_order_detail_id = int(direct_delivery.purchase_order_detail_id or 0)
+        if purchase_order_detail_id > 0:
+            supplier_delivered_qty = await cls._get_delivered_quantity(db, purchase_order_detail_id)
+            other_direct_occupied_qty = float(
+                await db.scalar(
+                    select(func.coalesce(func.sum(PurchaseDirectDelivery.delivery_qty), 0))
+                    .select_from(PurchaseDirectDelivery)
+                    .where(
+                        PurchaseDirectDelivery.purchase_order_detail_id == purchase_order_detail_id,
+                        PurchaseDirectDelivery.status != cls.CANCELLED,
+                        PurchaseDirectDelivery.id != source_direct_delivery_id,
+                        func.coalesce(PurchaseDirectDelivery.is_deleted, 0) != 1,
+                    )
+                ) or 0
+            )
+            order_detail_obj = await PurchaseOrderDetailDao.get_purchase_order_detail_by_id(db, purchase_order_detail_id)
+            order_detail_qty = float(getattr(order_detail_obj, 'quantity', 0) or 0) if order_detail_obj else 0
+            overall_remaining = max(order_detail_qty - supplier_delivered_qty - other_direct_occupied_qty, 0)
+            effective_available = min(available_qty, overall_remaining)
+        else:
+            effective_available = available_qty
+
+        if delivery_qty > effective_available:
             material_name = direct_delivery.material_name or direct_delivery.material_no or source_direct_delivery_id
-            raise ValueError(f'物料[{material_name}]本次委外发货数量不能超过剩余可发数量 {available_qty:g}')
+            raise ValueError(f'物料[{material_name}]本次委外发货数量不能超过剩余可发数量 {effective_available:g}')
 
         if delivery.receive_site_id is None and direct_delivery.receive_site_id is not None:
             delivery.receive_site_id = int(direct_delivery.receive_site_id)
@@ -1489,6 +1535,7 @@ class PurchaseSupplierDeliveryService:
                 row['receivedQty'] = tracking.get('received_qty')
                 row['returnQty'] = tracking.get('return_qty')
                 row['status'] = tracking.get('status')
+                row['arrivalStatus'] = tracking.get('arrival_status')
                 row['pendingInboundQty'] = cls._build_delivery_pending_snapshot(row).get('pending_inbound_qty')
         delivery_display_map = await cls._get_delivery_display_map(db, delivery_ids)
         for row in rows:

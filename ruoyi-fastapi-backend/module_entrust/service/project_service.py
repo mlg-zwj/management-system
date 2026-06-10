@@ -455,6 +455,14 @@ class ProjectService:
         if not order_ids:
             return
 
+        # 回退采购直发相关数据（取消直发单、改发本厂或同步采购订单）
+        from module_entrust.service.material_supply_service import MaterialSupplyService
+        for oid in order_ids:
+            try:
+                await MaterialSupplyService.cancel_purchase_direct_for_order(db, oid)
+            except Exception:
+                pass
+
         # 删除成品发货明细 → 成品发货单
         product_shipment_ids = list(
             (await db.execute(
