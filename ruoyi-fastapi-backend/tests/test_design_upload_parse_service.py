@@ -235,6 +235,20 @@ class DesignUploadParseServiceTestCase(unittest.IsolatedAsyncioTestCase):
             ["厂内标准", "厂内标准", "附图订购", "附图订购", "米思米"],
         )
 
+    def test_detect_hardware_material_type_treats_mold_token_as_attached_order(self):
+        self.assertEqual(
+            DesignUploadParseService._detect_hardware_material_type(
+                {"item_name": "顶料销", "spec_raw": "M250238-P4-A01", "remark": ""}
+            ),
+            "附图订购",
+        )
+        self.assertEqual(
+            DesignUploadParseService._detect_hardware_material_type(
+                {"item_name": "饭金件", "spec_raw": "M250238-P", "remark": ""}
+            ),
+            "附图订购",
+        )
+
     async def test_build_parse_result_keeps_attached_order_out_of_drawing_databases(self):
         upload_file = DummyUploadFile(
             "M260032-P1-五金清单.CSV",
@@ -339,6 +353,15 @@ class DesignUploadParseServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 "M250238-P4",
             ),
             "U2-02",
+        )
+
+    def test_extract_attached_order_part_code_supports_mold_token_without_phase_number(self):
+        self.assertEqual(
+            DesignUploadParseService._extract_attached_order_part_code(
+                {"item_name": "ejector", "spec_raw": "M250238-P-A01", "remark": ""},
+                "M250238-P4",
+            ),
+            "A01",
         )
 
     async def test_build_parse_result_matches_standard_hardware_drawing_by_spec(self):

@@ -302,6 +302,82 @@ class MaterialInboundOpeningBalanceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(batch.unassigned_quantity, Decimal("0"))
         self.assertEqual(batch.assignment_status, MaterialInboundService.ASSIGNMENT_STATUS_AUTO)
 
+    async def test_sync_material_batch_and_stock_auto_transfers_unbound_scoped_steel_to_idle(self):
+        fake_db = _FakeDb([])
+        material_inbound = MaterialInboundModel(
+            id=1,
+            inbound_no="IN202606090004",
+            warehouse="物料库",
+            detail_list=[
+                MaterialInboundDetailModel(
+                    id=101,
+                    material_id=923416,
+                    material_no="GL000123",
+                    material_name="上托板",
+                    material_category="steel_plate",
+                    ownership_mode_snapshot="direct_assign",
+                    unit="件",
+                    inbound_quantity=2,
+                    mold_no="M260013-P3",
+                    board_part_code="U1-01",
+                    inventory_identity_key="mold:M260013-P3|part:U1-01|material:45#",
+                )
+            ],
+        )
+        batch = types.SimpleNamespace(id=521)
+
+        with (
+            patch("module_admin.service.material_inbound_service.MaterialInboundService._ensure_opening_balance_batch", AsyncMock()),
+            patch("module_admin.service.material_inbound_service.MaterialInboundService._delete_material_batches_for_inbound", AsyncMock()),
+            patch("module_admin.service.material_inbound_service.MaterialInboundService._refresh_material_stock", AsyncMock()),
+            patch(
+                "module_admin.service.material_inbound_service.MaterialBatchDao.add_material_batch_dao",
+                AsyncMock(return_value=batch),
+            ),
+            patch(
+                "module_admin.service.material_inbound_service.MaterialInboundService._auto_transfer_unbound_steel_batches_to_idle",
+                AsyncMock(),
+            ) as transfer_mock,
+        ):
+            await MaterialInboundService._sync_material_batch_and_stock(fake_db, material_inbound)
+
+        transfer_mock.assert_awaited_once()
+        self.assertEqual(transfer_mock.await_args.args[1], [521])
+
+    async def test_sync_material_batch_and_stock_keeps_hardware_unassigned_even_if_snapshot_is_direct(self):
+        fake_db = _FakeDb([])
+        material_inbound = MaterialInboundModel(
+            id=1,
+            inbound_no="IN202606100001",
+            warehouse="物料库",
+            detail_list=[
+                MaterialInboundDetailModel(
+                    id=101,
+                    material_id=2001,
+                    material_no="WJ000001",
+                    material_name="内六角螺丝",
+                    material_category="hardware_standard",
+                    ownership_mode_snapshot="direct_assign",
+                    unit="件",
+                    inbound_quantity=8,
+                )
+            ],
+        )
+
+        with (
+            patch("module_admin.service.material_inbound_service.MaterialInboundService._ensure_opening_balance_batch", AsyncMock()),
+            patch("module_admin.service.material_inbound_service.MaterialInboundService._delete_material_batches_for_inbound", AsyncMock()),
+            patch("module_admin.service.material_inbound_service.MaterialInboundService._refresh_material_stock", AsyncMock()),
+        ):
+            await MaterialInboundService._sync_material_batch_and_stock(fake_db, material_inbound)
+
+        self.assertEqual(len(fake_db.added), 1)
+        batch = fake_db.added[0]
+        self.assertEqual(batch.ownership_mode_snapshot, "allocate_after_inbound")
+        self.assertEqual(batch.assigned_quantity, Decimal("0"))
+        self.assertEqual(batch.unassigned_quantity, Decimal("8"))
+        self.assertEqual(batch.assignment_status, MaterialInboundService.ASSIGNMENT_STATUS_PENDING)
+
     async def test_sync_inbound_detail_assignment_states_does_not_depend_on_runtime_schema_patch(self):
         detail = types.SimpleNamespace(
             id=101,

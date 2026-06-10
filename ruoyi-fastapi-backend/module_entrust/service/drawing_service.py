@@ -383,31 +383,6 @@ async def _lookup_single(db: AsyncSession, mold_code: str, part_code: str, cad_r
         }
 
     if cad_root:
-        generated_images = _split_attached_order_dwg_to_preview_images(cad_root, mold_code)
-        generated_candidates = [
-            path
-            for path in generated_images
-            if _normalize_lookup_token(part_code) in _normalize_lookup_token(path.stem)
-        ]
-        if generated_candidates:
-            generated_candidates.sort(key=lambda p: (p.stat().st_mtime, len(str(p))), reverse=True)
-            drawing = await _register_existing_preview_image(db, mold_code, part_code, generated_candidates[0])
-            logger.info(
-                '[drawing lookup] generated attached-order preview image: %s/%s -> %s',
-                mold_code,
-                part_code,
-                generated_candidates[0],
-            )
-            return {
-                'part_code': part_code,
-                'found': True,
-                'source': 'preview_image',
-                'download_url': f'/entrust/drawing/download/{drawing.id}',
-                'file_path': drawing.file_path,
-                'drawing_id': drawing.id,
-                'file_3d': drawing.file_3d,
-            }
-
         return {
             'part_code': part_code,
             'found': False,

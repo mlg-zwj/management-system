@@ -13,6 +13,9 @@ assert.match(source, /partnerSelectLabel.*加工商/s, "processor inbound should
 assert.match(source, /请选择加工商发货单/, "processor inbound should ask for processor delivery order");
 assert.match(source, /label="成品入库" value="finished"/, "processor inbound should support finished inbound");
 assert.match(source, /label="半成品入库" value="semi_finished"/, "processor inbound should reserve semi-finished inbound");
+assert.match(source, /function getInboundTypeLabel/, "inbound list should resolve processor inbound labels");
+assert.match(source, /row\.processorInboundTarget === "finished"[\s\S]*return "成品入库"/, "processor finished rows should be labeled 成品入库");
+assert.match(source, /row\.processorInboundTarget === "semi_finished"[\s\S]*return "半成品入库"/, "processor semi-finished rows should be labeled 半成品入库");
 assert.match(
   source,
   /加工商入库只能选择半成品库或成品库/,

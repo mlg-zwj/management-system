@@ -1,10 +1,12 @@
 from typing import Any
 
-from sqlalchemy import delete, select, text, update
+from sqlalchemy import and_, delete, not_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
+from module_admin.entity.do.material_inbound_do import MaterialInbound
+from module_admin.entity.do.material_do import Material
 from module_admin.entity.vo.material_inbound_detail_vo import (
     MaterialInboundDetailModel,
     MaterialInboundDetailPageQueryModel,
@@ -62,13 +64,28 @@ class MaterialInboundDetailDao:
         cls, db: AsyncSession, query_object: MaterialInboundDetailPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:
         await cls.ensure_processor_schema(db)
-        query = (
-            select(MaterialInboundDetail)
-            .where(
-                MaterialInboundDetail.inbound_no.like(f'%{query_object.inbound_no}%') if query_object.inbound_no else True,
-                MaterialInboundDetail.inbound_id == query_object.inbound_id if query_object.inbound_id is not None else True,
-                MaterialInboundDetail.material_no.like(f'%{query_object.material_no}%') if query_object.material_no else True,
+        conditions = [
+            MaterialInboundDetail.inbound_no.like(f'%{query_object.inbound_no}%') if query_object.inbound_no else True,
+            MaterialInboundDetail.inbound_id == query_object.inbound_id if query_object.inbound_id is not None else True,
+            MaterialInboundDetail.material_no.like(f'%{query_object.material_no}%') if query_object.material_no else True,
+        ]
+        query = select(MaterialInboundDetail)
+        if query_object.exclude_processor_part_inventory:
+            query = query.outerjoin(MaterialInbound, MaterialInbound.id == MaterialInboundDetail.inbound_id)
+            conditions.append(
+                not_(
+                    and_(
+                        MaterialInbound.inbound_type == 3,
+                        MaterialInbound.processor_inbound_target.in_(('finished', 'semi_finished')),
+                    )
+                )
             )
+        if query_object.require_active_material:
+            query = query.join(Material, Material.id == MaterialInboundDetail.material_id)
+            conditions.append(Material.is_deleted == 0)
+        query = (
+            query
+            .where(*conditions)
             .order_by(MaterialInboundDetail.id.desc())
             .distinct()
         )
