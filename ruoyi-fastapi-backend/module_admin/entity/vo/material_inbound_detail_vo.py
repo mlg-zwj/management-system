@@ -71,6 +71,7 @@ class MaterialInboundDetailQueryModel(MaterialInboundDetailModel):
     begin_time: str | None = Field(default=None, description='开始时间')
     end_time: str | None = Field(default=None, description='结束时间')
     exclude_processor_part_inventory: bool | None = Field(default=None, description='排除加工商成品/半成品入库明细')
+    require_active_material: bool | None = Field(default=None, description='仅返回未删除物料主档的入库明细')
 
 
 class MaterialInboundDetailPageQueryModel(MaterialInboundDetailQueryModel):

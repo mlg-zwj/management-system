@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from common.vo import PageModel
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.material_inbound_do import MaterialInbound
+from module_admin.entity.do.material_do import Material
 from module_admin.entity.vo.material_inbound_detail_vo import (
     MaterialInboundDetailModel,
     MaterialInboundDetailPageQueryModel,
@@ -79,6 +80,9 @@ class MaterialInboundDetailDao:
                     )
                 )
             )
+        if query_object.require_active_material:
+            query = query.join(Material, Material.id == MaterialInboundDetail.material_id)
+            conditions.append(Material.is_deleted == 0)
         query = (
             query
             .where(*conditions)

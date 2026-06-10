@@ -76,6 +76,16 @@ assert.match(
 );
 assert.match(
   pageSource,
+  /requireActiveMaterial:\s*true/,
+  "allocation detail pool should ask backend to exclude details linked to deleted materials",
+);
+assert.match(
+  pageSource,
+  /if \(!item\.materialId\)[\s\S]*return false/,
+  "allocation detail pool should hide rows without an active material id",
+);
+assert.match(
+  pageSource,
   /processorInboundTarget === "finished"[\s\S]*processorInboundTarget === "semi_finished"[\s\S]*return false/,
   "allocation detail pool should hide processor finished and semi-finished rows on the client as a fallback",
 );
