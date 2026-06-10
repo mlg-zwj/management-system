@@ -32,6 +32,7 @@ class DesignUploadParseService:
     _DRAWING_SEARCH_READY = False
     _DRAWING_SEARCH_FUNC = None
     HARDWARE_STANDARD_NAME_KEYWORDS = ("厂内标准", "自家标准件", "瑞利杰标准", "RLJ标准")
+    ATTACHED_ORDER_MOLD_TOKEN_PATTERN = re.compile(r"(?<![A-Z0-9])M\d{6}[-._]?P\d*(?![A-Z0-9])", re.IGNORECASE)
     HARDWARE_DRAWING_TOTAL_DIR = Path(HardwareDrawingConfig.hardware_drawing_total_dir)
     STANDARD_HARDWARE_DRAWING_DIR = HARDWARE_DRAWING_TOTAL_DIR / "瑞利杰厂内标准件"
     STANDARD_HARDWARE_DRAWING_EXTENSIONS = {".png", ".jpg", ".jpeg", ".pdf", ".bmp", ".webp"}
@@ -1152,15 +1153,22 @@ class DesignUploadParseService:
         item_name = cls._normalize_text(str(row.get("item_name") or ""))
         remark = cls._normalize_text(str(row.get("remark") or ""))
         spec_raw = cls._normalize_text(str(row.get("spec_raw") or ""))
+        item_code_full = cls._normalize_text(str(row.get("item_code_full") or ""))
         item_name_upper = item_name.upper()
 
         if "附图订购" in item_name or "附图订购" in remark:
+            return "附图订购"
+        if cls._has_attached_order_mold_token(item_name, spec_raw, item_code_full, remark):
             return "附图订购"
         if any(keyword.upper() in item_name_upper for keyword in cls.HARDWARE_STANDARD_NAME_KEYWORDS):
             return "厂内标准"
         if spec_raw.upper().startswith("R-BZ"):
             return "厂内标准"
         return "米思米"
+
+    @classmethod
+    def _has_attached_order_mold_token(cls, *values: str) -> bool:
+        return any(cls.ATTACHED_ORDER_MOLD_TOKEN_PATTERN.search(cls._normalize_text(str(value or ""))) for value in values)
 
     @classmethod
     def _enrich_hardware_rows_with_drawings(cls, rows: list[dict]) -> None:
@@ -1400,10 +1408,13 @@ class DesignUploadParseService:
         normalized_mold = cls._normalize_text(mold_code).upper()
         compact_text = text.upper().replace("附图订购", "").strip()
 
-        full_mold_pattern = re.compile(r"M\d{6}[-.]?P\d+[-.\s_]*(?P<part>[A-Z0-9][A-Z0-9_.-]*)", re.IGNORECASE)
+        full_mold_pattern = re.compile(
+            r"M\d{6}[-.]?P\d*(?:[-.\s_]+(?P<part>[A-Z0-9][A-Z0-9_.-]*)|(?P<part_compact>[A-Z][A-Z0-9_.-]*))",
+            re.IGNORECASE,
+        )
         match = full_mold_pattern.search(compact_text)
         if match:
-            return cls._clean_attached_order_part_code(match.group("part"))
+            return cls._clean_attached_order_part_code(match.group("part") or match.group("part_compact"))
 
         mold_match = re.match(r"M\d{3}(?P<seq>\d{3})[-.]?(?P<phase>P\d+)", normalized_mold, re.IGNORECASE)
         if mold_match:
