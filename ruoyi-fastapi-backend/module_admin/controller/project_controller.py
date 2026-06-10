@@ -10,6 +10,7 @@ from common.aspect.db_seesion import DBSessionDependency
 from common.aspect.interface_auth import UserInterfaceAuthDependency
 from common.aspect.pre_auth import CurrentUserDependency, PreAuthDependency
 from common.enums import BusinessType
+from common.constant import with_exception_form_read_perms
 from common.router import APIRouterPro
 from common.vo import DataResponseModel, DynamicResponseModel, PageResponseModel, ResponseBaseModel
 from module_admin.entity.vo.delay_agreement_vo import DelayAgreementModel, DelayAgreementQueryModel
@@ -47,7 +48,7 @@ project_controller = APIRouterPro(
     summary='获取项目分页列表接口',
     description='用于获取项目分页列表',
     response_model=PageResponseModel[ProjectModel],
-    dependencies=[UserInterfaceAuthDependency('system:project:list')],
+    dependencies=[UserInterfaceAuthDependency(with_exception_form_read_perms('system:project:list'))],
 )
 async def get_system_project_list(
     request: Request,

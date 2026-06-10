@@ -217,3 +217,47 @@ async def force_order_stage(
     except ValueError as e:
         return ResponseUtil.failure(msg=str(e))
     return ResponseUtil.success(data={'id': order.id, 'status': order.status, 'stage': order.stage})
+
+
+class CancelBody(BaseModel):
+    reason: Optional[str] = None
+
+
+@order_fulfillment_controller.get('/order/{order_id}/cancel-info', summary='撤单前置信息')
+async def get_cancel_info(
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    order_id: int = Path(...),
+):
+    info = await OrderFulfillmentService.get_cancel_info(query_db, order_id)
+    return ResponseUtil.success(data=info)
+
+
+@order_fulfillment_controller.post('/order/{order_id}/cancel', summary='撤单')
+async def cancel_order(
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+    order_id: int = Path(...),
+    body: CancelBody = ...,
+):
+    try:
+        result = await OrderFulfillmentService.cancel_order(
+            query_db, order_id, body.reason, current_user.user.user_id,
+        )
+    except ValueError as e:
+        return ResponseUtil.failure(msg=str(e))
+    return ResponseUtil.success(data=result, msg='撤单成功')
+
+
+@order_fulfillment_controller.post('/order/{order_id}/confirm-return', summary='确认退货到货')
+async def confirm_return_received(
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+    order_id: int = Path(...),
+):
+    try:
+        result = await OrderFulfillmentService.confirm_return_received(
+            query_db, order_id, current_user.user.user_id,
+        )
+    except ValueError as e:
+        return ResponseUtil.failure(msg=str(e))
+    return ResponseUtil.success(data=result, msg='退货到货已确认，库存已恢复')

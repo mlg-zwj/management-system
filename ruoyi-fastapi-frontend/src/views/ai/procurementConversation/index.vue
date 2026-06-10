@@ -30,7 +30,19 @@ import { getToken } from "@/utils/auth";
 const frameKey = ref(0);
 const frameRef = ref(null);
 const reloadNonce = ref(Date.now());
-const caiGouBaseUrl = String(import.meta.env.VITE_CAIGOU_WEB_URL || "http://127.0.0.1:19081").replace(/\/$/, "");
+
+function resolveCaiGouBaseUrl() {
+  const configuredUrl = String(import.meta.env.VITE_CAIGOU_WEB_URL || "").trim();
+  if (configuredUrl) {
+    return configuredUrl.replace(/\/$/, "");
+  }
+  if (window.location.hostname) {
+    return `${window.location.protocol}//${window.location.hostname}:19081`;
+  }
+  return "http://127.0.0.1:19081";
+}
+
+const caiGouBaseUrl = resolveCaiGouBaseUrl();
 const caiGouOrigin = computed(() => {
   try {
     return new URL(caiGouBaseUrl).origin;

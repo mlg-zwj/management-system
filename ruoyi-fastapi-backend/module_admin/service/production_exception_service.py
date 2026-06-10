@@ -48,6 +48,8 @@ class ProductionExceptionService:
     HANDLE_TYPES = {'manual_followup', 'auto_schedule', 'work_order_reschedule'}
     AUTO_PROCESSING_HANDLE_TYPES = {'work_order_reschedule'}
     AUTO_PROCESSING_RESOLUTION = '已自动触发工单重排，待人工确认关闭'
+    PURCHASE_ROLE_KEYS = {'entrust_purchaser', 'entrust_purchase_manager'}
+    PURCHASE_OUTSOURCE_SOURCE_TYPES = ('purchase', 'material', 'hardware', 'outsourcing')
 
     SOURCE_LABELS = {
         'design': '设计异常 / 设变',
@@ -347,23 +349,155 @@ class ProductionExceptionService:
 
     @classmethod
     async def get_production_exception_list_services(
-        cls, db: AsyncSession, query: ProductionExceptionListQueryModel
+        cls,
+        db: AsyncSession,
+        query: ProductionExceptionListQueryModel,
+        *,
+        current_user_id: int | None = None,
+        partner_id: int | None = None,
+        role_keys: list[str] | None = None,
+        is_admin: bool = False,
     ) -> list[dict[str, Any]]:
-        rows = await ProductionExceptionDao.get_production_exception_list(db, query)
+        access_scope = await cls._resolve_list_access_scope(
+            db,
+            current_user_id=current_user_id,
+            partner_id=partner_id,
+            role_keys=role_keys or [],
+            is_admin=is_admin,
+        )
+        rows = await ProductionExceptionDao.get_production_exception_list(
+            db,
+            query,
+            created_by_user_id=access_scope.get('created_by_user_id'),
+            allowed_source_types=access_scope.get('allowed_source_types'),
+        )
         return [cls._build_result(item) for item in rows]
 
     @classmethod
-    async def get_production_exception_detail_services(cls, db: AsyncSession, exception_id: int) -> dict[str, Any]:
+    async def _resolve_list_access_scope(
+        cls,
+        db: AsyncSession,
+        *,
+        current_user_id: int | None,
+        partner_id: int | None,
+        role_keys: list[str],
+        is_admin: bool,
+    ) -> dict[str, Any]:
+        if is_admin or 'entrust_admin' in role_keys:
+            return {}
+
+        supplier = await cls._resolve_supplier(db, current_user_id, partner_id)
+        if supplier is not None:
+            return {'created_by_user_id': current_user_id}
+
+        if cls.PURCHASE_ROLE_KEYS.intersection(role_keys):
+            return {'allowed_source_types': list(cls.PURCHASE_OUTSOURCE_SOURCE_TYPES)}
+
+        return {}
+
+    @classmethod
+    async def _resolve_supplier(
+        cls, db: AsyncSession, current_user_id: int | None, partner_id: int | None
+    ):
+        if not current_user_id:
+            return None
+        from module_entrust.service.supplier_service import SupplierService
+
+        return await SupplierService.resolve_supplier_for_user(db, current_user_id, partner_id)
+
+    @classmethod
+    async def _resolve_supplier_order_nos(
+        cls, db: AsyncSession, current_user_id: int | None, partner_id: int | None
+    ) -> list[str] | None:
+        supplier = await cls._resolve_supplier(db, current_user_id, partner_id)
+        if not supplier:
+            return None
+        from module_entrust.entity.do.entrust_do import EntrustOutsourceOrder
+
+        order_nos = (
+            await db.execute(
+                select(EntrustOutsourceOrder.order_no).where(EntrustOutsourceOrder.supplier_id == supplier.id)
+            )
+        ).scalars().all()
+        return [str(item).strip() for item in order_nos if str(item or '').strip()]
+
+    @classmethod
+    async def _ensure_can_access_exception(
+        cls,
+        db: AsyncSession,
+        row: ProductionException,
+        *,
+        current_user_id: int | None,
+        partner_id: int | None,
+        role_keys: list[str] | None = None,
+        is_admin: bool = False,
+    ) -> None:
+        access_scope = await cls._resolve_list_access_scope(
+            db,
+            current_user_id=current_user_id,
+            partner_id=partner_id,
+            role_keys=role_keys or [],
+            is_admin=is_admin,
+        )
+        if not access_scope:
+            return
+
+        created_by_user_id = access_scope.get('created_by_user_id')
+        if created_by_user_id is not None:
+            if int(getattr(row, 'created_by', 0) or 0) != int(created_by_user_id):
+                raise ServiceException(message='无权访问该异常记录')
+            return
+
+        allowed_source_types = access_scope.get('allowed_source_types') or []
+        source_type = cls._clean_text(getattr(row, 'source_type', None))
+        if source_type not in allowed_source_types:
+            raise ServiceException(message='无权访问该异常记录')
+
+    @classmethod
+    async def get_production_exception_detail_services(
+        cls,
+        db: AsyncSession,
+        exception_id: int,
+        *,
+        current_user_id: int | None = None,
+        partner_id: int | None = None,
+        role_keys: list[str] | None = None,
+        is_admin: bool = False,
+    ) -> dict[str, Any]:
         row = await ProductionExceptionDao.get_production_exception_by_id(db, exception_id)
         if not row:
             raise ServiceException(message='生产异常记录不存在')
+        await cls._ensure_can_access_exception(
+            db,
+            row,
+            current_user_id=current_user_id,
+            partner_id=partner_id,
+            role_keys=role_keys,
+            is_admin=is_admin,
+        )
         return await cls._build_detail_result(db, row)
 
     @classmethod
     async def add_production_exception_services(
-        cls, db: AsyncSession, payload: ProductionExceptionSaveModel
+        cls,
+        db: AsyncSession,
+        payload: ProductionExceptionSaveModel,
+        *,
+        current_user_id: int | None = None,
+        partner_id: int | None = None,
     ) -> dict[str, Any]:
         await ProductionExceptionDao.ensure_schema(db)
+        supplier_order_nos = await cls._resolve_supplier_order_nos(db, current_user_id, partner_id)
+        if supplier_order_nos is not None:
+            related_doc_no = cls._clean_text(payload.related_doc_no)
+            if related_doc_no and related_doc_no not in supplier_order_nos:
+                raise ServiceException(message='只能上报自己委外工单的异常')
+            payload = payload.model_copy(
+                update={
+                    'source_type': 'outsourcing',
+                    'related_doc_type': payload.related_doc_type or 'outsourcing_order',
+                }
+            )
         exception_type = cls._clean_text(payload.type)
         if not exception_type:
             raise ServiceException(message='异常类型不能为空')
@@ -449,7 +583,9 @@ class ProductionExceptionService:
             handle_type=handle_type,
             status=cls._resolve_initial_status(handle_type),
             resolution=cls._resolve_initial_resolution(handle_type),
+            attachments=cls._clean_text(payload.attachments) or None,
             source='manual',
+            created_by=current_user_id,
             created_at=now,
             lastmodified=now,
         )
@@ -483,7 +619,13 @@ class ProductionExceptionService:
                 'owner_dept': model.owner_dept,
                 'owner_user': model.owner_user,
                 'content': description,
-                'evidence': {'handleType': handle_type, 'needRepair': payload.need_repair, 'needRemold': payload.need_remold, 'needPlan': payload.need_plan},
+                'evidence': {
+                    'handleType': handle_type,
+                    'needRepair': payload.need_repair,
+                    'needRemold': payload.need_remold,
+                    'needPlan': payload.need_plan,
+                    'attachments': model.attachments,
+                },
                 'created_at': now,
             },
             operator=model.owner_user or model.handler or '系统',
@@ -558,6 +700,11 @@ class ProductionExceptionService:
         db: AsyncSession,
         payload: ProductionExceptionActionModel,
         current_user_name: str | None = None,
+        *,
+        current_user_id: int | None = None,
+        partner_id: int | None = None,
+        role_keys: list[str] | None = None,
+        is_admin: bool = False,
     ) -> dict[str, Any]:
         action = cls._clean_text(payload.action).lower()
         if action not in cls.ACTIONS:
@@ -566,7 +713,16 @@ class ProductionExceptionService:
         row = await ProductionExceptionDao.get_production_exception_by_id(db, payload.id)
         if not row:
             raise ServiceException(message='生产异常记录不存在')
-
+        await cls._ensure_can_access_exception(
+            db,
+            row,
+            current_user_id=current_user_id,
+            partner_id=partner_id,
+            role_keys=role_keys,
+            is_admin=is_admin,
+        )
+        if await cls._resolve_supplier(db, current_user_id, partner_id) is not None:
+            raise ServiceException(message='加工方无权处理异常记录')
         if action == 'edit':
             latest = await cls._edit_production_exception_info_services(db, row, payload, current_user_name)
             return await cls._build_detail_result(db, latest)
@@ -715,6 +871,7 @@ class ProductionExceptionService:
             'description': description,
             'est_hours': payload.est_hours,
             'handle_type': handle_type,
+            'attachments': cls._clean_text(payload.attachments) or None,
         }
 
         before_status = getattr(row, 'status', None)
@@ -771,6 +928,7 @@ class ProductionExceptionService:
                     'needRepair': payload.need_repair,
                     'needRemold': payload.need_remold,
                     'needPlan': payload.need_plan,
+                    'attachments': update_payload['attachments'],
                 },
                 'created_at': datetime.now(),
             },
@@ -784,7 +942,16 @@ class ProductionExceptionService:
         return latest
 
     @classmethod
-    async def delete_production_exception_services(cls, db: AsyncSession, exception_ids: str) -> None:
+    async def delete_production_exception_services(
+        cls,
+        db: AsyncSession,
+        exception_ids: str,
+        *,
+        current_user_id: int | None = None,
+        partner_id: int | None = None,
+        role_keys: list[str] | None = None,
+        is_admin: bool = False,
+    ) -> None:
         id_list: list[int] = []
         for raw_id in str(exception_ids or '').split(','):
             raw_text = raw_id.strip()
@@ -801,6 +968,19 @@ class ProductionExceptionService:
         existing_rows = [await ProductionExceptionDao.get_production_exception_by_id(db, exception_id) for exception_id in id_list]
         if any(row is None for row in existing_rows):
             raise ServiceException(message='生产异常记录不存在')
+        if await cls._resolve_supplier(db, current_user_id, partner_id) is not None:
+            raise ServiceException(message='加工方无权删除异常记录')
+        for row in existing_rows:
+            if row is None:
+                continue
+            await cls._ensure_can_access_exception(
+                db,
+                row,
+                current_user_id=current_user_id,
+                partner_id=partner_id,
+                role_keys=role_keys,
+                is_admin=is_admin,
+            )
 
         await ProductionExceptionMachineFaultDao.delete_machine_fault_by_exception_ids(db, id_list)
         await ProductionExceptionDao.delete_production_exception_dao(db, id_list)
@@ -1145,7 +1325,7 @@ class ProductionExceptionService:
                 JOIN purchase_supplier_arrival_confirm h ON h.id = d.arrival_confirm_id
                 JOIN purchase_supplier_delivery_detail sd ON sd.id = d.delivery_detail_id
                 LEFT JOIN part p ON p.part_no = sd.part_no AND (p.mold_no = sd.mold_no OR sd.mold_no IS NULL)
-                WHERE h.arrival_confirm_no = :doc_no
+                WHERE (h.arrival_confirm_no = :doc_no OR h.delivery_no = :doc_no)
                   AND COALESCE(h.is_deleted, 0) = 0
                   AND (:mold_no = '' OR COALESCE(sd.mold_no, '') = :mold_no)
                   AND (:part_no = '' OR COALESCE(sd.part_no, '') = :part_no)
@@ -1424,6 +1604,7 @@ class ProductionExceptionService:
             abnormal_stage=abnormal_stage,
             abnormal_type=abnormal_type,
             abnormal_desc=cls._clean_text(getattr(row, 'description', None)) or 'Exception linked repair order',
+            evidence_files=cls._clean_text(getattr(row, 'attachments', None)) or None,
             priority=priority,
             repair_level=repair_level,
             responsible_dept_id=payload.responsible_dept_id,

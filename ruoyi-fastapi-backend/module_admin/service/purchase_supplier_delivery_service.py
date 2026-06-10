@@ -1439,6 +1439,30 @@ class PurchaseSupplierDeliveryService:
                     updated_by=user_id,
                 )
             )
+            # 同步 EntrustMaterialShipment 状态：pending → shipped
+            external_order_nos = set()
+            for dd in direct_delivery_cache.values():
+                ext_no = getattr(dd, 'external_order_no', None)
+                if ext_no:
+                    external_order_nos.add(ext_no)
+            if external_order_nos:
+                from module_entrust.entity.do.entrust_do import EntrustOutsourceOrder, EntrustMaterialShipment
+                order_ids_result = await db.execute(
+                    select(EntrustOutsourceOrder.id).where(
+                        EntrustOutsourceOrder.order_no.in_(external_order_nos)
+                    )
+                )
+                entrust_order_ids = [row[0] for row in order_ids_result.all()]
+                if entrust_order_ids:
+                    await db.execute(
+                        update(EntrustMaterialShipment)
+                        .where(
+                            EntrustMaterialShipment.order_id.in_(entrust_order_ids),
+                            EntrustMaterialShipment.source_type == 'purchase_direct',
+                            EntrustMaterialShipment.delivery_status == 'pending',
+                        )
+                        .values(delivery_status='shipped')
+                    )
         await db.commit()
         return db_delivery
 

@@ -4,8 +4,8 @@
       <div class="toolbar">
         <div class="toolbar-left">
           <div>
-            <div class="page-title">异常上报</div>
-            <div class="page-subtitle">统一承接采购、仓库、委外、生产、试模、装配等异常，上报后进入异常中心汇总。</div>
+            <div class="page-title">{{ pageTitleText }}</div>
+            <div class="page-subtitle">{{ pageSubtitleText }}</div>
           </div>
           <el-tag v-if="activeCount > 0" type="danger" effect="dark">{{ activeCount }} 项需跟进</el-tag>
           <el-tag v-else type="success" effect="dark">全部已处理</el-tag>
@@ -23,7 +23,13 @@
           <el-select v-model="filterType" placeholder="异常类型" clearable style="width: 156px">
             <el-option v-for="item in typeOptions" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
-          <el-select v-model="filterSource" placeholder="异常来源" clearable style="width: 156px">
+          <el-select
+            v-if="!lockSourceType"
+            v-model="filterSource"
+            placeholder="异常来源"
+            clearable
+            style="width: 156px"
+          >
             <el-option v-for="item in sourceTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
           <el-select
@@ -51,7 +57,7 @@
             <el-option v-for="item in filterPartOptions" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
           <el-button @click="loadData">刷新</el-button>
-          <el-button type="primary" @click="openAddDialog" v-hasPermi="['production:exception:add']">上报异常</el-button>
+          <el-button type="primary" @click="openAddDialog" v-hasPermi="exceptionAddPerms">上报异常</el-button>
         </div>
       </div>
     </el-card>
@@ -86,7 +92,7 @@
     <el-card shadow="never" class="content-card">
       <el-table v-loading="loading" :data="filteredRows" row-key="id">
         <el-table-column label="编号" prop="displayNo" width="56" align="center" />
-        <el-table-column label="来源" width="88" align="center">
+        <el-table-column label="来源" width="118" align="center">
           <template #default="{ row }">
             <el-tag effect="plain" type="info">{{ sourceTypeLabel(row.sourceType) }}</el-tag>
           </template>
@@ -101,7 +107,7 @@
             <el-tag :type="levelTagType(row.level)">{{ levelLabel(row.level) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="源单" min-width="260" align="left">
+        <el-table-column label="源单" min-width="190" show-overflow-tooltip align="left">
           <template #default="{ row }">
             <span class="source-doc-cell">{{ formatSourceDoc(row) }}</span>
           </template>
@@ -134,40 +140,50 @@
         <el-table-column label="上报时间" width="150" align="center">
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="120" align="center" class-name="operation-cell">
+        <el-table-column label="操作" width="160" align="center" class-name="operation-cell">
           <template #default="{ row }">
             <el-button link type="primary" @click="showDetail(row)">详情</el-button>
             <el-button
+              v-if="parseAttachmentList(row.attachments).length"
+              link
+              type="primary"
+              @click="viewAttachments(row.attachments)"
+            >
+              附件
+            </el-button>
+            <el-button
+              v-if="!processorMode"
               link
               type="primary"
               @click="openEditDialog(row)"
-              v-hasPermi="['production:exception:handle']"
+              v-hasPermi="exceptionHandlePerms"
             >
               修改
             </el-button>
             <el-button
-              v-if="row.status === 'open'"
+              v-if="!processorMode && row.status === 'open'"
               link
               type="warning"
               @click="openActionDialog(row, 'process')"
-              v-hasPermi="['production:exception:handle']"
+              v-hasPermi="exceptionHandlePerms"
             >
               处理
             </el-button>
             <el-button
-              v-if="row.status === 'processing'"
+              v-if="!processorMode && row.status === 'processing'"
               link
               type="success"
               @click="openActionDialog(row, 'close')"
-              v-hasPermi="['production:exception:handle']"
+              v-hasPermi="exceptionHandlePerms"
             >
               关闭
             </el-button>
             <el-button
+              v-if="!processorMode"
               link
               type="danger"
               @click="handleDelete(row)"
-              v-hasPermi="['production:exception:handle']"
+              v-hasPermi="exceptionHandlePerms"
             >
               删除
             </el-button>
@@ -176,18 +192,32 @@
       </el-table>
     </el-card>
 
-    <el-dialog v-model="addDialogVisible" :title="addDialogTitle" width="760px" append-to-body destroy-on-close>
+    <el-dialog
+      v-model="addDialogVisible"
+      :title="addDialogTitle"
+      width="1200px"
+      class="abnormal-report-dialog"
+      append-to-body
+      destroy-on-close
+    >
+      <div class="abnormal-report-dialog__body">
       <el-form ref="addFormRef" :model="addForm" :rules="addRules" label-width="100px">
         <el-divider content-position="left">来源与对象</el-divider>
         <el-row :gutter="16">
-          <el-col :span="12">
+          <el-col :span="8">
             <el-form-item label="异常环节" prop="sourceType">
-              <el-select v-model="addForm.sourceType" style="width: 100%" placeholder="请选择异常环节" @change="handleSourceTypeChange">
-                <el-option v-for="item in sourceTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
+              <el-select
+                v-model="addForm.sourceType"
+                style="width: 100%"
+                placeholder="请选择异常环节"
+                :disabled="lockSourceType"
+                @change="handleSourceTypeChange"
+              >
+                <el-option v-for="item in addFormSourceTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
               </el-select>
             </el-form-item>
           </el-col>
-          <el-col :span="12">
+          <el-col :span="8">
             <el-form-item label="来源模块">
               <el-select
                 v-model="addForm.sourceModule"
@@ -202,9 +232,7 @@
               </el-select>
             </el-form-item>
           </el-col>
-        </el-row>
-        <el-row :gutter="16">
-          <el-col :span="12">
+          <el-col :span="8">
             <el-form-item label="项目号">
               <el-select
                 v-model="addForm.projectNo"
@@ -219,7 +247,9 @@
               </el-select>
             </el-form-item>
           </el-col>
-          <el-col :span="12">
+        </el-row>
+        <el-row :gutter="16">
+          <el-col :span="8">
             <el-form-item label="模具号">
               <el-select
                 v-model="addForm.moldNo"
@@ -234,35 +264,36 @@
               </el-select>
             </el-form-item>
           </el-col>
-        </el-row>
-        <el-row :gutter="16">
-          <el-col :span="12">
+          <el-col :span="8">
             <el-form-item label="图纸版本">
               <el-input v-model="addForm.drawingVersion" placeholder="版本" />
             </el-form-item>
           </el-col>
-        </el-row>
-        <el-row :gutter="16">
-          <el-col :span="12">
+          <el-col :span="8">
             <el-form-item label="关联单据">
               <el-select v-model="addForm.relatedDocType" clearable placeholder="单据类型" style="width: 100%" @change="handleRelatedDocTypeChange">
                 <el-option v-for="item in relatedDocTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
               </el-select>
             </el-form-item>
           </el-col>
-          <el-col :span="12">
+        </el-row>
+        <el-row :gutter="16">
+          <el-col :span="8">
             <el-form-item label="单据号">
               <el-select
-                v-if="addForm.relatedDocType === 'purchase_order'"
+                v-if="hasRelatedDocOptions(addForm.relatedDocType)"
                 v-model="addForm.relatedDocNo"
                 filterable
                 clearable
-                :loading="purchaseOrderLoading"
-                placeholder="请选择采购单"
+                allow-create
+                default-first-option
+                :loading="relatedDocLoading || purchaseOrderLoading || workOrderLoading"
+                placeholder="请选择或输入单据号"
                 style="width: 100%"
-                @change="handlePurchaseOrderChange"
+                @visible-change="handleRelatedDocNoVisibleChange"
+                @change="handleRelatedDocNoChange"
               >
-                <el-option v-for="item in purchaseOrderOptions" :key="item.value" :label="item.label" :value="item.value" />
+                <el-option v-for="item in relatedDocOptions" :key="item.value" :label="item.label" :value="item.value" />
               </el-select>
               <el-input v-else v-model="addForm.relatedDocNo" placeholder="采购单、送货单、委外单、工单等" @change="handleRelatedDocNoChange" />
             </el-form-item>
@@ -270,23 +301,21 @@
         </el-row>
         <el-divider content-position="left">异常信息</el-divider>
         <el-row :gutter="16">
-          <el-col :span="12">
+          <el-col :span="8">
             <el-form-item label="异常类型" prop="type">
               <el-select v-model="addForm.type" style="width: 100%" placeholder="请先按环节选择类型">
                 <el-option v-for="item in addTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
               </el-select>
             </el-form-item>
           </el-col>
-          <el-col :span="12">
+          <el-col :span="8">
             <el-form-item label="严重程度" prop="level">
               <el-select v-model="addForm.level" style="width: 100%">
                 <el-option v-for="item in levelOptions" :key="item.value" :label="item.label" :value="item.value" />
               </el-select>
             </el-form-item>
           </el-col>
-        </el-row>
-        <el-row :gutter="16">
-          <el-col :span="12">
+          <el-col :span="8">
             <el-form-item label="关联工单">
               <el-select
                 v-model="addForm.workId"
@@ -301,7 +330,9 @@
               </el-select>
             </el-form-item>
           </el-col>
-          <el-col :span="12">
+        </el-row>
+        <el-row :gutter="16">
+          <el-col :span="8">
             <el-form-item label="零件">
               <el-select
                 v-model="addForm.partId"
@@ -316,9 +347,7 @@
               </el-select>
             </el-form-item>
           </el-col>
-        </el-row>
-        <el-row :gutter="16">
-          <el-col :span="10">
+          <el-col :span="8">
             <el-form-item label="源单明细">
               <el-select
                 v-model="addForm.relatedDocLineId"
@@ -338,7 +367,7 @@
               </el-select>
             </el-form-item>
           </el-col>
-          <el-col :span="9">
+          <el-col :span="8">
             <el-form-item label="影响数量">
               <el-input-number
                 v-model="addForm.affectedQty"
@@ -350,9 +379,16 @@
               />
             </el-form-item>
           </el-col>
-          <el-col :span="5">
+        </el-row>
+        <el-row :gutter="16">
+          <el-col :span="8">
             <el-form-item label="单位">
               <el-input v-model="addForm.unit" placeholder="件" />
+            </el-form-item>
+          </el-col>
+          <el-col v-if="addForm.type !== 'machine_fault'" :span="16">
+            <el-form-item label="影响资源">
+              <el-input v-model="addForm.affectedResource" placeholder="机台、工序或资源名称" />
             </el-form-item>
           </el-col>
         </el-row>
@@ -375,7 +411,7 @@
           </el-select>
         </el-form-item>
         <el-row v-if="addForm.type === 'machine_fault'" :gutter="16">
-          <el-col :span="12">
+          <el-col :span="8">
             <el-form-item label="故障开始" prop="machineFaultDetail.faultStartTime">
               <el-date-picker
                 v-model="addForm.machineFaultDetail.faultStartTime"
@@ -386,7 +422,7 @@
               />
             </el-form-item>
           </el-col>
-          <el-col :span="12">
+          <el-col :span="8">
             <el-form-item label="故障结束" prop="machineFaultDetail.faultEndTime">
               <el-date-picker
                 v-model="addForm.machineFaultDetail.faultEndTime"
@@ -397,35 +433,53 @@
               />
             </el-form-item>
           </el-col>
+          <el-col :span="8">
+            <el-form-item label="故障备注">
+              <el-input v-model="addForm.machineFaultDetail.remark" placeholder="停机现象、维修补充说明" />
+            </el-form-item>
+          </el-col>
         </el-row>
-        <el-form-item v-if="addForm.type === 'machine_fault'" label="故障备注">
-          <el-input v-model="addForm.machineFaultDetail.remark" placeholder="可填写停机现象、维修补充说明" />
-        </el-form-item>
-        <el-form-item v-else label="影响资源">
-          <el-input v-model="addForm.affectedResource" placeholder="机台、工序或资源名称" />
-        </el-form-item>
         <el-form-item label="异常描述" prop="description">
           <el-input
             v-model="addForm.description"
             type="textarea"
-            :rows="4"
+            :rows="3"
             placeholder="请填写异常现象、背景和影响说明"
           />
         </el-form-item>
-        <el-form-item label="处理方式" prop="handleType">
-          <el-radio-group v-model="addForm.handleType">
-            <el-radio-button v-for="item in handleTypeOptions" :key="item.value" :label="item.value">
-              {{ item.label }}
-            </el-radio-button>
-          </el-radio-group>
+        <el-form-item label="异常附件">
+          <div class="attachment-upload-field">
+            <FileUpload
+              v-model="addForm.attachments"
+              :limit="5"
+              :is-show-tip="false"
+              :file-type="['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'pdf', 'jpg', 'jpeg', 'png', 'gif', 'bmp']"
+            />
+            <div class="attachment-format-tip">
+              支持 doc/docx/xls/xlsx/ppt/pptx/txt/pdf/jpg/jpeg/png/gif/bmp，单个不超过 5MB，最多 5 个文件
+            </div>
+          </div>
         </el-form-item>
-        <el-form-item label="预估工时">
-          <el-input-number v-model="addForm.estHours" :min="0" :step="0.5" style="width: 100%" />
-        </el-form-item>
+        <el-row :gutter="16">
+          <el-col :span="16">
+            <el-form-item label="处理方式" prop="handleType">
+              <el-radio-group v-model="addForm.handleType">
+                <el-radio-button v-for="item in handleTypeOptions" :key="item.value" :label="item.value">
+                  {{ item.label }}
+                </el-radio-button>
+              </el-radio-group>
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item label="预估工时">
+              <el-input-number v-model="addForm.estHours" :min="0" :step="0.5" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+        </el-row>
         <el-divider content-position="left">责任与判断</el-divider>
         <el-row :gutter="16">
-          <el-col :span="12">
-            <el-form-item label="责任部门">
+          <el-col :span="8">
+            <el-form-item label="责任部门" prop="ownerDept">
               <el-tree-select
                 v-model="addForm.ownerDept"
                 :data="deptOptions"
@@ -434,14 +488,18 @@
                 check-strictly
                 clearable
                 filterable
+                placement="bottom-start"
+                :fallback-placements="ownerDeptTreeFallbackPlacements"
+                :popper-options="ownerDeptTreePopperOptions"
+                popper-class="owner-dept-tree-popper"
                 placeholder="请选择责任部门"
                 style="width: 100%"
                 @change="handleOwnerDeptChange"
               />
             </el-form-item>
           </el-col>
-          <el-col :span="12">
-            <el-form-item label="责任人">
+          <el-col :span="8">
+            <el-form-item label="责任人" prop="ownerUser">
               <el-select
                 v-model="addForm.ownerUser"
                 filterable
@@ -454,19 +512,19 @@
               </el-select>
             </el-form-item>
           </el-col>
-        </el-row>
-        <el-row :gutter="16">
           <el-col :span="8">
             <el-form-item label="需整修">
-              <el-select v-model="addForm.needRepair" clearable placeholder="未判断" style="width: 100%">
+              <el-select v-model="addForm.needRepair" placeholder="否" style="width: 100%">
                 <el-option label="是" :value="1" />
                 <el-option label="否" :value="0" />
               </el-select>
             </el-form-item>
           </el-col>
+        </el-row>
+        <el-row :gutter="16">
           <el-col :span="8">
             <el-form-item label="需修模改模">
-              <el-select v-model="addForm.needRemold" clearable placeholder="未判断" style="width: 100%">
+              <el-select v-model="addForm.needRemold" placeholder="否" style="width: 100%">
                 <el-option label="是" :value="1" />
                 <el-option label="否" :value="0" />
               </el-select>
@@ -474,7 +532,7 @@
           </el-col>
           <el-col :span="8">
             <el-form-item label="需排产">
-              <el-select v-model="addForm.needPlan" clearable placeholder="未判断" style="width: 100%">
+              <el-select v-model="addForm.needPlan" placeholder="否" style="width: 100%">
                 <el-option label="是" :value="1" />
                 <el-option label="否" :value="0" />
               </el-select>
@@ -482,6 +540,7 @@
           </el-col>
         </el-row>
       </el-form>
+      </div>
 
       <template #footer>
         <div class="dialog-footer">
@@ -490,7 +549,7 @@
             type="primary"
             :loading="saving"
             @click="submitAdd"
-            v-hasPermi="[addDialogMode === 'edit' ? 'production:exception:handle' : 'production:exception:add']"
+            v-hasPermi="addDialogMode === 'edit' ? exceptionHandlePerms : exceptionAddPerms"
           >
             {{ addDialogSubmitText }}
           </el-button>
@@ -524,7 +583,7 @@
       <template #footer>
         <div class="dialog-footer">
           <el-button @click="actionDialogVisible = false">取消</el-button>
-          <el-button type="primary" :loading="saving" @click="submitAction" v-hasPermi="['production:exception:handle']">
+          <el-button type="primary" :loading="saving" @click="submitAction" v-hasPermi="exceptionHandlePerms">
             提交
           </el-button>
         </div>
@@ -558,6 +617,17 @@
         <el-descriptions-item label="是否排产">{{ boolLabel(detailRow.needPlan) }}</el-descriptions-item>
         <el-descriptions-item label="影响资源/工序">{{ detailRow.affectedResource || '-' }}</el-descriptions-item>
         <el-descriptions-item label="异常描述">{{ detailRow.description || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="异常附件">
+          <el-button
+            v-if="parseAttachmentList(detailRow.attachments).length"
+            link
+            type="primary"
+            @click="viewAttachments(detailRow.attachments)"
+          >
+            查看附件
+          </el-button>
+          <span v-else>-</span>
+        </el-descriptions-item>
         <el-descriptions-item label="处理方式">{{ handleTypeLabel(detailRow.handleType) }}</el-descriptions-item>
         <el-descriptions-item v-if="detailRow.machineFaultDetail" label="故障设备">
           {{ detailRow.machineFaultDetail.resourceName || detailRow.machineFaultDetail.resourceId || '-' }}
@@ -628,6 +698,81 @@
         </el-timeline>
       </div>
     </el-drawer>
+
+    <el-dialog v-model="attachmentListVisible" title="附件列表" width="600px" append-to-body>
+      <el-table :data="currentAttachmentList" max-height="360">
+        <el-table-column label="文件名" min-width="280" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.name || extractFileName(row.url) || '-' }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="150" align="center">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="previewAttachment(row)">预览</el-button>
+            <el-button link type="primary" @click="downloadAttachment(row)">下载</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-dialog>
+
+    <el-dialog
+      v-model="attachmentPreviewVisible"
+      :title="attachmentPreviewTitle"
+      width="80%"
+      append-to-body
+      destroy-on-close
+      class="exception-attachment-preview-dialog"
+    >
+      <div v-loading="attachmentPreviewLoading">
+        <template v-if="attachmentPreviewType === 'excel'">
+          <el-tabs v-model="attachmentPreviewActiveSheet">
+            <el-tab-pane
+              v-for="(sheet, sheetName) in attachmentPreviewSheets"
+              :key="sheetName"
+              :label="`${sheetName} (${sheet.previewCount || 0}/${sheet.total || 0})`"
+              :name="sheetName"
+            >
+              <el-alert
+                v-if="sheet.truncated"
+                title="当前仅预览前 200 行数据"
+                type="info"
+                :closable="false"
+                class="mb12"
+              />
+              <el-table :data="currentAttachmentPreviewSheet.data || []" border max-height="460">
+                <el-table-column
+                  v-for="column in currentAttachmentPreviewSheet.columns || []"
+                  :key="column"
+                  :prop="column"
+                  :label="column"
+                  min-width="160"
+                  show-overflow-tooltip
+                />
+              </el-table>
+            </el-tab-pane>
+          </el-tabs>
+        </template>
+        <template v-else-if="attachmentPreviewType === 'text'">
+          <el-alert
+            v-if="attachmentPreviewTruncated"
+            title="当前仅预览前 20000 个字符"
+            type="info"
+            :closable="false"
+            class="mb12"
+          />
+          <el-input v-model="attachmentPreviewText" type="textarea" :rows="22" readonly />
+        </template>
+        <template v-else-if="attachmentPreviewType === 'image'">
+          <div class="exception-attachment-preview-image">
+            <img :src="attachmentPreviewUrl" :alt="attachmentPreviewTitle" />
+          </div>
+        </template>
+        <template v-else-if="attachmentPreviewType === 'pdf'">
+          <iframe :src="attachmentPreviewUrl" class="exception-attachment-preview-pdf"></iframe>
+        </template>
+        <template v-else>
+          <el-empty description="当前附件类型暂不支持站内预览" />
+        </template>
+      </div>
+    </el-dialog>
   </div>
 </template>
 
@@ -644,7 +789,16 @@ import { listProject } from '@/api/system/project'
 import { listMold } from '@/api/system/mold'
 import { listPart } from '@/api/system/part'
 import { listPurchaseOrder, getPurchaseOrderDetailList } from '@/api/purchase/order'
+import { listPurchaseDeliveryPlan } from '@/api/purchase/deliveryPlan'
+import { listPurchaseSupplierDelivery } from '@/api/purchase/supplierDelivery'
+import { listPurchaseArrivalConfirm } from '@/api/purchase/arrivalConfirm'
+import { listOutsourceOrder } from '@/api/production/outsourceOrder'
+import { listOutsourceBatch } from '@/api/production/outsourceBatch'
 import { listWorkOrder } from '@/api/production/workOrder'
+import FileUpload from '@/components/FileUpload'
+import { listRepair, previewRepairAttachment } from '@/api/system/repair'
+import { listDesignChange } from '@/api/designChange/apply'
+import { listTrialMold } from '@/api/production/trialMold'
 import {
   addProductionException,
   delProductionException,
@@ -656,9 +810,52 @@ import {
 import { buildAutoFlowNodes, buildAutoProcessingSummary, buildWorkOrderRouteTarget } from './autoProcessingSummary'
 import { buildPartOptionsByWorkOrder, buildWorkOrderOptions } from './workOrderSelector'
 
+const props = defineProps({
+  pageTitle: { type: String, default: '' },
+  pageSubtitle: { type: String, default: '' },
+  defaultSourceType: { type: String, default: '' },
+  fixedSourceType: { type: String, default: '' },
+  lockSourceType: { type: Boolean, default: false },
+  defaultRelatedDocType: { type: String, default: '' },
+  outsourcingMode: { type: Boolean, default: false },
+  processorMode: { type: Boolean, default: false }
+})
+
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+
+const pageTitleText = computed(() => {
+  return props.pageTitle || '异常上报'
+})
+
+const pageSubtitleText = computed(() => {
+  return (
+    props.pageSubtitle ||
+    '统一承接采购、仓库、委外、生产、试模、装配等异常，上报后进入异常中心汇总。'
+  )
+})
+
+const exceptionAddPerms = computed(() => {
+  if (props.outsourcingMode) {
+    return ['production:exception:add', 'entrust:exception:list', 'entrust:exception:our']
+  }
+  return ['production:exception:add']
+})
+
+const exceptionHandlePerms = computed(() => {
+  if (props.outsourcingMode) {
+    return ['production:exception:handle', 'entrust:exception:our']
+  }
+  return ['production:exception:handle']
+})
+
+const addFormSourceTypeOptions = computed(() => {
+  if (props.lockSourceType && props.fixedSourceType) {
+    return sourceTypeOptions.filter((item) => item.value === props.fixedSourceType)
+  }
+  return sourceTypeOptions
+})
 
 const loading = ref(false)
 const saving = ref(false)
@@ -668,6 +865,7 @@ const partLoading = ref(false)
 const filterMoldLoading = ref(false)
 const filterPartLoading = ref(false)
 const purchaseOrderLoading = ref(false)
+const relatedDocLoading = ref(false)
 const sourceLineLoading = ref(false)
 const ownerUserLoading = ref(false)
 const equipmentLoading = ref(false)
@@ -679,6 +877,7 @@ const partRows = ref([])
 const filterMoldRows = ref([])
 const filterPartRows = ref([])
 const purchaseOrderRows = ref([])
+const relatedDocRows = reactive({})
 const purchasePartRows = ref([])
 const sourceLineRows = ref([])
 const deptRows = ref([])
@@ -688,6 +887,15 @@ const workOrderRows = ref([])
 const detailRow = ref(null)
 const currentRow = ref(null)
 const equipmentOptions = ref([])
+const ownerDeptTreeFallbackPlacements = ['bottom-start']
+const ownerDeptTreePopperOptions = {
+  modifiers: [
+    {
+      name: 'flip',
+      enabled: false
+    }
+  ]
+}
 const filterStatus = ref('all')
 const filterLevel = ref('')
 const filterType = ref('')
@@ -702,6 +910,17 @@ const detailVisible = ref(false)
 const actionMode = ref('process')
 const addFormRef = ref()
 const actionFormRef = ref()
+const attachmentListVisible = ref(false)
+const currentAttachmentList = ref([])
+const attachmentPreviewVisible = ref(false)
+const attachmentPreviewLoading = ref(false)
+const attachmentPreviewTitle = ref('附件预览')
+const attachmentPreviewType = ref('')
+const attachmentPreviewSheets = ref({})
+const attachmentPreviewText = ref('')
+const attachmentPreviewUrl = ref('')
+const attachmentPreviewTruncated = ref(false)
+const attachmentPreviewActiveSheet = ref('')
 
 const typeOptions = [
   { label: '修模改模', value: 'mold_repair_modify', sourceTypes: ['design'] },
@@ -823,6 +1042,7 @@ const relatedDocTypeOptions = [
   { label: '整修单', value: 'repair_order' },
   { label: '设变单', value: 'design_change' },
   { label: '试模单', value: 'trial_order' },
+  { label: '设计上传', value: 'design_upload' },
   { label: '人工记录', value: 'manual_record' }
 ]
 
@@ -936,6 +1156,9 @@ const purchaseOrderOptions = computed(() => {
     addForm.relatedDocType === 'purchase_order' ? addForm.relatedDocNo : ''
   )
 })
+const relatedDocOptions = computed(() => {
+  return ensureSelectedOption(buildRelatedDocOptions(addForm.relatedDocType), addForm.relatedDocNo)
+})
 const workOrderOptions = computed(() => buildWorkOrderOptions(workOrderRows.value))
 const partOptions = computed(() => {
   const merged = [
@@ -945,6 +1168,9 @@ const partOptions = computed(() => {
   ]
   return ensureSelectedOption(uniqueOptions(merged), addForm.partId)
 })
+const currentAttachmentPreviewSheet = computed(
+  () => attachmentPreviewSheets.value?.[attachmentPreviewActiveSheet.value] || { columns: [], data: [], total: 0, truncated: false }
+)
 
 const addForm = reactive(createEmptyAddForm())
 const actionForm = reactive(createEmptyActionForm())
@@ -954,6 +1180,8 @@ const addRules = {
   type: [{ required: true, message: '请选择异常类型', trigger: 'change' }],
   level: [{ required: true, message: '请选择严重程度', trigger: 'change' }],
   handleType: [{ required: true, message: '请选择处理方式', trigger: 'change' }],
+  ownerDept: [{ required: true, message: '请选择责任部门', trigger: 'change' }],
+  ownerUser: [{ required: true, message: '请选择责任人', trigger: 'change' }],
   'machineFaultDetail.resourceId': [{ required: true, message: '请选择故障设备', trigger: 'change' }],
   'machineFaultDetail.faultStartTime': [{ required: true, message: '请选择故障开始时间', trigger: 'change' }],
   'machineFaultDetail.faultEndTime': [{ required: true, message: '请选择故障结束时间', trigger: 'change' }],
@@ -1004,13 +1232,9 @@ const filteredRows = computed(() => {
   }
 
   const sortedList = list.sort((left, right) => {
-    const statusDiff = (statusPriority[left.status] ?? 99) - (statusPriority[right.status] ?? 99)
-    if (statusDiff !== 0) return statusDiff
-
-    const levelDiff = (levelPriority[left.level] ?? 99) - (levelPriority[right.level] ?? 99)
-    if (levelDiff !== 0) return levelDiff
-
-    return new Date(right.lastmodified || right.createdAt || 0) - new Date(left.lastmodified || left.createdAt || 0)
+    const timeDiff = new Date(right.createdAt || 0) - new Date(left.createdAt || 0)
+    if (timeDiff !== 0) return timeDiff
+    return Number(right.id || 0) - Number(left.id || 0)
   })
 
   return sortedList.map((item, index) => ({
@@ -1047,6 +1271,118 @@ function ensureSelectedOption(options = [], selectedValue = '') {
   return [{ label: normalizedValue, value: normalizedValue }, ...options]
 }
 
+const relatedDocLoaders = {
+  purchase_order: listPurchaseOrder,
+  purchase_delivery_plan: listPurchaseDeliveryPlan,
+  supplier_delivery: listPurchaseSupplierDelivery,
+  arrival_confirm: listPurchaseArrivalConfirm,
+  outsourcing_order: listOutsourceOrder,
+  outsource_batch: listOutsourceBatch,
+  work_order: listWorkOrder,
+  repair_order: listRepair,
+  design_change: listDesignChange,
+  trial_order: listTrialMold
+}
+
+function hasRelatedDocOptions(docType) {
+  return Boolean(relatedDocLoaders[cleanText(docType)])
+}
+
+function relatedDocRowsOf(docType) {
+  const normalizedType = cleanText(docType)
+  if (normalizedType === 'purchase_order') return purchaseOrderRows.value
+  if (normalizedType === 'work_order') return workOrderRows.value
+  return relatedDocRows[normalizedType] || []
+}
+
+function relatedDocNoOf(row = {}, docType = addForm.relatedDocType) {
+  const normalizedType = cleanText(docType)
+  const fieldMap = {
+    purchase_order: ['orderNo', 'order_no', 'purchaseOrderNo', 'purchase_order_no'],
+    purchase_delivery_plan: ['planNo', 'plan_no', 'externalOrderNo', 'external_order_no', 'deliveryNo', 'delivery_no'],
+    supplier_delivery: ['deliveryNo', 'delivery_no'],
+    arrival_confirm: ['arrivalConfirmNo', 'arrival_confirm_no', 'deliveryNo', 'delivery_no'],
+    outsourcing_order: ['orderNo', 'order_no', 'outsourceOrderNo', 'outsource_order_no'],
+    outsource_batch: ['batchNo', 'batch_no', 'orderNo', 'order_no'],
+    work_order: ['orderNo', 'order_no', 'workOrderNo', 'work_order_no'],
+    work_report: ['reportNo', 'report_no', 'orderNo', 'order_no'],
+    repair_order: ['repairNo', 'repair_no'],
+    design_change: ['changeNo', 'change_no'],
+    trial_order: ['trialNo', 'trial_no']
+  }
+  const fields = fieldMap[normalizedType] || ['docNo', 'doc_no', 'orderNo', 'order_no', 'no']
+  for (const field of fields) {
+    const value = cleanText(row[field])
+    if (value) return value
+  }
+  return ''
+}
+
+function relatedDocLabelParts(row = {}, docType = addForm.relatedDocType) {
+  const normalizedType = cleanText(docType)
+  const docNo = relatedDocNoOf(row, normalizedType)
+  const commonParts = [
+    docNo,
+    cleanText(row.moldNo ?? row.mold_no),
+    cleanText(row.partNo ?? row.part_no),
+    cleanText(row.projectNo ?? row.project_no)
+  ]
+  if (normalizedType === 'purchase_order') {
+    return [docNo, cleanText(row.moldNo ?? row.mold_no), cleanText(row.projectNo ?? row.project_no)]
+  }
+  if (['supplier_delivery', 'arrival_confirm'].includes(normalizedType)) {
+    return [
+      docNo,
+      cleanText(row.purchaseOrderNo ?? row.purchase_order_no),
+      cleanText(row.partnerName ?? row.partner_name)
+    ]
+  }
+  if (normalizedType === 'purchase_delivery_plan') {
+    return [docNo, cleanText(row.purchaseOrderNo ?? row.purchase_order_no), cleanText(row.supplierName ?? row.supplier_name)]
+  }
+  if (['outsourcing_order', 'outsource_batch'].includes(normalizedType)) {
+    return [docNo, cleanText(row.moldNo ?? row.mold_no), cleanText(row.supplierName ?? row.supplier_name)]
+  }
+  if (normalizedType === 'work_order') {
+    return [
+      docNo,
+      cleanText(row.moldNo ?? row.mold_no),
+      cleanText(row.partNo ?? row.part_no),
+      cleanText(row.operationName ?? row.operation_name)
+    ]
+  }
+  if (normalizedType === 'repair_order') {
+    return [docNo, cleanText(row.moldNo ?? row.mold_no), cleanText(row.partNo ?? row.part_no)]
+  }
+  if (normalizedType === 'design_change') {
+    return [docNo, cleanText(row.projectNo ?? row.project_no), cleanText(row.changeTitle ?? row.change_title ?? row.title)]
+  }
+  if (normalizedType === 'trial_order') {
+    return [docNo, cleanText(row.moldNo ?? row.mold_no), cleanText(row.trialType ?? row.trial_type)]
+  }
+  return commonParts
+}
+
+function buildRelatedDocOptions(docType) {
+  const normalizedType = cleanText(docType)
+  if (normalizedType === 'work_order') {
+    return buildWorkOrderOptions(workOrderRows.value)
+  }
+  const rows = normalizedType === 'purchase_order' ? purchaseOrderRows.value : relatedDocRowsOf(normalizedType)
+  return uniqueOptions(
+    rows
+      .map((item) => {
+        const value = relatedDocNoOf(item, normalizedType)
+        return {
+          value,
+          label: relatedDocLabelParts(item, normalizedType).filter(Boolean).join(' / ') || value,
+          id: item.id
+        }
+      })
+      .filter((item) => item.value)
+  )
+}
+
 function buildPartOptionsFromRows(rows = []) {
   return rows
     .map((item) => {
@@ -1080,6 +1416,12 @@ function findFilterMoldByNo(moldNo) {
 function findPurchaseOrderByNo(orderNo) {
   const normalized = cleanText(orderNo)
   return purchaseOrderRows.value.find((item) => cleanText(item.orderNo ?? item.order_no ?? item.purchaseOrderNo ?? item.purchase_order_no) === normalized)
+}
+
+function findRelatedDocByNo(docType, docNo) {
+  const normalizedType = cleanText(docType)
+  const normalizedNo = cleanText(docNo)
+  return relatedDocRowsOf(normalizedType).find((item) => relatedDocNoOf(item, normalizedType) === normalizedNo)
 }
 
 function normalizeDept(row = {}) {
@@ -1129,11 +1471,15 @@ function queryText(...keys) {
 
 function queryFlag(...keys) {
   const value = queryText(...keys)
-  if (!value) return undefined
+  if (!value) return 0
   const normalized = value.toLowerCase()
   if (['1', 'true', 'yes', '是'].includes(normalized)) return 1
   if (['0', 'false', 'no', '否'].includes(normalized)) return 0
-  return undefined
+  return 0
+}
+
+function normalizeDecisionFlag(value) {
+  return value === 1 || value === true || value === '1' ? 1 : 0
 }
 
 function defaultOwnerDept(sourceType) {
@@ -1143,7 +1489,13 @@ function defaultOwnerDept(sourceType) {
 }
 
 function createEmptyAddForm() {
-  const sourceType = queryText('sourceType', 'source_type') || 'manual'
+  const sourceType =
+    queryText('sourceType', 'source_type') ||
+    props.defaultSourceType ||
+    (props.lockSourceType ? props.fixedSourceType : '') ||
+    'manual'
+  const relatedDocType =
+    queryText('relatedDocType', 'related_doc_type') || props.defaultRelatedDocType || ''
   return {
     sourceType,
     sourceModule: queryText('sourceModule', 'source_module'),
@@ -1156,8 +1508,8 @@ function createEmptyAddForm() {
     moldNo: queryText('moldNo', 'mold_no'),
     drawingNo: queryText('drawingNo', 'drawing_no'),
     drawingVersion: queryText('drawingVersion', 'drawing_version'),
-    relatedDocType: queryText('relatedDocType', 'related_doc_type'),
-    relatedDocNo: queryText('relatedDocNo', 'related_doc_no'),
+    relatedDocType,
+    relatedDocNo: queryText('relatedDocNo', 'related_doc_no', 'order_no'),
     relatedDocId: undefined,
     relatedDocLineId: undefined,
     affectedQty: undefined,
@@ -1175,6 +1527,7 @@ function createEmptyAddForm() {
     workId: queryText('workId', 'work_id'),
     partId: queryText('partNo', 'partId', 'part_id', 'part_no'),
     affectedResource: resourceKeyword.value,
+    attachments: '',
     machineFaultDetail: {
       resourceId: undefined,
       faultStartTime: '',
@@ -1184,6 +1537,183 @@ function createEmptyAddForm() {
     description: '',
     estHours: undefined
   }
+}
+
+function dataOf(response) {
+  return response?.data ?? response?.result ?? response ?? {}
+}
+
+function parseAttachmentList(value) {
+  if (!value) {
+    return []
+  }
+  const items = Array.isArray(value) ? value : String(value).split(',')
+  return items
+    .map((item) => {
+      if (!item) {
+        return null
+      }
+      if (typeof item === 'object') {
+        const url = item.url || item.fileUrl || item.file_url || ''
+        const name = item.name || item.fileName || item.file_name || extractFileName(url)
+        return url || name ? { name: name || extractFileName(url), url } : null
+      }
+      const url = String(item).trim()
+      return url ? { name: extractFileName(url), url } : null
+    })
+    .filter(Boolean)
+}
+
+function extractFileName(value) {
+  if (!value) {
+    return ''
+  }
+  const normalized = String(value).split('?')[0].replace(/\\/g, '/')
+  return decodeURIComponent(normalized.substring(normalized.lastIndexOf('/') + 1))
+}
+
+function resolveAttachmentUrl(url) {
+  if (!url) {
+    return ''
+  }
+  if (/^https?:\/\//i.test(url)) {
+    return url
+  }
+  const baseUrl = import.meta.env.VITE_APP_BASE_API || ''
+  if (!baseUrl) {
+    return url
+  }
+  return url.startsWith('/') ? `${baseUrl}${url}` : `${baseUrl}/${url}`
+}
+
+function openAttachment(attachment) {
+  const targetUrl = resolveAttachmentUrl(attachment?.url)
+  if (!targetUrl) {
+    return false
+  }
+  const link = document.createElement('a')
+  link.href = targetUrl
+  link.target = '_blank'
+  link.rel = 'noopener noreferrer'
+  link.style.display = 'none'
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  return true
+}
+
+function getAttachmentExtension(attachment) {
+  const fileName = extractFileName(attachment?.name || attachment?.url || '')
+  const dotIndex = fileName.lastIndexOf('.')
+  return dotIndex >= 0 ? fileName.substring(dotIndex + 1).toLowerCase() : ''
+}
+
+function canPreviewAttachment(attachment) {
+  return ['xls', 'xlsx', 'csv', 'txt', 'log', 'pdf', 'png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'svg'].includes(getAttachmentExtension(attachment))
+}
+
+function isImageAttachment(attachment) {
+  return ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'svg'].includes(getAttachmentExtension(attachment))
+}
+
+function isPdfAttachment(attachment) {
+  return getAttachmentExtension(attachment) === 'pdf'
+}
+
+function resetAttachmentPreview() {
+  attachmentPreviewType.value = ''
+  attachmentPreviewTitle.value = '附件预览'
+  attachmentPreviewSheets.value = {}
+  attachmentPreviewText.value = ''
+  attachmentPreviewUrl.value = ''
+  attachmentPreviewTruncated.value = false
+  attachmentPreviewActiveSheet.value = ''
+}
+
+async function openAttachmentPreview(attachment) {
+  const resource = attachment?.url
+  if (!resource) {
+    ElMessage.warning('暂无可预览附件')
+    return false
+  }
+  if (isImageAttachment(attachment) || isPdfAttachment(attachment)) {
+    resetAttachmentPreview()
+    attachmentPreviewTitle.value = attachment?.name || extractFileName(resource) || '文件预览'
+    attachmentPreviewType.value = isImageAttachment(attachment) ? 'image' : 'pdf'
+    attachmentPreviewUrl.value = resolveAttachmentUrl(resource)
+    attachmentPreviewVisible.value = Boolean(attachmentPreviewUrl.value)
+    if (!attachmentPreviewVisible.value) {
+      return openAttachment(attachment)
+    }
+    return true
+  }
+  attachmentPreviewLoading.value = true
+  resetAttachmentPreview()
+  try {
+    const previewResult = dataOf(await previewRepairAttachment(resource))
+    if (!previewResult?.type || previewResult.type === 'direct') {
+      return openAttachment({
+        ...attachment,
+        url: previewResult?.url || resource
+      })
+    }
+    attachmentPreviewTitle.value = previewResult.name || extractFileName(resource) || '附件预览'
+    attachmentPreviewType.value = previewResult.type
+    if (previewResult.type === 'excel') {
+      attachmentPreviewSheets.value = previewResult.sheets || {}
+      attachmentPreviewActiveSheet.value = Object.keys(attachmentPreviewSheets.value)[0] || ''
+    } else if (previewResult.type === 'text') {
+      attachmentPreviewText.value = previewResult.content || ''
+      attachmentPreviewTruncated.value = Boolean(previewResult.truncated)
+    }
+    attachmentPreviewVisible.value = true
+    return true
+  } catch (error) {
+    ElMessage.warning(error?.message || '附件预览失败，已为你切换到直接打开')
+    return openAttachment(attachment)
+  } finally {
+    attachmentPreviewLoading.value = false
+  }
+}
+
+async function viewAttachments(attachments) {
+  const attachmentList = parseAttachmentList(attachments)
+  if (!attachmentList.length) {
+    ElMessage.warning('暂无可查看附件')
+    return
+  }
+  currentAttachmentList.value = attachmentList
+  attachmentListVisible.value = true
+}
+
+async function previewAttachment(attachment) {
+  if (canPreviewAttachment(attachment)) {
+    await openAttachmentPreview(attachment)
+    return
+  }
+  if (!openAttachment(attachment)) {
+    const fallbackUrl = resolveAttachmentUrl(attachment?.url)
+    if (!fallbackUrl) {
+      ElMessage.warning('该附件类型暂不支持预览')
+      return
+    }
+    window.location.href = fallbackUrl
+  }
+}
+
+function downloadAttachment(attachment) {
+  const url = resolveAttachmentUrl(attachment?.url)
+  if (!url) {
+    ElMessage.warning('附件链接无效')
+    return
+  }
+  const link = document.createElement('a')
+  link.href = url
+  link.download = attachment.name || 'attachment'
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  ElMessage.success('开始下载附件')
 }
 
 function createEmptyActionForm() {
@@ -1232,13 +1762,14 @@ function normalizeRow(row) {
     ownerDept: row.ownerDept ?? row.owner_dept ?? '',
     ownerUser: row.ownerUser ?? row.owner_user ?? '',
     subStatus: row.subStatus ?? row.sub_status ?? '',
-    needRepair: row.needRepair ?? row.need_repair,
-    needRemold: row.needRemold ?? row.need_remold,
-    needPlan: row.needPlan ?? row.need_plan,
+    needRepair: normalizeDecisionFlag(row.needRepair ?? row.need_repair),
+    needRemold: normalizeDecisionFlag(row.needRemold ?? row.need_remold),
+    needPlan: normalizeDecisionFlag(row.needPlan ?? row.need_plan),
     workOrderId: row.workOrderId ?? row.work_order_id,
     workId: row.workId ?? row.work_id ?? '',
     partId: row.partNo ?? row.part_no ?? row.partId ?? row.part_id ?? '',
     affectedResource: row.affectedResource ?? row.affected_resource ?? '',
+    attachments: row.attachments ?? '',
     description: row.description || '',
     estHours: row.estHours ?? row.est_hours,
     handleType: row.handleType ?? row.handle_type ?? 'manual_followup',
@@ -1397,7 +1928,7 @@ function formatExceptionObject(row = {}) {
 function boolLabel(value) {
   if (value === 1 || value === true || value === '1') return '是'
   if (value === 0 || value === false || value === '0') return '否'
-  return '未判断'
+  return '否'
 }
 
 function hasDecision(row = {}) {
@@ -1454,9 +1985,14 @@ async function loadWorkOrderOptions() {
 }
 
 async function loadDeptOptions() {
-  const response = await listDept({ status: '0' })
-  deptRows.value = response.data || []
-  deptOptions.value = buildDeptTree(deptRows.value)
+  try {
+    const response = await listDept({ status: '0' })
+    deptRows.value = response.data || []
+    deptOptions.value = buildDeptTree(deptRows.value)
+  } catch {
+    deptRows.value = []
+    deptOptions.value = []
+  }
 }
 
 async function loadOwnerUserOptions(ownerDept = addForm.ownerDept) {
@@ -1476,6 +2012,8 @@ async function loadOwnerUserOptions(ownerDept = addForm.ownerDept) {
         userId: item.userId ?? item.user_id
       }
     }).filter((item) => item.value)
+  } catch {
+    ownerUserOptions.value = []
   } finally {
     ownerUserLoading.value = false
   }
@@ -1486,6 +2024,8 @@ async function loadProjectOptions() {
   try {
     const response = await listProject({ pageNum: 1, pageSize: 1000 })
     projectRows.value = response.rows || []
+  } catch {
+    projectRows.value = []
   } finally {
     projectLoading.value = false
   }
@@ -1498,6 +2038,8 @@ async function loadMoldOptions(projectId = addForm.projectId) {
     if (projectId) params.projectId = projectId
     const response = await listMold(params)
     moldRows.value = response.rows || []
+  } catch {
+    moldRows.value = []
   } finally {
     moldLoading.value = false
   }
@@ -1549,6 +2091,30 @@ async function loadPurchaseOrderOptions() {
     purchaseOrderRows.value = response.rows || []
   } finally {
     purchaseOrderLoading.value = false
+  }
+}
+
+async function loadRelatedDocOptions(docType = addForm.relatedDocType, force = false) {
+  const normalizedType = cleanText(docType)
+  const loader = relatedDocLoaders[normalizedType]
+  if (!loader) return
+  if (!force && relatedDocRowsOf(normalizedType).length) return
+
+  if (normalizedType === 'purchase_order') {
+    await loadPurchaseOrderOptions()
+    return
+  }
+  if (normalizedType === 'work_order') {
+    await loadWorkOrderOptions()
+    return
+  }
+
+  relatedDocLoading.value = true
+  try {
+    const response = await loader({ pageNum: 1, pageSize: 1000 })
+    relatedDocRows[normalizedType] = response.rows || response.data?.rows || response.data || []
+  } finally {
+    relatedDocLoading.value = false
   }
 }
 
@@ -1672,16 +2238,40 @@ async function handlePartNoChange(value) {
 
 async function handleRelatedDocTypeChange(value) {
   clearSourceLineBinding()
-  if (value === 'purchase_order') {
-    await loadPurchaseOrderOptions()
+  addForm.relatedDocNo = ''
+  addForm.workOrderId = undefined
+  if (value !== 'work_order') {
+    addForm.workId = ''
   }
   purchasePartRows.value = []
+  await loadRelatedDocOptions(value)
   await refreshSourceLines(false)
 }
 
 async function handleRelatedDocNoChange(value) {
   addForm.relatedDocNo = cleanText(value)
+  const docType = cleanText(addForm.relatedDocType)
+  if (docType === 'purchase_order') {
+    await handlePurchaseOrderChange(value)
+    return
+  }
+  if (docType === 'work_order') {
+    await handleWorkOrderChange(value)
+    if (addForm.relatedDocType !== 'work_order') {
+      addForm.relatedDocType = 'work_order'
+    }
+    addForm.relatedDocNo = cleanText(value)
+    return
+  }
+  const selectedDoc = findRelatedDocByNo(docType, value)
+  await applyRelatedDocContext(selectedDoc, docType)
   await refreshSourceLines()
+}
+
+async function handleRelatedDocNoVisibleChange(visible) {
+  if (visible) {
+    await loadRelatedDocOptions(addForm.relatedDocType)
+  }
 }
 
 function handleSourceLineChange(value) {
@@ -1710,6 +2300,38 @@ async function applyPurchaseOrderContext(order) {
     addForm.moldNo = moldNo
     addForm.moldId = findMoldByNo(moldNo)?.id
     await loadPartOptionsByMold(addForm.moldId)
+  }
+}
+
+async function applyRelatedDocContext(row, docType = addForm.relatedDocType) {
+  if (!row) return
+  const projectNo = cleanText(row.projectNo ?? row.project_no)
+  const moldNo = cleanText(row.moldNo ?? row.mold_no)
+  const partNo = cleanText(row.partNo ?? row.part_no ?? row.materialNo ?? row.material_no)
+  const batchNo = cleanText(row.batchNo ?? row.batch_no)
+
+  if (projectNo) {
+    addForm.projectNo = projectNo
+    addForm.projectId = findProjectByNo(projectNo)?.id
+  }
+  if (moldNo) {
+    if (!moldRows.value.some((item) => cleanText(item.moldNo ?? item.mold_no) === moldNo)) {
+      await loadMoldOptions(addForm.projectId)
+    }
+    addForm.moldNo = moldNo
+    addForm.moldId = findMoldByNo(moldNo)?.id
+    await loadPartOptionsByMold(addForm.moldId)
+  }
+  if (partNo) {
+    addForm.partId = partNo
+    addForm.objectType = addForm.objectType || 'part'
+    addForm.objectNo = partNo
+  }
+  if (batchNo) {
+    addForm.batchNo = batchNo
+  }
+  if (cleanText(docType) === 'work_order') {
+    await handleWorkOrderChange(addForm.relatedDocNo)
   }
 }
 
@@ -1758,7 +2380,7 @@ async function handleWorkOrderChange(value) {
     addForm.moldId = findMoldByNo(moldNo)?.id
     await loadPartOptionsByMold(addForm.moldId)
   }
-  if (!addForm.relatedDocType && normalized) {
+  if ((!addForm.relatedDocType || addForm.relatedDocType === 'work_order') && normalized) {
     addForm.relatedDocType = 'work_order'
     addForm.relatedDocNo = normalized
   }
@@ -1794,6 +2416,9 @@ async function handleSourceTypeChange(value) {
     addForm.relatedDocType = 'purchase_order'
     await loadPurchaseOrderOptions()
   }
+  if (value === 'outsourcing' && !addForm.relatedDocType) {
+    addForm.relatedDocType = props.defaultRelatedDocType || 'outsourcing_order'
+  }
 }
 
 async function loadData() {
@@ -1805,7 +2430,7 @@ async function loadData() {
       status: filterStatus.value && filterStatus.value !== 'all' ? filterStatus.value : undefined,
       level: filterLevel.value || undefined,
       type: filterType.value || undefined,
-      sourceType: filterSource.value || undefined,
+      sourceType: filterSource.value || props.fixedSourceType || undefined,
       moldNo: cleanText(filterMoldNo.value) || undefined,
       partNo: cleanText(filterPartNo.value) || undefined
     })
@@ -1844,14 +2469,15 @@ function buildExceptionPayload() {
     ownerDept: addForm.ownerDept || undefined,
     ownerUser: addForm.ownerUser || undefined,
     subStatus: addForm.subStatus || undefined,
-    needRepair: addForm.needRepair,
-    needRemold: addForm.needRemold,
-    needPlan: addForm.needPlan,
+    needRepair: normalizeDecisionFlag(addForm.needRepair),
+    needRemold: normalizeDecisionFlag(addForm.needRemold),
+    needPlan: normalizeDecisionFlag(addForm.needPlan),
     workOrderId: addForm.workOrderId || undefined,
     workId: addForm.workId || undefined,
     partId: addForm.partId || undefined,
     partNo: addForm.partId || undefined,
     affectedResource: addForm.affectedResource || undefined,
+    attachments: addForm.attachments || undefined,
     machineFaultDetail:
       addForm.type === 'machine_fault'
         ? {
@@ -1896,6 +2522,7 @@ function fillAddFormFromRow(row = {}) {
     workId: row.workId || '',
     partId: formatPartIdDisplay(row.partId) === '-' ? '' : formatPartIdDisplay(row.partId),
     affectedResource: row.affectedResource || '',
+    attachments: row.attachments || '',
     machineFaultDetail: {
       resourceId: row.machineFaultDetail?.resourceId || '',
       faultStartTime: row.machineFaultDetail?.faultStartTime || '',
@@ -1932,11 +2559,22 @@ function resetActionForm(row = null) {
   actionFormRef.value?.clearValidate?.()
 }
 
+async function loadAddDialogOptions() {
+  const tasks = [loadDeptOptions(), loadProjectOptions()]
+  if (props.outsourcingMode) {
+    tasks.push(loadMoldOptions())
+  } else {
+    tasks.push(loadEquipmentOptions(), loadWorkOrderOptions(), loadPurchaseOrderOptions())
+  }
+  await Promise.all(tasks)
+  await loadRelatedDocOptions(addForm.relatedDocType)
+}
+
 async function openAddDialog() {
   addDialogMode.value = 'create'
   editingExceptionId.value = undefined
   resetAddForm()
-  await Promise.all([loadDeptOptions(), loadProjectOptions(), loadEquipmentOptions(), loadWorkOrderOptions(), loadPurchaseOrderOptions()])
+  await loadAddDialogOptions()
   await hydrateSelectedContext()
   addDialogVisible.value = true
 }
@@ -1946,7 +2584,7 @@ async function openEditDialog(row) {
   editingExceptionId.value = row.id
   const response = await getProductionException(row.id)
   const detail = normalizeRow(response.data || row)
-  await Promise.all([loadDeptOptions(), loadProjectOptions(), loadEquipmentOptions(), loadWorkOrderOptions(), loadPurchaseOrderOptions()])
+  await loadAddDialogOptions()
   fillAddFormFromRow(detail)
   await hydrateSelectedContext()
   addFormRef.value?.clearValidate?.()
@@ -1988,7 +2626,6 @@ async function showDetail(row) {
     ...normalizeRow(response.data || {}),
     displayNo: row.displayNo
   }
-  replaceResourceQuery(detailRow.value.affectedResource || '')
   detailVisible.value = true
 }
 
@@ -2053,11 +2690,32 @@ function handleDelete(row) {
     .catch(() => {})
 }
 
-onMounted(() => {
+onMounted(async () => {
   filterType.value = queryText('type', 'exceptionType', 'exception_type')
-  loadWorkOrderOptions()
-  loadFilterMoldOptions()
-  loadData()
+  if (props.fixedSourceType) {
+    filterSource.value = props.fixedSourceType
+  }
+  if (!props.outsourcingMode) {
+    loadWorkOrderOptions()
+    loadFilterMoldOptions()
+  }
+  await loadData()
+  const exceptionId = queryText('exception_id', 'exceptionId')
+  if (exceptionId) {
+    const target = rows.value.find((item) => String(item.id) === String(exceptionId))
+    if (target) {
+      await showDetail(target)
+    } else {
+      try {
+        const response = await getProductionException(exceptionId)
+        if (response.data) {
+          await showDetail(normalizeRow(response.data))
+        }
+      } catch {
+        // ignore invalid deep-link
+      }
+    }
+  }
 })
 </script>
 
@@ -2157,6 +2815,17 @@ onMounted(() => {
     overflow: hidden;
     word-break: break-all;
     line-height: 1.45;
+  }
+
+  .attachment-upload-field {
+    width: 100%;
+  }
+
+  .attachment-format-tip {
+    margin-top: 8px;
+    color: #909399;
+    font-size: 12px;
+    line-height: 1.4;
   }
 
   :deep(.operation-cell .cell) {
@@ -2269,6 +2938,166 @@ onMounted(() => {
     font-size: 14px;
     font-weight: 600;
     color: #1f2937;
+  }
+
+  .mb12 {
+    margin-bottom: 12px;
+  }
+
+  .exception-attachment-preview-image {
+    min-height: 360px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #f8fafc;
+    border: 1px solid #e5e7eb;
+  }
+
+  .exception-attachment-preview-image img {
+    max-width: 100%;
+    max-height: 70vh;
+    object-fit: contain;
+  }
+
+  .exception-attachment-preview-pdf {
+    width: 100%;
+    height: 70vh;
+    border: 0;
+  }
+}
+
+.mb12 {
+  margin-bottom: 12px;
+}
+
+.exception-attachment-preview-image {
+  min-height: 360px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+}
+
+.exception-attachment-preview-image img {
+  max-width: 100%;
+  max-height: 70vh;
+  object-fit: contain;
+}
+
+.exception-attachment-preview-pdf {
+  width: 100%;
+  height: 70vh;
+  border: 0;
+}
+
+:global(.abnormal-report-dialog) {
+  max-width: calc(100vw - 32px);
+  height: auto;
+  max-height: calc(100vh - 48px);
+  margin-top: 24px !important;
+  display: flex;
+  flex-direction: column;
+}
+
+:global(.abnormal-report-dialog .el-dialog__body) {
+  flex: 1 1 auto;
+  padding-top: 8px;
+  padding-bottom: 0;
+  overflow: visible;
+}
+
+:global(.abnormal-report-dialog .el-dialog__footer) {
+  flex: 0 0 auto;
+  padding-top: 12px;
+  border-top: 1px solid #e5e7eb;
+}
+
+:global(.abnormal-report-dialog__body) {
+  height: auto;
+  overflow: visible;
+}
+
+:global(.abnormal-report-dialog__body .el-divider) {
+  margin: 12px 0 20px;
+}
+
+:global(.owner-dept-tree-popper .el-select-dropdown) {
+  max-height: 260px;
+}
+
+:global(.owner-dept-tree-popper .el-select-dropdown__wrap) {
+  max-height: 260px;
+  overflow: hidden;
+}
+
+:global(.owner-dept-tree-popper .el-tree) {
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+:global(.owner-dept-tree-popper .el-tree-node__content) {
+  min-height: 28px;
+}
+
+:global(.abnormal-report-dialog__body .el-form-item) {
+  margin-bottom: 12px;
+}
+
+:global(.abnormal-report-dialog__body .el-textarea__inner) {
+  min-height: 64px !important;
+}
+
+:global(.abnormal-report-dialog__body .upload-file-list) {
+  max-height: none;
+  display: block;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+:global(.abnormal-report-dialog__body .upload-file-list .el-upload-list__item) {
+  width: 100%;
+  min-height: 32px;
+  line-height: 30px;
+  margin: 0 0 6px;
+  padding: 0 10px;
+  box-sizing: border-box;
+}
+
+:global(.abnormal-report-dialog__body .upload-file-list .ele-upload-list__item-content) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  gap: 12px;
+}
+
+:global(.abnormal-report-dialog__body .upload-file-list .el-link) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+:global(.abnormal-report-dialog__body .upload-file-list .ele-upload-list__item-content > .el-link) {
+  flex: 1 1 auto;
+}
+
+:global(.abnormal-report-dialog__body .upload-file-list .ele-upload-list__item-content-action) {
+  flex: 0 0 auto;
+}
+
+:global(.abnormal-report-dialog__body .upload-file-list .el-icon-document) {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 1220px) {
+  :global(.abnormal-report-dialog) {
+    width: calc(100vw - 32px) !important;
+    max-width: calc(100vw - 32px);
   }
 }
 

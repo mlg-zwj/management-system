@@ -15,6 +15,7 @@ from common.aspect.db_seesion import DBSessionDependency
 from common.aspect.interface_auth import UserInterfaceAuthDependency
 from common.aspect.pre_auth import CurrentUserDependency, PreAuthDependency
 from common.enums import BusinessType
+from common.constant import with_exception_form_read_perms
 from common.router import APIRouterPro
 from common.vo import DataResponseModel, DynamicResponseModel, PageResponseModel, ResponseBaseModel
 from config.env import UploadConfig
@@ -76,7 +77,7 @@ async def get_system_dept_tree(
     summary='获取用户分页列表接口',
     description='用于获取用户分页列表',
     response_model=PageResponseModel[UserRowModel],
-    dependencies=[UserInterfaceAuthDependency('system:user:list')],
+    dependencies=[UserInterfaceAuthDependency(with_exception_form_read_perms('system:user:list'))],
 )
 async def get_system_user_list(
     request: Request,

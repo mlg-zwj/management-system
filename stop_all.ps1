@@ -115,7 +115,13 @@ if (-not $KeepCaiGouInfra) {
     if (Test-Path $compose) {
         Push-Location $caiGouRoot
         try {
-            & docker compose -p cai_gou -f $compose stop db auth_db redis
+            $composeProject = if ($state -and $state.caiGouComposeProject) {
+                [string]$state.caiGouComposeProject
+            }
+            else {
+                'platform1'
+            }
+            & docker compose --project-name $composeProject -f $compose stop db auth_db redis
         }
         finally {
             Pop-Location

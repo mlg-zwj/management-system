@@ -613,6 +613,7 @@ const loading = ref(true);
 const showSearch = ref(true);
 const total = ref(0);
 let syncingListQuery = false;
+const LIST_ENTRY_QUERY_KEYS = ['outsource_type', 'mold_no', 't'];
 
 const data = reactive({
    queryParams: { page_num: 1, page_size: 10, outsource_type: undefined, mold_no: undefined, status: undefined },
@@ -635,6 +636,20 @@ function applyListQueryFromRoute() {
    queryParams.value.outsource_type = typeof outsourceType === 'string' && outsourceType ? outsourceType : undefined;
    queryParams.value.mold_no = typeof moldNo === 'string' && moldNo ? moldNo : undefined;
    queryParams.value.page_num = 1;
+}
+
+function hasListEntryQuery() {
+   return LIST_ENTRY_QUERY_KEYS.some((key) => route.query[key] !== undefined);
+}
+
+async function clearListEntryQueryFromRoute() {
+   if (!hasListEntryQuery()) return;
+   const nextQuery = { ...route.query };
+   LIST_ENTRY_QUERY_KEYS.forEach((key) => delete nextQuery[key]);
+   syncingListQuery = true;
+   await router.replace({ path: route.path, query: nextQuery });
+   await nextTick();
+   syncingListQuery = false;
 }
 
 // ---- 图纸状态轮询 ----
@@ -674,43 +689,17 @@ onBeforeUnmount(() => {
    }
 });
 
-async function syncListQueryToRoute() {
-   const nextQuery = { ...route.query };
-   if (queryParams.value.outsource_type) {
-      nextQuery.outsource_type = queryParams.value.outsource_type;
-   } else {
-      delete nextQuery.outsource_type;
-   }
-   if (queryParams.value.mold_no) {
-      nextQuery.mold_no = queryParams.value.mold_no;
-   } else {
-      delete nextQuery.mold_no;
-   }
-
-   const currentOutsourceType = typeof route.query.outsource_type === 'string' ? route.query.outsource_type : undefined;
-   const currentMoldNo = typeof route.query.mold_no === 'string' ? route.query.mold_no : undefined;
-   if (currentOutsourceType === nextQuery.outsource_type && currentMoldNo === nextQuery.mold_no) {
-      return;
-   }
-
-   syncingListQuery = true;
-   await router.replace({ path: route.path, query: nextQuery });
-   await nextTick();
-   syncingListQuery = false;
-}
-
-async function handleQuery() {
+function handleQuery() {
    queryParams.value.page_num = 1;
-   await syncListQueryToRoute();
    getList();
 }
 
-async function resetQuery() {
+function resetQuery() {
    proxy.resetForm("queryRef");
    queryParams.value.outsource_type = undefined;
    queryParams.value.mold_no = undefined;
    queryParams.value.status = undefined;
-   await handleQuery();
+   handleQuery();
 }
 
 function handleDelete(row) {
@@ -1081,10 +1070,12 @@ watch(() => route.query.projectId, () => {
 watch(() => [route.query.outsource_type, route.query.mold_no], () => {
    if (syncingListQuery) return;
    applyListQueryFromRoute();
+   clearListEntryQueryFromRoute();
    getList();
 });
 
 applyListQueryFromRoute();
+clearListEntryQueryFromRoute();
 getList();
 openProjectFromQuery();
 </script>
