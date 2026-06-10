@@ -479,6 +479,68 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
         start_process.assert_awaited_once()
         fake_db.commit.assert_awaited_once()
 
+    async def test_reject_design_order_marks_request_rejected(self):
+        request = SimpleNamespace(
+            id=18,
+            source_system="design_upload",
+            is_deleted=0,
+            status=0,
+            approval_status=None,
+            approval_comment=None,
+            last_approval_time=None,
+            current_stage_code="upload_import",
+            stage_snapshot={"currentStageCode": "upload_import"},
+            updated_by=None,
+            updated_at=None,
+        )
+        fake_db = SimpleNamespace(get=AsyncMock(return_value=request), commit=AsyncMock())
+        header = {
+            "id": 18,
+            "status": 0,
+            "approval_status": None,
+            "purchase_order_count": 0,
+        }
+
+        with (
+            patch.object(DesignOrderService, "_query_design_order_detail_header", AsyncMock(return_value=header)),
+            patch.object(DesignOrderService, "_query_design_order_detail_ids", AsyncMock(return_value=[101, 102])),
+            patch.object(DesignOrderService, "_has_purchase_order_details", AsyncMock(return_value=False)),
+            patch.object(
+                DesignOrderService,
+                "_release_active_scrap_decisions_for_details",
+                AsyncMock(return_value=1),
+            ) as release_decisions,
+            patch(
+                "module_admin.service.design_order_service.PurchaseSupplierAiDispatchLifecycleService.close_dispatches_for_purchase_request",
+                AsyncMock(return_value=2),
+            ) as close_dispatches,
+            patch(
+                "module_admin.service.design_order_service.PurchaseRequestSplitGroupDao.delete_groups_by_request_ids",
+                AsyncMock(),
+            ) as delete_groups,
+            patch.object(DesignOrderService, "_cancel_pending_workflows_for_request", AsyncMock(return_value=0)) as cancel_workflows,
+        ):
+            result = await DesignOrderService.reject_design_order_services(fake_db, 18, 7, "资料不完整")
+
+        self.assertEqual(result["approvalStatus"], "rejected")
+        self.assertEqual(result["comment"], "资料不完整")
+        self.assertEqual(result["closedAiDispatchCount"], 2)
+        self.assertEqual(request.status, 4)
+        self.assertEqual(request.approval_status, "rejected")
+        self.assertEqual(request.approval_comment, "资料不完整")
+        self.assertEqual(request.current_stage_code, "cancelled")
+        release_decisions.assert_awaited_once_with(fake_db, [101, 102], 7)
+        close_dispatches.assert_awaited_once_with(
+            fake_db,
+            request_id=18,
+            request_no=None,
+            closed_reason="资料不完整",
+            operator_id=7,
+        )
+        delete_groups.assert_awaited_once_with(fake_db, [18], operator_id=7)
+        cancel_workflows.assert_awaited_once_with(fake_db, 18)
+        fake_db.commit.assert_awaited_once()
+
     async def test_delete_design_order_releases_idle_and_soft_deletes_request(self):
         request = SimpleNamespace(
             id=18,
@@ -504,6 +566,10 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(return_value=2),
             ) as release_decisions,
             patch(
+                "module_admin.service.design_order_service.PurchaseSupplierAiDispatchLifecycleService.close_dispatches_for_purchase_request",
+                AsyncMock(return_value=3),
+            ) as close_dispatches,
+            patch(
                 "module_admin.service.design_order_service.PurchaseRequestSplitGroupDao.delete_groups_by_request_ids",
                 AsyncMock(),
             ) as delete_groups,
@@ -514,11 +580,19 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["deleted"])
         self.assertEqual(result["releasedIdleDecisionCount"], 2)
         self.assertEqual(result["cancelledWorkflowCount"], 1)
+        self.assertEqual(result["closedAiDispatchCount"], 3)
         self.assertEqual(request.status, 4)
         self.assertEqual(request.approval_status, "cancelled")
         self.assertEqual(request.current_stage_code, "cancelled")
         self.assertEqual(request.is_deleted, 1)
         release_decisions.assert_awaited_once_with(fake_db, [101, 102], 7)
+        close_dispatches.assert_awaited_once_with(
+            fake_db,
+            request_id=18,
+            request_no=None,
+            closed_reason="设计订单删除",
+            operator_id=7,
+        )
         delete_groups.assert_awaited_once_with(fake_db, [18], operator_id=7)
         cancel_workflows.assert_awaited_once_with(fake_db, 18)
         fake_db.commit.assert_awaited_once()

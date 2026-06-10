@@ -95,6 +95,12 @@ class DesignOrderItemScrapDecisionModel(BaseModel):
     match_note: str | None = Field(default=None, description="Match note")
 
 
+class DesignOrderRejectModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    comment: str | None = Field(default=None, description="Reject comment")
+
+
 class DesignOrderDetailModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, from_attributes=True, populate_by_name=True)
 

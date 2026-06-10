@@ -50,6 +50,7 @@ from module_admin.entity.vo.purchase_supplier_delivery_vo import (
     SupplierOrderProgressModel,
 )
 from module_admin.service.purchase_delivery_plan_service import PurchaseDeliveryPlanService
+from module_admin.service.message_center_service import MessageCenterService
 from module_admin.service.purchase_request_service import PurchaseRequestService
 
 
@@ -886,6 +887,7 @@ class PurchaseSupplierDeliveryService:
 
         limit = cls._normalize_limit(query.limit, 500, 2000)
         keyword = cls._clean_text(query.q).lower()
+        order_id_filter = int(query.order_id) if query.order_id is not None else None
         requested_destination_key = cls._clean_text(query.destination_key)
         receive_mode, receive_site_id = cls._parse_destination_filter(query)
         include_factory = receive_mode in (None, cls.COMPANY_WAREHOUSE)
@@ -903,6 +905,8 @@ class PurchaseSupplierDeliveryService:
             for order in order_rows:
                 order_id = order.get('id')
                 if order_id is None or int(order.get('status') or 0) not in (1, 2, 3):
+                    continue
+                if order_id_filter is not None and int(order_id) != order_id_filter:
                     continue
                 order_receive_mode = order.get('receive_mode', order.get('receiveMode'))
                 if cls._normalize_receive_mode(order_receive_mode) == cls.DIRECT_TO_OUTSOURCE:
@@ -981,6 +985,8 @@ class PurchaseSupplierDeliveryService:
             direct_rows = await cls._get_available_direct_delivery_rows(db, partner_id, receive_site_id=receive_site_id)
             shipped_qty_map = await cls._get_direct_supplier_delivery_qty_map(db, [int(row.id) for row in direct_rows])
             for row in direct_rows:
+                if order_id_filter is not None and int(row.purchase_order_id or 0) != order_id_filter:
+                    continue
                 remaining_quantity = round(float(row.delivery_qty or 0) - shipped_qty_map.get(int(row.id), 0.0), 3)
                 if remaining_quantity <= 0:
                     continue
@@ -1511,6 +1517,39 @@ class PurchaseSupplierDeliveryService:
                     )
         await db.commit()
         return db_delivery
+
+    @classmethod
+    async def _create_warehouse_delivery_notice(
+        cls,
+        db: AsyncSession,
+        delivery: PurchaseSupplierDelivery,
+    ) -> None:
+        delivery_qty = round(float(getattr(delivery, 'delivery_qty', 0) or 0), 3)
+        order_no = getattr(delivery, 'purchase_order_no', None) or '-'
+        delivery_no = getattr(delivery, 'delivery_no', None) or '-'
+        partner_name = getattr(delivery, 'partner_name', None) or '供应商'
+        expected_arrival_time = getattr(delivery, 'expected_arrival_time', None)
+        expected_text = expected_arrival_time.strftime('%Y-%m-%d') if expected_arrival_time else '未填写'
+        title = f'供应商发货-{delivery_no}'
+        content = (
+            f'{partner_name} 已提交采购订单 {order_no} 的发货单 {delivery_no}，'
+            f'本次发货数量 {delivery_qty:g}，预计到货 {expected_text}。请仓库确认实际到货数量。'
+        )
+        await MessageCenterService.create_business_trace(
+            db,
+            title=title,
+            content=content,
+            module_name='供应商发货',
+            business_type='purchase_supplier_delivery',
+            business_id=int(delivery.id),
+            business_no=delivery_no,
+            operator_name=partner_name,
+            operation_type='supplier_ship',
+            operation_type_label='供应商发货',
+            operation_status='shipping',
+            operation_status_label='待到货确认',
+            message_type='business',
+        )
 
     @classmethod
     async def get_delivery_list_services(

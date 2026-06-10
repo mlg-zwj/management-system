@@ -170,6 +170,11 @@
               <div v-if="destinationOptions.length === 0" class="delivery-query-tip delivery-query-tip--warning">
                 当前没有可用送货去向。需要先有待发货送货计划，供应商发货页才会带出地址和清单。
               </div>
+              <div v-if="filteredPlanList.length" class="delivery-plan-strip">
+                <el-tag v-for="item in filteredPlanList.slice(0, 6)" :key="item.planNo" effect="plain">
+                  {{ item.planNo }} · {{ item.materialName || item.materialNo }} · {{ item.plannedQuantity }}
+                </el-tag>
+              </div>
             </el-form-item>
           </el-col>
         </el-row>
@@ -216,6 +221,7 @@ import {
   listSupplierDeliveryAvailableDestinations,
   listSupplierDeliveryAvailableDetails,
   updateSupplierDelivery,
+  listSupplierDeliveryAvailablePlans,
 } from "@/api/supplier/delivery";
 
 const { proxy } = getCurrentInstance();
@@ -227,6 +233,7 @@ const total = ref(0);
 const deliveryList = ref([]);
 const detailList = ref([]);
 const availableDestinationList = ref([]);
+const availablePlanList = ref([]);
 const detailForm = ref({});
 const historyDetailList = ref([]);
 const historyExceptionList = ref([]);
@@ -252,6 +259,13 @@ const filteredDetailList = computed(() => {
     ...item,
     deliveryQty: Math.min(Number(item.deliveryQty || 0), Number(item.remainingQuantity || 0)),
   }));
+});
+
+const filteredPlanList = computed(() => {
+  if (!selectedDestinationKey.value) {
+    return [];
+  }
+  return availablePlanList.value.filter(item => buildDestinationKey(item) === selectedDestinationKey.value);
 });
 
 async function getList() {
@@ -288,6 +302,27 @@ function normalizeAvailableDetail(item, currentDetail = undefined) {
     returnedQuantity: Number(item.returnedQuantity ?? item.returned_quantity ?? 0),
     remainingQuantity,
     deliveryQty: currentDetail ? Number(currentDetail.deliveryQty || 0) : 0,
+  };
+}
+
+function normalizeAvailablePlan(item = {}) {
+  return {
+    id: item.id,
+    planNo: item.planNo ?? item.plan_no,
+    purchaseOrderId: item.purchaseOrderId ?? item.purchase_order_id,
+    purchaseOrderNo: item.purchaseOrderNo ?? item.purchase_order_no,
+    purchaseOrderDetailId: item.purchaseOrderDetailId ?? item.purchase_order_detail_id,
+    materialNo: item.materialNo ?? item.material_no,
+    materialName: item.materialName ?? item.material_name,
+    plannedQuantity: Number(item.plannedQuantity ?? item.planned_quantity ?? 0),
+    receiveMode: item.receiveMode ?? item.receive_mode,
+    receiveSiteId: item.receiveSiteId ?? item.receive_site_id,
+    receiveSiteName: item.receiveSiteName ?? item.receive_site_name,
+    receiveSiteType: item.receiveSiteType ?? item.receive_site_type,
+    receiverPartnerId: item.receiverPartnerId ?? item.receiver_partner_id,
+    receiverPartnerName: item.receiverPartnerName ?? item.receiver_partner_name,
+    receiverAddress: item.receiverAddress ?? item.receiver_address,
+    addressSnapshot: item.addressSnapshot ?? item.address_snapshot,
   };
 }
 
@@ -354,6 +389,12 @@ function loadAvailableDestinations() {
   return listSupplierDeliveryAvailableDestinations({ limit: 500 }).then(response => {
     availableDestinationList.value = response.rows || [];
     ensureSelectedDestination();
+  });
+}
+
+function loadAvailablePlans() {
+  return listSupplierDeliveryAvailablePlans({ pageSize: 500 }).then(response => {
+    availablePlanList.value = (response.rows || []).map(item => normalizeAvailablePlan(item));
   });
 }
 
@@ -425,8 +466,9 @@ async function handleAdd() {
   form.value = { logisticsNo: undefined, expectedArrivalTime: undefined };
   detailList.value = [];
   availableDestinationList.value = [];
+  availablePlanList.value = [];
   selectedDestinationKey.value = "";
-  await loadAvailableDestinations();
+  await Promise.all([loadAvailableDestinations(), loadAvailablePlans()]);
   await loadAvailableDetails();
   open.value = true;
 }
@@ -512,6 +554,13 @@ watch(selectedDestinationKey, async (newValue, oldValue) => {
   color: #909399;
   font-size: 12px;
   line-height: 1.5;
+}
+
+.delivery-plan-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
 }
 
 .detail-section-title {

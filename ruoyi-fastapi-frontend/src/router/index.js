@@ -145,6 +145,19 @@ export const constantRoutes = [
     ]
   },
   {
+    path: '/ai/procurement-conversation/:roleResident',
+    component: Layout,
+    hidden: true,
+    children: [
+      {
+        path: '',
+        component: () => import('@/views/ai/procurementConversation/index.vue'),
+        name: 'AiProcurementConversationRole',
+        meta: { title: '角色 AI 会话', activeMenu: '/ai/procurement-conversation' }
+      }
+    ]
+  },
+  {
     path: '/scheduling/smart',
     redirect: to => ({ path: '/scheduling/planning/smart', query: to.query }),
     hidden: true

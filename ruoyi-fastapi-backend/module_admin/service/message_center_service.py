@@ -771,6 +771,8 @@ class MessageCenterService:
             return '整修单'
         if business_type == 'material_inbound':
             return '入库申请'
+        if business_type == 'purchase_supplier_delivery':
+            return '供应商发货'
         if business_type == 'assembly':
             return '组装管理'
         if business_type == 'trial_mold':
@@ -860,6 +862,14 @@ class MessageCenterService:
             elif business_no:
                 query['inboundNo'] = str(business_no)
             return '/warehouse/inbound', query, '查看入库单'
+        if business_type == 'purchase_supplier_delivery':
+            query = {'from': 'message'}
+            if business_id is not None:
+                query['deliveryId'] = str(business_id)
+                query['autoOpen'] = '1'
+            elif business_no:
+                query['deliveryNo'] = str(business_no)
+            return '/purchase/arrival-confirm/index', query, '确认到货'
         if business_type == 'assembly':
             query = {'from': 'approvalManage'}
             if business_id is not None:

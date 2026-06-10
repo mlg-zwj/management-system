@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
@@ -90,6 +91,48 @@ class PurchaseDecisionGroupCandidateModel(BaseModel):
     site_priority_level: int | None = Field(default=None, description='Receive site priority level')
     site_priority_type: str | None = Field(default=None, description='Receive site priority type')
     ranking_reason: str | None = Field(default=None, description='Ranking reason')
+
+
+class PurchaseDecisionRouteSupplierModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    supplier_id: int = Field(description='Supplier ID')
+    supplier_name: str | None = Field(default=None, description='Supplier name')
+    rank_no: int | None = Field(default=None, description='Candidate rank')
+    price: float | None = Field(default=None, description='Resolved group price')
+    price_status: Literal['priced', 'unpriced', 'partial_priced'] = Field(description='Supplier price status')
+    missing_detail_count: int = Field(default=0, description='Missing priced detail count')
+
+
+class PurchaseDecisionRoutePreviewModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    group_id: int = Field(description='Split group ID')
+    group_no: str = Field(description='Split group no')
+    route_status: Literal['direct_award', 'inquiry_required', 'manual_review', 'blocked'] = Field(
+        description='ERP authoritative route status'
+    )
+    price_status: Literal['priced', 'unpriced', 'partial_priced', 'blocked'] = Field(description='Price status')
+    route_reason: str = Field(description='Route reason')
+    blocked_reason: str | None = Field(default=None, description='Blocked reason')
+    delivery_date: datetime | None = Field(default=None, description='Delivery date used by decision')
+    pricing_mode: str | None = Field(default=None, description='Pricing mode')
+    recommended_supplier_id: int | None = Field(default=None, description='Recommended supplier ID')
+    recommended_supplier_name: str | None = Field(default=None, description='Recommended supplier name')
+    suggested_price: float | None = Field(default=None, description='Suggested price')
+    final_confirmed_price: float | None = Field(default=None, description='Final confirmed price')
+    can_confirm_decision: bool = Field(default=False, description='Whether ERP decision can be confirmed')
+    can_create_order: bool = Field(default=False, description='Whether order can be created after decision')
+    should_dispatch_quote: bool = Field(default=False, description='Whether supplier quote dispatch is needed')
+    supplier_count: int = Field(default=0, description='Supplier count')
+    priced_supplier_count: int = Field(default=0, description='Fully priced supplier count')
+    partial_supplier_count: int = Field(default=0, description='Partially priced supplier count')
+    unpriced_supplier_count: int = Field(default=0, description='Unpriced supplier count')
+    candidate_suppliers: list[PurchaseDecisionRouteSupplierModel] = Field(
+        default_factory=list,
+        description='Candidate supplier route details',
+    )
+    decision_payload: dict[str, Any] | None = Field(default=None, description='Suggested decision payload')
 
 
 class PurchaseDecisionDetailModel(BaseModel):

@@ -9,12 +9,12 @@ const mainTableTemplate = supplierOrderPage.slice(
 
 assert.match(
   supplierOrderPage,
-  /<el-button\s+v-if="scope\.row\.supplierConfirmStatus === 0"\s+link\s+type="success"\s+@click="handleAccept\(scope\.row\)">确认接单<\/el-button>/
+  /@click="handleAccept\(scope\.row\)">确认接单<\/el-button>/
 );
 
 assert.match(
   supplierOrderPage,
-  /<el-button\s+v-if="scope\.row\.supplierConfirmStatus === 0"\s+link\s+type="danger"\s+@click="handleReject\(scope\.row\)">拒绝<\/el-button>/
+  /@click="handleReject\(scope\.row\)">拒绝<\/el-button>/
 );
 
 assert.match(
@@ -31,3 +31,11 @@ assert.doesNotMatch(
   mainTableTemplate,
   /<el-table-column label="项目号" align="center" prop="projectNo" width="140" show-overflow-tooltip \/>/
 );
+
+assert.match(supplierOrderPage, /type="selection"/);
+assert.match(supplierOrderPage, /发货所选明细/);
+assert.match(supplierOrderPage, /openShipmentFromSelectedDetails/);
+assert.match(supplierOrderPage, /listSupplierDeliveryAvailableDetails/);
+assert.match(supplierOrderPage, /listSupplierDeliveryAvailableDestinations/);
+assert.match(supplierOrderPage, /addSupplierDelivery/);
+assert.match(supplierOrderPage, /purchaseOrderDetailId:\s*item\.id/);

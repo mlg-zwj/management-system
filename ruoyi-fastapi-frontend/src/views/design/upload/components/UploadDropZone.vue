@@ -20,18 +20,13 @@
       <div class="upload-drop-zone__title">{{ panelTitle }}</div>
       <div class="upload-drop-zone__hint">{{ panelHint }}</div>
 
-      <div class="upload-drop-zone__types">
-        <button
-          v-for="item in typeOptions"
-          :key="item.value"
-          type="button"
-          class="upload-drop-zone__type-btn"
-          :class="{ 'is-active': sheetType === item.value }"
-          @click.stop="$emit('change-type', item.value)"
-        >
-          {{ item.label }}
-        </button>
-      </div>
+      <el-segmented
+        class="upload-drop-zone__types"
+        :model-value="sheetType"
+        :options="typeOptions"
+        @change="$emit('change-type', $event)"
+        @click.stop
+      />
     </div>
   </div>
 </template>
@@ -156,24 +151,10 @@ function handleDrop(event) {
 }
 
 .upload-drop-zone__types {
-  display: flex;
-  justify-content: center;
-  gap: 12px;
+  --el-segmented-bg-color: #202748;
+  --el-segmented-item-selected-bg-color: #f59c4a;
+  --el-segmented-item-selected-color: #11152f;
+  --el-segmented-item-color: #fff;
   margin-top: 24px;
-  flex-wrap: wrap;
-}
-
-.upload-drop-zone__type-btn {
-  border: 1px solid #38425e;
-  border-radius: 10px;
-  padding: 10px 16px;
-  background: #202748;
-  color: #fff;
-  cursor: pointer;
-}
-
-.upload-drop-zone__type-btn.is-active {
-  border-color: #f59c4a;
-  color: #f59c4a;
 }
 </style>
