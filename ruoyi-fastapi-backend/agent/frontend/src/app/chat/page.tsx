@@ -772,7 +772,7 @@ export default function ChatPage() {
   }
 
   useEffect(() => {
-    if (chatEntryMode !== "todo" || !shouldAutoOpenTodo || !ready || busy) {
+    if (chatEntryMode !== "todo" || !shouldAutoOpenTodo || !authReady || busy) {
       return;
     }
     if (isErpEmbedded && !erpContext) {
@@ -800,6 +800,7 @@ export default function ChatPage() {
     }
   }, [
     activeRoleResident,
+    authReady,
     busy,
     chatEntryMode,
     erpContext,
@@ -809,7 +810,6 @@ export default function ChatPage() {
     isAdminActor,
     isErpEmbedded,
     isSupplier,
-    ready,
     shouldAutoOpenTodo,
     user?.id,
   ]);
@@ -829,9 +829,12 @@ export default function ChatPage() {
 
   const roleEntryMode = chatEntryMode === "todo" ? "todo" : "new";
   const roleEntryResident = requestedRoleResident ?? activeRoleResident ?? primaryRoleResident;
+  const autoOpeningTodo = roleEntryMode === "todo" && shouldAutoOpenTodo;
   const roleEntryGuidance =
-    roleEntryMode === "todo"
-      ? `这里会集中展示${activeRoleResident?.label ?? "当前角色"}需要处理的任务。需要处理当前事项时，点击下方按钮进入待办工作台；没有待办时，可以回到新对话继续咨询。`
+    autoOpeningTodo
+      ? `正在进入${activeRoleResident?.label ?? "当前角色"}常驻对话，请稍候。`
+      : roleEntryMode === "todo"
+        ? `当前角色的待办会在常驻对话中处理，可查看待办、打开详情并继续追问。`
       : designUploadEnabled
         ? "你可以直接上传五金或钢料料单，也可以先输入设计说明、模号或采购需求。我会帮你整理明细，并在需要时引导你确认后提交 ERP。"
         : `你可以直接输入${activeRoleResident?.label ?? "当前角色"}相关问题，我会按当前角色职责整理查询、风险和下一步建议。`;

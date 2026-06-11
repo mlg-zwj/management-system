@@ -449,6 +449,8 @@ test.describe("ERP 当前状态轻量审批壳", () => {
           title: "PR-E2E-DESIGN",
           taskId: "9001",
           sourceMode: "design_upload",
+          approvalStatus: "design_pending",
+          canDesignApprove: true,
         }),
         messages: [
           {

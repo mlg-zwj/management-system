@@ -8,7 +8,9 @@ from typing import Any
 from uuid import uuid4
 
 from backend.app.agent.service import AgentService
+from backend.app.agent.skills.procurement_approval import run_procurement_approval_query
 from backend.app.services.session_state import SessionSnapshot
+from backend.app.workflow.procurement.client import ProcurementApiClient
 
 
 class _FakeSessionState:
@@ -41,6 +43,27 @@ def _run(awaitable: Any) -> Any:
     return asyncio.run(awaitable)
 
 
+def test_design_approval_query_requests_design_todo_only(monkeypatch: Any) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_list_design_orders(self: ProcurementApiClient, **params: Any) -> dict[str, Any]:
+        captured["base_url"] = self.base_url
+        captured["token"] = self.token
+        captured["params"] = params
+        return {"rows": [], "total": 0}
+
+    monkeypatch.setattr(ProcurementApiClient, "list_design_orders", fake_list_design_orders)
+
+    result = run_procurement_approval_query(
+        base_url="http://erp.local",
+        token="erp-token",
+        query_type="todo_list",
+    )
+
+    assert result == {"rows": [], "total": 0}
+    assert captured["params"]["designTodoOnly"] is True
+
+
 def test_approval_submit_refreshes_current_todo_rows(monkeypatch: Any) -> None:
     snapshot = SessionSnapshot(
         id=uuid4(),
@@ -52,8 +75,18 @@ def test_approval_submit_refreshes_current_todo_rows(monkeypatch: Any) -> None:
                 "status": "detail_loaded",
                 "profile": "design_manager_approval",
                 "rows": [
-                    {"requestId": 101, "requestNo": "PR101"},
-                    {"requestId": 102, "requestNo": "PR102"},
+                    {
+                        "requestId": 101,
+                        "requestNo": "PR101",
+                        "approvalStatus": "design_pending",
+                        "canDesignApprove": True,
+                    },
+                    {
+                        "requestId": 102,
+                        "requestNo": "PR102",
+                        "approvalStatus": "design_pending",
+                        "canDesignApprove": True,
+                    },
                 ],
                 "detail": {"request": {"requestId": 101, "requestNo": "PR101"}},
             },
@@ -73,8 +106,18 @@ def test_approval_submit_refreshes_current_todo_rows(monkeypatch: Any) -> None:
     def fake_query(**_: Any) -> dict[str, Any]:
         return {
             "rows": [
-                {"requestId": 101, "requestNo": "PR101"},
-                {"requestId": 102, "requestNo": "PR102"},
+                {
+                    "requestId": 101,
+                    "requestNo": "PR101",
+                    "approvalStatus": "design_pending",
+                    "canDesignApprove": True,
+                },
+                {
+                    "requestId": 102,
+                    "requestNo": "PR102",
+                    "approvalStatus": "design_pending",
+                    "canDesignApprove": True,
+                },
             ],
             "total": 2,
         }
@@ -94,13 +137,27 @@ def test_approval_submit_refreshes_current_todo_rows(monkeypatch: Any) -> None:
     refreshed = service.session_state.snapshot.state["design_order_transfer"]
     assert response.decision == "workflow.procurement.design_order_transfer.submitted"
     assert refreshed["status"] == "listed"
-    assert refreshed["rows"] == [{"requestId": 102, "requestNo": "PR102"}]
+    assert refreshed["rows"] == [
+        {
+            "requestId": 102,
+            "requestNo": "PR102",
+            "approvalStatus": "design_pending",
+            "canDesignApprove": True,
+        }
+    ]
     assert refreshed["latestAction"]["requestId"] == 101
     submitted_event = next(
         event for event in event_bus.events
         if event.type == "workflow.procurement.design_order_transfer.submitted"
     )
-    assert submitted_event.payload["approvalState"]["rows"] == [{"requestId": 102, "requestNo": "PR102"}]
+    assert submitted_event.payload["approvalState"]["rows"] == [
+        {
+            "requestId": 102,
+            "requestNo": "PR102",
+            "approvalStatus": "design_pending",
+            "canDesignApprove": True,
+        }
+    ]
     json.dumps(submitted_event.payload)
     json.dumps(service.session_state.snapshot.state)
 
@@ -213,17 +270,29 @@ def test_design_manager_current_rows_exclude_already_advanced_orders() -> None:
     rows = service._current_approval_rows(
         "design_manager_approval",
         [
-            {"requestId": 1, "requestNo": "PR1", "statusLabel": "审批确认"},
+            {
+                "requestId": 1,
+                "requestNo": "PR1",
+                "statusLabel": "审批确认",
+                "approvalStatus": "design_pending",
+            },
             {"requestId": 2, "requestNo": "PR2", "statusLabel": "拆单分组"},
             {"requestId": 3, "requestNo": "PR3", "statusLabel": "收货验收"},
             {"requestId": 4, "requestNo": "PR4", "statusLabel": "完工入库"},
             {"requestId": 5, "requestNo": "PR5", "canDesignApprove": False},
             {"requestId": 6, "requestNo": "PR6", "canDesignApprove": True},
             {"requestId": 7, "requestNo": "PR7"},
+            {
+                "requestId": 8,
+                "requestNo": "PR8",
+                "statusLabel": "审批确认",
+                "approvalStatus": "pending",
+            },
+            {"requestId": 9, "requestNo": "PR9", "statusLabel": "审批确认"},
         ],
     )
 
-    assert [row["requestId"] for row in rows] == [1, 6, 7]
+    assert [row["requestId"] for row in rows] == [1, 6]
 
 
 def test_design_approval_detail_widget_keeps_material_identity_fields() -> None:

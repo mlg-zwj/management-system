@@ -557,15 +557,17 @@ def _resident_state_queue_items(role_key: str, state: dict[str, Any]) -> list[Ro
     if role_key == "purchase_manager":
         return _approval_queue_items(state.get("purchase_manager_approval"), "采购审批")
     if role_key == "design_manager":
-        return _approval_queue_items(state.get("design_order_transfer"), "设计审批")
+        return _approval_queue_items(state.get("design_order_transfer"), "设计审批", design_todo_only=True)
     return []
 
 
-def _approval_queue_items(value: Any, label: str) -> list[RoleQueueItem]:
+def _approval_queue_items(value: Any, label: str, *, design_todo_only: bool = False) -> list[RoleQueueItem]:
     state = value if isinstance(value, dict) else {}
     rows = _list_dict_records(state.get("rows"))
     items: list[RoleQueueItem] = []
     for row in rows:
+        if design_todo_only and not _is_design_approval_queue_row(row):
+            continue
         request_id = _first_non_empty_str(row, "requestId", "id", "businessId")
         request_no = _first_non_empty_str(row, "requestNo", "businessNo", "orderNo") or (
             f"审批 {request_id}" if request_id else "当前审批"
@@ -580,6 +582,25 @@ def _approval_queue_items(value: Any, label: str) -> list[RoleQueueItem]:
             )
         )
     return items
+
+
+def _is_design_approval_queue_row(row: dict[str, Any]) -> bool:
+    can_approve = _bool_or_none(row.get("canDesignApprove", row.get("can_design_approve")))
+    if can_approve is not None:
+        return can_approve
+    approval_status = str(row.get("approvalStatus") or row.get("approval_status") or "").strip().lower()
+    return approval_status in {"design_pending", "pending_design"}
+
+
+def _bool_or_none(value: Any) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    text = str(value or "").strip().lower()
+    if text in {"true", "1", "yes", "y"}:
+        return True
+    if text in {"false", "0", "no", "n"}:
+        return False
+    return None
 
 
 def _list_dict_records(value: Any) -> list[dict[str, Any]]:

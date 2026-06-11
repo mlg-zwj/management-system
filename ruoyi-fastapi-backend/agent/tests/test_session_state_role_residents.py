@@ -223,6 +223,36 @@ def test_role_queue_reads_existing_approval_inbox_by_role() -> None:
     assert items[0].title == "采购审批：PR20260611001"
 
 
+def test_role_queue_filters_design_approval_rows_by_actionable_flag() -> None:
+    items = _resident_state_queue_items(
+        "design_manager",
+        {
+            "design_order_transfer": {
+                "rows": [
+                    {
+                        "requestId": 1,
+                        "requestNo": "PR-DESIGN-PENDING",
+                        "approvalStatus": "design_pending",
+                    },
+                    {
+                        "requestId": 2,
+                        "requestNo": "PR-TRANSFERRED",
+                        "approvalStatus": "pending",
+                        "canDesignApprove": False,
+                    },
+                    {
+                        "requestId": 3,
+                        "requestNo": "PR-STALE-UNKNOWN",
+                    },
+                ]
+            }
+        },
+    )
+
+    assert len(items) == 1
+    assert items[0].title == "设计审批：PR-DESIGN-PENDING"
+
+
 def test_supplier_resident_sync_drops_orders_missing_from_active_list() -> None:
     snapshot = SessionSnapshot(
         id=uuid4(),

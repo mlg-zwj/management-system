@@ -291,6 +291,24 @@ function getBoolean(value: unknown): boolean | null {
   return typeof value === "boolean" ? value : null;
 }
 
+function getBooleanLike(value: unknown): boolean | null {
+  const direct = getBoolean(value);
+  if (direct !== null) {
+    return direct;
+  }
+  if (typeof value !== "string") {
+    return null;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (["true", "1", "yes", "y"].includes(normalized)) {
+    return true;
+  }
+  if (["false", "0", "no", "n"].includes(normalized)) {
+    return false;
+  }
+  return null;
+}
+
 function getRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -367,8 +385,20 @@ function completedDesignImportIdempotencyKeys(
   return keys;
 }
 
-function approvalTodoRows(value: unknown): ApprovalTodoRow[] {
+function isDesignApprovalTodoRow(row: Record<string, unknown>) {
+  const canApprove = getBooleanLike(row.canDesignApprove ?? row.can_design_approve);
+  if (canApprove !== null) {
+    return canApprove;
+  }
+  const approvalStatus = plainText(row.approvalStatus ?? row.approval_status, "").trim().toLowerCase();
+  return ["design_pending", "pending_design"].includes(approvalStatus);
+}
+
+function approvalTodoRows(value: unknown, profile: ApprovalProfile): ApprovalTodoRow[] {
   return getRecordArray(value).flatMap((row) => {
+    if (profile === "design_manager" && !isDesignApprovalTodoRow(row)) {
+      return [];
+    }
     const requestId = row.requestId ?? row.id ?? row.businessId;
     if (requestId === null || requestId === undefined || requestId === "") {
       return [];
@@ -397,7 +427,7 @@ function currentApprovalInbox(
     return null;
   }
   const state = getRecord(sessionState?.[approvalStateKey(profile)]);
-  const rows = approvalTodoRows(state?.rows);
+  const rows = approvalTodoRows(state?.rows, profile);
   return {
     profile,
     label: approvalProfileLabel(profile),
@@ -2252,7 +2282,10 @@ export function SessionConversation({
     approvalBootstrapRef.current = bootstrapKey;
     setWorkflowSubmitting(true);
     void bootstrapProcurementApproval(sessionId)
-      .then(() => setApprovalBootstrapReady(true))
+      .then(() => {
+        touchSession(sessionId);
+        setApprovalBootstrapReady(true);
+      })
       .catch((error: unknown) => {
         setApprovalBootstrapReady(true);
         appendLocalAssistantMessage(
@@ -2525,6 +2558,9 @@ export function SessionConversation({
       .then(() => {
         if (actionType !== "procurement.approval.detail.open") {
           setSubmittedInteractionKeys((current) => new Set(current).add(interactionKey));
+        }
+        if (actionType === "procurement.approval.action") {
+          touchSession(sessionId);
         }
       })
       .catch((error: unknown) => {

@@ -18,6 +18,8 @@ const terms: Record<TermKey, { cn: string; en: string }> = {
 
 const uiText: Record<string, string> = {
   新对话: "New chat",
+  常驻对话: "Resident chat",
+  "打开中...": "Opening...",
   对话: "Chats",
   今天: "Today",
   昨天: "Yesterday",

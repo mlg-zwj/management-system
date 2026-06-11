@@ -2595,11 +2595,20 @@ class AgentService:
         return [row for row in rows if self._is_design_manager_todo_row(row)]
 
     def _is_design_manager_todo_row(self, row: dict[str, Any]) -> bool:
-        can_approve = row.get("canDesignApprove")
+        can_approve = self._bool_or_none(row.get("canDesignApprove", row.get("can_design_approve")))
         if can_approve is False:
             return False
         if can_approve is True:
             return True
+        approval_status = str(
+            row.get("approvalStatus")
+            or row.get("approval_status")
+            or ""
+        ).strip().lower()
+        if approval_status in {"design_pending", "pending_design"}:
+            return True
+        if approval_status in {"pending", "approved", "rejected", "cancelled", "design_approved"}:
+            return False
         status_text = " ".join(
             str(row.get(key) or "")
             for key in (
@@ -2613,19 +2622,6 @@ class AgentService:
                 "currentStatusLabel",
             )
         ).lower()
-        if any(
-            token in status_text
-            for token in (
-                "approval_confirm",
-                "design_pending",
-                "pending_design",
-                "审批确认",
-                "设计待审",
-                "待审批",
-                "待确认",
-            )
-        ):
-            return True
         if any(
             token in status_text
             for token in (
@@ -2643,7 +2639,17 @@ class AgentService:
             )
         ):
             return False
-        return True
+        return any(token in status_text for token in ("design_pending", "pending_design", "设计待审"))
+
+    def _bool_or_none(self, value: Any) -> bool | None:
+        if isinstance(value, bool):
+            return value
+        text = str(value or "").strip().lower()
+        if text in {"true", "1", "yes", "y"}:
+            return True
+        if text in {"false", "0", "no", "n"}:
+            return False
+        return None
 
     def _approval_total(self, payload: Any, rows: list[dict[str, Any]]) -> int:
         parsed = self._int_or_none(self._first_non_empty(payload, "total", "count")) if isinstance(payload, dict) else None

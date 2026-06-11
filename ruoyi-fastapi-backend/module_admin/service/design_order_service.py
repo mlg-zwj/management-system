@@ -655,6 +655,9 @@ class DesignOrderService:
             source_type=source_label,
             source_label=source_label,
             status_label=cls._resolve_order_status_label(row, progress_payload),
+            approval_status=row.get("approval_status"),
+            current_stage_code=progress_payload.get("currentStageCode"),
+            can_design_approve=cls._can_design_approve(row),
             purchase_order_count=int(row.get("purchase_order_count") or 0),
             total_amount=float(total_amount) if total_amount is not None else None,
             amount_display=cls._build_amount_display(total_amount),
@@ -819,6 +822,18 @@ class DesignOrderService:
                 or_(
                     PurchaseRequest.request_no.ilike(like_value),
                     func.coalesce(detail_subquery.c.mold_no, "").ilike(like_value),
+                )
+            )
+
+        if bool(getattr(query_object, "design_todo_only", False)):
+            base_query = base_query.where(
+                and_(
+                    or_(PurchaseRequest.status.is_(None), PurchaseRequest.status == 0),
+                    or_(
+                        PurchaseRequest.approval_status.is_(None),
+                        PurchaseRequest.approval_status == "design_pending",
+                    ),
+                    func.coalesce(order_subquery.c.purchase_order_count, 0) == 0,
                 )
             )
 
