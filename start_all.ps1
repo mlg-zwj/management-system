@@ -1,7 +1,7 @@
 param(
     [ValidateSet('existing', 'none', 'mysql-compose', 'postgres-compose')]
     [string]$ErpDbMode = $(if ($env:ERP_DB_MODE) { $env:ERP_DB_MODE } else { 'existing' }),
-    [string]$CaiGouRoot = $(Join-Path (Split-Path -Parent $PSScriptRoot) 'CAI_GOU'),
+    [string]$CaiGouRoot = $(Join-Path (Join-Path $PSScriptRoot 'ruoyi-fastapi-backend') 'CAI_GOU'),
     [int]$CaiGouBackendPort = 19080,
     [int]$CaiGouFrontendPort = 19081,
     [int]$CaiGouRedisPort = 19379,

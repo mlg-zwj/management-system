@@ -1,10 +1,10 @@
 # ERP + CAI_GOU 单文件夹部署启动文档
 
-本文覆盖在新电脑拿到包含 `ERPsystem` 和 `CAI_GOU` 的部署压缩包后，在同一个父文件夹下完成解压、依赖准备、数据库准备、启动、验证和停止的全流程。
+本文覆盖在新电脑拿到合并后的 `ERPsystem` 部署包后，在同一个项目目录内完成解压、依赖准备、数据库准备、启动、验证和停止的全流程。
 
 ## 1. 当前部署口径
 
-当前不是单体合并，而是两个项目同目录编排运行：
+当前是单仓库合并、双服务编排运行：ERP 仍是主控系统，CAI_GOU 放在 ERP 后端目录下作为采购 AI 协同子系统独立启动。
 
 ```text
 ERP_CAIGOU_DEPLOY/
@@ -12,20 +12,20 @@ ERP_CAIGOU_DEPLOY/
     start_all.ps1
     stop_all.ps1
     ruoyi-fastapi-backend/
+      CAI_GOU/
+        docker-compose.yml
+        backend/
+        frontend/
+        alembic.ini
     ruoyi-fastapi-frontend/
-  CAI_GOU/
-    docker-compose.yml
-    backend/
-    frontend/
-    alembic.ini
 ```
 
 关键边界：
 
 - `ERPsystem` 是主控系统，负责 ERP 主数据、采购订单、权限、菜单和正式业务闭环。
-- `CAI_GOU` 是供应商 AI 协同子系统，负责 AI 会话、询价、报价、接单、拒单、跟单和回调事件。
-- `ERPsystem\start_all.ps1` 默认会从 `ERPsystem` 的父目录查找兄弟目录 `CAI_GOU`。
-- 推荐不要把 `CAI_GOU` 放进 `ERPsystem` 里面；如果目录不同，启动时必须显式传 `-CaiGouRoot`。
+- `ERPsystem\ruoyi-fastapi-backend\CAI_GOU` 是供应商 AI 协同子系统，负责 AI 会话、询价、报价、接单、拒单、跟单和回调事件。
+- `ERPsystem\start_all.ps1` 默认会从 `ERPsystem\ruoyi-fastapi-backend\CAI_GOU` 查找 CAI_GOU。
+- 如果 CAI_GOU 放在其他目录，启动时必须显式传 `-CaiGouRoot`。
 
 ## 2. 新电脑前置环境
 
@@ -62,7 +62,8 @@ npm --version
 ```text
 ERP_CAIGOU_DEPLOY/
   ERPsystem/
-  CAI_GOU/
+    ruoyi-fastapi-backend/
+      CAI_GOU/
 ```
 
 必须包含：
@@ -73,9 +74,9 @@ ERP_CAIGOU_DEPLOY/
 | `ERPsystem\stop_all.ps1` | 停止统一启动脚本拉起的进程和基础服务。 |
 | `ERPsystem\ruoyi-fastapi-backend\requirements.txt` | ERP 后端 Python 依赖。 |
 | `ERPsystem\ruoyi-fastapi-frontend\package.json` | ERP 前端依赖。 |
-| `CAI_GOU\docker-compose.yml` | CAI_GOU 本地 PostgreSQL、认证库、Redis。 |
-| `CAI_GOU\pyproject.toml`、`CAI_GOU\uv.lock` | CAI_GOU 后端 uv 依赖定义。 |
-| `CAI_GOU\frontend\package.json` | CAI_GOU 前端依赖。 |
+| `ERPsystem\ruoyi-fastapi-backend\CAI_GOU\docker-compose.yml` | CAI_GOU 本地 PostgreSQL、认证库、Redis。 |
+| `ERPsystem\ruoyi-fastapi-backend\CAI_GOU\pyproject.toml`、`ERPsystem\ruoyi-fastapi-backend\CAI_GOU\uv.lock` | CAI_GOU 后端 uv 依赖定义。 |
+| `ERPsystem\ruoyi-fastapi-backend\CAI_GOU\frontend\package.json` | CAI_GOU 前端依赖。 |
 
 如果需要本地恢复数据库，压缩包还应包含：
 
@@ -100,14 +101,14 @@ Expand-Archive -Path D:\ERP_CAIGOU_DEPLOY_PACK.zip -DestinationPath D:\ERP_CAIGO
 
 ```text
 D:\ERP_CAIGOU_DEPLOY\ERPsystem\start_all.ps1
-D:\ERP_CAIGOU_DEPLOY\CAI_GOU\docker-compose.yml
+D:\ERP_CAIGOU_DEPLOY\ERPsystem\ruoyi-fastapi-backend\CAI_GOU\docker-compose.yml
 ```
 
 快速检查：
 
 ```powershell
 Test-Path D:\ERP_CAIGOU_DEPLOY\ERPsystem\start_all.ps1
-Test-Path D:\ERP_CAIGOU_DEPLOY\CAI_GOU\docker-compose.yml
+Test-Path D:\ERP_CAIGOU_DEPLOY\ERPsystem\ruoyi-fastapi-backend\CAI_GOU\docker-compose.yml
 ```
 
 两个命令都应返回 `True`。
@@ -118,10 +119,10 @@ Test-Path D:\ERP_CAIGOU_DEPLOY\CAI_GOU\docker-compose.yml
 
 ### 5.1 CAI_GOU 后端依赖
 
-`ERPsystem\start_all.ps1` 会在发现 `CAI_GOU\.venv\Scripts\python.exe` 不存在时自动执行：
+`ERPsystem\start_all.ps1` 会在发现 `ERPsystem\ruoyi-fastapi-backend\CAI_GOU\.venv\Scripts\python.exe` 不存在时自动执行：
 
 ```powershell
-Set-Location D:\ERP_CAIGOU_DEPLOY\CAI_GOU
+Set-Location D:\ERP_CAIGOU_DEPLOY\ERPsystem\ruoyi-fastapi-backend\CAI_GOU
 python -m uv sync --frozen
 ```
 
@@ -130,7 +131,7 @@ python -m uv sync --frozen
 如果希望启动前手动准备一次，也可以执行：
 
 ```powershell
-Set-Location D:\ERP_CAIGOU_DEPLOY\CAI_GOU
+Set-Location D:\ERP_CAIGOU_DEPLOY\ERPsystem\ruoyi-fastapi-backend\CAI_GOU
 python -m pip install --user uv
 python -m uv sync --frozen
 ```
@@ -160,12 +161,12 @@ DEEPSEEK_API_KEY=你的 key
 
 ### 5.2 CAI_GOU 前端依赖
 
-`start_all.ps1` 会在发现 `CAI_GOU\frontend\node_modules` 不存在时自动执行 `npm install`。
+`start_all.ps1` 会在发现 `ERPsystem\ruoyi-fastapi-backend\CAI_GOU\frontend\node_modules` 不存在时自动执行 `npm install`。
 
 如果希望启动前手动准备一次，也可以执行：
 
 ```powershell
-Set-Location D:\ERP_CAIGOU_DEPLOY\CAI_GOU\frontend
+Set-Location D:\ERP_CAIGOU_DEPLOY\ERPsystem\ruoyi-fastapi-backend\CAI_GOU\frontend
 npm install
 ```
 
@@ -269,7 +270,7 @@ docker exec ruoyi-pg pg_restore -U postgres -d postgres --clean --if-exists /tmp
 如果要恢复 CAI_GOU 两个库：
 
 ```powershell
-Set-Location D:\ERP_CAIGOU_DEPLOY\CAI_GOU
+Set-Location D:\ERP_CAIGOU_DEPLOY\ERPsystem\ruoyi-fastapi-backend\CAI_GOU
 docker compose --project-name cai_gou up -d db auth_db redis
 
 docker cp D:\ERP_CAIGOU_DEPLOY\db_dumps\cai_gou.dump cai_gou-db-1:/tmp/cai_gou.dump
@@ -334,11 +335,11 @@ D:\ERP_CAIGOU_DEPLOY\ERPsystem\start_all.bat
 
 - 删除 `C:\Users\lutonglin\.conda\envs\ruoyi` 后仍可启动。
 - 删除 `ERPsystem\ruoyi-fastapi-backend\.venv` 后，`start_all.bat` 会通过 uv 重新创建。
-- 删除 `CAI_GOU\.venv` 后，`start_all.bat` 会通过 `python -m uv sync --frozen` 重新创建。
+- 删除 `ERPsystem\ruoyi-fastapi-backend\CAI_GOU\.venv` 后，`start_all.bat` 会通过 `python -m uv sync --frozen` 重新创建。
 - 删除两个前端 `node_modules` 后，`start_all.bat` 会在启动前自动 `npm install`。
 - ERP 采购桥健康检查返回 `code=200`、`success=true`。
 
-如 CAI_GOU 不在兄弟目录，使用：
+如 CAI_GOU 不在默认内置目录，使用：
 
 ```powershell
 .\start_all.ps1 -CaiGouRoot "D:\SomePath\CAI_GOU"
@@ -446,7 +447,7 @@ ERPsystem\.runtime\merged\logs\
 单独 CAI_GOU 脚本日志：
 
 ```text
-CAI_GOU\logs\
+ERPsystem\ruoyi-fastapi-backend\CAI_GOU\logs\
 ```
 
 ## 11. 常见问题
@@ -456,9 +457,12 @@ CAI_GOU\logs\
 目录结构不对。必须是：
 
 ```text
-父目录/
+ERP_CAIGOU_DEPLOY/
   ERPsystem/
-  CAI_GOU/
+    start_all.ps1
+    ruoyi-fastapi-backend/
+      CAI_GOU/
+        docker-compose.yml
 ```
 
 或者启动时传：
@@ -508,9 +512,9 @@ python.exe: No module named alembic
 caigou-alembic failed with exit code 1
 ```
 
-原因通常是 `CAI_GOU\.venv` 被清理后，旧脚本退回到了系统 Python，而系统 Python 没有安装 CAI_GOU 依赖。当前 `start_all.ps1` 已修正为：
+原因通常是 `ERPsystem\ruoyi-fastapi-backend\CAI_GOU\.venv` 被清理后，旧脚本退回到了系统 Python，而系统 Python 没有安装 CAI_GOU 依赖。当前 `start_all.ps1` 已修正为：
 
-- 优先使用 `CAI_GOU\.venv\Scripts\python.exe`。
+- 优先使用 `ERPsystem\ruoyi-fastapi-backend\CAI_GOU\.venv\Scripts\python.exe`。
 - 如果 `.venv` 不存在，自动执行 `python -m uv sync --frozen`。
 - 然后再执行 `python -m alembic upgrade head`。
 
@@ -588,7 +592,7 @@ CAI_GOU 默认占用：
 cmd /c netstat -ano | findstr "19432 19433 19379"
 ```
 
-如果被其他服务占用，调整 `CAI_GOU\.env` 中的端口，并同步 `DATABASE_URL`、`AUTH_DATABASE_URL`、`REDIS_URL`。
+如果被其他服务占用，调整 `ERPsystem\ruoyi-fastapi-backend\CAI_GOU\.env` 中的端口，并同步 `DATABASE_URL`、`AUTH_DATABASE_URL`、`REDIS_URL`。
 
 ### 11.7 新电脑完全不能联网
 
@@ -606,7 +610,7 @@ cmd /c netstat -ano | findstr "19432 19433 19379"
 
 完成部署后逐项确认：
 
-- `D:\ERP_CAIGOU_DEPLOY\ERPsystem` 和 `D:\ERP_CAIGOU_DEPLOY\CAI_GOU` 在同一个父目录。
+- `D:\ERP_CAIGOU_DEPLOY\ERPsystem\ruoyi-fastapi-backend\CAI_GOU` 存在。
 - `ERPsystem\ruoyi-fastapi-backend\.venv\Scripts\python.exe` 存在，且不是必须存在 conda `ruoyi` 环境。
 - `docker ps` 看到 `cai_gou-db-1`、`cai_gou-auth_db-1`、`cai_gou-redis-1`。
 - `http://127.0.0.1:19080/health` 正常。

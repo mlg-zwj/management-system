@@ -5,7 +5,7 @@
         <div class="caigou-agent-toolbar__main">
           <div>
             <h2>{{ pageTitle }}</h2>
-            <span>{{ caiGouUrl }}</span>
+            <span>{{ pageSubtitle }}</span>
           </div>
           <div v-if="roleActionList.length" class="caigou-agent-role-actions">
             <el-button
@@ -414,6 +414,10 @@ const roleActionProfiles = {
 };
 const roleActionList = computed(() => roleActionProfiles[roleResidentQuery.value.roleResident] || []);
 const pageTitle = computed(() => roleResidentQuery.value.roleTitle || "采购 AI 会话");
+const pageSubtitle = computed(() => {
+  const label = roleResidentQuery.value.roleLabel;
+  return label ? `${label}独立角色入口` : "采购 AI 独立入口";
+});
 const showWarehouseNoticePanel = computed(() => roleResidentQuery.value.roleResident === "warehouse_user");
 const caiGouUrl = computed(() => {
   const url = new URL(`${caiGouBaseUrl}/chat`);

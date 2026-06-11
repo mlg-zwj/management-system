@@ -1,0 +1,787 @@
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy.dialects import postgresql
+
+import backend.app.services.procurement_orders as procurement_orders
+from backend.app.config.settings import Settings
+from backend.app.db.models import (
+    ExternalCallbackOutbox,
+    ProcurementFollowupTask,
+    ProcurementOrderSupplier,
+    ProcurementPurchaseOrder,
+    ProcurementSupplier,
+)
+from backend.app.routers.external_procurement import (
+    ExternalProcurementOrderBody,
+    _model_payload,
+)
+from backend.app.services.procurement_orders import ProcurementOrderService
+
+UTC = timezone.utc
+
+
+class _ScalarRows:
+    def __init__(self, rows: list[Any]) -> None:
+        self._rows = rows
+
+    def all(self) -> list[Any]:
+        return list(self._rows)
+
+
+class _ExecuteResult:
+    def __init__(self, rows: list[Any]) -> None:
+        self._rows = rows
+
+    def scalars(self) -> _ScalarRows:
+        return _ScalarRows(self._rows)
+
+    def all(self) -> list[Any]:
+        return list(self._rows)
+
+
+class _FakeSession:
+    def __init__(
+        self,
+        *,
+        execute_rows: list[Any] | None = None,
+        get_map: dict[tuple[type[Any], UUID], Any] | None = None,
+    ) -> None:
+        self.added: list[Any] = []
+        self.commits = 0
+        self.executed: list[Any] = []
+        self.flushes = 0
+        self.execute_rows = execute_rows or []
+        self.get_map = get_map or {}
+
+    async def __aenter__(self) -> _FakeSession:
+        return self
+
+    async def __aexit__(self, *args: object) -> None:
+        return None
+
+    async def execute(self, _stmt: object) -> _ExecuteResult:
+        self.executed.append(_stmt)
+        return _ExecuteResult(self.execute_rows)
+
+    async def get(self, model: type[Any], ident: UUID) -> Any:
+        return self.get_map.get((model, UUID(str(ident))))
+
+    def add(self, row: Any) -> None:
+        self.added.append(row)
+
+    async def flush(self) -> None:
+        self.flushes += 1
+
+    async def commit(self) -> None:
+        self.commits += 1
+
+    async def refresh(self, _row: Any) -> None:
+        return None
+
+
+def _run(awaitable: Any) -> Any:
+    return asyncio.run(awaitable)
+
+
+def _order(
+    *,
+    stage: str = "quote",
+    status: str = "quote_collecting",
+    payload: dict[str, Any] | None = None,
+    quote_expires_at: datetime | None = None,
+) -> ProcurementPurchaseOrder:
+    now = datetime.now(UTC)
+    return ProcurementPurchaseOrder(
+        id=uuid4(),
+        buyer_user_id=uuid4(),
+        request_key="REQ-1",
+        external_order_id="ERP-1",
+        order_no="PO-1",
+        request_no="PR-1",
+        order_type=stage,
+        price_status=None,
+        business_stage=stage,
+        status=status,
+        payload=payload or {},
+        published_at=now,
+        quote_expires_at=quote_expires_at,
+        created_at=now,
+        updated_at=now,
+    )
+
+
+def _assignment(
+    order: ProcurementPurchaseOrder,
+    *,
+    status: str = "published",
+    requires_price: bool = True,
+    priority_index: int = 1,
+    deadline_at: datetime | None = None,
+) -> ProcurementOrderSupplier:
+    now = datetime.now(UTC)
+    return ProcurementOrderSupplier(
+        id=uuid4(),
+        purchase_order_id=order.id,
+        supplier_id=uuid4(),
+        supplier_auth_user_id=uuid4(),
+        supplier_code=f"S{priority_index}",
+        supplier_name=f"Supplier {priority_index}",
+        priority_index=priority_index,
+        status=status,
+        payload={
+            "requiresPrice": requires_price,
+            "supplierPriorityIndex": priority_index,
+        },
+        reply=None,
+        published_at=now if status == "published" else None,
+        deadline_at=deadline_at,
+        created_at=now + timedelta(seconds=priority_index),
+        updated_at=now,
+    )
+
+
+def _supplier(*, auth_user_id: UUID | None = None) -> ProcurementSupplier:
+    now = datetime.now(UTC)
+    return ProcurementSupplier(
+        id=uuid4(),
+        external_supplier_id=101,
+        supplier_code="S1",
+        supplier_name="Supplier 1",
+        supplier_rank=1,
+        auth_user_id=auth_user_id,
+        is_active=True,
+        status="active",
+        metadata_={},
+        created_at=now,
+        updated_at=now,
+    )
+
+
+def test_external_procurement_body_preserves_extra_erp_fields() -> None:
+    body = ExternalProcurementOrderBody(
+        requestKey="REQ-EXTRA",
+        orderType="quote",
+        suppliers=[],
+        businessType="purchase",
+        callbackUrl="https://erp.example.test/callback",
+    )
+
+    payload = _model_payload(body)
+
+    assert payload["businessType"] == "purchase"
+    assert payload["callbackUrl"] == "https://erp.example.test/callback"
+
+
+def test_external_order_with_price_defaults_to_purchase_stage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    supplier = _supplier(auth_user_id=uuid4())
+    session = _FakeSession(execute_rows=[])
+
+    async def fake_get_order_by_request_key(
+        _session: _FakeSession,
+        _request_key: str,
+    ) -> None:
+        return None
+
+    async def fake_ensure_supplier_from_external(
+        _session: _FakeSession,
+        _payload: dict[str, Any],
+        *,
+        fallback_index: int,
+    ) -> ProcurementSupplier:
+        return supplier
+
+    monkeypatch.setattr(procurement_orders, "_get_order_by_request_key", fake_get_order_by_request_key)
+    monkeypatch.setattr(
+        procurement_orders,
+        "_ensure_supplier_from_external",
+        fake_ensure_supplier_from_external,
+    )
+
+    service = ProcurementOrderService(session_factory=lambda: session)  # type: ignore[arg-type]
+    result = _run(
+        service.create_external_procurement_order(
+            {
+                "requestKey": "REQ-PRICED",
+                "orderNo": "PO-PRICED",
+                "details": [{"partName": "part-a", "unitPrice": 88.5, "quantity": 2}],
+                "suppliers": [{"supplierCode": supplier.supplier_code}],
+            }
+        )
+    )
+
+    order = result["order"]
+    assignment = result["assignments"][0]
+    assert order["businessStage"] == "purchase"
+    assert order["status"] == "awaiting_supplier_acceptance"
+    assert assignment["status"] == "published"
+    assert assignment["payload"]["requiresPrice"] is False
+    assert assignment["payload"]["inquiryMode"] == "acceptance_only"
+
+
+def test_update_supplier_syncs_existing_unbound_assignments() -> None:
+    supplier = _supplier()
+    order = _order()
+    assignment = _assignment(order, status="published", requires_price=True)
+    assignment.supplier_id = supplier.id
+    assignment.supplier_auth_user_id = None
+    auth_user_id = uuid4()
+    session = _FakeSession(
+        execute_rows=[assignment],
+        get_map={(ProcurementSupplier, supplier.id): supplier},
+    )
+
+    service = ProcurementOrderService(session_factory=lambda: session)  # type: ignore[arg-type]
+    result = _run(service.update_supplier(supplier.id, {"authUserId": auth_user_id}))
+
+    assert result is supplier
+    assert supplier.auth_user_id == auth_user_id
+    assert assignment.supplier_auth_user_id == auth_user_id
+    assert assignment.payload["supplierAuthUserId"] == str(auth_user_id)
+
+
+def test_quote_reply_can_repeat_before_deadline_and_latest_wins() -> None:
+    now = datetime.now(UTC)
+    order = _order(
+        payload={"details": [{"name": "part-a"}]},
+        quote_expires_at=now + timedelta(hours=1),
+    )
+    assignment = _assignment(
+        order,
+        status="quoted",
+        requires_price=True,
+        deadline_at=now + timedelta(hours=1),
+    )
+    session = _FakeSession()
+
+    procurement_orders._ensure_assignment_can_reply(order, assignment)
+    _run(
+        procurement_orders._apply_quote_reply_to_order(
+            session,
+            order=order,
+            assignment=assignment,
+            reply={"accepted": True, "finalConfirmedPrice": 100},
+            now=now,
+        )
+    )
+    _run(
+        procurement_orders._apply_quote_reply_to_order(
+            session,
+            order=order,
+            assignment=assignment,
+            reply={"accepted": True, "finalConfirmedPrice": 120},
+            now=now + timedelta(minutes=5),
+        )
+    )
+
+    quote_results = order.payload["quoteResults"]
+    assert order.status == "awaiting_backend_order"
+    assert len(quote_results) == 1
+    assert quote_results[0]["finalConfirmedPrice"] == 120
+
+
+def test_quote_reply_is_blocked_after_erp_submit_or_expiry() -> None:
+    now = datetime.now(UTC)
+    order = _order(status="quote_submitted_to_erp")
+    assignment = _assignment(order, requires_price=True)
+
+    with pytest.raises(ValueError):
+        procurement_orders._ensure_assignment_can_reply(order, assignment)
+
+    order.status = "quote_collecting"
+    assignment.deadline_at = now - timedelta(seconds=1)
+    with pytest.raises(ValueError):
+        procurement_orders._ensure_assignment_can_reply(order, assignment)
+
+
+def test_submit_quotes_to_erp_closes_quote_assignments(monkeypatch: pytest.MonkeyPatch) -> None:
+    order = _order(
+        payload={
+            "quoteResults": [{"orderSupplierId": "A1", "finalConfirmedPrice": 100}],
+            "detailsWithQuotes": [{"name": "part-a", "supplierQuotes": []}],
+        }
+    )
+    assignment = _assignment(order, status="quoted", requires_price=True)
+    session = _FakeSession(get_map={(ProcurementPurchaseOrder, order.id): order})
+
+    async def fake_assignments_for_order(_session: _FakeSession, _order_id: UUID) -> list[Any]:
+        return [assignment]
+
+    monkeypatch.setattr(procurement_orders, "_assignments_for_order", fake_assignments_for_order)
+
+    service = ProcurementOrderService(session_factory=lambda: session)  # type: ignore[arg-type]
+    result = _run(service.submit_quotes_to_erp(order.id))
+
+    assert result is not None
+    assert order.status == "quote_submitted_to_erp"
+    assert assignment.status == "submitted_to_erp"
+    assert assignment.closed_reason == "quote_submitted_to_erp"
+    assert session.added
+    assert isinstance(session.added[0], ExternalCallbackOutbox)
+    assert session.added[0].event_type == "quote_results_submitted"
+
+
+def test_submit_quotes_to_erp_can_direct_award_and_create_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    supplier = _supplier()
+    order = _order(
+        payload={
+            "replyTimeoutMinutes": 10,
+            "details": [{"name": "part-a", "quantity": 1}],
+            "quoteResults": [
+                {
+                    "orderSupplierId": "A1",
+                    "finalConfirmedPrice": 100,
+                    "deliveryDate": "2026.06.11",
+                }
+            ],
+            "erpPayload": {"payload": {"erpSplitGroupId": 221, "erpSplitGroupNo": "PG-1"}},
+        }
+    )
+    assignment = _assignment(order, status="quoted", requires_price=True)
+    assignment.id = UUID("00000000-0000-0000-0000-0000000000a1")
+    assignment.supplier_id = supplier.id
+    order.payload["quoteResults"][0]["orderSupplierId"] = str(assignment.id)
+    session = _FakeSession(
+        get_map={
+            (ProcurementPurchaseOrder, order.id): order,
+            (ProcurementSupplier, supplier.id): supplier,
+        }
+    )
+    calls: list[dict[str, Any]] = []
+    award_payloads: list[dict[str, Any]] = []
+
+    async def fake_assignments_for_order(_session: _FakeSession, _order_id: UUID) -> list[Any]:
+        return [assignment]
+
+    def fake_call_action(
+        _settings: Settings,
+        *,
+        erp_token: str | None,
+        path: str,
+        payload: dict[str, Any],
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        calls.append(
+            {
+                "erpToken": erp_token,
+                "path": path,
+                "payload": payload,
+                "idempotencyKey": idempotency_key,
+            }
+        )
+        return {"path": path, "ok": True}
+
+    async def fake_award_external(
+        _self: ProcurementOrderService,
+        order_id: str | UUID,
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        award_payloads.append(payload)
+        order.business_stage = "purchase"
+        order.status = "awaiting_supplier_acceptance"
+        return {"order": procurement_orders.purchase_order_payload(order)}
+
+    monkeypatch.setattr(procurement_orders, "_assignments_for_order", fake_assignments_for_order)
+    monkeypatch.setattr(procurement_orders, "_call_erp_procurement_action", fake_call_action)
+    monkeypatch.setattr(ProcurementOrderService, "award_external_procurement_order", fake_award_external)
+
+    service = ProcurementOrderService(session_factory=lambda: session)  # type: ignore[arg-type]
+    result = _run(
+        service.submit_quotes_to_erp(
+            order.id,
+            erp_token="erp-token",
+            direct_award=True,
+            settings=Settings(PROCUREMENT_BASE_URL="https://erp.example.test"),
+        )
+    )
+
+    assert result is not None
+    assert result["status"] == "awaiting_supplier_acceptance"
+    assert [item["path"] for item in calls] == [
+        "/api/agent/procurement/actions/quote-results",
+        "/api/agent/procurement/actions/award",
+    ]
+    assert calls[0]["payload"]["groupId"] == 221
+    assert calls[1]["payload"]["supplierId"] == 101
+    assert calls[1]["payload"]["deliveryDate"] == "2026-06-11"
+    assert calls[1]["payload"]["finalConfirmedPrice"] == 100
+    assert award_payloads[0]["supplierId"] == 101
+    assert order.payload["quoteSubmitActionResult"]["ok"] is True
+    assert session.added == []
+
+
+def test_supplier_quote_stays_collecting_until_buyer_or_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    order = _order(
+        payload={"details": [{"name": "part-a", "quantity": 1}]},
+        quote_expires_at=datetime.now(UTC) + timedelta(hours=1),
+    )
+    assignment = _assignment(
+        order,
+        status="published",
+        requires_price=True,
+        deadline_at=datetime.now(UTC) + timedelta(hours=1),
+    )
+    session = _FakeSession(
+        get_map={
+            (ProcurementOrderSupplier, assignment.id): assignment,
+            (ProcurementPurchaseOrder, order.id): order,
+        }
+    )
+
+    async def fake_assignments_for_order(_session: _FakeSession, _order_id: UUID) -> list[Any]:
+        return [assignment]
+
+    monkeypatch.setattr(procurement_orders, "_assignments_for_order", fake_assignments_for_order)
+
+    service = ProcurementOrderService(session_factory=lambda: session)  # type: ignore[arg-type]
+    result = _run(
+        service.record_supplier_reply(
+            order_supplier_id=assignment.id,
+            auth_user_id=assignment.supplier_auth_user_id,
+            reply={
+                "accepted": True,
+                "finalConfirmedPrice": 1280.5,
+                "linePrices": [{"detailIndex": 1, "quotedPrice": 1280.5}],
+                "deliveryDays": 5,
+            },
+        )
+    )
+
+    assert result is not None
+    assert result["status"] == "quoted"
+    assert order.status == "awaiting_backend_order"
+    assert assignment.status == "quoted"
+    assert assignment.closed_reason is None
+    assert session.added == []
+    assert order.payload["backendDecision"]["status"] == "pending_order_confirmation"
+    assert order.payload["quoteResults"][0]["finalConfirmedPrice"] == 1280.5
+
+
+def test_due_quote_order_with_collected_quotes_auto_submits_to_erp(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime.now(UTC)
+    order = _order(
+        status="awaiting_backend_order",
+        payload={
+            "quoteResults": [{"orderSupplierId": "A1", "finalConfirmedPrice": 100}],
+            "detailsWithQuotes": [{"name": "part-a", "supplierQuotes": []}],
+        },
+        quote_expires_at=now - timedelta(minutes=1),
+    )
+    assignment = _assignment(
+        order,
+        status="quoted",
+        requires_price=True,
+        deadline_at=now - timedelta(minutes=1),
+    )
+    session = _FakeSession(execute_rows=[order])
+
+    async def fake_assignments_for_order(_session: _FakeSession, _order_id: UUID) -> list[Any]:
+        return [assignment]
+
+    monkeypatch.setattr(procurement_orders, "_assignments_for_order", fake_assignments_for_order)
+
+    service = ProcurementOrderService(session_factory=lambda: session)  # type: ignore[arg-type]
+    result = _run(service.expire_due_quote_orders())
+
+    assert len(result) == 1
+    assert order.status == "quote_submitted_to_erp"
+    assert assignment.status == "submitted_to_erp"
+    assert assignment.closed_reason == "quote_submitted_to_erp"
+    assert session.added
+    assert isinstance(session.added[0], ExternalCallbackOutbox)
+    assert session.added[0].event_type == "quote_results_submitted"
+    assert session.added[0].payload["autoSubmitted"] is True
+    assert order.payload["backendDecision"]["status"] == "waiting_erp_award"
+
+
+def test_award_resets_quote_reply_for_formal_acceptance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime.now(UTC)
+    order = _order(
+        stage="quote",
+        status="quote_submitted_to_erp",
+        payload={"details": [{"name": "part-a"}]},
+    )
+    supplier = _supplier()
+    assignment = _assignment(order, status="submitted_to_erp", requires_price=True)
+    assignment.supplier_id = supplier.id
+    assignment.reply = {"accepted": True, "finalConfirmedPrice": 100}
+    assignment.replied_at = now
+    assignment.submitted_at = now
+    assignment.closed_reason = "quote_submitted_to_erp"
+    session = _FakeSession(get_map={(ProcurementPurchaseOrder, order.id): order})
+
+    async def fake_ensure_supplier_from_external(
+        _session: _FakeSession,
+        _payload: dict[str, Any],
+        *,
+        fallback_index: int,
+    ) -> ProcurementSupplier:
+        return supplier
+
+    async def fake_assignments_for_order(_session: _FakeSession, _order_id: UUID) -> list[Any]:
+        return [assignment]
+
+    monkeypatch.setattr(
+        procurement_orders,
+        "_ensure_supplier_from_external",
+        fake_ensure_supplier_from_external,
+    )
+    monkeypatch.setattr(procurement_orders, "_assignments_for_order", fake_assignments_for_order)
+
+    service = ProcurementOrderService(session_factory=lambda: session)  # type: ignore[arg-type]
+    result = _run(
+        service.award_external_procurement_order(
+            order.id,
+            {
+                "replyTimeoutMinutes": 10,
+                "selectedSuppliers": [{"supplierCode": supplier.supplier_code}],
+            },
+        )
+    )
+
+    assert result is not None
+    assert order.business_stage == "purchase"
+    assert order.status == "awaiting_supplier_acceptance"
+    assert assignment.status == "published"
+    assert assignment.payload["businessStage"] == "purchase"
+    assert assignment.payload["requiresPrice"] is False
+    assert assignment.reply is None
+    assert assignment.replied_at is None
+    assert assignment.submitted_at is None
+    assert assignment.closed_reason is None
+
+
+def test_supplier_acceptance_callback_includes_request_no(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    order = _order(stage="purchase", status="awaiting_supplier_acceptance")
+    assignment = _assignment(order, status="published", requires_price=False)
+    session = _FakeSession(
+        get_map={
+            (ProcurementOrderSupplier, assignment.id): assignment,
+            (ProcurementPurchaseOrder, order.id): order,
+        }
+    )
+
+    async def fake_assignments_for_order(_session: _FakeSession, _order_id: UUID) -> list[Any]:
+        return [assignment]
+
+    monkeypatch.setattr(procurement_orders, "_assignments_for_order", fake_assignments_for_order)
+
+    service = ProcurementOrderService(session_factory=lambda: session)  # type: ignore[arg-type]
+    result = _run(
+        service.record_supplier_reply(
+            order_supplier_id=assignment.id,
+            auth_user_id=assignment.supplier_auth_user_id,
+            reply={"accepted": True, "deliveryDate": "2026-06-17"},
+        )
+    )
+
+    assert result is not None
+    assert order.status == "accepted"
+    assert assignment.status == "accepted"
+    callback = next(item for item in session.added if isinstance(item, ExternalCallbackOutbox))
+    assert callback.event_type == "supplier_order_accepted"
+    assert callback.payload["orderNo"] == "PO-1"
+    assert callback.payload["requestNo"] == "PR-1"
+    assert any(isinstance(item, ProcurementFollowupTask) for item in session.added)
+
+
+def test_rejection_publishes_next_supplier_and_queues_exception(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime.now(UTC)
+    order = _order(
+        stage="purchase",
+        status="awaiting_supplier_acceptance",
+        payload={"replyTimeoutMinutes": 7},
+    )
+    current = _assignment(order, status="rejected", requires_price=False, priority_index=1)
+    next_supplier = _assignment(order, status="queued", requires_price=False, priority_index=2)
+    session = _FakeSession()
+
+    async def fake_next_supplier(_session: _FakeSession, _order_id: UUID) -> Any:
+        return next_supplier
+
+    monkeypatch.setattr(procurement_orders, "_next_queued_supplier", fake_next_supplier)
+
+    _run(
+        procurement_orders._apply_backend_decision_request_to_order(
+            session,
+            order=order,
+            assignment=current,
+            event_type="supplier_rejected",
+            order_status="supplier_rejected_pending_backend_decision",
+            message="supplier rejected",
+            now=now,
+        )
+    )
+
+    assert order.status == "awaiting_supplier_acceptance"
+    assert next_supplier.status == "published"
+    assert next_supplier.deadline_at == now + timedelta(minutes=7)
+    assert [row.event_type for row in session.added] == ["supplier_rejected"]
+
+
+def test_no_supplier_left_queues_terminal_exception(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = datetime.now(UTC)
+    order = _order(stage="purchase", status="awaiting_supplier_acceptance")
+    current = _assignment(order, status="rejected", requires_price=False, priority_index=1)
+    session = _FakeSession()
+
+    async def fake_next_supplier(_session: _FakeSession, _order_id: UUID) -> None:
+        return None
+
+    monkeypatch.setattr(procurement_orders, "_next_queued_supplier", fake_next_supplier)
+
+    _run(
+        procurement_orders._apply_backend_decision_request_to_order(
+            session,
+            order=order,
+            assignment=current,
+            event_type="supplier_reply_timeout",
+            order_status="supplier_timeout_pending_backend_decision",
+            message="supplier timeout",
+            now=now,
+            timeout_minutes=10,
+        )
+    )
+
+    assert order.status == "no_supplier_accepted"
+    assert order.closed_reason == "no_supplier_accepted"
+    assert [row.event_type for row in session.added] == [
+        "supplier_reply_timeout",
+        "no_supplier_accepted",
+    ]
+
+
+def test_timeout_scan_query_uses_assignment_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = datetime.now(UTC)
+    order = _order(stage="purchase", status="awaiting_supplier_acceptance")
+    assignment = _assignment(
+        order,
+        status="published",
+        requires_price=False,
+        deadline_at=now - timedelta(minutes=1),
+    )
+    session = _FakeSession(execute_rows=[(assignment, order)])
+
+    async def fake_next_supplier(_session: _FakeSession, _order_id: UUID) -> None:
+        return None
+
+    monkeypatch.setattr(procurement_orders, "_next_queued_supplier", fake_next_supplier)
+
+    service = ProcurementOrderService(session_factory=lambda: session)  # type: ignore[arg-type]
+    _run(service.mark_priced_order_timeouts(timeout_minutes=10))
+
+    compiled = str(
+        session.executed[0].compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": False},
+        )
+    )
+    assert "procurement_order_suppliers.deadline_at <=" in compiled
+    assert assignment.status == "timeout_pending_backend_decision"
+
+
+def test_dispatch_pending_callbacks_marks_success_and_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime.now(UTC)
+    ok = ExternalCallbackOutbox(
+        id=uuid4(),
+        event_type="quote_results_submitted",
+        aggregate_type="procurement_purchase_order",
+        aggregate_id="A",
+        callback_path="/ok",
+        status="pending",
+        attempts=0,
+        payload={},
+        next_attempt_at=now,
+        created_at=now,
+        updated_at=now,
+    )
+    failed = ExternalCallbackOutbox(
+        id=uuid4(),
+        event_type="supplier_reply_timeout",
+        aggregate_type="procurement_order_supplier",
+        aggregate_id="B",
+        callback_path="/fail",
+        status="pending",
+        attempts=0,
+        payload={},
+        next_attempt_at=now,
+        created_at=now,
+        updated_at=now,
+    )
+    session = _FakeSession(execute_rows=[ok, failed])
+
+    async def fake_post_callback(_settings: Settings, row: ExternalCallbackOutbox) -> None:
+        if row.callback_path == "/fail":
+            raise RuntimeError("network error")
+
+    monkeypatch.setattr(procurement_orders, "_post_callback", fake_post_callback)
+    settings = Settings(
+        PROCUREMENT_BASE_URL="https://erp.example.test",
+        PROCUREMENT_CALLBACK_MAX_ATTEMPTS=3,
+    )
+
+    service = ProcurementOrderService(session_factory=lambda: session)  # type: ignore[arg-type]
+    result = _run(service.dispatch_pending_callbacks(settings))
+
+    assert result == {"sent": 1, "failed": 0, "deferred": 1}
+    assert ok.status == "sent"
+    assert ok.sent_at is not None
+    assert failed.status == "pending"
+    assert failed.attempts == 1
+    assert failed.next_attempt_at is not None
+
+
+def test_due_followup_task_queues_exception_when_overdue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime.now(UTC)
+    task = ProcurementFollowupTask(
+        id=uuid4(),
+        purchase_order_id=uuid4(),
+        order_supplier_id=uuid4(),
+        supplier_auth_user_id=uuid4(),
+        external_order_id="ERP-1",
+        delivery_date=(now.date() - timedelta(days=1)).isoformat(),
+        cadence_hours=12,
+        status="pending",
+        due_at=now - timedelta(minutes=1),
+        next_poll_at=now - timedelta(minutes=1),
+        payload={"orderNo": "PO-1"},
+        created_at=now,
+        updated_at=now,
+    )
+    session = _FakeSession(execute_rows=[task])
+    queued: list[dict[str, Any]] = []
+
+    async def fake_queue_callback(_session: _FakeSession, **kwargs: Any) -> None:
+        queued.append(kwargs)
+
+    monkeypatch.setattr(procurement_orders, "_queue_callback", fake_queue_callback)
+
+    service = ProcurementOrderService(session_factory=lambda: session)  # type: ignore[arg-type]
+    processed = _run(service.process_due_followup_tasks())
+
+    assert processed == 1
+    assert task.status == "exception_pending_erp"
+    assert queued[0]["event_type"] == "followup_exception"

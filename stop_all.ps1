@@ -110,7 +110,14 @@ if (Test-Path $StatePath) {
 }
 
 if (-not $KeepCaiGouInfra) {
-    $caiGouRoot = if ($state -and $state.caiGouRoot) { [string]$state.caiGouRoot } else { Join-Path (Split-Path -Parent $Root) 'CAI_GOU' }
+    $defaultCaiGouRoot = Join-Path (Join-Path $Root 'ruoyi-fastapi-backend') 'CAI_GOU'
+    $caiGouRoot = $defaultCaiGouRoot
+    if ($state -and $state.caiGouRoot) {
+        $stateCaiGouRoot = [string]$state.caiGouRoot
+        if (Test-Path (Join-Path $stateCaiGouRoot 'docker-compose.yml')) {
+            $caiGouRoot = $stateCaiGouRoot
+        }
+    }
     $compose = Join-Path $caiGouRoot 'docker-compose.yml'
     if (Test-Path $compose) {
         Push-Location $caiGouRoot

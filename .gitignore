@@ -177,3 +177,31 @@ cython_debug/
 
 !ruoyi-fastapi-frontend/src/config/*.json
 ruoyi-fastapi-backend/redis
+
+# Merged CAI_GOU source/config files
+!ruoyi-fastapi-backend/CAI_GOU/*.bat
+!ruoyi-fastapi-backend/CAI_GOU/frontend/*.json
+!ruoyi-fastapi-backend/CAI_GOU/frontend/src/lib/
+!ruoyi-fastapi-backend/CAI_GOU/frontend/src/lib/**
+!ruoyi-fastapi-backend/CAI_GOU/tests/**/*.json
+
+# Merged CAI_GOU generated files
+ruoyi-fastapi-backend/CAI_GOU/.git/
+ruoyi-fastapi-backend/CAI_GOU/.venv/
+ruoyi-fastapi-backend/CAI_GOU/venv/
+ruoyi-fastapi-backend/CAI_GOU/.runtime/
+ruoyi-fastapi-backend/CAI_GOU/.pytest_cache/
+ruoyi-fastapi-backend/CAI_GOU/.ruff_cache/
+ruoyi-fastapi-backend/CAI_GOU/.mypy_cache/
+ruoyi-fastapi-backend/CAI_GOU/**/__pycache__/
+ruoyi-fastapi-backend/CAI_GOU/**/*.py[cod]
+ruoyi-fastapi-backend/CAI_GOU/logs/
+ruoyi-fastapi-backend/CAI_GOU/data/logs/
+ruoyi-fastapi-backend/CAI_GOU/data/temp/
+ruoyi-fastapi-backend/CAI_GOU/data/uploads/
+ruoyi-fastapi-backend/CAI_GOU/data/workspaces/
+ruoyi-fastapi-backend/CAI_GOU/frontend/node_modules/
+ruoyi-fastapi-backend/CAI_GOU/frontend/.next/
+ruoyi-fastapi-backend/CAI_GOU/frontend/test-results/
+ruoyi-fastapi-backend/CAI_GOU/frontend/playwright-report/
+ruoyi-fastapi-backend/CAI_GOU/**/*.tsbuildinfo

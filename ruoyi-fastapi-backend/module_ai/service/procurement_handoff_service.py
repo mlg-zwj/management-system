@@ -7,7 +7,7 @@ import json
 import os
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any
 
 from module_admin.entity.vo.user_vo import CurrentUserModel
@@ -36,6 +36,7 @@ class ProcurementHandoffService:
                 'nonce': uuid.uuid4().hex,
             }
         )
+        payload = cls._json_safe(payload)
         payload_part = cls._urlsafe_b64encode(
             json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
         )
@@ -100,3 +101,15 @@ class ProcurementHandoffService:
         if isinstance(value, dict):
             return dict(value)
         return {}
+
+    @classmethod
+    def _json_safe(cls, value: Any) -> Any:
+        if value is None or isinstance(value, (str, int, float, bool)):
+            return value
+        if isinstance(value, (datetime, date)):
+            return value.isoformat()
+        if isinstance(value, dict):
+            return {str(key): cls._json_safe(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple, set)):
+            return [cls._json_safe(item) for item in value]
+        return str(value)

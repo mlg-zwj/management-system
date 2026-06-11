@@ -1,0 +1,282 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from uuid import uuid4
+
+from backend.app.agent.service import AgentService
+from backend.app.services.session_state import SessionSnapshot
+
+
+class _FakeSessionState:
+    def __init__(self, snapshot: SessionSnapshot) -> None:
+        self.snapshot = snapshot
+
+    async def get_session(self, _session_id: str) -> SessionSnapshot:
+        return self.snapshot
+
+    async def patch_state(self, _session_id: str, patch: dict[str, Any]) -> SessionSnapshot:
+        self.snapshot = SessionSnapshot(
+            id=self.snapshot.id,
+            user_id=self.snapshot.user_id,
+            title=self.snapshot.title,
+            state={**self.snapshot.state, **patch},
+        )
+        return self.snapshot
+
+
+class _FakeEventBus:
+    def __init__(self) -> None:
+        self.events: list[Any] = []
+
+    async def publish(self, event: Any) -> Any:
+        self.events.append(event)
+        return event
+
+
+def _run(awaitable: Any) -> Any:
+    return asyncio.run(awaitable)
+
+
+def test_approval_submit_refreshes_current_todo_rows(monkeypatch: Any) -> None:
+    snapshot = SessionSnapshot(
+        id=uuid4(),
+        user_id=uuid4(),
+        title="设计主管常驻会话",
+        state={
+            "roleResidentKey": "design_manager",
+            "design_order_transfer": {
+                "status": "detail_loaded",
+                "profile": "design_manager_approval",
+                "rows": [
+                    {"requestId": 101, "requestNo": "PR101"},
+                    {"requestId": 102, "requestNo": "PR102"},
+                ],
+                "detail": {"request": {"requestId": 101, "requestNo": "PR101"}},
+            },
+        },
+    )
+    event_bus = _FakeEventBus()
+    service = AgentService(_FakeSessionState(snapshot), event_bus, llm=None)
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.get_settings",
+        lambda: SimpleNamespace(procurement_base_url="http://erp.local", procurement_token="", llm_timeout_seconds=60),
+    )
+
+    def fake_action(**_: Any) -> dict[str, Any]:
+        return {"requestId": 101, "requestNo": "PR101", "status": "success"}
+
+    def fake_query(**_: Any) -> dict[str, Any]:
+        return {
+            "rows": [
+                {"requestId": 101, "requestNo": "PR101"},
+                {"requestId": 102, "requestNo": "PR102"},
+            ],
+            "total": 2,
+        }
+
+    monkeypatch.setattr(AgentService, "_approval_action_runner", lambda self, profile: fake_action)
+    monkeypatch.setattr(AgentService, "_approval_query_runner", lambda self, profile: fake_query)
+
+    response = _run(
+        service.submit_procurement_approval_action(
+            snapshot=snapshot,
+            payload={"requestId": 101, "action": "approve"},
+            trace_id="trace-test",
+            bearer_token="erp-token",
+        )
+    )
+
+    refreshed = service.session_state.snapshot.state["design_order_transfer"]
+    assert response.decision == "workflow.procurement.design_order_transfer.submitted"
+    assert refreshed["status"] == "listed"
+    assert refreshed["rows"] == [{"requestId": 102, "requestNo": "PR102"}]
+    assert refreshed["latestAction"]["requestId"] == 101
+    submitted_event = next(
+        event for event in event_bus.events
+        if event.type == "workflow.procurement.design_order_transfer.submitted"
+    )
+    assert submitted_event.payload["approvalState"]["rows"] == [{"requestId": 102, "requestNo": "PR102"}]
+    json.dumps(submitted_event.payload)
+    json.dumps(service.session_state.snapshot.state)
+
+
+def test_purchase_manager_submit_stores_buyer_projection_without_cycles(monkeypatch: Any) -> None:
+    snapshot = SessionSnapshot(
+        id=uuid4(),
+        user_id=uuid4(),
+        title="采购主管AI对话",
+        state={
+            "roleResidentKey": "purchase_manager",
+            "purchase_manager_approval": {
+                "status": "detail_loaded",
+                "profile": "purchase_manager_approval",
+                "rows": [
+                    {"requestId": 201, "requestNo": "PR201", "taskId": "task-201", "sourceMode": "workflow"},
+                    {"requestId": 202, "requestNo": "PR202", "taskId": "task-202", "sourceMode": "workflow"},
+                ],
+                "detail": {
+                    "request": {"requestId": 201, "requestNo": "PR201"},
+                    "task": {"taskId": "task-201", "sourceMode": "workflow"},
+                },
+            },
+        },
+    )
+    event_bus = _FakeEventBus()
+    service = AgentService(_FakeSessionState(snapshot), event_bus, llm=None)
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.get_settings",
+        lambda: SimpleNamespace(procurement_base_url="http://erp.local", procurement_token="", llm_timeout_seconds=60),
+    )
+
+    def fake_action(**_: Any) -> dict[str, Any]:
+        return {"requestId": 201, "requestNo": "PR201", "status": "success"}
+
+    def fake_query(**_: Any) -> dict[str, Any]:
+        return {
+            "rows": [
+                {"requestId": 201, "requestNo": "PR201", "taskId": "task-201", "sourceMode": "workflow"},
+                {"requestId": 202, "requestNo": "PR202", "taskId": "task-202", "sourceMode": "workflow"},
+            ],
+            "total": 2,
+        }
+
+    buyer_session_id = str(uuid4())
+
+    async def fake_project(self: AgentService, *, approval: dict[str, Any], trace_id: str) -> dict[str, Any]:
+        task = {
+            "id": "buyer-task-201",
+            "status": "draft",
+            "requestNo": "PR201",
+            "erpPayload": {"approvalResult": approval},
+        }
+        return {
+            "task": task,
+            "session": {
+                "session_id": buyer_session_id,
+                "user_id": str(uuid4()),
+                "title": "采购人员常驻会话",
+                "state": {"tasks": [task]},
+            },
+        }
+
+    monkeypatch.setattr(AgentService, "_approval_action_runner", lambda self, profile: fake_action)
+    monkeypatch.setattr(AgentService, "_approval_query_runner", lambda self, profile: fake_query)
+    monkeypatch.setattr(AgentService, "_project_purchase_approval_to_buyer_task", fake_project)
+
+    response = _run(
+        service.submit_procurement_approval_action(
+            snapshot=snapshot,
+            payload={"requestId": 201, "action": "approve"},
+            trace_id="trace-test",
+            bearer_token="erp-token",
+        )
+    )
+
+    refreshed = service.session_state.snapshot.state["purchase_manager_approval"]
+    assert response.decision == "workflow.procurement.purchase_approval.submitted"
+    assert refreshed["rows"] == [{"requestId": 202, "requestNo": "PR202", "taskId": "task-202", "sourceMode": "workflow"}]
+    assert refreshed["latestAction"]["requestNo"] == "PR201"
+    assert refreshed["latestAction"]["buyerProjection"] == {
+        "task": {
+            "id": "buyer-task-201",
+            "status": "draft",
+            "orderNo": None,
+            "requestNo": "PR201",
+            "externalRequestId": None,
+        },
+        "session": {"sessionId": buyer_session_id, "title": "采购人员常驻会话"},
+    }
+    assert "state" not in refreshed["latestAction"]["buyerProjection"]["session"]
+    submitted_event = next(
+        event for event in event_bus.events
+        if event.type == "workflow.procurement.purchase_approval.submitted"
+    )
+    json.dumps(submitted_event.payload)
+    json.dumps(service.session_state.snapshot.state)
+
+
+def test_design_manager_current_rows_exclude_already_advanced_orders() -> None:
+    snapshot = SessionSnapshot(
+        id=uuid4(),
+        user_id=uuid4(),
+        title="设计主管常驻会话",
+        state={"roleResidentKey": "design_manager"},
+    )
+    service = AgentService(_FakeSessionState(snapshot), _FakeEventBus(), llm=None)
+
+    rows = service._current_approval_rows(
+        "design_manager_approval",
+        [
+            {"requestId": 1, "requestNo": "PR1", "statusLabel": "审批确认"},
+            {"requestId": 2, "requestNo": "PR2", "statusLabel": "拆单分组"},
+            {"requestId": 3, "requestNo": "PR3", "statusLabel": "收货验收"},
+            {"requestId": 4, "requestNo": "PR4", "statusLabel": "完工入库"},
+            {"requestId": 5, "requestNo": "PR5", "canDesignApprove": False},
+            {"requestId": 6, "requestNo": "PR6", "canDesignApprove": True},
+            {"requestId": 7, "requestNo": "PR7"},
+        ],
+    )
+
+    assert [row["requestId"] for row in rows] == [1, 6, 7]
+
+
+def test_design_approval_detail_widget_keeps_material_identity_fields() -> None:
+    service = object.__new__(AgentService)
+
+    widget = service._approval_detail_widget(
+        "design_manager_approval",
+        {
+            "request": {"requestNo": "PR20260610111714"},
+            "items": [
+                {
+                    "material_no": "MAT-001",
+                    "item_name": "下模板",
+                    "material_mark": "45#",
+                    "spec_raw": "706.526L*705.79W*70.46T",
+                    "qty": 1,
+                }
+            ],
+        },
+    )
+
+    section = widget["sections"][0]
+    assert [column["key"] for column in section["columns"]] == [
+        "materialNo",
+        "materialName",
+        "materialMark",
+        "specification",
+        "quantity",
+    ]
+    assert section["rows"][0] == {
+        "material_no": "MAT-001",
+        "item_name": "下模板",
+        "material_mark": "45#",
+        "spec_raw": "706.526L*705.79W*70.46T",
+        "qty": 1,
+        "materialNo": "MAT-001",
+        "materialName": "下模板",
+        "materialMark": "45#",
+        "specification": "706.526L*705.79W*70.46T",
+        "quantity": 1,
+    }
+
+
+def test_frontend_approval_api_uses_caigou_proxy() -> None:
+    source = Path("frontend/src/lib/api.ts").read_text(encoding="utf-8")
+
+    assert 'path.startsWith("/api/") ? path.slice("/api".length) : path' in source
+    for function_name in [
+        "bootstrapProcurementApproval",
+        "openProcurementApprovalDetail",
+        "submitProcurementApprovalAction",
+    ]:
+        start = source.index(f"export async function {function_name}")
+        block = source[start: source.index("\n}\n", start) + 3]
+        assert "proxy: true" in block
+        assert "fetchErrorMessage" in block
