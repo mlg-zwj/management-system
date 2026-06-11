@@ -24,6 +24,13 @@
           <el-button type="primary" @click="openStandalone">新窗口打开</el-button>
         </div>
       </header>
+      <el-alert
+        v-if="handoffError"
+        :title="handoffError"
+        type="warning"
+        show-icon
+        :closable="false"
+      />
       <section v-if="showWarehouseNoticePanel" class="caigou-agent-warehouse-notices">
         <div class="caigou-agent-warehouse-notices__head">
           <div>
@@ -73,15 +80,16 @@
         :src="caiGouUrl"
         class="caigou-agent-frame"
         :title="`CAI_GOU ${pageTitle}`"
-        @load="postErpTokenToFrame"
+        @load="postErpCredentialsToFrame"
       />
     </section>
   </div>
 </template>
 
 <script setup name="AiProcurementConversation">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { createProcurementConversationHandoff } from "@/api/ai/procurementConversation";
 import { listMessage, markMessageRead } from "@/api/system/message";
 import { getToken } from "@/utils/auth";
 
@@ -90,10 +98,14 @@ const router = useRouter();
 const frameKey = ref(0);
 const frameRef = ref(null);
 const reloadNonce = ref(Date.now());
+const handoffTicket = ref("");
+const handoffError = ref("");
+let handoffRequestSeq = 0;
 const warehouseNoticeList = ref([]);
 const warehouseNoticeLoading = ref(false);
 const warehouseNoticeError = ref("");
 let warehouseNoticeTimer = null;
+let handoffTimer = null;
 const CAIGOU_DEFAULT_PORT = "19081";
 const caiGouBaseUrl = resolveCaiGouBaseUrl(import.meta.env.VITE_CAIGOU_WEB_URL);
 const caiGouOrigin = computed(() => {
@@ -406,6 +418,9 @@ const showWarehouseNoticePanel = computed(() => roleResidentQuery.value.roleResi
 const caiGouUrl = computed(() => {
   const url = new URL(`${caiGouBaseUrl}/chat`);
   url.searchParams.set("embedded", "erp");
+  if (handoffTicket.value) {
+    url.searchParams.set("handoff", handoffTicket.value);
+  }
   appendRoleResidentQuery(url);
   url.searchParams.set("_reload", String(reloadNonce.value));
   return url.toString();
@@ -421,6 +436,9 @@ const erpStandaloneUrl = computed(() => {
 function resolveCaiGouBaseUrl(configuredUrl) {
   const fallbackUrl = buildDefaultCaiGouUrl();
   const rawUrl = String(configuredUrl || "").trim();
+  if (rawUrl.startsWith("/") && typeof window !== "undefined" && window.location?.origin) {
+    return new URL(rawUrl, window.location.origin).toString().replace(/\/$/, "");
+  }
   try {
     const url = new URL(rawUrl || fallbackUrl, fallbackUrl);
     const currentHost = getCurrentBrowserHost();
@@ -495,36 +513,76 @@ function openRoleAction(action) {
 }
 
 async function reloadFrame() {
+  await refreshHandoff();
   frameKey.value += 1;
   reloadNonce.value = Date.now();
   await nextTick();
-  postErpTokenToFrame();
+  postErpCredentialsToFrame();
 }
 
-function postErpTokenToFrame() {
-  sendErpTokenToFrame();
-  window.setTimeout(sendErpTokenToFrame, 300);
-  window.setTimeout(sendErpTokenToFrame, 1000);
-  window.setTimeout(sendErpTokenToFrame, 2000);
+function postErpCredentialsToFrame() {
+  sendErpCredentialsToFrame();
+  window.setTimeout(sendErpCredentialsToFrame, 300);
+  window.setTimeout(sendErpCredentialsToFrame, 1000);
+  window.setTimeout(sendErpCredentialsToFrame, 2000);
 }
 
-function sendErpTokenToFrame() {
+function sendErpCredentialsToFrame() {
   const token = getToken();
+  const handoff = handoffTicket.value;
   const targetWindow = frameRef.value?.contentWindow;
-  if (!token || !targetWindow) {
+  if (!targetWindow) {
     return;
   }
-  targetWindow.postMessage(
-    {
-      type: "caigou.erpToken",
-      token,
-    },
-    caiGouOrigin.value,
-  );
+  if (handoff) {
+    targetWindow.postMessage(
+      {
+        type: "caigou.erpHandoff",
+        handoff,
+      },
+      caiGouOrigin.value,
+    );
+  }
+  if (token) {
+    targetWindow.postMessage(
+      {
+        type: "caigou.erpToken",
+        token,
+      },
+      caiGouOrigin.value,
+    );
+  }
 }
 
 function openStandalone() {
   window.open(erpStandaloneUrl.value, "_blank", "noopener,noreferrer");
+}
+
+async function refreshHandoff() {
+  const requestSeq = ++handoffRequestSeq;
+  handoffError.value = "";
+  try {
+    const response = await createProcurementConversationHandoff();
+    const ticket = response?.data?.handoff || "";
+    if (requestSeq !== handoffRequestSeq) {
+      return;
+    }
+    handoffTicket.value = String(ticket || "");
+    await nextTick();
+    postErpCredentialsToFrame();
+  } catch (error) {
+    if (requestSeq === handoffRequestSeq) {
+      handoffTicket.value = "";
+      handoffError.value = "CAI_GOU 身份交接失败，请刷新或重新登录 ERP。";
+    }
+  }
+}
+
+function startHandoffTimer() {
+  stopHandoffTimer();
+  handoffTimer = window.setInterval(() => {
+    void refreshHandoff();
+  }, 240000);
 }
 
 function normalizeWarehouseNotice(source = {}) {
@@ -661,6 +719,13 @@ function stopWarehouseNoticeTimer() {
   }
 }
 
+function stopHandoffTimer() {
+  if (handoffTimer) {
+    window.clearInterval(handoffTimer);
+    handoffTimer = null;
+  }
+}
+
 watch(
   showWarehouseNoticePanel,
   (enabled) => {
@@ -676,7 +741,20 @@ watch(
   { immediate: true },
 );
 
+watch(
+  () => route.fullPath,
+  () => {
+    void refreshHandoff();
+  },
+);
+
+onMounted(() => {
+  void refreshHandoff();
+  startHandoffTimer();
+});
+
 onBeforeUnmount(() => {
+  stopHandoffTimer();
   stopWarehouseNoticeTimer();
 });
 </script>

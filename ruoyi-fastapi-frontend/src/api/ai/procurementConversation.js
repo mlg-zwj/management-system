@@ -8,6 +8,14 @@ export function listProcurementConversation(params) {
   });
 }
 
+export function createProcurementConversationHandoff() {
+  return request({
+    url: "/ai/procurement-conversation/handoff",
+    method: "post",
+    headers: { repeatSubmit: false },
+  });
+}
+
 export function getProcurementConversation(id) {
   return request({
     url: "/ai/procurement-conversation/" + encodeURIComponent(id),

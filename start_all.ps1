@@ -7,7 +7,10 @@ param(
     [int]$CaiGouRedisPort = 19379,
     [int]$ErpRedisDatabase = 2,
     [string]$ProcurementAiAdminToken = $(if ($env:PROCUREMENT_AI_ADMIN_TOKEN) { $env:PROCUREMENT_AI_ADMIN_TOKEN } else { 'change-me' }),
+    [string]$ProcurementAiHandoffSecret = $(if ($env:PROCUREMENT_AI_HANDOFF_SECRET) { $env:PROCUREMENT_AI_HANDOFF_SECRET } elseif ($env:PROCUREMENT_AI_ADMIN_TOKEN) { $env:PROCUREMENT_AI_ADMIN_TOKEN } else { 'change-me' }),
     [string]$ErpBackendBaseUrl = $(if ($env:PROCUREMENT_AI_CALLBACK_BASE_URL) { $env:PROCUREMENT_AI_CALLBACK_BASE_URL } else { 'http://127.0.0.1:9099' }),
+    [string]$CaiGouPublicWebUrl = $(if ($env:VITE_CAIGOU_WEB_URL) { $env:VITE_CAIGOU_WEB_URL } else { '' }),
+    [string]$CaiGouWebBasePath = $(if ($env:PROCUREMENT_AI_WEB_BASE_PATH) { $env:PROCUREMENT_AI_WEB_BASE_PATH } else { '' }),
     [switch]$SkipCaiGouMigrations
 )
 
@@ -18,6 +21,9 @@ $RuntimeDir = Join-Path $Root '.runtime\merged'
 $LogDir = Join-Path $RuntimeDir 'logs'
 $ProcurementAiBaseUrl = "http://127.0.0.1:$CaiGouBackendPort"
 $ProcurementAiWebUrl = "http://127.0.0.1:$CaiGouFrontendPort"
+if ([string]::IsNullOrWhiteSpace($CaiGouPublicWebUrl)) {
+    $CaiGouPublicWebUrl = $ProcurementAiWebUrl
+}
 
 New-Item -ItemType Directory -Force -Path $RuntimeDir, $LogDir | Out-Null
 
@@ -416,6 +422,8 @@ $state = [pscustomobject]@{
     caiGouRoot = $CaiGouRoot
     procurementAiBaseUrl = $ProcurementAiBaseUrl
     procurementAiWebUrl = $ProcurementAiWebUrl
+    caiGouPublicWebUrl = $CaiGouPublicWebUrl
+    caiGouWebBasePath = $CaiGouWebBasePath
     erpBackendBaseUrl = $ErpBackendBaseUrl
     sharedRedisHost = '127.0.0.1'
     sharedRedisPort = $CaiGouRedisPort
@@ -427,6 +435,9 @@ $erpEnv = @{
     APP_RELOAD = 'false'
     PROCUREMENT_AI_BASE_URL = $ProcurementAiBaseUrl
     PROCUREMENT_AI_ADMIN_TOKEN = $ProcurementAiAdminToken
+    PROCUREMENT_AI_HANDOFF_SECRET = $ProcurementAiHandoffSecret
+    PROCUREMENT_AI_WEB_URL = $ProcurementAiWebUrl
+    PROCUREMENT_AI_WEB_BASE_PATH = $CaiGouWebBasePath
     PROCUREMENT_AGENT_CALLBACK_TOKEN = $ProcurementAiAdminToken
     PROCUREMENT_AI_CALLBACK_BASE_URL = $ErpBackendBaseUrl
     REDIS_HOST = '127.0.0.1'
@@ -461,15 +472,17 @@ $caiGouEnv = @{
     PROCUREMENT_CALLBACK_EXCEPTION_PATH = '/api/agent/procurement/exceptions'
     PROCUREMENT_CALLBACK_FOLLOWUP_PATH = '/api/agent/procurement/followups'
     PROCUREMENT_AI_ADMIN_TOKEN = $ProcurementAiAdminToken
+    PROCUREMENT_AI_HANDOFF_SECRET = $ProcurementAiHandoffSecret
     PROCUREMENT_AGENT_CALLBACK_TOKEN = $ProcurementAiAdminToken
 }
 
 $caiGouFrontendEnv = @{
     NEXT_PUBLIC_API_PORT = $CaiGouBackendPort
+    NEXT_PUBLIC_BASE_PATH = $CaiGouWebBasePath
 }
 
 $erpFrontendEnv = @{
-    VITE_CAIGOU_WEB_URL = $ProcurementAiWebUrl
+    VITE_CAIGOU_WEB_URL = $CaiGouPublicWebUrl
 }
 
 Start-CaiGouInfra
