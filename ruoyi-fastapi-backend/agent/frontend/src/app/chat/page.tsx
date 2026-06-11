@@ -24,6 +24,7 @@ import {
   ensureRoleResidentSession,
   ensureSupplierResidentSession,
   getErpContext,
+  importProductionMoldZip,
   listSupplierOrders,
   parseProcurementDesignUpload,
   type DesignUploadSheetType,
@@ -54,10 +55,27 @@ import { useSessionStore } from "@/stores/session";
 const DESIGN_UPLOAD_SHEET_TYPES: Array<{ value: DesignUploadSheetType; label: string }> = [
   { value: "hardware", label: "五金" },
   { value: "steel", label: "钢料" },
+  { value: "mold_repair", label: "修模改模" },
 ];
 
 function designUploadSheetTypeLabel(value: DesignUploadSheetType) {
   return DESIGN_UPLOAD_SHEET_TYPES.find((item) => item.value === value)?.label ?? "五金";
+}
+
+function designUploadFileKindLabel(value: DesignUploadSheetType) {
+  return value === "mold_repair" ? "图纸" : "料单";
+}
+
+function designUploadActionLabel(value: DesignUploadSheetType) {
+  return `上传${designUploadSheetTypeLabel(value)}${designUploadFileKindLabel(value)}`;
+}
+
+function designUploadAccept(value: DesignUploadSheetType) {
+  return value === "mold_repair" ? ".dxf" : ".xls,.xlsx,.csv";
+}
+
+function designUploadSheetTypeForFile(file: File | null, fallback: DesignUploadSheetType) {
+  return file?.name.toLowerCase().endsWith(".dxf") ? "mold_repair" : fallback;
 }
 
 function localRoleResident(
@@ -473,8 +491,10 @@ export default function ChatPage() {
       ? activeRoleWorkbench.summary
       : t(settings, "输入一句话，查询采购订单、订单明细或供应商协同状态。");
   const designUploadEnabled = !isSupplier && activeRoleCapabilities.designUpload;
+  const moldZipUploadEnabled = !isSupplier && activeRoleCapabilities.moldZipUpload;
   const [title, setTitle] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [moldZipUploading, setMoldZipUploading] = useState(false);
   const [designSheetType, setDesignSheetType] = useState<DesignUploadSheetType>("hardware");
   const [supplierOrders, setSupplierOrders] = useState<ProcurementOrderAssignment[]>([]);
   const [residentSession, setResidentSession] = useState<SessionResponse | null>(null);
@@ -491,6 +511,7 @@ export default function ChatPage() {
   );
   const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const moldZipInputRef = useRef<HTMLInputElement | null>(null);
   const setSessionId = useSessionStore((state) => state.setSessionId);
   const addSession = useSessionStore((state) => state.addSession);
   const setPendingLaunch = useSessionStore((state) => state.setPendingLaunch);
@@ -571,6 +592,12 @@ export default function ChatPage() {
     }
   }, [designUploadEnabled]);
 
+  useEffect(() => {
+    if (!moldZipUploadEnabled) {
+      setMoldZipUploading(false);
+    }
+  }, [moldZipUploadEnabled]);
+
   function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) {
       return;
@@ -601,7 +628,7 @@ export default function ChatPage() {
       return;
     }
     if (!content && !designUploadFile) {
-      setStatus(designUploadEnabled ? "请输入消息或选择要上传的料单。" : "请输入消息后再发送。");
+      setStatus(designUploadEnabled ? "请输入消息或选择要上传的文件。" : "请输入消息后再发送。");
       return;
     }
     if (designUploadFile && !requireActionCredential()) {
@@ -610,8 +637,11 @@ export default function ChatPage() {
     setBusy(true);
     setStatus(settings.language === "en-US" ? "Creating session" : "创建会话中");
     try {
+      const uploadSheetType = designUploadFile
+        ? designUploadSheetTypeForFile(designUploadFile, designSheetType)
+        : designSheetType;
       const uploadTitle = designUploadFile
-        ? `上传${designUploadSheetTypeLabel(designSheetType)}料单：${designUploadFile.name}`
+        ? `${designUploadActionLabel(uploadSheetType)}：${designUploadFile.name}`
         : "";
       const sessionTitle = createSessionTitle({ userInput: content || uploadTitle }, settings);
       const roleContextTitle = roleLongTermTitle(activeRoleResident);
@@ -635,8 +665,8 @@ export default function ChatPage() {
         conversationKind: "chat",
       });
       if (designUploadFile) {
-        setStatus(`正在上传${designUploadSheetTypeLabel(designSheetType)}料单`);
-        await parseProcurementDesignUpload(session.session_id, designUploadFile, designSheetType);
+        setStatus(`正在${designUploadActionLabel(uploadSheetType)}`);
+        await parseProcurementDesignUpload(session.session_id, designUploadFile, uploadSheetType);
         setSelectedFile(null);
       }
       if (content) {
@@ -648,6 +678,47 @@ export default function ChatPage() {
       setStatus(error instanceof Error ? error.message : settings.language === "en-US" ? "Failed to start" : "启动失败");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleMoldZipFile(file: File) {
+    if (busy || moldZipUploading) {
+      return;
+    }
+    if (!moldZipUploadEnabled || !activeRoleResident) {
+      setStatus("当前角色不支持上传模具 ZIP。");
+      return;
+    }
+    if (!file.name.toLowerCase().endsWith(".zip")) {
+      setStatus("仅支持上传 ZIP 文件。");
+      return;
+    }
+    if (!requireActionCredential()) {
+      return;
+    }
+    setBusy(true);
+    setMoldZipUploading(true);
+    setStatus("正在上传模具 ZIP");
+    try {
+      const resident = await ensureRoleResidentSession(activeRoleResident.key);
+      setSessionId(resident.session_id);
+      addSession({
+        sessionId: resident.session_id,
+        title: resident.title ?? activeRoleResident.title,
+        roleResidentKey: activeRoleResident.key,
+        conversationKind: "todo",
+      });
+      await importProductionMoldZip(resident.session_id, file);
+      router.push(roleResidentSessionPath(resident.session_id, {
+        key: activeRoleResident.key,
+        label: activeRoleResident.label,
+        title: resident.title ?? activeRoleResident.title,
+      }));
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "模具 ZIP 导入请求失败。");
+    } finally {
+      setBusy(false);
+      setMoldZipUploading(false);
     }
   }
 
@@ -818,13 +889,35 @@ export default function ChatPage() {
     fileInputRef.current?.click();
   }
 
+  function handleDesignSheetTypeChange(value: DesignUploadSheetType) {
+    if (value === designSheetType) {
+      return;
+    }
+    setDesignSheetType(value);
+    setSelectedFile(null);
+  }
+
+  function handleMoldZipAttachClick() {
+    moldZipInputRef.current?.click();
+  }
+
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0] ?? null;
     event.target.value = "";
     if (!file || !designUploadEnabled) {
       return;
     }
+    setDesignSheetType(designUploadSheetTypeForFile(file, designSheetType));
     setSelectedFile(file);
+  }
+
+  function handleMoldZipFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0] ?? null;
+    event.target.value = "";
+    if (!file) {
+      return;
+    }
+    void handleMoldZipFile(file);
   }
 
   const roleEntryMode = chatEntryMode === "todo" ? "todo" : "new";
@@ -1096,6 +1189,8 @@ export default function ChatPage() {
                   placeholder={
                     designUploadEnabled
                       ? "可直接上传五金/钢料料单，也可以补充设计说明..."
+                      : moldZipUploadEnabled
+                        ? "可直接上传模具 ZIP，也可以输入排产问题..."
                       : activeRoleResident
                         ? activeRoleWorkbench.composerPlaceholder
                         : t(settings, "例如：查一下我的采购订单，或 POxxx 的订单明细...")
@@ -1133,7 +1228,7 @@ export default function ChatPage() {
                               key={option.value}
                               role="radio"
                               type="button"
-                              onClick={() => setDesignSheetType(option.value)}
+                              onClick={() => handleDesignSheetTypeChange(option.value)}
                             >
                               {option.label}
                             </button>
@@ -1143,15 +1238,15 @@ export default function ChatPage() {
                           ref={fileInputRef}
                           hidden
                           type="file"
-                          accept=".xls,.xlsx,.csv"
+                          accept={designUploadAccept(designSheetType)}
                           onChange={handleFileChange}
                         />
                         <button
                           className="gemini-tool-button icon-only"
                           disabled={busy || !hasActionCredential}
                           type="button"
-                          aria-label={t(settings, `上传${designUploadSheetTypeLabel(designSheetType)}料单`)}
-                          title={t(settings, `上传${designUploadSheetTypeLabel(designSheetType)}料单`)}
+                          aria-label={t(settings, designUploadActionLabel(designSheetType))}
+                          title={t(settings, designUploadActionLabel(designSheetType))}
                           onClick={handleAttachClick}
                         >
                           <Paperclip size={19} />
@@ -1161,6 +1256,27 @@ export default function ChatPage() {
                             {designUploadSheetTypeLabel(designSheetType)}：{selectedFile.name}
                           </span>
                         ) : null}
+                      </>
+                    ) : moldZipUploadEnabled ? (
+                      <>
+                        <input
+                          ref={moldZipInputRef}
+                          hidden
+                          type="file"
+                          accept=".zip,application/zip,application/x-zip-compressed"
+                          onChange={handleMoldZipFileChange}
+                        />
+                        <button
+                          className="gemini-tool-button icon-only"
+                          disabled={busy || moldZipUploading || !hasActionCredential}
+                          type="button"
+                          aria-label="上传模具 ZIP"
+                          title="上传模具 ZIP"
+                          onClick={handleMoldZipAttachClick}
+                        >
+                          {moldZipUploading ? <Loader2 className="spin" size={18} /> : <Paperclip size={19} />}
+                        </button>
+                        <span className="gemini-file-chip">模具 ZIP</span>
                       </>
                     ) : null}
                   </div>

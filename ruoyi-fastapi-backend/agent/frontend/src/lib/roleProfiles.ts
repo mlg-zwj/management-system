@@ -9,6 +9,8 @@ export type NormalizedRoleCapabilities = {
   outsourceManagement: boolean;
   warehouseQuery: boolean;
   supplierOrders: boolean;
+  moldZipUpload: boolean;
+  workOrderGeneration: boolean;
   proactiveConversation: boolean;
   workbenchLayout: string;
 };
@@ -37,6 +39,8 @@ const DEFAULT_CAPABILITIES: NormalizedRoleCapabilities = {
   outsourceManagement: false,
   warehouseQuery: false,
   supplierOrders: false,
+  moldZipUpload: false,
+  workOrderGeneration: false,
   proactiveConversation: false,
   workbenchLayout: "chat",
 };
@@ -99,8 +103,18 @@ const FALLBACK_ROLE_CAPABILITIES: Record<string, Partial<NormalizedRoleCapabilit
   processor: { proactiveConversation: true, workbenchLayout: "processor_task_board" },
   quality_user: { proactiveConversation: true, workbenchLayout: "quality_inspection" },
   quality: { proactiveConversation: true, workbenchLayout: "quality_inspection" },
-  production_planner: { proactiveConversation: true, workbenchLayout: "planning_overview" },
-  production_user: { proactiveConversation: true, workbenchLayout: "planning_overview" },
+  production_planner: {
+    moldZipUpload: true,
+    workOrderGeneration: true,
+    proactiveConversation: true,
+    workbenchLayout: "planning_overview",
+  },
+  production_user: {
+    moldZipUpload: true,
+    workOrderGeneration: true,
+    proactiveConversation: true,
+    workbenchLayout: "planning_overview",
+  },
 };
 
 const ROLE_LABELS: Record<string, string> = {
@@ -268,6 +282,11 @@ export function roleCapabilities(
         : merged.outsourceManagement,
     warehouseQuery: typeof source.warehouseQuery === "boolean" ? source.warehouseQuery : merged.warehouseQuery,
     supplierOrders: typeof source.supplierOrders === "boolean" ? source.supplierOrders : merged.supplierOrders,
+    moldZipUpload: typeof source.moldZipUpload === "boolean" ? source.moldZipUpload : merged.moldZipUpload,
+    workOrderGeneration:
+      typeof source.workOrderGeneration === "boolean"
+        ? source.workOrderGeneration
+        : merged.workOrderGeneration,
     proactiveConversation:
       typeof source.proactiveConversation === "boolean"
         ? source.proactiveConversation

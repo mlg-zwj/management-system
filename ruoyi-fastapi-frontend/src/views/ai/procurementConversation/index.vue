@@ -118,6 +118,12 @@ const warehouseNoticeError = ref("");
 let warehouseNoticeTimer = null;
 const caiGouBaseUrl = resolveCaiGouBaseUrl();
 const caiGouOrigin = computed(() => {
+  try {
+    return new URL(caiGouBaseUrl).origin;
+  } catch (error) {
+    return "*";
+  }
+});
 let handoffTimer = null;
 const AGENT_DEFAULT_PORT = "19081";
 const agentBaseUrl = resolveAgentBaseUrl(import.meta.env.VITE_AGENT_WEB_URL);
@@ -706,7 +712,8 @@ async function loadWarehouseNoticeList() {
       readStatus: "all",
       messageType: "business",
     });
-    warehouseNoticeList.value = (response?.rows || [])
+    const rows = response && Array.isArray(response.rows) ? response.rows : [];
+    warehouseNoticeList.value = rows
       .map(normalizeWarehouseNotice)
       .filter(isSupplierDeliveryNotice)
       .slice(0, 4);
@@ -734,11 +741,10 @@ async function markWarehouseNoticeRead(notice) {
 
 function buildDeliveryQuery(notice = {}) {
   const routeQuery = normalizeRouteQuery(notice.routeQuery);
-  const query = {
-    ...routeQuery,
+  const query = Object.assign({}, routeQuery, {
     from: routeQuery.from || "message",
     t: String(Date.now()),
-  };
+  });
   const deliveryId = routeQuery.deliveryId || notice.businessId;
   const deliveryNo = routeQuery.deliveryNo || notice.businessNo;
   if (deliveryId) {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -26,13 +27,44 @@ class ProcurementApiClient:
     def parse_design_file(self, file_path: str | Path, sheet_type: str) -> dict[str, Any]:
         path = Path(file_path)
         with path.open("rb") as file:
-            files = {"file": (path.name, file)}
+            files = {"file": (_display_filename(path.name), file)}
             return self._request(
                 "POST",
                 "/design/upload/parse",
                 data={"sheetType": sheet_type},
                 files=files,
             )
+
+    def upload_mold_repair_drawing(
+        self,
+        file_path: str | Path,
+        original_filename: str | None = None,
+    ) -> dict[str, Any]:
+        path = Path(file_path)
+        upload_filename = _display_filename(original_filename or path.name)
+        with path.open("rb") as file:
+            files = {"file": (upload_filename, file)}
+            return self._request("POST", "/design/upload/mold-repair", files=files)
+
+    def import_mold_zip(
+        self,
+        file_path: str | Path,
+        original_filename: str | None = None,
+    ) -> dict[str, Any]:
+        path = Path(file_path)
+        upload_filename = _display_filename(original_filename or path.name)
+        with path.open("rb") as file:
+            files = {"file": (upload_filename, file, "application/zip")}
+            return self._request("POST", "/system/mold/import-zip", files=files)
+
+    def get_mold_import_task(self, task_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/system/mold/import-task/{task_id}")
+
+    def list_work_order_candidates(self, **params: Any) -> dict[str, Any]:
+        return self._request("GET", "/production/workOrder/candidates", params=_clean(params))
+
+    def generate_work_orders(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/production/workOrder/generate", json=payload)
 
     def ai_check(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/design/upload/ai-check", json=payload)
@@ -236,3 +268,12 @@ def _idempotency_headers(idempotency_key: Any) -> dict[str, str]:
     if not key:
         return {}
     return {"Idempotency-Key": key, "x-idempotency-key": key}
+
+
+def _display_filename(filename: str | Path) -> str:
+    name = re.split(r"[\\/]", str(filename or ""))[-1].strip()
+    while True:
+        cleaned = re.sub(r"^[0-9a-fA-F]{32}_+", "", name)
+        if cleaned == name:
+            return cleaned or "design_upload"
+        name = cleaned

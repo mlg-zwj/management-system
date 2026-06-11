@@ -1,8 +1,9 @@
 param(
-    [string]$CaiGouRoot = $(Join-Path (Split-Path -Parent $PSScriptRoot) 'CAI_GOU'),
+    [Alias('AgentRoot')]
+    [string]$CaiGouRoot = $(Join-Path (Join-Path $PSScriptRoot 'ruoyi-fastapi-backend') 'agent'),
     [int]$CaiGouBackendPort = 19080,
     [int]$CaiGouFrontendPort = 19081,
-    [string]$CaiGouComposeProject = $(if ($env:CAIGOU_COMPOSE_PROJECT) { $env:CAIGOU_COMPOSE_PROJECT } else { 'platform1' }),
+    [string]$CaiGouComposeProject = $(if ($env:AGENT_COMPOSE_PROJECT) { $env:AGENT_COMPOSE_PROJECT } elseif ($env:CAIGOU_COMPOSE_PROJECT) { $env:CAIGOU_COMPOSE_PROJECT } else { 'agent' }),
     [string]$LanHost = $(if ($env:LAN_HOST) { $env:LAN_HOST } else { '' }),
     [switch]$SkipCaiGouApp
 )
@@ -199,13 +200,78 @@ function Test-PortListening {
     return $null -ne $connection
 }
 
+function Ensure-AgentEnvFile {
+    $envFile = Join-Path $CaiGouRoot '.env'
+    $example = Join-Path $CaiGouRoot '.env.example'
+    if (-not (Test-Path $envFile)) {
+        if (-not (Test-Path $example)) {
+            throw "Agent .env.example not found: $example"
+        }
+        Copy-Item -LiteralPath $example -Destination $envFile
+        Write-Host "created Agent .env from .env.example"
+    }
+
+    $content = Get-Content -LiteralPath $envFile -Raw
+    $updated = $content.
+        Replace(
+            'postgresql+asyncpg://platform1:platform1@localhost:19432/platform1',
+            'postgresql+asyncpg://agent:agent@localhost:19432/agent'
+        ).
+        Replace(
+            'postgresql+asyncpg://platform1_auth:platform1_auth@localhost:19433/platform1_auth',
+            'postgresql+asyncpg://agent_auth:agent_auth@localhost:19433/agent_auth'
+        )
+    if ($updated -ne $content) {
+        Set-Content -LiteralPath $envFile -Value $updated -Encoding UTF8
+        Write-Host 'updated Agent .env legacy database URLs'
+    }
+}
+
+function Ensure-AgentPython {
+    $python = Join-Path $CaiGouRoot '.venv\Scripts\python.exe'
+    if (Test-Path $python) {
+        return $python
+    }
+    Write-Host 'Agent .venv not found; running python -m uv sync --frozen...'
+    Invoke-CommandChecked `
+        -Name 'agent-uv-sync' `
+        -FilePath 'python' `
+        -ArgumentList @('-m', 'uv', 'sync', '--frozen') `
+        -WorkingDirectory $CaiGouRoot
+    if (-not (Test-Path $python)) {
+        throw "Agent .venv was not created: $python"
+    }
+    return $python
+}
+
+function Ensure-AgentFrontendDeps {
+    $frontendDir = Join-Path $CaiGouRoot 'frontend'
+    $nextBin = Join-Path $frontendDir 'node_modules\next\dist\bin\next'
+    if (Test-Path $nextBin) {
+        return $nextBin
+    }
+    Write-Host 'Agent frontend dependencies not found; running npm install...'
+    $npm = if (Test-Path 'D:\Nodejs\npm.cmd') { 'D:\Nodejs\npm.cmd' } else { 'npm.cmd' }
+    $npmCache = Join-Path $frontendDir '.npm-cache'
+    New-Item -ItemType Directory -Force -Path $npmCache | Out-Null
+    Invoke-CommandChecked `
+        -Name 'agent-npm-install' `
+        -FilePath $npm `
+        -ArgumentList @('install', '--cache', $npmCache) `
+        -WorkingDirectory $frontendDir
+    if (-not (Test-Path $nextBin)) {
+        throw "Agent frontend dependencies were not installed: $nextBin"
+    }
+    return $nextBin
+}
+
 function Start-CaiGouInfra {
     $compose = Join-Path $CaiGouRoot 'docker-compose.yml'
     if (-not (Test-Path $compose)) {
         throw "Agent docker-compose.yml not found: $compose"
     }
     Invoke-CommandChecked `
-        -Name 'caigou-compose-infra' `
+        -Name 'agent-compose-infra' `
         -FilePath 'docker' `
         -ArgumentList @('compose', '--project-name', $CaiGouComposeProject, '-f', $compose, 'up', '-d', 'db', 'auth_db', 'redis') `
         -WorkingDirectory $CaiGouRoot
@@ -213,48 +279,44 @@ function Start-CaiGouInfra {
 
 function Start-CaiGouApp {
     if ($SkipCaiGouApp) {
-        Write-Host 'CAI_GOU app startup skipped.'
+        Write-Host 'Agent app startup skipped.'
         return
     }
 
-    $python = Join-Path $CaiGouRoot '.venv\Scripts\python.exe'
-    if (-not (Test-Path $python)) {
-        throw "CAI_GOU .venv not found: $python. Please prepare dependencies once with python -m uv sync."
-    }
+    Ensure-AgentEnvFile
+    $python = Ensure-AgentPython
 
     Invoke-CommandChecked `
-        -Name 'caigou-alembic' `
+        -Name 'agent-alembic' `
         -FilePath $python `
         -ArgumentList @('-m', 'alembic', 'upgrade', 'head') `
         -WorkingDirectory $CaiGouRoot
 
     if (-not (Test-PortListening -Port $CaiGouBackendPort)) {
         Start-HiddenProcess `
-            -Name 'caigou-backend' `
+            -Name 'agent-backend' `
             -FilePath $python `
             -ArgumentList @('-m', 'uvicorn', 'backend.app.main:app', '--host', '0.0.0.0', '--port', [string]$CaiGouBackendPort) `
             -WorkingDirectory $CaiGouRoot
     }
-    Wait-Http -Name 'CAI_GOU backend' -Url "$ProcurementAiBaseUrl/health" -TimeoutSec 60
+    Wait-Http -Name 'Agent backend' -Url "$ProcurementAiBaseUrl/health" -TimeoutSec 60
 
     $frontendDir = Join-Path $CaiGouRoot 'frontend'
-    $nextBin = Join-Path $frontendDir 'node_modules\next\dist\bin\next'
-    if (-not (Test-Path $nextBin)) {
-        throw "CAI_GOU frontend dependencies not found: $nextBin. Please prepare dependencies once with npm install."
-    }
+    $nextBin = Ensure-AgentFrontendDeps
     $node = if (Test-Path 'D:\Nodejs\node.exe') { 'D:\Nodejs\node.exe' } else { 'node.exe' }
     if (-not (Test-PortListening -Port $CaiGouFrontendPort)) {
         Start-HiddenProcess `
-            -Name 'caigou-frontend' `
+            -Name 'agent-frontend' `
             -FilePath $node `
             -ArgumentList @($nextBin, 'dev', '--hostname', '0.0.0.0', '--port', [string]$CaiGouFrontendPort) `
             -WorkingDirectory $frontendDir `
             -Environment @{ NEXT_PUBLIC_API_BASE = $ProcurementAiBrowserBaseUrl }
     }
-    Wait-Http -Name 'CAI_GOU frontend' -Url "http://127.0.0.1:$CaiGouFrontendPort/chat" -TimeoutSec 90
+    Wait-Http -Name 'Agent frontend' -Url "http://127.0.0.1:$CaiGouFrontendPort/chat" -TimeoutSec 90
 }
 
 $state = [pscustomobject]@{
+    agentRoot = $CaiGouRoot
     caiGouRoot = $CaiGouRoot
     caiGouComposeProject = $CaiGouComposeProject
     procurementAiBaseUrl = $ProcurementAiBaseUrl
@@ -264,17 +326,32 @@ $state = [pscustomobject]@{
 }
 $state | ConvertTo-Json | Set-Content -Path (Join-Path $RuntimeDir 'compose_state.json') -Encoding UTF8
 
-Start-BatScript -Name 'management-redis' -ScriptPath (Join-Path $Root '0.redis_start.bat')
+if (-not (Test-PortListening -Port 6379)) {
+    Start-BatScript -Name 'management-redis' -ScriptPath (Join-Path $Root '0.redis_start.bat')
+}
+else {
+    Write-Host 'management Redis already listening: 127.0.0.1:6379'
+}
 Start-CaiGouInfra
-Wait-TcpPort -Name 'CAI_GOU Redis' -HostName '127.0.0.1' -Port 19379 -TimeoutSec 60
+Wait-TcpPort -Name 'Agent Redis' -HostName '127.0.0.1' -Port 19379 -TimeoutSec 60
 Start-CaiGouApp
-Start-BatScript -Name 'management-backend' -ScriptPath (Join-Path $Root '1.backend_start.bat')
+if (-not (Test-PortListening -Port 9099)) {
+    Start-BatScript -Name 'management-backend' -ScriptPath (Join-Path $Root '1.backend_start.bat')
+}
+else {
+    Write-Host 'management-system backend already listening: 127.0.0.1:9099'
+}
 Wait-TcpPort -Name 'management-system backend' -HostName '127.0.0.1' -Port 9099 -TimeoutSec 90
-Start-BatScript -Name 'management-frontend' -ScriptPath (Join-Path $Root '2.frontend_start.bat')
+if (-not (Test-PortListening -Port 80)) {
+    Start-BatScript -Name 'management-frontend' -ScriptPath (Join-Path $Root '2.frontend_start.bat')
+}
+else {
+    Write-Host 'management-system frontend already listening: 127.0.0.1:80'
+}
 Wait-TcpPort -Name 'management-system frontend' -HostName '127.0.0.1' -Port 80 -TimeoutSec 90
 
 Write-Host ''
 Write-Host 'All managed services started.'
 Write-Host 'management-system: http://127.0.0.1 or LAN address'
-Write-Host "CAI_GOU frontend: $ProcurementAiWebUrl"
-Write-Host "CAI_GOU backend LAN: $ProcurementAiBrowserBaseUrl"
+Write-Host "Agent frontend: $ProcurementAiWebUrl"
+Write-Host "Agent backend LAN: $ProcurementAiBrowserBaseUrl"

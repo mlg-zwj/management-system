@@ -6,6 +6,7 @@
  */
 
 import {
+  Fragment,
   FormEvent,
   useEffect,
   useMemo,
@@ -44,11 +45,15 @@ import {
   bootstrapProcurementApproval,
   confirmProcurementDesignImport,
   ensureRoleResidentSession,
-  ensureSupplierResidentSession,
-  listBuyerTaskReceiveSites,
+  generateProductionWorkOrders,
+  getProductionMoldZipImportTask,
+  importProductionMoldZip,
+  listProductionWorkOrderCandidates,
   openProcurementApprovalDetail,
   parseProcurementDesignUpload,
+  persistLocalSessionMessage,
   publishBuyerProcurementTaskInquiry,
+  listProcurementSuppliers,
   submitProcurementApprovalAction,
   submitProcurementQuotesToErp,
   submitProcurementReceiveSites,
@@ -56,12 +61,16 @@ import {
   type AttachmentRef,
   type BuyerQuoteNotification,
   type BuyerProcurementTask,
-  type BuyerReceiveSiteOption,
   type BuyerTaskAwardResult,
   type BuyerTaskRoutePreview,
   type DesignUploadSheetType,
+  type MoldZipImportTask,
+  type ProcurementSupplier,
   type ProcurementOrderAssignment,
   type ProcurementPurchaseOrder,
+  type ProductionWorkOrderCandidate,
+  type ProductionWorkOrderCandidateQuery,
+  type ProductionWorkOrderGenerateResult,
   type PublishBuyerInquiryResult,
   type ReceiveSiteAssignment,
   type StandardEvent,
@@ -70,32 +79,20 @@ import {
 import { localizeGeneratedMessage, t } from "@/lib/localization";
 import { useLocalSettings } from "@/lib/useLocalSettings";
 import type { LocalSettings } from "@/lib/localSettings";
-import {
-  normalizeRoleResidentKey,
-  roleCapabilities,
-  roleWorkbenchForRole,
-  type ApprovalProfile,
-} from "@/lib/roleProfiles";
 import { useSessionStore, type PendingSessionLaunch } from "@/stores/session";
 
 const DESIGN_UPLOAD_SHEET_TYPES: Array<{ value: DesignUploadSheetType; label: string }> = [
   { value: "hardware", label: "五金" },
   { value: "steel", label: "钢料" },
+  { value: "mold_repair", label: "修模改模" },
 ];
 
-type BuyerTaskReceiveSiteOption = BuyerReceiveSiteOption & {
-  value: string;
-  label: string;
-  aliases: string[];
-};
-
-const BUYER_RECEIVE_SITE_FALLBACKS: BuyerTaskReceiveSiteOption[] = [
+const BUYER_RECEIVE_SITES = [
   {
     value: "qingdao",
     label: "青岛",
     aliases: ["qingdao", "青岛", "qd"],
     receiveSiteId: 1,
-    receiveSiteName: "青岛",
     receiveSiteType: "factory",
     receiveAddressSnapshot: "青岛",
   },
@@ -104,11 +101,46 @@ const BUYER_RECEIVE_SITE_FALLBACKS: BuyerTaskReceiveSiteOption[] = [
     label: "江苏",
     aliases: ["jiangsu", "江苏", "js"],
     receiveSiteId: 2,
-    receiveSiteName: "江苏",
     receiveSiteType: "factory",
     receiveAddressSnapshot: "江苏",
   },
-];
+] as const;
+
+type BuyerReceiveSiteValue = (typeof BUYER_RECEIVE_SITES)[number]["value"];
+
+type ApprovalProfile = "design_manager" | "purchase_manager";
+
+type RoleCapabilities = {
+  designUpload: boolean;
+  approvalProfile: ApprovalProfile | null;
+  buyerTasks: boolean;
+  moldZipUpload?: boolean;
+  workOrderGeneration?: boolean;
+};
+
+const DEFAULT_ROLE_CAPABILITIES: RoleCapabilities = {
+  designUpload: false,
+  approvalProfile: null,
+  buyerTasks: false,
+};
+
+const ROLE_CAPABILITIES: Record<string, RoleCapabilities> = {
+  design_user: { designUpload: true, approvalProfile: null, buyerTasks: false },
+  designer: { designUpload: true, approvalProfile: null, buyerTasks: false },
+  design_staff: { designUpload: true, approvalProfile: null, buyerTasks: false },
+  design_manager: { designUpload: false, approvalProfile: "design_manager", buyerTasks: false },
+  design_approver: { designUpload: false, approvalProfile: "design_manager", buyerTasks: false },
+  design_supervisor: { designUpload: false, approvalProfile: "design_manager", buyerTasks: false },
+  purchase_manager: { designUpload: false, approvalProfile: "purchase_manager", buyerTasks: false },
+  purchase_supervisor: { designUpload: false, approvalProfile: "purchase_manager", buyerTasks: false },
+  purchase_user: { designUpload: false, approvalProfile: null, buyerTasks: true },
+  buyer: { designUpload: false, approvalProfile: null, buyerTasks: true },
+  production_planner: { designUpload: false, approvalProfile: null, buyerTasks: false, moldZipUpload: true, workOrderGeneration: true },
+  production_user: { designUpload: false, approvalProfile: null, buyerTasks: false, moldZipUpload: true, workOrderGeneration: true },
+  entrust_production_user: { designUpload: false, approvalProfile: null, buyerTasks: false, moldZipUpload: true, workOrderGeneration: true },
+  scheduling_planner: { designUpload: false, approvalProfile: null, buyerTasks: false, moldZipUpload: true, workOrderGeneration: true },
+  planner: { designUpload: false, approvalProfile: null, buyerTasks: false, moldZipUpload: true, workOrderGeneration: true },
+};
 
 type ApprovalTodoRow = {
   requestId: string;
@@ -117,6 +149,10 @@ type ApprovalTodoRow = {
   taskId?: string;
   sourceMode?: string;
 };
+
+function roleCapabilities(roleKey: string): RoleCapabilities {
+  return ROLE_CAPABILITIES[roleKey] ?? DEFAULT_ROLE_CAPABILITIES;
+}
 
 function approvalStateKey(profile: ApprovalProfile) {
   return profile === "purchase_manager" ? "purchase_manager_approval" : "design_order_transfer";
@@ -128,6 +164,26 @@ function approvalProfileLabel(profile: ApprovalProfile) {
 
 function designUploadSheetTypeLabel(value: DesignUploadSheetType) {
   return DESIGN_UPLOAD_SHEET_TYPES.find((item) => item.value === value)?.label ?? "五金";
+}
+
+function designUploadFileKindLabel(value: DesignUploadSheetType) {
+  return value === "mold_repair" ? "图纸" : "料单";
+}
+
+function designUploadActionLabel(value: DesignUploadSheetType) {
+  return `上传${designUploadSheetTypeLabel(value)}${designUploadFileKindLabel(value)}`;
+}
+
+function designUploadAccept(value: DesignUploadSheetType) {
+  return value === "mold_repair" ? ".dxf" : ".xls,.xlsx,.csv";
+}
+
+function designUploadSheetTypeForFile(file: File | null, fallback: DesignUploadSheetType) {
+  return file?.name.toLowerCase().endsWith(".dxf") ? "mold_repair" : fallback;
+}
+
+function normalizeRoleResidentKey(value: unknown) {
+  return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
 
 function isMissingSessionError(error: unknown) {
@@ -301,6 +357,785 @@ function getRecordArray(value: unknown): Record<string, unknown>[] {
   return Array.isArray(value)
     ? value.filter((item): item is Record<string, unknown> => Boolean(getRecord(item)))
     : [];
+}
+
+type MoldZipProgress = {
+  taskId: string | null;
+  moldId: number | string | null;
+  moldNo: string | null;
+  status: string;
+  currentStage: string | null;
+  currentPartNo: string | null;
+  totalJsonFiles: number;
+  skeletonCreatedCount: number;
+  processedPartCount: number;
+  successPartCount: number;
+  failedPartCount: number;
+  errorSummary: string | null;
+  zipFileName: string | null;
+};
+
+const MOLD_ZIP_PRE_FIRST_PART_STAGE_PERCENT: Record<string, number> = {
+  pending: 1,
+  uploading: 1,
+  preparing_workspace: 3,
+  resolving_json_root: 5,
+  collecting_json_files: 7,
+  building_sheet_index: 8,
+  building_nc_index: 9,
+  awaiting_first_part: 10,
+};
+
+const MOLD_ZIP_PART_ENRICHING_START_PERCENT = 10;
+const MOLD_ZIP_REQUIREMENT_SYNCING_START_PERCENT = 95;
+const MOLD_ZIP_REQUIREMENT_SYNCING_PERCENT = 99;
+
+const MOLD_ZIP_STAGE_LABELS: Record<string, string> = {
+  uploading: "上传 ZIP",
+  pending: "等待后台任务启动",
+  preparing_workspace: "准备导入工作区",
+  resolving_json_root: "识别零件 JSON 目录",
+  collecting_json_files: "收集零件 JSON 文件",
+  building_sheet_index: "建立工程表索引",
+  building_nc_index: "建立 NC 程序索引",
+  awaiting_first_part: "等待进入第一条零件补齐",
+  part_enriching: "逐零件补齐工艺与工时",
+  requirement_syncing: "共享物料同步",
+  completed: "全部完成",
+  partial_failed: "部分失败",
+  failed: "任务失败",
+};
+
+const MOLD_ZIP_STATUS_LABELS: Record<string, string> = {
+  uploading: "上传中",
+  pending: "导入中",
+  preparing_workspace: "导入中",
+  resolving_json_root: "导入中",
+  collecting_json_files: "导入中",
+  building_sheet_index: "导入中",
+  building_nc_index: "导入中",
+  awaiting_first_part: "导入中",
+  part_enriching: "导入中",
+  requirement_syncing: "同步物料",
+  completed: "导入成功",
+  partial_failed: "部分失败",
+  failed: "导入失败",
+};
+
+function moldZipTaskString(source: Record<string, unknown>, ...keys: string[]) {
+  for (const key of keys) {
+    const value = getString(source[key])?.trim();
+    if (value) {
+      return value;
+    }
+  }
+  return null;
+}
+
+function moldZipTaskNumber(source: Record<string, unknown>, ...keys: string[]) {
+  for (const key of keys) {
+    const value = getNumberLike(source[key]);
+    if (value !== null) {
+      return value;
+    }
+  }
+  return null;
+}
+
+function normalizeMoldZipProgress(
+  task: MoldZipImportTask | null | undefined,
+  fallback: Partial<MoldZipProgress> = {},
+): MoldZipProgress {
+  const source = (task ?? {}) as Record<string, unknown>;
+  const rawStatus = moldZipTaskString(source, "status") ?? fallback.status ?? "pending";
+  const currentStage =
+    moldZipTaskString(source, "currentStage", "current_stage") ?? fallback.currentStage ?? rawStatus;
+  const totalJsonFiles = moldZipTaskNumber(source, "totalJsonFiles", "total_json_files") ?? fallback.totalJsonFiles ?? 0;
+  const successPartCount =
+    moldZipTaskNumber(source, "successPartCount", "success_part_count") ?? fallback.successPartCount ?? 0;
+  const failedPartCount =
+    moldZipTaskNumber(source, "failedPartCount", "failed_part_count") ?? fallback.failedPartCount ?? 0;
+  const processedPartCount =
+    moldZipTaskNumber(source, "processedPartCount", "processed_part_count") ??
+    fallback.processedPartCount ??
+    successPartCount + failedPartCount;
+  const currentPartNo =
+    moldZipTaskString(source, "currentPartNo", "current_part_no") ?? fallback.currentPartNo ?? null;
+  const errorSummary = moldZipTaskString(source, "errorSummary", "error_summary") ?? fallback.errorSummary ?? null;
+  const status = resolveMoldZipImportStatus({
+    status: rawStatus,
+    currentStage,
+    currentPartNo,
+    totalJsonFiles,
+    processedPartCount,
+    successPartCount,
+    failedPartCount,
+    errorSummary,
+  });
+  const rawMoldId = source.moldId ?? source.mold_id ?? fallback.moldId ?? null;
+  const moldId = typeof rawMoldId === "string" || typeof rawMoldId === "number" ? rawMoldId : null;
+
+  return {
+    taskId: moldZipTaskString(source, "taskId", "task_id") ?? fallback.taskId ?? null,
+    moldId,
+    moldNo: moldZipTaskString(source, "moldNo", "mold_no") ?? fallback.moldNo ?? null,
+    status,
+    currentStage: resolveMoldZipImportStage({
+      status,
+      currentStage,
+      processedPartCount,
+      currentPartNo: currentPartNo ?? "",
+    }),
+    currentPartNo,
+    totalJsonFiles,
+    skeletonCreatedCount:
+      moldZipTaskNumber(source, "skeletonCreatedCount", "skeleton_created_count") ??
+      fallback.skeletonCreatedCount ??
+      0,
+    processedPartCount,
+    successPartCount,
+    failedPartCount,
+    errorSummary,
+    zipFileName:
+      moldZipTaskString(source, "zipFileName", "zip_file_name") ??
+      fallback.zipFileName ??
+      null,
+  };
+}
+
+function resolveMoldZipImportStatus(progress: Partial<MoldZipProgress>) {
+  const status = String(progress.status || "").trim();
+  const currentStage = String(progress.currentStage || "").trim();
+  const totalJsonFiles = getNumberLike(progress.totalJsonFiles) ?? 0;
+  const processedPartCount = getNumberLike(progress.processedPartCount) ?? 0;
+  const successPartCount = getNumberLike(progress.successPartCount) ?? 0;
+  const failedPartCount = getNumberLike(progress.failedPartCount) ?? 0;
+  const errorSummary = String(progress.errorSummary || "").trim();
+  const completedPartCount = successPartCount + failedPartCount;
+  const stillEnriching =
+    currentStage === "part_enriching" ||
+    currentStage === "awaiting_first_part" ||
+    Boolean(progress.currentPartNo);
+  const hasKnownUnfinishedParts = totalJsonFiles > 0 && completedPartCount < totalJsonFiles;
+
+  if (status === "completed" && hasKnownUnfinishedParts) {
+    return "part_enriching";
+  }
+
+  if (status === "partial_failed" && hasKnownUnfinishedParts && !errorSummary) {
+    return "part_enriching";
+  }
+
+  if (
+    status === "failed" &&
+    totalJsonFiles > 0 &&
+    processedPartCount < totalJsonFiles &&
+    failedPartCount <= 0 &&
+    !errorSummary
+  ) {
+    return "part_enriching";
+  }
+
+  if ((status === "completed" || status === "partial_failed") && stillEnriching && hasKnownUnfinishedParts) {
+    return "part_enriching";
+  }
+
+  return status;
+}
+
+function resolveMoldZipImportStage(progress: Partial<MoldZipProgress>) {
+  const currentStage = String(progress.currentStage || "").trim();
+  const status = resolveMoldZipImportStatus(progress);
+  if (
+    status === "part_enriching" &&
+    (currentStage === "completed" || currentStage === "partial_failed" || currentStage === "failed")
+  ) {
+    return "part_enriching";
+  }
+  if (currentStage) {
+    return currentStage;
+  }
+
+  if (status === "part_enriching") {
+    const processedPartCount = getNumberLike(progress.processedPartCount) ?? 0;
+    if (processedPartCount > 0 || progress.currentPartNo) {
+      return "part_enriching";
+    }
+    return "pending";
+  }
+
+  return status;
+}
+
+function moldZipProgressPercent(progress: MoldZipProgress) {
+  const status = resolveMoldZipImportStatus(progress);
+  const stage = resolveMoldZipImportStage(progress);
+  const totalJsonFiles = progress.totalJsonFiles;
+
+  if (status === "completed" || status === "partial_failed" || status === "failed") {
+    return 100;
+  }
+  if (stage === "requirement_syncing" || status === "requirement_syncing") {
+    return MOLD_ZIP_REQUIREMENT_SYNCING_PERCENT;
+  }
+  if (Object.prototype.hasOwnProperty.call(MOLD_ZIP_PRE_FIRST_PART_STAGE_PERCENT, stage)) {
+    return MOLD_ZIP_PRE_FIRST_PART_STAGE_PERCENT[stage];
+  }
+  if (stage === "part_enriching" || status === "part_enriching") {
+    if (totalJsonFiles <= 0) {
+      return MOLD_ZIP_PART_ENRICHING_START_PERCENT;
+    }
+    const completedPartCount = Math.max(
+      progress.processedPartCount,
+      progress.successPartCount + progress.failedPartCount,
+    );
+    const ratio = Math.min(1, Math.max(0, completedPartCount / totalJsonFiles));
+    const raw =
+      MOLD_ZIP_PART_ENRICHING_START_PERCENT +
+      ratio * (MOLD_ZIP_REQUIREMENT_SYNCING_START_PERCENT - MOLD_ZIP_PART_ENRICHING_START_PERCENT);
+    return Math.round(Math.min(MOLD_ZIP_REQUIREMENT_SYNCING_START_PERCENT, Math.max(10, raw)) * 10) / 10;
+  }
+  if (totalJsonFiles <= 0) {
+    return 0;
+  }
+  return Math.round(Math.min(99, Math.max(0, (progress.processedPartCount / totalJsonFiles) * 100)) * 10) / 10;
+}
+
+function moldZipStageLabel(progress: MoldZipProgress) {
+  return MOLD_ZIP_STAGE_LABELS[resolveMoldZipImportStage(progress)] ?? "-";
+}
+
+function moldZipStatusLabel(progress: MoldZipProgress) {
+  return MOLD_ZIP_STATUS_LABELS[resolveMoldZipImportStatus(progress)] ?? "导入中";
+}
+
+function formatMoldZipProgressPercent(percentage: number) {
+  if (percentage >= 100 || Number.isInteger(percentage)) {
+    return `${Math.round(percentage)}%`;
+  }
+  return `${percentage.toFixed(1)}%`;
+}
+
+function isMoldZipImportFinished(status: string | null | undefined) {
+  const resolvedStatus = resolveMoldZipImportStatus({ status: status ?? "" });
+  return resolvedStatus === "completed" || resolvedStatus === "partial_failed" || resolvedStatus === "failed";
+}
+
+function moldZipPollInterval(progress: MoldZipProgress) {
+  const status = resolveMoldZipImportStatus(progress);
+  const stage = resolveMoldZipImportStage(progress);
+  if (isMoldZipImportFinished(status)) {
+    return 0;
+  }
+  if (stage === "part_enriching") {
+    return 1500;
+  }
+  return 1500;
+}
+
+function ProductionMoldZipImportCard({
+  displayPercent,
+  progress,
+}: {
+  displayPercent: number;
+  progress: MoldZipProgress;
+}) {
+  const percentLabel = formatMoldZipProgressPercent(displayPercent);
+  const status = resolveMoldZipImportStatus(progress);
+  const isFinished = isMoldZipImportFinished(status);
+  const hasFailure = status === "failed" || status === "partial_failed";
+
+  return (
+    <section className="mold-zip-progress-card" data-status={status}>
+      <div className="mold-zip-progress-card__header">
+        <div>
+          <span>模具 ZIP 导入进度</span>
+          <strong>{progress.moldNo || progress.zipFileName || "模具 ZIP"}</strong>
+        </div>
+        <span className="mold-zip-progress-card__badge" data-status={status}>
+          {isFinished ? (
+            hasFailure ? (
+              <XCircle size={14} />
+            ) : (
+              <Check size={14} />
+            )
+          ) : (
+            <Loader2 className="spin" size={14} />
+          )}
+          {moldZipStatusLabel(progress)}
+        </span>
+      </div>
+      <div className="mold-zip-progress-card__progress" aria-label={`导入进度 ${percentLabel}`}>
+        <div className="mold-zip-progress-card__track">
+          <span style={{ width: `${displayPercent}%` }} />
+        </div>
+        <strong>{percentLabel}</strong>
+      </div>
+      <div className="mold-zip-progress-card__meta">
+        <div>
+          <span>当前阶段</span>
+          <strong>{moldZipStageLabel(progress)}</strong>
+        </div>
+        <div>
+          <span>当前零件</span>
+          <strong>{progress.currentPartNo || "-"}</strong>
+        </div>
+        <div>
+          <span>骨架落库</span>
+          <strong>
+            {progress.skeletonCreatedCount}/{progress.totalJsonFiles}
+          </strong>
+        </div>
+        <div>
+          <span>已补齐</span>
+          <strong>
+            {progress.successPartCount}/{progress.totalJsonFiles}
+          </strong>
+        </div>
+        <div>
+          <span>失败数</span>
+          <strong data-danger={progress.failedPartCount > 0}>{progress.failedPartCount}</strong>
+        </div>
+      </div>
+      {progress.errorSummary ? (
+        <div className="mold-zip-progress-card__alert" title={progress.errorSummary}>
+          {progress.errorSummary}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+type WorkOrderCandidateRow = {
+  partId: number;
+  projectNo: string;
+  moldId: number | null;
+  moldNo: string;
+  partNo: string;
+  partName: string;
+  partQuantity: number;
+  remainingQuantity: number;
+  processName: string;
+  operationCount: number;
+  bomVersion: string;
+  bomCount: number;
+  shortageItemCount: number;
+  ncProgramStatus: string;
+  ncProgramStatusLabel: string;
+  selectable: boolean;
+  blockReason: string;
+  simulatedPlanQuantity: number;
+};
+
+type WorkOrderGenerationMode = "inline";
+
+type WorkOrderGenerationPanelState = {
+  visible: boolean;
+  mode: WorkOrderGenerationMode;
+  loading: boolean;
+  submitting: boolean;
+  query: ProductionWorkOrderCandidateQuery;
+  candidates: WorkOrderCandidateRow[];
+  selectedPartIds: number[];
+  error: string | null;
+  result: ProductionWorkOrderGenerateResult | null;
+};
+
+type GeneratedWorkOrderCardState = {
+  visible: boolean;
+  result: ProductionWorkOrderGenerateResult | null;
+  query: ProductionWorkOrderCandidateQuery;
+};
+
+const EMPTY_WORK_ORDER_GENERATION_PANEL: WorkOrderGenerationPanelState = {
+  visible: false,
+  mode: "inline",
+  loading: false,
+  submitting: false,
+  query: {},
+  candidates: [],
+  selectedPartIds: [],
+  error: null,
+  result: null,
+};
+
+const EMPTY_GENERATED_WORK_ORDER_CARD: GeneratedWorkOrderCardState = {
+  visible: false,
+  result: null,
+  query: {},
+};
+
+function normalizeProductionWorkOrderCandidate(source: ProductionWorkOrderCandidate): WorkOrderCandidateRow | null {
+  const partId = getNumberLike(source.partId ?? source.part_id);
+  if (!partId) {
+    return null;
+  }
+  return {
+    partId,
+    projectNo: getString(source.projectNo ?? source.project_no) ?? "",
+    moldId: getNumberLike(source.moldId ?? source.mold_id),
+    moldNo: getString(source.moldNo ?? source.mold_no) ?? "",
+    partNo: getString(source.partNo ?? source.part_no) ?? "",
+    partName: getString(source.partName ?? source.part_name) ?? "",
+    partQuantity: getNumberLike(source.partQuantity ?? source.part_quantity) ?? 0,
+    remainingQuantity: getNumberLike(source.remainingQuantity ?? source.remaining_quantity) ?? 0,
+    processName: getString(source.processName ?? source.process_name) ?? "",
+    operationCount: getNumberLike(source.operationCount ?? source.operation_count) ?? 0,
+    bomVersion: getString(source.bomVersion ?? source.bom_version) ?? "",
+    bomCount: getNumberLike(source.bomCount ?? source.bom_count) ?? 0,
+    shortageItemCount: getNumberLike(source.shortageItemCount ?? source.shortage_item_count) ?? 0,
+    ncProgramStatus: getString(source.ncProgramStatus ?? source.nc_program_status) ?? "",
+    ncProgramStatusLabel: getString(source.ncProgramStatusLabel ?? source.nc_program_status_label) ?? "",
+    selectable: Boolean(source.selectable),
+    blockReason:
+      getString(source.blockReason ?? source.block_reason) ??
+      getString(source.simulatedBlockReason ?? source.simulated_block_reason) ??
+      "",
+    simulatedPlanQuantity: getNumberLike(source.simulatedPlanQuantity ?? source.simulated_plan_quantity) ?? 0,
+  };
+}
+
+function workOrderGenerationIntent(content: string) {
+  const text = content.trim();
+  if (!text) {
+    return false;
+  }
+  return /(下|生成|创建|新增|开|发|下达).{0,8}(生产)?工单|工单.{0,8}(生成|下达|创建|批量|全选|可下)/.test(text);
+}
+
+function workOrderGenerationIntentMode(content: string): "preview" | "direct" | null {
+  if (!workOrderGenerationIntent(content)) {
+    return null;
+  }
+  const text = content.trim();
+  if (/(直接|自动|全部|全量|立刻|马上|帮我|给我).{0,8}(下|生成|创建|下达).{0,8}(生产)?工单|工单.{0,8}(直接|自动|全部|全量|马上|立刻).{0,8}(下达|生成|创建)/.test(text)) {
+    return "direct";
+  }
+  return "preview";
+}
+
+function extractWorkOrderCandidateQuery(content: string, fallbackMoldNo?: string | null): ProductionWorkOrderCandidateQuery {
+  const text = content.trim();
+  const moldMatch = text.match(/[A-Za-z]\d{4,}[A-Za-z0-9]*(?:-[A-Za-z0-9]+)?/);
+  const moldNo = moldMatch?.[0] ?? fallbackMoldNo ?? "";
+  return moldNo ? { moldNo } : {};
+}
+
+function workOrderGenerationStats(candidates: WorkOrderCandidateRow[]) {
+  const selectable = candidates.filter((item) => item.selectable);
+  const blocked = candidates.filter((item) => !item.selectable);
+  const reasonSummary = blocked.reduce<Record<string, number>>((summary, item) => {
+    const reason = item.blockReason || "未满足生成条件";
+    summary[reason] = (summary[reason] ?? 0) + 1;
+    return summary;
+  }, {});
+  return {
+    total: candidates.length,
+    selectableCount: selectable.length,
+    blockedCount: blocked.length,
+    reasonSummary,
+  };
+}
+
+function formatWorkOrderReasonSummary(summary: Record<string, number>) {
+  const entries = Object.entries(summary);
+  if (!entries.length) {
+    return "当前结果均可生成";
+  }
+  return entries.map(([reason, count]) => `${reason}${count > 1 ? `${count}个` : ""}`).join("，");
+}
+
+function generatedDetailsOf(result: ProductionWorkOrderGenerateResult | null) {
+  if (!result) {
+    return [];
+  }
+  return result.generatedDetails ?? result.generated_details ?? [];
+}
+
+function skippedDetailsOf(result: ProductionWorkOrderGenerateResult | null) {
+  if (!result) {
+    return [];
+  }
+  return result.skippedDetails ?? result.skipped_details ?? [];
+}
+
+function generatedWorkOrderDetailsOf(result: ProductionWorkOrderGenerateResult | null) {
+  return generatedDetailsOf(result).filter((item) => item && typeof item === "object");
+}
+
+function workOrderGenerateCount(result: ProductionWorkOrderGenerateResult | null, key: string, snakeKey: string) {
+  if (!result) {
+    return 0;
+  }
+  return getNumberLike(result[key] ?? result[snakeKey]) ?? 0;
+}
+
+function workOrderDetailText(item: Record<string, unknown>, ...keys: string[]) {
+  for (const key of keys) {
+    const value = getString(item[key]);
+    if (value) {
+      return value;
+    }
+  }
+  return "";
+}
+
+function workOrderNumbersFromResult(result: ProductionWorkOrderGenerateResult | null) {
+  return generatedWorkOrderDetailsOf(result)
+    .map((item) => workOrderDetailText(item, "orderNo", "order_no", "workOrderNo", "work_order_no", "workOrderCode", "work_order_code"))
+    .filter(Boolean);
+}
+
+function formatGeneratedWorkOrderNumbers(result: ProductionWorkOrderGenerateResult | null) {
+  const orderNos = Array.from(new Set(workOrderNumbersFromResult(result)));
+  if (!orderNos.length) {
+    return "后端未返回工单编号";
+  }
+  if (orderNos.length === 1) {
+    return `工单编号为 ${orderNos[0]}`;
+  }
+  return `工单编号为 ${orderNos[0]} 到 ${orderNos[orderNos.length - 1]}，共 ${orderNos.length} 张`;
+}
+
+function workOrderBlockCategory(row: WorkOrderCandidateRow) {
+  const text = `${row.blockReason} ${row.ncProgramStatus} ${row.ncProgramStatusLabel} ${row.bomVersion}`.toLowerCase();
+  if (/nc|程序|加工程序|刀路|program/.test(text)) {
+    return "缺程序";
+  }
+  if (/缺料|物料|齐套|bom|库存|shortage|material/.test(text)) {
+    return "缺料";
+  }
+  return "其他原因";
+}
+
+function blockedWorkOrderReasonMessage(candidates: WorkOrderCandidateRow[]) {
+  if (!candidates.length) {
+    return "没可下工单：没有查询到可分析的零件数据。";
+  }
+  const blockedRows = candidates.filter((item) => !item.selectable);
+  const rows = blockedRows.length ? blockedRows : candidates;
+  const categorySummary = rows.reduce<Record<string, number>>((summary, row) => {
+    const category = workOrderBlockCategory(row);
+    summary[category] = (summary[category] ?? 0) + 1;
+    return summary;
+  }, {});
+  const detailSummary = rows.reduce<Record<string, number>>((summary, row) => {
+    const reason = row.blockReason || row.ncProgramStatusLabel || "未满足生成条件";
+    summary[reason] = (summary[reason] ?? 0) + 1;
+    return summary;
+  }, {});
+  const categoryText = Object.entries(categorySummary)
+    .map(([reason, count]) => `${reason} ${count} 个`)
+    .join("，");
+  const detailText = Object.entries(detailSummary)
+    .slice(0, 5)
+    .map(([reason, count]) => `${reason}${count > 1 ? ` ${count} 个` : ""}`)
+    .join("；");
+  return `没可下工单：${categoryText || "未满足生成条件"}。${detailText ? `具体原因：${detailText}。` : ""}`;
+}
+
+function ProductionWorkOrderGenerationCard({
+  state,
+  onRefresh,
+  onToggle,
+  onToggleAll,
+  onSubmit,
+}: {
+  state: WorkOrderGenerationPanelState;
+  onRefresh: () => void;
+  onToggle: (partId: number) => void;
+  onToggleAll: () => void;
+  onSubmit: () => void;
+}) {
+  const stats = workOrderGenerationStats(state.candidates);
+  const selectedSet = new Set(state.selectedPartIds);
+  const selectableIds = state.candidates.filter((item) => item.selectable).map((item) => item.partId);
+  const allSelected = selectableIds.length > 0 && selectableIds.every((partId) => selectedSet.has(partId));
+  const restoredResultOnly = Boolean(state.result) && !state.loading && state.candidates.length === 0;
+  const generatedCount = workOrderGenerateCount(state.result, "generatedWorkOrderCount", "generated_work_order_count");
+  const skippedCount = workOrderGenerateCount(state.result, "skippedPartCount", "skipped_part_count");
+  const partialCount = workOrderGenerateCount(
+    state.result,
+    "partialGeneratedPartCount",
+    "partial_generated_part_count",
+  );
+  const queryText = [state.query.moldNo, state.query.partNo, state.query.partName].filter(Boolean).join(" / ");
+  return (
+    <section className="work-order-generation-card">
+      <div className="work-order-generation-card__header">
+        <div>
+          <span>生产工单生成</span>
+          <strong>{queryText || "全部候选零件"}</strong>
+        </div>
+        <button disabled={state.loading || state.submitting} type="button" onClick={onRefresh}>
+          {state.loading ? <Loader2 className="spin" size={14} /> : <RefreshCw size={14} />}
+          <span>刷新</span>
+        </button>
+      </div>
+
+      {!restoredResultOnly ? (
+        <div className="work-order-generation-card__stats">
+          <div>
+            <span>候选零件</span>
+            <strong>{stats.total}</strong>
+          </div>
+          <div>
+            <span>可生成</span>
+            <strong>{stats.selectableCount}</strong>
+          </div>
+          <div>
+            <span>不可生成</span>
+            <strong data-danger={stats.blockedCount > 0}>{stats.blockedCount}</strong>
+          </div>
+          <div>
+            <span>已勾选</span>
+            <strong>{state.selectedPartIds.length}</strong>
+          </div>
+        </div>
+      ) : null}
+
+      {state.error ? <div className="work-order-generation-card__alert">{state.error}</div> : null}
+      {!state.error && stats.blockedCount > 0 ? (
+        <div className="work-order-generation-card__note">{formatWorkOrderReasonSummary(stats.reasonSummary)}</div>
+      ) : null}
+
+      {!restoredResultOnly ? (
+        <div className="work-order-generation-card__toolbar">
+          <button disabled={state.loading || state.submitting || selectableIds.length === 0} type="button" onClick={onToggleAll}>
+            {allSelected ? "取消全选" : "全选可生成"}
+          </button>
+          <button
+            className="work-order-generation-card__primary"
+            disabled={state.loading || state.submitting || state.selectedPartIds.length === 0}
+            type="button"
+            onClick={onSubmit}
+          >
+            {state.submitting ? <Loader2 className="spin" size={14} /> : <Check size={14} />}
+            <span>批量生成工单</span>
+          </button>
+        </div>
+      ) : null}
+
+      {!restoredResultOnly ? <div className="work-order-generation-card__table" aria-busy={state.loading}>
+        <div className="work-order-generation-card__row" data-header="true">
+          <span></span>
+          <span>模具 / 零件</span>
+          <span>NC</span>
+          <span>物料</span>
+          <span>结果</span>
+        </div>
+        {state.loading ? (
+          <div className="work-order-generation-card__empty">
+            <Loader2 className="spin" size={16} />
+            <span>正在读取候选零件</span>
+          </div>
+        ) : state.candidates.length > 0 ? (
+          state.candidates.slice(0, 80).map((row) => (
+            <div className="work-order-generation-card__row" data-disabled={!row.selectable} key={row.partId}>
+              <label>
+                <input
+                  checked={selectedSet.has(row.partId)}
+                  disabled={!row.selectable || state.submitting}
+                  type="checkbox"
+                  onChange={() => onToggle(row.partId)}
+                />
+              </label>
+              <span title={`${row.moldNo} / ${row.partNo} ${row.partName}`}>
+                <strong>{row.partNo || "-"}</strong>
+                <small>{row.moldNo || "-"} · {row.partName || "-"}</small>
+              </span>
+              <span>{row.ncProgramStatusLabel || (row.ncProgramStatus === "ready" ? "齐全" : "-")}</span>
+              <span>
+                {row.bomCount > 0 && row.shortageItemCount <= 0 ? "已齐套" : row.blockReason || row.bomVersion || "-"}
+              </span>
+              <span>{row.selectable ? `可生成${row.simulatedPlanQuantity || row.remainingQuantity || 1}件` : row.blockReason || "不可生成"}</span>
+            </div>
+          ))
+        ) : (
+          <div className="work-order-generation-card__empty">未查询到可分析的零件数据</div>
+        )}
+      </div> : null}
+
+      {state.candidates.length > 80 ? (
+        <div className="work-order-generation-card__note">当前卡片显示前 80 条，批量生成仍按已勾选项提交。</div>
+      ) : null}
+
+      {state.result ? (
+        <div className="work-order-generation-card__result">
+          <strong>
+            已生成 {generatedCount} 张工单
+            {partialCount > 0 ? `，部分齐套 ${partialCount} 个` : ""}
+            {skippedCount > 0 ? `，跳过 ${skippedCount} 个` : ""}
+          </strong>
+          {generatedDetailsOf(state.result).slice(0, 4).map((item, index) => {
+            const orderNo = getString(item.orderNo) ?? getString(item.order_no) ?? "新工单";
+            const moldNo = getString(item.moldNo) ?? getString(item.mold_no) ?? state.query.moldNo ?? "";
+            const partNo = getString(item.partNo) ?? getString(item.part_no) ?? "-";
+            return (
+              <span key={`generated-${index}`}>
+                {orderNo} · {moldNo ? `${moldNo} · ` : ""}{partNo}
+              </span>
+            );
+          })}
+          {skippedDetailsOf(state.result).slice(0, 4).map((item, index) => (
+            <span data-danger="true" key={`skipped-${index}`}>
+              {getString(item.partNo) ?? getString(item.part_no) ?? "-"}：{getString(item.reason) ?? "未生成"}
+            </span>
+          ))}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function GeneratedWorkOrdersCard({ state }: { state: GeneratedWorkOrderCardState }) {
+  const result = state.result;
+  const details = generatedWorkOrderDetailsOf(result);
+  const generatedCount = workOrderGenerateCount(result, "generatedWorkOrderCount", "generated_work_order_count");
+  const skippedCount = workOrderGenerateCount(result, "skippedPartCount", "skipped_part_count");
+  const queryText = [state.query.moldNo, state.query.partNo, state.query.partName].filter(Boolean).join(" / ");
+  return (
+    <section className="generated-work-orders-card">
+      <div className="generated-work-orders-card__header">
+        <div>
+          <span>生产工单</span>
+          <strong>{queryText || "本次下达结果"}</strong>
+        </div>
+        <span>{generatedCount} 张工单{skippedCount > 0 ? `，跳过 ${skippedCount} 个` : ""}</span>
+      </div>
+      <div className="generated-work-orders-card__list">
+        {details.length ? (
+          details.slice(0, 12).map((item, index) => {
+            const orderNo = workOrderDetailText(item, "orderNo", "order_no", "workOrderNo", "work_order_no", "workOrderCode", "work_order_code");
+            const partNo = workOrderDetailText(item, "partNo", "part_no");
+            const partName = workOrderDetailText(item, "partName", "part_name");
+            const moldNo = workOrderDetailText(item, "moldNo", "mold_no") || state.query.moldNo || "";
+            const quantity =
+              getNumberLike(item.planQuantity ?? item.plan_quantity ?? item.quantity ?? item.qty) ??
+              getNumberLike(item.generatedQuantity ?? item.generated_quantity);
+            return (
+              <article className="generated-work-orders-card__item" key={`${orderNo || "order"}:${index}`}>
+                <strong>{orderNo || "新工单"}</strong>
+                <div>
+                  <span>{partNo || "-"}</span>
+                  <span>{partName || "未返回零件名称"}</span>
+                </div>
+                <small>
+                  {moldNo ? `模具 ${moldNo}` : "模具 -"}
+                  {quantity ? ` · 数量 ${quantity}` : ""}
+                </small>
+              </article>
+            );
+          })
+        ) : (
+          <div className="generated-work-orders-card__empty">后端未返回可展示的工单明细。</div>
+        )}
+      </div>
+      {details.length > 12 ? (
+        <div className="generated-work-orders-card__note">当前卡片显示前 12 张工单。</div>
+      ) : null}
+    </section>
+  );
 }
 
 function interactionValuePayload(value: unknown): Record<string, unknown> {
@@ -823,28 +1658,6 @@ function getSupplierResidentOrderTimelineItems(
   return Array.from(byId.values()).sort((left, right) => left.seq - right.seq);
 }
 
-function prioritizeSupplierOrderItems(
-  items: SupplierOrderTimelineItem[],
-  supplierOrderId: string,
-): SupplierOrderTimelineItem[] {
-  const targetId = supplierOrderId.trim();
-  if (!targetId) {
-    return items;
-  }
-  const firstSeq = items.reduce((min, item) => Math.min(min, item.seq), Number.MAX_SAFE_INTEGER);
-  return items.map((item) =>
-    item.id === targetId ? { ...item, seq: firstSeq - 1 } : item,
-  ).sort((left, right) => {
-    if (left.id === targetId && right.id !== targetId) {
-      return -1;
-    }
-    if (right.id === targetId && left.id !== targetId) {
-      return 1;
-    }
-    return left.seq - right.seq;
-  });
-}
-
 function getBuyerQuoteTimelineItems(
   sessionState: Record<string, unknown> | undefined,
   events: StandardEvent[],
@@ -1123,7 +1936,7 @@ function buildEventMessages(events: StandardEvent[], settings: LocalSettings): C
             role === "assistant"
               ? assistantContent(event.payload)
               : getString(event.payload.content) ?? "",
-          meta: role === "user" ? userMeta : assistantMeta,
+          meta: getString(event.payload.meta) ?? (role === "user" ? userMeta : assistantMeta),
           reasoningContent:
             role === "assistant"
               ? getString(event.payload.reasoningContent) ??
@@ -1317,15 +2130,15 @@ function isVisibleBuyerProcurementTask(task: BuyerProcurementTask) {
 
 function BuyerProcurementWorkbenchPanel({
   busy,
+  fallbackSuppliers,
   quoteItems,
-  receiveSites,
   taskItems,
   onOpenQuote,
   onPublishTask,
 }: {
   busy: boolean;
+  fallbackSuppliers: ProcurementSupplier[];
   quoteItems: BuyerQuoteTimelineItem[];
-  receiveSites: BuyerTaskReceiveSiteOption[];
   taskItems: BuyerProcurementTaskTimelineItem[];
   onOpenQuote: (notification: BuyerQuoteNotification) => void;
   onPublishTask: (task: BuyerProcurementTask, groups: Record<string, unknown>[]) => void;
@@ -1361,7 +2174,7 @@ function BuyerProcurementWorkbenchPanel({
           <div className="buyer-workbench-task-list">
             {taskItems.map((item) => {
               const details = taskDetails(item.task);
-              const groups = taskSplitGroups(item.task);
+              const suppliers = taskSupplierPool(item.task, fallbackSuppliers);
               const label = buyerProcurementTaskLabel(item.task);
               return (
                 <button
@@ -1375,7 +2188,7 @@ function BuyerProcurementWorkbenchPanel({
                 >
                   <strong>{label}</strong>
                   <span>{details.length} 条明细</span>
-                  <span>{groups.length} 个固定分组</span>
+                  <span>{suppliers.length > 0 ? `${suppliers.length} 家候选供应商` : "暂无候选供应商"}</span>
                 </button>
               );
             })}
@@ -1383,13 +2196,13 @@ function BuyerProcurementWorkbenchPanel({
           {openTaskItem ? (
             <BuyerProcurementTaskPanel
               busy={busy}
+              fallbackSuppliers={fallbackSuppliers}
               key={openTaskItem.id}
-              receiveSites={receiveSites}
               task={openTaskItem.task}
               onPublish={onPublishTask}
             />
           ) : (
-            <div className="buyer-workbench-empty">请选择订单号查看拆单分组和收货地区。</div>
+            <div className="buyer-workbench-empty">请选择订单号查看拆单和供应商范围。</div>
           )}
         </div>
       ) : null}
@@ -1578,108 +2391,93 @@ function taskDetails(task: BuyerProcurementTask): Record<string, unknown>[] {
     : [];
 }
 
-function normalizeBuyerReceiveSiteOption(
-  option: BuyerReceiveSiteOption,
-  index: number,
-): BuyerTaskReceiveSiteOption | null {
-  const receiveSiteName = plainText(option.receiveSiteName, "").trim();
-  if (!receiveSiteName) {
-    return null;
-  }
-  const receiveSiteId = option.receiveSiteId ?? receiveSiteName;
-  const value = String(receiveSiteId ?? receiveSiteName ?? index);
-  const receiveSiteType = option.receiveSiteType ?? null;
-  const receiveAddressSnapshot = option.receiveAddressSnapshot?.trim() || receiveSiteName;
-  const siteCode = option.siteCode?.trim() || null;
-  const siteTypeLabel = option.siteTypeLabel?.trim() || null;
-  const aliases = [value, receiveSiteName, receiveAddressSnapshot, siteCode, receiveSiteType]
-    .filter((item): item is string => Boolean(item))
-    .map((item) => item.toLowerCase());
+function taskSuppliers(task: BuyerProcurementTask): Record<string, unknown>[] {
+  return Array.isArray(task.candidateSuppliers)
+    ? task.candidateSuppliers.filter((item): item is Record<string, unknown> => Boolean(getRecord(item)))
+    : [];
+}
+
+function procurementSupplierCandidate(supplier: ProcurementSupplier): Record<string, unknown> {
   return {
-    receiveSiteId,
-    receiveSiteName,
-    receiveSiteType,
-    receiveAddressSnapshot,
-    siteCode,
-    siteTypeLabel,
-    value,
-    label: siteTypeLabel ? `${receiveSiteName} (${siteTypeLabel})` : receiveSiteName,
-    aliases,
+    source: "procurement_supplier_master",
+    externalSupplierId: supplier.externalSupplierId ?? null,
+    supplierId: supplier.externalSupplierId ?? null,
+    supplierCode: supplier.supplierCode,
+    supplierName: supplier.supplierName,
+    authUserId: supplier.authUserId ?? null,
+    supplierAuthUserId: supplier.authUserId ?? null,
+    category: supplier.category ?? null,
+    region: supplier.region ?? null,
+    supplierRank: supplier.supplierRank ?? null,
   };
 }
 
-function normalizeBuyerReceiveSiteOptions(options: BuyerReceiveSiteOption[]): BuyerTaskReceiveSiteOption[] {
-  const sites: BuyerTaskReceiveSiteOption[] = [];
-  const seen = new Set<string>();
-  for (const [index, option] of options.entries()) {
-    const site = normalizeBuyerReceiveSiteOption(option, index);
-    if (!site || seen.has(site.value)) {
-      continue;
-    }
-    seen.add(site.value);
-    sites.push(site);
-  }
-  return sites.length > 0 ? sites : BUYER_RECEIVE_SITE_FALLBACKS;
+function fallbackSupplierCandidates(suppliers: ProcurementSupplier[]): Record<string, unknown>[] {
+  return suppliers
+    .filter((supplier) => supplier.isActive && supplier.status !== "inactive")
+    .map(procurementSupplierCandidate);
 }
 
-function selectedReceiveSite(value: string, receiveSites: BuyerTaskReceiveSiteOption[]) {
-  return (
-    receiveSites.find((site) => site.value === value) ??
-    receiveSites[0] ??
-    BUYER_RECEIVE_SITE_FALLBACKS[0]
-  );
+function selectedReceiveSite(value: BuyerReceiveSiteValue) {
+  return BUYER_RECEIVE_SITES.find((site) => site.value === value) ?? BUYER_RECEIVE_SITES[0];
 }
 
 function normalizeRegion(value: unknown) {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
 
-function receiveSiteValueFromGroup(
-  group: Record<string, unknown>,
-  receiveSites: BuyerTaskReceiveSiteOption[],
-): string {
-  const receiveSiteId = group.receiveSiteId;
-  if (receiveSiteId !== undefined && receiveSiteId !== null && receiveSiteId !== "") {
-    const matchedById = receiveSites.find((site) => String(site.receiveSiteId) === String(receiveSiteId));
-    if (matchedById) {
-      return matchedById.value;
-    }
+function supplierMatchesReceiveSite(
+  supplier: Record<string, unknown>,
+  receiveSite: BuyerReceiveSiteValue,
+) {
+  const region = normalizeRegion(supplier.region ?? supplier.receiveSiteName ?? supplier.receiveAddressSnapshot);
+  if (!region || region === "??" || region === "-") {
+    return true;
   }
-  const source = normalizeRegion(
-    group.receiveSiteName ?? group.receiveAddressSnapshot ?? group.region ?? group.area,
-  );
-  if (source) {
-    const matched = receiveSites.find(
-      (site) =>
-        source.includes(site.value) ||
-        source.includes(site.receiveSiteName.toLowerCase()) ||
-        source.includes(site.label.toLowerCase()) ||
-        site.aliases.some((alias) => source.includes(alias)),
-    );
-    if (matched) {
-      return matched.value;
-    }
-  }
-  return receiveSites[0]?.value ?? BUYER_RECEIVE_SITE_FALLBACKS[0].value;
+  return selectedReceiveSite(receiveSite).aliases.some((alias) => region.includes(alias));
 }
 
-function splitGroupKey(group: Record<string, unknown>, index: number) {
+function suppliersForReceiveSite(
+  suppliers: Record<string, unknown>[],
+  receiveSite: BuyerReceiveSiteValue,
+) {
+  const matched = suppliers.filter((supplier) => supplierMatchesReceiveSite(supplier, receiveSite));
+  return matched.length > 0 ? matched : suppliers;
+}
+
+function taskSupplierPool(
+  task: BuyerProcurementTask,
+  fallbackSuppliers: ProcurementSupplier[],
+  receiveSite: BuyerReceiveSiteValue = "qingdao",
+): Record<string, unknown>[] {
+  const suppliers = taskSuppliers(task);
+  return suppliersForReceiveSite(
+    suppliers.length > 0 ? suppliers : fallbackSupplierCandidates(fallbackSuppliers),
+    receiveSite,
+  );
+}
+
+function supplierKey(supplier: Record<string, unknown>, index: number) {
   return String(
-    group.groupKey ??
-      group.erpGroupKey ??
-      group.erpSplitGroupId ??
-      group.erpGroupId ??
-      group.groupNo ??
-      group.groupName ??
+    supplier.supplierCode ??
+      supplier.externalSupplierId ??
+      supplier.supplierId ??
+      supplier.partnerId ??
+      supplier.supplierName ??
       index,
   );
 }
 
-function splitGroupName(group: Record<string, unknown>, index: number) {
-  return plainText(group.groupName ?? group.name ?? group.groupNo, `拆单分组 ${index + 1}`);
+function supplierLabel(supplier: Record<string, unknown>, index: number) {
+  const code = plainText(supplier.supplierCode ?? supplier.supplierId ?? supplier.externalSupplierId, "");
+  const name = plainText(supplier.supplierName ?? supplier.partnerName ?? supplier.name, `供应商 ${index + 1}`);
+  return code ? `${code} / ${name}` : name;
 }
 
-function taskSplitGroups(task: BuyerProcurementTask): Record<string, unknown>[] {
+function taskSplitGroups(
+  task: BuyerProcurementTask,
+  suppliers: Record<string, unknown>[] = taskSuppliers(task),
+): Record<string, unknown>[] {
   const groups = Array.isArray(task.splitGroups)
     ? task.splitGroups.filter((item): item is Record<string, unknown> => Boolean(getRecord(item)))
     : [];
@@ -1691,86 +2489,82 @@ function taskSplitGroups(task: BuyerProcurementTask): Record<string, unknown>[] 
       groupKey: "group-1",
       groupName: "默认拆单分组",
       detailIndexes: taskDetails(task).map((_, index) => index),
+      suppliers,
     },
   ];
 }
 
-function splitGroupDetailCount(group: Record<string, unknown>, allDetails: Record<string, unknown>[]) {
-  const groupDetails = getRecordArray(group.details);
-  if (groupDetails.length > 0) {
-    return groupDetails.length;
-  }
-  return Array.isArray(group.detailIndexes) ? group.detailIndexes.length : allDetails.length;
-}
-
-function initialGroupReceiveSites(
-  groups: Record<string, unknown>[],
-  receiveSites: BuyerTaskReceiveSiteOption[],
-) {
-  return Object.fromEntries(
-    groups.map((group, index) => [splitGroupKey(group, index), receiveSiteValueFromGroup(group, receiveSites)]),
-  );
-}
-
 function BuyerProcurementTaskPanel({
   busy,
-  receiveSites,
+  fallbackSuppliers,
   task,
   onPublish,
 }: {
   busy: boolean;
-  receiveSites: BuyerTaskReceiveSiteOption[];
+  fallbackSuppliers?: ProcurementSupplier[];
   task: BuyerProcurementTask;
   onPublish: (task: BuyerProcurementTask, groups: Record<string, unknown>[]) => void;
 }) {
   const details = taskDetails(task);
-  const groups = taskSplitGroups(task);
-  const receiveSiteOptions = receiveSites.length > 0 ? receiveSites : BUYER_RECEIVE_SITE_FALLBACKS;
-  const groupSelectionKey = groups
-    .map((group, index) => `${splitGroupKey(group, index)}:${plainText(group.receiveSiteName)}`)
-    .join("|");
-  const receiveSitesKey = receiveSiteOptions.map((site) => site.value).join("|");
-  const [groupReceiveSites, setGroupReceiveSites] = useState<Record<string, string>>(
-    () => initialGroupReceiveSites(groups, receiveSiteOptions),
+  const taskCandidateSuppliers = taskSuppliers(task);
+  const [receiveSite, setReceiveSite] = useState<BuyerReceiveSiteValue>("qingdao");
+  const receiveSiteOption = selectedReceiveSite(receiveSite);
+  const suppliers = taskSupplierPool(task, fallbackSuppliers ?? [], receiveSite);
+  const supplierSelectionKey = suppliers.map((supplier, index) => supplierKey(supplier, index)).join("|");
+  const groups = taskSplitGroups(task, suppliers);
+  const [splitMode, setSplitMode] = useState<"current" | "merged">("current");
+  const [selectedSupplierKeys, setSelectedSupplierKeys] = useState<Set<string>>(
+    () => new Set(suppliers.map((supplier, index) => supplierKey(supplier, index))),
   );
   const isPublished = task.status === "inquiry_published";
-  const canPublish =
-    !isPublished &&
-    details.length > 0 &&
-    groups.length > 0 &&
-    receiveSiteOptions.length > 0 &&
-    groups.every((group, index) => Boolean(groupReceiveSites[splitGroupKey(group, index)]));
+  const selectedSuppliers = suppliers.filter((supplier, index) =>
+    selectedSupplierKeys.has(supplierKey(supplier, index)),
+  );
+  const canPublish = !isPublished && selectedSuppliers.length > 0 && details.length > 0;
+  const activeGroups =
+    splitMode === "merged"
+      ? [
+          {
+            groupKey: "group-1",
+            groupName: "合并询价分组",
+            detailIndexes: details.map((_, index) => index),
+            details,
+          },
+        ]
+      : groups;
 
-  const publishGroups = groups.map((group, groupIndex) => {
-    const groupKey = splitGroupKey(group, groupIndex);
-    const receiveSiteOption = selectedReceiveSite(
-      groupReceiveSites[groupKey] ?? receiveSiteValueFromGroup(group, receiveSiteOptions),
-      receiveSiteOptions,
-    );
+  const publishGroups = activeGroups.map((group, groupIndex) => {
     return {
-      groupKey: group.groupKey ?? groupKey,
-      groupName: group.groupName ?? splitGroupName(group, groupIndex),
+      groupKey: group.groupKey ?? `group-${groupIndex + 1}`,
+      groupName: group.groupName ?? `拆单分组 ${groupIndex + 1}`,
       detailIndexes: Array.isArray(group.detailIndexes)
         ? group.detailIndexes
         : details.map((_, index) => index),
-      details: groupDetailsWithReceiveSite(group, receiveSiteOption),
+      details: groupDetailsWithReceiveSite(group),
+      suppliers: selectedSuppliers,
       receiveSiteId: receiveSiteOption.receiveSiteId,
-      receiveSiteName: receiveSiteOption.receiveSiteName,
+      receiveSiteName: receiveSiteOption.label,
       receiveSiteType: receiveSiteOption.receiveSiteType,
-      receiveAddressSnapshot: receiveSiteOption.receiveAddressSnapshot ?? receiveSiteOption.receiveSiteName,
+      receiveAddressSnapshot: receiveSiteOption.label,
       quoteTtlHours: task.quoteTtlHours,
       replyTimeoutMinutes: task.replyTimeoutMinutes,
     };
   });
 
-  function selectGroupReceiveSite(groupKey: string, site: string) {
-    setGroupReceiveSites((current) => ({ ...current, [groupKey]: site }));
+  function toggleSupplier(supplier: Record<string, unknown>, index: number) {
+    const key = supplierKey(supplier, index);
+    setSelectedSupplierKeys((current) => {
+      const next = new Set(current);
+      if (next.has(key)) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
   }
 
-  function groupDetailsWithReceiveSite(
-    group: Record<string, unknown>,
-    receiveSiteOption: BuyerTaskReceiveSiteOption,
-  ) {
+  function groupDetailsWithReceiveSite(group: Record<string, unknown>) {
     const indexes = Array.isArray(group.detailIndexes)
       ? group.detailIndexes
       : details.map((_, index) => index);
@@ -1787,25 +2581,15 @@ function BuyerProcurementTaskPanel({
     return effectiveDetails.map((detail) => ({
       ...detail,
       receiveSiteId: receiveSiteOption.receiveSiteId,
-      receiveSiteName: receiveSiteOption.receiveSiteName,
+      receiveSiteName: receiveSiteOption.label,
       receiveSiteType: receiveSiteOption.receiveSiteType,
-      receiveAddressSnapshot: receiveSiteOption.receiveAddressSnapshot ?? receiveSiteOption.receiveSiteName,
+      receiveAddressSnapshot: receiveSiteOption.label,
     }));
   }
 
   useEffect(() => {
-    setGroupReceiveSites((current) => {
-      const next: Record<string, string> = {};
-      for (const [index, group] of groups.entries()) {
-        const key = splitGroupKey(group, index);
-        const currentValue = current[key];
-        next[key] = receiveSiteOptions.some((site) => site.value === currentValue)
-          ? currentValue
-          : receiveSiteValueFromGroup(group, receiveSiteOptions);
-      }
-      return next;
-    });
-  }, [groupSelectionKey, receiveSitesKey, task.id]);
+    setSelectedSupplierKeys(new Set(suppliers.map((supplier, index) => supplierKey(supplier, index))));
+  }, [supplierSelectionKey, task.id]);
 
   return (
     <section className="buyer-task-card">
@@ -1815,45 +2599,52 @@ function BuyerProcurementTaskPanel({
         </div>
         <div>
           <strong>{task.orderNo ?? task.requestNo ?? "待拆单采购任务"}</strong>
-          <span>{isPublished ? "询价已发布" : "待确认固定分组与收货地区"}</span>
+          <span>{isPublished ? "询价已发布" : "待确认拆单与供应商范围"}</span>
         </div>
       </div>
       <div className="buyer-task-card-meta">
         <span>{details.length} 条明细</span>
-        <span>{groups.length} 个固定分组</span>
-        <span>每组选择收货地区</span>
+        <span>
+          已选 {selectedSuppliers.length}/{suppliers.length} 家供应商
+        </span>
+        <span>收货地区 {receiveSiteOption.label}</span>
         <span>询价 {task.quoteTtlHours ?? 24} 小时</span>
       </div>
-      <div className="buyer-task-group-list">
-        {groups.map((group, index) => {
-          const key = splitGroupKey(group, index);
-          const currentSite = groupReceiveSites[key] ?? receiveSiteValueFromGroup(group, receiveSiteOptions);
-          const name = splitGroupName(group, index);
-          return (
-            <div className="buyer-task-group-row" key={`${key}:${index}`}>
-              <div className="buyer-task-group-summary">
-                <strong>{name}</strong>
-                <span>{splitGroupDetailCount(group, details)} 条明细</span>
-              </div>
-              <div className="buyer-task-site-toggle" role="radiogroup" aria-label={`${name}收货地区`}>
-                {receiveSiteOptions.map((site) => (
-                  <button
-                    aria-checked={currentSite === site.value}
-                    className="workflow-secondary-button compact"
-                    data-active={currentSite === site.value}
-                    disabled={isPublished}
-                    key={site.value}
-                    role="radio"
-                    type="button"
-                    onClick={() => selectGroupReceiveSite(key, site.value)}
-                  >
-                    <span>{site.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          );
-        })}
+      <div className="buyer-task-site-toggle" role="radiogroup" aria-label="收货地区">
+        {BUYER_RECEIVE_SITES.map((site) => (
+          <button
+            aria-checked={receiveSite === site.value}
+            className="workflow-secondary-button compact"
+            data-active={receiveSite === site.value}
+            disabled={isPublished}
+            key={site.value}
+            role="radio"
+            type="button"
+            onClick={() => setReceiveSite(site.value)}
+          >
+            <span>{site.label}</span>
+          </button>
+        ))}
+      </div>
+      <div className="buyer-task-mode-toggle" role="group" aria-label="拆单方式">
+        <button
+          className="workflow-secondary-button compact"
+          data-active={splitMode === "current"}
+          disabled={isPublished}
+          type="button"
+          onClick={() => setSplitMode("current")}
+        >
+          <span>按当前分组</span>
+        </button>
+        <button
+          className="workflow-secondary-button compact"
+          data-active={splitMode === "merged"}
+          disabled={isPublished}
+          type="button"
+          onClick={() => setSplitMode("merged")}
+        >
+          <span>合并一组</span>
+        </button>
       </div>
       <div className="workflow-detail-table">
         <div className="workflow-detail-row" data-header="true">
@@ -1874,6 +2665,26 @@ function BuyerProcurementTaskPanel({
         ))}
         {details.length > 8 ? <div className="workflow-detail-empty">还有 {details.length - 8} 条明细未展开。</div> : null}
       </div>
+      <div className="buyer-task-supplier-list">
+        {suppliers.length > 0 ? (
+          suppliers.map((supplier, index) => (
+            <label key={`${supplierKey(supplier, index)}:${index}`}>
+              <input
+                checked={selectedSupplierKeys.has(supplierKey(supplier, index))}
+                disabled={isPublished}
+                type="checkbox"
+                onChange={() => toggleSupplier(supplier, index)}
+              />
+              <span>{supplierLabel(supplier, index)}</span>
+            </label>
+          ))
+        ) : (
+          <span>暂无候选供应商</span>
+        )}
+      </div>
+      {taskCandidateSuppliers.length === 0 && suppliers.length > 0 ? (
+        <div className="buyer-task-card-note">已从 ERP 供应商库匹配候选。</div>
+      ) : null}
       <div className="buyer-task-card-actions">
         <button
           className="workflow-primary-button"
@@ -1954,13 +2765,22 @@ export function SessionConversation({
   const [selectedBuyerQuote, setSelectedBuyerQuote] = useState<BuyerQuoteNotification | null>(null);
   const [locallyPublishedBuyerTaskIds, setLocallyPublishedBuyerTaskIds] = useState<Set<string>>(() => new Set());
   const [locallySubmittedBuyerQuoteIds, setLocallySubmittedBuyerQuoteIds] = useState<Set<string>>(() => new Set());
+  const [procurementSuppliers, setProcurementSuppliers] = useState<ProcurementSupplier[]>([]);
   const [approvalBootstrapReady, setApprovalBootstrapReady] = useState(false);
-  const [supplierResidentState, setSupplierResidentState] = useState<Record<string, unknown> | null>(null);
-  const [buyerReceiveSites, setBuyerReceiveSites] = useState<BuyerTaskReceiveSiteOption[]>(
-    () => BUYER_RECEIVE_SITE_FALLBACKS,
+  const [moldZipProgress, setMoldZipProgress] = useState<MoldZipProgress | null>(null);
+  const [moldZipDisplayPercent, setMoldZipDisplayPercent] = useState(0);
+  const [workOrderGenerationPanel, setWorkOrderGenerationPanel] = useState<WorkOrderGenerationPanelState>(
+    EMPTY_WORK_ORDER_GENERATION_PANEL,
+  );
+  const [generatedWorkOrderCard, setGeneratedWorkOrderCard] = useState<GeneratedWorkOrderCardState>(
+    EMPTY_GENERATED_WORK_ORDER_CARD,
   );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messageStreamRef = useRef<HTMLDivElement | null>(null);
+  const moldZipPollTimerRef = useRef<number | null>(null);
+  const moldZipProgressAnimationTimerRef = useRef<number | null>(null);
+  const moldZipDisplayPercentRef = useRef(0);
+  const moldZipCompletionNotifiedRef = useRef("");
   // 组件只维护输入和上传等临时状态；持久化会话状态从状态存储和
   // 后端事件快照读取。
   const settings = useLocalSettings();
@@ -1969,13 +2789,7 @@ export function SessionConversation({
   const touchSession = useSessionStore((state) => state.touchSession);
   const takePendingLaunch = useSessionStore((state) => state.takePendingLaunch);
   const roleResidentKey = useMemo(
-    () =>
-      normalizeRoleResidentKey(
-        sessionState?.roleResidentKey ??
-          sessionState?.roleContextKey ??
-          sessionState?.agent_profile ??
-          sessionState?.roleResident,
-      ),
+    () => normalizeRoleResidentKey(sessionState?.roleResidentKey ?? sessionState?.roleResident),
     [sessionState],
   );
   const routeRoleResidentKey = useMemo(() => {
@@ -1985,158 +2799,60 @@ export function SessionConversation({
     const params = new URLSearchParams(window.location.search);
     return normalizeRoleResidentKey(params.get("roleResident") ?? params.get("aiRole") ?? params.get("roleKey"));
   }, [sessionId]);
-  const routeSupplierOrderId = useMemo(() => {
-    if (typeof window === "undefined") {
-      return "";
-    }
-    return new URLSearchParams(window.location.search).get("supplierOrderId")?.trim() ?? "";
-  }, [sessionId]);
   const effectiveRoleResidentKey = roleResidentKey || routeRoleResidentKey;
-  const effectiveSessionState = useMemo(
-    () => (supplierResidentState ? { ...(sessionState ?? {}), ...supplierResidentState } : sessionState),
-    [sessionState, supplierResidentState],
-  );
-  const roleCapabilitySource = useMemo(() => {
-    const direct = effectiveSessionState?.roleCapabilities;
-    if (direct && typeof direct === "object") {
-      return direct as Record<string, unknown>;
-    }
-    const roleProfile = effectiveSessionState?.roleProfile;
-    if (roleProfile && typeof roleProfile === "object") {
-      const capabilities = (roleProfile as Record<string, unknown>).capabilities;
-      if (capabilities && typeof capabilities === "object") {
-        return capabilities as Record<string, unknown>;
-      }
-    }
-    return null;
-  }, [effectiveSessionState]);
-  const capability = useMemo(
-    () => roleCapabilities(effectiveRoleResidentKey, roleCapabilitySource),
-    [effectiveRoleResidentKey, roleCapabilitySource],
-  );
-  const effectiveRoleLabel = useMemo(() => {
-    return (
-      getString(effectiveSessionState?.roleResidentLabel) ??
-      getString(effectiveSessionState?.roleContextLabel) ??
-      getString((getRecord(effectiveSessionState?.roleProfile) ?? {}).label) ??
-      null
-    );
-  }, [effectiveSessionState]);
-  const roleWorkbench = useMemo(
-    () => roleWorkbenchForRole(effectiveRoleResidentKey, capability, effectiveRoleLabel),
-    [capability, effectiveRoleLabel, effectiveRoleResidentKey],
-  );
+  const capability = useMemo(() => roleCapabilities(effectiveRoleResidentKey), [effectiveRoleResidentKey]);
   const designUploadEnabled = capability.designUpload;
+  const moldZipUploadEnabled = capability.moldZipUpload === true;
+  const workOrderGenerationEnabled = capability.workOrderGeneration === true;
+  const moldZipImportRunning = Boolean(
+    moldZipProgress?.taskId && !isMoldZipImportFinished(moldZipProgress.status),
+  );
+  const stateMoldZipImport = useMemo(
+    () => getRecord(sessionState?.production_mold_zip_import),
+    [sessionState],
+  );
+  const stateWorkOrderGeneration = useMemo(
+    () => getRecord(sessionState?.production_work_order_generation),
+    [sessionState],
+  );
   const approvalProfile = capability.approvalProfile;
   const approvalBootstrapEnabled = approvalProfile !== null;
   const approvalBootstrapRef = useRef("");
   const approvalDetailOpenAfterSeqRef = useRef<number | null>(null);
   const approvalInbox = useMemo(
-    () => currentApprovalInbox(effectiveSessionState, approvalProfile),
-    [approvalProfile, effectiveSessionState],
+    () => currentApprovalInbox(sessionState, approvalProfile),
+    [approvalProfile, sessionState],
   );
-
-  useEffect(() => {
-    let cancelled = false;
-    if (!capability.buyerTasks) {
-      setBuyerReceiveSites(BUYER_RECEIVE_SITE_FALLBACKS);
-      return () => {
-        cancelled = true;
-      };
-    }
-    void listBuyerTaskReceiveSites()
-      .then((options) => {
-        if (!cancelled) {
-          setBuyerReceiveSites(normalizeBuyerReceiveSiteOptions(options));
-        }
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) {
-          setBuyerReceiveSites(BUYER_RECEIVE_SITE_FALLBACKS);
-          appendLocalAssistantMessage(
-            error instanceof Error ? `ERP 收货点读取失败，暂用本地兜底：${error.message}` : "ERP 收货点读取失败，暂用本地兜底。",
-            "拆单收货点",
-          );
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [capability.buyerTasks, sessionId]);
-
-  useEffect(() => {
-    let cancelled = false;
-    if (effectiveRoleResidentKey !== "supplier") {
-      setSupplierResidentState(null);
-      return () => {
-        cancelled = true;
-      };
-    }
-    void ensureSupplierResidentSession()
-      .then((session) => {
-        if (cancelled) {
-          return;
-        }
-        setSupplierResidentState(session.state);
-        addSession({
-          sessionId: session.session_id,
-          title: session.title ?? "供应商常驻会话",
-          roleResidentKey: "supplier",
-          conversationKind: "todo",
-        });
-      })
-      .catch((error: unknown) => {
-        if (cancelled) {
-          return;
-        }
-        setLocalMessages((current) => [
-          ...current,
-          {
-            id: `assistant:supplier-sync:${Date.now()}`,
-            role: "assistant",
-            content: error instanceof Error ? error.message : "供应商订单同步失败。",
-            meta: "供应商常驻会话",
-          },
-        ]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [addSession, effectiveRoleResidentKey, sessionId]);
-
   const messages = useMemo(() => {
     return compactApprovalMessages([...buildEventMessages(events, settings), ...localMessages]);
   }, [events, localMessages, settings]);
   const completedDesignImportKeys = useMemo(
-    () => completedDesignImportIdempotencyKeys(events, effectiveSessionState),
-    [events, effectiveSessionState],
+    () => completedDesignImportIdempotencyKeys(events, sessionState),
+    [events, sessionState],
   );
   const receiveSiteGroups = useMemo(() => latestReceiveSitePrompt(events), [events]);
   const supplierPrompt = useMemo(() => latestSupplierPrompt(events), [events]);
   const supplierOrderSession = useMemo(
-    () => getSupplierOrderSession(effectiveSessionState),
-    [effectiveSessionState],
+    () => getSupplierOrderSession(sessionState),
+    [sessionState],
   );
   const supplierOrderTimelineItems = useMemo(
-    () => prioritizeSupplierOrderItems(
-      getSupplierResidentOrderTimelineItems(effectiveSessionState, events),
-      routeSupplierOrderId,
-    ),
-    [effectiveSessionState, events, routeSupplierOrderId],
+    () => getSupplierResidentOrderTimelineItems(sessionState, events),
+    [events, sessionState],
   );
   const buyerQuoteTimelineItems = useMemo(
     () =>
-      getBuyerQuoteTimelineItems(effectiveSessionState, events).filter(
+      getBuyerQuoteTimelineItems(sessionState, events).filter(
         (item) => !locallySubmittedBuyerQuoteIds.has(item.id) && canSubmitBuyerQuote(item.notification),
       ),
-    [effectiveSessionState, events, locallySubmittedBuyerQuoteIds],
+    [events, locallySubmittedBuyerQuoteIds, sessionState],
   );
   const buyerTaskTimelineItems = useMemo(
     () =>
-      getBuyerProcurementTaskTimelineItems(effectiveSessionState).filter(
+      getBuyerProcurementTaskTimelineItems(sessionState).filter(
         (item) => !locallyPublishedBuyerTaskIds.has(item.id),
       ),
-    [effectiveSessionState, locallyPublishedBuyerTaskIds],
+    [locallyPublishedBuyerTaskIds, sessionState],
   );
   const timelineItems = useMemo(
     () =>
@@ -2149,6 +2865,18 @@ export function SessionConversation({
       ),
     [messages, supplierOrderSession, supplierOrderTimelineItems],
   );
+  const moldZipCardAnchorKey = useMemo(() => {
+    if (!moldZipProgress || !isMoldZipImportFinished(moldZipProgress.status)) {
+      return null;
+    }
+    let anchorKey: string | null = null;
+    for (const item of timelineItems) {
+      if (item.kind === "message" && item.message.role === "assistant" && item.message.meta === "模具ZIP导入") {
+        anchorKey = item.key;
+      }
+    }
+    return anchorKey;
+  }, [moldZipProgress, timelineItems]);
   const messagesScrollKey = useMemo(() => {
     const messageKey = messages
       .map(
@@ -2169,19 +2897,77 @@ export function SessionConversation({
     const buyerTaskKey = buyerTaskTimelineItems
       .map((item) => `${item.id}:${item.task.status}:${item.seq}`)
       .join("|");
-    return `${messageKey}::${orderKey}::${buyerQuoteKey}::${buyerTaskKey}`;
-  }, [buyerQuoteTimelineItems, buyerTaskTimelineItems, messages, supplierOrderSession, supplierOrderTimelineItems]);
+    const moldZipKey = moldZipProgress
+      ? `${moldZipProgress.taskId ?? ""}:${moldZipProgress.status}:${moldZipProgress.currentStage ?? ""}:${
+          moldZipProgress.currentPartNo ?? ""
+        }:${moldZipProgress.processedPartCount}:${moldZipProgress.successPartCount}:${
+          moldZipProgress.failedPartCount
+        }:${moldZipProgress.errorSummary ?? ""}`
+      : "";
+    const workOrderKey = workOrderGenerationPanel.visible
+      ? `${workOrderGenerationPanel.loading ? "1" : "0"}:${workOrderGenerationPanel.submitting ? "1" : "0"}:${
+          workOrderGenerationPanel.candidates.length
+        }:${workOrderGenerationPanel.selectedPartIds.join(",")}:${workOrderGenerationPanel.error ?? ""}:${
+          workOrderGenerationPanel.result ? "result" : ""
+        }`
+      : "";
+    const generatedWorkOrderKey = generatedWorkOrderCard.visible
+      ? `${workOrderGenerateCount(
+          generatedWorkOrderCard.result,
+          "generatedWorkOrderCount",
+          "generated_work_order_count",
+        )}:${workOrderNumbersFromResult(generatedWorkOrderCard.result).join(",")}`
+      : "";
+    return `${messageKey}::${orderKey}::${buyerQuoteKey}::${buyerTaskKey}::${moldZipKey}::${workOrderKey}::${generatedWorkOrderKey}`;
+  }, [
+    buyerQuoteTimelineItems,
+    buyerTaskTimelineItems,
+    generatedWorkOrderCard,
+    messages,
+    moldZipProgress,
+    supplierOrderSession,
+    supplierOrderTimelineItems,
+    workOrderGenerationPanel,
+  ]);
+
+  function appendLocalMessage(role: "assistant" | "user", content: string, meta?: string) {
+    const message = {
+      id: `${role}:local:${Date.now()}`,
+      role,
+      content,
+      meta,
+    };
+    void persistLocalSessionMessage(sessionId, message)
+      .then(() => touchSession(sessionId))
+      .catch(() => {
+        setLocalMessages((current) => [
+          ...current,
+          {
+            ...message,
+            id: `${message.id}:${current.length}`,
+          },
+        ]);
+      });
+  }
 
   function appendLocalAssistantMessage(content: string, meta: string) {
-    setLocalMessages((current) => [
-      ...current,
-      {
-        id: `assistant:local:${Date.now()}:${current.length}`,
-        role: "assistant",
-        content,
-        meta,
-      },
-    ]);
+    appendLocalMessage("assistant", content, meta);
+  }
+
+  function renderMoldZipProgressCard(key = "mold-zip-progress-card") {
+    if (!moldZipProgress) {
+      return null;
+    }
+    return (
+      <article className="message-row" data-role="assistant" key={key}>
+        <div className="message-avatar" data-role="assistant">
+          <Bot size={17} />
+        </div>
+        <div className="message-bubble" data-role="assistant">
+          <ProductionMoldZipImportCard displayPercent={moldZipDisplayPercent} progress={moldZipProgress} />
+        </div>
+      </article>
+    );
   }
 
   function getInteractionState(interaction?: InteractionRequest): InteractionState | undefined {
@@ -2242,6 +3028,112 @@ export function SessionConversation({
   }, [sessionId]);
 
   useEffect(() => {
+    if (moldZipPollTimerRef.current !== null) {
+      window.clearTimeout(moldZipPollTimerRef.current);
+      moldZipPollTimerRef.current = null;
+    }
+    clearMoldZipProgressAnimationTimer();
+    setMoldZipProgress(null);
+    setMoldZipDisplayPercentValue(0);
+    moldZipCompletionNotifiedRef.current = "";
+    return () => {
+      if (moldZipPollTimerRef.current !== null) {
+        window.clearTimeout(moldZipPollTimerRef.current);
+        moldZipPollTimerRef.current = null;
+      }
+      clearMoldZipProgressAnimationTimer();
+    };
+  }, [moldZipUploadEnabled, sessionId]);
+
+  useEffect(() => {
+    setWorkOrderGenerationPanel(EMPTY_WORK_ORDER_GENERATION_PANEL);
+    setGeneratedWorkOrderCard(EMPTY_GENERATED_WORK_ORDER_CARD);
+  }, [sessionId, workOrderGenerationEnabled]);
+
+  useEffect(() => {
+    if (!workOrderGenerationEnabled || !stateWorkOrderGeneration) {
+      return;
+    }
+    const result = getRecord(stateWorkOrderGeneration.result);
+    if (!result) {
+      return;
+    }
+    const query = (getRecord(stateWorkOrderGeneration.query) ?? {}) as ProductionWorkOrderCandidateQuery;
+    setWorkOrderGenerationPanel({
+      visible: true,
+      mode: "inline",
+      loading: false,
+      submitting: false,
+      query,
+      candidates: [],
+      selectedPartIds: [],
+      error: null,
+      result: result as ProductionWorkOrderGenerateResult,
+    });
+    setGeneratedWorkOrderCard(EMPTY_GENERATED_WORK_ORDER_CARD);
+  }, [workOrderGenerationEnabled, stateWorkOrderGeneration]);
+
+  useEffect(() => {
+    if (!moldZipUploadEnabled || !stateMoldZipImport) {
+      return;
+    }
+    const restored = normalizeMoldZipProgress(stateMoldZipImport, {
+      zipFileName:
+        getString(stateMoldZipImport.zipFileName) ??
+        getString(stateMoldZipImport.zip_file_name) ??
+        null,
+    });
+    if (!restored.taskId && !restored.moldNo && !restored.zipFileName) {
+      return;
+    }
+    setMoldZipProgress((current) => {
+      if (
+        current?.taskId === restored.taskId &&
+        current?.status === restored.status &&
+        current?.processedPartCount === restored.processedPartCount &&
+        current?.successPartCount === restored.successPartCount &&
+        current?.failedPartCount === restored.failedPartCount
+      ) {
+        return current;
+      }
+      return restored;
+    });
+    syncMoldZipProgressPercent(moldZipProgressPercent(restored), {
+      immediate: isMoldZipImportFinished(restored.status),
+    });
+    if (restored.taskId && !isMoldZipImportFinished(restored.status)) {
+      scheduleMoldZipPoll(restored);
+    }
+  }, [moldZipUploadEnabled, sessionId, stateMoldZipImport]);
+
+  useEffect(() => {
+    const target = moldZipProgress ? moldZipProgressPercent(moldZipProgress) : 0;
+    syncMoldZipProgressPercent(target);
+  }, [moldZipProgress]);
+
+  useEffect(() => {
+    if (!capability.buyerTasks) {
+      setProcurementSuppliers([]);
+      return;
+    }
+    let cancelled = false;
+    void listProcurementSuppliers()
+      .then((items) => {
+        if (!cancelled) {
+          setProcurementSuppliers(items);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setProcurementSuppliers([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [capability.buyerTasks]);
+
+  useEffect(() => {
     if (!approvalBootstrapEnabled || !effectiveRoleResidentKey) {
       return;
     }
@@ -2269,10 +3161,7 @@ export function SessionConversation({
       return;
     }
     const frame = window.requestAnimationFrame(() => {
-      const distanceFromBottom = stream.scrollHeight - stream.scrollTop - stream.clientHeight;
-      if (distanceFromBottom < 180) {
-        stream.scrollTop = stream.scrollHeight;
-      }
+      stream.scrollTop = stream.scrollHeight;
     });
     return () => window.cancelAnimationFrame(frame);
   }, [messagesScrollKey, sessionId]);
@@ -2315,6 +3204,203 @@ export function SessionConversation({
     });
   }, [supplierPrompt]);
 
+  function setWorkOrderGenerationLoading(query: ProductionWorkOrderCandidateQuery, mode: WorkOrderGenerationMode) {
+    setWorkOrderGenerationPanel({
+      visible: true,
+      mode,
+      loading: true,
+      submitting: false,
+      query,
+      candidates: [],
+      selectedPartIds: [],
+      error: null,
+      result: null,
+    });
+  }
+
+  async function fetchProductionWorkOrderCandidates(query: ProductionWorkOrderCandidateQuery) {
+    const rows = (await listProductionWorkOrderCandidates(sessionId, query))
+      .map((item) => normalizeProductionWorkOrderCandidate(item))
+      .filter((item): item is WorkOrderCandidateRow => Boolean(item));
+    touchSession(sessionId);
+    return rows;
+  }
+
+  async function loadProductionWorkOrderCandidates(
+    query: ProductionWorkOrderCandidateQuery,
+    mode: WorkOrderGenerationMode,
+    options: { showLoading?: boolean } = {},
+  ) {
+    const showLoading = options.showLoading !== false;
+    if (showLoading) {
+      setWorkOrderGenerationLoading(query, mode);
+    }
+    try {
+      const rows = await fetchProductionWorkOrderCandidates(query);
+      const selectableIds = rows.filter((item) => item.selectable).map((item) => item.partId);
+      if (selectableIds.length === 0) {
+        setWorkOrderGenerationPanel(EMPTY_WORK_ORDER_GENERATION_PANEL);
+        appendLocalAssistantMessage(blockedWorkOrderReasonMessage(rows), "生产工单");
+        return;
+      }
+      setWorkOrderGenerationPanel((current) => ({
+        ...current,
+        mode,
+        visible: true,
+        loading: false,
+        candidates: rows,
+        selectedPartIds: selectableIds,
+        error: null,
+      }));
+      appendLocalAssistantMessage(
+        `找到 ${selectableIds.length} 个可下工单零件，已在下方卡片展示，可全选或调整后批量下达。`,
+        "生产工单",
+      );
+    } catch (error) {
+      if (!showLoading) {
+        setWorkOrderGenerationPanel(EMPTY_WORK_ORDER_GENERATION_PANEL);
+        appendLocalAssistantMessage(
+          error instanceof Error ? error.message : "生产工单候选读取失败。",
+          "生产工单",
+        );
+        return;
+      }
+      setWorkOrderGenerationPanel((current) => ({
+        ...current,
+        mode,
+        loading: false,
+        candidates: [],
+        selectedPartIds: [],
+        error: error instanceof Error ? error.message : "生产工单候选读取失败。",
+      }));
+    }
+  }
+
+  function openProductionWorkOrderGenerationPanel(content: string, mode: WorkOrderGenerationMode = "inline") {
+    appendLocalMessage("user", content);
+    const query = extractWorkOrderCandidateQuery(content, moldZipProgress?.moldNo);
+    setGeneratedWorkOrderCard(EMPTY_GENERATED_WORK_ORDER_CARD);
+    setBusy(true);
+    void loadProductionWorkOrderCandidates(query, mode, { showLoading: false }).finally(() => setBusy(false));
+  }
+
+  async function directGenerateProductionWorkOrders(content: string) {
+    appendLocalMessage("user", content);
+    const query = extractWorkOrderCandidateQuery(content, moldZipProgress?.moldNo);
+    setWorkOrderGenerationPanel(EMPTY_WORK_ORDER_GENERATION_PANEL);
+    setGeneratedWorkOrderCard(EMPTY_GENERATED_WORK_ORDER_CARD);
+    setBusy(true);
+    try {
+      const rows = await fetchProductionWorkOrderCandidates(query);
+      const selectableIds = rows.filter((item) => item.selectable).map((item) => item.partId);
+      if (selectableIds.length === 0) {
+        appendLocalAssistantMessage(blockedWorkOrderReasonMessage(rows), "生产工单");
+        return;
+      }
+      const result = await generateProductionWorkOrders(sessionId, {
+        partIds: selectableIds,
+        targets: selectableIds.map((partId) => ({ targetType: "part", partId })),
+        candidateQuery: query,
+      });
+      const generatedCount = workOrderGenerateCount(result, "generatedWorkOrderCount", "generated_work_order_count");
+      const skippedCount = workOrderGenerateCount(result, "skippedPartCount", "skipped_part_count");
+      appendLocalAssistantMessage(
+        `已下达生产工单 ${generatedCount} 张，${formatGeneratedWorkOrderNumbers(result)}${skippedCount > 0 ? `；未下达 ${skippedCount} 个零件` : ""}。下方卡片可查看本次工单。`,
+        "生产工单",
+      );
+      setGeneratedWorkOrderCard({
+        visible: true,
+        result,
+        query,
+      });
+      touchSession(sessionId);
+    } catch (error) {
+      appendLocalAssistantMessage(
+        error instanceof Error ? error.message : "生产工单直接下达失败。",
+        "生产工单",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function refreshProductionWorkOrderGenerationPanel() {
+    if (!workOrderGenerationPanel.visible || workOrderGenerationPanel.loading || workOrderGenerationPanel.submitting) {
+      return;
+    }
+    void loadProductionWorkOrderCandidates(workOrderGenerationPanel.query, workOrderGenerationPanel.mode);
+  }
+
+  function toggleProductionWorkOrderCandidate(partId: number) {
+    setWorkOrderGenerationPanel((current) => {
+      if (current.submitting) {
+        return current;
+      }
+      const selected = new Set(current.selectedPartIds);
+      if (selected.has(partId)) {
+        selected.delete(partId);
+      } else if (current.candidates.some((item) => item.partId === partId && item.selectable)) {
+        selected.add(partId);
+      }
+      return { ...current, selectedPartIds: Array.from(selected) };
+    });
+  }
+
+  function toggleAllProductionWorkOrderCandidates() {
+    setWorkOrderGenerationPanel((current) => {
+      if (current.submitting) {
+        return current;
+      }
+      const selectableIds = current.candidates.filter((item) => item.selectable).map((item) => item.partId);
+      const selected = new Set(current.selectedPartIds);
+      const allSelected = selectableIds.length > 0 && selectableIds.every((partId) => selected.has(partId));
+      return { ...current, selectedPartIds: allSelected ? [] : selectableIds };
+    });
+  }
+
+  function submitProductionWorkOrderGeneration() {
+    const partIds = workOrderGenerationPanel.selectedPartIds;
+    if (!partIds.length) {
+      appendLocalAssistantMessage("请先勾选要生成工单的零件，或点击“全选可生成”。", "生产工单");
+      return;
+    }
+    setWorkOrderGenerationPanel((current) => ({ ...current, submitting: true, error: null, result: null }));
+    void generateProductionWorkOrders(sessionId, {
+      partIds,
+      targets: partIds.map((partId) => ({ targetType: "part", partId })),
+      candidateQuery: workOrderGenerationPanel.query,
+    })
+      .then((result) => {
+        setWorkOrderGenerationPanel((current) => ({
+          ...current,
+          submitting: false,
+          selectedPartIds: [],
+          result,
+        }));
+        touchSession(sessionId);
+        void listProductionWorkOrderCandidates(sessionId, workOrderGenerationPanel.query)
+          .then((rows) => {
+            const normalizedRows = rows
+              .map((item) => normalizeProductionWorkOrderCandidate(item))
+              .filter((item): item is WorkOrderCandidateRow => Boolean(item));
+            setWorkOrderGenerationPanel((current) => ({
+              ...current,
+              candidates: normalizedRows,
+            }));
+          })
+          .catch(() => {
+            // 生成成功后的刷新失败不覆盖提交结果。
+          });
+      })
+      .catch((error: unknown) => {
+        setWorkOrderGenerationPanel((current) => ({
+          ...current,
+          submitting: false,
+          error: error instanceof Error ? error.message : "生产工单生成失败。",
+        }));
+      });
+  }
+
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const content = draft.trim();
@@ -2322,6 +3408,15 @@ export function SessionConversation({
       return;
     }
     setDraft("");
+    const workOrderMode = workOrderGenerationEnabled ? workOrderGenerationIntentMode(content) : null;
+    if (workOrderMode === "direct") {
+      void directGenerateProductionWorkOrders(content);
+      return;
+    }
+    if (workOrderMode === "preview") {
+      openProductionWorkOrderGenerationPanel(content, "inline");
+      return;
+    }
     queuePreparedMessage(content, pendingAttachments);
   }
 
@@ -2333,9 +3428,158 @@ export function SessionConversation({
     setPendingAttachments((current) => current.filter((_, itemIndex) => itemIndex !== index));
   }
 
-  async function uploadDesignSheet(file: File) {
+  function setMoldZipDisplayPercentValue(value: number) {
+    const normalized = Math.min(100, Math.max(0, Number(value) || 0));
+    moldZipDisplayPercentRef.current = normalized;
+    setMoldZipDisplayPercent(normalized);
+  }
+
+  function clearMoldZipProgressAnimationTimer() {
+    if (moldZipProgressAnimationTimerRef.current !== null) {
+      window.clearInterval(moldZipProgressAnimationTimerRef.current);
+      moldZipProgressAnimationTimerRef.current = null;
+    }
+  }
+
+  function syncMoldZipProgressPercent(target: number, options: { immediate?: boolean } = {}) {
+    const { immediate = false } = options;
+    const normalizedTarget = Math.min(100, Math.max(0, Number(target) || 0));
+    clearMoldZipProgressAnimationTimer();
+
+    if (immediate || normalizedTarget <= moldZipDisplayPercentRef.current) {
+      setMoldZipDisplayPercentValue(normalizedTarget);
+      return;
+    }
+
+    moldZipProgressAnimationTimerRef.current = window.setInterval(() => {
+      const current = moldZipDisplayPercentRef.current;
+      const delta = normalizedTarget - current;
+      if (delta <= 0.03) {
+        setMoldZipDisplayPercentValue(normalizedTarget);
+        clearMoldZipProgressAnimationTimer();
+        return;
+      }
+
+      const step = Math.max(0.05, Math.min(0.35, delta / 60));
+      setMoldZipDisplayPercentValue(
+        Math.min(
+          normalizedTarget,
+          Math.round((current + step) * 10) / 10,
+        ),
+      );
+    }, 50);
+  }
+
+  function clearMoldZipPollTimer() {
+    if (moldZipPollTimerRef.current !== null) {
+      window.clearTimeout(moldZipPollTimerRef.current);
+      moldZipPollTimerRef.current = null;
+    }
+  }
+
+  function notifyMoldZipCompletion(progress: MoldZipProgress) {
+    if (!isMoldZipImportFinished(progress.status)) {
+      return;
+    }
+    const notifyKey = `${progress.taskId ?? progress.moldNo ?? progress.zipFileName ?? "mold-zip"}:${progress.status}`;
+    if (moldZipCompletionNotifiedRef.current === notifyKey) {
+      return;
+    }
+    moldZipCompletionNotifiedRef.current = notifyKey;
+
+    const moldName = progress.moldNo || progress.zipFileName || "模具 ZIP";
+    if (progress.status === "completed") {
+      appendLocalAssistantMessage(
+        `${moldName} 导入成功，ERP 的模具管理和零件管理已生成结果；已补齐 ${progress.successPartCount}/${progress.totalJsonFiles} 个零件。`,
+        "模具ZIP导入",
+      );
+      return;
+    }
+    if (progress.status === "partial_failed") {
+      appendLocalAssistantMessage(
+        `${moldName} 已部分导入，ERP 已写入成功的模具和零件结果；失败 ${progress.failedPartCount} 个，需查看失败摘要后处理。`,
+        "模具ZIP导入",
+      );
+      return;
+    }
+    appendLocalAssistantMessage(
+      `${moldName} 导入失败：${progress.errorSummary || "后台任务未完成，请查看导入进度卡片。"}`,
+      "模具ZIP导入",
+    );
+  }
+
+  function scheduleMoldZipPoll(progress: MoldZipProgress) {
+    const taskId = progress.taskId;
+    if (!taskId) {
+      return;
+    }
+    const interval = moldZipPollInterval(progress);
+    if (interval <= 0) {
+      notifyMoldZipCompletion(progress);
+      return;
+    }
+    clearMoldZipPollTimer();
+    moldZipPollTimerRef.current = window.setTimeout(() => {
+      void pollMoldZipImportTask(taskId, progress);
+    }, interval);
+  }
+
+  async function pollMoldZipImportTask(taskId: string, fallback: MoldZipProgress) {
     try {
-      await parseProcurementDesignUpload(sessionId, file, designSheetType);
+      const task = await getProductionMoldZipImportTask(sessionId, taskId);
+      const next = normalizeMoldZipProgress(task, fallback);
+      setMoldZipProgress(next);
+      touchSession(sessionId);
+      if (isMoldZipImportFinished(next.status)) {
+        clearMoldZipPollTimer();
+        notifyMoldZipCompletion(next);
+        return;
+      }
+      scheduleMoldZipPoll(next);
+    } catch (error) {
+      clearMoldZipPollTimer();
+      const failed = normalizeMoldZipProgress(null, {
+        ...fallback,
+        status: "failed",
+        currentStage: "failed",
+        errorSummary: error instanceof Error ? error.message : "模具 ZIP 导入进度读取失败。",
+      });
+      setMoldZipProgress(failed);
+      notifyMoldZipCompletion(failed);
+    }
+  }
+
+  async function uploadProductionMoldZip(file: File) {
+    if (!file.name.toLowerCase().endsWith(".zip")) {
+      appendLocalAssistantMessage("仅支持上传 ZIP 文件。", "模具ZIP导入");
+      return;
+    }
+
+    clearMoldZipPollTimer();
+    const uploadingProgress = normalizeMoldZipProgress(null, {
+      status: "uploading",
+      currentStage: "uploading",
+      zipFileName: file.name,
+    });
+    setMoldZipProgress(uploadingProgress);
+    const task = await importProductionMoldZip(sessionId, file);
+    const next = normalizeMoldZipProgress(task, {
+      ...uploadingProgress,
+      status: "pending",
+      currentStage: "pending",
+    });
+    if (!next.taskId) {
+      throw new Error("模具 ZIP 导入接口没有返回任务 ID。");
+    }
+    setMoldZipProgress(next);
+    touchSession(sessionId);
+    scheduleMoldZipPoll(next);
+  }
+
+  async function uploadDesignSheet(file: File) {
+    const uploadSheetType = designUploadSheetTypeForFile(file, designSheetType);
+    try {
+      await parseProcurementDesignUpload(sessionId, file, uploadSheetType);
       touchSession(sessionId);
       return;
     } catch (error) {
@@ -2349,9 +3593,8 @@ export function SessionConversation({
       sessionId: resident.session_id,
       title: resident.title ?? "设计人员常驻会话",
       roleResidentKey: "design_user",
-      conversationKind: "todo",
     });
-    await parseProcurementDesignUpload(resident.session_id, file, designSheetType);
+    await parseProcurementDesignUpload(resident.session_id, file, uploadSheetType);
     touchSession(resident.session_id);
     router.replace(replaceSessionIdInCurrentUrl(resident.session_id));
   }
@@ -2359,22 +3602,43 @@ export function SessionConversation({
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file || !designUploadEnabled) {
+    if (!file) {
       return;
     }
-    setUploadingFile(true);
-    void uploadDesignSheet(file)
-      .catch((error: unknown) => {
-        appendLocalAssistantMessage(
-          error instanceof Error
-            ? error.message
-            : settings.language === "en-US"
-              ? "Design upload failed"
-              : "设计上传失败",
-          settings.language === "en-US" ? "Design upload failed" : "设计上传失败",
-        );
-      })
-      .finally(() => setUploadingFile(false));
+    if (designUploadEnabled) {
+      setDesignSheetType(designUploadSheetTypeForFile(file, designSheetType));
+      setUploadingFile(true);
+      void uploadDesignSheet(file)
+        .catch((error: unknown) => {
+          appendLocalAssistantMessage(
+            error instanceof Error
+              ? error.message
+              : settings.language === "en-US"
+                ? "Design upload failed"
+                : "设计上传失败",
+            settings.language === "en-US" ? "Design upload failed" : "设计上传失败",
+          );
+        })
+        .finally(() => setUploadingFile(false));
+      return;
+    }
+    if (moldZipUploadEnabled) {
+      setUploadingFile(true);
+      void uploadProductionMoldZip(file)
+        .catch((error: unknown) => {
+          const message = error instanceof Error ? error.message : "模具 ZIP 导入请求失败。";
+          setMoldZipProgress(
+            normalizeMoldZipProgress(null, {
+              status: "failed",
+              currentStage: "failed",
+              zipFileName: file.name,
+              errorSummary: message,
+            }),
+          );
+          appendLocalAssistantMessage(message, "模具ZIP导入");
+        })
+        .finally(() => setUploadingFile(false));
+    }
   }
 
   function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -2588,24 +3852,78 @@ export function SessionConversation({
       .finally(() => setWorkflowSubmitting(false));
   }
 
+  function renderConversationTimelineItem(item: ConversationTimelineItem) {
+    if (item.kind === "message" && isSilentApprovalDetailMessage(item.message)) {
+      return (
+        <AiRichMessage
+          content={item.message.content}
+          interaction={item.message.interaction}
+          interactionState={getInteractionState(item.message.interaction)}
+          autoOpenApprovalDialog={
+            approvalDetailOpenAfterSeqRef.current !== null &&
+            (item.message.seq ?? 0) > approvalDetailOpenAfterSeqRef.current
+          }
+          meta={item.message.meta}
+          metrics={item.message.metrics}
+          reasoningContent={item.message.reasoningContent}
+          role={item.message.role}
+          streaming={item.message.streaming}
+          uiActions={item.message.uiActions}
+          widgets={item.message.widgets}
+          onInteractionSubmit={handleInteractionSubmit}
+        />
+      );
+    }
+
+    if (item.kind === "message") {
+      return (
+        <article className="message-row" data-role={item.message.role}>
+          <div className="message-avatar" data-role={item.message.role}>
+            {item.message.role === "assistant" ? <Bot size={17} /> : <UserRound size={17} />}
+          </div>
+          <div className="message-bubble" data-role={item.message.role}>
+            <AiRichMessage
+              content={item.message.content}
+              interaction={item.message.interaction}
+              interactionState={getInteractionState(item.message.interaction)}
+              autoOpenApprovalDialog={
+                approvalDetailOpenAfterSeqRef.current !== null &&
+                (item.message.seq ?? 0) > approvalDetailOpenAfterSeqRef.current
+              }
+              meta={item.message.meta}
+              metrics={item.message.metrics}
+              reasoningContent={item.message.reasoningContent}
+              role={item.message.role}
+              streaming={item.message.streaming}
+              uiActions={item.message.uiActions}
+              widgets={item.message.widgets}
+              onInteractionSubmit={handleInteractionSubmit}
+            />
+          </div>
+        </article>
+      );
+    }
+
+    if (item.kind === "supplier-order") {
+      return <SupplierOrderSessionPanel assignment={item.order} />;
+    }
+
+    if (item.kind === "buyer-quote") {
+      return <BuyerQuoteNotificationPanel notification={item.notification} onOpen={setSelectedBuyerQuote} />;
+    }
+
+    return (
+      <BuyerProcurementTaskPanel
+        busy={workflowSubmitting}
+        task={item.task}
+        onPublish={publishBuyerTaskInquiry}
+      />
+    );
+  }
+
   return (
     <section className="chat-window">
       <div className="message-stream" ref={messageStreamRef}>
-        {effectiveRoleResidentKey ? (
-          <section className="role-session-context" data-layout={roleWorkbench.layout}>
-            <div>
-              <strong>{roleWorkbench.title}</strong>
-              <span>{roleWorkbench.summary}</span>
-            </div>
-            {roleWorkbench.featureLabels.length > 0 ? (
-              <div className="role-workspace-features compact" data-layout={roleWorkbench.layout}>
-                {roleWorkbench.featureLabels.map((label) => (
-                  <span key={label}>{label}</span>
-                ))}
-              </div>
-            ) : null}
-          </section>
-        ) : null}
         {approvalInbox && approvalBootstrapReady ? (
           <CurrentApprovalInboxPanel
             busy={workflowSubmitting}
@@ -2617,83 +3935,49 @@ export function SessionConversation({
         {capability.buyerTasks ? (
           <BuyerProcurementWorkbenchPanel
             busy={workflowSubmitting}
+            fallbackSuppliers={procurementSuppliers}
             quoteItems={buyerQuoteTimelineItems}
-            receiveSites={buyerReceiveSites}
             taskItems={buyerTaskTimelineItems}
             onOpenQuote={setSelectedBuyerQuote}
             onPublishTask={publishBuyerTaskInquiry}
           />
         ) : null}
-        {timelineItems.map((item) =>
-          item.kind === "message" && isSilentApprovalDetailMessage(item.message) ? (
-            <AiRichMessage
-              content={item.message.content}
-              interaction={item.message.interaction}
-              interactionState={getInteractionState(item.message.interaction)}
-              autoOpenApprovalDialog={
-                approvalDetailOpenAfterSeqRef.current !== null &&
-                (item.message.seq ?? 0) > approvalDetailOpenAfterSeqRef.current
-              }
-              key={item.key}
-              meta={item.message.meta}
-              metrics={item.message.metrics}
-              reasoningContent={item.message.reasoningContent}
-              role={item.message.role}
-              streaming={item.message.streaming}
-              uiActions={item.message.uiActions}
-              widgets={item.message.widgets}
-              onInteractionSubmit={handleInteractionSubmit}
-            />
-          ) : item.kind === "message" ? (
-            <article className="message-row" data-role={item.message.role} key={item.key}>
-              <div className="message-avatar" data-role={item.message.role}>
-                {item.message.role === "assistant" ? <Bot size={17} /> : <UserRound size={17} />}
-              </div>
-              <div className="message-bubble" data-role={item.message.role}>
-                <AiRichMessage
-                  content={item.message.content}
-                  interaction={item.message.interaction}
-                  interactionState={getInteractionState(item.message.interaction)}
-                  autoOpenApprovalDialog={
-                    approvalDetailOpenAfterSeqRef.current !== null &&
-                    (item.message.seq ?? 0) > approvalDetailOpenAfterSeqRef.current
-                  }
-                  meta={item.message.meta}
-                  metrics={item.message.metrics}
-                  reasoningContent={item.message.reasoningContent}
-                  role={item.message.role}
-                  streaming={item.message.streaming}
-                  uiActions={item.message.uiActions}
-                  widgets={item.message.widgets}
-                  onInteractionSubmit={handleInteractionSubmit}
-                />
-              </div>
-            </article>
-          ) : item.kind === "supplier-order" ? (
-            <article className="message-row workflow-message-row" data-role="assistant" key={item.key}>
-              <div className="message-avatar" data-role="assistant">
-                <Bot size={17} />
-              </div>
-              <div className="message-bubble workflow-message-bubble" data-role="assistant">
-                <SupplierOrderSessionPanel assignment={item.order} />
-              </div>
-            </article>
-          ) : item.kind === "buyer-quote" ? (
-            <BuyerQuoteNotificationPanel
-              key={item.key}
-              notification={item.notification}
-              onOpen={setSelectedBuyerQuote}
-            />
-          ) : (
-            <BuyerProcurementTaskPanel
-              busy={workflowSubmitting}
-              key={item.key}
-              receiveSites={buyerReceiveSites}
-              task={item.task}
-              onPublish={publishBuyerTaskInquiry}
-            />
-          ),
-        )}
+        {timelineItems.map((item) => (
+          <Fragment key={item.key}>
+            {renderConversationTimelineItem(item)}
+            {moldZipCardAnchorKey === item.key ? renderMoldZipProgressCard("mold-zip-progress-card:inline") : null}
+          </Fragment>
+        ))}
+
+        {moldZipProgress && !moldZipCardAnchorKey ? renderMoldZipProgressCard() : null}
+
+        {workOrderGenerationPanel.visible && workOrderGenerationPanel.mode === "inline" ? (
+          <article className="message-row" data-role="assistant">
+            <div className="message-avatar" data-role="assistant">
+              <Bot size={17} />
+            </div>
+            <div className="message-bubble" data-role="assistant">
+              <ProductionWorkOrderGenerationCard
+                state={workOrderGenerationPanel}
+                onRefresh={refreshProductionWorkOrderGenerationPanel}
+                onSubmit={submitProductionWorkOrderGeneration}
+                onToggle={toggleProductionWorkOrderCandidate}
+                onToggleAll={toggleAllProductionWorkOrderCandidates}
+              />
+            </div>
+          </article>
+        ) : null}
+
+        {generatedWorkOrderCard.visible ? (
+          <article className="message-row" data-role="assistant">
+            <div className="message-avatar" data-role="assistant">
+              <Bot size={17} />
+            </div>
+            <div className="message-bubble" data-role="assistant">
+              <GeneratedWorkOrdersCard state={generatedWorkOrderCard} />
+            </div>
+          </article>
+        ) : null}
 
         {receiveSiteGroups.length > 0 ? (
           <section className="workflow-action-panel">
@@ -2898,9 +4182,9 @@ export function SessionConversation({
           aria-label="输入消息"
           placeholder={
             designUploadEnabled
-              ? t(settings, "可上传五金/钢料料单，也可以输入设计侧补充说明...")
-              : effectiveRoleResidentKey
-                ? roleWorkbench.composerPlaceholder
+              ? t(settings, "可上传五金/钢料料单或修模改模图纸，也可以输入设计侧补充说明...")
+              : moldZipUploadEnabled
+                ? t(settings, "可上传模具 ZIP，导入进度会在会话卡片里实时更新，也可以输入排产侧问题...")
               : t(settings, "输入消息，查询采购订单、明细或供应商协同状态...")
           }
           rows={2}
@@ -2912,7 +4196,7 @@ export function SessionConversation({
           <div className="chat-input-tools">
             {designUploadEnabled ? (
               <>
-                <div className="design-sheet-type-toggle" role="radiogroup" aria-label="设计上传料单类型">
+                <div className="design-sheet-type-toggle" role="radiogroup" aria-label="设计上传类型">
                   {DESIGN_UPLOAD_SHEET_TYPES.map((option) => (
                     <button
                       aria-checked={designSheetType === option.value}
@@ -2932,18 +4216,42 @@ export function SessionConversation({
                   ref={fileInputRef}
                   hidden
                   type="file"
-                  accept=".xls,.xlsx,.csv"
+                  accept={designUploadAccept(designSheetType)}
                   onChange={handleFileChange}
                 />
                 <button
                   className="chat-icon-button"
                   disabled={busy || uploadingFile}
                   type="button"
-                  aria-label={t(settings, `上传${designUploadSheetTypeLabel(designSheetType)}料单`)}
-                  title={t(settings, `上传${designUploadSheetTypeLabel(designSheetType)}料单`)}
+                  aria-label={t(settings, designUploadActionLabel(designSheetType))}
+                  title={t(settings, designUploadActionLabel(designSheetType))}
                   onClick={handleAttachClick}
                 >
                   {uploadingFile ? <Loader2 className="spin" size={18} /> : <Paperclip size={18} />}
+                </button>
+              </>
+            ) : moldZipUploadEnabled ? (
+              <>
+                <input
+                  ref={fileInputRef}
+                  hidden
+                  type="file"
+                  accept=".zip,application/zip,application/x-zip-compressed"
+                  onChange={handleFileChange}
+                />
+                <button
+                  className="chat-icon-button"
+                  disabled={busy || uploadingFile || moldZipImportRunning}
+                  type="button"
+                  aria-label={t(settings, "上传模具 ZIP")}
+                  title={t(settings, "上传模具 ZIP")}
+                  onClick={handleAttachClick}
+                >
+                  {uploadingFile || moldZipImportRunning ? (
+                    <Loader2 className="spin" size={18} />
+                  ) : (
+                    <Paperclip size={18} />
+                  )}
                 </button>
               </>
             ) : null}

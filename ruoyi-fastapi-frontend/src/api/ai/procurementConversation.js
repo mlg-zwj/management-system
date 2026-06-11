@@ -9,7 +9,6 @@ export function listProcurementConversation(params, config = {}) {
   });
 }
 
-export function getProcurementConversation(id, config = {}) {
 export function createProcurementConversationHandoff() {
   return request({
     url: "/ai/procurement-conversation/handoff",

@@ -70,7 +70,109 @@ export type UploadedFileResponse = {
 };
 
 export type SessionFileSummary = UploadedFileResponse;
-export type DesignUploadSheetType = "hardware" | "steel";
+export type DesignUploadSheetType = "hardware" | "steel" | "mold_repair";
+
+export type MoldZipImportTask = {
+  taskId?: string | null;
+  task_id?: string | null;
+  moldId?: number | string | null;
+  mold_id?: number | string | null;
+  moldNo?: string | null;
+  mold_no?: string | null;
+  status?: string | null;
+  currentStage?: string | null;
+  current_stage?: string | null;
+  currentPartNo?: string | null;
+  current_part_no?: string | null;
+  totalJsonFiles?: number | string | null;
+  total_json_files?: number | string | null;
+  skeletonCreatedCount?: number | string | null;
+  skeleton_created_count?: number | string | null;
+  processedPartCount?: number | string | null;
+  processed_part_count?: number | string | null;
+  successPartCount?: number | string | null;
+  success_part_count?: number | string | null;
+  failedPartCount?: number | string | null;
+  failed_part_count?: number | string | null;
+  errorSummary?: string | null;
+  error_summary?: string | null;
+  zipFileName?: string | null;
+  zip_file_name?: string | null;
+  [key: string]: unknown;
+};
+
+export type ProductionWorkOrderCandidateQuery = {
+  moldNo?: string | null;
+  partNo?: string | null;
+  partName?: string | null;
+};
+
+export type ProductionWorkOrderCandidate = {
+  partId?: number | string | null;
+  part_id?: number | string | null;
+  projectNo?: string | null;
+  project_no?: string | null;
+  partNo?: string | null;
+  part_no?: string | null;
+  partName?: string | null;
+  part_name?: string | null;
+  partQuantity?: number | string | null;
+  part_quantity?: number | string | null;
+  completedQuantity?: number | string | null;
+  completed_quantity?: number | string | null;
+  remainingQuantity?: number | string | null;
+  remaining_quantity?: number | string | null;
+  processId?: number | string | null;
+  process_id?: number | string | null;
+  processName?: string | null;
+  process_name?: string | null;
+  moldId?: number | string | null;
+  mold_id?: number | string | null;
+  moldNo?: string | null;
+  mold_no?: string | null;
+  moldName?: string | null;
+  mold_name?: string | null;
+  operationCount?: number | string | null;
+  operation_count?: number | string | null;
+  bomVersion?: string | null;
+  bom_version?: string | null;
+  bomCount?: number | string | null;
+  bom_count?: number | string | null;
+  shortageItemCount?: number | string | null;
+  shortage_item_count?: number | string | null;
+  ncProgramStatus?: string | null;
+  nc_program_status?: string | null;
+  ncProgramStatusLabel?: string | null;
+  nc_program_status_label?: string | null;
+  selectable?: boolean | number | string | null;
+  blockCode?: string | null;
+  block_code?: string | null;
+  blockReason?: string | null;
+  block_reason?: string | null;
+  simulatedPlanQuantity?: number | string | null;
+  simulated_plan_quantity?: number | string | null;
+  simulatedBlockReason?: string | null;
+  simulated_block_reason?: string | null;
+  [key: string]: unknown;
+};
+
+export type ProductionWorkOrderGenerateResult = {
+  generatedPartCount?: number | string | null;
+  generated_part_count?: number | string | null;
+  generatedWorkOrderCount?: number | string | null;
+  generated_work_order_count?: number | string | null;
+  partialGeneratedPartCount?: number | string | null;
+  partial_generated_part_count?: number | string | null;
+  skippedPartCount?: number | string | null;
+  skipped_part_count?: number | string | null;
+  generatedDetails?: Array<Record<string, unknown>>;
+  generated_details?: Array<Record<string, unknown>>;
+  skippedDetails?: Array<Record<string, unknown>>;
+  skipped_details?: Array<Record<string, unknown>>;
+  remoteSync?: Record<string, unknown> | null;
+  remote_sync?: Record<string, unknown> | null;
+  [key: string]: unknown;
+};
 
 export type ReceiveSiteAssignment = {
   targetGroupKey: string;
@@ -633,6 +735,16 @@ export async function sendMessage(
   );
 }
 
+export async function persistLocalSessionMessage(
+  sessionId: string,
+  input: { role: "user" | "assistant"; content: string; meta?: string; id?: string },
+): Promise<StandardEvent> {
+  return requestJson<StandardEvent>(`/api/sessions/${sessionId}/messages/local`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
 export async function uploadSessionFile(
   sessionId: string,
   file: File,
@@ -683,6 +795,90 @@ export async function parseProcurementDesignUpload(
     throw new Error(await responseErrorMessage(response));
   }
   return (await response.json()) as AgentMessageResponse;
+}
+
+export async function importProductionMoldZip(
+  sessionId: string,
+  file: File,
+): Promise<MoldZipImportTask> {
+  const formData = new FormData();
+  formData.append("file", file);
+  const response = await fetch(`/api/procurement-agent/sessions/${sessionId}/production/mold-zip/import`, {
+    method: "POST",
+    headers: authHeaders(),
+    body: formData,
+  });
+  if (!response.ok) {
+    throw new Error(await responseErrorMessage(response));
+  }
+  return (await response.json()) as MoldZipImportTask;
+}
+
+export async function getProductionMoldZipImportTask(
+  sessionId: string,
+  taskId: string,
+): Promise<MoldZipImportTask> {
+  return requestJson<MoldZipImportTask>(
+    `/api/sessions/${sessionId}/production/mold-zip/import-task/${encodeURIComponent(taskId)}`,
+    { method: "GET" },
+    {
+      timeoutMs: 30_000,
+      proxy: true,
+      fetchErrorMessage: "模具 ZIP 导入进度读取失败，请稍后重试。",
+    },
+  );
+}
+
+export async function listProductionWorkOrderCandidates(
+  sessionId: string,
+  query: ProductionWorkOrderCandidateQuery = {},
+): Promise<ProductionWorkOrderCandidate[]> {
+  const params = new URLSearchParams();
+  if (query.moldNo) {
+    params.set("mold_no", query.moldNo);
+  }
+  if (query.partNo) {
+    params.set("part_no", query.partNo);
+  }
+  if (query.partName) {
+    params.set("part_name", query.partName);
+  }
+  const suffix = params.toString() ? `?${params.toString()}` : "";
+  const response = await requestJson<{ data?: ProductionWorkOrderCandidate[] } | ProductionWorkOrderCandidate[]>(
+    `/api/sessions/${sessionId}/production/work-orders/candidates${suffix}`,
+    { method: "GET" },
+    {
+      timeoutMs: 30_000,
+      proxy: true,
+      fetchErrorMessage: "生产工单候选读取失败，请稍后重试。",
+    },
+  );
+  if (Array.isArray(response)) {
+    return response;
+  }
+  return Array.isArray(response.data) ? response.data : [];
+}
+
+export async function generateProductionWorkOrders(
+  sessionId: string,
+  payload: {
+    partIds: number[];
+    targets?: Array<Record<string, unknown>>;
+    candidateQuery?: ProductionWorkOrderCandidateQuery;
+  },
+): Promise<ProductionWorkOrderGenerateResult> {
+  return requestJson<ProductionWorkOrderGenerateResult>(
+    `/api/sessions/${sessionId}/production/work-orders/generate`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    {
+      timeoutMs: 120_000,
+      proxy: true,
+      fetchErrorMessage: "生产工单生成请求失败，请稍后重试。",
+    },
+  );
 }
 
 async function responseErrorMessage(response: Response) {

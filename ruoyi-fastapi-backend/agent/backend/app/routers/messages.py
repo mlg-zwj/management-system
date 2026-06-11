@@ -1,10 +1,12 @@
-"""消息 API 路由，将会话处理委托给 AgentService。"""
+﻿"""消息 API 路由，将会话处理委托给 AgentService。"""
 
 from __future__ import annotations
 
-from typing import Annotated
+from datetime import datetime, timezone
+from typing import Annotated, Literal
+from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from backend.app.agent import AgentMessageResponse, AgentService
@@ -16,11 +18,15 @@ from backend.app.dependencies import (
     get_audit_log_writer,
     get_current_auth_user_optional,
     get_current_erp_user_optional,
+    get_event_store,
+    get_session_state_service,
     require_session_owner,
 )
-from backend.app.services import AuditLogWriter, SessionSnapshot
+from backend.app.events.schemas import StandardEvent
+from backend.app.services import AuditLogWriter, EventStore, SessionSnapshot, SessionStateService
 
 router = APIRouter(prefix="/api/sessions", tags=["messages"])
+UTC = timezone.utc
 
 
 class SendMessageBody(BaseModel):
@@ -28,6 +34,13 @@ class SendMessageBody(BaseModel):
 
     content: str = Field(min_length=1)
     attachments: list[AttachmentRef] = Field(default_factory=list)
+
+
+class LocalMessageBody(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1)
+    meta: str | None = None
+    id: str | None = None
 
 
 @router.post("/{session_id}/messages", response_model=AgentMessageResponse)
@@ -52,7 +65,11 @@ async def send_message(
             request.headers.get("x-erp-token"),
             request.headers.get("x-erp-authorization"),
         ),
-        actor_role=erp_user.display_role if erp_user else current_user.role if current_user else "dev",
+        actor_role=(
+            erp_user.display_role
+            if erp_user
+            else current_user.role if current_user else "dev"
+        ),
     )
     await audit_log.write(
         action="agent.message",
@@ -65,6 +82,47 @@ async def send_message(
         },
     )
     return response
+
+
+@router.post("/{session_id}/messages/local", response_model=StandardEvent)
+async def persist_local_message(
+    session_id: str,
+    body: LocalMessageBody,
+    request: Request,
+    event_store: Annotated[EventStore, Depends(get_event_store)],
+    session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
+    snapshot: Annotated[SessionSnapshot, Depends(require_session_owner)],
+) -> StandardEvent:
+    """Persist UI-handled chat messages without invoking the agent."""
+
+    clean_content = body.content.strip()
+    if not clean_content:
+        raise HTTPException(status_code=400, detail="message content cannot be empty")
+    message = {
+        "id": body.id or str(uuid4()),
+        "role": body.role,
+        "content": clean_content,
+        "created_at": datetime.now(UTC).isoformat(),
+    }
+    if body.meta:
+        message["meta"] = body.meta
+
+    current_messages = [
+        item for item in snapshot.state.get("messages", []) if isinstance(item, dict)
+    ]
+    await session_state.patch_state(
+        str(snapshot.id),
+        {"messages": [*current_messages, message][-200:]},
+    )
+    return await event_store.publish(
+        StandardEvent(
+            type=f"message.{body.role}.created",
+            layer="frontend",
+            trace_id=request.headers.get("x-trace-id"),
+            session_id=session_id,
+            payload=message,
+        )
+    )
 
 
 def _procurement_token(*headers: str | None) -> str | None:

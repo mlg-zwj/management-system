@@ -1798,13 +1798,26 @@ class AgentService:
                 assistant_message="解析设计文件需要 ERP token，请重新登录 ERP 后再上传。",
                 status=str(snapshot.state.get("status") or "created"),
             )
+        normalized_sheet_type = sheet_type.strip()
+        if Path(original_filename or file_path.name).suffix.lower() == ".dxf":
+            normalized_sheet_type = "mold_repair"
+        if normalized_sheet_type == "mold_repair":
+            return await self._upload_procurement_mold_repair(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                base_url=settings.procurement_base_url.strip(),
+                token=token,
+                file_path=file_path,
+                original_filename=original_filename,
+                timeout=max(600.0, settings.llm_timeout_seconds),
+            )
         try:
             parse_result, ai_check_result = await asyncio.to_thread(
                 self._parse_and_check_design_import,
                 base_url=settings.procurement_base_url.strip(),
                 token=token,
                 file_path=file_path,
-                sheet_type=sheet_type,
+                sheet_type=normalized_sheet_type or sheet_type,
             )
         except Exception as exc:
             return await self._assistant_only(
@@ -1821,7 +1834,7 @@ class AgentService:
             original_filename=original_filename,
             parse_result=parse_result,
             ai_check_result=ai_check_result,
-            sheet_type=sheet_type,
+            sheet_type=normalized_sheet_type or sheet_type,
         )
         await self.session_state.patch_state(
             str(snapshot.id),
@@ -1844,6 +1857,64 @@ class AgentService:
             assistant_message=self._design_import_message(state),
             status="procurement_design_import_parsed",
             interaction=self._design_import_interaction(state) if state.get("canImport") else None,
+        )
+
+    async def _upload_procurement_mold_repair(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        base_url: str,
+        token: str,
+        file_path: Path,
+        original_filename: str,
+        timeout: float,
+    ) -> AgentMessageResponse:
+        try:
+            result = await asyncio.to_thread(
+                ProcurementApiClient(
+                    base_url=base_url,
+                    token=token,
+                    timeout=timeout,
+                ).upload_mold_repair_drawing,
+                file_path,
+                original_filename,
+            )
+        except Exception as exc:
+            return await self._assistant_only(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                decision="workflow.procurement.design_mold_repair.report_failed",
+                assistant_message=self._procurement_failure_message(exc),
+                status=str(snapshot.state.get("status") or "created"),
+            )
+
+        state = self._mold_repair_state(
+            file_path=file_path,
+            original_filename=original_filename,
+            result=result,
+        )
+        await self.session_state.patch_state(
+            str(snapshot.id),
+            {
+                "status": "procurement_design_mold_repair_reported",
+                "procurement_design_mold_repair": state,
+            },
+        )
+        fresh_snapshot = await self.session_state.get_session(str(snapshot.id))
+        await self._publish(
+            "workflow.procurement.design_mold_repair_reported",
+            snapshot=fresh_snapshot,
+            trace_id=trace_id,
+            payload=state,
+        )
+        return await self._assistant_only(
+            snapshot=fresh_snapshot,
+            trace_id=trace_id,
+            decision="workflow.procurement.design_mold_repair.reported",
+            assistant_message=self._mold_repair_message(state),
+            status="procurement_design_mold_repair_reported",
+            widgets=[self._mold_repair_widget(state)],
         )
 
     async def confirm_procurement_design_import(
@@ -2411,6 +2482,118 @@ class AgentService:
             "idempotencyKey": idempotency_key,
             "createdAt": datetime.now(UTC).isoformat(),
             "updatedAt": datetime.now(UTC).isoformat(),
+        }
+
+    def _mold_repair_state(
+        self,
+        *,
+        file_path: Path,
+        original_filename: str,
+        result: dict[str, Any],
+    ) -> dict[str, Any]:
+        exceptions = self._list_dicts(result.get("exceptions"))
+        warnings = self._list_any(result.get("warnings"))
+        total_exceptions = self._int_or_none(
+            self._first_non_empty(result, "totalExceptions", "total_exceptions")
+        )
+        now = datetime.now(UTC).isoformat()
+        original_display_name = self._mold_repair_display_filename(original_filename)
+        result_display_name = self._mold_repair_display_filename(
+            self._first_non_empty(result, "fileName", "file_name")
+        )
+        file_name = (
+            original_display_name
+            if original_display_name and original_display_name != "design_upload"
+            else result_display_name or self._mold_repair_display_filename(file_path.name)
+        )
+        factory_model = (
+            self._mold_repair_factory_model(file_name)
+            or self._mold_repair_factory_model(
+                self._first_non_empty(result, "factoryModel", "factory_model")
+            )
+            or ""
+        )
+        return self._json_snapshot(
+            {
+                "fileName": file_name,
+                "filePath": str(file_path),
+                "sheetType": "mold_repair",
+                "status": "reported",
+                "factoryModel": factory_model,
+                "oldDxf": self._first_non_empty(result, "oldDxf", "old_dxf"),
+                "summaryModify": self._int_or_none(
+                    self._first_non_empty(result, "summaryModify", "summary_modify")
+                ) or 0,
+                "summaryAdd": self._int_or_none(
+                    self._first_non_empty(result, "summaryAdd", "summary_add")
+                ) or 0,
+                "summaryDelete": self._int_or_none(
+                    self._first_non_empty(result, "summaryDelete", "summary_delete")
+                ) or 0,
+                "totalExceptions": total_exceptions if total_exceptions is not None else len(exceptions),
+                "exceptions": exceptions,
+                "warnings": warnings,
+                "message": str(result.get("message") or ""),
+                "result": result,
+                "createdAt": now,
+                "updatedAt": now,
+            }
+        )
+
+    def _mold_repair_display_filename(self, value: Any) -> str:
+        name = re.split(r"[\\/]", str(value or ""))[-1].strip()
+        while True:
+            cleaned = re.sub(r"^[0-9a-fA-F]{32}_+", "", name)
+            if cleaned == name:
+                return cleaned
+            name = cleaned
+
+    def _mold_repair_factory_model(self, value: Any) -> str:
+        text = self._mold_repair_display_filename(value)
+        if not text:
+            return ""
+        stem = Path(text).stem
+        match = re.search(r"[A-Za-z]\d+(?:[-_][A-Za-z0-9]+)*-P\d+", stem, re.IGNORECASE)
+        if match:
+            return match.group(0).replace("_", "-")
+        return re.sub(r"[-_]*(?:修改|修模|改模)?[-_]*$", "", stem)
+
+    def _mold_repair_message(self, state: dict[str, Any]) -> str:
+        erp_message = str(state.get("message") or "").strip()
+        total_exceptions = self._int_or_none(state.get("totalExceptions")) or 0
+        if erp_message:
+            return erp_message if erp_message.endswith(("。", ".", "！", "!", "？", "?")) else f"{erp_message}。"
+        return f"修模改模异常已上报，已创建 {total_exceptions} 条异常。"
+
+    def _mold_repair_widget(self, state: dict[str, Any]) -> dict[str, Any]:
+        exceptions = self._list_dicts(state.get("exceptions"))
+        return {
+            "id": f"design-mold-repair:{self._stable_hash(state)}",
+            "type": "procurement.design_mold_repair.report",
+            "title": f"修模改模异常上报：{state.get('fileName') or '-'}",
+            "subtitle": f"模号 {state.get('factoryModel') or '-'}",
+            "badges": ["已上报异常"],
+            "stats": [
+                {"label": "异常", "value": self._int_or_none(state.get("totalExceptions")) or 0},
+                {"label": "修改", "value": self._int_or_none(state.get("summaryModify")) or 0},
+                {"label": "添加", "value": self._int_or_none(state.get("summaryAdd")) or 0},
+                {"label": "删除", "value": self._int_or_none(state.get("summaryDelete")) or 0},
+            ],
+            "sections": [
+                {
+                    "title": "异常明细",
+                    "columns": [
+                        {"key": "partNo", "label": "零件号"},
+                        {"key": "changeType", "label": "类型"},
+                        {"key": "material", "label": "材质"},
+                        {"key": "summary", "label": "说明"},
+                    ],
+                    "rows": exceptions[:12],
+                    "total": len(exceptions),
+                    "truncated": len(exceptions) > 12,
+                    "emptyText": "ERP 未返回异常明细",
+                }
+            ],
         }
 
     def _design_import_message(self, state: dict[str, Any]) -> str:

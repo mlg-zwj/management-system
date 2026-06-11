@@ -1,4 +1,4 @@
-param(
+﻿param(
   [ValidateSet("toggle", "start", "stop", "status")]
   [string]$Action = "toggle"
 )
@@ -613,3 +613,4 @@ switch ($Action) {
     }
   }
 }
+

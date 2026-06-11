@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from pathlib import Path
 from typing import Annotated, Any
@@ -24,9 +25,13 @@ from backend.app.dependencies import (
     get_current_auth_user_optional,
     get_current_erp_user,
     get_current_erp_user_optional,
+    get_event_store,
+    get_session_state_service,
     require_session_owner,
 )
-from backend.app.services import SessionSnapshot
+from backend.app.events.schemas import StandardEvent
+from backend.app.services import EventStore, SessionSnapshot, SessionStateService
+from backend.app.workflow.procurement.client import ProcurementApiClient
 
 router = APIRouter(prefix="/api/sessions", tags=["procurement"])
 
@@ -35,6 +40,12 @@ DESIGN_UPLOAD_PERMISSIONS = {"design:upload:parse", "design:upload:import"}
 DESIGN_APPROVAL_ROLE_KEYS = {"design_manager", "design_supervisor", "entrust_design_manager"}
 PURCHASE_APPROVAL_ROLE_KEYS = {"purchase_manager", "purchase_supervisor", "entrust_purchase_manager"}
 APPROVAL_PERMISSIONS = {"design:order:list", "design:order:approve", "purchase:approval:list", "purchase:approval:approve"}
+PRODUCTION_PLANNER_ROLE_KEYS = {
+    "production_planner",
+    "entrust_production_user",
+    "scheduling_planner",
+    "planner",
+}
 
 
 class ReceiveSiteAssignment(BaseModel):
@@ -102,7 +113,8 @@ async def parse_design_upload(
     _require_erp_permission(erp_user, "design:upload:parse", "当前 ERP 用户没有设计上传解析权限。")
     target_dir = Path(get_settings().workspace_root) / str(snapshot.id) / "tmp" / "design_upload"
     target_dir.mkdir(parents=True, exist_ok=True)
-    target = target_dir / f"{uuid4().hex}_{_safe_filename(file.filename or 'design_upload')}"
+    original_filename = _display_filename(file.filename or "design_upload")
+    target = target_dir / f"{uuid4().hex}_{_safe_filename(original_filename)}"
     with target.open("wb") as output:
         while chunk := await file.read(1024 * 1024):
             output.write(chunk)
@@ -110,10 +122,149 @@ async def parse_design_upload(
         snapshot=snapshot,
         trace_id=request.headers.get("x-trace-id") or "",
         file_path=target,
-        original_filename=file.filename or target.name,
+        original_filename=original_filename,
         sheet_type=sheet_type.strip() or "steel_plate",
         bearer_token=erp_user.token,
     )
+
+
+@router.post("/{session_id}/production/mold-zip/import")
+async def import_production_mold_zip(
+    session_id: str,
+    snapshot: Annotated[SessionSnapshot, Depends(require_session_owner)],
+    session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
+    event_store: Annotated[EventStore, Depends(get_event_store)],
+    erp_user: Annotated[ErpUserContext, Depends(get_current_erp_user)],
+    file: Annotated[UploadFile, File()],
+) -> dict[str, Any]:
+    _require_mold_import_permission(
+        erp_user,
+        "system:mold:add",
+        "当前 ERP 用户没有模具 ZIP 导入权限。",
+    )
+    if not str(file.filename or "").lower().endswith(".zip"):
+        raise HTTPException(status_code=400, detail="仅支持上传 ZIP 文件。")
+    target_dir = Path(get_settings().workspace_root) / str(snapshot.id) / "tmp" / "mold_zip"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    original_filename = _display_filename(file.filename or "mold.zip")
+    target = target_dir / f"{uuid4().hex}_{_safe_filename(original_filename)}"
+    with target.open("wb") as output:
+        while chunk := await file.read(1024 * 1024):
+            output.write(chunk)
+    result = await asyncio.to_thread(
+        ProcurementApiClient(
+            base_url=get_settings().procurement_base_url.strip(),
+            token=erp_user.token,
+            timeout=600.0,
+        ).import_mold_zip,
+        target,
+        original_filename,
+    )
+    await _persist_mold_zip_import_state(
+        session_id=session_id,
+        session_state=session_state,
+        event_store=event_store,
+        snapshot=snapshot,
+        task=result if isinstance(result, dict) else {},
+        zip_file_name=original_filename,
+    )
+    return result
+
+
+@router.get("/{session_id}/production/mold-zip/import-task/{task_id}")
+async def get_production_mold_zip_import_task(
+    session_id: str,
+    task_id: str,
+    snapshot: Annotated[SessionSnapshot, Depends(require_session_owner)],
+    session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
+    event_store: Annotated[EventStore, Depends(get_event_store)],
+    erp_user: Annotated[ErpUserContext, Depends(get_current_erp_user)],
+) -> dict[str, Any]:
+    _require_mold_import_permission(
+        erp_user,
+        "system:mold:query",
+        "当前 ERP 用户没有模具 ZIP 进度查询权限。",
+    )
+    result = await asyncio.to_thread(
+        ProcurementApiClient(
+            base_url=get_settings().procurement_base_url.strip(),
+            token=erp_user.token,
+            timeout=60.0,
+        ).get_mold_import_task,
+        task_id,
+    )
+    await _persist_mold_zip_import_state(
+        session_id=session_id,
+        session_state=session_state,
+        event_store=event_store,
+        snapshot=snapshot,
+        task=result if isinstance(result, dict) else {},
+    )
+    return result
+
+
+@router.get("/{session_id}/production/work-orders/candidates")
+async def list_production_work_order_candidates(
+    session_id: str,
+    snapshot: Annotated[SessionSnapshot, Depends(require_session_owner)],
+    erp_user: Annotated[ErpUserContext, Depends(get_current_erp_user)],
+    mold_no: str | None = None,
+    part_no: str | None = None,
+    part_name: str | None = None,
+) -> dict[str, Any]:
+    del session_id, snapshot
+    _require_production_work_order_permission(
+        erp_user,
+        "production:workOrder:list",
+        "当前 ERP 用户没有生产工单候选查询权限。",
+    )
+    return await asyncio.to_thread(
+        ProcurementApiClient(
+            base_url=get_settings().procurement_base_url.strip(),
+            token=erp_user.token,
+            timeout=60.0,
+        ).list_work_order_candidates,
+        moldNo=mold_no,
+        partNo=part_no,
+        partName=part_name,
+    )
+
+
+@router.post("/{session_id}/production/work-orders/generate")
+async def generate_production_work_orders(
+    session_id: str,
+    body: dict[str, Any],
+    snapshot: Annotated[SessionSnapshot, Depends(require_session_owner)],
+    session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
+    event_store: Annotated[EventStore, Depends(get_event_store)],
+    erp_user: Annotated[ErpUserContext, Depends(get_current_erp_user)],
+) -> dict[str, Any]:
+    _require_production_work_order_permission(
+        erp_user,
+        "production:workOrder:add",
+        "当前 ERP 用户没有生产工单生成权限。",
+    )
+    part_ids = body.get("partIds") if isinstance(body, dict) else None
+    targets = body.get("targets") if isinstance(body, dict) else None
+    if not isinstance(part_ids, list) and not isinstance(targets, list):
+        raise HTTPException(status_code=400, detail="请选择要生成工单的零件。")
+    result = await asyncio.to_thread(
+        ProcurementApiClient(
+            base_url=get_settings().procurement_base_url.strip(),
+            token=erp_user.token,
+            timeout=120.0,
+        ).generate_work_orders,
+        body,
+    )
+    await _persist_work_order_generation_state(
+        session_id=session_id,
+        session_state=session_state,
+        event_store=event_store,
+        snapshot=snapshot,
+        result=result if isinstance(result, dict) else {},
+        query=body.get("candidateQuery") if isinstance(body.get("candidateQuery"), dict) else {},
+    )
+    return result
 
 
 @router.post("/{session_id}/procurement/design-import/confirm", response_model=AgentMessageResponse)
@@ -242,6 +393,67 @@ async def submit_supplier_response(
     )
 
 
+async def _persist_mold_zip_import_state(
+    *,
+    session_id: str,
+    session_state: SessionStateService,
+    event_store: EventStore,
+    snapshot: SessionSnapshot,
+    task: dict[str, Any],
+    zip_file_name: str | None = None,
+) -> None:
+    current = (
+        snapshot.state.get("production_mold_zip_import")
+        if isinstance(snapshot.state.get("production_mold_zip_import"), dict)
+        else {}
+    )
+    next_state = {**current, **task}
+    if zip_file_name:
+        next_state["zipFileName"] = zip_file_name
+        next_state["zip_file_name"] = zip_file_name
+    await session_state.patch_state(
+        str(snapshot.id),
+        {"production_mold_zip_import": next_state},
+    )
+    await event_store.publish(
+        StandardEvent(
+            type="session.state.patched",
+            layer="api",
+            trace_id=None,
+            session_id=session_id,
+            payload={"production_mold_zip_import": next_state},
+        )
+    )
+
+
+async def _persist_work_order_generation_state(
+    *,
+    session_id: str,
+    session_state: SessionStateService,
+    event_store: EventStore,
+    snapshot: SessionSnapshot,
+    result: dict[str, Any],
+    query: dict[str, Any],
+) -> None:
+    next_state = {
+        "result": result,
+        "query": query,
+    }
+    await session_state.patch_state(
+        str(snapshot.id),
+        {"production_work_order_generation": next_state},
+    )
+    await event_store.publish(
+        StandardEvent(
+            type="session.state.patched",
+            layer="api",
+            trace_id=None,
+            session_id=session_id,
+            payload={"production_work_order_generation": next_state},
+        )
+    )
+
+
 def _clean(payload: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in payload.items() if value not in (None, "")}
 
@@ -268,6 +480,26 @@ def _require_erp_permission(erp_user: ErpUserContext, permission: str, detail: s
     raise HTTPException(status_code=403, detail=detail)
 
 
+def _require_mold_import_permission(erp_user: ErpUserContext, permission: str, detail: str) -> None:
+    permissions = {str(item) for item in erp_user.raw.get("permissions", []) if item not in (None, "")}
+    role_keys = set(erp_user.role_keys)
+    if erp_user.is_admin or permission in permissions or role_keys & PRODUCTION_PLANNER_ROLE_KEYS:
+        return
+    raise HTTPException(status_code=403, detail=detail)
+
+
+def _require_production_work_order_permission(
+    erp_user: ErpUserContext,
+    permission: str,
+    detail: str,
+) -> None:
+    permissions = {str(item) for item in erp_user.raw.get("permissions", []) if item not in (None, "")}
+    role_keys = set(erp_user.role_keys)
+    if erp_user.is_admin or permission in permissions or role_keys & PRODUCTION_PLANNER_ROLE_KEYS:
+        return
+    raise HTTPException(status_code=403, detail=detail)
+
+
 def _require_any_approval_permission(erp_user: ErpUserContext) -> None:
     permissions = {str(item) for item in erp_user.raw.get("permissions", []) if item not in (None, "")}
     role_keys = set(erp_user.role_keys)
@@ -282,8 +514,17 @@ def _require_any_approval_permission(erp_user: ErpUserContext) -> None:
 
 
 def _safe_filename(filename: str) -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", filename).strip("._")
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", _display_filename(filename)).strip("._")
     return cleaned or "design_upload"
+
+
+def _display_filename(filename: str) -> str:
+    name = re.split(r"[\\/]", str(filename or ""))[-1].strip()
+    while True:
+        cleaned = re.sub(r"^[0-9a-fA-F]{32}_+", "", name)
+        if cleaned == name:
+            return cleaned or "design_upload"
+        name = cleaned
 
 
 def _procurement_token(*headers: str | None) -> str | None:

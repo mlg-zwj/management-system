@@ -97,7 +97,11 @@ class MoldService:
 
         repo_root = Path(__file__).resolve().parents[3]
         output_root = repo_root / 'output'
-        temp_root = output_root / '.temp' / f'mold_zip_import_{datetime.now().strftime("%Y%m%d%H%M%S")}_{uuid4().hex[:8]}'
+        temp_root = (
+            output_root
+            / '.temp'
+            / f'mold_zip_import_{datetime.now().strftime("%Y%m%d%H%M%S")}_{uuid4().hex[:8]}'
+        )
         temp_root.mkdir(parents=True, exist_ok=True)
 
         try:
@@ -453,7 +457,9 @@ class MoldService:
         return decorated_rows
 
     @classmethod
-    async def _decorate_single_mold_runtime_status(cls, db: AsyncSession, mold: Mold | dict | MoldModel) -> dict | MoldModel:
+    async def _decorate_single_mold_runtime_status(
+        cls, db: AsyncSession, mold: Mold | dict | MoldModel
+    ) -> dict | MoldModel:
         mold_id = mold.id if hasattr(mold, 'id') else mold.get('id')
         parts = await PartDao.get_part_list_by_mold_id(db, int(mold_id)) if mold_id is not None else []
         part_statuses = [await PartService.resolve_runtime_part_status(db, item) for item in parts]
@@ -501,20 +507,36 @@ class MoldService:
         project_id: int | None,
         current_user_id: int,
     ):
+        derived_project_no = cls._derive_project_no_from_mold_no(mold_no)
+        resolved_project_id = project_id
+        if resolved_project_id is None and derived_project_no:
+            resolved_project = await ProjectDao.get_project_by_project_no(db, derived_project_no)
+            if resolved_project and getattr(resolved_project, 'id', None) is not None:
+                resolved_project_id = int(resolved_project.id)
         existing_mold = await MoldDao.get_mold_by_mold_no(db, mold_no)
         if existing_mold:
             mold_id = int(existing_mold.id)
+            effective_project_id = (
+                resolved_project_id
+                if resolved_project_id is not None
+                else getattr(existing_mold, 'project_id', None)
+            )
+            fallback_project_no = derived_project_no or getattr(existing_mold, 'project_no', None)
             update_payload = MoldModel(
                 id=mold_id,
                 moldNo=getattr(existing_mold, 'mold_no', None) or mold_no,
                 moldName=getattr(existing_mold, 'mold_name', None) or mold_no,
-                projectId=project_id if project_id is not None else getattr(existing_mold, 'project_id', None),
+                projectId=effective_project_id,
+                projectNo=fallback_project_no,
                 status=getattr(existing_mold, 'status', None) or 'designing',
                 quantity=getattr(existing_mold, 'quantity', None) or 1,
                 updatedBy=current_user_id,
                 updatedAt=datetime.now(),
             )
-            await cls.sync_relation_fields(db, update_payload)
+            if effective_project_id is not None:
+                await cls.sync_relation_fields(db, update_payload)
+            elif derived_project_no:
+                update_payload.project_no = derived_project_no
             await MoldDao.edit_mold_dao(
                 db,
                 update_payload.model_dump(exclude_unset=True, exclude={'created_at'}),
@@ -523,6 +545,7 @@ class MoldService:
                 'id': mold_id,
                 'mold_no': update_payload.mold_no or mold_no,
                 'mold_name': update_payload.mold_name or mold_no,
+                'project_no': update_payload.project_no,
             }
             await db.commit()
             return mold_snapshot, 'updated'
@@ -530,18 +553,21 @@ class MoldService:
         mold_model = MoldModel(
             moldNo=mold_no,
             moldName=mold_no,
-            projectId=project_id,
+            projectId=resolved_project_id,
+            projectNo=derived_project_no if resolved_project_id is None else None,
             status='designing',
             quantity=1,
             createdBy=current_user_id,
             createdAt=datetime.now(),
         )
-        await cls.sync_relation_fields(db, mold_model)
+        if resolved_project_id is not None:
+            await cls.sync_relation_fields(db, mold_model)
         db_mold = await MoldDao.add_mold_dao(db, mold_model)
         mold_snapshot = {
             'id': getattr(db_mold, 'id', None),
             'mold_no': mold_model.mold_no or mold_no,
             'mold_name': mold_model.mold_name or mold_no,
+            'project_no': mold_model.project_no,
         }
         await db.commit()
         return mold_snapshot, 'created'
@@ -643,6 +669,14 @@ class MoldService:
         normalized = str(text or '').strip()
         matched = cls.ZIP_MOLD_NO_PATTERN.search(normalized)
         return matched.group(1).upper() if matched else None
+
+    @staticmethod
+    def _derive_project_no_from_mold_no(mold_no: str | None) -> str | None:
+        normalized = str(mold_no or '').strip().upper()
+        if '-' not in normalized:
+            return None
+        project_no = normalized.split('-', 1)[0].strip()
+        return project_no or None
 
     @classmethod
     def _resolve_json_root(cls, workspace_root: Path) -> Path | None:

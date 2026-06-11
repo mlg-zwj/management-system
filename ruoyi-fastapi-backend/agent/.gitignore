@@ -24,5 +24,6 @@ data/uploads/
 data/workspaces/
 frontend/test-results/
 frontend/playwright-report/
+frontend/.npm-cache/
 *.tsbuildinfo
 docs/learning/

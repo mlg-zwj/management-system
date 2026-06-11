@@ -263,6 +263,8 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
             "buyerTasks": False,
             "warehouseQuery": False,
             "supplierOrders": False,
+            "moldZipUpload": True,
+            "workOrderGeneration": True,
             "proactiveConversation": True,
             "workbenchLayout": "planning_overview",
         },
