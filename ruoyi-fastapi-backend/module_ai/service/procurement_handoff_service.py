@@ -14,13 +14,13 @@ from module_admin.entity.vo.user_vo import CurrentUserModel
 
 
 HANDOFF_ISSUER = 'erp'
-HANDOFF_AUDIENCE = 'cai_gou'
-HANDOFF_VERSION = 'cg1'
+HANDOFF_AUDIENCE = 'agent'
+HANDOFF_VERSION = 'ag1'
 DEFAULT_TTL_SECONDS = 300
 
 
 class ProcurementHandoffService:
-    """Issue short-lived signed tickets for CAI_GOU embedded entry."""
+    """Issue short-lived signed tickets for the Agent embedded entry."""
 
     @classmethod
     def issue_ticket(cls, current_user: CurrentUserModel, *, ttl_seconds: int = DEFAULT_TTL_SECONDS) -> dict[str, Any]:
@@ -38,7 +38,7 @@ class ProcurementHandoffService:
         )
         payload = cls._json_safe(payload)
         payload_part = cls._urlsafe_b64encode(
-            json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            json.dumps(payload, ensure_ascii=False, separators=(',', ':'), default=cls._json_default).encode('utf-8')
         )
         signature = cls._sign(payload_part)
         ticket = f'{HANDOFF_VERSION}.{payload_part}.{signature}'
@@ -97,7 +97,10 @@ class ProcurementHandoffService:
         if value is None:
             return {}
         if hasattr(value, 'model_dump'):
-            return value.model_dump(by_alias=True, exclude_none=True)
+            try:
+                return value.model_dump(mode='json', by_alias=True, exclude_none=True)
+            except TypeError:
+                return value.model_dump(by_alias=True, exclude_none=True)
         if isinstance(value, dict):
             return dict(value)
         return {}
@@ -113,3 +116,7 @@ class ProcurementHandoffService:
         if isinstance(value, (list, tuple, set)):
             return [cls._json_safe(item) for item in value]
         return str(value)
+
+    @classmethod
+    def _json_default(cls, value: Any) -> Any:
+        return cls._json_safe(value)

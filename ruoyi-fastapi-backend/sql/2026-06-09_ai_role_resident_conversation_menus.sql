@@ -98,7 +98,7 @@ BEGIN
                 v_role_menu.path, 'ai/procurementConversation/index', v_role_menu.query,
                 v_role_menu.route_name, 1, 0, 'C', '0', '0',
                 v_role_menu.perms, 'message', 'admin', now(), 'admin', now(),
-                'CAI_GOU ERP 角色常驻会话入口'
+                'Agent ERP 角色常驻会话入口'
             );
         ELSE
             UPDATE public.sys_menu
@@ -117,7 +117,7 @@ BEGIN
                    icon = 'message',
                    update_by = 'admin',
                    update_time = now(),
-                   remark = 'CAI_GOU ERP 角色常驻会话入口'
+                   remark = 'Agent ERP 角色常驻会话入口'
              WHERE menu_id = v_menu_id;
         END IF;
     END LOOP;

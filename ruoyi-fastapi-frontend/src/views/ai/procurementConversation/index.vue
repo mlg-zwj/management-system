@@ -1,13 +1,13 @@
 <template>
-  <div class="app-container caigou-agent-page">
-    <section class="caigou-agent-shell">
-      <header class="caigou-agent-toolbar">
-        <div class="caigou-agent-toolbar__main">
+  <div class="app-container agent-conversation-page">
+    <section class="agent-conversation-shell">
+      <header class="agent-conversation-toolbar">
+        <div class="agent-conversation-toolbar__main">
           <div>
             <h2>{{ pageTitle }}</h2>
             <span>{{ pageSubtitle }}</span>
           </div>
-          <div v-if="roleActionList.length" class="caigou-agent-role-actions">
+          <div v-if="roleActionList.length" class="agent-conversation-role-actions">
             <el-button
               v-for="action in roleActionList"
               :key="action.key"
@@ -19,7 +19,7 @@
             </el-button>
           </div>
         </div>
-        <div class="caigou-agent-actions">
+        <div class="agent-conversation-actions">
           <el-button @click="reloadFrame">刷新</el-button>
           <el-button type="primary" @click="openStandalone">新窗口打开</el-button>
         </div>
@@ -31,8 +31,8 @@
         show-icon
         :closable="false"
       />
-      <section v-if="showWarehouseNoticePanel" class="caigou-agent-warehouse-notices">
-        <div class="caigou-agent-warehouse-notices__head">
+      <section v-if="showWarehouseNoticePanel" class="agent-conversation-warehouse-notices">
+        <div class="agent-conversation-warehouse-notices__head">
           <div>
             <strong>仓库到货提醒</strong>
             <span>来自 ERP 消息中心</span>
@@ -50,14 +50,14 @@
           :closable="false"
         />
         <el-empty v-else-if="!warehouseNoticeList.length" description="暂无供应商发货提醒" :image-size="48" />
-        <div v-else class="caigou-agent-warehouse-notices__list">
+        <div v-else class="agent-conversation-warehouse-notices__list">
           <div
             v-for="notice in warehouseNoticeList"
             :key="`${notice.messageSource}-${notice.messageId}`"
-            class="caigou-agent-warehouse-notices__item"
+            class="agent-conversation-warehouse-notices__item"
           >
-            <div class="caigou-agent-warehouse-notices__content">
-              <div class="caigou-agent-warehouse-notices__title">
+            <div class="agent-conversation-warehouse-notices__content">
+              <div class="agent-conversation-warehouse-notices__title">
                 <span>{{ notice.title }}</span>
                 <el-tag size="small" type="warning" effect="plain">
                   {{ notice.operationStatusLabel || "待到货确认" }}
@@ -65,7 +65,7 @@
               </div>
               <p>{{ notice.contentPreview || notice.content || notice.businessNo || "-" }}</p>
             </div>
-            <div class="caigou-agent-warehouse-notices__actions">
+            <div class="agent-conversation-warehouse-notices__actions">
               <el-button size="small" type="primary" @click="openWarehouseArrival(notice)">
                 {{ notice.actionLabel || "确认到货" }}
               </el-button>
@@ -77,9 +77,9 @@
       <iframe
         ref="frameRef"
         :key="frameKey"
-        :src="caiGouUrl"
-        class="caigou-agent-frame"
-        :title="`CAI_GOU ${pageTitle}`"
+        :src="agentUrl"
+        class="agent-conversation-frame"
+        :title="`Agent ${pageTitle}`"
         @load="postErpCredentialsToFrame"
       />
     </section>
@@ -106,11 +106,11 @@ const warehouseNoticeLoading = ref(false);
 const warehouseNoticeError = ref("");
 let warehouseNoticeTimer = null;
 let handoffTimer = null;
-const CAIGOU_DEFAULT_PORT = "19081";
-const caiGouBaseUrl = resolveCaiGouBaseUrl(import.meta.env.VITE_CAIGOU_WEB_URL);
-const caiGouOrigin = computed(() => {
+const AGENT_DEFAULT_PORT = "19081";
+const agentBaseUrl = resolveAgentBaseUrl(import.meta.env.VITE_AGENT_WEB_URL);
+const agentOrigin = computed(() => {
   try {
-    return new URL(caiGouBaseUrl).origin;
+    return new URL(agentBaseUrl).origin;
   } catch (error) {
     return "*";
   }
@@ -419,8 +419,8 @@ const pageSubtitle = computed(() => {
   return label ? `${label}独立角色入口` : "采购 AI 独立入口";
 });
 const showWarehouseNoticePanel = computed(() => roleResidentQuery.value.roleResident === "warehouse_user");
-const caiGouUrl = computed(() => {
-  const url = new URL(`${caiGouBaseUrl}/chat`);
+const agentUrl = computed(() => {
+  const url = new URL(`${agentBaseUrl}/chat`);
   url.searchParams.set("embedded", "erp");
   if (handoffTicket.value) {
     url.searchParams.set("handoff", handoffTicket.value);
@@ -437,8 +437,8 @@ const erpStandaloneUrl = computed(() => {
   return new URL(resolved.href, window.location.origin).toString();
 });
 
-function resolveCaiGouBaseUrl(configuredUrl) {
-  const fallbackUrl = buildDefaultCaiGouUrl();
+function resolveAgentBaseUrl(configuredUrl) {
+  const fallbackUrl = buildDefaultAgentUrl();
   const rawUrl = String(configuredUrl || "").trim();
   if (rawUrl.startsWith("/") && typeof window !== "undefined" && window.location?.origin) {
     return new URL(rawUrl, window.location.origin).toString().replace(/\/$/, "");
@@ -446,7 +446,7 @@ function resolveCaiGouBaseUrl(configuredUrl) {
   try {
     const url = new URL(rawUrl || fallbackUrl, fallbackUrl);
     const currentHost = getCurrentBrowserHost();
-    if (currentHost && isLoopbackHost(url.hostname) && !isLoopbackHost(currentHost)) {
+    if (currentHost && isLoopbackHost(url.hostname)) {
       url.hostname = currentHost;
     }
     return url.toString().replace(/\/$/, "");
@@ -455,12 +455,12 @@ function resolveCaiGouBaseUrl(configuredUrl) {
   }
 }
 
-function buildDefaultCaiGouUrl() {
+function buildDefaultAgentUrl() {
   if (typeof window === "undefined" || !window.location?.origin) {
-    return `http://127.0.0.1:${CAIGOU_DEFAULT_PORT}`;
+    return `http://127.0.0.1:${AGENT_DEFAULT_PORT}`;
   }
   const url = new URL(window.location.origin);
-  url.port = CAIGOU_DEFAULT_PORT;
+  url.port = AGENT_DEFAULT_PORT;
   url.pathname = "";
   url.search = "";
   url.hash = "";
@@ -541,19 +541,19 @@ function sendErpCredentialsToFrame() {
   if (handoff) {
     targetWindow.postMessage(
       {
-        type: "caigou.erpHandoff",
+        type: "agent.erpHandoff",
         handoff,
       },
-      caiGouOrigin.value,
+      agentOrigin.value,
     );
   }
   if (token) {
     targetWindow.postMessage(
       {
-        type: "caigou.erpToken",
+        type: "agent.erpToken",
         token,
       },
-      caiGouOrigin.value,
+      agentOrigin.value,
     );
   }
 }
@@ -577,7 +577,7 @@ async function refreshHandoff() {
   } catch (error) {
     if (requestSeq === handoffRequestSeq) {
       handoffTicket.value = "";
-      handoffError.value = "CAI_GOU 身份交接失败，请刷新或重新登录 ERP。";
+      handoffError.value = "Agent 身份交接失败，请刷新或重新登录 ERP。";
     }
   }
 }
@@ -764,7 +764,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.caigou-agent-page {
+.agent-conversation-page {
   position: absolute;
   inset: 0;
   display: flex;
@@ -774,20 +774,20 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
 }
 
-:global(html.dark .caigou-agent-page) {
+:global(html.dark .agent-conversation-page) {
   background: #0f1117;
 }
 
-:global(.app-main:has(.caigou-agent-page)) {
+:global(.app-main:has(.agent-conversation-page)) {
   padding-bottom: 0 !important;
   overflow: hidden !important;
 }
 
-:global(.app-main:has(.caigou-agent-page) .copyright) {
+:global(.app-main:has(.agent-conversation-page) .copyright) {
   display: none !important;
 }
 
-.caigou-agent-shell {
+.agent-conversation-shell {
   display: flex;
   flex: 1;
   min-width: 0;
@@ -799,7 +799,7 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 
-.caigou-agent-toolbar {
+.agent-conversation-toolbar {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -811,7 +811,7 @@ onBeforeUnmount(() => {
   background: var(--el-bg-color);
 }
 
-.caigou-agent-toolbar__main {
+.agent-conversation-toolbar__main {
   display: flex;
   align-items: center;
   gap: 16px;
@@ -820,27 +820,27 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 
-.caigou-agent-toolbar h2 {
+.agent-conversation-toolbar h2 {
   margin: 0;
   font-size: 16px;
   line-height: 1.3;
   color: var(--el-text-color-primary);
 }
 
-.caigou-agent-toolbar span {
+.agent-conversation-toolbar span {
   display: block;
   margin-top: 4px;
   color: var(--el-text-color-secondary);
   font-size: 12px;
 }
 
-.caigou-agent-actions {
+.agent-conversation-actions {
   display: flex;
   gap: 8px;
   flex: 0 0 auto;
 }
 
-.caigou-agent-role-actions {
+.agent-conversation-role-actions {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -848,7 +848,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 
-.caigou-agent-frame {
+.agent-conversation-frame {
   flex: 1;
   width: 100%;
   min-height: 0;
@@ -856,7 +856,7 @@ onBeforeUnmount(() => {
   background: #fff;
 }
 
-.caigou-agent-warehouse-notices {
+.agent-conversation-warehouse-notices {
   flex: 0 0 auto;
   display: grid;
   gap: 8px;
@@ -865,8 +865,8 @@ onBeforeUnmount(() => {
   background: #f8fafc;
 }
 
-.caigou-agent-warehouse-notices__head,
-.caigou-agent-warehouse-notices__item {
+.agent-conversation-warehouse-notices__head,
+.agent-conversation-warehouse-notices__item {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -874,27 +874,27 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
-.caigou-agent-warehouse-notices__head strong {
+.agent-conversation-warehouse-notices__head strong {
   display: block;
   color: var(--el-text-color-primary);
   font-size: 14px;
   line-height: 1.3;
 }
 
-.caigou-agent-warehouse-notices__head span {
+.agent-conversation-warehouse-notices__head span {
   display: block;
   margin-top: 2px;
   color: var(--el-text-color-secondary);
   font-size: 12px;
 }
 
-.caigou-agent-warehouse-notices__list {
+.agent-conversation-warehouse-notices__list {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
   gap: 8px;
 }
 
-.caigou-agent-warehouse-notices__item {
+.agent-conversation-warehouse-notices__item {
   align-items: flex-start;
   min-height: 82px;
   padding: 10px;
@@ -903,19 +903,19 @@ onBeforeUnmount(() => {
   background: var(--el-bg-color);
 }
 
-.caigou-agent-warehouse-notices__content {
+.agent-conversation-warehouse-notices__content {
   flex: 1 1 auto;
   min-width: 0;
 }
 
-.caigou-agent-warehouse-notices__title {
+.agent-conversation-warehouse-notices__title {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
 }
 
-.caigou-agent-warehouse-notices__title span {
+.agent-conversation-warehouse-notices__title span {
   overflow: hidden;
   color: var(--el-text-color-primary);
   font-size: 13px;
@@ -925,7 +925,7 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-.caigou-agent-warehouse-notices__content p {
+.agent-conversation-warehouse-notices__content p {
   display: -webkit-box;
   margin: 6px 0 0;
   overflow: hidden;
@@ -936,7 +936,7 @@ onBeforeUnmount(() => {
   -webkit-line-clamp: 2;
 }
 
-.caigou-agent-warehouse-notices__actions {
+.agent-conversation-warehouse-notices__actions {
   display: flex;
   flex: 0 0 auto;
   gap: 6px;
@@ -945,21 +945,21 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 720px) {
-  .caigou-agent-toolbar {
+  .agent-conversation-toolbar {
     flex-direction: column;
     align-items: stretch;
   }
 
-  .caigou-agent-actions,
-  .caigou-agent-role-actions {
+  .agent-conversation-actions,
+  .agent-conversation-role-actions {
     width: 100%;
   }
 
-  .caigou-agent-warehouse-notices__item {
+  .agent-conversation-warehouse-notices__item {
     flex-direction: column;
   }
 
-  .caigou-agent-warehouse-notices__actions {
+  .agent-conversation-warehouse-notices__actions {
     width: 100%;
     justify-content: flex-start;
   }

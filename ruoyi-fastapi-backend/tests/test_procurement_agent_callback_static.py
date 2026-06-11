@@ -72,16 +72,16 @@ class ProcurementAgentCallbackStaticTestCase(unittest.TestCase):
         self.assertIn('purchase:decision:list', content)
         self.assertIn('purchase:order:list', content)
 
-    def test_start_stop_scripts_manage_caigou_backend_and_frontend(self):
+    def test_start_stop_scripts_manage_agent_backend_and_frontend(self):
         start_content = (REPO_ROOT / 'start_all.ps1').read_text(encoding='utf-8')
         stop_content = (REPO_ROOT / 'stop_all.ps1').read_text(encoding='utf-8')
 
-        self.assertIn('caigou-backend', start_content)
-        self.assertIn('caigou-frontend', start_content)
+        self.assertIn('agent-backend', start_content)
+        self.assertIn('agent-frontend', start_content)
         self.assertIn('backend.app.main:app', start_content)
         self.assertIn("'db', 'auth_db', 'redis'", start_content)
         self.assertIn('NEXT_PUBLIC_API_PORT', start_content)
-        self.assertIn('VITE_CAIGOU_WEB_URL', start_content)
+        self.assertIn('VITE_AGENT_WEB_URL', start_content)
         self.assertIn("'--host', '0.0.0.0'", start_content)
         self.assertIn("'run', 'dev', '--', '--hostname', '0.0.0.0'", start_content)
         self.assertIn('PROCUREMENT_TOKEN', start_content)
@@ -91,9 +91,9 @@ class ProcurementAgentCallbackStaticTestCase(unittest.TestCase):
         self.assertIn('PROCUREMENT_AI_ADMIN_TOKEN', start_content)
         self.assertIn("'http://127.0.0.1:9099'", start_content)
         self.assertNotIn("'http://127.0.0.1:9099/dev-api'", start_content)
-        self.assertIn('CaiGouRedisPort = 19379', start_content)
+        self.assertIn('AgentRedisPort = 19379', start_content)
         self.assertIn('REDIS_DATABASE = $ErpRedisDatabase', start_content)
-        self.assertIn('ERP Redis reuses CAI_GOU Docker Redis', start_content)
+        self.assertIn('ERP Redis reuses Agent Docker Redis', start_content)
         self.assertIn('/api/agent/procurement/health', start_content)
         self.assertIn('*.pid.json', stop_content)
         self.assertIn('Stop-ProcessTree', stop_content)

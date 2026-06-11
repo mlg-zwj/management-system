@@ -1,6 +1,6 @@
 # Agent 合并 ERP 原有数据库表复用清单
 
-本文确认 Agent/CAI_GOU 采购协同能力合并进 ERP 时，优先复用 ERP 原有数据库表，避免改动原采购主表。新增表只承担 Agent 旁路状态和消息，不替代 ERP 主数据、采购申请、采购订单和权限体系。
+本文确认 Agent 采购协同能力合并进 ERP 时，优先复用 ERP 原有数据库表，避免改动原采购主表。新增表只承担 Agent 旁路状态和消息，不替代 ERP 主数据、采购申请、采购订单和权限体系。
 
 ## 合并口径
 
@@ -20,17 +20,17 @@
 
 | 原表 | 原有功能 | Agent 使用方式 | 是否改表 |
 | --- | --- | --- | --- |
-| `partner` | 往来单位/供应商主数据，包含 `partner_code`、`partner_name`、类别、区域、联系人、电话、付款条件、优先级等。 | 作为供应商唯一主数据来源。Agent 不再迁入 CAI_GOU 的 `procurement_suppliers`；派发表记录 `supplier_id/supplier_code/supplier_name` 快照。 | 不改 |
+| `partner` | 往来单位/供应商主数据，包含 `partner_code`、`partner_name`、类别、区域、联系人、电话、付款条件、优先级等。 | 作为供应商唯一主数据来源。Agent 不再迁入 Agent 的 `procurement_suppliers`；派发表记录 `supplier_id/supplier_code/supplier_name` 快照。 | 不改 |
 | `sys_user` | ERP 用户账号表，已有 `partner_id`、`partner_name` 绑定供应商。 | 作为供应商登录账号来源。供应商登录后按 `sys_user.partner_id` 查询自己名下的 `purchase_supplier_ai_dispatch`。 | 不改 |
 | `sys_role` | ERP 角色表，包含角色权限标识。 | 复用供应商角色，如 `supplier`、`entrust_supplier_user`；用于判断供应商端菜单和接口权限。 | 不改 |
-| `sys_user_role` | 用户与角色绑定表。 | 复用供应商账号角色授权，不新建 CAI_GOU 的认证表。 | 不改 |
+| `sys_user_role` | 用户与角色绑定表。 | 复用供应商账号角色授权，不新建 Agent 的认证表。 | 不改 |
 | `sys_menu` | 菜单和权限表。 | 新增 Agent 供应商协同菜单和权限点时继续写这里。 | 不改结构，只加菜单数据 |
 | `sys_dict_type` / `sys_dict_data` | 字典类型和字典数据。 | 可登记派发阶段、状态、拒绝原因、超时原因等显示字典；前端状态文案从字典或固定枚举映射。 | 不改结构，只加字典数据 |
 | `sys_job` / `sys_job_log` | 定时任务调度和执行日志。 | 复用做报价超时扫描、待接单超时扫描、跟单轮询，不第一版新建 Agent task 表。 | 不改 |
 | `sys_notice` / `sys_notice_read` | 通知公告和已读记录。 | 复用 ERP 消息中心通知采购员、供应商或管理端；Agent 事件只产生业务通知，不自建通知系统。 | 不改 |
 | `wf_todo_task` | 工作流待办任务表。 | 需要人工决策时生成待办，例如供应商拒单后采购员选择下一供应商、报价汇总后提交比价。 | 不改 |
 | `sys_oper_log` | 普通操作日志。 | 记录接口操作、派发、状态变更等普通审计；高频 AI 消息不写这里。 | 不改 |
-| `sys_logininfor` | 登录日志。 | 继续记录供应商账号登录，不迁入 CAI_GOU 的 auth 登录表。 | 不改 |
+| `sys_logininfor` | 登录日志。 | 继续记录供应商账号登录，不迁入 Agent 的 auth 登录表。 | 不改 |
 
 ## 采购主流程原表复用
 
@@ -60,7 +60,7 @@
 | --- | --- | --- | --- |
 | `purchase_supplier_delivery` | 供应商发货单主表，保存发货数量、到货数量、物流、收货点快照、到货状态。 | 供应商接单后的发货/到货仍走 ERP 原流程；Agent 跟单只推送提醒或读取状态。 | 不改 |
 | `purchase_supplier_delivery_detail` | 供应商发货明细。 | 用于到货确认、入库联动和跟单进度展示。 | 不改 |
-| `purchase_supplier_delivery_exception` | 供应商发货异常/退货数量记录。 | CAI_GOU 的订单异常不单独迁表；延期、缺件、破损等供应商异常映射到此表或相关业务处理。 | 不改 |
+| `purchase_supplier_delivery_exception` | 供应商发货异常/退货数量记录。 | Agent 的订单异常不单独迁表；延期、缺件、破损等供应商异常映射到此表或相关业务处理。 | 不改 |
 | `purchase_supplier_delivery_change_log` | 供应商发货单修改审计。 | 发货信息变更仍由 ERP 原服务写入；Agent 不重复记录。 | 不改 |
 | `material_inbound` / `material_inbound_detail` | 物料入库单和入库明细。 | 跟单闭环时读取入库状态；供应商发货到货后由 ERP 入库流程更新。 | 不改 |
 
@@ -77,9 +77,9 @@
 | `purchase_supplier_ai_conversation` | 当前库内已有的采购供应商 AI 会话绑定表。 | 调整后纳入正式模型/迁移；用于绑定 dispatch 和外部/本地会话 ID。 | 调整后借用 |
 | `purchase_supplier_ai_conversation_index` | 当前库内已有的采购供应商 AI 会话索引表。 | 调整后纳入正式模型/迁移；用于会话列表、未读数、最后消息预览。 | 调整后借用 |
 
-## 不再迁入的 CAI_GOU 表
+## 不再迁入的 Agent 表
 
-| CAI_GOU 表 | 不迁原因 | ERP 替代方案 |
+| Agent 表 | 不迁原因 | ERP 替代方案 |
 | --- | --- | --- |
 | `users` / `auth_users` | ERP 已有完整用户、角色、登录体系。 | 用 `sys_user`、`sys_role`、`sys_user_role`。 |
 | `procurement_suppliers` | ERP 已有供应商主数据。 | 用 `partner`，按 `partner_code` 做唯一映射。 |

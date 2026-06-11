@@ -36,7 +36,7 @@ class ProcurementHandoffServiceTestCase(unittest.TestCase):
 
         result = ProcurementHandoffService.issue_ticket(current_user)
 
-        self.assertTrue(result["handoff"].startswith("cg1."))
+        self.assertTrue(result["handoff"].startswith("ag1."))
         json.dumps(result["context"], ensure_ascii=False)
         self.assertEqual(result["context"]["dept"]["createTime"], "2026-06-11T09:30:00")
         self.assertEqual(result["context"]["dept"]["extra"]["updateTime"], "2026-06-11T10:00:00")

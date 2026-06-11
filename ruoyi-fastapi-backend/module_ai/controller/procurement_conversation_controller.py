@@ -44,7 +44,7 @@ async def list_procurement_conversations(
 
 @procurement_conversation_controller.post(
     '/handoff',
-    summary='Issue CAI_GOU embedded handoff ticket',
+    summary='Issue Agent embedded handoff ticket',
     response_model=DynamicResponseModel,
 )
 async def issue_procurement_conversation_handoff(

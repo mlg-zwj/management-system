@@ -11,7 +11,7 @@ ERP「AI 管理」下的角色 AI 会话入口需要按业务角色展示。管�
 ERP 不拆多套对话实现，仍然复用同一个 `ai/procurementConversation/index.vue` iframe 页面。区别只放在菜单入口和 URL 参数上：
 
 - ERP 菜单按 9 个业务角色生成子页面。
-- 子页面自动把 `roleResident`、`roleTitle`、`roleLabel` 传给 CAI_GOU。
+- 子页面自动把 `roleResident`、`roleTitle`、`roleLabel` 传给 Agent。
 - iframe 内嵌页和“新窗口打开”使用同一套参数拼接逻辑，保证角色一致。
 - 管理员默认绑定 8 个非供应商角色入口；普通角色只绑定自己的入口。
 - 供应商常驻角色入口保留给供应商登录账号，避免供应商登录后没有对话界面。
@@ -54,7 +54,7 @@ ERP 不拆多套对话实现，仍然复用同一个 `ai/procurementConversation
 
 - 在后端路由进入前端菜单前，按采购 AI 会话角色去重，作为旧库残留的显示兜底。
 
-CAI_GOU 配套：
+Agent 配套：
 
 - 后端角色映射收敛为 9 个业务角色。
 - 前端管理员角色入口收敛为 8 个非供应商角色，供应商角色入口保留给供应商账号。

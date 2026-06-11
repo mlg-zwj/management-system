@@ -39,7 +39,7 @@ from module_admin.service.purchase_supplier_delivery_service import PurchaseSupp
 
 
 class ProcurementAgentActionService:
-    """Current-user procurement AI action boundary for CAI_GOU."""
+    """Current-user procurement AI action boundary for Agent."""
 
     ROLE_BUYER = {
         'admin',

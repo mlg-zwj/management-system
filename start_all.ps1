@@ -1,17 +1,17 @@
 param(
     [ValidateSet('existing', 'none', 'mysql-compose', 'postgres-compose')]
     [string]$ErpDbMode = $(if ($env:ERP_DB_MODE) { $env:ERP_DB_MODE } else { 'existing' }),
-    [string]$CaiGouRoot = $(Join-Path (Join-Path $PSScriptRoot 'ruoyi-fastapi-backend') 'CAI_GOU'),
-    [int]$CaiGouBackendPort = 19080,
-    [int]$CaiGouFrontendPort = 19081,
-    [int]$CaiGouRedisPort = 19379,
+    [string]$AgentRoot = $(Join-Path (Join-Path $PSScriptRoot 'ruoyi-fastapi-backend') 'agent'),
+    [int]$AgentBackendPort = 19080,
+    [int]$AgentFrontendPort = 19081,
+    [int]$AgentRedisPort = 19379,
     [int]$ErpRedisDatabase = 2,
     [string]$ProcurementAiAdminToken = $(if ($env:PROCUREMENT_AI_ADMIN_TOKEN) { $env:PROCUREMENT_AI_ADMIN_TOKEN } else { 'change-me' }),
     [string]$ProcurementAiHandoffSecret = $(if ($env:PROCUREMENT_AI_HANDOFF_SECRET) { $env:PROCUREMENT_AI_HANDOFF_SECRET } elseif ($env:PROCUREMENT_AI_ADMIN_TOKEN) { $env:PROCUREMENT_AI_ADMIN_TOKEN } else { 'change-me' }),
     [string]$ErpBackendBaseUrl = $(if ($env:PROCUREMENT_AI_CALLBACK_BASE_URL) { $env:PROCUREMENT_AI_CALLBACK_BASE_URL } else { 'http://127.0.0.1:9099' }),
-    [string]$CaiGouPublicWebUrl = $(if ($env:VITE_CAIGOU_WEB_URL) { $env:VITE_CAIGOU_WEB_URL } else { '' }),
-    [string]$CaiGouWebBasePath = $(if ($env:PROCUREMENT_AI_WEB_BASE_PATH) { $env:PROCUREMENT_AI_WEB_BASE_PATH } else { '' }),
-    [switch]$SkipCaiGouMigrations
+    [string]$AgentPublicWebUrl = $(if ($env:VITE_AGENT_WEB_URL) { $env:VITE_AGENT_WEB_URL } else { '' }),
+    [string]$AgentWebBasePath = $(if ($env:PROCUREMENT_AI_WEB_BASE_PATH) { $env:PROCUREMENT_AI_WEB_BASE_PATH } else { '' }),
+    [switch]$SkipAgentMigrations
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,10 +19,10 @@ $ErrorActionPreference = 'Stop'
 $Root = $PSScriptRoot
 $RuntimeDir = Join-Path $Root '.runtime\merged'
 $LogDir = Join-Path $RuntimeDir 'logs'
-$ProcurementAiBaseUrl = "http://127.0.0.1:$CaiGouBackendPort"
-$ProcurementAiWebUrl = "http://127.0.0.1:$CaiGouFrontendPort"
-if ([string]::IsNullOrWhiteSpace($CaiGouPublicWebUrl)) {
-    $CaiGouPublicWebUrl = $ProcurementAiWebUrl
+$ProcurementAiBaseUrl = "http://127.0.0.1:$AgentBackendPort"
+$ProcurementAiWebUrl = "http://127.0.0.1:$AgentFrontendPort"
+if ([string]::IsNullOrWhiteSpace($AgentPublicWebUrl)) {
+    $AgentPublicWebUrl = $ProcurementAiWebUrl
 }
 
 New-Item -ItemType Directory -Force -Path $RuntimeDir, $LogDir | Out-Null
@@ -208,8 +208,8 @@ function Wait-Http {
     throw "$Name health check failed: $Url"
 }
 
-function Resolve-CaiGouPython {
-    $pythonEnv = Get-EnvFileSetting -Directory $CaiGouRoot -Name 'PYTHON_ENV' -Default ''
+function Resolve-AgentPython {
+    $pythonEnv = Get-EnvFileSetting -Directory $AgentRoot -Name 'PYTHON_ENV' -Default ''
     if (-not [string]::IsNullOrWhiteSpace($pythonEnv)) {
         $configuredCandidates = @(
             (Join-Path $pythonEnv 'python.exe'),
@@ -217,17 +217,17 @@ function Resolve-CaiGouPython {
         )
         foreach ($candidate in $configuredCandidates) {
             if (Test-Path $candidate) {
-                Write-Host "CAI_GOU backend uses configured PYTHON_ENV: $pythonEnv"
+                Write-Host "Agent backend uses configured PYTHON_ENV: $pythonEnv"
                 return $candidate
             }
         }
-        throw "Configured CAI_GOU PYTHON_ENV does not contain python.exe or Scripts\python.exe: $pythonEnv"
+        throw "Configured Agent PYTHON_ENV does not contain python.exe or Scripts\python.exe: $pythonEnv"
     }
 
     $candidates = @(
-        (Join-Path $CaiGouRoot '.venv\Scripts\python.exe'),
-        (Join-Path $CaiGouRoot 'venv\Scripts\python.exe'),
-        (Join-Path $CaiGouRoot '.runtime\venv\Scripts\python.exe')
+        (Join-Path $AgentRoot '.venv\Scripts\python.exe'),
+        (Join-Path $AgentRoot 'venv\Scripts\python.exe'),
+        (Join-Path $AgentRoot '.runtime\venv\Scripts\python.exe')
     )
     foreach ($candidate in $candidates) {
         if (Test-Path $candidate) {
@@ -235,17 +235,17 @@ function Resolve-CaiGouPython {
         }
     }
 
-    $pyproject = Join-Path $CaiGouRoot 'pyproject.toml'
+    $pyproject = Join-Path $AgentRoot 'pyproject.toml'
     if (-not (Test-Path $pyproject)) {
-        throw "CAI_GOU pyproject.toml not found: $pyproject"
+        throw "Agent pyproject.toml not found: $pyproject"
     }
 
-    Write-Host 'Creating CAI_GOU Python virtual environment with uv sync...'
-    Invoke-Uv -Arguments @('sync', '--frozen') -WorkingDirectory $CaiGouRoot
+    Write-Host 'Creating Agent Python virtual environment with uv sync...'
+    Invoke-Uv -Arguments @('sync', '--frozen') -WorkingDirectory $AgentRoot
 
-    $python = Join-Path $CaiGouRoot '.venv\Scripts\python.exe'
+    $python = Join-Path $AgentRoot '.venv\Scripts\python.exe'
     if (-not (Test-Path $python)) {
-        throw "CAI_GOU Python virtual environment was not created: $python"
+        throw "Agent Python virtual environment was not created: $python"
     }
     return $python
 }
@@ -402,31 +402,31 @@ function Start-ErpInfra {
         return
     }
 
-    Wait-TcpPort -Name 'Shared CAI_GOU Redis for ERP' -HostName '127.0.0.1' -Port $CaiGouRedisPort -TimeoutSec 30
-    Write-Host "ERP Redis reuses CAI_GOU Docker Redis on 127.0.0.1:$CaiGouRedisPort db=$ErpRedisDatabase"
+    Wait-TcpPort -Name 'Shared Agent Redis for ERP' -HostName '127.0.0.1' -Port $AgentRedisPort -TimeoutSec 30
+    Write-Host "ERP Redis reuses Agent Docker Redis on 127.0.0.1:$AgentRedisPort db=$ErpRedisDatabase"
 }
 
-function Start-CaiGouInfra {
-    if (-not (Test-Path $CaiGouRoot)) {
-        throw "CAI_GOU root not found: $CaiGouRoot"
+function Start-AgentInfra {
+    if (-not (Test-Path $AgentRoot)) {
+        throw "Agent root not found: $AgentRoot"
     }
-    $compose = Join-Path $CaiGouRoot 'docker-compose.yml'
+    $compose = Join-Path $AgentRoot 'docker-compose.yml'
     if (-not (Test-Path $compose)) {
-        throw "CAI_GOU docker-compose.yml not found: $compose"
+        throw "Agent docker-compose.yml not found: $compose"
     }
-    Invoke-LoggedCommand -Name 'caigou-compose-infra' -FilePath 'docker' -ArgumentList @('compose', '-p', 'cai_gou', '-f', $compose, 'up', '-d', 'db', 'auth_db', 'redis') -WorkingDirectory $CaiGouRoot
+    Invoke-LoggedCommand -Name 'agent-compose-infra' -FilePath 'docker' -ArgumentList @('compose', '-p', 'agent', '-f', $compose, 'up', '-d', 'db', 'auth_db', 'redis') -WorkingDirectory $AgentRoot
 }
 
 $state = [pscustomobject]@{
     erpDbMode = $ErpDbMode
-    caiGouRoot = $CaiGouRoot
+    agentRoot = $AgentRoot
     procurementAiBaseUrl = $ProcurementAiBaseUrl
     procurementAiWebUrl = $ProcurementAiWebUrl
-    caiGouPublicWebUrl = $CaiGouPublicWebUrl
-    caiGouWebBasePath = $CaiGouWebBasePath
+    agentPublicWebUrl = $AgentPublicWebUrl
+    agentWebBasePath = $AgentWebBasePath
     erpBackendBaseUrl = $ErpBackendBaseUrl
     sharedRedisHost = '127.0.0.1'
-    sharedRedisPort = $CaiGouRedisPort
+    sharedRedisPort = $AgentRedisPort
     erpRedisDatabase = $ErpRedisDatabase
 }
 $state | ConvertTo-Json | Set-Content -Path (Join-Path $RuntimeDir 'compose_state.json') -Encoding UTF8
@@ -437,11 +437,11 @@ $erpEnv = @{
     PROCUREMENT_AI_ADMIN_TOKEN = $ProcurementAiAdminToken
     PROCUREMENT_AI_HANDOFF_SECRET = $ProcurementAiHandoffSecret
     PROCUREMENT_AI_WEB_URL = $ProcurementAiWebUrl
-    PROCUREMENT_AI_WEB_BASE_PATH = $CaiGouWebBasePath
+    PROCUREMENT_AI_WEB_BASE_PATH = $AgentWebBasePath
     PROCUREMENT_AGENT_CALLBACK_TOKEN = $ProcurementAiAdminToken
     PROCUREMENT_AI_CALLBACK_BASE_URL = $ErpBackendBaseUrl
     REDIS_HOST = '127.0.0.1'
-    REDIS_PORT = $CaiGouRedisPort
+    REDIS_PORT = $AgentRedisPort
     REDIS_DATABASE = $ErpRedisDatabase
 }
 if ($ErpDbMode -eq 'mysql-compose') {
@@ -463,7 +463,7 @@ elseif ($ErpDbMode -eq 'postgres-compose') {
     $erpEnv['REDIS_PORT'] = '16379'
 }
 
-$caiGouEnv = @{
+$agentEnv = @{
     ADMIN_TOKEN = $ProcurementAiAdminToken
     PROCUREMENT_TOKEN = $ProcurementAiAdminToken
     PROCUREMENT_BASE_URL = $ErpBackendBaseUrl
@@ -476,30 +476,30 @@ $caiGouEnv = @{
     PROCUREMENT_AGENT_CALLBACK_TOKEN = $ProcurementAiAdminToken
 }
 
-$caiGouFrontendEnv = @{
-    NEXT_PUBLIC_API_PORT = $CaiGouBackendPort
-    NEXT_PUBLIC_BASE_PATH = $CaiGouWebBasePath
+$agentFrontendEnv = @{
+    NEXT_PUBLIC_API_PORT = $AgentBackendPort
+    NEXT_PUBLIC_BASE_PATH = $AgentWebBasePath
 }
 
 $erpFrontendEnv = @{
-    VITE_CAIGOU_WEB_URL = $CaiGouPublicWebUrl
+    VITE_AGENT_WEB_URL = $AgentPublicWebUrl
 }
 
-Start-CaiGouInfra
+Start-AgentInfra
 Start-ErpInfra
 
-$caiPython = Resolve-CaiGouPython
-if (-not $SkipCaiGouMigrations) {
-    Invoke-LoggedCommand -Name 'caigou-alembic' -FilePath $caiPython -ArgumentList @('-m', 'alembic', 'upgrade', 'head') -WorkingDirectory $CaiGouRoot -Environment $caiGouEnv
+$agentPython = Resolve-AgentPython
+if (-not $SkipAgentMigrations) {
+    Invoke-LoggedCommand -Name 'agent-alembic' -FilePath $agentPython -ArgumentList @('-m', 'alembic', 'upgrade', 'head') -WorkingDirectory $AgentRoot -Environment $agentEnv
 }
-Start-LoggedProcess -Name 'caigou-backend' -FilePath $caiPython -ArgumentList @('-m', 'uvicorn', 'backend.app.main:app', '--host', '0.0.0.0', '--port', [string]$CaiGouBackendPort) -WorkingDirectory $CaiGouRoot -Environment $caiGouEnv
-Wait-Http -Name 'CAI_GOU backend' -Url "$ProcurementAiBaseUrl/health" -TimeoutSec 60
+Start-LoggedProcess -Name 'agent-backend' -FilePath $agentPython -ArgumentList @('-m', 'uvicorn', 'backend.app.main:app', '--host', '0.0.0.0', '--port', [string]$AgentBackendPort) -WorkingDirectory $AgentRoot -Environment $agentEnv
+Wait-Http -Name 'Agent backend' -Url "$ProcurementAiBaseUrl/health" -TimeoutSec 60
 
-$caiGouFrontendDir = Join-Path $CaiGouRoot 'frontend'
+$agentFrontendDir = Join-Path $AgentRoot 'frontend'
 $npm = Resolve-Npm
-Ensure-NpmDependencies -Name 'caigou-frontend' -Directory $caiGouFrontendDir -NpmPath $npm
-Start-LoggedProcess -Name 'caigou-frontend' -FilePath $npm -ArgumentList @('run', 'dev', '--', '--hostname', '0.0.0.0', '--port', [string]$CaiGouFrontendPort) -WorkingDirectory $caiGouFrontendDir -Environment $caiGouFrontendEnv
-Wait-Http -Name 'CAI_GOU frontend' -Url "$ProcurementAiWebUrl/chat" -TimeoutSec 90
+Ensure-NpmDependencies -Name 'agent-frontend' -Directory $agentFrontendDir -NpmPath $npm
+Start-LoggedProcess -Name 'agent-frontend' -FilePath $npm -ArgumentList @('run', 'dev', '--', '--hostname', '0.0.0.0', '--port', [string]$AgentFrontendPort) -WorkingDirectory $agentFrontendDir -Environment $agentFrontendEnv
+Wait-Http -Name 'Agent frontend' -Url "$ProcurementAiWebUrl/chat" -TimeoutSec 90
 
 $erpBackendDir = Join-Path $Root 'ruoyi-fastapi-backend'
 $erpFrontendDir = Join-Path $Root 'ruoyi-fastapi-frontend'
@@ -514,7 +514,7 @@ Write-Host ''
 Write-Host 'All managed services started.'
 Write-Host "ERP backend: $ErpBackendBaseUrl"
 Write-Host 'ERP frontend: use the existing frontend dev port shown in .runtime\merged\logs\erp-frontend.out.log'
-Write-Host "CAI_GOU backend: $ProcurementAiBaseUrl"
-Write-Host "CAI_GOU frontend: $ProcurementAiWebUrl"
-Write-Host "Shared Redis: 127.0.0.1:$CaiGouRedisPort, ERP db=$ErpRedisDatabase, CAI_GOU db=0"
+Write-Host "Agent backend: $ProcurementAiBaseUrl"
+Write-Host "Agent frontend: $ProcurementAiWebUrl"
+Write-Host "Shared Redis: 127.0.0.1:$AgentRedisPort, ERP db=$ErpRedisDatabase, Agent db=0"
 Write-Host 'Use .\stop_all.bat by double-click, or .\stop_all.ps1 in PowerShell, to stop only the processes recorded by this script.'

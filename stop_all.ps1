@@ -1,5 +1,5 @@
 param(
-    [switch]$KeepCaiGouInfra,
+    [switch]$KeepAgentInfra,
     [switch]$KeepErpComposeInfra,
     [switch]$SkipPortCleanup,
     [int[]]$PortCleanupPorts = @(19080, 19081, 9099, 80)
@@ -109,20 +109,20 @@ if (Test-Path $StatePath) {
     }
 }
 
-if (-not $KeepCaiGouInfra) {
-    $defaultCaiGouRoot = Join-Path (Join-Path $Root 'ruoyi-fastapi-backend') 'CAI_GOU'
-    $caiGouRoot = $defaultCaiGouRoot
-    if ($state -and $state.caiGouRoot) {
-        $stateCaiGouRoot = [string]$state.caiGouRoot
-        if (Test-Path (Join-Path $stateCaiGouRoot 'docker-compose.yml')) {
-            $caiGouRoot = $stateCaiGouRoot
+if (-not $KeepAgentInfra) {
+    $defaultAgentRoot = Join-Path (Join-Path $Root 'ruoyi-fastapi-backend') 'agent'
+    $agentRoot = $defaultAgentRoot
+    if ($state -and $state.agentRoot) {
+        $stateAgentRoot = [string]$state.agentRoot
+        if (Test-Path (Join-Path $stateAgentRoot 'docker-compose.yml')) {
+            $agentRoot = $stateAgentRoot
         }
     }
-    $compose = Join-Path $caiGouRoot 'docker-compose.yml'
+    $compose = Join-Path $agentRoot 'docker-compose.yml'
     if (Test-Path $compose) {
-        Push-Location $caiGouRoot
+        Push-Location $agentRoot
         try {
-            & docker compose -p cai_gou -f $compose stop db auth_db redis
+            & docker compose -p agent -f $compose stop db auth_db redis
         }
         finally {
             Pop-Location

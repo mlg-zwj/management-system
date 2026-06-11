@@ -37,11 +37,12 @@ const procurementConversationPage = readFileSync(
   "utf8",
 );
 assert.match(procurementConversationPage, /<iframe/);
-assert.match(procurementConversationPage, /VITE_CAIGOU_WEB_URL/);
-assert.match(procurementConversationPage, /CAIGOU_DEFAULT_PORT = "19081"/);
-assert.match(procurementConversationPage, /resolveCaiGouBaseUrl/);
+assert.match(procurementConversationPage, /VITE_AGENT_WEB_URL/);
+assert.match(procurementConversationPage, /AGENT_DEFAULT_PORT = "19081"/);
+assert.match(procurementConversationPage, /resolveAgentBaseUrl/);
 assert.match(procurementConversationPage, /location\?\.\hostname/);
 assert.match(procurementConversationPage, /isLoopbackHost/);
+assert.match(procurementConversationPage, /currentHost && isLoopbackHost\(url\.hostname\)/);
 assert.match(procurementConversationPage, /route\.params\.roleResident/);
 assert.match(procurementConversationPage, /url\.searchParams\.set\("roleResident"/);
 assert.match(procurementConversationPage, /roleProfile\?\.roleResident \|\| normalizeRoleResidentKey\(queryRoleResident\)/);

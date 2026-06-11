@@ -21,7 +21,7 @@ from module_admin.service.unified_procurement_flow_service import UnifiedProcure
 
 
 class ProcurementAgentCallbackService:
-    """Handle CAI_GOU procurement AI callbacks inside ERP ownership boundaries."""
+    """Handle Agent procurement AI callbacks inside ERP ownership boundaries."""
 
     QUOTE_EVENTS = {'quote_results_submitted', 'quote_result', 'quote_submitted'}
     ACCEPT_EVENTS = {'supplier_order_accepted', 'order_accepted', 'accepted'}
@@ -235,7 +235,7 @@ class ProcurementAgentCallbackService:
             role='system',
             content=cls._summary(payload, event_type),
             payload=payload,
-            sender_name='CAI_GOU',
+            sender_name='Agent',
             sequence_no=int(max_sequence or 0) + 1,
             occurred_at=cls._parse_datetime(cls._value(payload, 'occurredAt', 'occurred_at', 'createdAt')) or now,
             created_at=now,
