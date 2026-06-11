@@ -49,6 +49,7 @@ assert.match(procurementConversationPage, /roleProfile\?\.roleResident \|\| norm
 assert.match(procurementConversationPage, /return profile\?\.roleResident \|\| ""/);
 assert.match(procurementConversationPage, /purchase_user/);
 assert.match(procurementConversationPage, /purchase_manager/);
+assert.match(procurementConversationPage, /outsource_manager/);
 assert.match(procurementConversationPage, /production_planner/);
 assert.match(procurementConversationPage, /design_user/);
 assert.match(procurementConversationPage, /design_manager/);
@@ -70,6 +71,8 @@ assert.match(procurementConversationPage, /purchase_supplier_delivery/);
 assert.match(procurementConversationPage, /\/purchase\/arrival-confirm\/index/);
 assert.match(procurementConversationPage, /\/warehouse\/inbound/);
 assert.match(procurementConversationPage, /\/warehouse\/inboundAllocation/);
+assert.match(procurementConversationPage, /\/production\/outsourceOrder\/index/);
+assert.match(procurementConversationPage, /\/production\/outsourceBatch\/index/);
 assert.match(procurementConversationPage, /openRoleAction/);
 assert.doesNotMatch(procurementConversationPage, /production_leader/);
 assert.doesNotMatch(procurementConversationPage, /project_user/);

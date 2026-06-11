@@ -109,6 +109,40 @@ def test_generic_order_list_query_does_not_keep_single_character_keyword() -> No
     assert payload["filters"] == {}
 
 
+def test_current_user_related_orders_query_does_not_apply_keyword_filter() -> None:
+    payload = build_procurement_query_request(
+        question="我当前关联的有哪些订单",
+        query="我 关联的",
+    )
+
+    assert payload["intent"] == "list_orders"
+    assert payload["filters"] == {}
+
+
+def test_structured_procurement_query_uses_intent_and_filters() -> None:
+    payload = build_procurement_query_request(
+        question="我当前关联的有哪些订单",
+        query="",
+        intent="list_orders",
+        filters={},
+    )
+
+    assert payload["intent"] == "list_orders"
+    assert payload["filters"] == {}
+
+
+def test_structured_supplier_filter_maps_to_keyword() -> None:
+    payload = build_procurement_query_request(
+        question="查青岛科宝的订单",
+        query="",
+        intent="list_orders",
+        filters={"supplierName": "青岛科宝"},
+    )
+
+    assert payload["intent"] == "list_orders"
+    assert payload["filters"] == {"keyword": "青岛科宝"}
+
+
 def test_specific_procurement_query_keeps_keyword_filter() -> None:
     payload = build_procurement_query_request(
         question="查一下青岛科宝的采购订单",
@@ -140,6 +174,28 @@ def test_agent_routes_llm_tool_call_to_procurement_query_skill() -> None:
     assert decision.source == "llm"
 
 
+def test_agent_keeps_empty_query_for_structured_procurement_tool_call() -> None:
+    service = object.__new__(AgentService)
+
+    decision = service._decision_from_tool_calls(
+        [
+            {
+                "type": "function",
+                "function": {
+                    "name": "procurement_query",
+                    "arguments": '{"query":"","intent":"list_orders","filters":{}}',
+                },
+            }
+        ],
+        "我当前关联的有哪些订单",
+    )
+
+    assert decision.skill_name == "procurement_query"
+    assert decision.query == ""
+    assert decision.payload == {"intent": "list_orders", "filters": {}}
+    assert decision.source == "llm"
+
+
 def test_skill_router_prompt_loads_procurement_skill_document() -> None:
     prompt = build_skill_router_system_prompt()
     tools = available_skill_tools()
@@ -148,6 +204,8 @@ def test_skill_router_prompt_loads_procurement_skill_document() -> None:
     assert "# procurement_action" in prompt
     assert "泛查询" in prompt
     assert "必须传空字符串" in prompt
+    assert "intent" in prompt
+    assert "filters" in tools[0]["function"]["parameters"]["properties"]
     assert tools[0]["function"]["name"] == "procurement_query"
     assert tools[1]["function"]["name"] == "procurement_action"
 
@@ -157,6 +215,8 @@ def test_procurement_query_keyword_route_is_only_fallback() -> None:
 
     assert service._fallback_has_procurement_query_intent("看一下我的供应商询价和接单任务") is True
     assert service._fallback_has_procurement_query_intent("我的采购订单") is True
+    assert service._fallback_has_procurement_query_intent("我当前关联的有哪些订单") is True
+    assert service._extract_procurement_query("我当前关联的有哪些订单") == ""
     assert service._fallback_has_procurement_query_intent("还有多少没干完") is True
     assert service._fallback_has_procurement_query_intent("PO20260606001 明细物料是否发货") is True
 

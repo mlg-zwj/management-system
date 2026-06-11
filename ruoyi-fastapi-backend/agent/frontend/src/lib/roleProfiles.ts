@@ -6,6 +6,7 @@ export type NormalizedRoleCapabilities = {
   designUpload: boolean;
   approvalProfile: ApprovalProfile | null;
   buyerTasks: boolean;
+  outsourceManagement: boolean;
   warehouseQuery: boolean;
   supplierOrders: boolean;
   proactiveConversation: boolean;
@@ -33,6 +34,7 @@ const DEFAULT_CAPABILITIES: NormalizedRoleCapabilities = {
   designUpload: false,
   approvalProfile: null,
   buyerTasks: false,
+  outsourceManagement: false,
   warehouseQuery: false,
   supplierOrders: false,
   proactiveConversation: false,
@@ -71,6 +73,26 @@ const FALLBACK_ROLE_CAPABILITIES: Record<string, Partial<NormalizedRoleCapabilit
   purchase_user: { buyerTasks: true, proactiveConversation: true, workbenchLayout: "buyer_task_board" },
   buyer: { buyerTasks: true, proactiveConversation: true, workbenchLayout: "buyer_task_board" },
   purchaser: { buyerTasks: true, proactiveConversation: true, workbenchLayout: "buyer_task_board" },
+  outsource_manager: {
+    outsourceManagement: true,
+    proactiveConversation: true,
+    workbenchLayout: "outsource_management",
+  },
+  "outsource-manager": {
+    outsourceManagement: true,
+    proactiveConversation: true,
+    workbenchLayout: "outsource_management",
+  },
+  outsource_supervisor: {
+    outsourceManagement: true,
+    proactiveConversation: true,
+    workbenchLayout: "outsource_management",
+  },
+  production_outsource_manager: {
+    outsourceManagement: true,
+    proactiveConversation: true,
+    workbenchLayout: "outsource_management",
+  },
   warehouse_user: { warehouseQuery: true, proactiveConversation: true, workbenchLayout: "warehouse_inventory" },
   warehouse: { warehouseQuery: true, proactiveConversation: true, workbenchLayout: "warehouse_inventory" },
   supplier: { supplierOrders: true, proactiveConversation: true, workbenchLayout: "supplier_order_board" },
@@ -85,6 +107,10 @@ const ROLE_LABELS: Record<string, string> = {
   buyer: "采购人员",
   purchase_user: "采购人员",
   purchase_manager: "采购主管",
+  outsource_manager: "委外主管",
+  "outsource-manager": "委外主管",
+  outsource_supervisor: "委外主管",
+  production_outsource_manager: "委外主管",
   design_user: "设计人员",
   design_manager: "设计主管",
   design_approver: "设计主管",
@@ -142,6 +168,17 @@ const WORKBENCH_LAYOUTS: Record<string, Omit<RoleWorkbenchView, "title" | "featu
     primaryTaskLabel: "打开采购待办",
     conversationLabel: "新建采购对话",
     composerPlaceholder: "可查询采购订单、跟进供应商报价或整理异常...",
+  },
+  outsource_management: {
+    layout: "outsource_management",
+    summary: "委外项目决策、加工商匹配、工单和批次跟进集中处理。",
+    lanes: [
+      { key: "project", title: "委外项目", summary: "查看待决策项目和匹配结果。" },
+      { key: "execution", title: "工单批次", summary: "跟进委外工单、批次和加工风险。" },
+    ],
+    primaryTaskLabel: "打开委外待办",
+    conversationLabel: "新建委外对话",
+    composerPlaceholder: "可查询委外项目、工单批次、加工商匹配或交付风险...",
   },
   supplier_order_board: {
     layout: "supplier_order_board",
@@ -225,6 +262,10 @@ export function roleCapabilities(
         ? merged.approvalProfile
         : normalizeApprovalProfile(source.approvalProfile),
     buyerTasks: typeof source.buyerTasks === "boolean" ? source.buyerTasks : merged.buyerTasks,
+    outsourceManagement:
+      typeof source.outsourceManagement === "boolean"
+        ? source.outsourceManagement
+        : merged.outsourceManagement,
     warehouseQuery: typeof source.warehouseQuery === "boolean" ? source.warehouseQuery : merged.warehouseQuery,
     supplierOrders: typeof source.supplierOrders === "boolean" ? source.supplierOrders : merged.supplierOrders,
     proactiveConversation:
@@ -255,6 +296,9 @@ export function roleFeatureLabels(capabilities: NormalizedRoleCapabilities) {
   }
   if (capabilities.buyerTasks) {
     labels.push("采购任务");
+  }
+  if (capabilities.outsourceManagement) {
+    labels.push("委外管理");
   }
   if (capabilities.warehouseQuery) {
     labels.push("库存查询");

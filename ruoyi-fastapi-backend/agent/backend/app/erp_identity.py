@@ -88,6 +88,31 @@ ROLE_RESIDENT_PROFILES: tuple[RoleResidentProfile, ...] = (
         permission_prefixes=("purchase:decision:", "procurement:manager:"),
     ),
     RoleResidentProfile(
+        key="outsource_manager",
+        label="委外主管",
+        title="委外主管常驻会话",
+        role_keys=frozenset(
+            {
+                "outsource_manager",
+                "outsource_supervisor",
+                "outsourcing_manager",
+                "production_outsource_manager",
+                "entrust_outsource_manager",
+            }
+        ),
+        permission_prefixes=(
+            "entrust:project:",
+            "entrust:order:",
+            "entrust:upload:",
+            "entrust:inquiry:",
+            "entrust:dashboard:",
+            "entrust:fulfillment:dashboard",
+            "entrust:exception:our",
+            "system:outsourceOrder:",
+            "system:outsourceBatch:",
+        ),
+    ),
+    RoleResidentProfile(
         key="warehouse_user",
         label="仓库人员",
         title="仓库人员常驻会话",
@@ -140,6 +165,11 @@ ROLE_RESIDENT_ALIASES = {
     "warehouse": "warehouse_user",
     "quality": "quality_user",
     "production_user": "production_planner",
+    "outsource-manager": "outsource_manager",
+    "outsource_supervisor": "outsource_manager",
+    "outsourcing_manager": "outsource_manager",
+    "production_outsource_manager": "outsource_manager",
+    "entrust_outsource_manager": "outsource_manager",
 }
 
 

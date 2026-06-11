@@ -21,15 +21,23 @@
 {
   "name": "procurement_query",
   "arguments": {
-    "query": "string"
+    "query": "string",
+    "intent": "list_orders | order_detail | list_dispatches | dispatch_detail",
+    "filters": {
+      "orderNo": "string",
+      "sourceNo": "string",
+      "keyword": "string",
+      "statusText": "string"
+    }
   }
 }
 ```
 
 ## Query Argument Rules
 
+- 优先输出结构化 `intent` 和 `filters`；`query` 是兼容字段。
 - `query` 只放具体查询条件，例如订单号、供应商名称、项目号、模号。
-- 如果用户只是泛查询，例如“查看采购订单”“查一下我的订单”“看最近采购单”，`query` 必须传空字符串。
+- 如果用户只是泛查询，例如“查看采购订单”“查一下我的订单”“我当前关联的订单”“看最近采购单”，使用 `intent=list_orders`、`filters={}`，并且 `query` 必须传空字符串。
 - 不要把“查看采购订单”“查询订单明细”“我的采购单”这类泛意图原样当作关键词。
 - 如果用户给出订单号，例如 `PO20260606002`，`query` 只传该订单号。
 - 如果用户给出供应商名称，例如“青岛科宝”，`query` 只传供应商名称。

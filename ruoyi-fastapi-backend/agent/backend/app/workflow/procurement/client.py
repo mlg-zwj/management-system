@@ -114,6 +114,9 @@ class ProcurementApiClient:
     def query_procurement(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/api/ai/procurement/query", json=payload)
 
+    def query_outsource(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/ai/outsource/query", json=payload)
+
     def query_warehouse_inventory(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/api/ai/warehouse/query", json=payload)
 

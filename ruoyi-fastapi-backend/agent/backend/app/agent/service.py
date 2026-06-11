@@ -40,6 +40,7 @@ from backend.app.agent.skills import (
     read_procurement_approval_context,
     read_purchase_approval_context,
     run_erp_context_skill,
+    run_outsource_query_skill,
     run_procurement_approval_action,
     run_procurement_approval_query,
     run_procurement_action_skill,
@@ -101,6 +102,14 @@ PROCUREMENT_QUERY_ACTION_KEYWORDS = {
     "列表",
     "我的",
     "当前",
+    "关联的",
+    "关联",
+    "有关的",
+    "有关",
+    "相关的",
+    "相关",
+    "负责的",
+    "负责",
     "最近",
     "状态",
     "进度",
@@ -155,7 +164,16 @@ PROCUREMENT_QUERY_STOPWORDS = (
     "有哪些",
     "列表",
     "我的",
+    "我",
     "当前",
+    "关联的",
+    "关联",
+    "有关的",
+    "有关",
+    "相关的",
+    "相关",
+    "负责的",
+    "负责",
     "最近",
     "所有",
     "所有的",
@@ -192,6 +210,63 @@ PROCUREMENT_QUERY_STOPWORDS = (
     "报价",
     "接单",
     "协同",
+)
+OUTSOURCE_QUERY_ACTION_KEYWORDS = {
+    "查询",
+    "查一下",
+    "查",
+    "查看",
+    "看一下",
+    "看看",
+    "有哪些",
+    "列表",
+    "当前",
+    "最近",
+    "状态",
+    "进度",
+    "待处理",
+    "待决策",
+    "待发单",
+    "匹配",
+}
+OUTSOURCE_QUERY_OBJECT_KEYWORDS = {
+    "委外",
+    "外协",
+    "委外工单",
+    "委外单",
+    "委外批次",
+    "委外项目",
+    "加工方",
+    "加工商",
+    "候选加工商",
+    "模号",
+    "项目号",
+}
+OUTSOURCE_QUERY_STOPWORDS = (
+    "查询",
+    "查一下",
+    "查",
+    "查看",
+    "看一下",
+    "看看",
+    "委外主管",
+    "委外",
+    "外协",
+    "工单",
+    "批次",
+    "项目",
+    "加工方",
+    "加工商",
+    "候选",
+    "匹配",
+    "状态",
+    "进度",
+    "待处理",
+    "待决策",
+    "待发单",
+    "当前",
+    "最近",
+    "我的",
 )
 PROCUREMENT_DETAIL_CONTENT_KEYWORDS = ("明细", "详情", "物料", "零件", "规格", "数量")
 PROCUREMENT_DELIVERY_CONTENT_KEYWORDS = ("送货", "发货", "交货", "交付")
@@ -384,6 +459,23 @@ class AgentService:
                 skill_name=skill_decision.skill_name,
                 payload=skill_decision.payload or {},
             )
+        if skill_decision.skill_name == "outsource_query":
+            if not role_capability(active_role, "outsourceManagement", False):
+                return await self._assistant_only(
+                    snapshot=snapshot,
+                    trace_id=trace_id,
+                    decision="permission.denied.outsource_query",
+                    assistant_message="当前会话没有委外主管查询权限，请从委外主管 AI 对话入口进入。",
+                    status=str(snapshot.state.get("status") or "created"),
+                )
+            return await self._query_outsource_status(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                content=clean_content,
+                bearer_token=bearer_token,
+                routed_query=skill_decision.query,
+                routed_payload=skill_decision.payload or {},
+            )
         if skill_decision.skill_name == "procurement_query":
             if not policy.allows(CAPABILITY_PROCUREMENT_QUERY):
                 return await self._assistant_only(
@@ -400,6 +492,7 @@ class AgentService:
                 bearer_token=bearer_token,
                 actor_role=actor_role,
                 routed_query=skill_decision.query,
+                routed_payload=skill_decision.payload or {},
             )
         if skill_decision.skill_name and skill_decision.skill_name.startswith("procurement_action."):
             return await self._run_procurement_action(
@@ -711,9 +804,19 @@ class AgentService:
         bearer_token: str | None,
         actor_role: str | None,
         routed_query: str | None = None,
+        routed_payload: dict[str, Any] | None = None,
     ) -> AgentMessageResponse:
+        structured_payload = routed_payload if isinstance(routed_payload, dict) else {}
+        structured_filters = structured_payload.get("filters")
+        structured_filters = structured_filters if isinstance(structured_filters, dict) else {}
+        has_structured_order_filter = any(
+            str(structured_filters.get(key) or "").strip() for key in ("orderNo", "order_no")
+        )
         query = (routed_query or "").strip() or self._extract_procurement_query(content)
-        if self._procurement_detail_query_missing_explicit_order_no(content, query):
+        if (
+            self._procurement_detail_query_missing_explicit_order_no(content, query)
+            and not has_structured_order_filter
+        ):
             return await self._assistant_only(
                 snapshot=snapshot,
                 trace_id=trace_id,
@@ -739,6 +842,8 @@ class AgentService:
             token=workflow_token,
             question=content,
             query=query,
+            intent=str(structured_payload.get("intent") or "") or None,
+            filters=structured_filters,
             timeout=settings.llm_timeout_seconds,
         )
         if actor_role:
@@ -829,6 +934,56 @@ class AgentService:
             trace_id=trace_id,
             decision=f"warehouse.query.{result.get('intent') or skill_name}",
             result=result,
+        )
+
+    async def _query_outsource_status(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        content: str,
+        bearer_token: str | None,
+        routed_query: str | None = None,
+        routed_payload: dict[str, Any] | None = None,
+    ) -> AgentMessageResponse:
+        structured_payload = routed_payload if isinstance(routed_payload, dict) else {}
+        structured_filters = structured_payload.get("filters")
+        structured_filters = structured_filters if isinstance(structured_filters, dict) else {}
+        query = (routed_query or "").strip() or self._extract_outsource_query(content)
+
+        settings = get_settings()
+        workflow_token = self._procurement_token(bearer_token, settings.procurement_token)
+        await self._publish(
+            "workflow.outsource.query.started",
+            snapshot=snapshot,
+            trace_id=trace_id,
+            payload={"query": query, "payload": structured_payload},
+        )
+        result = await asyncio.to_thread(
+            run_outsource_query_skill,
+            base_url=settings.procurement_base_url.strip(),
+            token=workflow_token,
+            question=content,
+            query=query,
+            intent=str(structured_payload.get("intent") or "") or None,
+            filters=structured_filters,
+            timeout=settings.llm_timeout_seconds,
+        )
+        await self._publish(
+            "workflow.outsource.query.completed",
+            snapshot=snapshot,
+            trace_id=trace_id,
+            payload=result,
+        )
+        widgets = self._outsource_query_widgets(result)
+        return await self._assistant_only(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            decision=f"outsource.query.{result.get('intent') or 'read'}",
+            assistant_message=self._outsource_query_message(result, structured=bool(widgets)),
+            status=str(snapshot.state.get("status") or "created"),
+            ui_actions=self._outsource_query_ui_actions(result),
+            widgets=widgets,
         )
 
     async def _warehouse_query_response(
@@ -3092,10 +3247,27 @@ class AgentService:
                 function.get("arguments") or tool_call.get("arguments")
             )
             if name == "procurement_query":
-                query = str(arguments.get("query") or content).strip()
+                query = str(arguments.get("query") or "").strip() if "query" in arguments else content
+                filters = arguments.get("filters")
                 return SkillRoutingDecision(
                     skill_name="procurement_query",
-                    query=query or content,
+                    query=query,
+                    payload={
+                        "intent": str(arguments.get("intent") or "").strip(),
+                        "filters": filters if isinstance(filters, dict) else {},
+                    },
+                    source="llm",
+                )
+            if name == "outsource_query":
+                query = str(arguments.get("query") or "").strip() if "query" in arguments else content
+                filters = arguments.get("filters")
+                return SkillRoutingDecision(
+                    skill_name="outsource_query",
+                    query=query,
+                    payload={
+                        "intent": str(arguments.get("intent") or "").strip(),
+                        "filters": filters if isinstance(filters, dict) else {},
+                    },
                     source="llm",
                 )
             if name == "procurement_action":
@@ -3123,6 +3295,13 @@ class AgentService:
         warehouse_decision = self._fallback_warehouse_skill_route(content, reason=reason)
         if warehouse_decision.skill_name:
             return warehouse_decision
+        if self._fallback_has_outsource_query_intent(content):
+            return SkillRoutingDecision(
+                skill_name="outsource_query",
+                query=self._extract_outsource_query(content),
+                source="fallback",
+                error=reason,
+            )
         if self._fallback_has_procurement_query_intent(content):
             return SkillRoutingDecision(
                 skill_name="procurement_query",
@@ -3178,6 +3357,16 @@ class AgentService:
         )
         has_order_like_code = bool(PROCUREMENT_CODE_RE.search(normalized))
         return has_action and (has_object or has_order_like_code)
+
+    def _fallback_has_outsource_query_intent(self, content: str) -> bool:
+        normalized = content.lower()
+        has_action = any(
+            keyword.lower() in normalized for keyword in OUTSOURCE_QUERY_ACTION_KEYWORDS
+        )
+        has_object = any(
+            keyword.lower() in normalized for keyword in OUTSOURCE_QUERY_OBJECT_KEYWORDS
+        )
+        return has_action and has_object
 
     def _is_warehouse_list_question(self, content: str) -> bool:
         normalized = content.strip().lower()
@@ -3237,6 +3426,14 @@ class AgentService:
 
         query = content.strip()
         for keyword in PROCUREMENT_QUERY_STOPWORDS:
+            query = query.replace(keyword, " ")
+        query = re.sub(r"[，,。？?！!：:；;（）()\[\]{}]", " ", query)
+        query = " ".join(query.split())
+        return query[:80]
+
+    def _extract_outsource_query(self, content: str) -> str:
+        query = content.strip()
+        for keyword in OUTSOURCE_QUERY_STOPWORDS:
             query = query.replace(keyword, " ")
         query = re.sub(r"[，,。？?！!：:；;（）()\[\]{}]", " ", query)
         query = " ".join(query.split())
@@ -3539,6 +3736,212 @@ class AgentService:
                 ],
             }
         ]
+
+    def _outsource_query_message(self, result: dict[str, Any], *, structured: bool = False) -> str:
+        status = str(result.get("status") or "ok")
+        if status not in {"ok", "partial"}:
+            message = str(result.get("message") or "委外查询失败。")
+            errors = self._list_dicts(result.get("errors"))
+            if errors:
+                message += f" 异常信息：{self._compact_status_errors(errors)}。"
+            return message
+
+        query = str(result.get("query") or "").strip() or "当前用户可见委外记录"
+        orders = self._list_dicts(result.get("orders"))
+        batches = self._list_dicts(result.get("batches"))
+        projects = self._list_dicts(result.get("projects"))
+        suppliers = self._list_dicts(result.get("suppliers"))
+        total = result.get("total")
+        total_count = total if isinstance(total, int) else len(orders) + len(batches) + len(projects)
+
+        if not orders and not batches and not projects and not suppliers:
+            return f"没有查到“{query}”相关的委外记录。"
+
+        if structured:
+            facts = []
+            if projects:
+                facts.append(f"项目 {len(projects)} 个")
+            if orders:
+                facts.append(f"工单 {len(orders)} 张")
+            if batches:
+                facts.append(f"批次 {len(batches)} 个")
+            if suppliers:
+                facts.append(f"候选加工商 {len(suppliers)} 家")
+            summary = "；".join(facts) if facts else f"记录 {total_count} 条"
+            return f"已查到“{query}”相关委外数据：{summary}。详情已整理到下方委外卡片。"
+
+        lines = [f"已查到“{query}”相关委外数据，共 {total_count} 条。"]
+        if projects:
+            lines.append("委外项目：")
+            for project in projects[:5]:
+                project_no = self._first_non_empty(project, "projectNo", "project_no") or "未返回项目号"
+                name = self._first_non_empty(project, "name", "projectName") or "未返回名称"
+                status_text = self._first_non_empty(project, "statusLabel", "status") or "未返回状态"
+                lines.append(f"- {project_no}：{name}；状态 {status_text}。")
+        if orders:
+            lines.append("委外工单：")
+            for order in orders[:5]:
+                order_no = self._first_non_empty(order, "orderNo", "order_no") or "未返回委外单号"
+                part = self._first_non_empty(order, "partName", "partNo", "part_name") or "未返回零件"
+                supplier = self._first_non_empty(order, "supplierName", "supplier_name") or "未返回加工方"
+                status_text = self._first_non_empty(order, "statusLabel", "status") or "未返回状态"
+                lines.append(f"- {order_no}：{part}；加工方 {supplier}；状态 {status_text}。")
+        if batches:
+            lines.append("委外批次：")
+            for batch in batches[:5]:
+                batch_no = self._first_non_empty(batch, "batchNo", "batch_no") or "未返回批次号"
+                mold_no = self._first_non_empty(batch, "moldNo", "mold_no") or "未返回模号"
+                status_text = self._first_non_empty(batch, "statusLabel", "status") or "未返回状态"
+                lines.append(f"- {batch_no}：模号 {mold_no}；状态 {status_text}。")
+        if suppliers:
+            lines.append(
+                "候选加工商："
+                + "、".join(
+                    str(
+                        self._first_non_empty(supplier, "supplierName", "supplier_name", "name")
+                        or f"加工方#{index + 1}"
+                    )
+                    for index, supplier in enumerate(suppliers[:8])
+                )
+                + "。"
+            )
+        return "\n".join(lines)
+
+    def _outsource_query_ui_actions(self, result: dict[str, Any]) -> list[dict[str, Any]]:
+        status = str(result.get("status") or "ok")
+        if status not in {"ok", "partial"}:
+            return []
+        orders = self._list_dicts(result.get("orders"))
+        batches = self._list_dicts(result.get("batches"))
+        projects = self._list_dicts(result.get("projects"))
+        suppliers = self._list_dicts(result.get("suppliers"))
+        action_count = len(orders) + len(batches) + len(projects) + len(suppliers)
+        if action_count == 0:
+            return []
+        return [
+            {
+                "id": "outsource-query-read",
+                "title": "读取委外查询结果",
+                "description": (
+                    f"委外项目 {len(projects)} 个；工单 {len(orders)} 张；"
+                    f"批次 {len(batches)} 个；候选加工商 {len(suppliers)} 家。"
+                ),
+                "actionType": "outsource.query.read",
+                "riskLevel": "low",
+            }
+        ]
+
+    def _outsource_query_widgets(self, result: dict[str, Any]) -> list[dict[str, Any]]:
+        status = str(result.get("status") or "ok")
+        if status not in {"ok", "partial"}:
+            return []
+        orders = self._list_dicts(result.get("orders"))
+        batches = self._list_dicts(result.get("batches"))
+        projects = self._list_dicts(result.get("projects"))
+        suppliers = self._list_dicts(result.get("suppliers"))
+        sections = []
+        if projects:
+            sections.append(
+                self._outsource_widget_section(
+                    "委外项目",
+                    projects,
+                    [
+                        ("projectNo", "项目号"),
+                        ("name", "项目名称"),
+                        ("moldNos", "模号"),
+                        ("outsourceTypeLabel", "委外类型"),
+                        ("statusLabel", "状态"),
+                    ],
+                )
+            )
+        if orders:
+            sections.append(
+                self._outsource_widget_section(
+                    "委外工单",
+                    orders,
+                    [
+                        ("orderNo", "委外单号"),
+                        ("projectNo", "项目号"),
+                        ("moldNo", "模号"),
+                        ("partName", "零件"),
+                        ("supplierName", "加工方"),
+                        ("statusLabel", "状态"),
+                    ],
+                )
+            )
+        if batches:
+            sections.append(
+                self._outsource_widget_section(
+                    "委外批次",
+                    batches,
+                    [
+                        ("batchNo", "批次号"),
+                        ("projectNo", "项目号"),
+                        ("moldNo", "模号"),
+                        ("supplierName", "加工方"),
+                        ("itemCount", "明细数"),
+                        ("statusLabel", "状态"),
+                    ],
+                )
+            )
+        if suppliers:
+            sections.append(
+                self._outsource_widget_section(
+                    "候选加工商",
+                    suppliers,
+                    [
+                        ("supplier_name", "加工方"),
+                        ("supplierName", "加工方"),
+                        ("group", "分组"),
+                        ("score", "评分"),
+                        ("inquiry_status", "询价状态"),
+                    ],
+                )
+            )
+        if not sections:
+            return []
+        total = result.get("total")
+        total_count = total if isinstance(total, int) else sum(len(section["rows"]) for section in sections)
+        return [
+            {
+                "id": f"outsource-query-{result.get('intent') or 'read'}",
+                "type": "outsource.management.query",
+                "title": str(result.get("query") or "委外查询"),
+                "subtitle": "ERP 实时只读查询",
+                "badges": ["只读", "委外主管"],
+                "stats": [
+                    {"label": "项目", "value": len(projects)},
+                    {"label": "工单", "value": len(orders)},
+                    {"label": "批次", "value": len(batches)},
+                    {"label": "加工商", "value": len(suppliers)},
+                ],
+                "sections": sections,
+                "total": total_count,
+            }
+        ]
+
+    def _outsource_widget_section(
+        self,
+        title: str,
+        rows: list[dict[str, Any]],
+        columns: list[tuple[str, str]],
+    ) -> dict[str, Any]:
+        normalized_rows: list[dict[str, Any]] = []
+        normalized_columns = []
+        for key, label in columns:
+            if any(row.get(key) not in (None, "") for row in rows):
+                normalized_columns.append({"key": key, "label": label})
+        for row in rows[:10]:
+            normalized_rows.append({column["key"]: row.get(column["key"]) for column in normalized_columns})
+        return {
+            "title": title,
+            "columns": normalized_columns,
+            "rows": normalized_rows,
+            "total": len(rows),
+            "unit": "条",
+            "truncated": len(rows) > len(normalized_rows),
+            "emptyText": "暂无数据",
+        }
 
     def _procurement_query_message(self, result: dict[str, Any], *, structured: bool = False) -> str:
         if result.get("status") == "not_implemented":

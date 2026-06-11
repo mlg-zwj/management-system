@@ -142,6 +142,21 @@ const roleResidentProfiles = {
     roleLabel: "采购主管",
     roleTitle: "采购主管常驻会话",
   },
+  "outsource-manager": {
+    roleResident: "outsource_manager",
+    roleLabel: "委外主管",
+    roleTitle: "委外主管常驻会话",
+  },
+  outsource_manager: {
+    roleResident: "outsource_manager",
+    roleLabel: "委外主管",
+    roleTitle: "委外主管常驻会话",
+  },
+  outsource_supervisor: {
+    roleResident: "outsource_manager",
+    roleLabel: "委外主管",
+    roleTitle: "委外主管常驻会话",
+  },
   "production-planner": {
     roleResident: "production_planner",
     roleLabel: "排产人员",
@@ -322,6 +337,33 @@ const roleActionProfiles = {
       label: "采购视图",
       path: "/purchase/overview/index",
       icon: "DataAnalysis",
+    },
+  ],
+  outsource_manager: [
+    {
+      key: "entrust-project",
+      label: "委外项目",
+      path: "/entrust/project",
+      type: "primary",
+      icon: "FolderOpened",
+    },
+    {
+      key: "outsource-order",
+      label: "委外工单",
+      path: "/production/outsourceOrder/index",
+      icon: "Document",
+    },
+    {
+      key: "outsource-batch",
+      label: "委外批次",
+      path: "/production/outsourceBatch/index",
+      icon: "Tickets",
+    },
+    {
+      key: "entrust-inquiry",
+      label: "询价管理",
+      path: "/entrust/inquiry",
+      icon: "ChatLineRound",
     },
   ],
   production_planner: [

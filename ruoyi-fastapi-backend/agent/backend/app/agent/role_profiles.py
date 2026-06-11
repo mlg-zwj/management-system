@@ -29,6 +29,7 @@ def _action(name: str) -> str:
 
 
 QUERY_SKILL = "procurement_query"
+OUTSOURCE_QUERY_SKILL = "outsource_query"
 WAREHOUSE_MOLD_QUERY_SKILL = "warehouse_mold_query"
 WAREHOUSE_PART_QUERY_SKILL = "warehouse_part_query"
 BUYER_ACTION_SKILLS = frozenset(
@@ -180,6 +181,42 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
             "purchase_approval_todo",
             "buyer_assignment_needed",
             "supplier_decision_needed",
+        ),
+    ),
+    AgentRoleProfile(
+        key="outsource_manager",
+        label="委外主管",
+        title="委外主管常驻会话",
+        aliases=frozenset(
+            {
+                "outsource-manager",
+                "outsource_supervisor",
+                "outsourcing_manager",
+                "production_outsource_manager",
+                "entrust_outsource_manager",
+            }
+        ),
+        focus="处理内部委外项目决策、加工商匹配、委外工单和委外批次跟进。",
+        boundaries=(
+            "委外主管是内部管理视角，不替加工方接单、报价或上报进度。",
+            "项目决策、询价发送和工单状态写入必须通过 ERP 接口二次鉴权。",
+        ),
+        workbench_layout="outsource_management",
+        capabilities={
+            "designUpload": False,
+            "approvalProfile": None,
+            "buyerTasks": False,
+            "outsourceManagement": True,
+            "warehouseQuery": False,
+            "supplierOrders": False,
+            "proactiveConversation": True,
+            "workbenchLayout": "outsource_management",
+        },
+        allowed_skills=frozenset({OUTSOURCE_QUERY_SKILL, FOLLOWUP_ACTION_SKILL}),
+        proactive_topics=(
+            "outsource_project_decision_needed",
+            "processor_inquiry_needed",
+            "outsource_delivery_risk",
         ),
     ),
     AgentRoleProfile(

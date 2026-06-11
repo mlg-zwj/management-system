@@ -32,6 +32,7 @@ def test_role_profile_payload_exposes_capabilities_and_template_metadata() -> No
 def test_aliases_resolve_to_canonical_role_profile() -> None:
     assert role_profile_for_key("buyer").key == "purchase_user"  # type: ignore[union-attr]
     assert role_profile_for_key("design_approver").key == "design_manager"  # type: ignore[union-attr]
+    assert role_profile_for_key("outsource_supervisor").key == "outsource_manager"  # type: ignore[union-attr]
     assert role_state_payload("buyer")["activeRole"]["key"] == "purchase_user"
 
 
@@ -53,6 +54,21 @@ def test_warehouse_role_only_gets_warehouse_query_tools() -> None:
     tool_names = {tool["function"]["name"] for tool in tools}
 
     assert tool_names == {"warehouse_mold_query", "warehouse_part_query", "procurement_action"}
+    action_enum = _tool_by_name(tools, "procurement_action")["function"]["parameters"][
+        "properties"
+    ]["skillName"]["enum"]
+    assert action_enum == ["followup_status"]
+
+
+def test_outsource_manager_only_gets_outsource_query_and_followup_action() -> None:
+    payload = role_profile_payload("outsource_manager")
+    assert payload is not None
+    assert payload["capabilities"]["outsourceManagement"] is True
+
+    tools = available_skill_tools("outsource_manager")
+    tool_names = {tool["function"]["name"] for tool in tools}
+    assert tool_names == {"outsource_query", "procurement_action"}
+
     action_enum = _tool_by_name(tools, "procurement_action")["function"]["parameters"][
         "properties"
     ]["skillName"]["enum"]

@@ -36,9 +36,75 @@ PROCUREMENT_QUERY_TOOL: dict[str, Any] = {
                 "query": {
                     "type": "string",
                     "description": (
-                        "具体订单号、供应商、项目或模号；没有明确条件时传空字符串。"
+                        "兼容字段：具体订单号、供应商、项目或模号；没有明确条件时传空字符串。"
                     ),
-                }
+                },
+                "intent": {
+                    "type": "string",
+                    "enum": ["list_orders", "order_detail", "list_dispatches", "dispatch_detail"],
+                    "description": (
+                        "采购查询意图。泛查当前用户订单用 list_orders，查订单明细用 order_detail，"
+                        "查供应商询价/接单任务用 list_dispatches，查单个协同任务用 dispatch_detail。"
+                    ),
+                },
+                "filters": {
+                    "type": "object",
+                    "description": "结构化查询条件；泛查询必须传空对象。",
+                    "properties": {
+                        "orderNo": {"type": "string", "description": "采购订单号，例如 PO20260606002。"},
+                        "sourceNo": {"type": "string", "description": "采购申请号、模号或来源单号。"},
+                        "keyword": {"type": "string", "description": "供应商名称、项目号、模号等明确关键词。"},
+                        "statusText": {"type": "string", "description": "状态文字，例如待报价、已接单、未完成。"},
+                    },
+                    "additionalProperties": False,
+                },
+            },
+            "required": ["query"],
+        },
+    },
+}
+
+OUTSOURCE_QUERY_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "outsource_query",
+        "description": (
+            "只读查询当前 ERP 登录用户可见的委外项目、委外工单、委外批次和加工商匹配结果。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "兼容字段：具体委外单号、批次号、项目号、模号或加工商名称。",
+                },
+                "intent": {
+                    "type": "string",
+                    "enum": [
+                        "list_orders",
+                        "order_detail",
+                        "list_batches",
+                        "batch_detail",
+                        "list_pending_projects",
+                        "list_match_suppliers",
+                        "list_mold_outsource",
+                    ],
+                    "description": "委外查询意图。泛查工单用 list_orders，查加工商匹配用 list_match_suppliers。",
+                },
+                "filters": {
+                    "type": "object",
+                    "description": "结构化查询条件；泛查询必须传空对象。",
+                    "properties": {
+                        "orderNo": {"type": "string", "description": "委外单号。"},
+                        "batchNo": {"type": "string", "description": "委外批次号。"},
+                        "projectNo": {"type": "string", "description": "委外项目号，例如 E26-0001。"},
+                        "moldNo": {"type": "string", "description": "模具号。"},
+                        "keyword": {"type": "string", "description": "加工商、零件或项目关键词。"},
+                        "statusText": {"type": "string", "description": "状态文字，例如待发单、已发外。"},
+                        "outsourceScope": {"type": "string", "description": "委外范围：part 或 operation。"},
+                    },
+                    "additionalProperties": False,
+                },
             },
             "required": ["query"],
         },
@@ -129,11 +195,13 @@ WAREHOUSE_PART_QUERY_TOOL: dict[str, Any] = {
 
 SKILL_DOC_PATHS = (
     SKILLS_DIR / "procurement_query.md",
+    SKILLS_DIR / "outsource_query.md",
     SKILLS_DIR / "procurement_action.md",
     SKILLS_DIR / "warehouse_query.md",
 )
 SKILL_TOOLS = (
     PROCUREMENT_QUERY_TOOL,
+    OUTSOURCE_QUERY_TOOL,
     PROCUREMENT_ACTION_TOOL,
     WAREHOUSE_MOLD_QUERY_TOOL,
     WAREHOUSE_PART_QUERY_TOOL,

@@ -8,6 +8,10 @@ from backend.app.agent.skills.procurement_query import (
     build_procurement_query_request,
     run_procurement_query_skill,
 )
+from backend.app.agent.skills.outsource_query import (
+    build_outsource_query_request,
+    run_outsource_query_skill,
+)
 from backend.app.agent.skills.warehouse_query import (
     build_warehouse_query_request,
     run_warehouse_query_skill,
@@ -36,6 +40,7 @@ __all__ = [
     "available_skill_tools",
     "available_procurement_action_specs",
     "build_procurement_query_request",
+    "build_outsource_query_request",
     "build_warehouse_query_request",
     "build_skill_router_system_prompt",
     "normalize_erp_context",
@@ -46,6 +51,7 @@ __all__ = [
     "run_procurement_approval_query",
     "run_procurement_action_skill",
     "run_procurement_query_skill",
+    "run_outsource_query_skill",
     "run_warehouse_query_skill",
     "run_purchase_approval_action",
     "run_purchase_approval_query",

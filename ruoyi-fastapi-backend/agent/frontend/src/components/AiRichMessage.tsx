@@ -292,6 +292,18 @@ function MetricsPanel({ metrics }: { metrics: MessageMetrics }) {
   );
 }
 
+function isNormalFinishReason(value: string | null | undefined) {
+  const normalized = (value ?? "").trim().toLowerCase();
+  return !normalized || ["stop", "completed", "complete", "success", "done"].includes(normalized);
+}
+
+function hasMetricWarning(metrics: MessageMetrics | undefined) {
+  if (!metrics) {
+    return false;
+  }
+  return Boolean(metrics.errorClass || !isNormalFinishReason(metrics.finishReason));
+}
+
 function UIActionList({ actions }: { actions: UIAction[] }) {
   if (actions.length === 0) {
     return null;
@@ -782,11 +794,20 @@ export function AiRichMessage({
     approvalDetailWidget !== undefined &&
     interaction?.actionType === "procurement.approval.action";
   const showInteraction = interaction !== undefined && !showApprovalDialog;
+  const hasDiagnosticSurface =
+    visibleWidgets.length > 0 || uiActions.length > 0 || showApprovalDialog || showInteraction;
+  const showReasoningPanel = Boolean(
+    reasoningContent &&
+      ((streaming && !content.trim()) || hasDiagnosticSurface || hasMetricWarning(metrics)),
+  );
+  const showMetricsPanel = Boolean(metrics && hasMetricWarning(metrics));
 
   return (
     <div className="ai-rich-message" data-role={role}>
       {meta ? <div className="message-meta">{meta}</div> : null}
-      {reasoningContent ? <ReasoningPanel content={reasoningContent} streaming={streaming} /> : null}
+      {showReasoningPanel && reasoningContent ? (
+        <ReasoningPanel content={reasoningContent} streaming={streaming} />
+      ) : null}
       <div className="message-content" data-streaming={streaming ? "true" : "false"}>
         {content ? <MarkdownBlock content={content} /> : streaming ? " " : null}
       </div>
@@ -805,7 +826,7 @@ export function AiRichMessage({
         <InteractionCard interaction={interaction} state={interactionState} onSubmit={onInteractionSubmit} />
       ) : null}
       <UIActionList actions={uiActions} />
-      {metrics ? <MetricsPanel metrics={metrics} /> : null}
+      {showMetricsPanel && metrics ? <MetricsPanel metrics={metrics} /> : null}
     </div>
   );
 }

@@ -32,8 +32,17 @@ QUERY_STOPWORDS = (
     "一下",
     "帮我",
     "请",
+    "我",
     "我的",
     "当前",
+    "关联的",
+    "关联",
+    "有关的",
+    "有关",
+    "相关的",
+    "相关",
+    "负责的",
+    "负责",
     "最近",
     "全部",
     "全部的",
@@ -87,12 +96,19 @@ def run_procurement_query_skill(
     token: str | None,
     question: str,
     query: str | None = None,
+    intent: str | None = None,
+    filters: dict[str, Any] | None = None,
     timeout: float = 60.0,
 ) -> dict[str, Any]:
     """Query ERP procurement records scoped to the current ERP user."""
 
     normalized_query = _normalize_query(query or "") or None
-    request = build_procurement_query_request(question=question, query=normalized_query)
+    request = build_procurement_query_request(
+        question=question,
+        query=normalized_query,
+        intent=intent,
+        filters=filters,
+    )
     if request.get("intent") == "order_detail" and not request.get("filters", {}).get("orderNo"):
         return _error_result(
             request,
@@ -165,33 +181,39 @@ def run_procurement_query_skill(
     return _normalize_response(request, response)
 
 
-def build_procurement_query_request(*, question: str, query: str | None = None) -> dict[str, Any]:
+def build_procurement_query_request(
+    *,
+    question: str,
+    query: str | None = None,
+    intent: str | None = None,
+    filters: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Build the ERP current-user query payload from a conversational question."""
 
     text = " ".join(part for part in (question, query or "") if part).strip()
-    intent = _infer_intent(text)
+    normalized_intent = _normalize_intent(intent) or _infer_intent(text)
     code = _extract_code(text)
-    filters: dict[str, Any] = {}
+    normalized_filters = _normalize_filters(filters)
 
     if code:
-        if intent in {"list_dispatches", "dispatch_detail"}:
-            filters["sourceNo"] = code
+        if normalized_intent in {"list_dispatches", "dispatch_detail"}:
+            normalized_filters.setdefault("sourceNo", code)
         else:
-            filters["orderNo"] = code
-    elif query:
+            normalized_filters.setdefault("orderNo", code)
+    elif query and not _has_primary_filter(normalized_filters):
         query_keyword = _extract_keyword(query)
         if query_keyword:
-            filters["keyword"] = query_keyword
+            normalized_filters["keyword"] = query_keyword
 
     status_text = _extract_status_text(text)
-    if status_text:
-        filters["statusText"] = status_text
+    if status_text and "statusText" not in normalized_filters:
+        normalized_filters["statusText"] = status_text
 
     return {
-        "intent": intent,
+        "intent": normalized_intent,
         "scope": "current_user",
         "question": question.strip(),
-        "filters": filters,
+        "filters": normalized_filters,
         "pageNum": 1,
         "pageSize": 10,
         "readOnly": True,
@@ -329,6 +351,50 @@ def _normalize_query(value: str) -> str:
     query = value.strip()
     query = re.sub(r"[，,。？?！!：:；;（）()\[\]{}]", " ", query)
     return " ".join(query.split())[:120]
+
+
+def _normalize_intent(value: str | None) -> str | None:
+    normalized = (value or "").strip()
+    return normalized if normalized in SUPPORTED_INTENTS else None
+
+
+def _normalize_filters(filters: dict[str, Any] | None) -> dict[str, str]:
+    if not isinstance(filters, dict):
+        return {}
+    aliases = {
+        "order_no": "orderNo",
+        "orderNo": "orderNo",
+        "source_no": "sourceNo",
+        "sourceNo": "sourceNo",
+        "keyword": "keyword",
+        "supplier": "keyword",
+        "supplierName": "keyword",
+        "projectNo": "keyword",
+        "project_no": "keyword",
+        "moldNo": "keyword",
+        "mold_no": "keyword",
+        "status": "statusText",
+        "statusText": "statusText",
+        "status_text": "statusText",
+    }
+    normalized: dict[str, str] = {}
+    for raw_key, raw_value in filters.items():
+        key = aliases.get(str(raw_key))
+        if not key:
+            continue
+        value = _normalize_query(str(raw_value or ""))
+        if not value:
+            continue
+        if key == "keyword":
+            value = _extract_keyword(value) or ""
+            if not value:
+                continue
+        normalized[key] = value[:80]
+    return normalized
+
+
+def _has_primary_filter(filters: dict[str, Any]) -> bool:
+    return any(filters.get(key) for key in ("orderNo", "sourceNo", "keyword"))
 
 
 def _extract_keyword(query: str) -> str | None:

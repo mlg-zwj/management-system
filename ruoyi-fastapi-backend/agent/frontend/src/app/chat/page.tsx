@@ -85,6 +85,7 @@ const DEFAULT_BUYER_ROLE_RESIDENT = localRoleResident("purchase_user", "采购�
 const LOCAL_ADMIN_ROLE_RESIDENTS: ErpRoleResident[] = [
   localRoleResident("purchase_user", "采购人员", "采购人员常驻会话", true),
   localRoleResident("purchase_manager", "采购主管", "采购主管常驻会话"),
+  localRoleResident("outsource_manager", "委外主管", "委外主管常驻会话"),
   localRoleResident("production_planner", "排产人员", "排产人员常驻会话"),
   localRoleResident("design_user", "设计人员", "设计人员常驻会话"),
   localRoleResident("design_manager", "设计主管", "设计主管常驻会话"),
@@ -119,6 +120,10 @@ function roleResidentLabel(key: string) {
     buyer: "采购人员",
     purchase_user: "采购人员",
     purchase_manager: "采购主管",
+    outsource_manager: "委外主管",
+    "outsource-manager": "委外主管",
+    outsource_supervisor: "委外主管",
+    production_outsource_manager: "委外主管",
     production_planner: "排产人员",
     design_user: "设计人员",
     design_approver: "设计主管",
