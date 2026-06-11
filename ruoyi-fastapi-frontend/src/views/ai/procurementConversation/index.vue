@@ -410,15 +410,12 @@ const caiGouUrl = computed(() => {
   url.searchParams.set("_reload", String(reloadNonce.value));
   return url.toString();
 });
-const caiGouStandaloneUrl = computed(() => {
-  const url = new URL(`${caiGouBaseUrl}/chat`);
-  url.searchParams.set("embedded", "erp");
-  appendRoleResidentQuery(url);
-  const token = getToken();
-  if (token) {
-    url.searchParams.set("erpToken", token);
-  }
-  return url.toString();
+const erpStandaloneUrl = computed(() => {
+  const resolved = router.resolve({
+    path: route.path,
+    query: route.query,
+  });
+  return new URL(resolved.href, window.location.origin).toString();
 });
 
 function resolveCaiGouBaseUrl(configuredUrl) {
@@ -527,7 +524,7 @@ function sendErpTokenToFrame() {
 }
 
 function openStandalone() {
-  window.open(caiGouStandaloneUrl.value, "_blank", "noopener,noreferrer");
+  window.open(erpStandaloneUrl.value, "_blank", "noopener,noreferrer");
 }
 
 function normalizeWarehouseNotice(source = {}) {
