@@ -299,10 +299,16 @@ const roleActionProfiles = {
   ],
   purchase_user: [
     {
+      key: "purchase-workbench",
+      label: "采购工作台",
+      path: "/purchase/workbench",
+      type: "primary",
+      icon: "DataAnalysis",
+    },
+    {
       key: "purchase-split",
       label: "拆单分组",
       path: "/purchase/split-workbench/index",
-      type: "primary",
       icon: "Operation",
     },
     {
@@ -316,6 +322,18 @@ const roleActionProfiles = {
       label: "采购订单",
       path: "/purchase/order/index",
       icon: "Document",
+    },
+    {
+      key: "purchase-delivery-plan",
+      label: "送货计划",
+      path: "/purchase/deliveryPlan",
+      icon: "Van",
+    },
+    {
+      key: "purchase-arrival",
+      label: "到货确认",
+      path: "/purchase/arrival-confirm/index",
+      icon: "Checked",
     },
   ],
   purchase_manager: [

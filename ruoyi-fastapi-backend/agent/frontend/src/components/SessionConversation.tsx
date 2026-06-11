@@ -19,6 +19,8 @@ import {
   ArrowUp,
   Bot,
   Check,
+  ChevronDown,
+  ChevronRight,
   ClipboardList,
   Eye,
   Loader2,
@@ -49,6 +51,7 @@ import {
   openProcurementApprovalDetail,
   parseProcurementDesignUpload,
   publishBuyerProcurementTaskInquiry,
+  refreshBuyerProcurementTaskSplitDetail,
   submitProcurementApprovalAction,
   submitProcurementQuotesToErp,
   submitProcurementReceiveSites,
@@ -1345,12 +1348,23 @@ function isVisibleBuyerProcurementTask(task: BuyerProcurementTask) {
   return task.status === "pending_split" && label.startsWith("PR");
 }
 
+function shouldRefreshBuyerTaskSplitDetail(task: BuyerProcurementTask) {
+  const groups = Array.isArray(task.splitGroups) ? task.splitGroups : [];
+  const erpPayload = getRecord(task.erpPayload);
+  const requestId = plainText(
+    task.externalRequestId ?? erpPayload?.externalRequestId ?? erpPayload?.requestId,
+    "",
+  );
+  return task.status === "pending_split" && groups.length <= 1 && /^\d+$/.test(requestId);
+}
+
 function BuyerProcurementWorkbenchPanel({
   busy,
   quoteItems,
   receiveSites,
   taskItems,
   onOpenQuote,
+  onOpenTask,
   onPublishTask,
 }: {
   busy: boolean;
@@ -1358,6 +1372,7 @@ function BuyerProcurementWorkbenchPanel({
   receiveSites: BuyerTaskReceiveSiteOption[];
   taskItems: BuyerProcurementTaskTimelineItem[];
   onOpenQuote: (notification: BuyerQuoteNotification) => void;
+  onOpenTask: (task: BuyerProcurementTask) => void;
   onPublishTask: (task: BuyerProcurementTask, groups: Record<string, unknown>[]) => void;
 }) {
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
@@ -1401,7 +1416,15 @@ function BuyerProcurementWorkbenchPanel({
                   key={item.id}
                   title={label}
                   type="button"
-                  onClick={() => setOpenTaskId((current) => (current === item.id ? null : item.id))}
+                  onClick={() =>
+                    setOpenTaskId((current) => {
+                      const next = current === item.id ? null : item.id;
+                      if (next) {
+                        onOpenTask(item.task);
+                      }
+                      return next;
+                    })
+                  }
                 >
                   <strong>{label}</strong>
                   <span>{details.length} 条明细</span>
@@ -1763,6 +1786,10 @@ function BuyerProcurementTaskPanel({
   const [groupReceiveSites, setGroupReceiveSites] = useState<Record<string, string>>(
     () => initialGroupReceiveSites(groups, receiveSiteOptions),
   );
+  const groupKeys = groups.map((group, index) => splitGroupKey(group, index)).join("|");
+  const [expandedGroupKeys, setExpandedGroupKeys] = useState<Record<string, boolean>>(
+    () => Object.fromEntries(groups.map((group, index) => [splitGroupKey(group, index), false])),
+  );
   const isPublished = task.status === "inquiry_published";
   const canPublish =
     !isPublished &&
@@ -1797,24 +1824,31 @@ function BuyerProcurementTaskPanel({
     setGroupReceiveSites((current) => ({ ...current, [groupKey]: site }));
   }
 
-  function groupDetailsWithReceiveSite(
-    group: Record<string, unknown>,
-    receiveSiteOption: BuyerTaskReceiveSiteOption,
-  ) {
+  function toggleGroupExpanded(groupKey: string) {
+    setExpandedGroupKeys((current) => ({ ...current, [groupKey]: !(current[groupKey] ?? false) }));
+  }
+
+  function groupEffectiveDetails(group: Record<string, unknown>) {
     const indexes = Array.isArray(group.detailIndexes)
       ? group.detailIndexes
       : details.map((_, index) => index);
     const groupDetails = getRecordArray(group.details);
-    const effectiveDetails =
-      groupDetails.length > 0
-        ? groupDetails
-        : indexes
-            .map((value) => {
-              const index = Number(value);
-              return Number.isInteger(index) && index >= 0 && index < details.length ? details[index] : null;
-            })
-            .filter((item): item is Record<string, unknown> => Boolean(item));
-    return effectiveDetails.map((detail) => ({
+    if (groupDetails.length > 0) {
+      return groupDetails;
+    }
+    return indexes
+      .map((value) => {
+        const index = Number(value);
+        return Number.isInteger(index) && index >= 0 && index < details.length ? details[index] : null;
+      })
+      .filter((item): item is Record<string, unknown> => Boolean(item));
+  }
+
+  function groupDetailsWithReceiveSite(
+    group: Record<string, unknown>,
+    receiveSiteOption: BuyerTaskReceiveSiteOption,
+  ) {
+    return groupEffectiveDetails(group).map((detail) => ({
       ...detail,
       receiveSiteId: receiveSiteOption.receiveSiteId,
       receiveSiteName: receiveSiteOption.receiveSiteName,
@@ -1836,6 +1870,17 @@ function BuyerProcurementTaskPanel({
       return next;
     });
   }, [groupSelectionKey, receiveSitesKey, task.id]);
+
+  useEffect(() => {
+    setExpandedGroupKeys((current) => {
+      const next: Record<string, boolean> = {};
+      for (const [index, group] of groups.entries()) {
+        const key = splitGroupKey(group, index);
+        next[key] = current[key] ?? false;
+      }
+      return next;
+    });
+  }, [groupKeys, task.id]);
 
   return (
     <section className="buyer-task-card">
@@ -1859,50 +1904,67 @@ function BuyerProcurementTaskPanel({
           const key = splitGroupKey(group, index);
           const currentSite = groupReceiveSites[key] ?? receiveSiteValueFromGroup(group, receiveSiteOptions);
           const name = splitGroupName(group, index);
+          const groupDetails = groupEffectiveDetails(group);
+          const isExpanded = expandedGroupKeys[key] ?? false;
           return (
-            <div className="buyer-task-group-row" key={`${key}:${index}`}>
-              <div className="buyer-task-group-summary">
-                <strong>{name}</strong>
-                <span>{splitGroupDetailCount(group, details)} 条明细</span>
+            <section className="buyer-task-group-row" data-expanded={isExpanded} key={`${key}:${index}`}>
+              <div className="buyer-task-group-main">
+                <button
+                  aria-expanded={isExpanded}
+                  className="buyer-task-group-toggle"
+                  type="button"
+                  onClick={() => toggleGroupExpanded(key)}
+                >
+                  {isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                  <span className="buyer-task-group-summary">
+                    <strong>{name}</strong>
+                    <span>{groupDetails.length || splitGroupDetailCount(group, details)} 条明细</span>
+                  </span>
+                </button>
+                <div className="buyer-task-site-toggle" role="radiogroup" aria-label={`${name}收货地区`}>
+                  {receiveSiteOptions.map((site) => (
+                    <button
+                      aria-checked={currentSite === site.value}
+                      className="workflow-secondary-button compact"
+                      data-active={currentSite === site.value}
+                      disabled={isPublished}
+                      key={site.value}
+                      role="radio"
+                      type="button"
+                      onClick={() => selectGroupReceiveSite(key, site.value)}
+                    >
+                      <span>{site.label}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div className="buyer-task-site-toggle" role="radiogroup" aria-label={`${name}收货地区`}>
-                {receiveSiteOptions.map((site) => (
-                  <button
-                    aria-checked={currentSite === site.value}
-                    className="workflow-secondary-button compact"
-                    data-active={currentSite === site.value}
-                    disabled={isPublished}
-                    key={site.value}
-                    role="radio"
-                    type="button"
-                    onClick={() => selectGroupReceiveSite(key, site.value)}
-                  >
-                    <span>{site.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
+              {isExpanded ? (
+                <div className="workflow-detail-table buyer-task-group-detail-table">
+                  <div className="workflow-detail-row" data-header="true">
+                    <span>序号</span>
+                    <span>名称</span>
+                    <span>规格</span>
+                    <span>数量</span>
+                    <span>备注</span>
+                  </div>
+                  {groupDetails.map((detail, detailIndex) => (
+                    <div
+                      className="workflow-detail-row"
+                      key={`${key}:${plainText(detail.requestDetailId ?? detail.detailId ?? detail.id ?? detailIndex)}:${detailIndex}`}
+                    >
+                      <span>{plainText(detail.index ?? detailIndex + 1)}</span>
+                      <strong>{plainText(detail.materialName ?? detail.partName ?? detail.name, "未命名物料")}</strong>
+                      <span>{plainText(detail.specification ?? detail.spec)}</span>
+                      <span>{plainText(detail.quantity ?? detail.remainingQuantity)}</span>
+                      <span>{plainText(detail.remark)}</span>
+                    </div>
+                  ))}
+                  {groupDetails.length === 0 ? <div className="workflow-detail-empty">当前分组暂无明细。</div> : null}
+                </div>
+              ) : null}
+            </section>
           );
         })}
-      </div>
-      <div className="workflow-detail-table">
-        <div className="workflow-detail-row" data-header="true">
-          <span>序号</span>
-          <span>名称</span>
-          <span>规格</span>
-          <span>数量</span>
-          <span>备注</span>
-        </div>
-        {details.slice(0, 8).map((detail, index) => (
-          <div className="workflow-detail-row" key={`${plainText(detail.detailId ?? detail.id ?? index)}:${index}`}>
-            <span>{plainText(detail.index ?? index + 1)}</span>
-            <strong>{plainText(detail.materialName ?? detail.partName ?? detail.name, "未命名物料")}</strong>
-            <span>{plainText(detail.specification ?? detail.spec)}</span>
-            <span>{plainText(detail.quantity)}</span>
-            <span>{plainText(detail.remark)}</span>
-          </div>
-        ))}
-        {details.length > 8 ? <div className="workflow-detail-empty">还有 {details.length - 8} 条明细未展开。</div> : null}
       </div>
       <div className="buyer-task-card-actions">
         <button
@@ -1991,6 +2053,7 @@ export function SessionConversation({
   );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messageStreamRef = useRef<HTMLDivElement | null>(null);
+  const refreshingBuyerTaskIdsRef = useRef<Set<string>>(new Set());
   // 组件只维护输入和上传等临时状态；持久化会话状态从状态存储和
   // 后端事件快照读取。
   const settings = useLocalSettings();
@@ -2603,6 +2666,26 @@ export function SessionConversation({
       .finally(() => setWorkflowSubmitting(false));
   }
 
+  function refreshBuyerTaskSplitDetail(task: BuyerProcurementTask) {
+    if (!shouldRefreshBuyerTaskSplitDetail(task) || refreshingBuyerTaskIdsRef.current.has(task.id)) {
+      return;
+    }
+    refreshingBuyerTaskIdsRef.current.add(task.id);
+    void refreshBuyerProcurementTaskSplitDetail(task.id)
+      .then(() => {
+        touchSession(sessionId);
+      })
+      .catch((error: unknown) => {
+        appendLocalAssistantMessage(
+          error instanceof Error ? error.message : "刷新 ERP 拆单分组失败",
+          "采购拆单",
+        );
+      })
+      .finally(() => {
+        refreshingBuyerTaskIdsRef.current.delete(task.id);
+      });
+  }
+
   function publishBuyerTaskInquiry(task: BuyerProcurementTask, groups: Record<string, unknown>[]) {
     setWorkflowSubmitting(true);
     void publishBuyerProcurementTaskInquiry(task.id, {
@@ -2657,6 +2740,7 @@ export function SessionConversation({
             receiveSites={buyerReceiveSites}
             taskItems={buyerTaskTimelineItems}
             onOpenQuote={setSelectedBuyerQuote}
+            onOpenTask={refreshBuyerTaskSplitDetail}
             onPublishTask={publishBuyerTaskInquiry}
           />
         ) : null}

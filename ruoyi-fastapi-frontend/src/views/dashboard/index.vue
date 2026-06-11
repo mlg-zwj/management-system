@@ -212,6 +212,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { getMyTodoList } from '@/api/workflow'
 import { listMessage } from '@/api/system/message'
+import { listPurchaseDeliveryPlan } from '@/api/purchase/deliveryPlan'
+import { listPurchaseOrder } from '@/api/purchase/order'
+import { getPurchaseWorkbenchSummary } from '@/api/purchase/workbench'
 import { getWorkOrderBomOverview, getWorkOrderOverview } from '@/api/production/workOrder'
 import useUserStore from '@/store/modules/user'
 import usePermissionStore from '@/store/modules/permission'
@@ -234,6 +237,9 @@ const quickTreeRef = ref()
 const customQuickKeys = ref([])
 const messageRows = ref([])
 const workflowTodoRows = ref([])
+const purchaseWorkbenchSummary = ref({})
+const pendingSupplierOrderRows = ref([])
+const pendingDeliveryPlanRows = ref([])
 const workOrderOverview = ref({})
 const bomOverview = ref({})
 const locationText = ref('定位中...')
@@ -267,6 +273,9 @@ const displayName = computed(() => userStore.nickName || userStore.name || '用�
 const canViewTodo = computed(() => hasPermission('workflow:todo:list'))
 const canViewMessage = computed(() => hasPermission('system:message:list'))
 const canViewWorkOrder = computed(() => hasPermission('production:workOrder:list'))
+const canViewPurchaseWorkbench = computed(() => hasPermission('purchase:workbench:list'))
+const canViewPurchaseOrder = computed(() => hasPermission('purchase:order:list'))
+const canViewDeliveryPlan = computed(() => hasPermission('purchase:deliveryPlan:list'))
 const currentPeriodLabel = computed(() => periodOptions.find(item => item.value === periodType.value)?.label || '当前周期')
 
 const greeting = computed(() => {
@@ -474,6 +483,22 @@ const latestOperationRows = computed(() => {
   }))
 })
 
+const purchaseWorkbenchTodoRows = computed(() => {
+  const summary = purchaseWorkbenchSummary.value || {}
+  const groups = [
+    { key: 'decisionItems', label: '待决策', type: 'warning', path: '/purchase/request' },
+    { key: 'splitItems', label: '待拆单', type: 'primary', path: '/purchase/split-workbench/index' },
+    { key: 'pricingItems', label: '待定价', type: 'warning', path: '/purchase/request' },
+    { key: 'arrivalItems', label: '待到货', type: 'primary', path: '/purchase/arrival-confirm/index' },
+    { key: 'exceptionItems', label: '异常', type: 'danger', path: '/purchase/supplierDeliveryException' },
+    { key: 'enhancementItems', label: '流程增强', type: 'warning', path: '/purchase/workbench' }
+  ]
+
+  return groups.flatMap(group =>
+    (summary[group.key] || []).map(item => normalizePurchaseWorkbenchTodo(item, group))
+  )
+})
+
 const allTodoRows = computed(() => {
   const workflowRows = workflowTodoRows.value.map(item => ({
     id: `workflow-${item.id}`,
@@ -484,6 +509,50 @@ const allTodoRows = computed(() => {
     label: '审批',
     type: 'warning',
     category: workflowTodoCategory(item)
+  }))
+
+  const supplierConfirmRows = pendingSupplierOrderRows.value.map(item => ({
+    id: `purchase-order-confirm-${fieldValue(item, 'id', 'orderId', 'order_id') || fieldValue(item, 'orderNo', 'order_no')}`,
+    source: 'purchase_order',
+    raw: item,
+    title: fieldValue(item, 'orderNo', 'order_no') || '采购订单待接单',
+    meta: compactText([
+      fieldValue(item, 'partnerName', 'partner_name') || '供应商待确认',
+      fieldValue(item, 'moldNo', 'mold_no'),
+      formatTodoDate(fieldValue(item, 'latestExpectedDate', 'latest_expected_date', 'expectedDate', 'expected_date'))
+    ]),
+    label: '待接单',
+    type: 'warning',
+    category: 'purchase',
+    route: {
+      path: '/purchase/order',
+      query: {
+        orderNo: fieldValue(item, 'orderNo', 'order_no') || '',
+        supplierConfirmStatus: 0
+      }
+    }
+  }))
+
+  const deliveryPlanRows = pendingDeliveryPlanRows.value.map(item => ({
+    id: `purchase-delivery-plan-${fieldValue(item, 'id', 'planId', 'plan_id') || fieldValue(item, 'planNo', 'plan_no')}`,
+    source: 'purchase_delivery_plan',
+    raw: item,
+    title: fieldValue(item, 'planNo', 'plan_no') || fieldValue(item, 'purchaseOrderNo', 'purchase_order_no') || '送货计划待发货',
+    meta: compactText([
+      fieldValue(item, 'supplierName', 'supplier_name') || '供应商',
+      fieldValue(item, 'materialName', 'material_name'),
+      formatQuantityLabel(fieldValue(item, 'plannedQuantity', 'planned_quantity'))
+    ]),
+    label: '待发货',
+    type: 'primary',
+    category: 'purchase',
+    route: {
+      path: '/purchase/deliveryPlan',
+      query: {
+        purchaseOrderNo: fieldValue(item, 'purchaseOrderNo', 'purchase_order_no') || '',
+        status: 'pending_ship'
+      }
+    }
   }))
 
   const workOrderRows = (workOrderOverview.value.todoItems || []).map(item => ({
@@ -497,7 +566,13 @@ const allTodoRows = computed(() => {
     category: workOrderTodoCategory(item)
   }))
 
-  return [...workflowRows, ...workOrderRows]
+  return [
+    ...workflowRows,
+    ...purchaseWorkbenchTodoRows.value,
+    ...supplierConfirmRows,
+    ...deliveryPlanRows,
+    ...workOrderRows
+  ]
 })
 
 const todoTabs = computed(() => {
@@ -647,6 +722,50 @@ function formatTime(value) {
   return parseTime(value) || '-'
 }
 
+function fieldValue(source = {}, ...keys) {
+  for (const key of keys) {
+    const value = source?.[key]
+    if (value !== undefined && value !== null && value !== '') return value
+  }
+  return ''
+}
+
+function compactText(parts = []) {
+  return parts.filter(value => value !== undefined && value !== null && String(value).trim()).join(' · ') || '--'
+}
+
+function formatTodoDate(value) {
+  const text = parseTime(value, '{m}-{d}') || ''
+  return text ? `预计${text}` : ''
+}
+
+function formatQuantityLabel(value) {
+  const number = Number(value ?? 0)
+  if (!Number.isFinite(number) || number <= 0) return ''
+  return `计划${Number.isInteger(number) ? number : number.toFixed(3)}`
+}
+
+function normalizePurchaseWorkbenchTodo(source = {}, group = {}) {
+  const actionLabel = fieldValue(source, 'actionLabel', 'action_label')
+  return {
+    id: `purchase-workbench-${group.key}-${fieldValue(source, 'id', 'title')}`,
+    source: 'purchase_workbench',
+    raw: source,
+    title: fieldValue(source, 'title') || '采购待办',
+    meta: compactText([
+      fieldValue(source, 'subtitle'),
+      actionLabel ? `建议${actionLabel}` : ''
+    ]),
+    label: fieldValue(source, 'badge') || group.label || '待处理',
+    type: group.type || 'warning',
+    category: 'purchase',
+    route: {
+      path: fieldValue(source, 'path') || group.path || '/purchase/workbench',
+      query: source.query || {}
+    }
+  }
+}
+
 function businessTypeLabel(value) {
   return {
     purchase_request: '采购申请',
@@ -757,6 +876,10 @@ function openOperation(item) {
 function openTodo(item) {
   if (item.source === 'workflow') {
     goToMyTodo()
+    return
+  }
+  if (item.route?.path) {
+    navigate(item.route)
     return
   }
   navigate({ path: '/production/workOrder' })
@@ -871,14 +994,22 @@ async function loadWorkbench() {
       unreadApprovalResult,
       latestMessageResult,
       workOrderResult,
-      bomResult
+      bomResult,
+      purchaseWorkbenchResult,
+      pendingSupplierOrderResult,
+      pendingDeliveryPlanResult
     ] = await Promise.allSettled([
       canViewTodo.value ? getMyTodoList({ pageNum: 1, pageSize: 5 }) : Promise.resolve(null),
       canViewMessage.value ? listMessage({ pageNum: 1, pageSize: 1, readStatus: 'unread' }) : Promise.resolve(null),
       canViewMessage.value ? listMessage({ pageNum: 1, pageSize: 1, readStatus: 'unread', messageType: 'approval' }) : Promise.resolve(null),
       canViewMessage.value ? listMessage({ pageNum: 1, pageSize: 5, readStatus: 'all', messageType: 'approval' }) : Promise.resolve(null),
       canViewWorkOrder.value ? getWorkOrderOverview({ period_type: periodType.value }) : Promise.resolve(null),
-      canViewWorkOrder.value ? getWorkOrderBomOverview() : Promise.resolve(null)
+      canViewWorkOrder.value ? getWorkOrderBomOverview() : Promise.resolve(null),
+      canViewPurchaseWorkbench.value ? getPurchaseWorkbenchSummary() : Promise.resolve(null),
+      canViewPurchaseOrder.value ? listPurchaseOrder({ pageNum: 1, pageSize: 5, supplierConfirmStatus: 0, status: 0 }) : Promise.resolve(null),
+      canViewDeliveryPlan.value
+        ? listPurchaseDeliveryPlan({ pageNum: 1, pageSize: 5, page_num: 1, page_size: 5, status: 'pending_ship' })
+        : Promise.resolve(null)
     ])
 
     const todoRes = todoResult.status === 'fulfilled' ? todoResult.value : null
@@ -887,13 +1018,33 @@ async function loadWorkbench() {
     const latestMessageRes = latestMessageResult.status === 'fulfilled' ? latestMessageResult.value : null
     const workOrderRes = workOrderResult.status === 'fulfilled' ? workOrderResult.value : null
     const bomRes = bomResult.status === 'fulfilled' ? bomResult.value : null
+    const purchaseWorkbenchRes = purchaseWorkbenchResult.status === 'fulfilled' ? purchaseWorkbenchResult.value : null
+    const pendingSupplierOrderRes = pendingSupplierOrderResult.status === 'fulfilled' ? pendingSupplierOrderResult.value : null
+    const pendingDeliveryPlanRes = pendingDeliveryPlanResult.status === 'fulfilled' ? pendingDeliveryPlanResult.value : null
+
+    const purchaseSummary = responseData(purchaseWorkbenchRes)
+    const workOrderData = responseData(workOrderRes)
+    const purchaseWorkbenchTodoCount = [
+      'decisionItems',
+      'splitItems',
+      'pricingItems',
+      'arrivalItems',
+      'exceptionItems',
+      'enhancementItems'
+    ].reduce((count, key) => count + (Array.isArray(purchaseSummary[key]) ? purchaseSummary[key].length : 0), 0)
+    const purchaseOrderTodoCount = (pendingSupplierOrderRes?.rows || responseData(pendingSupplierOrderRes).rows || []).length
+    const deliveryPlanTodoCount = (pendingDeliveryPlanRes?.rows || responseData(pendingDeliveryPlanRes).rows || []).length
+    const workOrderTodoCount = Array.isArray(workOrderData.todoItems) ? workOrderData.todoItems.length : 0
 
     workflowTodoRows.value = todoRes?.rows || []
     messageRows.value = (latestMessageRes?.rows || []).map(normalizeMessageRow)
-    workOrderOverview.value = responseData(workOrderRes)
+    purchaseWorkbenchSummary.value = purchaseSummary
+    pendingSupplierOrderRows.value = pendingSupplierOrderRes?.rows || responseData(pendingSupplierOrderRes).rows || []
+    pendingDeliveryPlanRows.value = pendingDeliveryPlanRes?.rows || responseData(pendingDeliveryPlanRes).rows || []
+    workOrderOverview.value = workOrderData
     bomOverview.value = responseData(bomRes)
     stats.value = {
-      todoCount: resolveTotal(todoRes),
+      todoCount: resolveTotal(todoRes) + purchaseWorkbenchTodoCount + purchaseOrderTodoCount + deliveryPlanTodoCount + workOrderTodoCount,
       unreadCount: resolveTotal(unreadRes),
       unreadApprovalCount: resolveTotal(unreadApprovalRes)
     }

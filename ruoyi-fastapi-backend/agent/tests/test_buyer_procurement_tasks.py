@@ -255,6 +255,106 @@ def test_receive_sites_are_bound_to_fixed_split_groups() -> None:
 
 
 @pytest.mark.anyio
+async def test_create_from_external_payload_preserves_erp_split_groups() -> None:
+    session_state = _FakeSessionState()
+    event_store = _FakeEventStore()
+    service = _service(session_state, event_store)
+    settings = Settings(ENV="dev")
+
+    created = await service.create_from_external_payload(
+        {
+            "requestKey": "purchase-approved:PR-ERP-SPLIT",
+            "splitDetail": {
+                "requestId": 313,
+                "requestNo": "PR20260611192011",
+                "pendingDetails": [
+                    {"requestDetailId": 11, "materialName": "下垫脚", "quantity": 1},
+                    {"requestDetailId": 12, "materialName": "下模板", "quantity": 1},
+                    {"requestDetailId": 13, "materialName": "导柱", "quantity": 1},
+                ],
+                "groups": [
+                    {
+                        "groupKey": "mold-base:M250217-P4",
+                        "categoryName": "模架",
+                        "detailIds": [11, 12],
+                        "detailCount": 2,
+                    },
+                    {
+                        "groupKey": "parts:M250217-P4",
+                        "categoryName": "零件",
+                        "detailIds": [13],
+                        "detailCount": 1,
+                    },
+                ],
+            },
+        },
+        settings=settings,
+    )
+
+    task = created["task"]
+    assert task["requestNo"] == "PR20260611192011"
+    assert len(task["details"]) == 3
+    assert [group["groupName"] for group in task["splitGroups"]] == ["模架", "零件"]
+    assert task["splitGroups"][0]["detailIndexes"] == [0, 1]
+    assert task["splitGroups"][0]["details"] == task["details"][:2]
+    assert task["splitGroups"][1]["detailIndexes"] == [2]
+
+
+@pytest.mark.anyio
+async def test_refresh_split_detail_repairs_existing_default_group_task() -> None:
+    session_state = _FakeSessionState()
+    event_store = _FakeEventStore()
+    erp_client = _FakeErpClient()
+
+    def get_split_detail(request_id: int) -> dict[str, Any]:
+        return {
+            "requestId": request_id,
+            "requestNo": "PR20260611192011",
+            "pendingDetails": [
+                {"requestDetailId": 11, "materialName": "下垫脚", "quantity": 1},
+                {"requestDetailId": 12, "materialName": "下模板", "quantity": 1},
+            ],
+            "groups": [
+                {"groupKey": "mold-base", "categoryName": "模架", "detailIds": [11]},
+                {"groupKey": "parts", "categoryName": "零件", "detailIds": [12]},
+            ],
+        }
+
+    erp_client.get_split_detail = get_split_detail  # type: ignore[method-assign]
+    service = _service(session_state, event_store, erp_client=erp_client)
+    session_state.snapshot.state["buyer_procurement_tasks"] = [
+        {
+            "id": "task-old-default",
+            "status": "pending_split",
+            "requestKey": "purchase-approval:313",
+            "externalRequestId": "313",
+            "requestNo": "PR20260611192011",
+            "details": [{"requestDetailId": 11}, {"requestDetailId": 12}],
+            "splitGroups": [
+                {
+                    "groupKey": "group-1",
+                    "groupName": "默认拆单分组",
+                    "detailIndexes": [0, 1],
+                }
+            ],
+        }
+    ]
+
+    refreshed = await service.refresh_split_detail(
+        task_id="task-old-default",
+        erp_token="erp-token",
+        settings=Settings(ENV="dev", PROCUREMENT_BASE_URL="http://erp.test"),
+    )
+
+    assert refreshed is not None
+    task = refreshed["task"]
+    assert [group["groupName"] for group in task["splitGroups"]] == ["模架", "零件"]
+    assert task["splitGroups"][0]["detailIndexes"] == [0]
+    assert task["splitGroups"][1]["detailIndexes"] == [1]
+    assert session_state.snapshot.state["buyer_procurement_tasks"][0]["splitGroups"] == task["splitGroups"]
+
+
+@pytest.mark.anyio
 async def test_create_from_external_payload_is_idempotent_by_request_key() -> None:
     session_state = _FakeSessionState()
     event_store = _FakeEventStore()

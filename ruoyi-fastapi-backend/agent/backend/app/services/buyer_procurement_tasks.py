@@ -120,6 +120,73 @@ class BuyerProcurementTaskService:
             },
         }
 
+    async def refresh_split_detail(
+        self,
+        *,
+        task_id: str | UUID,
+        erp_token: str | None = None,
+        settings: Settings | None = None,
+    ) -> dict[str, Any] | None:
+        runtime_settings = settings or get_settings()
+        resident_owner = await self._session_state.ensure_role_resident_identity("purchase_user")
+        resident = await self._session_state.ensure_buyer_resident_session(user_id=resident_owner.id)
+        task = _find_task(resident.state, str(task_id))
+        if task is None:
+            return None
+        token = str(erp_token or "").strip()
+        if not token:
+            raise ValueError("缺少 ERP 登录 token，不能刷新拆单分组。请重新登录后再打开待拆单。")
+        base_url = str(runtime_settings.procurement_base_url or "").strip()
+        if not base_url:
+            raise ValueError("未配置 ERP 地址 PROCUREMENT_BASE_URL，不能刷新拆单分组。")
+        request_id = _task_request_id(task)
+        if request_id is None:
+            raise ValueError("当前采购任务缺少 ERP requestId，不能刷新拆单分组。")
+
+        client = self._erp_client_factory(base_url, token, ERP_SPLIT_TIMEOUT_SECONDS)
+        try:
+            split_detail = await asyncio.to_thread(client.get_split_detail, request_id)
+        except ProcurementApiError as exc:
+            raise ValueError(f"ERP 拆单详情读取失败：{exc.message}") from exc
+        except Exception as exc:
+            raise ValueError(f"ERP 拆单详情读取失败：{exc}") from exc
+
+        split_details = _first_list_dicts(split_detail, "pendingDetails", "details", "items", "rows")
+        split_groups = _first_list_dicts(split_detail, "splitGroups", "groups", "dispatchGroups")
+        payload = _normalize_intake_payload(
+            {
+                **task,
+                "requestKey": task.get("requestKey") or task.get("id"),
+                "details": split_details or task.get("details"),
+                "splitGroups": split_groups,
+                "splitDetail": split_detail,
+            }
+        )
+        details = _list_dicts(payload.get("details")) or _list_dicts(task.get("details"))
+        refreshed_task = {
+            **task,
+            "requestNo": _str_or_none(payload.get("requestNo")) or _str_or_none(task.get("requestNo")),
+            "orderNo": _str_or_none(payload.get("orderNo")) or _str_or_none(task.get("orderNo")),
+            "details": details,
+            "splitGroups": _default_split_groups({**payload, "details": details}),
+            "updatedAt": datetime.now(UTC).isoformat(),
+            "erpPayload": {**_dict(task.get("erpPayload")), "splitDetail": split_detail},
+        }
+        snapshot = await self._upsert_task_in_resident(
+            resident.id,
+            refreshed_task,
+            announce=False,
+        )
+        return {
+            "task": refreshed_task,
+            "session": {
+                "session_id": str(snapshot.id),
+                "user_id": str(snapshot.user_id),
+                "title": snapshot.title,
+                "state": snapshot.state,
+            },
+        }
+
     async def publish_inquiry(
         self,
         *,
@@ -534,19 +601,64 @@ def _default_split_groups(payload: dict[str, Any]) -> list[dict[str, Any]]:
     details = _list_dicts(payload.get("details"))
     groups = _list_dicts(payload.get("splitGroups")) or _list_dicts(payload.get("groups"))
     if groups:
-        return [
-            {
-                "groupKey": str(group.get("groupKey") or group.get("id") or f"group-{index}"),
-                "groupName": str(group.get("groupName") or group.get("name") or f"拆单分组 {index}"),
-                "detailIndexes": group.get("detailIndexes") if isinstance(group.get("detailIndexes"), list) else [],
-                "details": _list_dicts(group.get("details")),
-                "receiveSiteId": group.get("receiveSiteId"),
-                "receiveSiteName": group.get("receiveSiteName"),
-                "receiveSiteType": group.get("receiveSiteType"),
-                "receiveAddressSnapshot": group.get("receiveAddressSnapshot"),
-            }
-            for index, group in enumerate(groups, start=1)
-        ]
+        detail_index_by_id = _detail_index_by_id(details)
+        normalized_groups: list[dict[str, Any]] = []
+        for index, group in enumerate(groups, start=1):
+            detail_indexes = _normalize_detail_indexes(group.get("detailIndexes"), len(details))
+            if not detail_indexes:
+                detail_indexes = _detail_indexes_from_group_ids(group, detail_index_by_id)
+            group_details = _list_dicts(group.get("details"))
+            if not group_details and detail_indexes:
+                group_details = [details[item] for item in detail_indexes if 0 <= item < len(details)]
+            detail_ids = _group_detail_ids(group)
+            normalized_groups.append(
+                {
+                    **group,
+                    "groupKey": str(
+                        _first_non_empty(
+                            group,
+                            "groupKey",
+                            "group_key",
+                            "erpGroupKey",
+                            "erpSplitGroupId",
+                            "erpGroupId",
+                            "groupNo",
+                            "id",
+                        )
+                        or f"group-{index}"
+                    ),
+                    "groupName": str(
+                        _first_non_empty(
+                            group,
+                            "groupName",
+                            "name",
+                            "categoryName",
+                            "category_name",
+                            "bizType",
+                            "biz_type",
+                        )
+                        or f"拆单分组 {index}"
+                    ),
+                    "detailIds": detail_ids,
+                    "detailIndexes": detail_indexes,
+                    "details": group_details,
+                    "detailCount": _int_or_none(
+                        _first_non_empty(group, "detailCount", "detail_count")
+                    )
+                    or len(group_details)
+                    or len(detail_indexes)
+                    or len(detail_ids),
+                    "receiveSiteId": _first_non_empty(group, "receiveSiteId", "receive_site_id"),
+                    "receiveSiteName": _first_non_empty(group, "receiveSiteName", "receive_site_name"),
+                    "receiveSiteType": _first_non_empty(group, "receiveSiteType", "receive_site_type"),
+                    "receiveAddressSnapshot": _first_non_empty(
+                        group,
+                        "receiveAddressSnapshot",
+                        "receive_address_snapshot",
+                    ),
+                }
+            )
+        return normalized_groups
     return [
         {
             "groupKey": "group-1",
@@ -555,6 +667,55 @@ def _default_split_groups(payload: dict[str, Any]) -> list[dict[str, Any]]:
             "details": details,
         }
     ]
+
+
+def _detail_index_by_id(details: list[dict[str, Any]]) -> dict[str, int]:
+    result: dict[str, int] = {}
+    for index, detail in enumerate(details):
+        for key in ("requestDetailId", "request_detail_id", "detailId", "detail_id", "id"):
+            value = detail.get(key)
+            if value not in (None, ""):
+                result[_identity_key(value)] = index
+    return result
+
+
+def _detail_indexes_from_group_ids(
+    group: dict[str, Any],
+    detail_index_by_id: dict[str, int],
+) -> list[int]:
+    indexes: list[int] = []
+    for detail_id in _group_detail_ids(group):
+        index = detail_index_by_id.get(_identity_key(detail_id))
+        if index is not None and index not in indexes:
+            indexes.append(index)
+    return indexes
+
+
+def _group_detail_ids(group: dict[str, Any]) -> list[Any]:
+    for key in ("detailIds", "requestDetailIds", "detail_ids", "request_detail_ids"):
+        values = _list_values(group.get(key))
+        if values:
+            return values
+    return []
+
+
+def _normalize_detail_indexes(value: Any, detail_count: int) -> list[int]:
+    indexes: list[int] = []
+    for item in _list_values(value):
+        try:
+            index = int(item)
+        except (TypeError, ValueError):
+            continue
+        if 0 <= index < detail_count and index not in indexes:
+            indexes.append(index)
+    return indexes
+
+
+def _identity_key(value: Any) -> str:
+    try:
+        return str(int(str(value).strip()))
+    except (TypeError, ValueError):
+        return str(value).strip()
 
 
 def _normalize_intake_payload(payload: dict[str, Any]) -> dict[str, Any]:
@@ -568,6 +729,7 @@ def _normalize_intake_payload(payload: dict[str, Any]) -> dict[str, Any]:
         _dict(payload.get("purchaseRequest")),
         _dict(payload.get("request")),
         _dict(payload.get("order")),
+        _dict(payload.get("splitDetail")),
         _dict(payload.get("designImport")),
         _dict(payload.get("designUpload")),
     ]
@@ -630,6 +792,7 @@ def _normalize_intake_payload(payload: dict[str, Any]) -> dict[str, Any]:
         "rows",
         "previewRows",
         "detailList",
+        "pendingDetails",
     )
     normalized["suppliers"] = (
         _first_list_dicts(normalized, "suppliers", "candidateSuppliers", "supplierList")
@@ -1378,8 +1541,31 @@ def _normalize_split_groups(groups: list[dict[str, Any]]) -> list[dict[str, Any]
     return [
         {
             **group,
-            "groupKey": str(group.get("groupKey") or group.get("id") or f"group-{index}"),
-            "groupName": str(group.get("groupName") or group.get("name") or f"拆单分组 {index}"),
+            "groupKey": str(
+                _first_non_empty(
+                    group,
+                    "groupKey",
+                    "group_key",
+                    "erpGroupKey",
+                    "erpSplitGroupId",
+                    "erpGroupId",
+                    "groupNo",
+                    "id",
+                )
+                or f"group-{index}"
+            ),
+            "groupName": str(
+                _first_non_empty(
+                    group,
+                    "groupName",
+                    "name",
+                    "categoryName",
+                    "category_name",
+                    "bizType",
+                    "biz_type",
+                )
+                or f"拆单分组 {index}"
+            ),
         }
         for index, group in enumerate(groups, start=1)
     ]

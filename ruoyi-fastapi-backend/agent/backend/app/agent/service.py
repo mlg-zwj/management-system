@@ -2256,6 +2256,13 @@ class AgentService:
         }
         buyer_projection: dict[str, Any] | None = None
         if profile == PURCHASE_MANAGER_APPROVAL_PROFILE and action == "approve":
+            split_detail = await self._load_purchase_split_detail(
+                base_url=settings.procurement_base_url.strip(),
+                token=token,
+                request_id=request_id,
+            )
+            if isinstance(split_detail, dict):
+                success["splitDetail"] = split_detail
             buyer_projection = await self._project_purchase_approval_to_buyer_task(
                 approval=success,
                 trace_id=trace_id,
@@ -2362,6 +2369,21 @@ class AgentService:
             },
         )
         return projection
+
+    async def _load_purchase_split_detail(
+        self,
+        *,
+        base_url: str,
+        token: str,
+        request_id: int | None,
+    ) -> dict[str, Any] | None:
+        if request_id is None or not base_url or not token:
+            return None
+        try:
+            client = ProcurementApiClient(base_url=base_url, token=token)
+            return await asyncio.to_thread(client.get_split_detail, request_id)
+        except Exception:
+            return None
 
     def _parse_and_check_design_import(
         self,
@@ -2868,7 +2890,7 @@ class AgentService:
         )
 
     def _approval_detail_rows(self, detail: dict[str, Any]) -> list[dict[str, Any]]:
-        for key in ("details", "items", "rows", "materialRows", "previewRows"):
+        for key in ("details", "items", "rows", "materialRows", "previewRows", "pendingDetails"):
             rows = self._list_dicts(detail.get(key))
             if rows:
                 return [self._approval_detail_row(row) for row in rows]
@@ -2944,8 +2966,18 @@ class AgentService:
             or self._first_non_empty(detail, "requestNo", "businessNo", "orderNo")
             or self._first_non_empty(result, "requestNo", "businessNo", "orderNo")
         )
-        details = self._approval_detail_rows(detail) or self._approval_detail_rows(result)
+        split_detail = approval.get("splitDetail") if isinstance(approval.get("splitDetail"), dict) else {}
+        details = (
+            self._approval_detail_rows(split_detail)
+            or self._approval_detail_rows(detail)
+            or self._approval_detail_rows(result)
+        )
         suppliers = self._first_list_dicts(detail, "suppliers", "candidateSuppliers", "supplierList") or self._first_list_dicts(result, "suppliers", "candidateSuppliers", "supplierList")
+        split_groups = (
+            self._first_list_dicts(split_detail, "splitGroups", "groups", "dispatchGroups")
+            or self._first_list_dicts(detail, "splitGroups", "groups", "dispatchGroups")
+            or self._first_list_dicts(result, "splitGroups", "groups", "dispatchGroups")
+        )
         return {
             "requestKey": str(self._first_non_empty(result, "requestKey", "businessKey") or f"purchase-approval:{request_id}"),
             "source": "agent_purchase_manager_approved",
@@ -2958,11 +2990,12 @@ class AgentService:
             "buyerErpUserId": self._first_non_empty(result, "buyerErpUserId", "buyerUserId"),
             "details": details,
             "suppliers": suppliers,
-            "splitGroups": self._first_list_dicts(detail, "splitGroups", "groups", "dispatchGroups") or self._first_list_dicts(result, "splitGroups", "groups", "dispatchGroups"),
+            "splitGroups": split_groups,
             "approvalResult": self._json_snapshot(
                 {key: value for key, value in approval.items() if key != "detail"}
             ),
             "purchaseApproval": self._json_snapshot(detail),
+            "splitDetail": self._json_snapshot(split_detail),
             "payload": self._json_snapshot(result),
         }
 
