@@ -1,5 +1,6 @@
 from datetime import datetime
 from decimal import Decimal
+import json
 
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -7,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from common.vo import PageModel
 from exceptions.exception import ServiceException
 from module_admin.dao.purchase_request_detail_scrap_decision_dao import PurchaseRequestDetailScrapDecisionDao
+from module_admin.dao.design_order_draft_dao import DesignOrderDraftDao
 from module_admin.dao.purchase_request_split_group_dao import PurchaseRequestSplitGroupDao
 from module_admin.dao.scrap_inventory_dao import ScrapInventoryDao
 from module_admin.dao.scrap_inventory_flow_dao import ScrapInventoryFlowDao
@@ -1134,6 +1136,115 @@ class DesignOrderService:
         }
 
     @classmethod
+    def _loads_json(cls, value, default):
+        if value in (None, ""):
+            return default
+        if isinstance(value, (dict, list)):
+            return value
+        try:
+            return json.loads(str(value))
+        except Exception:
+            return default
+
+    @classmethod
+    def _draft_status_label(cls, status: str | None) -> str:
+        return {
+            "pending": "审批确认",
+            "approved": "已审批",
+            "converted": "已转采购",
+            "rejected": "已驳回",
+            "cancelled": "已取消",
+        }.get(str(status or "").strip(), "审批确认")
+
+    @classmethod
+    def _serialize_design_order_draft_row(cls, draft) -> dict:
+        parsed_rows = cls._loads_json(getattr(draft, "parsed_payload_json", None), [])
+        draft_id = int(getattr(draft, "id", 0) or 0)
+        source_type = getattr(draft, "sheet_type", None)
+        status = getattr(draft, "status", None)
+        converted_request_no = getattr(draft, "converted_request_no", None)
+        display_no = converted_request_no or getattr(draft, "draft_no", None)
+        return DesignOrderModel(
+            id=draft_id,
+            request_id=draft_id,
+            order_no=display_no,
+            request_no=converted_request_no,
+            mold_no=getattr(draft, "mold_code", None) or "-",
+            type_label=cls._build_type_label(source_type),
+            item_count=len(parsed_rows or []),
+            source_type=cls._build_source_label(source_type, None, None),
+            source_label=cls._build_source_label(source_type, None, None),
+            status_label=cls._draft_status_label(status),
+            approval_status=status,
+            purchase_order_count=0,
+            total_amount=0,
+            amount_display="-",
+            created_at=getattr(draft, "created_at", None),
+        ).model_dump(by_alias=True)
+
+    @classmethod
+    def _serialize_draft_preview_item(cls, row: dict, seq: int) -> dict:
+        return DesignOrderItemDetailModel(
+            id=seq,
+            seq=seq,
+            material_no=str(row.get("item_code_full") or row.get("materialNo") or "").strip() or None,
+            material_name=str(row.get("item_name") or row.get("materialName") or "").strip() or None,
+            material_mark=str(row.get("material_mark") or "").strip() or None,
+            specification=str(row.get("spec_raw") or row.get("specification") or "").strip() or None,
+            material_category=None,
+            length=row.get("length"),
+            width=row.get("width"),
+            height=row.get("height"),
+            quantity=row.get("qty", row.get("quantity")),
+            status_label="待审批",
+            supplier_name=None,
+            editable=False,
+            edit_blocked_reason="设计主管审批通过后才允许进入采购流程",
+            request_stage_code="approval_confirm",
+        ).model_dump(by_alias=True)
+
+    @classmethod
+    def _build_draft_detail_payload(cls, draft) -> dict:
+        parsed_rows = cls._loads_json(getattr(draft, "parsed_payload_json", None), [])
+        nodes = [
+            DesignOrderStageNodeModel(code="upload_import", label="上传导入", step=1, status="completed"),
+            DesignOrderStageNodeModel(code="approval_confirm", label="审批确认", step=2, status="current"),
+            DesignOrderStageNodeModel(code="split_group", label="拆单分组", step=3, status="pending"),
+            DesignOrderStageNodeModel(code="supplier_decision", label="供应商决策", step=4, status="pending"),
+            DesignOrderStageNodeModel(code="place_order", label="下单", step=5, status="pending"),
+            DesignOrderStageNodeModel(code="follow_up", label="跟单催货", step=6, status="pending"),
+            DesignOrderStageNodeModel(code="shipping_logistics", label="发货物流", step=7, status="pending"),
+            DesignOrderStageNodeModel(code="receiving_inspection", label="收货验收", step=8, status="pending"),
+            DesignOrderStageNodeModel(code="finish_inbound", label="完工入库", step=9, status="pending"),
+        ]
+        status = getattr(draft, "status", None)
+        detail_model = DesignOrderDetailModel(
+            request_id=int(getattr(draft, "id", 0) or 0),
+            order_no=getattr(draft, "converted_request_no", None) or getattr(draft, "draft_no", None),
+            mold_no=getattr(draft, "mold_code", None) or "-",
+            type_label=cls._build_type_label(getattr(draft, "sheet_type", None)),
+            source_label=cls._build_source_label(getattr(draft, "sheet_type", None), None, None),
+            current_status_label=cls._draft_status_label(status),
+            current_stage_code="approval_confirm",
+            current_stage_label="审批确认",
+            approval_status=status,
+            can_design_approve=status == "pending",
+            converted_request_id=getattr(draft, "converted_request_id", None),
+            converted_request_no=getattr(draft, "converted_request_no", None),
+            created_at=getattr(draft, "created_at", None),
+            nodes=nodes,
+            summary=DesignOrderSummaryModel(
+                pending_order_count=len(parsed_rows or []),
+                total_count=len(parsed_rows or []),
+            ),
+            items=[
+                DesignOrderItemDetailModel.model_validate(cls._serialize_draft_preview_item(row, index))
+                for index, row in enumerate(parsed_rows or [], start=1)
+            ],
+        )
+        return detail_model.model_dump(by_alias=True)
+
+    @classmethod
     async def get_design_order_list_services(
         cls,
         db: AsyncSession,
@@ -1141,13 +1252,29 @@ class DesignOrderService:
         is_page: bool = False,
     ) -> PageModel | list[dict]:
         raw_result = await cls._query_design_order_rows(db, query_object, is_page)
+        draft_rows = []
+        if hasattr(db, "execute"):
+            draft_result = await DesignOrderDraftDao.list_drafts(db, query_object, is_page=False)
+            draft_rows = [
+                cls._serialize_design_order_draft_row(draft)
+                for draft in draft_result
+                if getattr(draft, "status", None) in {"pending", "rejected", "cancelled"}
+            ]
         if isinstance(raw_result, PageModel):
-            raw_result.rows = [cls._serialize_design_order_row(row) for row in list(raw_result.rows or [])]
+            raw_result.rows = draft_rows + [cls._serialize_design_order_row(row) for row in list(raw_result.rows or [])]
+            raw_result.total = int(raw_result.total or 0) + len(draft_rows)
             return raw_result
-        return [cls._serialize_design_order_row(row) for row in raw_result]
+        return draft_rows + [cls._serialize_design_order_row(row) for row in raw_result]
 
     @classmethod
     async def get_design_order_detail_services(cls, db: AsyncSession, request_id: int) -> dict:
+        if hasattr(db, "execute"):
+            draft = await DesignOrderDraftDao.get_draft_by_id(db, request_id)
+            if draft and getattr(draft, "status", None) in {"pending", "rejected", "cancelled"}:
+                return cls._build_draft_detail_payload(draft)
+            if draft and getattr(draft, "status", None) == "converted" and getattr(draft, "converted_request_id", None):
+                request_id = int(getattr(draft, "converted_request_id"))
+
         header = await cls._query_design_order_detail_header(db, request_id)
         if not header:
             raise ServiceException(message="设计订单不存在")
@@ -1203,6 +1330,75 @@ class DesignOrderService:
         request_id: int,
         user_id: int | None,
     ) -> dict:
+        draft = await DesignOrderDraftDao.get_draft_by_id(db, request_id) if hasattr(db, "execute") else None
+        if draft and getattr(draft, "status", None) == "pending":
+            from module_admin.service.design_upload_import_service import DesignUploadImportService
+            from module_admin.service.purchase_request_service import PurchaseRequestService
+
+            preview_rows = cls._loads_json(getattr(draft, "parsed_payload_json", None), [])
+            if not preview_rows:
+                raise ServiceException(message="设计草稿明细为空，不能转采购申请")
+            request_no = await PurchaseRequestService.generate_request_no(db)
+            sheet_type = getattr(draft, "sheet_type", None)
+            source_type = sheet_type
+            remark = getattr(draft, "remark", None)
+            if isinstance(remark, str) and "source_type=" in remark:
+                source_type = remark.split("source_type=", 1)[1].split(";", 1)[0].strip() or source_type
+            request = PurchaseRequest(
+                request_no=request_no,
+                request_type=1,
+                title=f"{getattr(draft, 'mold_code', None) or 'UNKNOWN-MOLD'} design upload purchase request",
+                status=0,
+                applicant_id=getattr(draft, "created_by", None),
+                applicant_name=str(getattr(draft, "created_by", None) or "设计上传"),
+                design_order_type=getattr(draft, "design_order_type", None),
+                change_reason_type="PROCESS_ABNORMAL" if getattr(draft, "design_order_sub_type", None) else None,
+                change_reason_sub_type=getattr(draft, "design_order_sub_type", None),
+                urgency_level=getattr(draft, "urgency_level", None),
+                expected_date=getattr(draft, "expected_date", None),
+                approval_status="design_approved",
+                current_stage_code="split_group",
+                stage_snapshot=UnifiedProcurementFlowService._build_snapshot(
+                    {"upload_import", "approval_confirm"},
+                    "split_group",
+                ),
+                source_system="design_upload",
+                source_type=source_type,
+                source_file_name=getattr(draft, "file_name", None),
+                tech_requirements=cls._loads_json(getattr(draft, "tech_requirements_json", None), None),
+                remark=f"converted_from_draft={getattr(draft, 'draft_no', '')}",
+                created_at=datetime.now(),
+                created_by=getattr(draft, "created_by", None),
+            )
+            db.add(request)
+            await db.flush()
+            purchase_request_id = int(getattr(request, "id", 0) or 0)
+            await DesignUploadImportService.create_request_details(
+                db,
+                purchase_request_id,
+                request_no,
+                getattr(draft, "mold_code", None),
+                sheet_type,
+                preview_rows,
+                user_id,
+            )
+            now = datetime.now()
+            await DesignOrderDraftDao.update_draft(
+                db,
+                int(getattr(draft, "id")),
+                {
+                    "status": "converted",
+                    "approval_user_id": user_id,
+                    "approval_time": now,
+                    "converted_request_id": purchase_request_id,
+                    "converted_request_no": request_no,
+                    "updated_by": user_id,
+                    "updated_at": now,
+                },
+            )
+            await db.commit()
+            return {"draftId": int(getattr(draft, "id")), "requestId": purchase_request_id, "requestNo": request_no, "approvalStatus": "converted"}
+
         header = await cls._query_design_order_detail_header(db, request_id)
         if not header:
             raise ServiceException(message="设计订单不存在")

@@ -25,7 +25,8 @@ from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.purchase_direct_delivery_do import PurchaseDirectDelivery
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
-from module_admin.entity.do.purchase_supplier_delivery_do import PurchaseSupplierDelivery
+from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
+from module_admin.entity.do.purchase_supplier_delivery_do import PurchaseSupplierDelivery, PurchaseSupplierDeliveryDetail
 from module_admin.entity.do.role_do import SysRole, SysRoleMenu
 from module_admin.entity.do.user_do import SysUser, SysUserRole
 from module_admin.entity.vo.material_batch_vo import MaterialBatchModel
@@ -2180,6 +2181,7 @@ class MaterialInboundService:
                 ),
                 user_id,
                 commit=False,
+                skip_unassigned_check=True,
             )
 
     @classmethod
@@ -2363,6 +2365,90 @@ class MaterialInboundService:
         return model
 
     @classmethod
+    async def _attach_detail_material_marks(
+        cls,
+        db: AsyncSession,
+        detail_models: list[MaterialInboundDetailModel],
+    ) -> list[MaterialInboundDetailModel]:
+        order_detail_ids = sorted(
+            {
+                int(detail.order_detail_id)
+                for detail in detail_models
+                if detail.order_detail_id is not None and not getattr(detail, 'material_mark', None)
+            }
+        )
+        if not order_detail_ids:
+            return detail_models
+
+        rows = (
+            await db.execute(
+                select(PurchaseOrderDetail.id, PurchaseOrderDetail.material_mark).where(
+                    PurchaseOrderDetail.id.in_(order_detail_ids)
+                )
+            )
+        ).all()
+        material_mark_map = {
+            int(row.id): str(row.material_mark or '').strip()
+            for row in rows
+            if row.id is not None and str(row.material_mark or '').strip()
+        }
+        for detail in detail_models:
+            if detail.order_detail_id is not None and not getattr(detail, 'material_mark', None):
+                detail.material_mark = material_mark_map.get(int(detail.order_detail_id))
+        return detail_models
+
+    @classmethod
+    async def _attach_supplier_delivery_snapshots(
+        cls,
+        db: AsyncSession,
+        detail_models: list[MaterialInboundDetailModel],
+    ) -> list[MaterialInboundDetailModel]:
+        delivery_detail_ids = sorted(
+            {
+                int(detail.supplier_delivery_detail_id)
+                for detail in detail_models
+                if detail.supplier_delivery_detail_id is not None
+                and (detail.supplier_delivery_id is None or not getattr(detail, 'delivery_no', None))
+            }
+        )
+        if not delivery_detail_ids:
+            return detail_models
+
+        rows = (
+            await db.execute(
+                select(
+                    PurchaseSupplierDeliveryDetail.id,
+                    PurchaseSupplierDeliveryDetail.delivery_id,
+                    PurchaseSupplierDeliveryDetail.delivery_no,
+                    PurchaseSupplierDelivery.delivery_no.label('header_delivery_no'),
+                )
+                .select_from(PurchaseSupplierDeliveryDetail)
+                .outerjoin(
+                    PurchaseSupplierDelivery,
+                    PurchaseSupplierDelivery.id == PurchaseSupplierDeliveryDetail.delivery_id,
+                )
+                .where(PurchaseSupplierDeliveryDetail.id.in_(delivery_detail_ids))
+            )
+        ).all()
+        delivery_snapshot_map = {
+            int(row.id): {
+                'delivery_id': row.delivery_id,
+                'delivery_no': row.delivery_no or row.header_delivery_no,
+            }
+            for row in rows
+            if row.id is not None
+        }
+        for detail in detail_models:
+            if detail.supplier_delivery_detail_id is None:
+                continue
+            snapshot = delivery_snapshot_map.get(int(detail.supplier_delivery_detail_id))
+            if not snapshot:
+                continue
+            detail.supplier_delivery_id = detail.supplier_delivery_id or snapshot.get('delivery_id')
+            detail.delivery_no = getattr(detail, 'delivery_no', None) or snapshot.get('delivery_no')
+        return detail_models
+
+    @classmethod
     async def _attach_inbound_assignment_summary(
         cls,
         db: AsyncSession,
@@ -2398,7 +2484,11 @@ class MaterialInboundService:
         material_inbound = await MaterialInboundDao.get_material_inbound_by_id(db, material_inbound_id)
         if material_inbound:
             detail_list = await MaterialInboundDetailDao.get_material_inbound_detail_list_by_inbound_id(db, material_inbound_id)
-            material_inbound.detail_list = [cls._enrich_detail_model(detail) for detail in detail_list]
+            detail_models = await cls._attach_detail_material_marks(
+                db,
+                [cls._enrich_detail_model(detail) for detail in detail_list],
+            )
+            material_inbound.detail_list = await cls._attach_supplier_delivery_snapshots(db, detail_models)
         return material_inbound
 
     @classmethod

@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy import delete, func, or_, select, text, update
+from sqlalchemy import and_, delete, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -252,6 +252,11 @@ class PurchaseRequestDao:
                 PurchaseRequest.status == query_object.status if query_object.status is not None else True,
                 PurchaseRequest.request_type.in_(sorted(request_types)) if request_types else True,
                 PurchaseRequest.applicant_id == query_object.applicant_id if query_object.applicant_id is not None else True,
+                ~and_(
+                    PurchaseRequest.source_system == 'design_upload',
+                    PurchaseRequest.approval_status == 'design_pending',
+                    PurchaseRequest.workflow_instance_id.is_(None),
+                ),
                 PurchaseRequest.is_deleted == 0,
             )
             .order_by(PurchaseRequest.id.desc())

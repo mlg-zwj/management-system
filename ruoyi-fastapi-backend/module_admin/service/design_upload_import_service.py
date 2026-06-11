@@ -1,19 +1,19 @@
 from datetime import datetime, timedelta
+import json
 import re
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from exceptions.exception import ServiceException
+from module_admin.dao.design_order_draft_dao import DesignOrderDraftDao
 from module_admin.entity.do.design_upload_session_do import DesignUploadSession
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
-from module_admin.entity.do.purchase_request_do import PurchaseRequest
 from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.part_dao import PartDao
 from module_admin.service.design_upload_parse_service import DesignUploadParseService
 from module_admin.service.material_service import MaterialService
 from module_admin.service.purchase_request_detail_service import PurchaseRequestDetailService
 from module_admin.service.purchase_request_service import PurchaseRequestService
-from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
 
 
 class DesignUploadImportService:
@@ -209,45 +209,44 @@ class DesignUploadImportService:
         preview_rows = await cls._prepare_preview_rows_for_import(db, sheet_type, preview_rows)
         cls._validate_required_density(sheet_type, preview_rows)
 
-        request_no = await PurchaseRequestService.generate_request_no(db)
         source_type = sheet_type if import_mode == "new_request" else f"{sheet_type}:{import_mode}"
         resolved_expected_date = cls._resolve_expected_date(preview_rows, expected_date)
         raw_design_order_type = str(design_order_type or "new_model").strip()
         normalized_design_order_type = cls._normalize_design_order_type(raw_design_order_type)
         normalized_design_order_sub_type = str(design_order_sub_type or "").strip() or None
         is_legacy_process_abnormal = raw_design_order_type == "process_abnormal"
-        design_pending_snapshot = UnifiedProcurementFlowService._build_snapshot({"upload_import"}, "approval_confirm")
-        purchase_request = PurchaseRequest(
-            request_no=request_no,
-            request_type=1,
-            title=f"{mold_code or 'UNKNOWN-MOLD'} design upload purchase request",
-            status=0,
-            applicant_id=user_id,
-            applicant_name=user_name,
-            design_order_type=normalized_design_order_type,
-            change_reason_type="PROCESS_ABNORMAL" if is_legacy_process_abnormal else None,
-            change_reason_sub_type=normalized_design_order_sub_type if is_legacy_process_abnormal else None,
-            urgency_level=urgency_level,
-            expected_date=resolved_expected_date,
-            approval_status="design_pending",
-            current_stage_code="approval_confirm",
-            stage_snapshot=design_pending_snapshot,
-            source_system="design_upload",
-            source_type=source_type,
-            source_file_name=session.file_name,
-            tech_requirements=cls._extract_request_tech_requirements(preview_rows),
-            remark=f"design_upload_import_mode={import_mode}" if import_mode != "new_request" else None,
-            created_at=datetime.now(),
-            created_by=user_id,
+        draft_no = await DesignOrderDraftDao.generate_draft_no(db)
+        draft = await DesignOrderDraftDao.add_draft(
+            db,
+            {
+                "draft_no": draft_no,
+                "session_id": session_id,
+                "mold_code": mold_code,
+                "sheet_type": sheet_type,
+                "file_name": session.file_name,
+                "parsed_payload_json": json.dumps(preview_rows, ensure_ascii=False),
+                "tech_requirements_json": json.dumps(
+                    cls._extract_request_tech_requirements(preview_rows), ensure_ascii=False
+                ),
+                "design_order_type": normalized_design_order_type,
+                "design_order_sub_type": normalized_design_order_sub_type if is_legacy_process_abnormal else None,
+                "urgency_level": urgency_level,
+                "expected_date": resolved_expected_date,
+                "status": "pending",
+                "remark": f"design_upload_import_mode={import_mode};source_type={source_type}",
+                "created_at": datetime.now(),
+                "created_by": user_id,
+            },
         )
-        db.add(purchase_request)
-        await db.flush()
-        request_id = int(purchase_request.id or 0)
-        await cls.create_request_details(db, request_id, request_no, mold_code, sheet_type, preview_rows, user_id)
         session.status = "imported"
         session.mold_code = mold_code
         await db.commit()
-        return {"requestId": request_id, "requestNo": request_no, "createdMode": import_mode, "message": "Import succeeded"}
+        return {
+            "draftId": int(getattr(draft, "id", 0) or 0),
+            "draftNo": draft_no,
+            "createdMode": import_mode,
+            "message": "Submitted for design approval",
+        }
 
     @classmethod
     async def create_request_details(

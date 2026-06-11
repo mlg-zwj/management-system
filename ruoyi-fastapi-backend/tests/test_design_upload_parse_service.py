@@ -865,6 +865,8 @@ class DesignUploadParseServiceTestCase(unittest.IsolatedAsyncioTestCase):
             async def execute(self, query):
                 self.execute_count += 1
                 if self.execute_count == 1:
+                    return _FakeResult([])
+                if self.execute_count == 2:
                     return _FakeResult([
                         types.SimpleNamespace(id=2, request_no="PR-MATCH"),
                         types.SimpleNamespace(id=1, request_no="PR-OLD"),
@@ -933,9 +935,75 @@ class DesignUploadParseServiceTestCase(unittest.IsolatedAsyncioTestCase):
             ],
         )
 
-        self.assertEqual(fake_db.execute_count, 2)
+        self.assertEqual(fake_db.execute_count, 3)
         self.assertTrue(result["isDuplicate"])
         self.assertEqual(result["requestNo"], "PR-MATCH")
+
+    async def test_duplicate_upload_context_checks_pending_design_drafts(self):
+        class _FakeResult:
+            def __init__(self, rows):
+                self._rows = rows
+
+            def all(self):
+                return self._rows
+
+            def scalars(self):
+                return self
+
+        class _FakeDb:
+            async def execute(self, query):
+                return _FakeResult([
+                    types.SimpleNamespace(
+                        id=3,
+                        draft_no="DOD20260611140512",
+                        mold_code="M250230-P1",
+                        parsed_payload_json=json.dumps([
+                            {
+                                "item_code_full": "GP-20-120",
+                                "item_name": "GuidePin",
+                                "spec_raw": "20x120",
+                                "material_mark": "",
+                                "material_type": "",
+                                "brand": "MISUMI",
+                                "post_treatment": "",
+                                "qty": 2,
+                                "unit": "pcs",
+                                "milling_surface": "",
+                                "grinding": "",
+                                "chamfer_c": "",
+                                "angle_degree": "",
+                                "deep_cooling": "",
+                            }
+                        ]),
+                    )
+                ])
+
+        result = await DesignUploadParseService._get_duplicate_upload_context(
+            _FakeDb(),
+            "hardware",
+            "M250230-P1",
+            [
+                {
+                    "item_code_full": "GP-20-120",
+                    "item_name": "GuidePin",
+                    "spec_raw": "20x120",
+                    "material_mark": "",
+                    "material_type": "",
+                    "brand": "MISUMI",
+                    "post_treatment": "",
+                    "qty": 2,
+                    "unit": "pcs",
+                    "milling_surface": "",
+                    "grinding": "",
+                    "chamfer_c": "",
+                    "angle_degree": "",
+                    "deep_cooling": "",
+                }
+            ],
+        )
+
+        self.assertTrue(result["isDuplicate"])
+        self.assertEqual(result["requestNo"], "DOD20260611140512")
 
     async def test_parse_upload_services_reads_session_id_before_commit_expiration(self):
         fake_db = _FakeDb()

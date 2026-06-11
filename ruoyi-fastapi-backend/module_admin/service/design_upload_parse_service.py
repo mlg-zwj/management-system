@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from exceptions.exception import ServiceException
 from module_admin.entity.do.design_upload_session_do import DesignUploadSession
+from module_admin.entity.do.design_order_draft_do import DesignOrderDraft
 from module_admin.entity.do.material_density_do import MaterialDensity
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
 from module_admin.entity.do.purchase_request_do import PurchaseRequest
@@ -893,6 +894,33 @@ class DesignUploadParseService:
         if db is None or execute is None or type(execute).__name__ == "AsyncMock":
             return {"isDuplicate": False, "requestNo": None}
         current_fingerprint = cls._build_upload_fingerprint(sheet_type, mold_code, preview_rows)
+        draft_rows = (
+            await execute(
+                select(
+                    DesignOrderDraft.id,
+                    DesignOrderDraft.draft_no,
+                    DesignOrderDraft.mold_code,
+                    DesignOrderDraft.parsed_payload_json,
+                )
+                .where(
+                    DesignOrderDraft.is_deleted == 0,
+                    DesignOrderDraft.sheet_type == sheet_type,
+                    DesignOrderDraft.status.in_(["pending", "approved", "converted"]),
+                )
+                .order_by(DesignOrderDraft.id.desc())
+            )
+        ).all()
+        for draft_row in draft_rows:
+            try:
+                historical_rows = json.loads(getattr(draft_row, "parsed_payload_json", "") or "[]")
+            except (TypeError, ValueError, json.JSONDecodeError):
+                historical_rows = []
+            if not isinstance(historical_rows, list):
+                continue
+            historical_mold_code = cls._normalize_text(getattr(draft_row, "mold_code", None) or mold_code or "")
+            if current_fingerprint == cls._build_upload_fingerprint(sheet_type, historical_mold_code, historical_rows):
+                return {"isDuplicate": True, "requestNo": draft_row.draft_no}
+
         request_rows = (
             await execute(
                 select(PurchaseRequest.id, PurchaseRequest.request_no)

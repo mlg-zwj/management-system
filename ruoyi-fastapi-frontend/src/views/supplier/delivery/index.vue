@@ -122,7 +122,8 @@
           <template #default="scope">
             <el-input-number
               v-model="scope.row.deliveryQty"
-              :precision="3"
+              :precision="0"
+              :step="1"
               :min="0"
               style="width: 100%"
             />
@@ -186,9 +187,10 @@
             <template #default="scope">
               <el-input-number
                 v-model="scope.row.deliveryQty"
-                :precision="3"
+                :precision="0"
+                :step="1"
                 :min="0"
-                :max="Number(scope.row.remainingQuantity || scope.row.quantity || 0)"
+                :max="toPieceQty(scope.row.remainingQuantity || scope.row.quantity)"
                 style="width: 100%"
               />
             </template>
@@ -204,7 +206,7 @@
 </template>
 
 <script setup name="SupplierDelivery">
-import { computed, getCurrentInstance, ref, watch } from "vue";
+import { computed, getCurrentInstance, onMounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { parseTime } from "@/utils/ruoyi";
 import {
@@ -237,6 +239,11 @@ const form = ref({});
 const selectedDestinationKey = ref("");
 const rules = {};
 
+function toPieceQty(value) {
+  const qty = Number(value || 0);
+  return Number.isFinite(qty) ? Math.max(Math.trunc(qty), 0) : 0;
+}
+
 const destinationOptions = computed(() => {
   return availableDestinationList.value.map(item => ({
     ...item,
@@ -250,7 +257,7 @@ const filteredDetailList = computed(() => {
   }
   return detailList.value.map(item => ({
     ...item,
-    deliveryQty: Math.min(Number(item.deliveryQty || 0), Number(item.remainingQuantity || 0)),
+    deliveryQty: Math.min(toPieceQty(item.deliveryQty), toPieceQty(item.remainingQuantity)),
   }));
 });
 
@@ -258,7 +265,12 @@ async function getList() {
   loading.value = true;
   try {
     const response = await listSupplierDelivery(queryParams.value);
-    deliveryList.value = response.rows || [];
+    deliveryList.value = (response.rows || []).map(item => ({
+      ...item,
+      deliveryQty: toPieceQty(item.deliveryQty ?? item.delivery_qty),
+      receivedQty: toPieceQty(item.receivedQty ?? item.received_qty),
+      returnQty: toPieceQty(item.returnQty ?? item.return_qty),
+    }));
     total.value = response.total || 0;
   } finally {
     loading.value = false;
@@ -266,7 +278,7 @@ async function getList() {
 }
 
 function normalizeAvailableDetail(item, currentDetail = undefined) {
-  const remainingQuantity = Number(item.remainingQuantity ?? item.remaining_quantity ?? 0);
+  const remainingQuantity = toPieceQty(item.remainingQuantity ?? item.remaining_quantity);
   return {
     id: item.orderDetailId ?? item.order_detail_id,
     orderId: item.orderId ?? item.order_id,
@@ -283,18 +295,18 @@ function normalizeAvailableDetail(item, currentDetail = undefined) {
     receiverPartnerId: item.receiverPartnerId ?? item.receiver_partner_id,
     receiverPartnerName: item.receiverPartnerName ?? item.receiver_partner_name,
     receiverAddress: item.receiverAddress ?? item.receiver_address,
-    quantity: Number(item.quantity || 0),
-    deliveredQuantity: Number(item.deliveredQuantity ?? item.delivered_quantity ?? 0),
-    returnedQuantity: Number(item.returnedQuantity ?? item.returned_quantity ?? 0),
+    quantity: toPieceQty(item.quantity),
+    deliveredQuantity: toPieceQty(item.deliveredQuantity ?? item.delivered_quantity),
+    returnedQuantity: toPieceQty(item.returnedQuantity ?? item.returned_quantity),
     remainingQuantity,
-    deliveryQty: currentDetail ? Number(currentDetail.deliveryQty || 0) : 0,
+    deliveryQty: currentDetail ? toPieceQty(currentDetail.deliveryQty) : 0,
   };
 }
 
 function normalizeDeliveryDetail(item = {}) {
-  const deliveryQty = Number(item.deliveryQty ?? item.delivery_qty ?? 0);
-  const receivedQty = Number(item.receivedQty ?? item.received_qty ?? 0);
-  const returnQty = Number(item.returnQty ?? item.return_qty ?? 0);
+  const deliveryQty = toPieceQty(item.deliveryQty ?? item.delivery_qty);
+  const receivedQty = toPieceQty(item.receivedQty ?? item.received_qty);
+  const returnQty = toPieceQty(item.returnQty ?? item.return_qty);
   return {
     id: item.id,
     purchaseOrderNo: item.purchaseOrderNo ?? item.purchase_order_no,
@@ -395,7 +407,7 @@ function openEditFromDetail() {
   editDetailList.value = historyDetailList.value.map(item => ({
     ...item,
     originalQty: item.deliveryQty,
-    deliveryQty: Number(item.deliveryQty || 0),
+    deliveryQty: toPieceQty(item.deliveryQty),
   }));
   editOpen.value = true;
 }
@@ -403,7 +415,7 @@ function openEditFromDetail() {
 async function submitEdit() {
   const details = editDetailList.value;
   if (!details.length) return;
-  const hasChange = details.some(item => Number(item.deliveryQty || 0) !== Number(item.originalQty || 0));
+  const hasChange = details.some(item => toPieceQty(item.deliveryQty) !== toPieceQty(item.originalQty));
   if (!hasChange) {
     ElMessage.warning('未修改任何数量');
     return;
@@ -411,7 +423,7 @@ async function submitEdit() {
   const payload = {
     detailList: details.map(item => ({
       id: item.id,
-      deliveryQty: Number(item.deliveryQty || 0),
+      deliveryQty: toPieceQty(item.deliveryQty),
     })),
   };
   await updateSupplierDelivery(detailForm.value.id, payload);
@@ -422,7 +434,10 @@ async function submitEdit() {
 }
 
 async function handleAdd() {
-  form.value = { logisticsNo: undefined, expectedArrivalTime: undefined };
+  form.value = {
+    logisticsNo: undefined,
+    expectedArrivalTime: undefined,
+  };
   detailList.value = [];
   availableDestinationList.value = [];
   selectedDestinationKey.value = "";
@@ -444,7 +459,7 @@ async function submitForm() {
   if (!selectedDestinationKey.value) {
     return ElMessage.warning("请先选择送货去向");
   }
-  const selectedDetails = filteredDetailList.value.filter(item => Number(item.deliveryQty || 0) > 0);
+  const selectedDetails = filteredDetailList.value.filter(item => toPieceQty(item.deliveryQty) > 0);
   if (!selectedDetails.length) return ElMessage.warning("请填写本次发货数量");
   const destination = getSelectedDestination();
   const internalCreatePayload = {
@@ -462,7 +477,7 @@ async function submitForm() {
       receiveMode: item.receiveMode || destination.receiveMode,
       receiveSiteId: item.receiveSiteId ?? destination.receiveSiteId,
       sourceDirectDeliveryId: item.sourceDirectDeliveryId,
-      deliveryQty: Number(item.deliveryQty || 0),
+      deliveryQty: toPieceQty(item.deliveryQty),
     })),
   };
   await addSupplierDelivery(internalCreatePayload);
@@ -497,7 +512,9 @@ function resetQuery() {
   handleQuery();
 }
 
-getList();
+onMounted(async () => {
+  await getList();
+});
 
 watch(selectedDestinationKey, async (newValue, oldValue) => {
   if (!open.value || newValue === oldValue) return;

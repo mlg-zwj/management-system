@@ -24,6 +24,7 @@ assert.match(card, /expectedDate/);
 assert.match(card, /normal|urgencyLevelOptions/);
 assert.match(page, /designOrderSubType:\s*card\.designOrderSubType/);
 assert.match(page, /expectedDate:\s*card\.expectedDate/);
+assert.match(page, /data\.draftNo \?\? data\.draft_no \?\? data\.requestNo/, "upload page should show design draft number after submit");
 assert.match(table, /milling_surface/);
 assert.match(table, /grinding/);
 assert.match(table, /chamfer_c/);

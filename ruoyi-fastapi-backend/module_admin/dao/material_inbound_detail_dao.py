@@ -20,6 +20,10 @@ class MaterialInboundDetailDao:
     """
     _processor_schema_ready = False
 
+    @staticmethod
+    def _detail_column_names() -> set[str]:
+        return {column.name for column in MaterialInboundDetail.__table__.columns}
+
     @classmethod
     async def ensure_processor_schema(cls, db: AsyncSession) -> None:
         if cls._processor_schema_ready:
@@ -97,8 +101,16 @@ class MaterialInboundDetailDao:
     @classmethod
     async def add_material_inbound_detail_dao(cls, db: AsyncSession, material_inbound_detail: MaterialInboundDetailModel) -> MaterialInboundDetail:
         await cls.ensure_processor_schema(db)
+        allowed_columns = cls._detail_column_names()
         db_material_inbound_detail = MaterialInboundDetail(
-            **material_inbound_detail.model_dump(exclude={'id', 'created_at', 'updated_at'}, exclude_none=True)
+            **{
+                key: value
+                for key, value in material_inbound_detail.model_dump(
+                    exclude={'id', 'created_at', 'updated_at'},
+                    exclude_none=True,
+                ).items()
+                if key in allowed_columns
+            }
         )
         db.add(db_material_inbound_detail)
         await db.flush()
@@ -107,9 +119,17 @@ class MaterialInboundDetailDao:
     @classmethod
     async def batch_add_material_inbound_detail_dao(cls, db: AsyncSession, detail_list: list[MaterialInboundDetailModel]) -> None:
         await cls.ensure_processor_schema(db)
+        allowed_columns = cls._detail_column_names()
         for detail in detail_list:
             db_material_inbound_detail = MaterialInboundDetail(
-                **detail.model_dump(exclude={'id', 'created_at', 'updated_at'}, exclude_none=True)
+                **{
+                    key: value
+                    for key, value in detail.model_dump(
+                        exclude={'id', 'created_at', 'updated_at'},
+                        exclude_none=True,
+                    ).items()
+                    if key in allowed_columns
+                }
             )
             db.add(db_material_inbound_detail)
         await db.flush()
