@@ -205,9 +205,9 @@ def test_skill_router_prompt_loads_procurement_skill_document() -> None:
     assert "泛查询" in prompt
     assert "必须传空字符串" in prompt
     assert "intent" in prompt
-    assert "filters" in tools[0]["function"]["parameters"]["properties"]
-    assert tools[0]["function"]["name"] == "procurement_query"
-    assert tools[1]["function"]["name"] == "procurement_action"
+    by_name = {tool["function"]["name"]: tool for tool in tools}
+    assert "filters" in by_name["procurement_query"]["function"]["parameters"]["properties"]
+    assert "procurement_action" in by_name
 
 
 def test_procurement_query_keyword_route_is_only_fallback() -> None:

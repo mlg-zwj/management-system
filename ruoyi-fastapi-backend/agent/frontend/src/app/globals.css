@@ -2244,6 +2244,15 @@ html[data-theme="dark"] .settings-option-card:not([data-active="true"]) {
   flex-direction: row-reverse;
 }
 
+.message-row:has(.ai-data-widget) {
+  width: min(980px, 94%);
+  max-width: min(980px, 94%);
+}
+
+.message-row:has(.ai-data-widget) .message-bubble {
+  width: 100%;
+}
+
 .message-row:has(.ai-data-widget[data-widget-type="procurement.design_mold_repair.report"]) {
   width: min(980px, 94%);
   max-width: min(980px, 94%);

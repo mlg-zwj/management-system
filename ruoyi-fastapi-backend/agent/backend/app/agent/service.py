@@ -31,6 +31,7 @@ from backend.app.agent.role_profiles import (
     is_skill_allowed,
     resolve_active_role_profile,
     role_capability,
+    role_profile_for_key,
     role_profile_payload,
     role_state_payload,
 )
@@ -47,6 +48,7 @@ from backend.app.agent.skills import (
     run_procurement_query_skill,
     run_purchase_approval_action,
     run_purchase_approval_query,
+    run_scheduling_query_skill,
     run_warehouse_query_skill,
     warehouse_list_result,
 )
@@ -307,6 +309,52 @@ WAREHOUSE_ROLE_KEYS = {
 WAREHOUSE_LIST_KEYWORDS = ("有哪些仓库", "哪些仓库", "仓库列表", "都有哪些库", "有什么仓库")
 WAREHOUSE_MOLD_QUERY_KEYWORDS = ("模具号", "模号", "哪些模具", "哪些模号", "有哪些模具")
 WAREHOUSE_PART_QUERY_KEYWORDS = ("零件", "明细", "有什么", "有哪些", "库存")
+SCHEDULING_QUERY_KEYWORDS = (
+    "排产",
+    "预排产",
+    "待排产",
+    "正式排产",
+    "排程",
+    "工单",
+    "生产工单",
+    "可下达",
+    "下达",
+    "零件",
+    "清单",
+    "钢料",
+    "模具",
+    "工序",
+    "工时",
+    "机台",
+    "设备",
+    "甘特",
+    "产能",
+    "生产计划",
+    "APS",
+    "schedule",
+    "scheduling",
+)
+SCHEDULING_ORDER_CODE_RE = re.compile(
+    r"(?<![A-Za-z0-9_.-])WO[A-Za-z0-9_.-]{4,}(?![A-Za-z0-9_.-])",
+    re.I,
+)
+PRODUCTION_PLANNER_SMALLTALK = {
+    "hi",
+    "hello",
+    "你好",
+    "您好",
+    "谢谢",
+    "好的",
+    "收到",
+    "测试",
+}
+PRODUCTION_PLANNER_CONTEXT_MARKERS = (
+    "排产",
+    "生产计划",
+    "production_planner",
+    "scheduling_user",
+    "scheduler",
+)
 PROCUREMENT_FILE_EXTENSIONS = {".xls", ".xlsx", ".csv"}
 SUPPLIER_INQUIRY_REPLY_PATH = "/api/procurement/supplier-inquiries/{inquiry_id}/reply"
 DEFAULT_RECEIVE_SITE_OPTIONS = [
@@ -332,6 +380,13 @@ GENERAL_CHAT_SYSTEM_PROMPT = (
     "采购写操作必须使用 ERP 当前登录态和真实业务 ID，由 ERP 服务端再次鉴权。"
     "如果用户只表达模糊意图但没有业务卡片或真实 ID，直接说明需要补充什么。"
     "当信息不足时，直接说明需要用户补充什么。"
+)
+SCHEDULING_CHAT_SYSTEM_PROMPT = (
+    "你是管理系统里的排产人员 AI 对话助手。"
+    "只围绕排产计划、生产工单、工序工时、机台产能、交期影响、预排产和正式排产确认进行交互。"
+    "查询排产系统数据时，后端会自动调用排产查询技能；不要要求用户提供采购订单号。"
+    "涉及写入或正式排产时，必须等待后端卡片和人工确认，不能编造已经执行的结果。"
+    "如果用户请求其他岗位能力，说明当前窗口只服务排产人员。"
 )
 
 
@@ -380,6 +435,7 @@ class AgentService:
         attachments: list[AttachmentRef] | None = None,
         bearer_token: str | None = None,
         actor_role: str | None = None,
+        active_role_key: str | None = None,
     ) -> AgentMessageResponse:
         """追加用户消息、路由意图，并返回助手响应。"""
 
@@ -405,6 +461,7 @@ class AgentService:
             attachments=attachments or [],
         )
         snapshot = await self.session_state.get_session(session_id)
+        snapshot = await self._ensure_explicit_active_role(snapshot, active_role_key)
         if not policy.allows(CAPABILITY_CHAT):
             return await self._assistant_only(
                 snapshot=snapshot,
@@ -416,6 +473,14 @@ class AgentService:
 
         active_role = self._active_role_profile(snapshot, actor_role)
         active_role_key = active_role.key if active_role is not None else None
+        if active_role_key == "production_planner" and self._production_planner_should_query_scheduling(clean_content):
+            return await self._query_scheduling_status(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                content=clean_content,
+                routed_query=clean_content,
+                routed_payload={"intent": self._infer_scheduling_query_intent(clean_content), "filters": {}},
+            )
         skill_decision = await self._route_skill_with_llm(
             snapshot=snapshot,
             trace_id=trace_id,
@@ -473,6 +538,22 @@ class AgentService:
                 trace_id=trace_id,
                 content=clean_content,
                 bearer_token=bearer_token,
+                routed_query=skill_decision.query,
+                routed_payload=skill_decision.payload or {},
+            )
+        if skill_decision.skill_name == "scheduling_query":
+            if not role_capability(active_role, "schedulingQuery", False):
+                return await self._assistant_only(
+                    snapshot=snapshot,
+                    trace_id=trace_id,
+                    decision="permission.denied.scheduling_query",
+                    assistant_message="当前会话没有排产查询权限，请从排产人员AI对话入口进入。",
+                    status=str(snapshot.state.get("status") or "created"),
+                )
+            return await self._query_scheduling_status(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                content=clean_content,
                 routed_query=skill_decision.query,
                 routed_payload=skill_decision.payload or {},
             )
@@ -986,6 +1067,62 @@ class AgentService:
             widgets=widgets,
         )
 
+    async def _query_scheduling_status(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        content: str,
+        routed_query: str | None = None,
+        routed_payload: dict[str, Any] | None = None,
+    ) -> AgentMessageResponse:
+        structured_payload = routed_payload if isinstance(routed_payload, dict) else {}
+        structured_filters = structured_payload.get("filters")
+        structured_filters = structured_filters if isinstance(structured_filters, dict) else {}
+        query = (routed_query or "").strip()
+        settings = get_settings()
+        await self._publish(
+            "workflow.scheduling.query.started",
+            snapshot=snapshot,
+            trace_id=trace_id,
+            payload={"query": query, "payload": structured_payload},
+        )
+        result = await asyncio.to_thread(
+            run_scheduling_query_skill,
+            base_url=settings.scheduling_base_url.strip(),
+            token=settings.scheduling_api_token.strip(),
+            question=content,
+            query=query,
+            intent=str(structured_payload.get("intent") or "") or None,
+            filters=structured_filters,
+            timeout=settings.scheduling_timeout_seconds,
+        )
+        context_patch = self._scheduling_query_context_patch(result)
+        if context_patch:
+            await self.session_state.patch_state(str(snapshot.id), context_patch)
+            snapshot = SessionSnapshot(
+                id=snapshot.id,
+                user_id=snapshot.user_id,
+                title=snapshot.title,
+                state={**snapshot.state, **context_patch},
+            )
+        await self._publish(
+            "workflow.scheduling.query.completed",
+            snapshot=snapshot,
+            trace_id=trace_id,
+            payload=result,
+        )
+        widgets = self._scheduling_query_widgets(result)
+        return await self._assistant_only(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            decision=f"scheduling.query.{result.get('intent') or 'read'}",
+            assistant_message=self._scheduling_query_message(result, structured=bool(widgets)),
+            status=str(snapshot.state.get("status") or "created"),
+            ui_actions=self._scheduling_query_ui_actions(result),
+            widgets=widgets,
+        )
+
     async def _warehouse_query_response(
         self,
         *,
@@ -1251,6 +1388,25 @@ class AgentService:
         content: str,
         active_role_key: str | None,
     ) -> SkillRoutingDecision:
+        role_scoped = self._role_scoped_preflight_route(
+            content,
+            active_role_key=active_role_key,
+            reason="role_scoped_preflight",
+        )
+        if role_scoped.skill_name:
+            await self._publish(
+                "workflow.skill.routing.completed",
+                snapshot=snapshot,
+                trace_id=trace_id,
+                payload={
+                    "source": role_scoped.source,
+                    "skillName": role_scoped.skill_name,
+                    "query": role_scoped.query,
+                    "error": role_scoped.error,
+                },
+            )
+            return role_scoped
+
         if self.llm is None:
             return self._fallback_skill_route(content, reason="llm_not_configured")
 
@@ -3343,6 +3499,50 @@ class AgentService:
     ) -> AgentRoleProfile | None:
         return resolve_active_role_profile(snapshot.state, actor_role=actor_role)
 
+    async def _ensure_explicit_active_role(
+        self,
+        snapshot: SessionSnapshot,
+        active_role_key: str | None,
+    ) -> SessionSnapshot:
+        profile = role_profile_for_key(active_role_key)
+        if profile is None and not active_role_key:
+            profile = self._infer_role_profile_from_session_context(snapshot)
+        if profile is None:
+            return snapshot
+        current_key = active_role_key_from_state(snapshot.state)
+        if current_key == profile.key:
+            return snapshot
+        patch = role_state_payload(profile.key, source="message_request")
+        if not snapshot.state.get("roleResidentKey") and not snapshot.state.get("roleContextKey"):
+            patch.update(
+                {
+                    "agent_profile": profile.key,
+                    "roleContextKey": profile.key,
+                    "roleContextLabel": profile.label,
+                    "roleContextTitle": profile.title,
+                }
+            )
+        updated = await self.session_state.patch_state(str(snapshot.id), patch)
+        if isinstance(updated, SessionSnapshot):
+            return updated
+        return await self.session_state.get_session(str(snapshot.id))
+
+    def _infer_role_profile_from_session_context(self, snapshot: SessionSnapshot) -> AgentRoleProfile | None:
+        context = " ".join(
+            str(value or "")
+            for value in (
+                snapshot.title,
+                snapshot.state.get("roleResidentTitle"),
+                snapshot.state.get("roleResidentLabel"),
+                snapshot.state.get("roleContextTitle"),
+                snapshot.state.get("roleContextLabel"),
+                snapshot.state.get("agent_profile"),
+            )
+        ).lower()
+        if any(marker.lower() in context for marker in PRODUCTION_PLANNER_CONTEXT_MARKERS):
+            return role_profile_for_key("production_planner")
+        return None
+
     def _active_role_key(
         self,
         snapshot: SessionSnapshot,
@@ -3376,8 +3576,14 @@ class AgentService:
         )
 
     def _system_prompt(self, snapshot: SessionSnapshot, *, actor_role: str | None = None) -> str:
+        active_role = self._active_role_profile(snapshot, actor_role)
+        base_prompt = (
+            SCHEDULING_CHAT_SYSTEM_PROMPT
+            if active_role is not None and active_role.key == "production_planner"
+            else GENERAL_CHAT_SYSTEM_PROMPT
+        )
         return build_agent_system_prompt(
-            base_prompt=GENERAL_CHAT_SYSTEM_PROMPT,
+            base_prompt=base_prompt,
             state=snapshot.state,
             actor_role=actor_role,
             fallback_title=snapshot.title,
@@ -3453,6 +3659,18 @@ class AgentService:
                     },
                     source="llm",
                 )
+            if name == "scheduling_query":
+                query = str(arguments.get("query") or "").strip() if "query" in arguments else content
+                filters = arguments.get("filters")
+                return SkillRoutingDecision(
+                    skill_name="scheduling_query",
+                    query=query,
+                    payload={
+                        "intent": str(arguments.get("intent") or "").strip(),
+                        "filters": filters if isinstance(filters, dict) else {},
+                    },
+                    source="llm",
+                )
             if name == "procurement_action":
                 skill_name = str(arguments.get("skillName") or arguments.get("skill_name") or "")
                 payload = arguments.get("payload")
@@ -3478,6 +3696,14 @@ class AgentService:
         warehouse_decision = self._fallback_warehouse_skill_route(content, reason=reason)
         if warehouse_decision.skill_name:
             return warehouse_decision
+        if self._fallback_has_scheduling_query_intent(content):
+            return SkillRoutingDecision(
+                skill_name="scheduling_query",
+                query=content,
+                payload={"intent": self._infer_scheduling_query_intent(content), "filters": {}},
+                source="fallback",
+                error=reason,
+            )
         if self._fallback_has_outsource_query_intent(content):
             return SkillRoutingDecision(
                 skill_name="outsource_query",
@@ -3493,6 +3719,29 @@ class AgentService:
                 error=reason,
             )
         return SkillRoutingDecision(source="fallback", error=reason)
+
+    def _role_scoped_preflight_route(
+        self,
+        content: str,
+        *,
+        active_role_key: str | None,
+        reason: str,
+    ) -> SkillRoutingDecision:
+        if active_role_key == "production_planner" and self._production_planner_should_query_scheduling(content):
+            return SkillRoutingDecision(
+                skill_name="scheduling_query",
+                query=content,
+                payload={"intent": self._infer_scheduling_query_intent(content), "filters": {}},
+                source="fallback",
+                error=reason,
+            )
+        return SkillRoutingDecision(source="fallback", error=reason)
+
+    def _production_planner_should_query_scheduling(self, content: str) -> bool:
+        normalized = content.strip().lower()
+        if not normalized:
+            return False
+        return normalized not in PRODUCTION_PLANNER_SMALLTALK
 
     def _fallback_warehouse_skill_route(self, content: str, *, reason: str) -> SkillRoutingDecision:
         if self._is_warehouse_list_question(content):
@@ -3519,6 +3768,22 @@ class AgentService:
             )
         return SkillRoutingDecision(source="fallback", error=reason)
 
+    def _fallback_has_scheduling_query_intent(self, content: str) -> bool:
+        normalized = content.lower()
+        return bool(SCHEDULING_ORDER_CODE_RE.search(content)) or any(
+            keyword.lower() in normalized for keyword in SCHEDULING_QUERY_KEYWORDS
+        )
+
+    def _infer_scheduling_query_intent(self, content: str) -> str:
+        normalized = content.lower()
+        if any(keyword in content for keyword in ("机台", "设备", "资源", "甘特", "排程")) or "machine" in normalized:
+            return "machine_schedule"
+        if any(keyword in content for keyword in ("工序", "工时", "工艺")):
+            return "part_operations"
+        if any(keyword in content for keyword in ("零件", "钢料", "物料", "清单")):
+            return "order_parts"
+        return "list_orders"
+
     def _parse_tool_arguments(self, arguments: Any) -> dict[str, Any]:
         if isinstance(arguments, dict):
             return arguments
@@ -3531,6 +3796,8 @@ class AgentService:
         return {}
 
     def _fallback_has_procurement_query_intent(self, content: str) -> bool:
+        if SCHEDULING_ORDER_CODE_RE.search(content):
+            return False
         normalized = content.lower()
         has_action = any(
             keyword.lower() in normalized for keyword in PROCUREMENT_QUERY_ACTION_KEYWORDS
@@ -3836,6 +4103,187 @@ class AgentService:
                 delivery = f"{response.get('deliveryDays')} 天"
             return f"{supplier_name} 已接单，预计交期：{delivery or '未返回'}。"
         return f"{supplier_name} 拒绝接单，系统将询问下一家供应商。"
+
+    def _scheduling_query_context_patch(self, result: dict[str, Any]) -> dict[str, Any]:
+        if str(result.get("status") or "") not in {"ok", "partial"}:
+            return {}
+        rows = self._list_dicts(result.get("rows"))
+        if not rows:
+            return {}
+        request = result.get("request") if isinstance(result.get("request"), dict) else {}
+        filters = request.get("filters") if isinstance(request.get("filters"), dict) else {}
+        first = rows[0]
+        return {
+            "scheduling_context": {
+                "lastIntent": result.get("intent"),
+                "lastOrder": filters.get("order") or self._first_non_empty(first, "name", "gongdan_id", "order"),
+                "lastPart": filters.get("part") or self._first_non_empty(first, "item_id", "name", "part_code"),
+                "lastMachine": filters.get("machine") or self._first_non_empty(first, "resource", "machine"),
+                "updatedAt": datetime.now(UTC).isoformat(),
+            }
+        }
+
+    def _scheduling_query_message(self, result: dict[str, Any], *, structured: bool = False) -> str:
+        status = str(result.get("status") or "ok")
+        if status not in {"ok", "partial"}:
+            return str(result.get("message") or "排产查询失败。")
+        intent = str(result.get("intent") or "list_orders")
+        rows = self._list_dicts(result.get("rows"))
+        total = result.get("total")
+        total_count = total if isinstance(total, int) else len(rows)
+        if total_count <= 0:
+            if intent == "machine_schedule":
+                resources = result.get("resources") if isinstance(result.get("resources"), list) else []
+                if resources:
+                    return f"当前窗口没有查到已排程任务；排产系统返回 {len(resources)} 台可用设备，已在下方卡片展示。"
+            return "没有查到符合条件的排产记录。"
+        label = {
+            "list_orders": "排产工单",
+            "order_parts": "订单零件",
+            "part_operations": "工序",
+            "machine_schedule": "机台排程",
+        }.get(intent, "排产记录")
+        suffix = "，已在下方卡片展示。" if structured else "。"
+        return f"查询到 {total_count} 条{label}{suffix}"
+
+    def _scheduling_query_ui_actions(self, result: dict[str, Any]) -> list[dict[str, Any]]:
+        if str(result.get("status") or "ok") not in {"ok", "partial"}:
+            return []
+        intent = str(result.get("intent") or "read")
+        total = result.get("total") if isinstance(result.get("total"), int) else len(self._list_dicts(result.get("rows")))
+        return [
+            {
+                "id": f"scheduling-query-{intent}",
+                "title": "读取排产系统数据",
+                "description": f"查询类型：{intent}；结果 {total} 条。",
+                "actionType": f"scheduling.query.{intent}",
+                "riskLevel": "low",
+            }
+        ]
+
+    def _scheduling_query_widgets(self, result: dict[str, Any]) -> list[dict[str, Any]]:
+        status = str(result.get("status") or "ok")
+        if status not in {"ok", "partial"}:
+            return []
+        intent = str(result.get("intent") or "list_orders")
+        rows = self._list_dicts(result.get("rows"))
+        resources = result.get("resources") if isinstance(result.get("resources"), list) else []
+        columns = self._scheduling_query_columns(intent)
+        display_rows = [self._scheduling_query_row(intent, row) for row in rows[:20]]
+        if intent == "machine_schedule" and not display_rows and resources:
+            columns = [{"key": "resource", "label": "设备"}]
+            display_rows = [{"resource": str(item)} for item in resources[:30]]
+        total = result.get("total")
+        total_count = total if isinstance(total, int) else len(rows)
+        if intent == "machine_schedule" and total_count == 0 and resources:
+            total_count = len(resources)
+        title = {
+            "list_orders": "排产工单",
+            "order_parts": "订单零件",
+            "part_operations": "工序工时",
+            "machine_schedule": "机台排程",
+        }.get(intent, "排产查询")
+        section_title = {
+            "list_orders": "工单列表",
+            "order_parts": "零件清单",
+            "part_operations": "工序明细",
+            "machine_schedule": "排程明细",
+        }.get(intent, "查询结果")
+        return [
+            {
+                "id": f"scheduling-{intent}",
+                "type": f"scheduling.{intent}",
+                "title": title,
+                "subtitle": "排产系统实时只读查询",
+                "badges": ["只读", "排产"],
+                "stats": [{"label": "记录", "value": total_count}],
+                "sections": [
+                    {
+                        "title": section_title,
+                        "columns": columns,
+                        "rows": display_rows,
+                        "total": total_count,
+                        "unit": "条",
+                        "truncated": total_count > len(display_rows),
+                        "emptyText": "暂无数据",
+                    }
+                ],
+            }
+        ]
+
+    def _scheduling_query_columns(self, intent: str) -> list[dict[str, str]]:
+        if intent == "order_parts":
+            return [
+                {"key": "part", "label": "零件"},
+                {"key": "description", "label": "描述"},
+                {"key": "operations", "label": "工序数"},
+                {"key": "status", "label": "排产状态"},
+                {"key": "weight", "label": "重量"},
+            ]
+        if intent == "part_operations":
+            return [
+                {"key": "sequence", "label": "序号"},
+                {"key": "operation", "label": "工序"},
+                {"key": "type", "label": "类型"},
+                {"key": "hours", "label": "工时"},
+                {"key": "resource", "label": "设备"},
+                {"key": "status", "label": "状态"},
+            ]
+        if intent == "machine_schedule":
+            return [
+                {"key": "resource", "label": "设备"},
+                {"key": "order", "label": "工单"},
+                {"key": "operation", "label": "工序"},
+                {"key": "start", "label": "开始"},
+                {"key": "end", "label": "结束"},
+                {"key": "status", "label": "状态"},
+            ]
+        return [
+            {"key": "order", "label": "工单号"},
+            {"key": "project", "label": "项目号"},
+            {"key": "mold", "label": "模具号"},
+            {"key": "material", "label": "钢料"},
+            {"key": "priority", "label": "优先级"},
+            {"key": "due", "label": "计划完成"},
+            {"key": "status", "label": "排产状态"},
+        ]
+
+    def _scheduling_query_row(self, intent: str, row: dict[str, Any]) -> dict[str, Any]:
+        if intent == "order_parts":
+            return {
+                "part": self._first_non_empty(row, "name", "part_code", "item_id") or "-",
+                "description": self._first_non_empty(row, "description") or "-",
+                "operations": self._first_non_empty(row, "operation_count") or 0,
+                "status": self._first_non_empty(row, "scheduling_status", "status") or "-",
+                "weight": self._first_non_empty(row, "weight") or "-",
+            }
+        if intent == "part_operations":
+            return {
+                "sequence": self._first_non_empty(row, "sequence", "operation_sequence", "seq") or "-",
+                "operation": self._first_non_empty(row, "operation", "operation_name", "name") or "-",
+                "type": self._first_non_empty(row, "type", "operation_type") or "-",
+                "hours": self._first_non_empty(row, "duration", "standard_hours", "man_hours", "hours") or "-",
+                "resource": self._first_non_empty(row, "resource", "machine", "resource_id") or "-",
+                "status": self._first_non_empty(row, "status", "scheduling_status") or "-",
+            }
+        if intent == "machine_schedule":
+            return {
+                "resource": self._first_non_empty(row, "resource", "machine", "resource_id") or "-",
+                "order": self._first_non_empty(row, "order", "order_name", "gongdan_id", "mo_ref") or "-",
+                "operation": self._first_non_empty(row, "operation", "operation_name", "process") or "-",
+                "start": self._first_non_empty(row, "start", "startdate", "start_time") or "-",
+                "end": self._first_non_empty(row, "end", "enddate", "end_time") or "-",
+                "status": self._first_non_empty(row, "status") or "-",
+            }
+        return {
+            "order": self._first_non_empty(row, "name", "gongdan_id", "order") or "-",
+            "project": self._first_non_empty(row, "project_code", "project") or "-",
+            "mold": self._first_non_empty(row, "mold_code", "mold") or "-",
+            "material": self._first_non_empty(row, "steel_material", "material", "item_id") or "-",
+            "priority": self._first_non_empty(row, "priority") or "-",
+            "due": self._first_non_empty(row, "due", "due_date") or "-",
+            "status": self._first_non_empty(row, "scheduling_status", "status") or "-",
+        }
 
     def _warehouse_query_message(self, result: dict[str, Any]) -> str:
         status = str(result.get("status") or "ok")

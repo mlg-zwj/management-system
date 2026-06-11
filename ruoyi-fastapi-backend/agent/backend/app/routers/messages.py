@@ -34,6 +34,7 @@ class SendMessageBody(BaseModel):
 
     content: str = Field(min_length=1)
     attachments: list[AttachmentRef] = Field(default_factory=list)
+    activeRoleKey: str | None = None
 
 
 class LocalMessageBody(BaseModel):
@@ -65,6 +66,7 @@ async def send_message(
             request.headers.get("x-erp-token"),
             request.headers.get("x-erp-authorization"),
         ),
+        active_role_key=body.activeRoleKey,
         actor_role=(
             erp_user.display_role
             if erp_user

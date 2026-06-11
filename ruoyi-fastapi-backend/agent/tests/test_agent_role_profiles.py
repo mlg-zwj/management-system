@@ -60,6 +60,22 @@ def test_warehouse_role_only_gets_warehouse_query_tools() -> None:
     assert action_enum == ["followup_status"]
 
 
+def test_production_planner_only_gets_scheduling_query_tools() -> None:
+    payload = role_profile_payload("production_planner")
+    assert payload is not None
+    assert payload["capabilities"]["schedulingQuery"] is True
+
+    tools = available_skill_tools("production_planner")
+    tool_names = {tool["function"]["name"] for tool in tools}
+    assert tool_names == {"scheduling_query"}
+    assert all("procurement" not in tool["function"]["name"] for tool in tools)
+
+    prompt = build_skill_router_system_prompt("production_planner")
+    assert "scheduling_query" in prompt
+    assert "procurement_query" not in prompt
+    assert "采购订单号" not in prompt
+
+
 def test_outsource_manager_only_gets_outsource_query_and_followup_action() -> None:
     payload = role_profile_payload("outsource_manager")
     assert payload is not None

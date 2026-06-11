@@ -16,7 +16,7 @@ from backend.app.agent.role_profiles import (
 SKILLS_DIR = Path(__file__).resolve().parent
 
 BASE_SKILL_ROUTER_SYSTEM_PROMPT = (
-    "你是采购对话系统的 skill 调度器。"
+    "你是管理系统 AI 对话的 skill 调度器。"
     "你只能判断是否需要调用提供的工具，不要闲聊。"
     "严格根据下面的 skill 说明文档决定是否生成 tool call。"
     "当说明文档要求不调用时，不要调用任何工具。"
@@ -193,18 +193,74 @@ WAREHOUSE_PART_QUERY_TOOL: dict[str, Any] = {
     },
 }
 
+SCHEDULING_QUERY_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "scheduling_query",
+        "description": (
+            "只读查询排产系统中的待排产工单、订单零件、工序工时和机台排程。"
+            "仅用于排产人员 activeRole，不执行正式排产、委外下达或甘特写入。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "用户排产查询原文或关键词；没有明确条件时传空字符串。",
+                },
+                "intent": {
+                    "type": "string",
+                    "enum": [
+                        "list_orders",
+                        "order_parts",
+                        "part_operations",
+                        "machine_schedule",
+                    ],
+                    "description": (
+                        "排产查询意图。泛查待排产工单用 list_orders；查工单零件用 order_parts；"
+                        "查工序/工时/工艺路线用 part_operations；查设备/机台排程用 machine_schedule。"
+                    ),
+                },
+                "filters": {
+                    "type": "object",
+                    "description": "结构化查询条件；泛查时传空对象。",
+                    "properties": {
+                        "order": {"type": "string", "description": "工单号，例如 WO202606110001。"},
+                        "part": {"type": "string", "description": "零件号或排产系统零件 name。"},
+                        "machine": {"type": "string", "description": "设备、机台或资源名称。"},
+                        "keyword": {"type": "string", "description": "项目号、模具号、钢料或其他关键词。"},
+                        "status": {"type": "string", "description": "排产状态，例如 pending、scheduled。"},
+                    },
+                    "additionalProperties": False,
+                },
+            },
+            "required": ["query"],
+        },
+    },
+}
+
 SKILL_DOC_PATHS = (
     SKILLS_DIR / "procurement_query.md",
     SKILLS_DIR / "outsource_query.md",
     SKILLS_DIR / "procurement_action.md",
     SKILLS_DIR / "warehouse_query.md",
+    SKILLS_DIR / "scheduling_query.md",
 )
+SKILL_DOC_PATH_BY_SKILL = {
+    "procurement_query": SKILLS_DIR / "procurement_query.md",
+    "outsource_query": SKILLS_DIR / "outsource_query.md",
+    "procurement_action": SKILLS_DIR / "procurement_action.md",
+    "warehouse_mold_query": SKILLS_DIR / "warehouse_query.md",
+    "warehouse_part_query": SKILLS_DIR / "warehouse_query.md",
+    "scheduling_query": SKILLS_DIR / "scheduling_query.md",
+}
 SKILL_TOOLS = (
     PROCUREMENT_QUERY_TOOL,
     OUTSOURCE_QUERY_TOOL,
     PROCUREMENT_ACTION_TOOL,
     WAREHOUSE_MOLD_QUERY_TOOL,
     WAREHOUSE_PART_QUERY_TOOL,
+    SCHEDULING_QUERY_TOOL,
 )
 
 
@@ -216,9 +272,30 @@ def _base_skill_router_system_prompt() -> str:
     return f"{BASE_SKILL_ROUTER_SYSTEM_PROMPT}\n\n可用 skills 说明文档：\n\n{docs}"
 
 
+def _skill_router_system_prompt_for_profile(profile: Any) -> str:
+    paths: list[Path] = []
+    seen: set[Path] = set()
+    allowed_skills = getattr(profile, "allowed_skills", frozenset())
+    for skill_name in sorted(str(item) for item in allowed_skills):
+        base_name = "procurement_action" if skill_name.startswith("procurement_action.") else skill_name
+        path = SKILL_DOC_PATH_BY_SKILL.get(base_name)
+        if path is None or path in seen:
+            continue
+        seen.add(path)
+        paths.append(path)
+    docs = "\n\n".join(doc for doc in (_read_skill_doc(path) for path in paths) if doc)
+    if not docs:
+        return BASE_SKILL_ROUTER_SYSTEM_PROMPT
+    return f"{BASE_SKILL_ROUTER_SYSTEM_PROMPT}\n\n当前角色可用 skills 说明文档：\n\n{docs}"
+
+
 def build_skill_router_system_prompt(active_role_key: str | None = None) -> str:
-    prompt = _base_skill_router_system_prompt()
     profile = role_profile_for_key(active_role_key)
+    prompt = (
+        _skill_router_system_prompt_for_profile(profile)
+        if profile is not None
+        else _base_skill_router_system_prompt()
+    )
     payload = role_profile_payload(profile)
     if payload is None:
         return prompt

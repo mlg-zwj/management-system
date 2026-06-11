@@ -739,12 +739,14 @@ type WorkOrderGenerationPanelState = {
   selectedPartIds: number[];
   error: string | null;
   result: ProductionWorkOrderGenerateResult | null;
+  anchorMessageId: string | null;
 };
 
 type GeneratedWorkOrderCardState = {
   visible: boolean;
   result: ProductionWorkOrderGenerateResult | null;
   query: ProductionWorkOrderCandidateQuery;
+  anchorMessageId: string | null;
 };
 
 const EMPTY_WORK_ORDER_GENERATION_PANEL: WorkOrderGenerationPanelState = {
@@ -757,12 +759,14 @@ const EMPTY_WORK_ORDER_GENERATION_PANEL: WorkOrderGenerationPanelState = {
   selectedPartIds: [],
   error: null,
   result: null,
+  anchorMessageId: null,
 };
 
 const EMPTY_GENERATED_WORK_ORDER_CARD: GeneratedWorkOrderCardState = {
   visible: false,
   result: null,
   query: {},
+  anchorMessageId: null,
 };
 
 function normalizeProductionWorkOrderCandidate(source: ProductionWorkOrderCandidate): WorkOrderCandidateRow | null {
@@ -2877,6 +2881,17 @@ export function SessionConversation({
     }
     return anchorKey;
   }, [moldZipProgress, timelineItems]);
+  const workOrderGenerationAnchorKey = workOrderGenerationPanel.anchorMessageId
+    ? `message:${workOrderGenerationPanel.anchorMessageId}`
+    : null;
+  const generatedWorkOrderAnchorKey = generatedWorkOrderCard.anchorMessageId
+    ? `message:${generatedWorkOrderCard.anchorMessageId}`
+    : null;
+  const timelineKeySet = useMemo(() => new Set(timelineItems.map((item) => item.key)), [timelineItems]);
+  const workOrderGenerationAnchorFound =
+    Boolean(workOrderGenerationAnchorKey) && timelineKeySet.has(workOrderGenerationAnchorKey as string);
+  const generatedWorkOrderAnchorFound =
+    Boolean(generatedWorkOrderAnchorKey) && timelineKeySet.has(generatedWorkOrderAnchorKey as string);
   const messagesScrollKey = useMemo(() => {
     const messageKey = messages
       .map(
@@ -2948,10 +2963,11 @@ export function SessionConversation({
           },
         ]);
       });
+    return message.id;
   }
 
   function appendLocalAssistantMessage(content: string, meta: string) {
-    appendLocalMessage("assistant", content, meta);
+    return appendLocalMessage("assistant", content, meta);
   }
 
   function renderMoldZipProgressCard(key = "mold-zip-progress-card") {
@@ -2965,6 +2981,44 @@ export function SessionConversation({
         </div>
         <div className="message-bubble" data-role="assistant">
           <ProductionMoldZipImportCard displayPercent={moldZipDisplayPercent} progress={moldZipProgress} />
+        </div>
+      </article>
+    );
+  }
+
+  function renderWorkOrderGenerationPanel(key = "work-order-generation-card") {
+    if (!workOrderGenerationPanel.visible || workOrderGenerationPanel.mode !== "inline") {
+      return null;
+    }
+    return (
+      <article className="message-row" data-role="assistant" key={key}>
+        <div className="message-avatar" data-role="assistant">
+          <Bot size={17} />
+        </div>
+        <div className="message-bubble" data-role="assistant">
+          <ProductionWorkOrderGenerationCard
+            state={workOrderGenerationPanel}
+            onRefresh={refreshProductionWorkOrderGenerationPanel}
+            onSubmit={submitProductionWorkOrderGeneration}
+            onToggle={toggleProductionWorkOrderCandidate}
+            onToggleAll={toggleAllProductionWorkOrderCandidates}
+          />
+        </div>
+      </article>
+    );
+  }
+
+  function renderGeneratedWorkOrderCard(key = "generated-work-orders-card") {
+    if (!generatedWorkOrderCard.visible) {
+      return null;
+    }
+    return (
+      <article className="message-row" data-role="assistant" key={key}>
+        <div className="message-avatar" data-role="assistant">
+          <Bot size={17} />
+        </div>
+        <div className="message-bubble" data-role="assistant">
+          <GeneratedWorkOrdersCard state={generatedWorkOrderCard} />
         </div>
       </article>
     );
@@ -2990,7 +3044,7 @@ export function SessionConversation({
       return;
     }
     setBusy(true);
-    void sendMessage(sessionId, cleanContent, attachments)
+    void sendMessage(sessionId, cleanContent, attachments, effectiveRoleResidentKey || undefined)
       .then(() => {
         setPendingAttachments([]);
         touchSession(sessionId);
@@ -3069,6 +3123,7 @@ export function SessionConversation({
       selectedPartIds: [],
       error: null,
       result: result as ProductionWorkOrderGenerateResult,
+      anchorMessageId: null,
     });
     setGeneratedWorkOrderCard(EMPTY_GENERATED_WORK_ORDER_CARD);
   }, [workOrderGenerationEnabled, stateWorkOrderGeneration]);
@@ -3215,6 +3270,7 @@ export function SessionConversation({
       selectedPartIds: [],
       error: null,
       result: null,
+      anchorMessageId: null,
     });
   }
 
@@ -3252,10 +3308,11 @@ export function SessionConversation({
         selectedPartIds: selectableIds,
         error: null,
       }));
-      appendLocalAssistantMessage(
+      const anchorMessageId = appendLocalAssistantMessage(
         `找到 ${selectableIds.length} 个可下工单零件，已在下方卡片展示，可全选或调整后批量下达。`,
         "生产工单",
       );
+      setWorkOrderGenerationPanel((current) => ({ ...current, anchorMessageId }));
     } catch (error) {
       if (!showLoading) {
         setWorkOrderGenerationPanel(EMPTY_WORK_ORDER_GENERATION_PANEL);
@@ -3304,7 +3361,7 @@ export function SessionConversation({
       });
       const generatedCount = workOrderGenerateCount(result, "generatedWorkOrderCount", "generated_work_order_count");
       const skippedCount = workOrderGenerateCount(result, "skippedPartCount", "skipped_part_count");
-      appendLocalAssistantMessage(
+      const anchorMessageId = appendLocalAssistantMessage(
         `已下达生产工单 ${generatedCount} 张，${formatGeneratedWorkOrderNumbers(result)}${skippedCount > 0 ? `；未下达 ${skippedCount} 个零件` : ""}。下方卡片可查看本次工单。`,
         "生产工单",
       );
@@ -3312,6 +3369,7 @@ export function SessionConversation({
         visible: true,
         result,
         query,
+        anchorMessageId,
       });
       touchSession(sessionId);
     } catch (error) {
@@ -3946,38 +4004,20 @@ export function SessionConversation({
           <Fragment key={item.key}>
             {renderConversationTimelineItem(item)}
             {moldZipCardAnchorKey === item.key ? renderMoldZipProgressCard("mold-zip-progress-card:inline") : null}
+            {workOrderGenerationAnchorKey === item.key
+              ? renderWorkOrderGenerationPanel("work-order-generation-card:inline")
+              : null}
+            {generatedWorkOrderAnchorKey === item.key
+              ? renderGeneratedWorkOrderCard("generated-work-orders-card:inline")
+              : null}
           </Fragment>
         ))}
 
         {moldZipProgress && !moldZipCardAnchorKey ? renderMoldZipProgressCard() : null}
 
-        {workOrderGenerationPanel.visible && workOrderGenerationPanel.mode === "inline" ? (
-          <article className="message-row" data-role="assistant">
-            <div className="message-avatar" data-role="assistant">
-              <Bot size={17} />
-            </div>
-            <div className="message-bubble" data-role="assistant">
-              <ProductionWorkOrderGenerationCard
-                state={workOrderGenerationPanel}
-                onRefresh={refreshProductionWorkOrderGenerationPanel}
-                onSubmit={submitProductionWorkOrderGeneration}
-                onToggle={toggleProductionWorkOrderCandidate}
-                onToggleAll={toggleAllProductionWorkOrderCandidates}
-              />
-            </div>
-          </article>
-        ) : null}
+        {workOrderGenerationPanel.visible && !workOrderGenerationAnchorFound ? renderWorkOrderGenerationPanel() : null}
 
-        {generatedWorkOrderCard.visible ? (
-          <article className="message-row" data-role="assistant">
-            <div className="message-avatar" data-role="assistant">
-              <Bot size={17} />
-            </div>
-            <div className="message-bubble" data-role="assistant">
-              <GeneratedWorkOrdersCard state={generatedWorkOrderCard} />
-            </div>
-          </article>
-        ) : null}
+        {generatedWorkOrderCard.visible && !generatedWorkOrderAnchorFound ? renderGeneratedWorkOrderCard() : null}
 
         {receiveSiteGroups.length > 0 ? (
           <section className="workflow-action-panel">

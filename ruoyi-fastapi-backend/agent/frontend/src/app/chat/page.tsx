@@ -647,7 +647,7 @@ export default function ChatPage() {
       const roleContextTitle = roleLongTermTitle(activeRoleResident);
       const session = await createSession(
         sessionTitle,
-        activeRoleResident && hasActionCredential
+        activeRoleResident
           ? {
               roleContextKey: activeRoleResident.key,
               roleContextLabel: activeRoleResident.label,
@@ -659,9 +659,7 @@ export default function ChatPage() {
       addSession({
         sessionId: session.session_id,
         title: createSessionTitle({ userInput: content, backendTitle: session.title }, settings),
-        roleResidentKey: hasActionCredential
-          ? activeRoleResident?.key ?? (designUploadEnabled ? "design_user" : null)
-          : null,
+        roleResidentKey: activeRoleResident?.key ?? (designUploadEnabled ? "design_user" : null),
         conversationKind: "chat",
       });
       if (designUploadFile) {
@@ -673,7 +671,15 @@ export default function ChatPage() {
         setPendingLaunch(session.session_id, { content });
       }
       setStatus(settings.language === "en-US" ? "Opening session" : "进入会话");
-      router.push(withEmbeddedErpParams(`/session/${session.session_id}`));
+      router.push(
+        activeRoleResident
+          ? roleResidentSessionPath(session.session_id, {
+              key: activeRoleResident.key,
+              label: activeRoleResident.label,
+              title: roleContextTitle ?? activeRoleResident.title,
+            })
+          : withEmbeddedErpParams(`/session/${session.session_id}`),
+      );
     } catch (error) {
       setStatus(error instanceof Error ? error.message : settings.language === "en-US" ? "Failed to start" : "启动失败");
     } finally {

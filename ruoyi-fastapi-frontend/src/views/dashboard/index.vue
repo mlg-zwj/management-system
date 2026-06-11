@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div class="workbench app-container" :class="{ 'workbench--role-scoped': !showBusinessOverview }" v-loading="loading">
     <article class="top-card welcome-card">
       <div class="avatar-wrap">
@@ -357,6 +357,8 @@ import { listDesignOrder } from '@/api/design/order'
 import { listProductionException } from '@/api/production/exception'
 import { listPartCheckRecord } from '@/api/production/partCheck'
 import { listMaterialCheckRecord } from '@/api/warehouse/materialCheck'
+import { listSupplierPurchaseOrder } from '@/api/supplier/order'
+import { listSupplierDeliveryException } from '@/api/supplier/delivery'
 import useUserStore from '@/store/modules/user'
 import useMessageStore from '@/store/modules/message'
 import usePermissionStore from '@/store/modules/permission'
@@ -409,6 +411,9 @@ const qualityPendingInventoryRows = ref([])
 const qualityExceptionRows = ref([])
 const qualityPartCheckRows = ref([])
 const qualityMaterialCheckRows = ref([])
+const supplierPendingOrderRows = ref([])
+const supplierAcceptedOrderRows = ref([])
+const supplierDeliveryExceptionRows = ref([])
 const purchaseOverviewTotals = ref({
   follow: 0,
   inbound: 0,
@@ -434,6 +439,13 @@ const qualityOverviewTotals = ref({
   exception: 0,
   partCheck: 0,
   materialCheck: 0
+})
+const supplierOverviewTotals = ref({
+  pendingOrder: 0,
+  acceptedOrder: 0,
+  pendingDelivery: 0,
+  processConfirm: 0,
+  exception: 0
 })
 const locationText = ref('定位中...')
 const weatherText = ref('天气获取中...')
@@ -493,7 +505,7 @@ const canViewMessage = computed(() => hasPermission('system:message:list'))
 const canViewWorkOrder = computed(() => hasPermission('production:workOrder:list'))
 const canViewPurchaseDomain = computed(() => hasPermissionPrefix('purchase:'))
 const canViewPurchaseOrder = computed(() => hasPermission('purchase:order:list'))
-const canViewSupplierDelivery = computed(() => hasPermission('purchase:supplierDelivery:list'))
+const canViewPurchaseSupplierDelivery = computed(() => hasPermission('purchase:supplierDelivery:list'))
 const canViewMaterialInbound = computed(() => hasPermission('material:inbound:list'))
 const canViewInboundAllocation = computed(() => hasPermission('inbound:allocation:list'))
 const canViewPartInventory = computed(() => hasPermission('warehouse:partInventory:list'))
@@ -507,6 +519,9 @@ const canViewDesignRepairException = computed(() => (
 const canViewQualityException = computed(() => canViewDesignRepairException.value)
 const canViewPartCheck = computed(() => hasPermission('part:check:list'))
 const canViewMaterialCheck = computed(() => hasPermission('material:check:list'))
+const canViewSupplierPurchaseOrder = computed(() => hasPermission('supplier:purchaseOrder:list'))
+const canViewSupplierDelivery = computed(() => hasPermission('supplier:delivery:list'))
+const canViewSupplierDeliveryException = computed(() => hasPermission('supplier:delivery:list'))
 const isAdminRole = computed(() => permissionSet.value.has('*:*:*') || hasIdentityKeyword(['admin', 'super', '超级管理员', '系统管理员']))
 const hasPurchaseResponsibility = computed(() => hasIdentityKeyword(['purchase', 'purchaser', 'procurement', 'buyer', '采购']))
 const hasProductionResponsibility = computed(() => hasIdentityKeyword(['production', 'planner', 'scheduling', 'schedule', '生产', '排产']))
@@ -529,6 +544,11 @@ const hasAbnormalResponsibility = computed(() => (
 const hasWarehouseResponsibility = computed(() => hasIdentityKeyword(['warehouse', 'storekeeper', 'inventory', '仓库', '库管']))
 const hasEquipmentResponsibility = computed(() => hasIdentityKeyword(['equipment', 'device', '设备']))
 const hasOutboundResponsibility = computed(() => hasIdentityKeyword(['outbound', 'shipping', 'delivery', '出库', '发货']))
+const hasSupplierResponsibility = computed(() => (
+  hasPermissionPrefix('supplier:') ||
+  hasIdentityKeyword(['supplier', 'vendor', '供应商']) ||
+  Boolean(userStore.partnerId || userStore.partner_id)
+))
 const hasExplicitWorkbenchResponsibility = computed(() => (
   hasPurchaseResponsibility.value ||
   hasProductionResponsibility.value ||
@@ -538,7 +558,8 @@ const hasExplicitWorkbenchResponsibility = computed(() => (
   hasDesignResponsibility.value ||
   hasWarehouseResponsibility.value ||
   hasEquipmentResponsibility.value ||
-  hasOutboundResponsibility.value
+  hasOutboundResponsibility.value ||
+  hasSupplierResponsibility.value
 ))
 const showTodoTabs = computed(() => isAdminRole.value)
 const canLoadProductionWorkbench = computed(() => (
@@ -554,12 +575,14 @@ const showPurchaseWorkbench = computed(() => !isAdminRole.value && hasPurchaseRe
 const showWarehouseWorkbench = computed(() => !isAdminRole.value && hasWarehouseResponsibility.value)
 const showDesignWorkbench = computed(() => !isAdminRole.value && hasDesignResponsibility.value)
 const showQualityWorkbench = computed(() => !isAdminRole.value && hasQualityResponsibility.value)
+const showSupplierWorkbench = computed(() => !isAdminRole.value && hasSupplierResponsibility.value)
 const showBusinessOverview = computed(() => (
   showProductionWorkbench.value ||
   showPurchaseWorkbench.value ||
   showWarehouseWorkbench.value ||
   showDesignWorkbench.value ||
-  showQualityWorkbench.value
+  showQualityWorkbench.value ||
+  showSupplierWorkbench.value
 ))
 const currentPeriodLabel = computed(() => periodOptions.find(item => item.value === periodType.value)?.label || '当前周期')
 
@@ -713,22 +736,22 @@ const purchaseKpiCards = computed(() => {
     {
       key: 'purchase-shipping',
       label: '在途发货单',
-      value: permissionAwareValue(canViewSupplierDelivery.value, shippingCount),
-      foot: permissionAwareText(canViewSupplierDelivery.value, purchaseShippingRows.value, '暂无在途发货单'),
+      value: permissionAwareValue(canViewPurchaseSupplierDelivery.value, shippingCount),
+      foot: permissionAwareText(canViewPurchaseSupplierDelivery.value, purchaseShippingRows.value, '暂无在途发货单'),
       sideTop: '供应商发货',
-      sideValue: canViewSupplierDelivery.value ? `${formatNumber(shippingCount)} 单` : '-',
-      sideBottom: canViewSupplierDelivery.value ? '等待到货确认' : '缺少供应商发货查看权限',
+      sideValue: canViewPurchaseSupplierDelivery.value ? `${formatNumber(shippingCount)} 单` : '-',
+      sideBottom: canViewPurchaseSupplierDelivery.value ? '等待到货确认' : '缺少供应商发货查看权限',
       icon: TrendCharts,
       tone: 'purple'
     },
     {
       key: 'purchase-arrival',
       label: '到货待确认',
-      value: permissionAwareValue(canViewSupplierDelivery.value, arrivalCount),
-      foot: permissionAwareText(canViewSupplierDelivery.value, purchaseArrivalRows.value, '暂无到货待确认'),
+      value: permissionAwareValue(canViewPurchaseSupplierDelivery.value, arrivalCount),
+      foot: permissionAwareText(canViewPurchaseSupplierDelivery.value, purchaseArrivalRows.value, '暂无到货待确认'),
       sideTop: '到货/入库',
-      sideValue: canViewSupplierDelivery.value ? `${formatNumber(arrivalCount)} 单` : '-',
-      sideBottom: canViewSupplierDelivery.value ? purchaseArrivalPreview(purchaseArrivalRows.value) : '缺少供应商发货查看权限',
+      sideValue: canViewPurchaseSupplierDelivery.value ? `${formatNumber(arrivalCount)} 单` : '-',
+      sideBottom: canViewPurchaseSupplierDelivery.value ? purchaseArrivalPreview(purchaseArrivalRows.value) : '缺少供应商发货查看权限',
       icon: Timer,
       tone: 'orange'
     },
@@ -746,11 +769,11 @@ const purchaseKpiCards = computed(() => {
     {
       key: 'purchase-exception',
       label: '采购异常',
-      value: permissionAwareValue(canViewSupplierDelivery.value, exceptionCount),
-      foot: permissionAwareText(canViewSupplierDelivery.value, purchaseExceptionRows.value, '暂无采购异常'),
+      value: permissionAwareValue(canViewPurchaseSupplierDelivery.value, exceptionCount),
+      foot: permissionAwareText(canViewPurchaseSupplierDelivery.value, purchaseExceptionRows.value, '暂无采购异常'),
       sideTop: '处理中',
-      sideValue: canViewSupplierDelivery.value ? `${formatNumber(exceptionCount)} 条` : '-',
-      sideBottom: canViewSupplierDelivery.value ? purchaseExceptionPreview(purchaseExceptionRows.value) : '缺少供应商发货查看权限',
+      sideValue: canViewPurchaseSupplierDelivery.value ? `${formatNumber(exceptionCount)} 条` : '-',
+      sideBottom: canViewPurchaseSupplierDelivery.value ? purchaseExceptionPreview(purchaseExceptionRows.value) : '缺少供应商发货查看权限',
       icon: Warning,
       tone: 'red'
     }
@@ -1008,11 +1031,95 @@ const qualityKpiCards = computed(() => {
   ]
 })
 
+const supplierProcessConfirmRows = computed(() => (
+  [...supplierPendingOrderRows.value, ...supplierAcceptedOrderRows.value]
+    .filter(item => item.hasPendingCancelConfirm)
+))
+const supplierPendingDeliveryRows = computed(() => supplierAcceptedOrderRows.value.filter(item => Number(item.pendingDeliveryQuantity || 0) > 0))
+
+const supplierKpiCards = computed(() => {
+  const pendingOrderCount = Number(supplierOverviewTotals.value.pendingOrder || supplierPendingOrderRows.value.length || 0)
+  const acceptedOrderCount = Number(supplierOverviewTotals.value.acceptedOrder || supplierAcceptedOrderRows.value.length || 0)
+  const pendingDeliveryCount = Number(supplierOverviewTotals.value.pendingDelivery || supplierPendingDeliveryRows.value.length || 0)
+  const processConfirmCount = Number(supplierOverviewTotals.value.processConfirm || supplierProcessConfirmRows.value.length || 0)
+  const exceptionCount = Number(supplierOverviewTotals.value.exception || supplierDeliveryExceptionRows.value.length || 0)
+
+  return [
+    {
+      key: 'supplier-pending-order',
+      label: '待接单采购订单',
+      value: permissionAwareValue(canViewSupplierPurchaseOrder.value, pendingOrderCount),
+      foot: permissionAwareText(canViewSupplierPurchaseOrder.value, supplierPendingOrderRows.value, '暂无待接单订单'),
+      sideTop: '待确认',
+      sideValue: canViewSupplierPurchaseOrder.value ? `${formatNumber(pendingOrderCount)} 单` : '-',
+      sideBottom: canViewSupplierPurchaseOrder.value ? supplierOrderPreview(supplierPendingOrderRows.value) : '缺少供应商订单权限',
+      icon: Tickets,
+      tone: 'blue'
+    },
+    {
+      key: 'supplier-pending-delivery',
+      label: '待发货订单',
+      value: permissionAwareValue(canViewSupplierPurchaseOrder.value, pendingDeliveryCount),
+      foot: permissionAwareText(canViewSupplierPurchaseOrder.value, supplierPendingDeliveryRows.value, '暂无待发货订单'),
+      sideTop: '剩余数量',
+      sideValue: canViewSupplierPurchaseOrder.value ? supplierPendingDeliveryQuantityPreview(supplierPendingDeliveryRows.value) : '-',
+      sideBottom: canViewSupplierPurchaseOrder.value ? supplierOrderPreview(supplierPendingDeliveryRows.value) : '缺少供应商订单权限',
+      icon: Promotion,
+      tone: 'orange'
+    },
+    {
+      key: 'supplier-process-confirm',
+      label: '撤单/改供确认',
+      value: permissionAwareValue(canViewSupplierPurchaseOrder.value, processConfirmCount),
+      foot: permissionAwareText(canViewSupplierPurchaseOrder.value, supplierProcessConfirmRows.value, '暂无需确认事项'),
+      sideTop: '采购发起',
+      sideValue: canViewSupplierPurchaseOrder.value ? `${formatNumber(processConfirmCount)} 条` : '-',
+      sideBottom: canViewSupplierPurchaseOrder.value ? supplierOrderPreview(supplierProcessConfirmRows.value) : '缺少供应商订单权限',
+      icon: Warning,
+      tone: 'red'
+    },
+    {
+      key: 'supplier-accepted-order',
+      label: '已接单跟进',
+      value: permissionAwareValue(canViewSupplierPurchaseOrder.value, acceptedOrderCount),
+      foot: permissionAwareText(canViewSupplierPurchaseOrder.value, supplierAcceptedOrderRows.value, '暂无已接单订单'),
+      sideTop: '进行中',
+      sideValue: canViewSupplierPurchaseOrder.value ? `${formatNumber(acceptedOrderCount)} 单` : '-',
+      sideBottom: canViewSupplierPurchaseOrder.value ? supplierOrderPreview(supplierAcceptedOrderRows.value) : '缺少供应商订单权限',
+      icon: TrendCharts,
+      tone: 'cyan'
+    },
+    {
+      key: 'supplier-delivery-exception',
+      label: '发货异常',
+      value: permissionAwareValue(canViewSupplierDeliveryException.value, exceptionCount),
+      foot: permissionAwareText(canViewSupplierDeliveryException.value, supplierDeliveryExceptionRows.value, '暂无发货异常'),
+      sideTop: '待沟通',
+      sideValue: canViewSupplierDeliveryException.value ? `${formatNumber(exceptionCount)} 条` : '-',
+      sideBottom: canViewSupplierDeliveryException.value ? supplierExceptionPreview(supplierDeliveryExceptionRows.value) : '缺少异常查看权限',
+      icon: RefreshRight,
+      tone: 'purple'
+    },
+    {
+      key: 'supplier-order-total',
+      label: '供应商订单',
+      value: permissionAwareValue(canViewSupplierPurchaseOrder.value, pendingOrderCount + acceptedOrderCount),
+      foot: canViewSupplierPurchaseOrder.value ? '按当前供应商账号汇总' : '缺少供应商订单权限',
+      sideTop: '可发货',
+      sideValue: canViewSupplierPurchaseOrder.value ? `${formatNumber(pendingDeliveryCount)} 单` : '-',
+      sideBottom: canViewSupplierDelivery.value ? '可进入供应商发货' : '按订单页继续处理',
+      icon: DataAnalysis,
+      tone: 'green'
+    }
+  ]
+})
+
 const businessKpiCards = computed(() => {
   if (showPurchaseWorkbench.value) return purchaseKpiCards.value
   if (showWarehouseWorkbench.value) return warehouseKpiCards.value
   if (showDesignWorkbench.value) return designKpiCards.value
   if (showQualityWorkbench.value) return qualityKpiCards.value
+  if (showSupplierWorkbench.value) return supplierKpiCards.value
   return kpiCards.value
 })
 
@@ -1179,6 +1286,33 @@ const quickEntries = computed(() => {
       domain: 'design',
       permission: 'designChange:apply:list',
       route: { path: '/designChange/apply' }
+    },
+    {
+      key: 'supplierOrder',
+      label: '采购订单',
+      icon: Tickets,
+      tone: 'blue',
+      domain: 'supplier',
+      permission: 'supplier:purchaseOrder:list',
+      route: { path: '/supplier/order' }
+    },
+    {
+      key: 'supplierDelivery',
+      label: '发货管理',
+      icon: Promotion,
+      tone: 'green',
+      domain: 'supplier',
+      permission: 'supplier:delivery:list',
+      route: { path: '/supplier/delivery' }
+    },
+    {
+      key: 'supplierDeliveryException',
+      label: '发货异常',
+      icon: Warning,
+      tone: 'red',
+      domain: 'supplier',
+      permission: 'supplier:delivery:list',
+      route: { path: '/supplier/deliveryException' }
     }
   ]
   const availableDefaults = defaultEntries.filter(item => canViewDefaultQuickEntry(item))
@@ -1298,7 +1432,56 @@ const allTodoRows = computed(() => {
       ]
     : []
 
-  return [...workflowRows, ...workOrderRows, ...designApprovalTodoRows, ...qualityTodoRows]
+  const supplierTodoRows = showSupplierWorkbench.value
+    ? [
+        ...supplierPendingOrderRows.value.map(item => ({
+          id: `supplier-order-accept-${item.id}`,
+          source: 'supplier_order_accept',
+          raw: item,
+          title: item.orderNo || '待接单采购订单',
+          meta: [item.moldNo, supplierOrderAmountText(item)].filter(Boolean).join(' · '),
+          activityText: supplierOrderActivityText(item, '采购已派单，请确认接单'),
+          label: '接单',
+          type: 'warning',
+          category: 'supplier'
+        })),
+        ...supplierPendingDeliveryRows.value.map(item => ({
+          id: `supplier-order-delivery-${item.id}`,
+          source: 'supplier_order_delivery',
+          raw: item,
+          title: item.orderNo || '待发货采购订单',
+          meta: [item.moldNo, `待发 ${formatNumber(item.pendingDeliveryQuantity)} 件`].filter(Boolean).join(' · '),
+          activityText: supplierOrderActivityText(item, '已接单，请按订单发货'),
+          label: '发货',
+          type: 'primary',
+          category: 'supplier'
+        })),
+        ...supplierProcessConfirmRows.value.map(item => ({
+          id: `supplier-process-confirm-${item.id}`,
+          source: 'supplier_process_confirm',
+          raw: item,
+          title: item.orderNo || '供应商确认事项',
+          meta: [item.moldNo, item.pendingProcessRequestReason || '采购发起加工状态确认'].filter(Boolean).join(' · '),
+          activityText: supplierOrderActivityText(item, '请确认是否已加工'),
+          label: '确认',
+          type: 'danger',
+          category: 'supplier'
+        })),
+        ...supplierDeliveryExceptionRows.value.map(item => ({
+          id: `supplier-delivery-exception-${item.id}`,
+          source: 'supplier_delivery_exception',
+          raw: item,
+          title: item.exceptionNo || item.deliveryNo || item.orderNo || '发货异常',
+          meta: [item.orderNo, item.reason || item.exceptionReason || item.statusLabel].filter(Boolean).join(' · '),
+          activityText: supplierExceptionActivityText(item),
+          label: '异常',
+          type: 'danger',
+          category: 'supplier'
+        }))
+      ]
+    : []
+
+  return [...workflowRows, ...workOrderRows, ...designApprovalTodoRows, ...qualityTodoRows, ...supplierTodoRows]
 })
 
 const visibleTodoRows = computed(() => allTodoRows.value.filter(item => canShowTodoItem(item)))
@@ -1315,6 +1498,7 @@ const todoTabs = computed(() => {
     { key: 'equipment', label: '设备' },
     { key: 'warehouse', label: '仓库' },
     { key: 'outbound', label: '出库' },
+    { key: 'supplier', label: '供应商' },
     { key: 'workflow', label: '流程' }
   ]
   return tabs.map(tab => ({
@@ -1347,6 +1531,7 @@ const actionSummaryRows = computed(() => {
     { key: 'purchase', label: '采购待办', count: todoCount('purchase'), mode: 'todo', tab: 'purchase' },
     { key: 'design', label: '设计审批', count: todoCount('design'), mode: 'todo', tab: 'design' },
     { key: 'quality', label: '品质待检', count: todoCount('quality'), mode: 'todo', tab: 'quality' },
+    { key: 'supplier', label: '供应商待办', count: todoCount('supplier'), mode: 'todo', tab: 'supplier' },
     { key: 'work_order', label: '工单排产', count: todoCount('work_order'), mode: 'todo', tab: 'work_order' },
     { key: 'abnormal', label: '异常处理', count: todoCount('abnormal'), mode: 'todo', tab: 'abnormal' },
     { key: 'activity', label: '近期动态', count: visibleActivityRows.value.length, mode: 'activity', tab: 'all' }
@@ -1500,6 +1685,31 @@ function normalizePurchaseOrderRow(source = {}) {
   }
 }
 
+function normalizeSupplierOrderRow(source = {}) {
+  const orderNo = source.orderNo ?? source.order_no ?? ''
+  const moldNo = source.moldNo ?? source.mold_no ?? ''
+  const partnerName = source.partnerName ?? source.partner_name ?? ''
+  const expectedDate = source.expectedDate ?? source.expected_date ?? ''
+  const supplierConfirmStatus = Number(source.supplierConfirmStatus ?? source.supplier_confirm_status ?? 0)
+  const pendingDeliveryQuantity = Number(source.pendingDeliveryQuantity ?? source.pending_delivery_quantity ?? 0)
+  const deliveryQuantity = Number(source.deliveryQuantity ?? source.delivery_quantity ?? 0)
+  return {
+    ...source,
+    id: source.id ?? orderNo,
+    title: orderNo || moldNo || '供应商采购订单',
+    orderNo,
+    moldNo,
+    partnerName,
+    expectedDate,
+    supplierConfirmStatus,
+    pendingDeliveryQuantity,
+    deliveryQuantity,
+    totalAmount: source.totalAmount ?? source.total_amount ?? '',
+    hasPendingCancelConfirm: Boolean(source.hasPendingCancelConfirm ?? source.has_pending_cancel_confirm),
+    pendingProcessRequestReason: source.pendingProcessRequestReason ?? source.pending_process_request_reason ?? ''
+  }
+}
+
 function normalizePurchaseExceptionRow(source = {}) {
   const orderNo = source.purchaseOrderNo ?? source.purchase_order_no ?? ''
   const materialName = source.materialName ?? source.material_name ?? ''
@@ -1521,6 +1731,23 @@ function normalizePurchaseDeliveryRow(source = {}) {
     title: deliveryNo || orderNo || partnerName || '发货单',
     subtitle: [partnerName, orderNo].filter(Boolean).join(' / '),
     pendingArrivalQty: Number(source.pendingArrivalQty ?? source.pending_arrival_qty ?? 0)
+  }
+}
+
+function normalizeSupplierDeliveryExceptionRow(source = {}) {
+  const exceptionNo = source.exceptionNo ?? source.exception_no ?? ''
+  const deliveryNo = source.deliveryNo ?? source.delivery_no ?? ''
+  const orderNo = source.purchaseOrderNo ?? source.purchase_order_no ?? source.orderNo ?? source.order_no ?? ''
+  const reason = source.reason ?? source.exceptionReason ?? source.exception_reason ?? source.description ?? ''
+  return {
+    ...source,
+    id: source.id ?? exceptionNo ?? deliveryNo ?? orderNo,
+    title: exceptionNo || deliveryNo || orderNo || '发货异常',
+    exceptionNo,
+    deliveryNo,
+    orderNo,
+    reason,
+    statusLabel: source.statusLabel ?? source.status_label ?? ''
   }
 }
 
@@ -1607,6 +1834,43 @@ function purchaseArrivalPreview(rows = []) {
 function purchaseExceptionPreview(rows = []) {
   const types = [...new Set(rows.map(item => item.exceptionType).filter(Boolean))]
   return types.length ? types.slice(0, 2).join('、') : '退回、少货、破损等异常'
+}
+
+function supplierOrderPreview(rows = [], fallback = '按供应商订单跟进') {
+  const texts = rows
+    .slice(0, 2)
+    .map(item => [item.orderNo || item.title, item.moldNo].filter(Boolean).join(' / '))
+    .filter(Boolean)
+  return texts.length ? `${texts.join('、')}${rows.length > 2 ? ' 等' : ''}` : fallback
+}
+
+function supplierOrderAmountText(item = {}) {
+  const amount = Number(item.totalAmount)
+  return Number.isFinite(amount) && amount > 0 ? `金额 ${formatNumber(amount)}` : ''
+}
+
+function supplierPendingDeliveryQuantityPreview(rows = []) {
+  const quantity = rows.reduce((total, item) => total + Number(item.pendingDeliveryQuantity || 0), 0)
+  return quantity > 0 ? `${formatNumber(quantity)} 件` : '按订单剩余可发统计'
+}
+
+function supplierExceptionPreview(rows = []) {
+  const texts = rows
+    .slice(0, 2)
+    .map(item => item.reason || item.statusLabel || item.title)
+    .filter(Boolean)
+  return texts.length ? texts.join('、') : '等待供应商确认或沟通'
+}
+
+function supplierOrderActivityText(item = {}, fallback = '请及时处理') {
+  const expectedText = formatTime(item.expectedDate)
+  return expectedText !== '-' ? `${fallback} · 预计到货 ${expectedText}` : fallback
+}
+
+function supplierExceptionActivityText(item = {}) {
+  const time = item.createTime || item.create_time || item.updatedAt || item.updated_at
+  const timeText = formatTime(time)
+  return `${item.statusLabel || '异常待处理'}${timeText !== '-' ? ` · ${timeText}` : ''}`
 }
 
 function isDesignFirstUploadRow(row = {}) {
@@ -1895,7 +2159,8 @@ function resolveQuickEntryDomain(entry = {}) {
     entry.route?.name
   ].filter(Boolean).join(' ').toLowerCase()
 
-  if (isPurchaseBusinessType(text) || ['采购', '物料', '供应商'].some(keyword => text.includes(keyword))) return 'purchase'
+  if (text.includes('supplier:') || text.includes('/supplier/') || ['供应商', '供应商门户'].some(keyword => text.includes(keyword))) return 'supplier'
+  if (isPurchaseBusinessType(text) || ['采购', '物料'].some(keyword => text.includes(keyword))) return 'purchase'
   if (['设计', '设变'].some(keyword => text.includes(keyword)) || text.includes('design')) return 'design'
   if (
     text.includes('abnormal') ||
@@ -2030,6 +2295,7 @@ function resolveReminderDomain(item) {
   if (businessType.includes('warehouse') || item.category === 'warehouse') return 'warehouse'
   if (businessType.includes('outbound') || item.category === 'outbound') return 'outbound'
   if (businessType.includes('equipment') || item.category === 'equipment') return 'equipment'
+  if (businessType.includes('supplier') || item.category === 'supplier' || String(item.source || '').startsWith('supplier_')) return 'supplier'
   if (
     businessType.includes('abnormal') ||
     businessType.includes('exception') ||
@@ -2080,7 +2346,8 @@ function operationBusinessText(item = {}) {
 
 function resolveOperationDomain(item = {}) {
   const text = operationBusinessText(item)
-  if (isPurchaseBusinessType(text) || ['采购', '物料', '供应商'].some(keyword => text.includes(keyword))) return 'purchase'
+  if (text.includes('supplier:') || text.includes('/supplier/') || ['供应商', '供应商门户'].some(keyword => text.includes(keyword))) return 'supplier'
+  if (isPurchaseBusinessType(text) || ['采购', '物料'].some(keyword => text.includes(keyword))) return 'purchase'
   if (text.includes('quality') || ['质检', '质量'].some(keyword => text.includes(keyword))) return 'quality'
   if (
     text.includes('abnormal') ||
@@ -2115,6 +2382,7 @@ function canViewOperationItem(item) {
   if (domain === 'warehouse') return canViewReminderDomain('warehouse')
   if (domain === 'equipment') return canViewReminderDomain('equipment')
   if (domain === 'outbound') return canViewReminderDomain('outbound')
+  if (domain === 'supplier') return canViewReminderDomain('supplier')
   return item.type === 'message' ? canViewMessage.value : canViewTodo.value
 }
 
@@ -2140,6 +2408,7 @@ function canViewWorkbenchDomain(domain) {
   if (domain === 'warehouse') return hasWarehouseResponsibility.value
   if (domain === 'equipment') return hasEquipmentResponsibility.value
   if (domain === 'outbound') return hasOutboundResponsibility.value || hasWarehouseResponsibility.value
+  if (domain === 'supplier') return hasSupplierResponsibility.value
   return !hasExplicitWorkbenchResponsibility.value
 }
 
@@ -2154,6 +2423,7 @@ function reminderDomainLabel(domain) {
     equipment: '设备待办',
     outbound: '出库待办',
     design: '设计待办',
+    supplier: '供应商待办',
     workflow: '流程待办'
   }[domain] || '待办'
 }
@@ -2465,7 +2735,11 @@ function shouldAcknowledgeWorkbenchTodoOnView(item) {
     'design_order',
     'quality_work_order',
     'quality_inventory',
-    'quality_exception'
+    'quality_exception',
+    'supplier_order_accept',
+    'supplier_order_delivery',
+    'supplier_process_confirm',
+    'supplier_delivery_exception'
   ].includes(item?.source)
 }
 
@@ -2818,6 +3092,14 @@ function openTodo(item) {
     navigate({ path: '/scheduling/planning/exception-center', query: { sourceType: 'quality', exceptionId: item.raw?.id } })
     return
   }
+  if (['supplier_order_accept', 'supplier_order_delivery', 'supplier_process_confirm'].includes(item?.source)) {
+    navigate({ path: '/supplier/order', query: { orderNo: item.raw?.orderNo || item.title } })
+    return
+  }
+  if (item?.source === 'supplier_delivery_exception') {
+    navigate({ path: '/supplier/deliveryException' })
+    return
+  }
   openTodoProcess(item)
 }
 
@@ -2973,7 +3255,10 @@ async function loadWorkbench(options = {}) {
       qualityInventoryResult,
       qualityExceptionResult,
       qualityPartCheckResult,
-      qualityMaterialCheckResult
+      qualityMaterialCheckResult,
+      supplierPendingOrderResult,
+      supplierAcceptedOrderResult,
+      supplierDeliveryExceptionResult
     ] = await Promise.allSettled([
       canViewTodo.value ? getMyTodoList({ pageNum: 1, pageSize: 50 }) : Promise.resolve(null),
       canViewMessage.value ? listMessage({ pageNum: 1, pageSize: 1, readStatus: 'unread' }) : Promise.resolve(null),
@@ -2987,13 +3272,13 @@ async function loadWorkbench(options = {}) {
       showPurchaseWorkbench.value && canViewPurchaseOrder.value
         ? listPurchaseOrder({ pageNum: 1, pageSize: 5, status: 3 })
         : Promise.resolve(null),
-      showPurchaseWorkbench.value && canViewSupplierDelivery.value
+      showPurchaseWorkbench.value && canViewPurchaseSupplierDelivery.value
         ? listPurchaseSupplierDelivery({ pageNum: 1, pageSize: 5, status: 'shipping' })
         : Promise.resolve(null),
-      showPurchaseWorkbench.value && canViewSupplierDelivery.value
+      showPurchaseWorkbench.value && canViewPurchaseSupplierDelivery.value
         ? listPurchaseArrivalConfirm({ pageNum: 1, pageSize: 5, arrivalStatus: 'pending_arrival_confirm' })
         : Promise.resolve(null),
-      showPurchaseWorkbench.value && canViewSupplierDelivery.value
+      showPurchaseWorkbench.value && canViewPurchaseSupplierDelivery.value
         ? listPurchaseSupplierDeliveryException({ pageNum: 1, pageSize: 5, processStatus: 'processing' })
         : Promise.resolve(null),
       showWarehouseWorkbench.value && canViewMaterialInbound.value
@@ -3034,6 +3319,15 @@ async function loadWorkbench(options = {}) {
         : Promise.resolve(null),
       showQualityWorkbench.value && canViewMaterialCheck.value
         ? listMaterialCheckRecord({ pageNum: 1, pageSize: 20 })
+        : Promise.resolve(null),
+      showSupplierWorkbench.value && canViewSupplierPurchaseOrder.value
+        ? listSupplierPurchaseOrder({ pageNum: 1, pageSize: 20, supplierConfirmStatus: 0 })
+        : Promise.resolve(null),
+      showSupplierWorkbench.value && canViewSupplierPurchaseOrder.value
+        ? listSupplierPurchaseOrder({ pageNum: 1, pageSize: 20, supplierConfirmStatus: 1 })
+        : Promise.resolve(null),
+      showSupplierWorkbench.value && canViewSupplierDeliveryException.value
+        ? listSupplierDeliveryException({ pageNum: 1, pageSize: 20 })
         : Promise.resolve(null)
     ])
 
@@ -3061,6 +3355,9 @@ async function loadWorkbench(options = {}) {
     const qualityExceptionRes = qualityExceptionResult.status === 'fulfilled' ? qualityExceptionResult.value : null
     const qualityPartCheckRes = qualityPartCheckResult.status === 'fulfilled' ? qualityPartCheckResult.value : null
     const qualityMaterialCheckRes = qualityMaterialCheckResult.status === 'fulfilled' ? qualityMaterialCheckResult.value : null
+    const supplierPendingOrderRes = supplierPendingOrderResult.status === 'fulfilled' ? supplierPendingOrderResult.value : null
+    const supplierAcceptedOrderRes = supplierAcceptedOrderResult.status === 'fulfilled' ? supplierAcceptedOrderResult.value : null
+    const supplierDeliveryExceptionRes = supplierDeliveryExceptionResult.status === 'fulfilled' ? supplierDeliveryExceptionResult.value : null
 
     const workflowTodoCount = resolveTotal(todoRes)
     const unreadCount = resolveTotal(unreadRes)
@@ -3088,6 +3385,9 @@ async function loadWorkbench(options = {}) {
     qualityExceptionRows.value = (qualityExceptionRes?.rows || []).map(normalizeQualityExceptionRow)
     qualityPartCheckRows.value = (qualityPartCheckRes?.rows || []).map(normalizeQualityCheckRow)
     qualityMaterialCheckRows.value = (qualityMaterialCheckRes?.rows || []).map(normalizeQualityCheckRow)
+    supplierPendingOrderRows.value = (supplierPendingOrderRes?.rows || []).map(normalizeSupplierOrderRow)
+    supplierAcceptedOrderRows.value = (supplierAcceptedOrderRes?.rows || []).map(normalizeSupplierOrderRow)
+    supplierDeliveryExceptionRows.value = (supplierDeliveryExceptionRes?.rows || []).map(normalizeSupplierDeliveryExceptionRow)
     purchaseOverviewTotals.value = {
       follow: resolveTotal(purchaseFollowRes),
       inbound: resolveTotal(purchaseInboundRes),
@@ -3113,6 +3413,13 @@ async function loadWorkbench(options = {}) {
       exception: resolveTotal(qualityExceptionRes),
       partCheck: resolveTotal(qualityPartCheckRes),
       materialCheck: resolveTotal(qualityMaterialCheckRes)
+    }
+    supplierOverviewTotals.value = {
+      pendingOrder: resolveTotal(supplierPendingOrderRes),
+      acceptedOrder: resolveTotal(supplierAcceptedOrderRes),
+      pendingDelivery: supplierPendingDeliveryRows.value.length,
+      processConfirm: supplierProcessConfirmRows.value.length,
+      exception: resolveTotal(supplierDeliveryExceptionRes)
     }
     stats.value = {
       todoCount: workflowTodoCount,

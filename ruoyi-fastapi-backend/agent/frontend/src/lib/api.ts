@@ -724,12 +724,13 @@ export async function sendMessage(
   sessionId: string,
   content: string,
   attachments: AttachmentRef[] = [],
+  activeRoleKey?: string | null,
 ): Promise<AgentMessageResponse> {
   return requestJson<AgentMessageResponse>(
     `/api/sessions/${sessionId}/messages`,
     {
       method: "POST",
-      body: JSON.stringify({ content, attachments }),
+      body: JSON.stringify({ content, attachments, activeRoleKey: activeRoleKey || undefined }),
     },
     { timeoutMs: AGENT_MESSAGE_TIMEOUT_MS },
   );

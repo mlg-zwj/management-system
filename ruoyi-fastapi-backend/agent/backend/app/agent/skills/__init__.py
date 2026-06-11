@@ -17,6 +17,10 @@ from backend.app.agent.skills.warehouse_query import (
     run_warehouse_query_skill,
     warehouse_list_result,
 )
+from backend.app.agent.skills.scheduling_query import (
+    build_scheduling_query_request,
+    run_scheduling_query_skill,
+)
 from backend.app.agent.skills.erp_context import (
     normalize_erp_context,
     run_erp_context_skill,
@@ -40,6 +44,7 @@ __all__ = [
     "available_skill_tools",
     "available_procurement_action_specs",
     "build_procurement_query_request",
+    "build_scheduling_query_request",
     "build_outsource_query_request",
     "build_warehouse_query_request",
     "build_skill_router_system_prompt",
@@ -51,6 +56,7 @@ __all__ = [
     "run_procurement_approval_query",
     "run_procurement_action_skill",
     "run_procurement_query_skill",
+    "run_scheduling_query_skill",
     "run_outsource_query_skill",
     "run_warehouse_query_skill",
     "run_purchase_approval_action",

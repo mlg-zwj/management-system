@@ -32,6 +32,7 @@ QUERY_SKILL = "procurement_query"
 OUTSOURCE_QUERY_SKILL = "outsource_query"
 WAREHOUSE_MOLD_QUERY_SKILL = "warehouse_mold_query"
 WAREHOUSE_PART_QUERY_SKILL = "warehouse_part_query"
+SCHEDULING_QUERY_SKILL = "scheduling_query"
 BUYER_ACTION_SKILLS = frozenset(
     {
         _action("dispatch_quote"),
@@ -253,8 +254,8 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
         aliases=frozenset({"production_user", "scheduling_user", "scheduler"}),
         focus="处理排产计划、交期影响、产能协调和生产需求确认。",
         boundaries=(
-            "不直接修改采购订单、库存或供应商状态。",
-            "涉及主业务状态时必须回到 ERP 权威流程。",
+            "只处理排产计划、生产工单、产能、工序、机台和交期相关事项。",
+            "涉及主业务状态写入时必须回到 ERP 权威流程。",
         ),
         workbench_layout="planning_overview",
         capabilities={
@@ -265,10 +266,11 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
             "supplierOrders": False,
             "moldZipUpload": True,
             "workOrderGeneration": True,
+            "schedulingQuery": True,
             "proactiveConversation": True,
             "workbenchLayout": "planning_overview",
         },
-        allowed_skills=frozenset({QUERY_SKILL, FOLLOWUP_ACTION_SKILL}),
+        allowed_skills=frozenset({SCHEDULING_QUERY_SKILL}),
         proactive_topics=("delivery_risk", "capacity_conflict", "schedule_followup"),
     ),
     AgentRoleProfile(
