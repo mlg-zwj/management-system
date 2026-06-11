@@ -1,4 +1,7 @@
-from fastapi import APIRouter, Depends, Query
+import json
+
+from fastapi import APIRouter, Depends, Query, Request
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from config.get_db import get_db
 from common.vo import ResponseBaseModel
@@ -16,13 +19,36 @@ from utils.response_util import ResponseUtil
 workflow_controller = APIRouterPro(prefix='/workflow', tags=['审批管理'])
 
 
+class WorkbenchReminderAckModel(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    signature: str
+    item_keys: list[str] = Field(default_factory=list, alias='itemKeys')
+
+
+def _decode_workbench_reminder_ack(value) -> dict:
+    if isinstance(value, bytes):
+        value = value.decode('utf-8', errors='ignore')
+    if not value:
+        return {}
+    try:
+        payload = json.loads(value)
+        return payload if isinstance(payload, dict) else {'signature': str(value)}
+    except Exception:
+        return {'signature': str(value)}
+
+
+def _split_workbench_reminder_item_keys(value: str | None) -> list[str]:
+    return [item.strip() for item in str(value or '').split(',') if item.strip()]
+
+
 @workflow_controller.get('/process/list', response_model=ResponseBaseModel)
 async def list_process_definition(
     query: ProcessDefinitionPageQueryModel = Depends(),
     db: AsyncSession = Depends(get_db)
 ):
     result = await WorkflowService.get_process_definition_list_services(db, query)
-    return ResponseUtil.success(rows=result.rows)
+    return ResponseUtil.success(model_content=result)
 
 
 @workflow_controller.get('/process/{process_id}', response_model=ResponseBaseModel)
@@ -144,7 +170,48 @@ async def get_my_todo_list(
     result = await WorkflowService.get_my_todo_list_services(
         db, query, current_user.user.user_id
     )
-    return ResponseUtil.success(rows=result.rows)
+    return ResponseUtil.success(model_content=result)
+
+
+@workflow_controller.get('/workbenchReminder/ack', response_model=ResponseBaseModel)
+async def get_workbench_reminder_ack(
+    request: Request,
+    signature: str = Query(default=''),
+    item_keys: str = Query(default='', alias='itemKeys'),
+    current_user: CurrentUserModel = Depends(LoginService.get_current_user)
+):
+    user_id = current_user.user.user_id
+    redis_key = f'workflow:workbench_reminder_ack:{user_id}'
+    stored_payload = _decode_workbench_reminder_ack(await request.app.state.redis.get(redis_key))
+    stored_signature = str(stored_payload.get('signature') or '')
+    stored_item_keys = set(stored_payload.get('itemKeys') or stored_payload.get('item_keys') or [])
+    current_item_keys = set(_split_workbench_reminder_item_keys(item_keys))
+    acknowledged = bool(signature and stored_signature == signature)
+    if current_item_keys and stored_item_keys and current_item_keys.issubset(stored_item_keys):
+        acknowledged = True
+    return ResponseUtil.success(data={
+        'acknowledged': acknowledged,
+        'signature': stored_signature,
+        'itemKeys': list(stored_item_keys)
+    })
+
+
+@workflow_controller.post('/workbenchReminder/ack', response_model=ResponseBaseModel)
+async def acknowledge_workbench_reminder(
+    payload: WorkbenchReminderAckModel,
+    request: Request,
+    current_user: CurrentUserModel = Depends(LoginService.get_current_user)
+):
+    signature = (payload.signature or '').strip()
+    if not signature:
+        return ResponseUtil.error(msg='待办提醒签名不能为空')
+    user_id = current_user.user.user_id
+    redis_key = f'workflow:workbench_reminder_ack:{user_id}'
+    await request.app.state.redis.set(redis_key, json.dumps({
+        'signature': signature,
+        'itemKeys': payload.item_keys,
+    }, ensure_ascii=False))
+    return ResponseUtil.success(data={'acknowledged': True})
 
 
 @workflow_controller.get('/myApplication', response_model=ResponseBaseModel)
@@ -156,7 +223,7 @@ async def get_my_application_list(
     result = await WorkflowService.get_my_application_list_services(
         db, query, current_user.user.user_id
     )
-    return ResponseUtil.success(rows=result.rows)
+    return ResponseUtil.success(model_content=result)
 
 
 @workflow_controller.get('/records/{instance_id}', response_model=ResponseBaseModel)

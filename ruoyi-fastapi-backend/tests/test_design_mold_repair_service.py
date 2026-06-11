@@ -55,12 +55,36 @@ fastapi_stub = types.ModuleType('fastapi')
 fastapi_stub.UploadFile = object
 sys.modules['fastapi'] = fastapi_stub
 
+mold_repair_toolkit_stub = types.ModuleType('mold_repair_toolkit')
+compare_runner_stub = types.ModuleType('mold_repair_toolkit.compare_runner')
+compare_runner_stub.CHANGE_TYPE_LABELS = {
+    '修改': '修改',
+    '添加': '添加',
+    '删除': '删除',
+}
+compare_runner_stub.extract_factory_model = lambda filename: Path(filename).stem.split('-修改')[0]
+compare_runner_stub.run_mold_repair_compare = lambda *args, **kwargs: {}
+sys.modules['mold_repair_toolkit'] = mold_repair_toolkit_stub
+sys.modules['mold_repair_toolkit.compare_runner'] = compare_runner_stub
+
+production_exception_service_stub = types.ModuleType('module_admin.service.production_exception_service')
+
+
+class _ProductionExceptionService:
+    @classmethod
+    async def add_production_exception_services(cls, db, payload):
+        return {'id': 0}
+
+
+production_exception_service_stub.ProductionExceptionService = _ProductionExceptionService
+sys.modules['module_admin.service.production_exception_service'] = production_exception_service_stub
+
 from module_admin.service.design_mold_repair_service import DesignMoldRepairService
 
 
 class DesignMoldRepairServiceTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_process_upload_passes_original_filename_mold_no_to_compare_runner(self):
-        upload_file = types.SimpleNamespace(filename='M250237-P9-修改.dxf')
+        upload_file = types.SimpleNamespace(filename='6ac8d9a56c0b4b21b10305dca89ba615_M250237-P9-修改.dxf')
 
         def fake_compare(new_dxf, old_dir, output_root, skip_vision=False, factory_model=None):
             return {
@@ -101,10 +125,12 @@ class DesignMoldRepairServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(compare_runner.call_args.args[3], True)
         self.assertEqual(compare_runner.call_args.args[4], 'M250237-P9')
         self.assertEqual(result.factory_model, 'M250237-P9')
+        self.assertEqual(result.file_name, 'M250237-P9-修改.dxf')
 
-    async def test_create_exceptions_uses_original_mold_no_and_front_part_no(self):
+    async def test_create_exceptions_keeps_item_rows_and_cleans_uuid_prefix(self):
         report = {
-            'factory_model': 'M250237-P9',
+            'factory_model': '6ac8d9a56c0b4b21b10305dca89ba615_M250237-P9-_',
+            'summary': {'修改': 1, '添加': 0, '删除': 0},
             'items': [
                 {
                     'part_key': 'U2-0A2-M250237-P9',
@@ -123,7 +149,7 @@ class DesignMoldRepairServiceTestCase(unittest.IsolatedAsyncioTestCase):
             created = await DesignMoldRepairService._create_exceptions(
                 db=object(),
                 report=report,
-                file_name='M250237-P9-修改.dxf',
+                file_name='6ac8d9a56c0b4b21b10305dca89ba615_M250237-P9-修改.dxf',
                 owner_user='admin',
             )
 
@@ -131,10 +157,16 @@ class DesignMoldRepairServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload.mold_no, 'M250237-P9')
         self.assertEqual(payload.part_no, 'U2-0A2')
         self.assertEqual(payload.part_id, 'U2-0A2')
+        self.assertEqual(payload.object_type, 'part')
         self.assertEqual(payload.object_no, 'U2-0A2')
+        self.assertEqual(payload.related_doc_type, 'design_upload')
+        self.assertEqual(payload.related_doc_no, 'M250237-P9-修改.dxf')
+        self.assertEqual(payload.affected_qty, 1)
         self.assertEqual(created[0]['partNo'], 'U2-0A2')
+        self.assertEqual(len(created), 1)
         self.assertIn('模号 M250237-P9', payload.description)
-        self.assertIn('零件 U2-0A2-M250237-P9', payload.description)
+        self.assertIn('来源文件：M250237-P9-修改.dxf', payload.description)
+        self.assertIn('U2-0A2-M250237-P9', payload.description)
 
 
 if __name__ == '__main__':

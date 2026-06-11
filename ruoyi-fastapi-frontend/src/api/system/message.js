@@ -1,6 +1,5 @@
 import request from '@/utils/request'
 
-// 查询统一消息列表
 export function listMessage(query) {
   return request({
     url: '/system/message/list',
@@ -9,7 +8,6 @@ export function listMessage(query) {
   })
 }
 
-// 查询统一消息详情
 export function getMessageDetail(query) {
   return request({
     url: '/system/message/detail',
@@ -18,7 +16,6 @@ export function getMessageDetail(query) {
   })
 }
 
-// 标记消息已读
 export function markMessageRead(data) {
   return request({
     url: '/system/message/read',
@@ -27,10 +24,16 @@ export function markMessageRead(data) {
   })
 }
 
-// 全部标记已读
 export function markAllMessageRead() {
   return request({
     url: '/system/message/readAll',
     method: 'put'
+  })
+}
+
+export function hardDeleteMessage(ids) {
+  return request({
+    url: '/system/message/hardDelete/' + ids,
+    method: 'delete'
   })
 }

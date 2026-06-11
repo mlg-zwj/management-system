@@ -9,6 +9,7 @@ from module_admin.entity.vo.workflow_vo import (
     NodeDefinitionModel, ProcessInstanceModel, ProcessInstancePageQueryModel,
     ApprovalRecordModel, TodoTaskModel, TodoTaskPageQueryModel, StartProcessModel, ApproveModel
 )
+from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.dao.workflow_dao import WorkflowDao
 from module_admin.service.purchase_approval_hook_service import PurchaseApprovalHookService
 from utils.common_util import CamelCaseUtil
@@ -36,8 +37,8 @@ class WorkflowService:
             return None
         nodes = await WorkflowDao.get_node_definitions_by_process_id(db, process_id)
         return {
-            'process': CamelCaseUtil.transform_to_camel(process),
-            'nodes': [CamelCaseUtil.transform_to_camel(n) for n in nodes]
+            'process': CamelCaseUtil.transform_result(process),
+            'nodes': [CamelCaseUtil.transform_result(n) for n in nodes]
         }
 
     @classmethod
@@ -231,6 +232,7 @@ class WorkflowService:
             comment=approve_data.comment,
             action_time=datetime.now()
         )
+        await cls._ensure_business_todo_valid(db, instance)
         await WorkflowDao.add_approval_record(db, record)
         task.status = 'completed'
         await WorkflowDao.update_todo_task(db, task)
@@ -240,6 +242,33 @@ class WorkflowService:
             await cls._handle_reject(db, instance)
         elif approve_data.action == 'transfer':
             await cls._handle_transfer(db, instance, task, approve_data.transfer_to, user_id)
+
+    @classmethod
+    async def _ensure_business_todo_valid(cls, db: AsyncSession, instance: ProcessInstance) -> None:
+        if instance.business_type != 'purchase_request':
+            return
+        purchase_request = await PurchaseRequestDao.get_purchase_request_base_by_id(db, int(instance.business_id))
+        request_status = None if not purchase_request else purchase_request.get('status')
+        try:
+            request_status = int(request_status) if request_status is not None else None
+        except (TypeError, ValueError):
+            request_status = None
+        if not purchase_request or request_status != 0:
+            await WorkflowDao.cancel_pending_processes_by_business(
+                db,
+                'purchase_request',
+                [int(instance.business_id)],
+            )
+            raise ValueError('采购申请不存在或已失效，待办已自动清理，请刷新页面')
+
+    @classmethod
+    async def cancel_business_processes_services(
+        cls,
+        db: AsyncSession,
+        business_type: str,
+        business_ids: list[int],
+    ) -> None:
+        await WorkflowDao.cancel_pending_processes_by_business(db, business_type, business_ids)
 
     @classmethod
     async def _handle_approve(cls, db: AsyncSession, instance: ProcessInstance, task: TodoTask):
@@ -382,7 +411,7 @@ class WorkflowService:
     @classmethod
     async def get_approval_records_services(cls, db: AsyncSession, instance_id: int) -> list:
         records = await WorkflowDao.get_approval_records_by_instance_id(db, instance_id)
-        return [CamelCaseUtil.transform_to_camel(r) for r in records]
+        return [CamelCaseUtil.transform_result(r) for r in records]
 
     @classmethod
     async def get_process_instance_detail_services(cls, db: AsyncSession, instance_id: int) -> dict:
@@ -391,6 +420,6 @@ class WorkflowService:
             return None
         records = await WorkflowDao.get_approval_records_by_instance_id(db, instance_id)
         return {
-            'instance': CamelCaseUtil.transform_to_camel(instance),
-            'records': [CamelCaseUtil.transform_to_camel(r) for r in records]
+            'instance': CamelCaseUtil.transform_result(instance),
+            'records': [CamelCaseUtil.transform_result(r) for r in records]
         }

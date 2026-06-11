@@ -113,7 +113,7 @@ async def get_purchase_workbench_split_detail(
     '/split/confirm',
     summary='Confirm split workbench result and save decision groups',
     response_model=DataResponseModel[PurchaseDecisionSplitSubmitResultModel],
-    dependencies=[UserInterfaceAuthDependency('purchase:order:add')],
+    dependencies=[UserInterfaceAuthDependency('purchase:workbench:list')],
 )
 async def confirm_purchase_workbench_split(
     request: Request,

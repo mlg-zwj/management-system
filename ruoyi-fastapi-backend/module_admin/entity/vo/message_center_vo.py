@@ -5,77 +5,79 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 
+MessageSource = Literal[
+    'notice',
+    'todo',
+    'purchase_request',
+    'purchase_order',
+    'material_inbound',
+    'bom_pending_purchase',
+]
+
+
 class MessageCenterItemModel(BaseModel):
-    """
-    统一消息中心项模型
-    """
+    """Unified message center row."""
 
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
-    message_source: Literal[
-        'notice', 'todo', 'purchase_request', 'purchase_order', 'material_inbound', 'bom_pending_purchase'
-    ] = Field(
-        default='notice', description='消息来源'
-    )
-    message_id: int = Field(description='消息ID')
-    title: str = Field(description='消息标题')
-    content: str | None = Field(default=None, description='消息内容')
-    content_preview: str | None = Field(default=None, description='消息摘要')
-    message_type: str = Field(description='消息类型')
-    message_type_label: str = Field(description='消息类型文案')
-    notice_type: str | None = Field(default=None, description='原始通知类型')
-    business_type: str | None = Field(default=None, description='业务类型')
-    business_id: int | None = Field(default=None, description='业务ID')
-    business_no: str | None = Field(default=None, description='业务单号')
-    module_name: str | None = Field(default=None, description='业务模块')
-    operation_type: str | None = Field(default=None, description='操作类型编码')
-    operation_type_label: str | None = Field(default=None, description='操作类型文案')
-    operator_name: str | None = Field(default=None, description='操作人员')
-    operation_status: str | None = Field(default=None, description='业务状态编码')
-    operation_status_label: str | None = Field(default=None, description='业务状态文案')
-    action_code: str | None = Field(default=None, description='可执行动作编码')
-    route_path: str | None = Field(default=None, description='跳转路径')
-    route_query: dict[str, Any] | None = Field(default=None, description='跳转参数')
-    action_label: str | None = Field(default=None, description='动作文案')
-    supports_read: bool = Field(default=True, description='是否支持已读操作')
-    read_flag: bool = Field(default=False, description='是否已读')
-    read_time: datetime | None = Field(default=None, description='已读时间')
-    create_by: str | None = Field(default=None, description='创建人')
-    create_time: datetime | None = Field(default=None, description='创建时间')
-    status: str | None = Field(default=None, description='状态')
-    remark: str | None = Field(default=None, description='备注')
+    message_source: MessageSource = Field(default='notice', description='Message source')
+    message_id: int = Field(description='Message ID')
+    title: str = Field(description='Message title')
+    content: str | None = Field(default=None, description='Message content')
+    content_preview: str | None = Field(default=None, description='Message preview')
+    message_type: str = Field(description='Message type')
+    message_type_label: str = Field(description='Message type label')
+    notice_type: str | None = Field(default=None, description='Original notice type')
+    business_type: str | None = Field(default=None, description='Business type')
+    business_id: int | None = Field(default=None, description='Business ID')
+    business_no: str | None = Field(default=None, description='Business no')
+    module_name: str | None = Field(default=None, description='Module name')
+    operation_type: str | None = Field(default=None, description='Operation type')
+    operation_type_label: str | None = Field(default=None, description='Operation type label')
+    operator_name: str | None = Field(default=None, description='Operator name')
+    operation_status: str | None = Field(default=None, description='Operation status')
+    operation_status_label: str | None = Field(default=None, description='Operation status label')
+    action_code: str | None = Field(default=None, description='Action code')
+    route_path: str | None = Field(default=None, description='Route path')
+    route_query: dict[str, Any] | None = Field(default=None, description='Route query')
+    action_label: str | None = Field(default=None, description='Action label')
+    supports_read: bool = Field(default=True, description='Supports read operation')
+    read_flag: bool = Field(default=False, description='Read flag')
+    read_time: datetime | None = Field(default=None, description='Read time')
+    create_by: str | None = Field(default=None, description='Created by')
+    create_time: datetime | None = Field(default=None, description='Created time')
+    status: str | None = Field(default=None, description='Status')
+    remark: str | None = Field(default=None, description='Remark')
 
 
 class MessageCenterPageQueryModel(BaseModel):
-    """
-    消息中心分页查询模型
-    """
+    """Message center page query."""
 
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
-    page_num: int = Field(default=1, description='当前页码')
-    page_size: int = Field(default=10, description='每页记录数')
-    keyword: str | None = Field(default=None, description='关键字')
-    message_type: str | None = Field(default=None, description='消息类型')
-    read_status: Literal['all', 'read', 'unread'] | None = Field(default='all', description='已读状态')
+    page_num: int = Field(default=1, description='Page number')
+    page_size: int = Field(default=10, description='Page size')
+    keyword: str | None = Field(default=None, description='Keyword')
+    message_type: str | None = Field(default=None, description='Message type')
+    read_status: Literal['all', 'read', 'unread'] | None = Field(default='all', description='Read status')
 
 
 class MessageCenterDetailQueryModel(BaseModel):
-    """
-    消息中心详情查询模型
-    """
+    """Message center detail query."""
 
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
-    message_source: Literal[
-        'notice', 'todo', 'purchase_request', 'purchase_order', 'material_inbound', 'bom_pending_purchase'
-    ] = Field(
-        default='notice', description='消息来源'
-    )
-    message_id: int = Field(description='消息ID')
+    message_source: MessageSource = Field(default='notice', description='Message source')
+    message_id: int = Field(description='Message ID')
 
 
 class MessageCenterReadModel(MessageCenterDetailQueryModel):
-    """
-    消息中心已读模型
-    """
+    """Message center read payload."""
+
+
+class MessageCenterDeleteModel(BaseModel):
+    """Message center hard delete payload."""
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    ids: str = Field(description='Notice message IDs to hard delete')

@@ -46,6 +46,16 @@
             <el-option label="系统公告" value="announcement" />
             <el-option label="系统通知" value="system" />
           </el-select>
+          <el-button
+            v-if="canHardDeleteMessage"
+            type="danger"
+            plain
+            :icon="Delete"
+            :disabled="!selectedHardDeleteRows.length"
+            @click="handleHardDeleteSelected"
+          >
+            全选删除<span v-if="selectedHardDeleteRows.length">({{ selectedHardDeleteRows.length }})</span>
+          </el-button>
           <el-button type="primary" @click="handleQuery">搜索</el-button>
           <el-button @click="resetQuery">重置</el-button>
         </div>
@@ -69,8 +79,16 @@
           stripe
           row-key="messageKey"
           class="message-log-table"
+          @selection-change="handleSelectionChange"
           @row-dblclick="openDetail"
         >
+          <el-table-column
+            v-if="canHardDeleteMessage"
+            type="selection"
+            width="46"
+            align="center"
+            :selectable="canHardDeleteRow"
+          />
           <el-table-column label="业务模块" width="108" align="center" header-align="center" show-overflow-tooltip>
             <template #default="scope">
               <span class="cell-ellipsis">{{ displayModuleName(scope.row) }}</span>
@@ -225,22 +243,25 @@
 
 <script setup name="MessageCenter">
 import { computed, getCurrentInstance, onMounted, reactive, ref, toRefs, watch } from 'vue'
-import { Search } from '@element-plus/icons-vue'
+import { Delete, Search } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
-import { getMessageDetail, listMessage, markAllMessageRead, markMessageRead } from '@/api/system/message'
+import { getMessageDetail, hardDeleteMessage, listMessage, markAllMessageRead, markMessageRead } from '@/api/system/message'
 import { confirmMaterialInbound } from '@/api/material/inbound'
 import { parseTime } from '@/utils/ruoyi'
 import useMessageStore from '@/store/modules/message'
+import useUserStore from '@/store/modules/user'
 
 const { proxy } = getCurrentInstance()
 const route = useRoute()
 const router = useRouter()
 const messageStore = useMessageStore()
+const userStore = useUserStore()
 
 const loading = ref(false)
 const total = ref(0)
 const messageRows = ref([])
+const selectedRows = ref([])
 const detailOpen = ref(false)
 const detailData = ref(null)
 const summaryState = reactive({ all: 0, unread: 0, approval: 0, abnormal: 0, business: 0, announcement: 0 })
@@ -256,6 +277,10 @@ const readStatusOptions = [
   { label: '未读', value: 'unread' },
   { label: '已读', value: 'read' }
 ]
+
+const permissionSet = computed(() => new Set(userStore.permissions || []))
+const canHardDeleteMessage = computed(() => permissionSet.value.has('*:*:*') || permissionSet.value.has('system:message:remove'))
+const selectedHardDeleteRows = computed(() => selectedRows.value.filter(canHardDeleteRow))
 
 const entrySource = computed(() => String(route.query.from || 'default'))
 
@@ -383,12 +408,37 @@ function normalizeRow(row = {}) {
   }
 }
 
+function canHardDeleteRow(row = {}) {
+  return row.messageSource === 'notice' && !!row.messageId
+}
+
+function handleSelectionChange(rows = []) {
+  selectedRows.value = rows
+}
+
+async function handleHardDeleteSelected() {
+  const rows = selectedHardDeleteRows.value
+  if (!rows.length) return
+  const ids = [...new Set(rows.map(row => row.messageId).filter(Boolean))].join(',')
+  if (!ids) return
+  await ElMessageBox.confirm(
+    `确认删除当前勾选的 ${rows.length} 条消息吗？删除后不可恢复。`,
+    '删除确认',
+    { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
+  )
+  await hardDeleteMessage(ids)
+  selectedRows.value = []
+  proxy?.$modal?.msgSuccess?.('删除成功')
+  await refreshPage()
+}
+
 async function getList() {
   loading.value = true
   try {
     const response = await listMessage(queryParams.value)
     messageRows.value = (response?.rows || []).map(normalizeRow)
     total.value = Number(response?.total || 0)
+    selectedRows.value = []
   } finally {
     loading.value = false
   }
@@ -412,7 +462,7 @@ async function refreshSummary() {
 }
 
 async function refreshPage() {
-  await Promise.all([getList(), refreshSummary(), messageStore.fetchApprovalUnreadCount()])
+  await Promise.all([getList(), refreshSummary(), messageStore.fetchManagementCounts()])
 }
 
 async function openDetail(row) {

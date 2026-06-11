@@ -15,6 +15,7 @@ from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.entity.do.notice_do import SysNotice
 from module_admin.entity.do.workflow_do import TodoTask
 from module_admin.entity.vo.message_center_vo import (
+    MessageCenterDeleteModel,
     MessageCenterDetailQueryModel,
     MessageCenterItemModel,
     MessageCenterPageQueryModel,
@@ -352,6 +353,39 @@ class MessageCenterService:
         await db.commit()
 
     @classmethod
+    async def hard_delete_notice_messages_services(
+        cls,
+        db: AsyncSession,
+        payload: MessageCenterDeleteModel,
+        current_user: CurrentUserModel,
+    ) -> int:
+        user_id = cls._get_current_user_id(current_user)
+        notice_ids = cls._parse_id_list(payload.ids)
+        if not notice_ids:
+            raise ServiceException(message='请选择需要删除的消息')
+
+        notices = (
+            await db.execute(
+                select(SysNotice).where(
+                    SysNotice.notice_id.in_(notice_ids),
+                    SysNotice.status == '0',
+                )
+            )
+        ).scalars().all()
+        visible_notice_ids = [
+            int(item.notice_id)
+            for item in notices
+            if getattr(item, 'notice_id', None) is not None and cls._is_notice_visible_to_user(item, user_id)
+        ]
+        if not visible_notice_ids:
+            raise ServiceException(message='未找到可删除的消息')
+
+        await NoticeReadDao.delete_notice_read_by_notice_ids(db, visible_notice_ids)
+        await NoticeDao.delete_notice_by_ids_dao(db, visible_notice_ids)
+        await db.commit()
+        return len(visible_notice_ids)
+
+    @classmethod
     async def _get_active_notices(cls, db: AsyncSession) -> list[SysNotice]:
         return (
             await db.execute(select(SysNotice).where(SysNotice.status == '0').order_by(desc(SysNotice.create_time)))
@@ -392,6 +426,15 @@ class MessageCenterService:
         if user_id is None:
             raise ServiceException(message='当前登录用户信息缺失')
         return int(user_id)
+
+    @classmethod
+    def _parse_id_list(cls, ids: str | None) -> list[int]:
+        parsed_ids: list[int] = []
+        for raw_id in str(ids or '').split(','):
+            item_id = cls._safe_int(raw_id.strip())
+            if item_id is not None and item_id > 0 and item_id not in parsed_ids:
+                parsed_ids.append(item_id)
+        return parsed_ids
 
     @classmethod
     def _filter_message_items(

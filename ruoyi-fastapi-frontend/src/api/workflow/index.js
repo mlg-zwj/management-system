@@ -70,6 +70,24 @@ export function getMyTodoList(query) {
   })
 }
 
+export function getWorkbenchReminderAck(signature, itemKeys = []) {
+  return request({
+    url: '/workflow/workbenchReminder/ack',
+    method: 'get',
+    params: { signature, itemKeys: itemKeys.join(',') }
+  })
+}
+
+export function acknowledgeWorkbenchReminderAck(signature, itemKeys = []) {
+  return request({
+    url: '/workflow/workbenchReminder/ack',
+    method: 'post',
+    data: { signature, itemKeys },
+    headers: { repeatSubmit: false },
+    showError: false
+  })
+}
+
 export function getMyApplicationList(query) {
   return request({
     url: '/workflow/myApplication',

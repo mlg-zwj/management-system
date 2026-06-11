@@ -87,8 +87,10 @@
 
 <script setup>
 import { getMyApplicationList, cancelProcess, getProcessInstanceDetail } from '@/api/workflow';
+import useMessageStore from '@/store/modules/message';
 
 const { proxy } = getCurrentInstance();
+const messageStore = useMessageStore();
 const applicationList = ref([]);
 const loading = ref(true);
 const showSearch = ref(true);
@@ -112,13 +114,25 @@ const business_type_options = [
   { label: '设变申请', value: 'design_change' }
 ];
 
-function getList() {
+async function refreshApplicationPendingCount() {
+  try {
+    const response = await getMyApplicationList({ pageNum: 1, pageSize: 1, status: 'pending' });
+    messageStore.setApplicationPending(response.total);
+  } catch (error) {
+    // Keep the current badge value if the count endpoint is temporarily unavailable.
+  }
+}
+
+async function getList() {
   loading.value = true;
-  getMyApplicationList(queryParams.value).then(response => {
+  try {
+    const response = await getMyApplicationList(queryParams.value);
     applicationList.value = response.rows;
     total.value = response.total;
+    await refreshApplicationPendingCount();
+  } finally {
     loading.value = false;
-  });
+  }
 }
 
 function handleQuery() {
@@ -141,8 +155,9 @@ function handleView(row) {
 function handleCancel(row) {
   proxy.$modal.confirm('是否确认撤销该审批申请?').then(() => {
     return cancelProcess(row.id);
-  }).then(() => {
-    getList();
+  }).then(async () => {
+    await getList();
+    await messageStore.fetchManagementCounts();
     proxy.$modal.msgSuccess('撤销成功');
   }).catch(() => {});
 }

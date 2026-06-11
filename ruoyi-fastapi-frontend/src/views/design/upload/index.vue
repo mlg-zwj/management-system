@@ -25,9 +25,9 @@
 </template>
 
 <script setup name="DesignUpload">
-import { ref, watch } from "vue";
+import { ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { ElMessage } from "element-plus";
+import { ElLoading, ElMessage } from "element-plus";
 
 import { confirmDesignUploadImport, parseDesignUpload, uploadMoldRepairDrawing } from "@/api/design/upload";
 import UploadDropZone from "./components/UploadDropZone.vue";
@@ -36,7 +36,7 @@ import MoldRepairResultCard from "./components/MoldRepairResultCard.vue";
 
 const route = useRoute();
 const router = useRouter();
-const allowedSheetTypes = new Set(["steel", "hardware"]);
+const allowedSheetTypes = new Set(["steel", "hardware", "mold_repair"]);
 const sheetType = ref(normalizeSheetType(route.query.sheetType));
 const cards = ref([]);
 const moldRepairCards = ref([]);
@@ -109,7 +109,7 @@ function goExceptionReport(card = {}, exceptionRow = null) {
       moldNo: card.factoryModel || undefined,
       partNo: firstException?.partNo || firstException?.partKey || undefined,
       exceptionId: firstException?.exceptionId || undefined,
-          },
+    },
   });
 }
 

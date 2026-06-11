@@ -15,16 +15,20 @@
     </el-form>
 
     <el-table v-loading="loading" :data="todoList">
-      <el-table-column label="任务标题" prop="title" show-overflow-tooltip />
-      <el-table-column label="业务类型" prop="businessType" width="120">
+      <el-table-column label="任务标题" prop="title" min-width="280" show-overflow-tooltip />
+      <el-table-column label="业务类型" prop="businessType" min-width="130">
         <template #default="scope">
           <dict-tag :options="business_type_options" :value="scope.row.businessType" />
         </template>
       </el-table-column>
-      <el-table-column label="业务单号" prop="businessNo" width="150" />
-      <el-table-column label="当前节点" prop="nodeName" width="120" />
-      <el-table-column label="创建时间" prop="createdAt" width="180" />
-      <el-table-column label="操作" align="center" width="200">
+      <el-table-column label="业务单号" prop="businessNo" min-width="170" />
+      <el-table-column label="当前节点" prop="nodeName" min-width="160" />
+      <el-table-column label="创建时间" prop="createdAt" min-width="170">
+        <template #default="scope">
+          {{ formatCreatedAt(scope.row.createdAt) }}
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" align="center" min-width="190">
         <template #default="scope">
           <el-button link type="primary" icon="Check" @click="handleApprove(scope.row, 'approve')">通过</el-button>
           <el-button link type="danger" icon="Close" @click="handleApprove(scope.row, 'reject')">驳回</el-button>
@@ -84,8 +88,11 @@
 
 <script setup>
 import { getMyTodoList, approve, getProcessInstanceDetail } from '@/api/workflow';
+import useMessageStore from '@/store/modules/message';
+import { parseTime } from '@/utils/ruoyi';
 
 const { proxy } = getCurrentInstance();
+const messageStore = useMessageStore();
 const todoList = ref([]);
 const loading = ref(true);
 const showSearch = ref(true);
@@ -114,13 +121,16 @@ const business_type_options = [
   { label: '设变申请', value: 'design_change' }
 ];
 
-function getList() {
+async function getList() {
   loading.value = true;
-  getMyTodoList(queryParams.value).then(response => {
+  try {
+    const response = await getMyTodoList(queryParams.value);
     todoList.value = response.rows;
     total.value = response.total;
+    messageStore.setTodoPending(response.total);
+  } finally {
     loading.value = false;
-  });
+  }
 }
 
 function handleQuery() {
@@ -141,11 +151,27 @@ function handleApprove(row, action) {
 }
 
 function submitApprove() {
-  approve(approveForm.value).then(response => {
+  approve(approveForm.value).then(async response => {
     proxy.$modal.msgSuccess('处理成功');
     approveOpen.value = false;
-    getList();
+    await getList();
+    await messageStore.fetchManagementCounts();
+  }).catch(async error => {
+    if (isStaleWorkflowTodoError(error)) {
+      approveOpen.value = false;
+      await getList();
+      await messageStore.fetchManagementCounts();
+    }
   });
+}
+
+function formatCreatedAt(value) {
+  return parseTime(value) || '-';
+}
+
+function isStaleWorkflowTodoError(error) {
+  const message = String(error?.message || error || '');
+  return message.includes('采购申请不存在') || message.includes('已失效');
 }
 
 function handleView(row) {

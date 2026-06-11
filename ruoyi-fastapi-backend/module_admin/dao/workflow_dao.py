@@ -1,6 +1,7 @@
 from typing import Optional
-from sqlalchemy import select, and_, or_
+from sqlalchemy import select, and_, or_, exists
 from sqlalchemy.ext.asyncio import AsyncSession
+from module_admin.entity.do.purchase_request_do import PurchaseRequest
 from module_admin.entity.do.workflow_do import (
     ProcessDefinition, NodeDefinition, ProcessInstance, ApprovalRecord, TodoTask
 )
@@ -195,6 +196,20 @@ class WorkflowDao:
             conditions.append(TodoTask.status == query.status)
         if query.assignee_id:
             conditions.append(TodoTask.assignee_id == query.assignee_id)
+        if query.status == 'pending':
+            active_purchase_request_exists = exists().where(
+                and_(
+                    PurchaseRequest.id == TodoTask.business_id,
+                    PurchaseRequest.is_deleted == 0,
+                    PurchaseRequest.status == 0,
+                )
+            )
+            conditions.append(
+                or_(
+                    TodoTask.business_type != 'purchase_request',
+                    active_purchase_request_exists,
+                )
+            )
         stmt = select(TodoTask).where(and_(*conditions)).order_by(TodoTask.created_at.desc())
         return await PageUtil.paginate(db, stmt, query.page_num, query.page_size, is_page=True)
 
@@ -229,3 +244,44 @@ class WorkflowDao:
         for task in tasks:
             task.status = 'cancelled'
             task.updated_at = datetime.now()
+
+    @staticmethod
+    async def cancel_pending_processes_by_business(
+        db: AsyncSession,
+        business_type: str,
+        business_ids: list[int],
+    ) -> None:
+        normalized_ids = [int(business_id) for business_id in business_ids if business_id is not None]
+        if not normalized_ids:
+            return
+        now = datetime.now()
+        instances = (await db.execute(
+            select(ProcessInstance).where(
+                and_(
+                    ProcessInstance.business_type == business_type,
+                    ProcessInstance.business_id.in_(normalized_ids),
+                    ProcessInstance.status == 'pending',
+                    ProcessInstance.is_deleted == 0,
+                )
+            )
+        )).scalars().all()
+        instance_ids = []
+        for instance in instances:
+            instance.status = 'cancelled'
+            instance.end_time = now
+            instance.updated_at = now
+            instance_ids.append(instance.id)
+        if not instance_ids:
+            return
+        tasks = (await db.execute(
+            select(TodoTask).where(
+                and_(
+                    TodoTask.instance_id.in_(instance_ids),
+                    TodoTask.status == 'pending',
+                    TodoTask.is_deleted == 0,
+                )
+            )
+        )).scalars().all()
+        for task in tasks:
+            task.status = 'cancelled'
+            task.updated_at = now

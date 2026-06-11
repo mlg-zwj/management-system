@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.entity.do.notice_read_do import SysNoticeRead
@@ -46,3 +46,9 @@ class NoticeReadDao:
         db.add(record)
         await db.flush()
         return record
+
+    @classmethod
+    async def delete_notice_read_by_notice_ids(cls, db: AsyncSession, notice_ids: list[int]) -> None:
+        if not notice_ids:
+            return
+        await db.execute(delete(SysNoticeRead).where(SysNoticeRead.notice_id.in_(notice_ids)))

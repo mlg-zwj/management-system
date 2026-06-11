@@ -123,3 +123,9 @@ class NoticeDao:
         :return:
         """
         await db.execute(delete(SysNotice).where(SysNotice.notice_id.in_([notice.notice_id])))
+
+    @classmethod
+    async def delete_notice_by_ids_dao(cls, db: AsyncSession, notice_ids: list[int]) -> None:
+        if not notice_ids:
+            return
+        await db.execute(delete(SysNotice).where(SysNotice.notice_id.in_(notice_ids)))
