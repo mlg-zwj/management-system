@@ -465,7 +465,7 @@ $caiGouEnv = @{
 }
 
 $caiGouFrontendEnv = @{
-    NEXT_PUBLIC_API_BASE = $ProcurementAiBaseUrl
+    NEXT_PUBLIC_API_PORT = $CaiGouBackendPort
 }
 
 $erpFrontendEnv = @{
@@ -479,13 +479,13 @@ $caiPython = Resolve-CaiGouPython
 if (-not $SkipCaiGouMigrations) {
     Invoke-LoggedCommand -Name 'caigou-alembic' -FilePath $caiPython -ArgumentList @('-m', 'alembic', 'upgrade', 'head') -WorkingDirectory $CaiGouRoot -Environment $caiGouEnv
 }
-Start-LoggedProcess -Name 'caigou-backend' -FilePath $caiPython -ArgumentList @('-m', 'uvicorn', 'backend.app.main:app', '--host', '127.0.0.1', '--port', [string]$CaiGouBackendPort) -WorkingDirectory $CaiGouRoot -Environment $caiGouEnv
+Start-LoggedProcess -Name 'caigou-backend' -FilePath $caiPython -ArgumentList @('-m', 'uvicorn', 'backend.app.main:app', '--host', '0.0.0.0', '--port', [string]$CaiGouBackendPort) -WorkingDirectory $CaiGouRoot -Environment $caiGouEnv
 Wait-Http -Name 'CAI_GOU backend' -Url "$ProcurementAiBaseUrl/health" -TimeoutSec 60
 
 $caiGouFrontendDir = Join-Path $CaiGouRoot 'frontend'
 $npm = Resolve-Npm
 Ensure-NpmDependencies -Name 'caigou-frontend' -Directory $caiGouFrontendDir -NpmPath $npm
-Start-LoggedProcess -Name 'caigou-frontend' -FilePath $npm -ArgumentList @('run', 'dev', '--', '-H', '127.0.0.1', '-p', [string]$CaiGouFrontendPort) -WorkingDirectory $caiGouFrontendDir -Environment $caiGouFrontendEnv
+Start-LoggedProcess -Name 'caigou-frontend' -FilePath $npm -ArgumentList @('run', 'dev', '--', '--hostname', '0.0.0.0', '--port', [string]$CaiGouFrontendPort) -WorkingDirectory $caiGouFrontendDir -Environment $caiGouFrontendEnv
 Wait-Http -Name 'CAI_GOU frontend' -Url "$ProcurementAiWebUrl/chat" -TimeoutSec 90
 
 $erpBackendDir = Join-Path $Root 'ruoyi-fastapi-backend'

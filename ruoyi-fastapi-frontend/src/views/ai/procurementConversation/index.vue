@@ -94,7 +94,8 @@ const warehouseNoticeList = ref([]);
 const warehouseNoticeLoading = ref(false);
 const warehouseNoticeError = ref("");
 let warehouseNoticeTimer = null;
-const caiGouBaseUrl = String(import.meta.env.VITE_CAIGOU_WEB_URL || "http://127.0.0.1:19081").replace(/\/$/, "");
+const CAIGOU_DEFAULT_PORT = "19081";
+const caiGouBaseUrl = resolveCaiGouBaseUrl(import.meta.env.VITE_CAIGOU_WEB_URL);
 const caiGouOrigin = computed(() => {
   try {
     return new URL(caiGouBaseUrl).origin;
@@ -419,6 +420,45 @@ const caiGouStandaloneUrl = computed(() => {
   }
   return url.toString();
 });
+
+function resolveCaiGouBaseUrl(configuredUrl) {
+  const fallbackUrl = buildDefaultCaiGouUrl();
+  const rawUrl = String(configuredUrl || "").trim();
+  try {
+    const url = new URL(rawUrl || fallbackUrl, fallbackUrl);
+    const currentHost = getCurrentBrowserHost();
+    if (currentHost && isLoopbackHost(url.hostname) && !isLoopbackHost(currentHost)) {
+      url.hostname = currentHost;
+    }
+    return url.toString().replace(/\/$/, "");
+  } catch (error) {
+    return fallbackUrl.replace(/\/$/, "");
+  }
+}
+
+function buildDefaultCaiGouUrl() {
+  if (typeof window === "undefined" || !window.location?.origin) {
+    return `http://127.0.0.1:${CAIGOU_DEFAULT_PORT}`;
+  }
+  const url = new URL(window.location.origin);
+  url.port = CAIGOU_DEFAULT_PORT;
+  url.pathname = "";
+  url.search = "";
+  url.hash = "";
+  return url.toString();
+}
+
+function getCurrentBrowserHost() {
+  if (typeof window === "undefined") {
+    return "";
+  }
+  return window.location?.hostname || "";
+}
+
+function isLoopbackHost(hostname) {
+  const host = String(hostname || "").trim().toLowerCase();
+  return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+}
 
 function normalizeQueryText(value) {
   const raw = Array.isArray(value) ? value[0] : value;
