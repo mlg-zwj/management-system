@@ -9,8 +9,8 @@
 
 按当前本地未提交工作树看，ERP 系统改动主要集中在五条线：
 
-1. 采购 AI / CAI_GOU 能力并入 ERP：新增供应商 AI 派发状态表、消息表、回调接口、前端入口和菜单替换脚本。
-2. 启动方式统一：从零散的 Redis/后端/前端 bat，调整为 `start_all` / `stop_all` 统一管理 ERP 与 CAI_GOU 联动服务。
+1. 采购 AI / Agent 能力并入 ERP：新增供应商 AI 派发状态表、消息表、回调接口、前端入口和菜单替换脚本。
+2. 启动方式统一：从零散的 Redis/后端/前端 bat，调整为 `start_all` / `stop_all` 统一管理 ERP 与 Agent 联动服务。
 3. 采购查询能力补充：新增 ERP 侧采购查询 Skill 的控制器、VO、服务和方案文档。
 4. 前端采购 AI 入口替换：原 AI Chat 入口改为采购 AI 会话，并在首页和路由里对齐新入口。
 5. 部署与打包准备：ERP 后端默认从 conda `ruoyi` 改为 uv 管理的 `.venv`，并完成 BAT 一键启动验证和打包前缓存清理。
@@ -46,7 +46,7 @@
 | --- | --- |
 | `docs/agent_erp_existing_tables_reuse_plan.md` | Agent 合并 ERP 时复用既有表的说明。 |
 | `docs/changes/2026-06-05_erp_changes_summary.md` | 本文档。 |
-| `docs/deployment/erp_caigou_single_folder_deployment.md` | ERPsystem + CAI_GOU 单文件夹部署文档。 |
+| `docs/deployment/erp_agent_single_folder_deployment.md` | ERPsystem + Agent 单文件夹部署文档。 |
 | `docs/procurement/purchase_supplier_ai_db_change.md` | 采购供应商 AI 派发表数据库改动说明。 |
 | `docs/待执行.md` | 采购查询 Skill 待执行方案。 |
 | `ruoyi-fastapi-backend/alembic/versions/20260605_01_purchase_supplier_ai_dispatch.py` | 采购供应商 AI 派发表 Alembic 迁移。 |
@@ -62,9 +62,9 @@
 | `ruoyi-fastapi-backend/tests/test_purchase_supplier_ai_dispatch_sql.py` | 派发表 SQL 结构校验。 |
 | `ruoyi-fastapi-frontend/tests/ai-procurement-chat-replacement.test.mjs` | 前端采购 AI 入口替换校验。 |
 | `start_all.bat` | Windows 一键启动入口。 |
-| `start_all.ps1` | 统一启动 ERP + CAI_GOU 的 PowerShell 脚本。 |
+| `start_all.ps1` | 统一启动 ERP + Agent 的 PowerShell 脚本。 |
 | `stop_all.bat` | Windows 一键停止入口。 |
-| `stop_all.ps1` | 统一停止 ERP + CAI_GOU 的 PowerShell 脚本。 |
+| `stop_all.ps1` | 统一停止 ERP + Agent 的 PowerShell 脚本。 |
 
 ### 1. 采购 AI 派发状态表与消息表
 
@@ -87,7 +87,7 @@
 
 ### 2. 采购 AI 回调进入 ERP
 
-新增 ERP 接收 CAI_GOU/Agent 采购 AI 回调的接口和服务：
+新增 ERP 接收 Agent 采购 AI 回调的接口和服务：
 
 | 文件 | 作用 |
 | --- | --- |
@@ -131,7 +131,7 @@
 
 | 文件 | 作用 |
 | --- | --- |
-| `ruoyi-fastapi-frontend/src/views/ai/procurementConversation/index.vue` | 新增采购 AI 会话页面，通过 iframe 嵌入 CAI_GOU `/chat?embedded=erp`。 |
+| `ruoyi-fastapi-frontend/src/views/ai/procurementConversation/index.vue` | 新增采购 AI 会话页面，通过 iframe 嵌入 Agent `/chat?embedded=erp`。 |
 | `ruoyi-fastapi-frontend/src/views/ai/chat/index.vue` | 原通用 AI Chat 页面改成自动跳转到采购 AI 会话。 |
 | `ruoyi-fastapi-frontend/src/router/index.js` | 新增 `/ai/procurement-conversation` 路由和旧驼峰路径兼容跳转。 |
 | `ruoyi-fastapi-frontend/src/views/dashboard/index.vue` | 首页快捷入口从“AI 对话”改为“采购 AI 会话”。 |
@@ -141,7 +141,7 @@
 前端默认嵌入地址：
 
 ```text
-VITE_CAIGOU_WEB_URL 或 http://127.0.0.1:19081
+VITE_AGENT_WEB_URL 或 http://127.0.0.1:19081
 ```
 
 ### 5. 启停脚本统一
@@ -163,20 +163,20 @@ VITE_CAIGOU_WEB_URL 或 http://127.0.0.1:19081
 
 新脚本能力：
 
-- 启动 CAI_GOU Docker 基础设施：`db`、`auth_db`、`redis`。
-- 启动 CAI_GOU 后端：`127.0.0.1:19080`。
-- 启动 CAI_GOU 前端：`127.0.0.1:19081`。
+- 启动 Agent Docker 基础设施：`db`、`auth_db`、`redis`。
+- 启动 Agent 后端：`127.0.0.1:19080`。
+- 启动 Agent 前端：`127.0.0.1:19081`。
 - 启动 ERP 后端，并用 `/api/agent/procurement/health` 做健康检查。
 - 启动 ERP 前端。
-- ERP Redis 默认复用 CAI_GOU Docker Redis：`127.0.0.1:19379`，ERP 使用 DB 2。
+- ERP Redis 默认复用 Agent Docker Redis：`127.0.0.1:19379`，ERP 使用 DB 2。
 - 进程 PID 和日志写入 `.runtime`，`stop_all.ps1` 按 pid 文件递归停止进程树。
 
 2026-06-06 补充：
 
 - ERP 后端启动不再依赖 `conda activate ruoyi`。默认使用 `ruoyi-fastapi-backend\.venv`，缺失时由 uv 自动创建并按 `requirements.txt` 安装依赖。
 - 如确实需要兼容旧环境，可以在 `.env` 里设置 `PYTHON_ENV` 指向已有 Python/conda 环境；未设置时走 uv。
-- CAI_GOU 后端同样补齐清理后的自恢复：缺 `CAI_GOU\.venv` 时自动执行 `python -m uv sync --frozen`，避免 Alembic 迁移落到系统 Python 后报 `No module named alembic`。
-- CAI_GOU 前端和 ERP 前端缺 `node_modules` 时，启动脚本会在启动 dev server 前自动执行 `npm install`。
+- Agent 后端同样补齐清理后的自恢复：缺 `agent\.venv` 时自动执行 `python -m uv sync --frozen`，避免 Alembic 迁移落到系统 Python 后报 `No module named alembic`。
+- Agent 前端和 ERP 前端缺 `node_modules` 时，启动脚本会在启动 dev server 前自动执行 `npm install`。
 - 启动脚本增加 `PATH/Path` 环境变量归一化，避免 Windows 下 `Start-Process` 因重复环境变量失败。
 - ERP 后端启动环境增加 `APP_RELOAD=false`，避免 uvicorn reload 子进程遗留 9099 端口。
 
@@ -191,7 +191,7 @@ VITE_CAIGOU_WEB_URL 或 http://127.0.0.1:19081
 
 - `docs/待执行.md`
 
-内容是合并 CAI_GOU 后的通用采购查询 Skill 方案：
+内容是合并 Agent 后的通用采购查询 Skill 方案：
 
 - 统一接口建议：`POST /api/ai/procurement/query`
 - 第一版 intent：`list_orders`、`order_detail`、`list_dispatches`、`dispatch_detail`
@@ -220,7 +220,7 @@ VITE_CAIGOU_WEB_URL 或 http://127.0.0.1:19081
 
 | 文件 | 作用 |
 | --- | --- |
-| `docs/deployment/erp_caigou_single_folder_deployment.md` | 覆盖 ERPsystem 与 CAI_GOU 放在同一父目录后的安装、配置、启动、验证、停止、清理和打包范围。 |
+| `docs/deployment/erp_agent_single_folder_deployment.md` | 覆盖 ERPsystem 与 Agent 放在同一父目录后的安装、配置、启动、验证、停止、清理和打包范围。 |
 | `start_all.ps1` | ERP 后端默认改为 uv `.venv` 启动，同时保留 `PYTHON_ENV` 兼容入口。 |
 
 实测启动链路：
@@ -228,21 +228,21 @@ VITE_CAIGOU_WEB_URL 或 http://127.0.0.1:19081
 - 已清理本机 conda 环境 `C:\Users\lutonglin\.conda\envs\ruoyi`。
 - 已删除 ERP 后端本地 `.venv`，再通过 `start_all.bat` 重新拉起。
 - 启动时 uv 成功重建 `ruoyi-fastapi-backend\.venv` 并安装依赖。
-- 针对清理后 CAI_GOU Alembic 报 `No module named alembic` 的问题，已修复 `start_all.ps1`，让 CAI_GOU 缺 `.venv` 时自动走 uv sync。
+- 针对清理后 Agent Alembic 报 `No module named alembic` 的问题，已修复 `start_all.ps1`，让 Agent 缺 `.venv` 时自动走 uv sync。
 - 两个前端缺 `node_modules` 时已验证会自动 `npm install` 后继续启动。
-- CAI_GOU `/health` 返回 HTTP 200。
+- Agent `/health` 返回 HTTP 200。
 - ERP 采购桥接 `/api/agent/procurement/health` 返回 HTTP 200，业务响应 `code=200`、`success=true`。
-- ERP 前端、CAI_GOU 前端均可访问。
+- ERP 前端、Agent 前端均可访问。
 
 打包前清理范围：
 
 - ERPsystem 已清理 `.runtime`、ERP 后端 `.venv`、Python 缓存、ruff 缓存、ERP 前端 `node_modules`、`dist`、空 `vf_admin` 目录。
-- CAI_GOU 已清理 `.venv`、`.runtime`、`logs`、本地工具目录、前端 `node_modules`、`.next`、诊断/复现输出、Python 缓存、空 `vf_admin` 目录。
-- 清理完成后，80、9099、19080、19081、19379、19432、19433 等核心端口未再监听，CAI_GOU compose 容器未运行。
+- Agent 已清理 `.venv`、`.runtime`、`logs`、本地工具目录、前端 `node_modules`、`.next`、诊断/复现输出、Python 缓存、空 `vf_admin` 目录。
+- 清理完成后，80、9099、19080、19081、19379、19432、19433 等核心端口未再监听，Agent compose 容器未运行。
 
 打包时仍需注意：
 
-- `D:\lutonglin\Desktop\CAI_GOU\.pytest_cache` 因本机 ACL 拒绝删除，体积很小，打包时直接排除。
+- `D:\lutonglin\Desktop\ERPsystem\ruoyi-fastapi-backend\agent\.pytest_cache` 因本机 ACL 拒绝删除，体积很小，打包时直接排除。
 - `input`、`output`、`律师修订框架合同` 等属于已跟踪的样例/业务资料目录，本次未删除；如只做部署包，建议按实际交付需要决定是否排除，其中 `output` 目录体积较大。
 
 ## 当前本地分支提交状态
@@ -276,16 +276,16 @@ VITE_CAIGOU_WEB_URL 或 http://127.0.0.1:19081
 2026-06-06 追加验证：
 
 - 已实际删除 conda `ruoyi` 环境和 ERP 后端 `.venv` 后，通过 `start_all.bat` 走 uv 重新拉起整套服务。
-- 已验证 CAI_GOU 健康检查、ERP 采购桥接健康检查、ERP/CAI_GOU 前端访问。
-- 打包清理后已确认核心业务端口不再监听，CAI_GOU compose 容器不在运行。
-- 发现并修复清理后 CAI_GOU `.venv` 缺失导致的 `No module named alembic` 问题；修复后重新执行 `start_all.bat` 返回成功。
-- 修复后再次验证：CAI_GOU `/health` HTTP 200，ERP 采购桥 HTTP 200 且 `success=true`，CAI_GOU 前端 `/chat` HTTP 200，ERP 前端 HTTP 200。
+- 已验证 Agent 健康检查、ERP 采购桥接健康检查、ERP/Agent 前端访问。
+- 打包清理后已确认核心业务端口不再监听，Agent compose 容器不在运行。
+- 发现并修复清理后 Agent `.venv` 缺失导致的 `No module named alembic` 问题；修复后重新执行 `start_all.bat` 返回成功。
+- 修复后再次验证：Agent `/health` HTTP 200，ERP 采购桥 HTTP 200 且 `success=true`，Agent 前端 `/chat` HTTP 200，ERP 前端 HTTP 200。
 
 ## 后续需要注意
 
 1. 生产环境必须显式配置 `PROCUREMENT_AGENT_CALLBACK_TOKEN` / `PROCUREMENT_AI_ADMIN_TOKEN`，不能使用默认 `change-me`。
 2. ERP 回调地址要按部署环境设置 `PROCUREMENT_AI_CALLBACK_BASE_URL`，否则采购 AI 仍会回调本机默认地址。
-3. 前端嵌入 CAI_GOU 需要确认 `VITE_CAIGOU_WEB_URL` 指向真实可访问地址。
+3. 前端嵌入 Agent 需要确认 `VITE_AGENT_WEB_URL` 指向真实可访问地址。
 4. Alembic 迁移文件当前是新增分支迁移，正式并入主迁移链时需要确认 `down_revision`。
 5. 旧 AI Chat / Model / Skill 菜单被 SQL 隐藏后，若仍有用户依赖通用 AI 对话，需要另行确认替代入口。
 6. 新电脑部署不再要求创建 conda `ruoyi` 环境，但需要准备 Python、uv、Node/npm、Docker Desktop。

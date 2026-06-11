@@ -178,3 +178,31 @@ cython_debug/
 
 !ruoyi-fastapi-frontend/src/config/*.json
 ruoyi-fastapi-backend/redis
+
+# Merged Agent source/config files
+!ruoyi-fastapi-backend/agent/*.bat
+!ruoyi-fastapi-backend/agent/frontend/*.json
+!ruoyi-fastapi-backend/agent/frontend/src/lib/
+!ruoyi-fastapi-backend/agent/frontend/src/lib/**
+!ruoyi-fastapi-backend/agent/tests/**/*.json
+
+# Merged Agent generated files
+ruoyi-fastapi-backend/agent/.git/
+ruoyi-fastapi-backend/agent/.venv/
+ruoyi-fastapi-backend/agent/venv/
+ruoyi-fastapi-backend/agent/.runtime/
+ruoyi-fastapi-backend/agent/.pytest_cache/
+ruoyi-fastapi-backend/agent/.ruff_cache/
+ruoyi-fastapi-backend/agent/.mypy_cache/
+ruoyi-fastapi-backend/agent/**/__pycache__/
+ruoyi-fastapi-backend/agent/**/*.py[cod]
+ruoyi-fastapi-backend/agent/logs/
+ruoyi-fastapi-backend/agent/data/logs/
+ruoyi-fastapi-backend/agent/data/temp/
+ruoyi-fastapi-backend/agent/data/uploads/
+ruoyi-fastapi-backend/agent/data/workspaces/
+ruoyi-fastapi-backend/agent/frontend/node_modules/
+ruoyi-fastapi-backend/agent/frontend/.next/
+ruoyi-fastapi-backend/agent/frontend/test-results/
+ruoyi-fastapi-backend/agent/frontend/playwright-report/
+ruoyi-fastapi-backend/agent/**/*.tsbuildinfo

@@ -58,19 +58,22 @@ BEGIN
               ('采购主管AI对话', 'procurement-conversation/purchase-manager', 'AiProcurementConversationPurchaseManager', 4,
                'ai:procurementConversation:purchaseManager', 'purchase_manager',
                '{"roleResident":"purchase_manager","roleTitle":"采购主管常驻会话","roleLabel":"采购主管"}'),
-              ('仓库人员AI对话', 'procurement-conversation/warehouse-user', 'AiProcurementConversationWarehouseUser', 5,
+              ('委外AI对话', 'procurement-conversation/outsource-manager', 'AiProcurementConversationOutsourceManager', 5,
+               'ai:procurementConversation:outsourceManager', 'outsource_manager',
+               '{"roleResident":"outsource_manager","roleTitle":"委外主管常驻会话","roleLabel":"委外主管"}'),
+              ('仓库人员AI对话', 'procurement-conversation/warehouse-user', 'AiProcurementConversationWarehouseUser', 6,
                'ai:procurementConversation:warehouseUser', 'warehouse_user',
                '{"roleResident":"warehouse_user","roleTitle":"仓库人员常驻会话","roleLabel":"仓库人员"}'),
-              ('排产人员AI对话', 'procurement-conversation/production-planner', 'AiProcurementConversationProductionPlanner', 6,
+              ('排产人员AI对话', 'procurement-conversation/production-planner', 'AiProcurementConversationProductionPlanner', 7,
                'ai:procurementConversation:productionPlanner', 'production_planner',
                '{"roleResident":"production_planner","roleTitle":"排产人员常驻会话","roleLabel":"排产人员"}'),
-              ('供应商AI对话', 'procurement-conversation/supplier', 'AiProcurementConversationSupplier', 7,
+              ('供应商AI对话', 'procurement-conversation/supplier', 'AiProcurementConversationSupplier', 8,
                'ai:procurementConversation:supplier', 'supplier',
                '{"roleResident":"supplier","roleTitle":"供应商常驻会话","roleLabel":"供应商"}'),
-              ('加工方AI对话', 'procurement-conversation/processor', 'AiProcurementConversationProcessor', 8,
+              ('加工方AI对话', 'procurement-conversation/processor', 'AiProcurementConversationProcessor', 9,
                'ai:procurementConversation:processor', 'processor',
                '{"roleResident":"processor","roleTitle":"加工方常驻会话","roleLabel":"加工方"}'),
-              ('品质人员AI对话', 'procurement-conversation/quality-user', 'AiProcurementConversationQualityUser', 9,
+              ('品质人员AI对话', 'procurement-conversation/quality-user', 'AiProcurementConversationQualityUser', 10,
                'ai:procurementConversation:qualityUser', 'quality_user',
                '{"roleResident":"quality_user","roleTitle":"品质人员常驻会话","roleLabel":"品质人员"}')
           ) AS seed(menu_name, path, route_name, order_num, perms, role_key, query)
@@ -98,7 +101,7 @@ BEGIN
                 v_role_menu.path, 'ai/procurementConversation/index', v_role_menu.query,
                 v_role_menu.route_name, 1, 0, 'C', '0', '0',
                 v_role_menu.perms, 'message', 'admin', now(), 'admin', now(),
-                'CAI_GOU ERP 角色常驻会话入口'
+                'Agent ERP 角色常驻会话入口'
             );
         ELSE
             UPDATE public.sys_menu
@@ -117,7 +120,7 @@ BEGIN
                    icon = 'message',
                    update_by = 'admin',
                    update_time = now(),
-                   remark = 'CAI_GOU ERP 角色常驻会话入口'
+                   remark = 'Agent ERP 角色常驻会话入口'
              WHERE menu_id = v_menu_id;
         END IF;
     END LOOP;
@@ -132,6 +135,8 @@ BEGIN
            'ai:procurementConversation:purchaseUser', 'purchase_user'),
           ('采购主管AI对话', 'procurement-conversation/purchase-manager',
            'ai:procurementConversation:purchaseManager', 'purchase_manager'),
+          ('委外AI对话', 'procurement-conversation/outsource-manager',
+           'ai:procurementConversation:outsourceManager', 'outsource_manager'),
           ('仓库人员AI对话', 'procurement-conversation/warehouse-user',
            'ai:procurementConversation:warehouseUser', 'warehouse_user'),
           ('排产人员AI对话', 'procurement-conversation/production-planner',
@@ -193,7 +198,7 @@ BEGIN
            status = '1',
            update_by = 'admin',
            update_time = now(),
-           remark = '已由 ERP 9 角色常驻 AI 会话入口替代'
+           remark = '已由 ERP 10 角色常驻 AI 会话入口替代'
      WHERE component = 'ai/procurementConversation/index'
        AND (
               perms = 'ai:procurementConversation:list'
@@ -237,6 +242,22 @@ BEGIN
        AND role.status = '0'
        AND menu.visible = '0'
        AND menu.status = '0';
+
+    INSERT INTO public.sys_role_menu (role_id, menu_id)
+    SELECT DISTINCT role.role_id, menu.menu_id
+      FROM public.sys_role role
+      JOIN public.sys_menu menu
+        ON menu.perms = 'ai:procurementConversation:outsourceManager'
+     WHERE role.role_key IN ('outsource_manager', 'outsource_supervisor', 'production_outsource_manager', 'entrust_outsource_manager')
+       AND role.status = '0'
+       AND menu.visible = '0'
+       AND menu.status = '0'
+       AND NOT EXISTS (
+            SELECT 1
+              FROM public.sys_role_menu existing
+             WHERE existing.role_id = role.role_id
+               AND existing.menu_id = menu.menu_id
+       );
 
     PERFORM setval(
         'public.sys_menu_menu_id_seq',

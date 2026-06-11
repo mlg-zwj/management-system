@@ -1,0 +1,453 @@
+from __future__ import annotations
+
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from backend.app.config.settings import Settings
+from backend.app.db.models.user import User
+from backend.app.services.buyer_procurement_tasks import (
+    BuyerProcurementTaskService,
+    _receive_sites_by_erp_group_key,
+    _normalize_intake_payload,
+)
+from backend.app.services.session_state import SessionSnapshot
+
+
+class _FakeSessionState:
+    def __init__(self) -> None:
+        self.owner = User(
+            id=uuid4(),
+            email="role-resident-purchase-user@test.local",
+            hashed_password="test",
+            is_active=True,
+        )
+        self.role_identity_requests: list[str] = []
+        self.dev_user = User(
+            id=uuid4(),
+            email="dev@test.local",
+            hashed_password="test",
+            is_active=True,
+        )
+        self.snapshot = SessionSnapshot(
+            id=uuid4(),
+            user_id=self.owner.id,
+            title="采购员常驻会话",
+            state={
+                "status": "purchase_user_resident_idle",
+                "sessionKind": "purchase_user_resident",
+                "roleResidentKey": "purchase_user",
+                "buyer_procurement_tasks": [],
+                "messages": [],
+            },
+        )
+
+    async def ensure_role_resident_identity(self, role_key: str) -> User:
+        self.role_identity_requests.append(role_key)
+        return self.owner
+
+    async def ensure_buyer_resident_session(self, *, user_id: Any) -> SessionSnapshot:
+        assert user_id == self.owner.id
+        return self.snapshot
+
+    async def ensure_dev_user(self) -> User:
+        return self.dev_user
+
+    async def get_session(self, _session_id: Any) -> SessionSnapshot:
+        return self.snapshot
+
+    async def patch_state(self, _session_id: Any, patch: dict[str, Any]) -> SessionSnapshot:
+        self.snapshot = SessionSnapshot(
+            id=self.snapshot.id,
+            user_id=self.snapshot.user_id,
+            title=self.snapshot.title,
+            state={**self.snapshot.state, **patch},
+        )
+        return self.snapshot
+
+
+class _FakeEventStore:
+    def __init__(self) -> None:
+        self.events: list[Any] = []
+
+    async def publish(self, event: Any) -> None:
+        self.events.append(event)
+
+
+class _FakeProcurementOrders:
+    def __init__(self) -> None:
+        self.payloads: list[dict[str, Any]] = []
+
+    async def create_external_procurement_order(self, _payload: dict[str, Any]) -> dict[str, Any]:
+        self.payloads.append(_payload)
+        return {"order": {"id": str(uuid4())}, "assignments": []}
+
+
+class _FakeErpClient:
+    def __init__(self) -> None:
+        self.split_detail_request_id: int | None = None
+        self.confirm_payload: dict[str, Any] | None = None
+        self.preview_calls: list[tuple[int, list[int] | None]] = []
+        self.agent_calls: list[dict[str, Any]] = []
+        self.route_preview: dict[str, Any] = {
+            "groupId": 501,
+            "groupNo": "PG20260610001",
+            "routeStatus": "inquiry_required",
+            "priceStatus": "unpriced",
+            "routeReason": "候选供应商没有可用价格，需要先发起询价",
+            "shouldDispatchQuote": True,
+        }
+
+    def get_split_detail(self, request_id: int) -> dict[str, Any]:
+        self.split_detail_request_id = request_id
+        return {
+            "requestId": request_id,
+            "requestNo": "PR-2",
+            "pendingDetails": [
+                {
+                    "requestDetailId": 11,
+                    "requestId": request_id,
+                    "requestNo": "PR-2",
+                    "materialName": "零件A",
+                    "specification": "10x20",
+                    "quantity": 1,
+                }
+            ],
+            "groups": [
+                {
+                    "groupKey": "pc:steel_plate:steel_plate:M-1:company_warehouse",
+                    "detailIds": [11],
+                    "categoryName": "钢料",
+                }
+            ],
+        }
+
+    def confirm_split(self, payload: dict[str, Any]) -> dict[str, Any]:
+        self.confirm_payload = payload
+        return {
+            "requestId": payload["requestId"],
+            "groupCount": 1,
+            "groups": [{"groupId": 501, "groupNo": "PG20260610001"}],
+        }
+
+    def preview_decision_route(
+        self,
+        group_id: int,
+        supplier_ids: list[int] | None = None,
+    ) -> dict[str, Any]:
+        self.preview_calls.append((group_id, supplier_ids))
+        return {**self.route_preview, "groupId": group_id}
+
+    def call_agent_procurement_endpoint(
+        self,
+        path: str,
+        payload: dict[str, Any],
+        *,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        self.agent_calls.append(
+            {"path": path, "payload": payload, "idempotency_key": idempotency_key}
+        )
+        return {
+            "actionName": "award_supplier_acceptance",
+            "dispatchId": 701,
+            "orderId": 8801,
+            "order": {"orders": [{"orderId": 8801, "orderNo": "PO202606100001"}]},
+            "updated": ["dispatch.accept_pending"],
+        }
+
+
+class _FakeScalarResult:
+    def all(self) -> list[Any]:
+        return []
+
+
+class _FakeExecuteResult:
+    def scalars(self) -> _FakeScalarResult:
+        return _FakeScalarResult()
+
+
+class _FakeAuthSession:
+    async def __aenter__(self) -> "_FakeAuthSession":
+        return self
+
+    async def __aexit__(self, *args: object) -> None:
+        return None
+
+    async def execute(self, _stmt: object) -> _FakeExecuteResult:
+        return _FakeExecuteResult()
+
+
+def _service(
+    session_state: _FakeSessionState,
+    event_store: _FakeEventStore,
+    *,
+    procurement_orders: _FakeProcurementOrders | None = None,
+    erp_client: _FakeErpClient | None = None,
+) -> BuyerProcurementTaskService:
+    procurement_orders = procurement_orders or _FakeProcurementOrders()
+    erp_client = erp_client or _FakeErpClient()
+    return BuyerProcurementTaskService(
+        session_factory=lambda: None,  # type: ignore[arg-type]
+        auth_session_factory=lambda: _FakeAuthSession(),  # type: ignore[arg-type]
+        session_state=session_state,  # type: ignore[arg-type]
+        event_store=event_store,  # type: ignore[arg-type]
+        procurement_orders=procurement_orders,  # type: ignore[arg-type]
+        erp_client_factory=lambda _base_url, _token, _timeout: erp_client,
+    )
+
+
+def test_normalize_lzm_purchase_approval_payload_to_buyer_task_contract() -> None:
+    payload = _normalize_intake_payload(
+        {
+            "approvalResult": {
+                "requestId": 348,
+                "businessNo": "PR20260609001",
+                "items": [{"materialName": "导柱", "quantity": 4}],
+                "supplierList": [{"supplierCode": "S01", "supplierName": "供应商一"}],
+            },
+            "payload": {
+                "splitGroups": [
+                    {
+                        "id": "steel",
+                        "name": "钢料分组",
+                        "detailIndexes": [0],
+                    }
+                ]
+            },
+        }
+    )
+
+    assert payload["requestKey"] == "348"
+    assert payload["orderNo"] == "PR20260609001"
+    assert payload["details"] == [{"materialName": "导柱", "quantity": 4}]
+    assert payload["suppliers"][0]["supplierCode"] == "S01"
+    assert payload["splitGroups"][0]["groupKey"] == "steel"
+
+
+def test_receive_sites_are_bound_to_fixed_split_groups() -> None:
+    sites = _receive_sites_by_erp_group_key(
+        [
+            {"groupKey": "erp-steel", "categoryName": "钢料"},
+            {"groupKey": "erp-hardware", "categoryName": "五金"},
+        ],
+        [
+            {
+                "groupKey": "local-steel",
+                "receiveSiteId": 1,
+                "receiveSiteName": "青岛",
+                "receiveSiteType": "factory",
+                "receiveAddressSnapshot": "青岛",
+            },
+            {
+                "groupKey": "erp-hardware",
+                "receiveSiteId": 2,
+                "receiveSiteName": "江苏",
+                "receiveSiteType": "factory",
+                "receiveAddressSnapshot": "江苏",
+            },
+        ],
+    )
+
+    assert sites["erp-steel"]["receiveSiteName"] == "青岛"
+    assert sites["erp-hardware"]["receiveSiteName"] == "江苏"
+
+
+@pytest.mark.anyio
+async def test_create_from_external_payload_is_idempotent_by_request_key() -> None:
+    session_state = _FakeSessionState()
+    event_store = _FakeEventStore()
+    service = _service(session_state, event_store)
+    settings = Settings(ENV="dev")
+    payload = {
+        "requestKey": "purchase-approved:PR-1",
+        "requestNo": "PR-1",
+        "details": [{"materialName": "零件A", "quantity": 1}],
+        "suppliers": [{"supplierCode": "S01", "supplierName": "供应商一"}],
+    }
+
+    first = await service.create_from_external_payload(payload, settings=settings)
+    second = await service.create_from_external_payload(
+        {**payload, "details": [{"materialName": "零件A", "quantity": 2}]},
+        settings=settings,
+    )
+
+    tasks = session_state.snapshot.state["buyer_procurement_tasks"]
+    messages = session_state.snapshot.state["messages"]
+    assert first["task"]["id"] == second["task"]["id"]
+    assert len(tasks) == 1
+    assert tasks[0]["details"][0]["quantity"] == 2
+    assert messages == []
+    assert session_state.role_identity_requests == ["purchase_user", "purchase_user"]
+    assert [event.type for event in event_store.events] == [
+        "workflow.buyer.procurement_intake_received",
+        "workflow.buyer.procurement_task_updated",
+    ]
+
+
+@pytest.mark.anyio
+async def test_publish_inquiry_removes_task_from_active_workbench() -> None:
+    session_state = _FakeSessionState()
+    event_store = _FakeEventStore()
+    procurement_orders = _FakeProcurementOrders()
+    erp_client = _FakeErpClient()
+    service = _service(
+        session_state,
+        event_store,
+        procurement_orders=procurement_orders,
+        erp_client=erp_client,
+    )
+    settings = Settings(ENV="dev", PROCUREMENT_BASE_URL="http://erp.test")
+
+    created = await service.create_from_external_payload(
+        {
+            "requestKey": "purchase-approved:PR-2",
+            "requestId": 200,
+            "requestNo": "PR-2",
+            "details": [{"materialName": "零件A", "quantity": 1}],
+            "suppliers": [{"supplierCode": "S01", "supplierName": "供应商一"}],
+        },
+        settings=settings,
+    )
+
+    result = await service.publish_inquiry(
+        task_id=created["task"]["id"],
+        actor_user_id=session_state.owner.id,
+        payload={
+            "groups": [
+                {
+                    "groupKey": "group-1",
+                    "receiveSiteId": 1,
+                    "receiveSiteName": "青岛",
+                    "receiveSiteType": "factory",
+                    "receiveAddressSnapshot": "青岛",
+                }
+            ]
+        },
+        erp_token="erp-token",
+        settings=settings,
+    )
+
+    assert result is not None
+    assert erp_client.split_detail_request_id == 200
+    assert erp_client.confirm_payload == {
+        "requestId": 200,
+        "assignments": [
+            {
+                "requestDetailId": 11,
+                "targetGroupKey": "pc:steel_plate:steel_plate:M-1:company_warehouse",
+                "receiveSiteId": 1,
+                "receiveSiteName": "青岛",
+                "receiveSiteType": "factory",
+                "receiveAddressSnapshot": "青岛",
+            }
+        ],
+    }
+    assert procurement_orders.payloads[0]["externalOrderId"] == "501"
+    assert procurement_orders.payloads[0]["payload"]["erpSplitGroupNo"] == "PG20260610001"
+    assert procurement_orders.payloads[0]["erpPayload"]["routePreview"]["shouldDispatchQuote"] is True
+    assert result["routePreviews"][0]["routeStatus"] == "inquiry_required"
+    assert session_state.snapshot.state["buyer_procurement_tasks"] == []
+    history = session_state.snapshot.state["buyer_procurement_task_history"]
+    assert history[0]["requestKey"] == "purchase-approved:PR-2"
+    assert history[0]["status"] == "inquiry_published"
+    assert history[0]["publishResult"]["erpSplit"]["groupCount"] == 1
+    assert [event.type for event in event_store.events] == [
+        "workflow.buyer.procurement_intake_received",
+        "workflow.buyer.procurement_task_updated",
+        "workflow.buyer.inquiry_publish_confirmed",
+    ]
+
+
+@pytest.mark.anyio
+async def test_publish_inquiry_awards_priced_groups_and_publishes_acceptance() -> None:
+    session_state = _FakeSessionState()
+    event_store = _FakeEventStore()
+    procurement_orders = _FakeProcurementOrders()
+    erp_client = _FakeErpClient()
+    erp_client.route_preview = {
+        "groupId": 501,
+        "groupNo": "PG20260610001",
+        "routeStatus": "direct_award",
+        "priceStatus": "priced",
+        "routeReason": "候选供应商已有完整价格，可直接确认采购决策并生成采购订单",
+        "recommendedSupplierId": 9001,
+        "recommendedSupplierName": "青岛韩跃金属制品有限公司",
+        "suggestedPrice": 17216.11,
+        "finalConfirmedPrice": 17216.11,
+        "deliveryDate": "2026-06-13T10:00:00",
+        "pricingMode": "weight_based",
+        "shouldDispatchQuote": False,
+        "decisionPayload": {
+            "supplierId": 9001,
+            "supplierName": "青岛韩跃金属制品有限公司",
+            "deliveryDate": "2026-06-13T10:00:00",
+            "pricingMode": "weight_based",
+            "suggestedPrice": 17216.11,
+            "finalConfirmedPrice": 17216.11,
+        },
+    }
+    service = _service(
+        session_state,
+        event_store,
+        procurement_orders=procurement_orders,
+        erp_client=erp_client,
+    )
+    settings = Settings(ENV="dev", PROCUREMENT_BASE_URL="http://erp.test")
+
+    created = await service.create_from_external_payload(
+        {
+            "requestKey": "purchase-approved:PR-3",
+            "requestId": 201,
+            "requestNo": "PR-3",
+            "details": [{"materialName": "零件A", "quantity": 1}],
+            "suppliers": [
+                {
+                    "externalSupplierId": 9001,
+                    "supplierCode": "S01",
+                    "supplierName": "青岛韩跃金属制品有限公司",
+                }
+            ],
+        },
+        settings=settings,
+    )
+
+    result = await service.publish_inquiry(
+        task_id=created["task"]["id"],
+        actor_user_id=session_state.owner.id,
+        payload={
+            "groups": [
+                {
+                    "groupKey": "group-1",
+                    "receiveSiteId": 1,
+                    "receiveSiteName": "青岛",
+                    "receiveSiteType": "factory",
+                    "receiveAddressSnapshot": "青岛",
+                }
+            ]
+        },
+        erp_token="erp-token",
+        settings=settings,
+    )
+
+    assert result is not None
+    assert erp_client.preview_calls == [(501, [9001])]
+    assert erp_client.agent_calls[0]["path"] == "/api/agent/procurement/actions/award"
+    assert erp_client.agent_calls[0]["payload"]["supplierId"] == 9001
+    assert erp_client.agent_calls[0]["payload"]["finalConfirmedPrice"] == 17216.11
+    assert procurement_orders.payloads[0]["orderType"] == "purchase"
+    assert procurement_orders.payloads[0]["priceStatus"] == "priced"
+    assert procurement_orders.payloads[0]["orderNo"] == "PO202606100001"
+    assert procurement_orders.payloads[0]["payload"]["requiresPrice"] is False
+    assert procurement_orders.payloads[0]["suppliers"][0]["externalSupplierId"] == 9001
+    assert len(result["orders"]) == 1
+    assert result["awards"][0]["supplierId"] == 9001
+    assert result["routePreviews"][0]["routeStatus"] == "direct_award"
+    assert result["routePreviews"][0]["priceStatus"] == "priced"
+    assert result["routePreviews"][0]["shouldDispatchQuote"] is False
+    history = session_state.snapshot.state["buyer_procurement_task_history"]
+    assert history[0]["requestKey"] == "purchase-approved:PR-3"
+    assert history[0]["status"] == "supplier_acceptance_published"
+    assert history[0]["publishResult"]["pricedGroupCount"] == 1
+    assert history[0]["publishResult"]["directAwardCount"] == 1

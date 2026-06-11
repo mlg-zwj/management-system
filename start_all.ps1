@@ -202,7 +202,7 @@ function Test-PortListening {
 function Start-CaiGouInfra {
     $compose = Join-Path $CaiGouRoot 'docker-compose.yml'
     if (-not (Test-Path $compose)) {
-        throw "CAI_GOU docker-compose.yml not found: $compose"
+        throw "Agent docker-compose.yml not found: $compose"
     }
     Invoke-CommandChecked `
         -Name 'caigou-compose-infra' `

@@ -1,0 +1,100 @@
+name: ${COMPOSE_PROJECT_NAME:-agent}
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${AGENT_DB_USER:-agent}
+      POSTGRES_PASSWORD: ${AGENT_DB_PASSWORD:-agent}
+      POSTGRES_DB: ${AGENT_DB_NAME:-agent}
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${AGENT_DB_USER:-agent} -d ${AGENT_DB_NAME:-agent}",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    ports:
+      - "${AGENT_DB_PORT:-19432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+  auth_db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${AGENT_AUTH_DB_USER:-agent_auth}
+      POSTGRES_PASSWORD: ${AGENT_AUTH_DB_PASSWORD:-agent_auth}
+      POSTGRES_DB: ${AGENT_AUTH_DB_NAME:-agent_auth}
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${AGENT_AUTH_DB_USER:-agent_auth} -d ${AGENT_AUTH_DB_NAME:-agent_auth}",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    ports:
+      - "${AGENT_AUTH_DB_PORT:-19433}:5432"
+    volumes:
+      - auth-postgres-data:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    ports:
+      - "${AGENT_REDIS_PORT:-19379}:6379"
+    volumes:
+      - redis-data:/data
+
+  backend:
+    profiles:
+      - app
+    build: .
+    command: uv run uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
+    environment:
+      ENV: ${ENV:-dev}
+      SERVICE_NAME: ${SERVICE_NAME:-agent-backend}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_URL: postgresql+asyncpg://${AGENT_DB_USER:-agent}:${AGENT_DB_PASSWORD:-agent}@db:5432/${AGENT_DB_NAME:-agent}
+      AUTH_DATABASE_URL: postgresql+asyncpg://${AGENT_AUTH_DB_USER:-agent_auth}:${AGENT_AUTH_DB_PASSWORD:-agent_auth}@auth_db:5432/${AGENT_AUTH_DB_NAME:-agent_auth}
+      REDIS_URL: redis://redis:6379/0
+      WORKSPACE_ROOT: ${WORKSPACE_ROOT:-data/workspaces}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-change-me}
+      AUTH_SECRET: ${AUTH_SECRET:-dev-auth-secret-change-me}
+      AUTH_ACCESS_TOKEN_MINUTES: ${AUTH_ACCESS_TOKEN_MINUTES:-10080}
+      EVENT_BUFFER_SIZE: ${EVENT_BUFFER_SIZE:-500}
+      UPLOAD_ROOT: ${UPLOAD_ROOT:-data/uploads}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://127.0.0.1:19081,http://localhost:19081}
+      LOCAL_QWEN_BASE_URL: ${LOCAL_QWEN_DOCKER_BASE_URL:-http://host.docker.internal:8001/v1}
+      LOCAL_QWEN_MODEL: ${LOCAL_QWEN_MODEL:-qwen3-30b-a3b-instruct}
+      LLM_PROVIDER: ${LLM_PROVIDER:-deepseek}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-60}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      DEEPSEEK_CHAT_MODEL: ${DEEPSEEK_CHAT_MODEL:-deepseek-v4-flash}
+      DEEPSEEK_THINKING: ${DEEPSEEK_THINKING:-disabled}
+      DEEPSEEK_REASONING_EFFORT: ${DEEPSEEK_REASONING_EFFORT:-}
+      PROCUREMENT_BASE_URL: ${PROCUREMENT_BASE_URL:-}
+      PROCUREMENT_AI_HANDOFF_SECRET: ${PROCUREMENT_AI_HANDOFF_SECRET:-change-me}
+      PROCUREMENT_SHEET_TYPE: ${PROCUREMENT_SHEET_TYPE:-steel_plate}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      MAX_UPLOAD_SIZE_BYTES: ${MAX_UPLOAD_SIZE_BYTES:-2147483648}
+    depends_on:
+      db:
+        condition: service_healthy
+      auth_db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    ports:
+      - "${AGENT_BACKEND_PORT:-19080}:8000"
+
+volumes:
+  postgres-data:
+  auth-postgres-data:
+  redis-data:

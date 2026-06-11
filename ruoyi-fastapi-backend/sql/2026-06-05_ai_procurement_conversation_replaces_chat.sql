@@ -50,7 +50,7 @@ BEGIN
             v_menu_id, '采购 AI 会话', v_parent_id, 1, 'procurement-conversation',
             'ai/procurementConversation/index', '', 'AiProcurementConversation',
             1, 0, 'C', '0', '0', 'ai:procurementConversation:list',
-            'message', 'admin', now(), 'admin', now(), '合并 CAI_GOU 后的采购 AI 会话入口'
+            'message', 'admin', now(), 'admin', now(), '合并 Agent 后的采购 AI 会话入口'
         );
     ELSE
         UPDATE public.sys_menu
@@ -69,7 +69,7 @@ BEGIN
                icon = 'message',
                update_by = 'admin',
                update_time = now(),
-               remark = '合并 CAI_GOU 后的采购 AI 会话入口'
+               remark = '合并 Agent 后的采购 AI 会话入口'
          WHERE menu_id = v_menu_id;
     END IF;
 

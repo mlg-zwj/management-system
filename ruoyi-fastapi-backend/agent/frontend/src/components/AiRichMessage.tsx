@@ -1,0 +1,832 @@
+"use client";
+
+import { useMemo, useState, type ReactNode } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  CircleGauge,
+  ClipboardList,
+  ListChecks,
+  X,
+} from "lucide-react";
+
+export type MessageMetrics = {
+  model?: string | null;
+  modelVersion?: string | null;
+  latencyMs?: number | null;
+  promptTokens?: number | null;
+  completionTokens?: number | null;
+  totalTokens?: number | null;
+  finishReason?: string | null;
+  errorClass?: string | null;
+};
+
+export type UIAction = {
+  id?: string | null;
+  label?: string | null;
+  title?: string | null;
+  description?: string | null;
+  actionType?: string | null;
+  riskLevel?: string | null;
+};
+
+export type InteractionOption = {
+  label?: string | null;
+  value?: string | number | boolean | null;
+  description?: string | null;
+};
+
+export type InteractionSchemaField = {
+  name?: string | null;
+  prop?: string | null;
+  label?: string | null;
+  type?: "text" | "number" | "date" | "select" | "textarea" | string | null;
+  required?: boolean | null;
+  options?: InteractionOption[];
+};
+
+export type InteractionRequest = {
+  id?: string | null;
+  type?: "approval" | "select" | "form" | "preview" | string | null;
+  title?: string | null;
+  message?: string | null;
+  actionType?: string | null;
+  riskLevel?: "low" | "medium" | "high" | string | null;
+  options?: InteractionOption[];
+  schema?: InteractionSchemaField[];
+  previewRows?: Record<string, unknown>[];
+  tableColumns?: Array<{ prop?: string | null; label?: string | null }>;
+  submitLabel?: string | null;
+  defaultValue?: string | number | boolean | null;
+  values?: Record<string, unknown>;
+  draftData?: Record<string, unknown>;
+};
+
+export type MessageWidgetColumn = {
+  key?: string | null;
+  prop?: string | null;
+  label?: string | null;
+};
+
+export type MessageWidgetSection = {
+  title?: string | null;
+  columns?: MessageWidgetColumn[];
+  rows?: Record<string, unknown>[];
+  total?: number | string | null;
+  truncated?: boolean | null;
+  unit?: string | null;
+  emptyText?: string | null;
+};
+
+export type MessageWidget = {
+  id?: string | null;
+  type?: string | null;
+  title?: string | null;
+  subtitle?: string | null;
+  badges?: Array<string | number | null>;
+  stats?: Array<{ label?: string | null; value?: string | number | null }>;
+  sections?: MessageWidgetSection[];
+};
+
+export type InteractionSubmission = {
+  interaction: InteractionRequest;
+  value?: string | number | boolean | null;
+  values?: Record<string, unknown>;
+  option?: InteractionOption | null;
+};
+
+export type InteractionState = {
+  submitted?: boolean;
+  submitting?: boolean;
+};
+
+type AiRichMessageProps = {
+  role: "assistant" | "user";
+  meta?: string;
+  content: string;
+  streaming?: boolean;
+  reasoningContent?: string;
+  metrics?: MessageMetrics;
+  uiActions?: UIAction[];
+  widgets?: MessageWidget[];
+  interaction?: InteractionRequest;
+  interactionState?: InteractionState;
+  autoOpenApprovalDialog?: boolean;
+  onInteractionSubmit?: (submission: InteractionSubmission) => void;
+};
+
+function isPlainUrl(value: string) {
+  return value.startsWith("https://") || value.startsWith("http://");
+}
+
+function renderInlineMarkdown(text: string, keyPrefix: string): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  const tokenPattern = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\)|https?:\/\/[^\s]+)/g;
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = tokenPattern.exec(text)) !== null) {
+    if (match.index > cursor) {
+      nodes.push(text.slice(cursor, match.index));
+    }
+    const token = match[0];
+    const key = `${keyPrefix}-${match.index}`;
+    if (token.startsWith("**") && token.endsWith("**")) {
+      nodes.push(<strong key={key}>{token.slice(2, -2)}</strong>);
+    } else if (token.startsWith("`") && token.endsWith("`")) {
+      nodes.push(<code key={key}>{token.slice(1, -1)}</code>);
+    } else if (token.startsWith("[") && token.includes("](") && token.endsWith(")")) {
+      const labelEnd = token.indexOf("](");
+      const label = token.slice(1, labelEnd);
+      const href = token.slice(labelEnd + 2, -1);
+      nodes.push(
+        <a href={href} key={key} rel="noreferrer" target="_blank">
+          {label}
+        </a>,
+      );
+    } else if (isPlainUrl(token)) {
+      nodes.push(
+        <a href={token} key={key} rel="noreferrer" target="_blank">
+          {token}
+        </a>,
+      );
+    }
+    cursor = match.index + token.length;
+  }
+
+  if (cursor < text.length) {
+    nodes.push(text.slice(cursor));
+  }
+  return nodes;
+}
+
+function MarkdownBlock({ content }: { content: string }) {
+  const parts = useMemo(() => {
+    const blocks: Array<{ type: "text" | "code"; content: string; language?: string }> = [];
+    const fencePattern = /```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g;
+    let cursor = 0;
+    let match: RegExpExecArray | null;
+    while ((match = fencePattern.exec(content)) !== null) {
+      if (match.index > cursor) {
+        blocks.push({ type: "text", content: content.slice(cursor, match.index) });
+      }
+      blocks.push({ type: "code", language: match[1], content: match[2].replace(/\n$/, "") });
+      cursor = match.index + match[0].length;
+    }
+    if (cursor < content.length) {
+      blocks.push({ type: "text", content: content.slice(cursor) });
+    }
+    return blocks.length > 0 ? blocks : [{ type: "text" as const, content }];
+  }, [content]);
+
+  return (
+    <div className="ai-message-markdown">
+      {parts.map((block, blockIndex) => {
+        if (block.type === "code") {
+          return (
+            <pre className="ai-code-block" key={`code-${blockIndex}`}>
+              {block.language ? <span>{block.language}</span> : null}
+              <code>{block.content}</code>
+            </pre>
+          );
+        }
+
+        const lines = block.content.split(/\n/);
+        const rendered: ReactNode[] = [];
+        let listItems: string[] = [];
+        const flushList = () => {
+          if (listItems.length === 0) {
+            return;
+          }
+          const items = listItems;
+          listItems = [];
+          rendered.push(
+            <ul key={`ul-${blockIndex}-${rendered.length}`}>
+              {items.map((item, itemIndex) => (
+                <li key={`li-${itemIndex}`}>{renderInlineMarkdown(item, `li-${blockIndex}-${itemIndex}`)}</li>
+              ))}
+            </ul>,
+          );
+        };
+
+        lines.forEach((line, lineIndex) => {
+          const trimmed = line.trim();
+          if (!trimmed) {
+            flushList();
+            return;
+          }
+          const bullet = trimmed.match(/^[-*]\s+(.+)$/);
+          if (bullet) {
+            listItems.push(bullet[1]);
+            return;
+          }
+          const heading = trimmed.match(/^(#{1,3})\s+(.+)$/);
+          if (heading) {
+            flushList();
+            const HeadingTag = `h${heading[1].length}` as "h1" | "h2" | "h3";
+            rendered.push(
+              <HeadingTag key={`h-${blockIndex}-${lineIndex}`}>
+                {renderInlineMarkdown(heading[2], `h-${blockIndex}-${lineIndex}`)}
+              </HeadingTag>,
+            );
+            return;
+          }
+          flushList();
+          rendered.push(
+            <p key={`p-${blockIndex}-${lineIndex}`}>
+              {renderInlineMarkdown(trimmed, `p-${blockIndex}-${lineIndex}`)}
+            </p>,
+          );
+        });
+        flushList();
+        return rendered;
+      })}
+    </div>
+  );
+}
+
+function ReasoningPanel({ content, streaming }: { content: string; streaming?: boolean }) {
+  const [open, setOpen] = useState(streaming ?? false);
+  return (
+    <section className="ai-reasoning-panel">
+      <button type="button" onClick={() => setOpen((value) => !value)}>
+        {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+        <span>{streaming ? "执行中" : "执行轨迹"}</span>
+      </button>
+      {open ? <MarkdownBlock content={content} /> : null}
+    </section>
+  );
+}
+
+function MetricValue({ label, value }: { label: string; value: ReactNode }) {
+  if (value === null || value === undefined || value === "") {
+    return null;
+  }
+  return (
+    <div className="ai-metric-item">
+      <span>{label}</span>
+      <strong>{value}</strong>
+    </div>
+  );
+}
+
+function MetricsPanel({ metrics }: { metrics: MessageMetrics }) {
+  return (
+    <details className="ai-message-details">
+      <summary>
+        <CircleGauge size={15} />
+        <span>调用指标</span>
+      </summary>
+      <div className="ai-metrics-grid">
+        <MetricValue label="模型" value={metrics.model ?? metrics.modelVersion} />
+        <MetricValue label="耗时" value={metrics.latencyMs ? `${metrics.latencyMs} ms` : null} />
+        <MetricValue label="输入" value={metrics.promptTokens} />
+        <MetricValue label="输出" value={metrics.completionTokens} />
+        <MetricValue label="合计" value={metrics.totalTokens} />
+        <MetricValue label="结束" value={metrics.finishReason} />
+        <MetricValue label="错误" value={metrics.errorClass} />
+      </div>
+    </details>
+  );
+}
+
+function isNormalFinishReason(value: string | null | undefined) {
+  const normalized = (value ?? "").trim().toLowerCase();
+  return !normalized || ["stop", "completed", "complete", "success", "done"].includes(normalized);
+}
+
+function hasMetricWarning(metrics: MessageMetrics | undefined) {
+  if (!metrics) {
+    return false;
+  }
+  return Boolean(metrics.errorClass || !isNormalFinishReason(metrics.finishReason));
+}
+
+function UIActionList({ actions }: { actions: UIAction[] }) {
+  if (actions.length === 0) {
+    return null;
+  }
+  return (
+    <div className="ai-action-list">
+      {actions.map((action, index) => (
+        <div className="ai-action-chip" data-risk={action.riskLevel ?? "low"} key={action.id ?? index}>
+          <ListChecks size={15} />
+          <div>
+            <strong>{action.title ?? action.label ?? action.actionType ?? "待处理动作"}</strong>
+            {action.description ? <span>{action.description}</span> : null}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function displayCellValue(value: unknown) {
+  if (value === null || value === undefined || value === "") {
+    return "-";
+  }
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  return JSON.stringify(value);
+}
+
+function columnKey(column: MessageWidgetColumn, index: number) {
+  return column.key ?? column.prop ?? `column_${index}`;
+}
+
+const MATERIAL_DETAIL_COLUMNS: MessageWidgetColumn[] = [
+  { key: "materialNo", label: "编号" },
+  { key: "materialName", label: "名称" },
+  { key: "materialMark", label: "材质" },
+  { key: "specification", label: "规格" },
+  { key: "quantity", label: "数量" },
+];
+
+function hasOwnValue(row: Record<string, unknown>, key: string) {
+  return Object.prototype.hasOwnProperty.call(row, key) && row[key] !== null && row[key] !== undefined && row[key] !== "";
+}
+
+function dataWidgetColumns(section: MessageWidgetSection, rows: Record<string, unknown>[]) {
+  const columns =
+    section.columns && section.columns.length > 0
+      ? section.columns
+      : Object.keys(rows[0] ?? {}).map((key) => ({ key, label: key }));
+  const firstRow = rows[0] ?? {};
+  const columnKeys = new Set(columns.map((column, index) => columnKey(column, index)));
+  const hasMaterialIdentity = hasOwnValue(firstRow, "materialNo") || hasOwnValue(firstRow, "materialMark");
+  const isMaterialDetailTable =
+    hasMaterialIdentity &&
+    columnKeys.has("materialName") &&
+    columnKeys.has("specification") &&
+    columnKeys.has("quantity");
+  return isMaterialDetailTable ? MATERIAL_DETAIL_COLUMNS : columns;
+}
+
+function DataWidgetSection({ section }: { section: MessageWidgetSection }) {
+  const rows = section.rows ?? [];
+  const columns = dataWidgetColumns(section, rows);
+  const total = section.total ?? rows.length;
+  const unit = section.unit ?? "项";
+  return (
+    <div className="ai-data-widget-section">
+      <div className="ai-data-widget-section-heading">
+        <strong>{section.title ?? "明细"}</strong>
+        {section.truncated ? <span>显示前 {rows.length} / {total} {unit}</span> : null}
+      </div>
+      {rows.length > 0 ? (
+        <div className="ai-data-table-wrap">
+          <table className="ai-data-table">
+            <thead>
+              <tr>
+                {columns.map((column, index) => (
+                  <th key={columnKey(column, index)}>{column.label ?? columnKey(column, index)}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, rowIndex) => (
+                <tr key={rowIndex}>
+                  {columns.map((column, columnIndex) => {
+                    const key = columnKey(column, columnIndex);
+                    return <td key={key}>{displayCellValue(row[key])}</td>;
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <span className="ai-data-widget-empty">{section.emptyText ?? "暂无数据"}</span>
+      )}
+    </div>
+  );
+}
+
+function DataWidgetCard({ widget }: { widget: MessageWidget }) {
+  const stats = widget.stats ?? [];
+  const sections = widget.sections ?? [];
+  return (
+    <section className="ai-data-widget" data-widget-type={widget.type ?? "default"}>
+      <div className="ai-data-widget-heading">
+        <ClipboardList size={17} />
+        <div>
+          <strong>{widget.title ?? "采购记录"}</strong>
+          {widget.subtitle ? <span>{widget.subtitle}</span> : null}
+        </div>
+        {widget.badges && widget.badges.length > 0 ? (
+          <div className="ai-data-widget-badges">
+            {widget.badges.map((badge, index) =>
+              badge === null || badge === undefined || badge === "" ? null : (
+                <span key={`${badge}-${index}`}>{badge}</span>
+              ),
+            )}
+          </div>
+        ) : null}
+      </div>
+      {stats.length > 0 ? (
+        <div className="ai-data-widget-stats">
+          {stats.map((stat, index) => (
+            <span key={`${stat.label ?? index}`}>
+              <b>{stat.value ?? "-"}</b>
+              {stat.label ?? ""}
+            </span>
+          ))}
+        </div>
+      ) : null}
+      {sections.map((section, index) => (
+        <DataWidgetSection key={`${section.title ?? "section"}-${index}`} section={section} />
+      ))}
+    </section>
+  );
+}
+
+function MessageWidgetList({ widgets }: { widgets: MessageWidget[] }) {
+  if (widgets.length === 0) {
+    return null;
+  }
+  return (
+    <div className="ai-data-widget-list">
+      {widgets.map((widget, index) => (
+        <DataWidgetCard key={widget.id ?? `${widget.type ?? "widget"}-${index}`} widget={widget} />
+      ))}
+    </div>
+  );
+}
+
+function isApprovalDetailWidget(widget: MessageWidget) {
+  return (
+    widget.type === "procurement.design_manager_approval.detail" ||
+    widget.type === "procurement.purchase_manager_approval.detail"
+  );
+}
+
+function ApprovalPreviewDialog({
+  widget,
+  interaction,
+  state,
+  autoOpen,
+  onSubmit,
+}: {
+  widget: MessageWidget;
+  interaction: InteractionRequest;
+  state?: InteractionState;
+  autoOpen?: boolean;
+  onSubmit?: (submission: InteractionSubmission) => void;
+}) {
+  const [open, setOpen] = useState(autoOpen === true);
+  const submitted = state?.submitted === true;
+  const submitting = state?.submitting === true;
+  const disabled = submitted || submitting;
+  const sections = widget.sections ?? [];
+  const stats = widget.stats ?? [];
+  const rejectSupported =
+    widget.type === "procurement.purchase_manager_approval.detail" ||
+    interaction.values?.rejectSupported === true;
+
+  function submitAction(action: "approve" | "reject") {
+    if (disabled || (action === "reject" && !rejectSupported)) {
+      return;
+    }
+    onSubmit?.({
+      interaction,
+      value: null,
+      values: {
+        ...(interaction.values ?? {}),
+        action,
+        comment: action === "approve" ? "同意" : "驳回",
+      },
+      option: null,
+    });
+  }
+
+  if (!open) {
+    return null;
+  }
+
+  return (
+    <div className="approval-preview-backdrop" onClick={() => setOpen(false)}>
+      <section
+        aria-modal="true"
+        className="approval-preview-dialog"
+        role="dialog"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <header className="approval-preview-header">
+          <div>
+            <span>{widget.badges?.filter(Boolean).join(" / ") || "审批详情"}</span>
+            <h2>{widget.title ?? "审批详情"}</h2>
+            {widget.subtitle ? <p>{widget.subtitle}</p> : null}
+          </div>
+          <button aria-label="关闭审批详情" title="关闭" type="button" onClick={() => setOpen(false)}>
+            <X size={18} />
+          </button>
+        </header>
+
+        {stats.length > 0 ? (
+          <div className="approval-preview-summary">
+            {stats.map((stat, index) => (
+              <div key={`${stat.label ?? "stat"}-${index}`}>
+                <span>{stat.label ?? "字段"}</span>
+                <strong>{stat.value ?? "-"}</strong>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        <div className="approval-preview-body">
+          {sections.length > 0 ? (
+            sections.map((section, index) => (
+              <DataWidgetSection key={`${section.title ?? "section"}-${index}`} section={section} />
+            ))
+          ) : (
+            <span className="ai-data-widget-empty">ERP 未返回详情</span>
+          )}
+        </div>
+
+        <footer className="approval-preview-actions">
+          {!rejectSupported ? <span>ERP 当前未提供设计主管驳回接口</span> : null}
+          <button
+            className="approval-preview-reject"
+            disabled={disabled || !rejectSupported}
+            title={rejectSupported ? "拒绝审批" : "ERP 当前未提供设计主管驳回接口"}
+            type="button"
+            onClick={() => submitAction("reject")}
+          >
+            拒绝审批
+          </button>
+          <button
+            className="approval-preview-approve"
+            disabled={disabled}
+            type="button"
+            onClick={() => submitAction("approve")}
+          >
+            {submitted ? "已提交" : submitting ? "提交中..." : "审批通过"}
+          </button>
+        </footer>
+      </section>
+    </div>
+  );
+}
+
+function getFieldName(field: InteractionSchemaField, index: number) {
+  return field.name ?? field.prop ?? `field_${index}`;
+}
+
+function toInputValue(value: unknown) {
+  return value === null || value === undefined ? "" : String(value);
+}
+
+function InteractionCard({
+  interaction,
+  state,
+  onSubmit,
+}: {
+  interaction: InteractionRequest;
+  state?: InteractionState;
+  onSubmit?: (submission: InteractionSubmission) => void;
+}) {
+  const type = interaction.type ?? "approval";
+  const options = interaction.options ?? [];
+  const schema = interaction.schema ?? [];
+  const previewRows = interaction.previewRows ?? [];
+  const initialValues = interaction.values ?? interaction.draftData ?? {};
+  const submitted = state?.submitted === true;
+  const submitting = state?.submitting === true;
+  const isApprovalDetailOpen = interaction.actionType === "procurement.approval.detail.open";
+  const disabled = isApprovalDetailOpen ? submitting : submitted || submitting;
+  const [selectedValue, setSelectedValue] = useState<string>(
+    toInputValue(interaction.defaultValue ?? options[0]?.value ?? "approve"),
+  );
+  const [values, setValues] = useState<Record<string, unknown>>(() => {
+    const next: Record<string, unknown> = {};
+    schema.forEach((field, index) => {
+      const name = getFieldName(field, index);
+      next[name] = initialValues[name] ?? "";
+    });
+    return next;
+  });
+
+  function submit(value?: string | number | boolean | null) {
+    if (disabled) {
+      return;
+    }
+    const effectiveValue = value ?? (type === "form" ? null : selectedValue);
+    const option = options.find((item) => String(item.value) === String(effectiveValue)) ?? null;
+    onSubmit?.({ interaction, value: effectiveValue, values, option });
+  }
+
+  if (isApprovalDetailOpen && options.length > 0) {
+    return (
+      <div className="ai-approval-link-list">
+        {options.map((option, index) => (
+          <button
+            disabled={disabled}
+            key={`${option.value ?? index}`}
+            type="button"
+            onClick={() => submit(option.value)}
+          >
+            {option.label ?? String(option.value ?? `审批 ${index + 1}`)}
+          </button>
+        ))}
+      </div>
+    );
+  }
+
+  if (type === "form" && schema.length === 0) {
+    return (
+      <div className="ai-inline-interaction-actions">
+        <button disabled={disabled} type="button" onClick={() => submit()}>
+          {submitted ? "已提交" : submitting ? "提交中..." : interaction.submitLabel ?? "确认"}
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <section
+      className="ai-interaction-card"
+      data-risk={interaction.riskLevel ?? "low"}
+      data-submitted={submitted ? "true" : "false"}
+    >
+      <div className="ai-interaction-heading">
+        <div>
+          <strong>{interaction.title ?? "需要确认"}</strong>
+          {interaction.message ? <span>{interaction.message}</span> : null}
+        </div>
+        {interaction.riskLevel === "high" ? <AlertTriangle size={17} /> : <CheckCircle2 size={17} />}
+      </div>
+
+      {type === "preview" && previewRows.length > 0 ? (
+        <div className="ai-preview-table">
+          {previewRows.slice(0, 5).map((row, rowIndex) => (
+            <div className="ai-preview-row" key={rowIndex}>
+              {Object.entries(row)
+                .slice(0, 4)
+                .map(([key, value]) => (
+                  <span key={key}>
+                    <b>{key}</b>
+                    {String(value ?? "-")}
+                  </span>
+                ))}
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {type === "select" ? (
+        <div className="ai-option-list">
+          {options.map((option, index) => (
+            <label key={`${option.value ?? index}`}>
+              <input
+                checked={String(selectedValue) === String(option.value)}
+                disabled={disabled}
+                name={`interaction-${interaction.id ?? "select"}`}
+                type="radio"
+                value={toInputValue(option.value)}
+                onChange={(event) => setSelectedValue(event.target.value)}
+              />
+              <span>
+                <strong>{option.label ?? String(option.value ?? `选项 ${index + 1}`)}</strong>
+                {option.description ? <small>{option.description}</small> : null}
+              </span>
+            </label>
+          ))}
+        </div>
+      ) : null}
+
+      {type === "form" && schema.length > 0 ? (
+        <div className="ai-interaction-form">
+          {schema.map((field, index) => {
+            const name = getFieldName(field, index);
+            const fieldType = field.type ?? "text";
+            if (fieldType === "textarea") {
+              return (
+                <label key={name}>
+                  <span>{field.label ?? name}</span>
+                  <textarea
+                    disabled={disabled}
+                    value={toInputValue(values[name])}
+                    onChange={(event) => setValues((current) => ({ ...current, [name]: event.target.value }))}
+                  />
+                </label>
+              );
+            }
+            if (fieldType === "select") {
+              return (
+                <label key={name}>
+                  <span>{field.label ?? name}</span>
+                  <select
+                    disabled={disabled}
+                    value={toInputValue(values[name])}
+                    onChange={(event) => setValues((current) => ({ ...current, [name]: event.target.value }))}
+                  >
+                    {(field.options ?? []).map((option, optionIndex) => (
+                      <option key={`${option.value ?? optionIndex}`} value={toInputValue(option.value)}>
+                        {option.label ?? String(option.value ?? "")}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              );
+            }
+            return (
+              <label key={name}>
+                <span>
+                  {field.label ?? name}
+                  {field.required ? " *" : ""}
+                </span>
+                <input
+                  disabled={disabled}
+                  type={fieldType === "number" || fieldType === "date" ? fieldType : "text"}
+                  value={toInputValue(values[name])}
+                  onChange={(event) => setValues((current) => ({ ...current, [name]: event.target.value }))}
+                />
+              </label>
+            );
+          })}
+        </div>
+      ) : null}
+
+      <div className="ai-interaction-actions">
+        {type === "approval" && options.length > 0
+          ? options.map((option, index) => (
+              <button
+                disabled={disabled}
+                key={`${option.value ?? index}`}
+                type="button"
+                onClick={() => submit(option.value)}
+              >
+                {option.label ?? String(option.value ?? `选项 ${index + 1}`)}
+              </button>
+            ))
+          : null}
+        {type !== "approval" || options.length === 0 ? (
+          <button disabled={disabled} type="button" onClick={() => submit()}>
+            {submitted ? "已提交" : submitting ? "提交中..." : interaction.submitLabel ?? "确认"}
+          </button>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
+export function AiRichMessage({
+  role,
+  meta,
+  content,
+  streaming,
+  reasoningContent,
+  metrics,
+  uiActions = [],
+  widgets = [],
+  interaction,
+  interactionState,
+  autoOpenApprovalDialog,
+  onInteractionSubmit,
+}: AiRichMessageProps) {
+  const approvalDetailWidget = widgets.find(isApprovalDetailWidget);
+  const visibleWidgets = approvalDetailWidget ? widgets.filter((widget) => !isApprovalDetailWidget(widget)) : widgets;
+  const showApprovalDialog =
+    role === "assistant" &&
+    approvalDetailWidget !== undefined &&
+    interaction?.actionType === "procurement.approval.action";
+  const showInteraction = interaction !== undefined && !showApprovalDialog;
+  const hasDiagnosticSurface =
+    visibleWidgets.length > 0 || uiActions.length > 0 || showApprovalDialog || showInteraction;
+  const showReasoningPanel = Boolean(
+    reasoningContent &&
+      ((streaming && !content.trim()) || hasDiagnosticSurface || hasMetricWarning(metrics)),
+  );
+  const showMetricsPanel = Boolean(metrics && hasMetricWarning(metrics));
+
+  return (
+    <div className="ai-rich-message" data-role={role}>
+      {meta ? <div className="message-meta">{meta}</div> : null}
+      {showReasoningPanel && reasoningContent ? (
+        <ReasoningPanel content={reasoningContent} streaming={streaming} />
+      ) : null}
+      <div className="message-content" data-streaming={streaming ? "true" : "false"}>
+        {content ? <MarkdownBlock content={content} /> : streaming ? " " : null}
+      </div>
+      <MessageWidgetList widgets={visibleWidgets} />
+      {showApprovalDialog ? (
+        <ApprovalPreviewDialog
+          interaction={interaction}
+          key={approvalDetailWidget.id ?? approvalDetailWidget.title ?? approvalDetailWidget.type ?? "approval-detail"}
+          autoOpen={autoOpenApprovalDialog}
+          state={interactionState}
+          widget={approvalDetailWidget}
+          onSubmit={onInteractionSubmit}
+        />
+      ) : null}
+      {showInteraction ? (
+        <InteractionCard interaction={interaction} state={interactionState} onSubmit={onInteractionSubmit} />
+      ) : null}
+      <UIActionList actions={uiActions} />
+      {showMetricsPanel && metrics ? <MetricsPanel metrics={metrics} /> : null}
+    </div>
+  );
+}

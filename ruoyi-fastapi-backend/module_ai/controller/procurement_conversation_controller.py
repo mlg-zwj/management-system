@@ -15,6 +15,7 @@ from module_admin.entity.vo.purchase_supplier_ai_conversation_vo import (
     PurchaseSupplierAiConversationStatusModel,
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
+from module_ai.service.procurement_handoff_service import ProcurementHandoffService
 from module_admin.service.purchase_supplier_ai_conversation_service import PurchaseSupplierAiConversationService
 from utils.response_util import ResponseUtil
 
@@ -39,6 +40,19 @@ async def list_procurement_conversations(
 ) -> Response:
     result = await PurchaseSupplierAiConversationService.list_services(query_db, query, is_page=True)
     return ResponseUtil.success(model_content=result)
+
+
+@procurement_conversation_controller.post(
+    '/handoff',
+    summary='Issue Agent embedded handoff ticket',
+    response_model=DynamicResponseModel,
+)
+async def issue_procurement_conversation_handoff(
+    request: Request,
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = ProcurementHandoffService.issue_ticket(current_user)
+    return ResponseUtil.success(data=result)
 
 
 @procurement_conversation_controller.get(
