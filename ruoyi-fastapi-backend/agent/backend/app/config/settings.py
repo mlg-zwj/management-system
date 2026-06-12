@@ -88,6 +88,7 @@ class Settings(BaseSettings):
     scheduling_base_url: str = Field(default="", alias="SCHEDULING_BASE_URL")
     scheduling_api_token: str = Field(default="", alias="SCHEDULING_API_TOKEN")
     scheduling_timeout_seconds: float = Field(default=60.0, alias="SCHEDULING_TIMEOUT_SECONDS")
+    scheduling_write_timeout_seconds: float = Field(default=180.0, alias="SCHEDULING_WRITE_TIMEOUT_SECONDS")
     procurement_handoff_secret: str = Field(default="", alias="PROCUREMENT_AI_HANDOFF_SECRET")
     procurement_sheet_type: str = Field(default="steel_plate", alias="PROCUREMENT_SHEET_TYPE")
     procurement_default_quote_ttl_hours: int = Field(

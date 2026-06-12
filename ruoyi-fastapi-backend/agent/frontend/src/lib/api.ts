@@ -736,9 +736,666 @@ export async function sendMessage(
   );
 }
 
+function readCookie(name: string): string {
+  if (typeof document === "undefined") {
+    return "";
+  }
+  const prefix = `${name}=`;
+  return document.cookie
+    .split(";")
+    .map((item) => item.trim())
+    .find((item) => item.startsWith(prefix))
+    ?.slice(prefix.length) ?? "";
+}
+
+async function requestEmbeddedSchedulingJson<T>(
+  path: string,
+  init: RequestInit = {},
+  options: { timeoutMs?: number; fetchErrorMessage?: string } = {},
+): Promise<T> {
+  if (typeof window !== "undefined" && window.parent && window.parent !== window) {
+    return requestEmbeddedSchedulingViaParent<T>(path, init, options);
+  }
+  const controller = new AbortController();
+  const timer = window.setTimeout(
+    () => controller.abort(new DOMException("Request timed out", "TimeoutError")),
+    options.timeoutMs ?? 120_000,
+  );
+  const csrfToken = readCookie("csrftoken");
+  const headers = new Headers(init.headers);
+  if (!headers.has("Content-Type") && init.body) {
+    headers.set("Content-Type", "application/json");
+  }
+  if (csrfToken) {
+    headers.set("X-CSRFToken", csrfToken);
+  }
+  try {
+    const response = await fetch(path, {
+      ...init,
+      headers,
+      credentials: "include",
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      const body = await response.text();
+      throw new ApiError(embeddedSchedulingErrorMessage(body, response.status), response.status);
+    }
+    return (await response.json()) as T;
+  } catch (error) {
+    if (error instanceof ApiError) {
+      throw error;
+    }
+    if (error instanceof DOMException && error.name === "TimeoutError") {
+      throw new Error("内嵌排产接口请求超时。");
+    }
+    throw new Error(
+      options.fetchErrorMessage ??
+        (error instanceof Error ? error.message : "内嵌排产接口请求失败。"),
+    );
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+async function requestEmbeddedSchedulingViaParent<T>(
+  path: string,
+  init: RequestInit = {},
+  options: { timeoutMs?: number; fetchErrorMessage?: string } = {},
+): Promise<T> {
+  const requestId =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : `scheduling:${Date.now()}:${Math.random().toString(36).slice(2)}`;
+  const timeoutMs = options.timeoutMs ?? 120_000;
+  const body = typeof init.body === "string" ? init.body : init.body ? String(init.body) : null;
+
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      window.removeEventListener("message", handleResponse);
+      reject(new Error("management-system 内嵌排产请求超时。"));
+    }, timeoutMs);
+
+    function handleResponse(event: MessageEvent) {
+      const payload = event.data;
+      if (!payload || typeof payload !== "object") {
+        return;
+      }
+      const response = payload as {
+        type?: unknown;
+        requestId?: unknown;
+        ok?: unknown;
+        status?: unknown;
+        body?: unknown;
+      };
+      if (response.type !== "agent.schedulingResponse" || response.requestId !== requestId) {
+        return;
+      }
+      window.clearTimeout(timer);
+      window.removeEventListener("message", handleResponse);
+
+      const responseBody = String(response.body ?? "");
+      if (!response.ok) {
+        const status = Number(response.status || 0);
+        reject(new ApiError(embeddedSchedulingErrorMessage(responseBody, status), status));
+        return;
+      }
+      try {
+        resolve(JSON.parse(responseBody) as T);
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error("内嵌排产接口响应不可解析。"));
+      }
+    }
+
+    window.addEventListener("message", handleResponse);
+    window.parent.postMessage(
+      {
+        type: "agent.schedulingRequest",
+        requestId,
+        path,
+        method: init.method || "GET",
+        body,
+      },
+      "*",
+    );
+  });
+}
+
+type EmbeddedSchedulingOrder = {
+  name?: string | null;
+  gongdan_id?: string | null;
+  order?: string | null;
+  mold_code?: string | null;
+};
+
+type EmbeddedSchedulingOrdersResponse = {
+  orders?: EmbeddedSchedulingOrder[];
+  data?: { orders?: EmbeddedSchedulingOrder[] };
+};
+
+type EmbeddedPreplanPreviewResponse = {
+  session_id?: string | null;
+  session?: {
+    session_id?: string | null;
+    order?: string | null;
+    order_name?: string | null;
+    schedule_mode?: string | null;
+    expected_finish?: string | null;
+    finish_time?: string | null;
+    enddate?: string | null;
+    summary?: Record<string, unknown> | null;
+  };
+  summary?: string | Record<string, unknown> | null;
+  risk_summary?: Record<string, unknown> | null;
+  recommendation?: Record<string, unknown> | null;
+  machine_assignments?: unknown[];
+  tasks?: unknown[];
+  outsource_suggestions?: unknown[];
+  data?: EmbeddedPreplanPreviewResponse;
+};
+
+export type EmbeddedPreplanDisplayRow = {
+  sequence: string | number;
+  order: string;
+  mold: string;
+  part: string;
+  operation: string;
+  process: string;
+  faceDetail: string;
+  resource: string;
+  start: string;
+  end: string;
+  delay: string;
+  latestMaterial: string;
+  latestStart: string;
+  outsource: string;
+  risk: string;
+};
+
+export type EmbeddedOutsourceDisplayRow = {
+  target: string;
+  resource: string;
+  window: string;
+  gain: string;
+  delayBefore: string;
+  delayAfter: string;
+  reason: string;
+};
+
+export type EmbeddedPreplanRunResult = {
+  requestedOrders: string[];
+  successCount: number;
+  failureCount: number;
+  taskCount: number;
+  outsourceOperationCount: number;
+  outsourceSuggestionCount: number;
+  lastSessionId: string | null;
+  expectedFinish: string | null;
+  earliestStart: string | null;
+  latestMaterialTime: string | null;
+  latestStartTime: string | null;
+  riskLevel: string | null;
+  delayedCount: number | null;
+  unscheduledCount: number | null;
+  recommendationMode: "backward" | "forward" | null;
+  usedModes: Array<"backward" | "forward">;
+  failures: Array<{ order: string; error: string }>;
+  rows: EmbeddedPreplanDisplayRow[];
+  resources: string[];
+  outsourceRows: EmbeddedOutsourceDisplayRow[];
+};
+
+function embeddedOrderName(order: EmbeddedSchedulingOrder): string {
+  return String(order.name ?? order.gongdan_id ?? order.order ?? "").trim();
+}
+
+function unwrapEmbeddedPreplanResponse(response: EmbeddedPreplanPreviewResponse): EmbeddedPreplanPreviewResponse {
+  return response.data && typeof response.data === "object" ? response.data : response;
+}
+
+function embeddedRecordValue(record: Record<string, unknown>, keys: string[]): string | number | null {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim()) {
+      return value;
+    }
+    if (typeof value === "number" && Number.isFinite(value)) {
+      return value;
+    }
+  }
+  return null;
+}
+
+function embeddedPartIdentity(rawPart: string, rawMold: string | null = null): { mold: string; part: string; raw: string } {
+  const raw = rawPart.trim();
+  const explicitMold = String(rawMold ?? "").trim();
+  if (explicitMold && raw.startsWith(`${explicitMold}-`)) {
+    return {
+      mold: explicitMold,
+      part: raw.slice(explicitMold.length + 1) || "-",
+      raw,
+    };
+  }
+  const prefixedMatch = raw.match(/^(M[A-Za-z0-9]+-[A-Za-z0-9]+)-(.+)$/);
+  if (prefixedMatch) {
+    return {
+      mold: explicitMold || prefixedMatch[1],
+      part: prefixedMatch[2],
+      raw,
+    };
+  }
+  return {
+    mold: explicitMold || "-",
+    part: raw || "-",
+    raw: raw || "-",
+  };
+}
+
+function stripEmbeddedPartPrefix(text: string, identity: { mold: string; part: string; raw: string }): string {
+  let next = text.trim();
+  [identity.raw, `${identity.mold}-${identity.part}`, identity.part].forEach((prefix) => {
+    if (!prefix || prefix === "-") {
+      return;
+    }
+    if (next === prefix) {
+      next = "";
+      return;
+    }
+    if (next.startsWith(prefix)) {
+      next = next.slice(prefix.length).replace(/^[-/：:\s]+/, "").trim();
+    }
+  });
+  return next || text.trim() || "-";
+}
+
+function embeddedJsonRecord(value: unknown): Record<string, unknown> | null {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  if (typeof value !== "string" || !value.trim()) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function embeddedFaceDetail(record: Record<string, unknown>): string {
+  const direct = embeddedStringValue(record, [
+    "faceDetail",
+    "face_detail",
+    "face",
+    "faceName",
+    "face_name",
+    "faceCode",
+    "face_code",
+    "surface",
+    "surfaceName",
+    "surface_name",
+    "faceDetailName",
+    "face_detail_name",
+  ]);
+  if (direct) {
+    return direct;
+  }
+  const plan =
+    embeddedJsonRecord(record.plan) || embeddedJsonRecord(record.plan_json) || embeddedJsonRecord(record.planJson);
+  if (plan) {
+    const faceCode = embeddedStringValue(plan, ["face_code", "faceCode"]);
+    const faceName = embeddedStringValue(plan, ["face_name", "faceName"]);
+    const merged = [faceCode, faceName].filter(Boolean).join(" ").trim();
+    if (merged) {
+      return merged;
+    }
+  }
+  return "-";
+}
+
+function embeddedPreplanTaskRow(task: unknown, order: string, index: number): EmbeddedPreplanDisplayRow | null {
+  if (!task || typeof task !== "object" || Array.isArray(task)) {
+    return null;
+  }
+  const record = task as Record<string, unknown>;
+  const rawPart = String(embeddedRecordValue(record, ["part_name", "part", "item", "item_id"]) ?? "-");
+  const rawMold = embeddedStringValue(record, ["mold_code", "mold", "mold_name", "project_code", "project"]);
+  const identity = embeddedPartIdentity(rawPart, rawMold);
+  const rawOperation = String(
+    embeddedRecordValue(record, ["operation", "operation_name", "process", "name", "task_name"]) ?? "-",
+  );
+  const resource = String(
+    embeddedRecordValue(record, [
+      "recommended_resource_id",
+      "resource",
+      "resource_name",
+      "machine",
+      "machine_name",
+      "resource_id",
+    ]) ?? (record.is_outsourced ? "委外" : "-"),
+  );
+  const isOutsourced = /委外|outsource/i.test(resource);
+  return {
+    sequence: embeddedRecordValue(record, ["sequence", "operation_sequence", "seq", "index"]) ?? index + 1,
+    order,
+    mold: identity.mold,
+    part: identity.part,
+    operation: stripEmbeddedPartPrefix(rawOperation, identity),
+    process: String(embeddedRecordValue(record, ["process_type", "type", "operation_type"]) ?? "-"),
+    faceDetail: embeddedFaceDetail(record),
+    resource,
+    start:
+      String(embeddedRecordValue(record, ["start", "start_time", "startdate", "planned_start", "begin"]) ?? "-"),
+    end: String(embeddedRecordValue(record, ["end", "end_time", "enddate", "planned_end", "finish"]) ?? "-"),
+    delay: String(embeddedRecordValue(record, ["delay_hours", "recommended_delay_hours"]) ?? "-"),
+    latestMaterial: String(embeddedRecordValue(record, ["latest_material_time"]) ?? "-"),
+    latestStart: String(embeddedRecordValue(record, ["latest_start_time"]) ?? "-"),
+    outsource: String(
+      embeddedRecordValue(record, ["suggested_outsource_text", "outsource_reason", "recommended_resource_reason"]) ??
+        (isOutsourced ? "已排到委外" : record.suggest_outsource ? "建议评估委外" : "-"),
+    ),
+    risk: String(embeddedRecordValue(record, ["risk", "risk_level", "riskLevel"]) ?? "-"),
+  };
+}
+
+function embeddedIsOutsourcedRow(row: EmbeddedPreplanDisplayRow): boolean {
+  return /委外|outsource/i.test(row.resource) || /已排到委外|建议评估委外|outsource/i.test(row.outsource);
+}
+
+function embeddedNumberValue(record: Record<string, unknown> | null | undefined, keys: string[]): number | null {
+  if (!record) {
+    return null;
+  }
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "number" && Number.isFinite(value)) {
+      return value;
+    }
+    if (typeof value === "string" && value.trim()) {
+      const parsed = Number(value);
+      if (Number.isFinite(parsed)) {
+        return parsed;
+      }
+    }
+  }
+  return null;
+}
+
+function embeddedStringValue(record: Record<string, unknown> | null | undefined, keys: string[]): string | null {
+  if (!record) {
+    return null;
+  }
+  const value = embeddedRecordValue(record, keys);
+  return value === null ? null : String(value);
+}
+
+function embeddedOutsourceRow(suggestion: unknown): EmbeddedOutsourceDisplayRow | null {
+  if (!suggestion || typeof suggestion !== "object" || Array.isArray(suggestion)) {
+    return null;
+  }
+  const record = suggestion as Record<string, unknown>;
+  const start = embeddedStringValue(record, ["target_start", "window_start", "startdate"]);
+  const end = embeddedStringValue(record, ["target_end", "window_end", "enddate"]);
+  const rawTarget =
+    embeddedStringValue(record, ["target_name", "operation", "operation_name", "part_name", "target_code"]) ?? "-";
+  const rawPart = embeddedStringValue(record, ["part_name", "part", "item", "item_id", "target_code"]) ?? rawTarget;
+  const rawMold = embeddedStringValue(record, ["mold_code", "mold", "mold_name", "project_code", "project"]);
+  const identity = embeddedPartIdentity(rawPart, rawMold);
+  const operation = stripEmbeddedPartPrefix(rawTarget, identity);
+  return {
+    target:
+      [identity.mold, identity.part, operation].filter((item) => item && item !== "-").join(" / ") || rawTarget,
+    resource: embeddedStringValue(record, ["recommended_resource_id", "resource", "resource_id"]) ?? "-",
+    window: start || end ? [start, end].filter(Boolean).join(" ~ ") : "-",
+    gain: embeddedStringValue(record, ["gain_vs_internal_hours", "gain_hours"]) ?? "-",
+    delayBefore: embeddedStringValue(record, ["delay_hours_before", "recommended_delay_hours"]) ?? "-",
+    delayAfter: embeddedStringValue(record, ["estimated_delay_hours_after_outsource", "delay_hours_after_internal"]) ?? "-",
+    reason: embeddedStringValue(record, ["reason", "summary", "outsource_reason"]) ?? "-",
+  };
+}
+
+function embeddedOutsourceRowFromTask(row: EmbeddedPreplanDisplayRow): EmbeddedOutsourceDisplayRow {
+  const operation = row.process && row.process !== "-" ? row.process : row.operation;
+  return {
+    target:
+      [row.order, row.mold, row.part, operation, row.faceDetail].filter((item) => item && item !== "-").join(" / ") ||
+      "-",
+    resource: row.resource || "委外",
+    window: row.start || row.end ? [row.start, row.end].filter((item) => item && item !== "-").join(" ~ ") : "-",
+    gain: "-",
+    delayBefore: row.delay,
+    delayAfter: row.delay,
+    reason: row.outsource && row.outsource !== "-" ? row.outsource : "预排结果资源为委外",
+  };
+}
+
+function embeddedExtremumTime(values: string[], mode: "min" | "max"): string | null {
+  const candidates = values
+    .map((value) => value.trim())
+    .filter((value) => value && value !== "-")
+    .map((value) => ({ value, time: Date.parse(value.replace(" ", "T")) }))
+    .filter((item) => Number.isFinite(item.time));
+  if (!candidates.length) {
+    return null;
+  }
+  candidates.sort((left, right) => (mode === "min" ? left.time - right.time : right.time - left.time));
+  return candidates[0]?.value ?? null;
+}
+
+async function fetchEmbeddedPreplanResult(sessionId: string): Promise<EmbeddedPreplanPreviewResponse | null> {
+  if (!sessionId) {
+    return null;
+  }
+  try {
+    const response = await requestEmbeddedSchedulingJson<EmbeddedPreplanPreviewResponse>(
+      `/scheduling/api/preplan/result/?session_id=${encodeURIComponent(sessionId)}`,
+      { method: "GET" },
+      { fetchErrorMessage: "加载内嵌预排产结果失败。" },
+    );
+    return unwrapEmbeddedPreplanResponse(response);
+  } catch {
+    return null;
+  }
+}
+
+function embeddedSchedulingErrorMessage(body: string, status: number): string {
+  if (/authentication required/i.test(body)) {
+    return "management-system 内嵌排产服务未授权：请先在预排产工作台确认排产服务已登录。";
+  }
+  if (/^\s*<!doctype html/i.test(body) || /^\s*<html/i.test(body)) {
+    return "management-system 内嵌排产接口返回了 HTML 页面，未返回 JSON 数据。";
+  }
+  let message = body || `HTTP ${status}`;
+  try {
+    const parsed = JSON.parse(body) as { detail?: unknown; error?: unknown; message?: unknown };
+    message = String(parsed.error ?? parsed.detail ?? parsed.message ?? message);
+  } catch {
+    // Keep the original response text when it is not JSON.
+  }
+  return message;
+}
+
+export async function listEmbeddedSchedulingOrders(): Promise<string[]> {
+  const response = await requestEmbeddedSchedulingJson<EmbeddedSchedulingOrdersResponse>(
+    "/scheduling/api/order-scheduling/orders/",
+    { method: "GET" },
+    { fetchErrorMessage: "加载内嵌排产工单失败。" },
+  );
+  const orders = response.data?.orders ?? response.orders ?? [];
+  return orders.map(embeddedOrderName).filter(Boolean);
+}
+
+export async function runEmbeddedPreplanPreview(input: {
+  orders?: string[];
+  scheduleMode?: "backward" | "forward";
+  materialStatus?: string;
+} = {}): Promise<EmbeddedPreplanRunResult> {
+  const requestedOrders = input.orders?.filter(Boolean).length
+    ? input.orders.filter(Boolean)
+    : await listEmbeddedSchedulingOrders();
+  const failures: Array<{ order: string; error: string }> = [];
+  let successCount = 0;
+  let taskCount = 0;
+  let outsourceOperationCount = 0;
+  let outsourceSuggestionCount = 0;
+  let lastSessionId: string | null = null;
+  let expectedFinish: string | null = null;
+  let earliestStart: string | null = null;
+  let latestMaterialTime: string | null = null;
+  let latestStartTime: string | null = null;
+  let riskLevel: string | null = null;
+  let delayedCount: number | null = null;
+  let unscheduledCount: number | null = null;
+  let recommendationMode: "backward" | "forward" | null = null;
+  const usedModes: Array<"backward" | "forward"> = [];
+  const rows: EmbeddedPreplanDisplayRow[] = [];
+  const resources = new Set<string>();
+  const outsourceRows: EmbeddedOutsourceDisplayRow[] = [];
+  const fallbackModes: Array<"backward" | "forward"> = input.scheduleMode
+    ? [input.scheduleMode]
+    : ["backward", "forward"];
+
+  for (const order of requestedOrders) {
+    let lastError = "预排产失败";
+    let handled = false;
+    for (const scheduleMode of fallbackModes) {
+      if (handled) {
+        break;
+      }
+      try {
+        const response = await requestEmbeddedSchedulingJson<EmbeddedPreplanPreviewResponse>(
+          "/scheduling/api/preplan/preview/",
+          {
+            method: "POST",
+            body: JSON.stringify({
+              order,
+              scope_type: "order",
+              part: null,
+              schedule_mode: scheduleMode,
+              material_status: input.materialStatus ?? "unknown",
+              material_eta: null,
+              material_arrival_at: null,
+              schedule_start: null,
+              solver_mode: "enhanced",
+              enable_outsource_suggestion: true,
+              respect_locked_operations: true,
+              respect_now_boundary: true,
+            }),
+          },
+          { fetchErrorMessage: "生成内嵌预排产方案失败。" },
+        );
+        const previewData = unwrapEmbeddedPreplanResponse(response);
+        const previewSessionId = previewData.session_id ?? previewData.session?.session_id ?? null;
+        const resultData = previewSessionId ? await fetchEmbeddedPreplanResult(String(previewSessionId)) : null;
+        const data = resultData ?? previewData;
+        const summary = typeof data.summary === "object" && data.summary !== null ? data.summary : {};
+        const riskSummary = data.risk_summary ?? {};
+        const recommendation = data.recommendation ?? (riskSummary.recommendation as Record<string, unknown> | undefined) ?? {};
+        const sessionSummary =
+          data.session?.summary && typeof data.session.summary === "object" ? data.session.summary : {};
+        successCount += 1;
+        const taskRows = Array.isArray(data.tasks)
+          ? data.tasks
+              .map((task, index) => embeddedPreplanTaskRow(task, order, index))
+              .filter((row): row is EmbeddedPreplanDisplayRow => Boolean(row))
+          : [];
+        taskRows.forEach((row) => {
+          if (row.resource && row.resource !== "-") {
+            resources.add(row.resource);
+          }
+        });
+        rows.push(...taskRows);
+        taskCount += taskRows.length;
+        const taskOutsourceRows = taskRows.filter(embeddedIsOutsourcedRow).map(embeddedOutsourceRowFromTask);
+        outsourceOperationCount += taskOutsourceRows.length;
+        const nextOutsourceRows = Array.isArray(data.outsource_suggestions)
+          ? data.outsource_suggestions
+              .map((suggestion) => embeddedOutsourceRow(suggestion))
+              .filter((row): row is EmbeddedOutsourceDisplayRow => Boolean(row))
+          : [];
+        outsourceRows.push(...taskOutsourceRows, ...nextOutsourceRows);
+        outsourceSuggestionCount += nextOutsourceRows.length;
+        lastSessionId = data.session_id ?? data.session?.session_id ?? previewSessionId ?? lastSessionId;
+        expectedFinish =
+          embeddedStringValue(summary, ["expected_finish", "expectedFinish", "finish_time", "enddate"]) ??
+          embeddedStringValue(riskSummary, ["expected_finish", "expectedFinish", "finish_time", "enddate"]) ??
+          embeddedStringValue(sessionSummary, ["expected_finish", "expectedFinish", "finish_time", "enddate"]) ??
+          data.session?.expected_finish ??
+          data.session?.finish_time ??
+          data.session?.enddate ??
+          expectedFinish;
+        latestMaterialTime =
+          embeddedStringValue(riskSummary, ["latest_material_time"]) ??
+          embeddedStringValue(recommendation, ["latest_material_time"]) ??
+          latestMaterialTime;
+        latestStartTime =
+          embeddedStringValue(riskSummary, ["latest_start_time", "earliest_start_time"]) ??
+          embeddedStringValue(recommendation, ["latest_start_time", "earliest_start_time"]) ??
+          latestStartTime;
+        riskLevel =
+          embeddedStringValue(riskSummary, ["risk_level", "riskLevel"]) ??
+          embeddedStringValue(summary, ["risk_level", "riskLevel"]) ??
+          riskLevel;
+        delayedCount =
+          embeddedNumberValue(riskSummary, ["delayed_count", "delayedCount"]) ??
+          embeddedNumberValue(summary, ["delayed_count", "delayedCount"]) ??
+          delayedCount;
+        unscheduledCount =
+          embeddedNumberValue(riskSummary, ["unscheduled_count", "unscheduledCount"]) ??
+          embeddedNumberValue(summary, ["unscheduled_count", "unscheduledCount"]) ??
+          unscheduledCount;
+        const recommendedMode = embeddedStringValue(recommendation, ["recommended_mode", "recommendedMode"]);
+        if (recommendedMode === "backward" || recommendedMode === "forward") {
+          recommendationMode = recommendedMode;
+        }
+        if (!usedModes.includes(scheduleMode)) {
+          usedModes.push(scheduleMode);
+        }
+        handled = true;
+      } catch (error) {
+        lastError = error instanceof Error ? error.message : "预排产失败";
+      }
+    }
+    if (!handled) {
+      failures.push({ order, error: lastError });
+    }
+  }
+
+  return {
+    requestedOrders,
+    successCount,
+    failureCount: failures.length,
+    taskCount,
+    outsourceOperationCount,
+    outsourceSuggestionCount,
+    lastSessionId,
+    expectedFinish: expectedFinish ?? embeddedExtremumTime(rows.map((row) => row.end), "max"),
+    earliestStart: earliestStart ?? embeddedExtremumTime(rows.map((row) => row.start), "min"),
+    latestMaterialTime,
+    latestStartTime,
+    riskLevel,
+    delayedCount,
+    unscheduledCount,
+    recommendationMode,
+    usedModes,
+    failures,
+    rows,
+    resources: Array.from(resources),
+    outsourceRows,
+  };
+}
+
 export async function persistLocalSessionMessage(
   sessionId: string,
-  input: { role: "user" | "assistant"; content: string; meta?: string; id?: string },
+  input: {
+    role: "user" | "assistant";
+    content: string;
+    meta?: string;
+    id?: string;
+    widgets?: unknown[];
+    uiActions?: unknown[];
+    interaction?: unknown;
+  },
 ): Promise<StandardEvent> {
   return requestJson<StandardEvent>(`/api/sessions/${sessionId}/messages/local`, {
     method: "POST",
@@ -878,6 +1535,42 @@ export async function generateProductionWorkOrders(
       timeoutMs: 120_000,
       proxy: true,
       fetchErrorMessage: "生产工单生成请求失败，请稍后重试。",
+    },
+  );
+}
+
+export async function runSchedulingPreplan(
+  sessionId: string,
+  input: Record<string, unknown>,
+): Promise<AgentMessageResponse> {
+  return requestJson<AgentMessageResponse>(
+    `/api/sessions/${sessionId}/scheduling/actions`,
+    {
+      method: "POST",
+      body: JSON.stringify({ ...input, actionType: "scheduling.preplan.preview" }),
+    },
+    {
+      timeoutMs: AGENT_MESSAGE_TIMEOUT_MS,
+      proxy: true,
+      fetchErrorMessage: "预排产方案生成请求失败，请稍后重试。",
+    },
+  );
+}
+
+export async function submitSchedulingInteraction(
+  sessionId: string,
+  input: Record<string, unknown>,
+): Promise<AgentMessageResponse> {
+  return requestJson<AgentMessageResponse>(
+    `/api/sessions/${sessionId}/scheduling/actions`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+    {
+      timeoutMs: AGENT_MESSAGE_TIMEOUT_MS,
+      proxy: true,
+      fetchErrorMessage: "排产交互提交请求失败，请稍后重试。",
     },
   );
 }

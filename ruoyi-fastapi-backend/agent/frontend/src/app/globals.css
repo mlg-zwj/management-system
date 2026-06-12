@@ -5066,6 +5066,184 @@ html[data-theme="dark"] .settings-option-card:not([data-active="true"]) {
   color: #fff;
 }
 
+.embedded-preplan-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(15, 23, 42, 0.32);
+  backdrop-filter: blur(4px);
+}
+
+.embedded-preplan-dialog {
+  display: flex;
+  width: min(1080px, calc(100vw - 48px));
+  max-height: min(760px, calc(100vh - 48px));
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.24);
+}
+
+html[data-theme="dark"] .embedded-preplan-dialog {
+  background: #151c26;
+}
+
+.embedded-preplan-dialog-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid var(--line, #e2e8f0);
+  background: #ffffff;
+}
+
+html[data-theme="dark"] .embedded-preplan-dialog-header {
+  background: #151c26;
+}
+
+.embedded-preplan-dialog-header span,
+.embedded-preplan-section-heading span,
+.embedded-preplan-empty {
+  color: var(--subtle);
+  font-size: 12px;
+}
+
+.embedded-preplan-dialog-header h2 {
+  margin: 4px 0 0;
+  color: var(--text, #1f2933);
+  font-size: 18px;
+  line-height: 1.35;
+}
+
+.embedded-preplan-dialog-header button {
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--subtle);
+  cursor: pointer;
+  font-size: 22px;
+  line-height: 1;
+}
+
+.embedded-preplan-dialog-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  gap: 8px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(15, 23, 42, 0.025);
+}
+
+.embedded-preplan-dialog-stats div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.embedded-preplan-dialog-stats span {
+  color: var(--subtle);
+  font-size: 12px;
+}
+
+.embedded-preplan-dialog-stats strong {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.embedded-preplan-dialog-body {
+  display: grid;
+  gap: 16px;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 20px 20px;
+  background: #ffffff;
+}
+
+html[data-theme="dark"] .embedded-preplan-dialog-body {
+  background: #151c26;
+}
+
+.embedded-preplan-section {
+  display: grid;
+  gap: 10px;
+}
+
+.embedded-preplan-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.embedded-preplan-section-heading strong {
+  color: var(--text);
+  font-size: 14px;
+}
+
+.embedded-preplan-table-wrap {
+  overflow: auto;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 10px;
+  background: #ffffff;
+}
+
+html[data-theme="dark"] .embedded-preplan-table-wrap {
+  background: #151c26;
+}
+
+.embedded-preplan-table {
+  width: 100%;
+  min-width: 860px;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.embedded-preplan-table th,
+.embedded-preplan-table td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line, #e2e8f0);
+  text-align: left;
+  vertical-align: top;
+}
+
+.embedded-preplan-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #f8fafc;
+  color: var(--subtle);
+  font-weight: 650;
+}
+
+html[data-theme="dark"] .embedded-preplan-table th {
+  background: #1b2430;
+}
+
+.embedded-preplan-table td {
+  background: #ffffff;
+  color: var(--text, #1f2933);
+}
+
+html[data-theme="dark"] .embedded-preplan-table td {
+  background: #151c26;
+}
+
+.embedded-preplan-table tr:last-child td {
+  border-bottom: 0;
+}
+
 .supplier-session-picker-backdrop {
   position: fixed;
   inset: 0;

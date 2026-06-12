@@ -1,4 +1,4 @@
-"""Read-only scheduling query skill backed by the LAN scheduling APIs."""
+"""Scheduling query and preplan skill backed by the LAN scheduling APIs."""
 
 from __future__ import annotations
 
@@ -21,6 +21,8 @@ SUPPORTED_INTENTS = {
     "order_parts",
     "part_operations",
     "machine_schedule",
+    "preplan_preview",
+    "preplan_result",
 }
 
 
@@ -113,13 +115,28 @@ def build_scheduling_query_request(
         "question": question.strip(),
         "query": str(query or "").strip(),
         "filters": normalized_filters,
-        "readOnly": True,
+        "readOnly": normalized_intent != "preplan_preview",
+        "riskLevel": "medium" if normalized_intent == "preplan_preview" else "low",
     }
 
 
 def _dispatch_query(client: SchedulingApiClient, request: dict[str, Any]) -> dict[str, Any]:
     intent = str(request.get("intent") or "list_orders")
     filters = request.get("filters") if isinstance(request.get("filters"), dict) else {}
+    if intent == "preplan_preview":
+        order = str(filters.get("order") or "").strip()
+        if not order or order == "__all__":
+            return _preview_all_orders(client, filters)
+        return client.preview_preplan(_preplan_preview_payload(filters))
+    if intent == "preplan_result":
+        session_id = str(filters.get("preplanSessionId") or "").strip()
+        if not session_id:
+            return {
+                "error": "preplan session_id is required",
+                "message": "请先指定要查看的预排产会话号。",
+                "status": "invalid_request",
+            }
+        return client.get_preplan_result(session_id)
     if intent == "order_parts":
         return client.list_parts(order=filters.get("order"))
     if intent == "part_operations":
@@ -170,6 +187,8 @@ def _list_operations_for_order_parts(client: SchedulingApiClient, order: Any) ->
 
 def _normalize_response(request: dict[str, Any], response: dict[str, Any]) -> dict[str, Any]:
     intent = str(request.get("intent") or "list_orders")
+    if intent in {"preplan_preview", "preplan_result"}:
+        return _normalize_preplan_response(request, response)
     rows_key = {
         "list_orders": "orders",
         "order_parts": "parts",
@@ -191,6 +210,255 @@ def _normalize_response(request: dict[str, Any], response: dict[str, Any]) -> di
         "raw": response,
         "errors": [],
     }
+
+
+def _preplan_preview_payload(filters: dict[str, Any]) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "scope_type": "part" if filters.get("part") else "order",
+        "part": filters.get("part") or None,
+        "schedule_mode": filters.get("scheduleMode") or filters.get("schedule_mode") or "backward",
+        "material_status": filters.get("materialStatus") or filters.get("material_status") or "unknown",
+        "material_eta": filters.get("materialEta") or filters.get("material_eta") or None,
+        "material_arrival_at": (
+            filters.get("materialArrivalAt")
+            or filters.get("material_arrival_at")
+            or None
+        ),
+        "schedule_start": filters.get("scheduleStart") or filters.get("schedule_start") or None,
+        "solver_mode": filters.get("solverMode") or filters.get("solver_mode") or "enhanced",
+        "enable_outsource_suggestion": _bool_filter(
+            filters.get("enableOutsourceSuggestion"),
+            filters.get("enable_outsource_suggestion"),
+            default=True,
+        ),
+        "respect_locked_operations": _bool_filter(
+            filters.get("respectLockedOperations"),
+            filters.get("respect_locked_operations"),
+            default=True,
+        ),
+        "respect_now_boundary": _bool_filter(
+            filters.get("respectNowBoundary"),
+            filters.get("respect_now_boundary"),
+            default=True,
+        ),
+    }
+    for key in (
+        "order",
+        "mold",
+        "scheduleMode",
+        "schedule_mode",
+        "mode",
+        "scopeType",
+        "scope_type",
+        "startDate",
+        "start_date",
+        "dueDate",
+        "due_date",
+    ):
+        value = filters.get(key)
+        if value not in (None, ""):
+            payload[key] = value
+    return payload
+
+
+def _preview_all_orders(client: SchedulingApiClient, filters: dict[str, Any]) -> dict[str, Any]:
+    orders_response = client.list_orders(
+        q=filters.get("keyword"),
+        status=filters.get("status"),
+        project=filters.get("project"),
+        mold=filters.get("mold"),
+    )
+    orders_payload = _payload_data(orders_response)
+    orders = orders_payload.get("orders") if isinstance(orders_payload.get("orders"), list) else []
+    order_names = [
+        str(_first_non_empty(row, "name", "gongdan_id", "order") or "").strip()
+        for row in orders
+        if isinstance(row, dict)
+    ]
+    order_names = [name for name in order_names if name and name != "__all__"]
+    if not order_names:
+        return {
+            "error": "no schedulable orders found",
+            "message": "排产系统没有返回可预排产的工单。",
+            "status": "invalid_request",
+        }
+
+    results: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    all_tasks: list[dict[str, Any]] = []
+    all_suggestions: list[dict[str, Any]] = []
+    last_payload: dict[str, Any] = {}
+
+    for order_name in order_names:
+        payload = _preplan_preview_payload({**filters, "order": order_name, "part": ""})
+        try:
+            response = client.preview_preplan(payload)
+        except SchedulingApiError as exc:
+            errors.append(
+                {
+                    "order": order_name,
+                    "method": exc.method,
+                    "path": exc.path,
+                    "statusCode": exc.status_code,
+                    "error": exc.message,
+                }
+            )
+            continue
+        response_payload = _payload_data(response)
+        session = _first_dict(response_payload.get("session"), response.get("session"))
+        tasks = _first_list(
+            response_payload.get("tasks"),
+            response_payload.get("operations"),
+            response_payload.get("rows"),
+        )
+        suggestions = _first_list(
+            response_payload.get("outsource_suggestions"),
+            response_payload.get("outsourceSuggestions"),
+        )
+        session_id = (
+            _first_non_empty(session, "session_id", "sessionId", "session_code", "id")
+            or _first_non_empty(response_payload, "session_id", "sessionId", "session_code", "id")
+        )
+        results.append(
+            {
+                "order": order_name,
+                "session_id": session_id,
+                "task_count": len(tasks),
+                "outsource_suggestion_count": len(suggestions),
+            }
+        )
+        all_tasks.extend(
+            {"order": order_name, **task}
+            for task in tasks
+            if isinstance(task, dict)
+        )
+        all_suggestions.extend(
+            {"order_name": order_name, **suggestion}
+            for suggestion in suggestions
+            if isinstance(suggestion, dict)
+        )
+        last_payload = response_payload
+
+    if not results:
+        return {
+            "error": "all preplan preview calls failed",
+            "message": "所有工单预排产均失败。",
+            "status": "invalid_request",
+            "errors": errors,
+        }
+
+    return {
+        "data": {
+            "session": last_payload.get("session") if isinstance(last_payload.get("session"), dict) else {},
+            "summary": {
+                "batch": True,
+                "order_count": len(order_names),
+                "success_count": len(results),
+                "failure_count": len(errors),
+                "results": results,
+            },
+            "tasks": all_tasks,
+            "outsource_suggestions": all_suggestions,
+            "batch_results": results,
+            "batch_errors": errors,
+        }
+    }
+
+
+def _bool_filter(*values: Any, default: bool) -> bool:
+    for value in values:
+        if value in (None, ""):
+            continue
+        if isinstance(value, bool):
+            return value
+        normalized = str(value).strip().lower()
+        if normalized in {"1", "true", "yes", "on"}:
+            return True
+        if normalized in {"0", "false", "no", "off"}:
+            return False
+    return default
+
+
+def _normalize_preplan_response(request: dict[str, Any], response: dict[str, Any]) -> dict[str, Any]:
+    if _is_skill_error_response(response):
+        return _error_result(
+            request,
+            status=str(response.get("status") or "invalid_request"),
+            message=str(response.get("message") or response.get("error") or "预排产请求参数不完整。"),
+            errors=[{"step": "scheduling.preplan", "error": str(response.get("error") or "")}],
+        )
+    payload = _payload_data(response)
+    session = _first_dict(
+        payload.get("session"),
+        payload.get("preplan_session"),
+        response.get("session"),
+        response.get("preplan_session"),
+        payload,
+    )
+    tasks = _first_list(
+        payload.get("tasks"),
+        payload.get("operations"),
+        payload.get("rows"),
+        payload.get("schedule"),
+        response.get("tasks"),
+        response.get("operations"),
+        response.get("rows"),
+    )
+    outsource_suggestions = _first_list(
+        payload.get("outsource_suggestions"),
+        payload.get("outsourceSuggestions"),
+        response.get("outsource_suggestions"),
+        response.get("outsourceSuggestions"),
+    )
+    summary = _first_dict(payload.get("summary"), response.get("summary"), {})
+    session_id = _first_non_empty(
+        session,
+        "session_id",
+        "sessionId",
+        "session_code",
+        "sessionCode",
+        "id",
+    )
+    if not session_id:
+        session_id = _first_non_empty(payload, "session_id", "sessionId", "session_code", "id")
+    return {
+        "status": "ok",
+        "intent": str(request.get("intent") or "preplan_preview"),
+        "request": request,
+        "rowsKey": "tasks",
+        "rows": [row for row in tasks if isinstance(row, dict)],
+        "resources": [],
+        "total": len(tasks),
+        "session": session,
+        "preplanSessionId": session_id,
+        "summary": summary,
+        "outsourceSuggestions": [row for row in outsource_suggestions if isinstance(row, dict)],
+        "raw": response,
+        "errors": [],
+    }
+
+
+def _payload_data(response: dict[str, Any]) -> dict[str, Any]:
+    data = response.get("data")
+    return data if isinstance(data, dict) else response
+
+
+def _first_dict(*values: Any) -> dict[str, Any]:
+    for value in values:
+        if isinstance(value, dict):
+            return value
+    return {}
+
+
+def _first_list(*values: Any) -> list[Any]:
+    for value in values:
+        if isinstance(value, list):
+            return value
+    return []
+
+
+def _is_skill_error_response(response: dict[str, Any]) -> bool:
+    return str(response.get("status") or "") == "invalid_request" or bool(response.get("error"))
 
 
 def _first_non_empty(row: dict[str, Any], *keys: str) -> Any:
@@ -233,6 +501,10 @@ def _normalize_filters(filters: dict[str, Any] | None) -> dict[str, Any]:
         "partNo": "part",
         "partName": "part",
         "resource": "machine",
+        "preplanSessionId": "preplanSessionId",
+        "preplan_session_id": "preplanSessionId",
+        "sessionId": "preplanSessionId",
+        "session_id": "preplanSessionId",
     }
     result: dict[str, Any] = {}
     for key, value in filters.items():

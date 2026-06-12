@@ -18,6 +18,8 @@ import { buildContextRoute, normalizeQueryValue, replaceRouteQuery } from '@/uti
 import { useSmartSchedulingColumns } from '@/composables/planning/useSmartSchedulingColumns'
 import { useSmartSchedulingPresentation } from '@/composables/planning/useSmartSchedulingPresentation'
 
+const ALL_ORDERS_VALUE = '__all__'
+
 export function useSmartSchedulingWorkspace() {
   const route = useRoute()
   const router = useRouter()
@@ -87,13 +89,15 @@ export function useSmartSchedulingWorkspace() {
   const selectedOrderRecord = computed(
     () => orders.value.find((item) => item.name === selectedOrder.value) || null
   )
+  const isAllOrdersSelected = computed(() => selectedOrder.value === ALL_ORDERS_VALUE)
 
-  const orderOptions = computed(() =>
-    orders.value.map((item) => ({
+  const orderOptions = computed(() => [
+    { value: ALL_ORDERS_VALUE, label: '全选所有工单' },
+    ...orders.value.map((item) => ({
       value: item.name,
       label: `${item.name}${item.mold_code ? ` / ${item.mold_code}` : ''}`,
-    }))
-  )
+    })),
+  ])
 
   const partOptions = computed(() =>
     parts.value.map((item) => ({
@@ -104,7 +108,7 @@ export function useSmartSchedulingWorkspace() {
     }))
   )
 
-  const selectedScopeType = computed(() => (selectedPart.value ? 'part' : selectedOrder.value ? 'order' : ''))
+  const selectedScopeType = computed(() => (selectedPart.value ? 'part' : selectedOrder.value && !isAllOrdersSelected.value ? 'order' : ''))
   const currentScopeType = computed(() => currentSession.value?.scope_type || selectedScopeType.value)
   const isOrderScope = computed(() => currentScopeType.value === 'order')
   const currentScopeDisplayName = computed(() => {
@@ -273,7 +277,7 @@ export function useSmartSchedulingWorkspace() {
   }
 
   async function fetchSessionHistory() {
-    if (!selectedOrder.value) {
+    if (!selectedOrder.value || isAllOrdersSelected.value) {
       sessionHistory.value = []
       return
     }
@@ -410,7 +414,7 @@ export function useSmartSchedulingWorkspace() {
   async function syncRouteContext() {
     const orderRecord = selectedOrderRecord.value
     await replaceRouteQuery(router, route, {
-      order: selectedOrder.value || null,
+      order: isAllOrdersSelected.value ? null : selectedOrder.value || null,
       project: orderRecord?.project_code || null,
       mold: orderRecord?.mold_code || null,
       part: selectedPart.value || null,
@@ -426,7 +430,7 @@ export function useSmartSchedulingWorkspace() {
     sessionHistory.value = []
     resetPreview()
 
-    if (selectedOrder.value) {
+    if (selectedOrder.value && !isAllOrdersSelected.value) {
       await fetchParts(selectedOrder.value)
     }
 
@@ -485,7 +489,7 @@ export function useSmartSchedulingWorkspace() {
   }
 
   async function fetchRecommendation({ autoRecalc = false } = {}) {
-    if (!selectedOrder.value) {
+    if (!selectedOrder.value || isAllOrdersSelected.value) {
       recommendation.value = null
       return
     }
@@ -523,6 +527,10 @@ export function useSmartSchedulingWorkspace() {
     syncArrivedMaterialMode()
     previewLoading.value = true
     try {
+      if (isAllOrdersSelected.value) {
+        await generateAllPreviews()
+        return
+      }
       const res = await previewPreplan({
         order: selectedOrder.value,
         ...buildPreplanScopeParams(),
@@ -548,6 +556,60 @@ export function useSmartSchedulingWorkspace() {
       message.error(`生成预案失败：${error.response?.data?.error || error.message}`)
     } finally {
       previewLoading.value = false
+    }
+  }
+
+  async function generateAllPreviews() {
+    const schedulableOrders = orders.value
+      .map((item) => item?.name)
+      .filter(Boolean)
+
+    if (!schedulableOrders.length) {
+      message.warning('暂无可预排产工单')
+      return
+    }
+
+    let successCount = 0
+    const failures = []
+    let lastSessionId = null
+
+    for (const orderName of schedulableOrders) {
+      try {
+        const res = await previewPreplan({
+          order: orderName,
+          scope_type: 'order',
+          part: null,
+          schedule_mode: scheduleMode.value,
+          material_status: materialStatus.value,
+          material_eta: materialEta.value || null,
+          material_arrival_at: materialArrivalAt.value || null,
+          schedule_start: scheduleStart.value || null,
+          solver_mode: 'enhanced',
+          enable_outsource_suggestion: enableOutsourceSuggestion.value,
+          respect_locked_operations: respectLockedOperations.value,
+          respect_now_boundary: respectNowBoundary.value,
+        })
+        const data = res.data || {}
+        successCount += 1
+        lastSessionId = data.session_id || data.session?.session_id || lastSessionId
+      } catch (error) {
+        failures.push({
+          order: orderName,
+          error: error.response?.data?.error || error.message,
+        })
+      }
+    }
+
+    if (lastSessionId) {
+      await loadSession(lastSessionId, { silent: true, syncRoute: false })
+    } else {
+      resetPreview()
+    }
+
+    if (failures.length) {
+      message.warning(`全部工单预排完成：成功 ${successCount} 个，失败 ${failures.length} 个`)
+    } else {
+      message.success(`全部工单预排方案已生成，共 ${successCount} 个工单`)
     }
   }
 
@@ -653,6 +715,11 @@ export function useSmartSchedulingWorkspace() {
         sessionHistory.value = []
         return
       }
+      if (orderName === ALL_ORDERS_VALUE) {
+        recommendation.value = null
+        sessionHistory.value = []
+        return
+      }
       await fetchRecommendation({ autoRecalc: true })
       await fetchSessionHistory()
     }
@@ -713,6 +780,7 @@ export function useSmartSchedulingWorkspace() {
     historyStatusOptions,
     hydratingPreview,
     isOrderScope,
+    isAllOrdersSelected,
     loadSession,
     machineAssignments,
     machineColumns,

@@ -10,6 +10,7 @@ from backend.app.routers.files import router as files_router
 from backend.app.routers.messages import router as messages_router
 from backend.app.routers.procurement import router as procurement_router
 from backend.app.routers.procurement_orders import router as procurement_orders_router
+from backend.app.routers.scheduling import router as scheduling_router
 from backend.app.routers.sessions import router as sessions_router
 from backend.app.routers.sse import router as sse_router
 from backend.app.routers.supplier_inquiries import router as supplier_inquiries_router
@@ -25,6 +26,7 @@ __all__ = [
     "messages_router",
     "procurement_router",
     "procurement_orders_router",
+    "scheduling_router",
     "sessions_router",
     "supplier_inquiries_router",
     "sse_router",

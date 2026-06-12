@@ -90,6 +90,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { createProcurementConversationHandoff } from "@/api/ai/procurementConversation";
+import schedulingHttp from "@/api/scheduling";
 import { listMessage, markMessageRead } from "@/api/system/message";
 import { getToken } from "@/utils/auth";
 
@@ -627,6 +628,84 @@ function sendErpCredentialsToFrame() {
   }
 }
 
+async function fetchSchedulingPayload(payload) {
+  const path = String(payload.path || "");
+  const method = String(payload.method || "GET").toUpperCase();
+  let data;
+  if (payload.body !== undefined && payload.body !== null) {
+    const rawBody = String(payload.body);
+    try {
+      data = JSON.parse(rawBody);
+    } catch {
+      data = rawBody;
+    }
+  }
+  const response = await schedulingHttp.request({
+    url: path,
+    method,
+    data,
+    validateStatus: () => true,
+    transformResponse: [(body) => body],
+  });
+  const responseBody =
+    typeof response.data === "string" ? response.data : JSON.stringify(response.data ?? null);
+  const isAuthFailure =
+    /authentication required/i.test(responseBody) ||
+    /frePPLe development/i.test(responseBody) ||
+    /<form[\s\S]*name=["']username["']/i.test(responseBody);
+  const isHtmlResponse = /^\s*<!doctype html/i.test(responseBody) || /^\s*<html/i.test(responseBody);
+  return {
+    ok: response.status >= 200 && response.status < 300 && !isAuthFailure && !isHtmlResponse,
+    status: response.status,
+    body: isAuthFailure
+      ? "management-system 内嵌排产服务未授权：请先在预排产工作台确认排产服务已登录。"
+      : isHtmlResponse
+        ? "management-system 内嵌排产接口返回了 HTML 页面，未返回 JSON 数据。"
+        : responseBody,
+  };
+}
+
+async function handleAgentSchedulingRequest(event) {
+  if (event.origin !== agentOrigin.value) {
+    return;
+  }
+  const payload = event.data;
+  if (!payload || typeof payload !== "object" || payload.type !== "agent.schedulingRequest") {
+    return;
+  }
+  const requestId = String(payload.requestId || "");
+  const path = String(payload.path || "");
+  const targetWindow = frameRef.value?.contentWindow;
+  if (!requestId || !path.startsWith("/scheduling/api/") || !targetWindow) {
+    return;
+  }
+
+  try {
+    const result = await fetchSchedulingPayload(payload);
+    targetWindow.postMessage(
+      {
+        type: "agent.schedulingResponse",
+        requestId,
+        ok: result.ok,
+        status: result.status,
+        body: result.body,
+      },
+      agentOrigin.value,
+    );
+  } catch (error) {
+    targetWindow.postMessage(
+      {
+        type: "agent.schedulingResponse",
+        requestId,
+        ok: false,
+        status: 0,
+        body: error instanceof Error ? error.message : "management-system 内嵌排产请求失败",
+      },
+      agentOrigin.value,
+    );
+  }
+}
+
 function openStandalone() {
   window.open(erpStandaloneUrl.value, "_blank", "noopener,noreferrer");
 }
@@ -822,11 +901,13 @@ watch(
 );
 
 onMounted(() => {
+  window.addEventListener("message", handleAgentSchedulingRequest);
   void refreshHandoff();
   startHandoffTimer();
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener("message", handleAgentSchedulingRequest);
   stopHandoffTimer();
   stopWarehouseNoticeTimer();
 });

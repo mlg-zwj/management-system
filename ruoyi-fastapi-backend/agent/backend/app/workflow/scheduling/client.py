@@ -37,6 +37,16 @@ class SchedulingApiClient:
     def list_machine_schedule(self, **params: Any) -> dict[str, Any]:
         return self._request("GET", "/scheduling/api/machine-schedule/", params=_clean(params))
 
+    def preview_preplan(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/scheduling/api/preplan/preview/", json=_clean(payload))
+
+    def get_preplan_result(self, session_id: str) -> dict[str, Any]:
+        return self._request(
+            "GET",
+            "/scheduling/api/preplan/result/",
+            params=_clean({"session_id": session_id}),
+        )
+
     def _request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
         headers = dict(kwargs.pop("headers", {}) or {})
         if self.token:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -42,6 +42,9 @@ class LocalMessageBody(BaseModel):
     content: str = Field(min_length=1)
     meta: str | None = None
     id: str | None = None
+    widgets: list[dict[str, Any]] = Field(default_factory=list)
+    uiActions: list[dict[str, Any]] = Field(default_factory=list)
+    interaction: dict[str, Any] | None = None
 
 
 @router.post("/{session_id}/messages", response_model=AgentMessageResponse)
@@ -108,6 +111,12 @@ async def persist_local_message(
     }
     if body.meta:
         message["meta"] = body.meta
+    if body.widgets:
+        message["widgets"] = body.widgets
+    if body.uiActions:
+        message["uiActions"] = body.uiActions
+    if body.interaction:
+        message["interaction"] = body.interaction
 
     current_messages = [
         item for item in snapshot.state.get("messages", []) if isinstance(item, dict)
