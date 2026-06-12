@@ -237,9 +237,9 @@ def _supplier_resident_message(assignment: dict[str, Any]) -> str:
         return (
             f"收到新的下单确认：{order_no}，共 {detail_count} 条明细"
             f"{candidate_text}{priority_text}。"
-            "请在下方订单卡确认是否接单，并填写预计交期。"
+            "请在下方订单卡核对订单交期后确认是否接单。"
         )
     return (
         f"收到新的询价：{order_no}，共 {detail_count} 条明细{candidate_text}。"
-        "请在下方订单卡提交报价和预计交期。"
+        "请在下方订单卡提交报价，交期按订单要求执行。"
     )

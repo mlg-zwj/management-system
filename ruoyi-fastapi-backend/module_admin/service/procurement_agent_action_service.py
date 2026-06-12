@@ -790,6 +790,7 @@ class ProcurementAgentActionService:
         idempotency_key: str,
         current_user: CurrentUserModel,
     ) -> dict[str, Any]:
+        payload = cls._quote_reply_payload_with_erp_delivery(dispatch=dispatch, payload=payload)
         now = datetime.now()
         dispatch.stage = 'quote'
         dispatch.status = 'quote_replied'
@@ -819,6 +820,27 @@ class ProcurementAgentActionService:
         }
 
     @classmethod
+    def _quote_reply_payload_with_erp_delivery(
+        cls,
+        *,
+        dispatch: PurchaseSupplierAiDispatch,
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        normalized = dict(payload)
+        cls._remove_delivery_fields(normalized)
+        delivery_date = cls._payload_delivery_text(dispatch.payload)
+        if delivery_date:
+            normalized['deliveryDate'] = delivery_date
+        reply = normalized.get('reply')
+        if isinstance(reply, dict):
+            normalized_reply = dict(reply)
+            cls._remove_delivery_fields(normalized_reply)
+            if delivery_date:
+                normalized_reply['deliveryDate'] = delivery_date
+            normalized['reply'] = normalized_reply
+        return normalized
+
+    @classmethod
     async def _record_supplier_order_reply(
         cls,
         db: AsyncSession,
@@ -831,6 +853,13 @@ class ProcurementAgentActionService:
     ) -> dict[str, Any]:
         partner_id = cls._require_supplier_partner_id(current_user)
         order_id = await cls._resolve_order_id_for_reply(db, payload, dispatch)
+        if accepted:
+            payload = await cls._order_reply_payload_with_erp_delivery(
+                db,
+                order_id=order_id,
+                dispatch=dispatch,
+                payload=payload,
+            )
         remark = cls._clean_text(
             cls._first_path(payload, 'remark', 'reason', 'reply.remark', 'reply.reason', 'message')
         )
@@ -887,6 +916,74 @@ class ProcurementAgentActionService:
             'orderId': order_id,
             'updated': [f'order.{"accepted" if accepted else "rejected"}', f'dispatch.{dispatch_status}'],
         }
+
+    @classmethod
+    async def _order_reply_payload_with_erp_delivery(
+        cls,
+        db: AsyncSession,
+        *,
+        order_id: int,
+        dispatch: PurchaseSupplierAiDispatch,
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        normalized = dict(payload)
+        cls._remove_delivery_fields(normalized)
+        delivery_date = await cls._erp_order_delivery_text(db, order_id)
+        delivery_date = delivery_date or cls._payload_delivery_text(dispatch.payload)
+        if delivery_date:
+            normalized['deliveryDate'] = delivery_date
+        reply = normalized.get('reply')
+        if isinstance(reply, dict):
+            normalized_reply = dict(reply)
+            cls._remove_delivery_fields(normalized_reply)
+            if delivery_date:
+                normalized_reply['deliveryDate'] = delivery_date
+            normalized['reply'] = normalized_reply
+        return normalized
+
+    @classmethod
+    async def _erp_order_delivery_text(cls, db: AsyncSession, order_id: int) -> str | None:
+        order = await PurchaseOrderDao.get_purchase_order_by_id(db, order_id)
+        if not order:
+            return None
+        return cls._payload_delivery_text(order) or cls._text(order.get('expected_date'))
+
+    @classmethod
+    def _payload_delivery_text(cls, payload: Any) -> str | None:
+        if not isinstance(payload, dict):
+            return None
+        for key in (
+            'deliveryDate',
+            'delivery_date',
+            'deliveryDueAt',
+            'delivery_due_at',
+            'expectedDate',
+            'expected_date',
+            'requiredDeliveryDate',
+            'required_delivery_date',
+            'deliveryDeadline',
+            'delivery_deadline',
+        ):
+            value = cls._text(payload.get(key))
+            if value:
+                return value
+        for key in ('awardPayload', 'erpPayload', 'payload', 'order'):
+            value = cls._payload_delivery_text(payload.get(key))
+            if value:
+                return value
+        return None
+
+    @staticmethod
+    def _remove_delivery_fields(payload: dict[str, Any]) -> None:
+        for key in (
+            'deliveryDate',
+            'delivery_date',
+            'deliveryDays',
+            'delivery_days',
+            'expectedDate',
+            'expected_date',
+        ):
+            payload.pop(key, None)
 
     @classmethod
     async def _record_supplier_shipment(

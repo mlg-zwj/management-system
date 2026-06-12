@@ -215,6 +215,7 @@ export function AppSidebar() {
   const sessions = useSessionStore((state) => state.sessions);
   const addSession = useSessionStore((state) => state.addSession);
   const removeSession = useSessionStore((state) => state.removeSession);
+  const syncSessionStatus = useSessionStore((state) => state.syncSessionStatus);
   const toggleSessionPinned = useSessionStore((state) => state.toggleSessionPinned);
   const sessionActionsRef = useRef<HTMLDivElement | null>(null);
   const [collapsed, setCollapsed] = useState(false);
@@ -242,7 +243,7 @@ export function AppSidebar() {
     () =>
       sessions
         .filter((session) => !roleResidentKey || session.roleResidentKey === roleResidentKey)
-        .map((session) => `${session.sessionId}:${session.updatedAt}:${session.status ?? ""}`)
+        .map((session) => `${session.sessionId}:${session.updatedAt}:${session.status ?? ""}:${session.hasUnread ? "1" : "0"}`)
         .join("|"),
     [roleResidentKey, sessions],
   );
@@ -496,11 +497,12 @@ export function AppSidebar() {
                     const isConfirmingDelete = confirmDeleteSessionId === session.sessionId;
                     const isDeleting = deletingSessionId === session.sessionId;
                     const displayTitle = session.title || t(localSettings, "新对话");
+                    const hasUnread = Boolean(session.hasUnread && !isActive);
                     return (
                       <div
                         className="sidebar-session-item"
                         data-active={isActive}
-                        data-attention="false"
+                        data-attention={hasUnread ? "true" : "false"}
                         data-menu-open={isMenuOpen}
                         data-pinned={session.pinnedAt ? "true" : "false"}
                         key={session.sessionId}
@@ -509,13 +511,21 @@ export function AppSidebar() {
                           className="sidebar-session"
                           href={sessionHref(session, embeddedHref)}
                           title={displayTitle}
-                          onClick={closeSessionActions}
+                          onClick={() => {
+                            syncSessionStatus(session.sessionId, { hasUnread: false });
+                            closeSessionActions();
+                          }}
                         >
                           <span className="sidebar-session-title">
                             {session.pinnedAt ? <Pin size={14} /> : null}
                             <span>{displayTitle}</span>
                           </span>
                           <span className="sidebar-session-meta">
+                            {hasUnread ? (
+                              <span className="sidebar-session-indicator" data-kind="unread" aria-hidden="true">
+                                <i className="sidebar-session-indicator-dot" />
+                              </span>
+                            ) : null}
                             <span className="sidebar-session-time">
                               {formatRelativeTime(session.updatedAt, localSettings)}
                             </span>

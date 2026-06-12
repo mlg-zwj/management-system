@@ -151,6 +151,20 @@ function mergeSessionStateFromEvent(current: Record<string, unknown>, event: Sta
       ],
     };
   }
+  if (event.type === "workflow.buyer.supplier_reply_received") {
+    const notification = getRecord(payload.notification);
+    if (!notification || typeof notification.id !== "string") {
+      return current;
+    }
+    const currentNotifications = getRecordList(current.buyer_supplier_reply_notifications);
+    return {
+      ...current,
+      buyer_supplier_reply_notifications: [
+        notification,
+        ...currentNotifications.filter((item) => item.id !== notification.id),
+      ],
+    };
+  }
   if (event.type === "session.active_role.updated") {
     return {
       ...current,
@@ -189,9 +203,32 @@ function mergeSessionStateFromEvent(current: Record<string, unknown>, event: Sta
   return current;
 }
 
+function supplierOrderSessionFromEvent(event: StandardEvent) {
+  if (event.type !== "workflow.buyer.supplier_order_session.updated") {
+    return null;
+  }
+  const payload = getRecord(event.payload);
+  const session = getRecord(payload?.session);
+  if (!session || typeof session.sessionId !== "string") {
+    return null;
+  }
+  return {
+    sessionId: session.sessionId,
+    title: typeof session.title === "string" && session.title.trim() ? session.title : "供应商订单跟单",
+    roleResidentKey:
+      typeof session.roleResidentKey === "string" && session.roleResidentKey.trim()
+        ? session.roleResidentKey
+        : "purchase_user",
+    conversationKind: "supplier_order" as const,
+    hasUnread: session.hasUnread !== false,
+    updatedAt: typeof session.updatedAt === "string" ? session.updatedAt : null,
+  };
+}
+
 function deriveSessionStatusPatch(): SessionStatusPatch {
   return {
     status: null,
+    hasUnread: false,
   };
 }
 
@@ -281,6 +318,7 @@ export default function SessionPage() {
         const isTodoConversation =
           sessionKind.endsWith("_resident") ||
           (typeof session.state.roleResidentKey === "string" && session.state.roleResidentKey.trim() && !hasRoleContext);
+        const isSupplierOrderConversation = sessionKind === "buyer_supplier_order";
         addSession({
           sessionId: session.session_id,
           title: session.title ?? "会话",
@@ -290,8 +328,20 @@ export default function SessionPage() {
               : typeof session.state.roleContextKey === "string"
                 ? session.state.roleContextKey
               : null,
-          conversationKind: isTodoConversation ? "todo" : "chat",
+          conversationKind: isTodoConversation ? "todo" : isSupplierOrderConversation ? "supplier_order" : "chat",
+          hasUnread: false,
         });
+        for (const event of persistedEvents) {
+          const linkedSession = supplierOrderSessionFromEvent(event);
+          if (!linkedSession) {
+            continue;
+          }
+          addSession({
+            ...linkedSession,
+            hasUnread: linkedSession.sessionId === session.session_id ? false : linkedSession.hasUnread,
+            activate: false,
+          });
+        }
         setSessionEvents(session.session_id, persistedEvents.length > 0 ? persistedEvents : snapshotEvents);
         setStatus("connecting");
         setHydrated(true);
@@ -333,6 +383,14 @@ export default function SessionPage() {
         onOpen: () => setStatus("connected"),
         onEvent: (event) => {
           attempts.current = 0;
+          const linkedSession = supplierOrderSessionFromEvent(event);
+          if (linkedSession) {
+            addSession({
+              ...linkedSession,
+              hasUnread: linkedSession.sessionId === sessionId ? false : linkedSession.hasUnread,
+              activate: false,
+            });
+          }
           addEvent(event);
           setSessionState((current) => mergeSessionStateFromEvent(current, event));
         },
@@ -359,7 +417,7 @@ export default function SessionPage() {
       }
       abortController?.abort();
     };
-  }, [addEvent, hydrated, sessionId]);
+  }, [addEvent, addSession, hydrated, sessionId]);
 
   const visibleEvents = useMemo(() => {
     if (visibleEventStartSeq === null) {
@@ -367,6 +425,19 @@ export default function SessionPage() {
     }
     return events.filter((event) => event.seq > visibleEventStartSeq);
   }, [events, visibleEventStartSeq]);
+  const shouldOpenPurchaseWorkbench = useMemo(() => {
+    const sessionKind = typeof sessionState.sessionKind === "string" ? sessionState.sessionKind : "";
+    const roleResidentKey =
+      typeof sessionState.roleResidentKey === "string"
+        ? sessionState.roleResidentKey
+        : typeof sessionState.roleContextKey === "string"
+          ? sessionState.roleContextKey
+          : "";
+    return (
+      sessionKind.endsWith("_resident") &&
+      ["purchase_user", "buyer", "purchaser", "purchase_manager", "purchase_supervisor"].includes(roleResidentKey)
+    );
+  }, [sessionState]);
 
   return (
     <div className="codex-workbench session-workbench chat-only">
@@ -375,6 +446,7 @@ export default function SessionPage() {
         events={visibleEvents}
         connectionStatus={status}
         sessionState={sessionState}
+        defaultOpenPurchaseWorkbench={shouldOpenPurchaseWorkbench}
       />
     </div>
   );

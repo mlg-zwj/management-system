@@ -201,6 +201,23 @@ def test_supplier_reply_requires_price_for_quote_submit() -> None:
     assert any(error["code"] == "missing_quote_price" for error in result["errors"])
 
 
+def test_workbench_followup_payload_routes_to_procurement_action() -> None:
+    service = AgentService(_FakeSessionState(SessionSnapshot(id=uuid4(), user_id=uuid4(), title="x", state={})), _FakeEventBus())
+    content = (
+        "请跟进采购工作台订单。\n"
+        '采购跟单payload：{"eventType":"followup_inquiry_sent","status":"sent",'
+        '"action":"send_inquiry","message":"请确认能否按期交付。",'
+        '"dispatchId":88,"orderNo":"PO20260612001","supplierCode":"S001"}\n'
+    )
+
+    decision = service._fallback_skill_route(content, reason="test")
+
+    assert decision.skill_name == "procurement_action.followup_status"
+    assert decision.payload["dispatchId"] == 88
+    assert decision.payload["orderNo"] == "PO20260612001"
+    assert decision.payload["message"] == "请确认能否按期交付。"
+
+
 def test_action_skill_surfaces_erp_auth_error(monkeypatch: Any) -> None:
     def fake_call(
         self: ProcurementApiClient,
@@ -309,6 +326,89 @@ def test_agent_routes_procurement_action_tool_and_loads_erp_context(monkeypatch:
         if event.type == "workflow.procurement.action.completed"
     ]
     assert action_events[-1].payload["status"] == "ok"
+
+
+def test_workbench_followup_payload_preempts_llm_query_route(monkeypatch: Any) -> None:
+    snapshot = SessionSnapshot(
+        id=uuid4(),
+        user_id=uuid4(),
+        title="跟单会话",
+        state={"status": "created", "messages": [], "roleContextKey": "purchase_user"},
+    )
+    event_bus = _FakeEventBus()
+    service = AgentService(
+        _FakeSessionState(snapshot),
+        event_bus,
+        llm=MockLLM(
+            response=LLMResponse(
+                raw_output="{}",
+                parsed_text=None,
+                tool_calls=[
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": "procurement_query",
+                            "arguments": '{"query":"PO20260612001","intent":"order_detail"}',
+                        },
+                    }
+                ],
+                finish_reason="tool_calls",
+            )
+        ),
+    )
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.get_settings",
+        lambda: SimpleNamespace(
+            procurement_base_url="http://erp.local",
+            procurement_token="",
+            llm_timeout_seconds=60.0,
+        ),
+    )
+    monkeypatch.setattr(
+        "backend.app.agent.service.run_erp_context_skill",
+        lambda **_: {
+            "status": "ok",
+            "context": {"scopeType": "user", "roleKeys": ["purchase_user"]},
+            "errors": [],
+        },
+    )
+    action_calls: list[dict[str, Any]] = []
+
+    def fake_procurement_action(**kwargs: Any) -> dict[str, Any]:
+        action_calls.append(kwargs)
+        return {
+            "status": "ok",
+            "skillName": kwargs["skill_name"],
+            "idempotencyKey": "followup_status|88",
+            "request": kwargs["payload"],
+            "response": {"message": "ERP 已记录跟单询问"},
+            "errors": [],
+        }
+
+    monkeypatch.setattr("backend.app.agent.service.run_procurement_action_skill", fake_procurement_action)
+    content = (
+        "请跟进采购工作台订单。\n"
+        '采购跟单payload：{"eventType":"followup_inquiry_sent","status":"sent",'
+        '"action":"send_inquiry","message":"请确认能否按期交付。",'
+        '"dispatchId":88,"orderNo":"PO20260612001","supplierCode":"S001"}\n'
+    )
+
+    response = _run(
+        service.handle_message(
+            session_id=str(snapshot.id),
+            content=content,
+            actor_role="buyer",
+            bearer_token="erp-token",
+        )
+    )
+
+    assert response.decision == "procurement.action.followup_status"
+    assert "followup_status" in response.assistant_message
+    assert action_calls[-1]["skill_name"] == "followup_status"
+    assert action_calls[-1]["payload"]["dispatchId"] == 88
+    route_events = [event for event in event_bus.events if event.type == "workflow.skill.routing.completed"]
+    assert route_events[-1].payload["source"] == "explicit"
 
 
 def test_agent_rejects_action_without_erp_token(monkeypatch: Any) -> None:

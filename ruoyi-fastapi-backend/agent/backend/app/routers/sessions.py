@@ -384,6 +384,16 @@ async def get_role_queue_summary(
                 procurement_orders=procurement_orders,
             )
         )
+    elif normalized == "purchase_manager":
+        snapshot = await session_state.find_role_resident_session(normalized)
+        if snapshot is not None:
+            items.extend(_resident_state_queue_items(normalized, snapshot.state))
+        items.extend(
+            await _purchase_user_queue_items(
+                session_state=session_state,
+                procurement_orders=procurement_orders,
+            )
+        )
     elif normalized == "supplier":
         items.extend(
             await _supplier_queue_items(
@@ -465,7 +475,7 @@ def _role_resident_welcome(
             "会集中投射到这里。"
         )
     role_focus = {
-        "purchase_manager": "采购审批、采购员分派、拆单地区和异常升级",
+        "purchase_manager": "采购审批、采购任务、询价报价、截单比价、跟单异常和采购员分派",
         "design_user": "设计上传、采购明细识别和设计侧补充说明",
         "design_approver": "设计审批、明细确认和采购需求放行",
         "warehouse": "到货、入库、库存和收货异常",
@@ -1054,9 +1064,9 @@ def _supplier_resident_order_message(order_assignment: dict[str, Any]) -> str:
     if payload.get("requiresPrice") is False:
         return (
             f"收到新的下单确认：{order_no}，共 {detail_count} 条明细。"
-            "请在下方订单卡确认是否接单，并填写预计交期。"
+            "请在下方订单卡核对订单交期后确认是否接单。"
         )
     return (
         f"收到新的询价：{order_no}，共 {detail_count} 条明细。"
-        "请在下方订单卡提交报价和预计交期。"
+        "请在下方订单卡提交报价，交期按订单要求执行。"
     )

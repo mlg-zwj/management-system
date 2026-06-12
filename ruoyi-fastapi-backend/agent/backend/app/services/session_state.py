@@ -314,6 +314,108 @@ class SessionStateService:
             },
         )
 
+    async def ensure_buyer_supplier_order_session(
+        self,
+        *,
+        user_id: UUID,
+        assignment: dict[str, Any],
+        extra_state: dict[str, Any] | None = None,
+    ) -> SessionSnapshot:
+        """Return the buyer-side conversation bound to one supplier order."""
+
+        order_supplier_id = _first_text(assignment, ("id", "orderSupplierId"))
+        purchase_order = assignment.get("order") if isinstance(assignment.get("order"), dict) else {}
+        payload = assignment.get("payload") if isinstance(assignment.get("payload"), dict) else {}
+        purchase_order_id = (
+            _first_text(purchase_order, ("id", "purchaseOrderId"))
+            or _first_text(assignment, ("purchaseOrderId",))
+        )
+        if not order_supplier_id or not purchase_order_id:
+            raise ValueError("供应商订单缺少会话绑定 ID。")
+
+        order_no = (
+            _first_text(payload, ("orderNo", "purchaseOrderNo"))
+            or _first_text(purchase_order, ("orderNo", "purchaseOrderNo"))
+            or "当前订单"
+        )
+        request_no = (
+            _first_text(payload, ("requestNo", "purchaseRequestNo"))
+            or _first_text(purchase_order, ("requestNo", "purchaseRequestNo"))
+        )
+        supplier_code = _first_text(assignment, ("supplierCode",))
+        supplier_name = _first_text(assignment, ("supplierName",)) or "供应商"
+        title = f"{supplier_name} · {order_no} 跟单"
+        base_state = {
+            "status": "buyer_supplier_order_active",
+            "sessionKind": "buyer_supplier_order",
+            "roleResidentKey": "purchase_user",
+            "roleResidentLabel": "采购人员",
+            "roleResidentTitle": "采购人员常驻会话",
+            "roleContextKey": "purchase_user",
+            "roleContextLabel": "采购人员",
+            "roleContextTitle": "供应商订单跟单",
+            "orderSupplierId": order_supplier_id,
+            "purchaseOrderId": purchase_order_id,
+            "orderNo": order_no,
+            "requestNo": request_no,
+            "supplierCode": supplier_code,
+            "supplierName": supplier_name,
+            "supplierOrder": assignment,
+            **(extra_state or {}),
+        }
+
+        async with self._session_factory() as session:
+            result = await session.execute(
+                select(AgentSession)
+                .where(AgentSession.user_id == user_id)
+                .order_by(AgentSession.created_at.asc())
+            )
+            for row in result.scalars().all():
+                state = dict(row.state or {})
+                if self._is_deleted_state(state):
+                    continue
+                if (
+                    state.get("sessionKind") == "buyer_supplier_order"
+                    and str(state.get("orderSupplierId") or "") == order_supplier_id
+                ):
+                    next_state = {
+                        **state,
+                        **base_state,
+                        "messages": state.get("messages", []),
+                    }
+                    changed = row.title != title or next_state != state
+                    if changed:
+                        row.title = title
+                        row.state = next_state
+                        await session.commit()
+                        await session.refresh(row)
+                    snapshot = SessionSnapshot(row.id, row.user_id, row.title, dict(row.state))
+                    await self._cache_set(snapshot)
+                    return snapshot
+
+            row = AgentSession(
+                id=uuid4(),
+                user_id=user_id,
+                title=title,
+                state={
+                    **base_state,
+                    "messages": [],
+                },
+            )
+            session.add(row)
+            await session.commit()
+            await session.refresh(row)
+
+        snapshot = SessionSnapshot(row.id, row.user_id, row.title, dict(row.state))
+        await self._cache_set(snapshot)
+        logger.info(
+            "buyer_supplier_order_session_ensured",
+            session_id=str(row.id),
+            user_id=str(user_id),
+            order_supplier_id=order_supplier_id,
+        )
+        return snapshot
+
     async def ensure_role_resident_session(
         self,
         *,
@@ -532,3 +634,11 @@ class SessionStateService:
 def _normalize_role_resident_key(role_key: str) -> str:
     normalized = str(role_key or "").strip().lower() or "buyer"
     return ROLE_RESIDENT_ALIASES.get(normalized, normalized)
+
+
+def _first_text(payload: dict[str, Any], keys: tuple[str, ...]) -> str | None:
+    for key in keys:
+        value = payload.get(key)
+        if value not in (None, ""):
+            return str(value).strip()
+    return None

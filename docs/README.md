@@ -22,6 +22,17 @@
 | `docs/待执行.md` | 项目级待办。 |
 | `docs/agent_erp_existing_tables_reuse_plan.md` | Agent 合入 ERP 时复用原有表的项目级方案。 |
 
+## 当前文档状态
+
+| 文档 | 状态 | 使用方式 |
+| --- | --- | --- |
+| `docs/deployment/erp_agent_single_folder_deployment.md` | 当前有效 | 作为 ERPsystem + Agent 单文件夹部署、启动和停止的主要依据；执行前仍要核对当前脚本。 |
+| `docs/agent_erp_existing_tables_reuse_plan.md` | 当前口径 | 作为 Agent 合入 ERP 时复用 ERP 原表、旁路新增表的项目级边界说明。 |
+| `docs/procurement/agent_erp_multi_role_flow_task.md` | 当前主线任务文档 | 作为 ERP 权威采购流程、Agent 协同边界和多角色流转的项目级任务依据；具体实现仍以当前代码为准。 |
+| `docs/procurement/purchase_supplier_ai_db_change.md` | 历史执行记录 | 记录 2026-06-05 初版派发表建表和验证结果；后续表结构变化要优先查当前迁移、DO 模型和最新变更记录。 |
+| `docs/changes/*.md` | 历史变更记录 | 只说明当日为什么改、改了什么、怎么验证；不要把其中的 `git status`、分支、未提交清单当作当前状态。 |
+| `docs/待执行.md` | 待复核草案 | 通用采购查询 Skill 的早期方案，部分能力后续已经实现；继续执行前先核对当前代码和 Agent API 文档。 |
+
 ## Agent 文档入口
 
 Agent 文档不要搬到根 `docs/` 下，优先维护它自己的入口：
@@ -49,3 +60,10 @@ Agent 文档保存规则：
 - 根 `docs/changes/` 推荐：`YYYY-MM-DD_简短英文或拼音主题.md`。
 - Agent `docs/events/` 推荐：`YYYY-MM-DD-中文主题.md`。
 - 长期入口和参考文档可以使用稳定文件名，例如 `README.md`、`PROJECT_FLOW_ARCHITECTURE.md`。
+
+## 遗留文档处理规则
+
+- 不直接删除旧文档，先在入口或文档顶部标注状态，说明“当前有效、历史记录、待复核、已废弃”。
+- 已废弃但仍有追溯价值的 Agent 文档放 `ruoyi-fastapi-backend/agent/docs/archive/`。
+- 根 `docs/changes/` 默认都是历史记录，不需要搬 archive；如某文档方向被撤回，在文档顶部补充状态说明。
+- AI 回答当前实现时，必须先查当前代码、接口、数据库或运行状态，再引用历史文档。

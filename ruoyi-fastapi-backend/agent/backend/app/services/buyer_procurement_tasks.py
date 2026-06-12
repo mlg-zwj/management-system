@@ -249,6 +249,12 @@ class BuyerProcurementTaskService:
                 raise ValueError(f"分组 {group.get('groupName') or index} 缺少候选供应商，不能发布询价。")
             split_group_id = _first_non_empty(group, "erpSplitGroupId", "erpGroupId")
             split_group_no = _str_or_none(_first_non_empty(group, "erpSplitGroupNo", "groupNo"))
+            category_name = _str_or_none(
+                _first_non_empty(group, "categoryName", "category_name", "ruleCategory", "rule_category")
+            )
+            biz_type = _str_or_none(
+                _first_non_empty(group, "bizType", "biz_type", "materialCategory", "material_category")
+            )
             order_no = (
                 f"{task.get('orderNo')}-{split_group_no}"
                 if split_group_no
@@ -267,6 +273,8 @@ class BuyerProcurementTaskService:
                 "orderNo": order_no,
                 "requestNo": task.get("requestNo"),
                 "priceStatus": "requires_quote",
+                "categoryName": category_name,
+                "bizType": biz_type,
                 "buyerUserId": str(resident.user_id),
                 "quoteTtlHours": _positive_int(
                     group.get("quoteTtlHours") or payload.get("quoteTtlHours"),
@@ -283,6 +291,8 @@ class BuyerProcurementTaskService:
                     "actorUserId": str(actor_user_id),
                     "groupKey": group.get("groupKey") or f"group-{index}",
                     "groupName": group.get("groupName") or f"拆单分组 {index}",
+                    "categoryName": category_name,
+                    "bizType": biz_type,
                     "erpSplitGroupId": split_group_id,
                     "erpSplitGroupNo": split_group_no,
                 },
@@ -983,12 +993,21 @@ def _inquiry_groups_from_erp_split(
         result_group = result_groups[index - 1] if index - 1 < len(result_groups) else {}
         site = _receive_site_from_group(group_details[0]) or site_by_group_key.get(group_key)
         group_no = _str_or_none(_first_non_empty(result_group, "groupNo", "group_no"))
+        category_name = _str_or_none(
+            _first_non_empty(erp_group, "categoryName", "category_name", "ruleCategory", "rule_category")
+        )
+        biz_type = _str_or_none(
+            _first_non_empty(erp_group, "bizType", "biz_type", "materialCategory", "material_category")
+        )
         groups.append(
             {
                 "groupKey": group_key,
                 "groupName": group_no
-                or _str_or_none(_first_non_empty(erp_group, "categoryName", "moldNo"))
+                or category_name
+                or _str_or_none(_first_non_empty(erp_group, "moldNo"))
                 or f"ERP拆单分组 {index}",
+                "categoryName": category_name,
+                "bizType": biz_type,
                 "details": group_details,
                 "suppliers": selected_suppliers,
                 "receiveSiteId": site.get("receiveSiteId") if site else None,
@@ -1334,6 +1353,12 @@ def _priced_group_local_order_payload(
 ) -> dict[str, Any]:
     group_id = _int_or_none(award_payload.get("groupId"))
     group_no = _str_or_none(award_payload.get("groupNo"))
+    category_name = _str_or_none(
+        _first_non_empty(group, "categoryName", "category_name", "ruleCategory", "rule_category")
+    )
+    biz_type = _str_or_none(
+        _first_non_empty(group, "bizType", "biz_type", "materialCategory", "material_category")
+    )
     erp_order = _first_erp_award_order(erp_award)
     erp_order_id = _first_non_empty(erp_order, "orderId", "order_id", "id") or erp_award.get("orderId")
     erp_order_no = _str_or_none(
@@ -1355,6 +1380,8 @@ def _priced_group_local_order_payload(
         "orderNo": erp_order_no or fallback_order_no,
         "requestNo": task.get("requestNo"),
         "priceStatus": "priced",
+        "categoryName": category_name,
+        "bizType": biz_type,
         "buyerUserId": buyer_user_id,
         "replyTimeoutMinutes": _positive_int(
             group.get("replyTimeoutMinutes") or publish_payload.get("replyTimeoutMinutes"),
@@ -1367,6 +1394,8 @@ def _priced_group_local_order_payload(
             "actorUserId": award_payload.get("actorUserId"),
             "groupKey": group.get("groupKey"),
             "groupName": group.get("groupName"),
+            "categoryName": category_name,
+            "bizType": biz_type,
             "erpSplitGroupId": group_id,
             "erpSplitGroupNo": group_no,
             "requiresPrice": False,

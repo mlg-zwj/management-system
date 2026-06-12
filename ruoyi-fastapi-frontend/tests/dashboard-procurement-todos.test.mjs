@@ -14,6 +14,7 @@ function readProjectFile(path) {
 
 const dashboardSource = readProjectFile("src/views/dashboard/index.vue");
 const conversationSource = readProjectFile("src/views/ai/procurementConversation/index.vue");
+const purchaseUserActions = conversationSource.match(/purchase_user:\s*\[([\s\S]*?)\],\s*purchase_manager:/)?.[1] || "";
 
 assert.match(dashboardSource, /getPurchaseWorkbenchSummary/, "dashboard should load purchase workbench summary todos");
 assert.match(dashboardSource, /listPurchaseOrder/, "dashboard should load purchase orders for supplier confirmation todos");
@@ -25,8 +26,9 @@ assert.match(dashboardSource, /label:\s*['"]待接单['"]/, "dashboard should re
 assert.match(dashboardSource, /label:\s*['"]待发货['"]/, "dashboard should render delivery plan todo label");
 assert.match(dashboardSource, /item\.route\?\.path/, "dashboard todo click should support business route navigation");
 
-assert.match(conversationSource, /采购工作台/, "purchase user conversation should expose workbench shortcut");
-assert.match(conversationSource, /送货计划/, "purchase user conversation should expose delivery plan shortcut");
-assert.match(conversationSource, /到货确认/, "purchase user conversation should expose arrival confirmation shortcut");
+assert.equal(purchaseUserActions.trim(), "", "purchase user ERP shell should not expose top-level action buttons");
+assert.doesNotMatch(purchaseUserActions, /path:\s*["']\/purchase\/workbench["']/, "purchase user workbench should not jump to ERP workbench page");
+assert.doesNotMatch(purchaseUserActions, /label:\s*["']送货计划["']/, "purchase user conversation should not expose ERP delivery plan shortcut");
+assert.doesNotMatch(purchaseUserActions, /label:\s*["']到货确认["']/, "purchase user conversation should not expose ERP arrival shortcut");
 
 console.log("dashboard procurement todo static checks passed");

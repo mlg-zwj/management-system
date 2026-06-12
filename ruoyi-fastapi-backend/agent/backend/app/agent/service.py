@@ -1251,6 +1251,20 @@ class AgentService:
         content: str,
         active_role_key: str | None,
     ) -> SkillRoutingDecision:
+        explicit_action = self._explicit_procurement_followup_action_route(content)
+        if explicit_action.skill_name:
+            await self._publish(
+                "workflow.skill.routing.completed",
+                snapshot=snapshot,
+                trace_id=trace_id,
+                payload={
+                    "source": explicit_action.source,
+                    "skillName": explicit_action.skill_name,
+                    "query": explicit_action.query,
+                },
+            )
+            return explicit_action
+
         if self.llm is None:
             return self._fallback_skill_route(content, reason="llm_not_configured")
 
@@ -1430,14 +1444,31 @@ class AgentService:
         workflow = snapshot.state.get("procurement_workflow")
         inquiry = workflow.get("supplierInquiry") if isinstance(workflow, dict) else None
         inquiry = inquiry if isinstance(inquiry, dict) else {}
+        requires_price = inquiry.get("requiresPrice") is not False
+        normalized = dict(response)
+        normalized.pop("deliveryDays", None)
+        inherited_delivery = self._supplier_prompt_delivery_date(inquiry)
+        if inherited_delivery not in (None, ""):
+            normalized["deliveryDate"] = inherited_delivery
+        else:
+            normalized.pop("deliveryDate", None)
+        response = normalized
         if (
             response.get("finalConfirmedPrice") in (None, "")
-            and inquiry.get("requiresPrice") is False
+            and not requires_price
         ):
             inherited_price = inquiry.get("finalConfirmedPrice") or inquiry.get("suggestedPrice")
             if inherited_price not in (None, ""):
                 return {**response, "finalConfirmedPrice": inherited_price}
         return response
+
+    def _supplier_prompt_delivery_date(self, inquiry: dict[str, Any]) -> Any:
+        current_supplier = inquiry.get("currentSupplier")
+        current_supplier = current_supplier if isinstance(current_supplier, dict) else {}
+        return (
+            self._first_non_empty(inquiry, "deliveryDate", "delivery_date", "deliveryDueAt", "expectedDate")
+            or self._first_non_empty(current_supplier, "deliveryDate", "delivery_date", "expectedDate")
+        )
 
     async def _resume_workflow_state(
         self,
@@ -1558,12 +1589,12 @@ class AgentService:
         if inquiry_payload.get("requiresPrice") is False:
             prompt_message = (
                 f"已向供应商 {supplier_name or '当前候选供应商'} 发起接单确认，"
-                "询价单已包含价格，等待供应商回复是否接单和交期。"
+                "询价单已包含价格，等待供应商确认是否接单。"
             )
         else:
             prompt_message = (
                 f"已向供应商 {supplier_name or '当前候选供应商'} 发起询价，"
-                "等待供应商回复报价、是否接单和交期。"
+                "等待供应商回复报价并确认是否接单，交期按订单要求执行。"
             )
         return await self._assistant_only(
             snapshot=await self.session_state.get_session(str(snapshot.id)),
@@ -3331,6 +3362,10 @@ class AgentService:
         return SkillRoutingDecision(source="llm")
 
     def _fallback_skill_route(self, content: str, *, reason: str) -> SkillRoutingDecision:
+        explicit_action = self._explicit_procurement_followup_action_route(content)
+        if explicit_action.skill_name:
+            explicit_action.error = reason
+            return explicit_action
         warehouse_decision = self._fallback_warehouse_skill_route(content, reason=reason)
         if warehouse_decision.skill_name:
             return warehouse_decision
@@ -3349,6 +3384,50 @@ class AgentService:
                 error=reason,
             )
         return SkillRoutingDecision(source="fallback", error=reason)
+
+    def _explicit_procurement_followup_action_route(self, content: str) -> SkillRoutingDecision:
+        payload = self._extract_procurement_followup_payload(content)
+        if not payload:
+            return SkillRoutingDecision(source="explicit")
+        return SkillRoutingDecision(
+            skill_name="procurement_action.followup_status",
+            payload=payload,
+            source="explicit",
+        )
+
+    def _extract_procurement_followup_payload(self, content: str) -> dict[str, Any] | None:
+        marker = "采购跟单payload："
+        marker_index = content.find(marker)
+        if marker_index < 0:
+            return None
+        payload_start = marker_index + len(marker)
+        line = content[payload_start:].splitlines()[0].strip()
+        if not line:
+            return None
+        try:
+            parsed = json.loads(line)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(parsed, dict):
+            return None
+        action = str(parsed.get("action") or "").strip()
+        event_type = str(parsed.get("eventType") or parsed.get("event_type") or "").strip()
+        if action != "send_inquiry" and event_type != "followup_inquiry_sent":
+            return None
+        has_action_target = any(
+            str(parsed.get(key) or "").strip()
+            for key in (
+                "dispatchId",
+                "dispatch_id",
+                "taskId",
+                "task_id",
+                "orderSupplierId",
+                "order_supplier_id",
+            )
+        )
+        if not has_action_target:
+            return None
+        return parsed
 
     def _fallback_warehouse_skill_route(self, content: str, *, reason: str) -> SkillRoutingDecision:
         if self._is_warehouse_list_question(content):
@@ -3642,9 +3721,13 @@ class AgentService:
         suggested_price = payload.get("suggestedPrice")
         final_price = payload.get("finalConfirmedPrice") or suggested_price
         question = (
-            "询价单已包含价格，请确认是否接单；如可接单，请回复预计交货日期或工期天数。"
+            "询价单已包含价格，请核对订单交期后确认是否接单。"
             if not requires_price
-            else "请补充报价并确认是否接单；如可接单，请回复最终价格和预计交货日期或工期天数。"
+            else "请补充报价并确认是否接单，交期按订单要求执行。"
+        )
+        delivery_date = (
+            self._first_non_empty(payload, "deliveryDate", "delivery_date", "deliveryDueAt", "expectedDate")
+            or self._first_non_empty(supplier, "deliveryDate", "delivery_date", "expectedDate")
         )
         return {
             "inquiryId": inquiry_id,
@@ -3662,6 +3745,7 @@ class AgentService:
             or ("quote_required" if requires_price else "acceptance_only"),
             "suggestedPrice": suggested_price,
             "finalConfirmedPrice": final_price,
+            "deliveryDate": delivery_date,
             "priceDetection": payload.get("priceDetection"),
             "message": payload.get("message"),
         }
@@ -3688,9 +3772,7 @@ class AgentService:
         supplier_name = response.get("supplierName") or response.get("supplierId") or "当前供应商"
         if response.get("accepted") is True:
             delivery = response.get("deliveryDate")
-            if not delivery and response.get("deliveryDays") is not None:
-                delivery = f"{response.get('deliveryDays')} 天"
-            return f"{supplier_name} 已接单，预计交期：{delivery or '未返回'}。"
+            return f"{supplier_name} 已接单，订单交期：{delivery or '未返回'}。"
         return f"{supplier_name} 拒绝接单，系统将询问下一家供应商。"
 
     def _warehouse_query_message(self, result: dict[str, Any]) -> str:

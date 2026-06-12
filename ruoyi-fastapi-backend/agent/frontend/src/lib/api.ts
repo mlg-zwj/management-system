@@ -94,8 +94,6 @@ export type SupplierResponseInput = {
   supplierId?: number | null;
   supplierName?: string | null;
   accepted: boolean;
-  deliveryDate?: string | null;
-  deliveryDays?: number | null;
   finalConfirmedPrice?: number | null;
   remark?: string | null;
 };
@@ -148,6 +146,7 @@ export type ProcurementPurchaseOrder = {
   businessStage?: string | null;
   status: string;
   payload: Record<string, unknown>;
+  erpProgress?: Record<string, unknown> | null;
   assignments?: ProcurementOrderAssignment[];
   quoteExpiresAt?: string | null;
   submittedAt?: string | null;
@@ -329,8 +328,6 @@ export type ProcurementSupplierInput = {
 
 export type SupplierOrderReplyInput = {
   accepted: boolean;
-  deliveryDate?: string | null;
-  deliveryDays?: number | null;
   finalConfirmedPrice?: number | null;
   linePrices?: SupplierOrderLinePriceInput[];
   remark?: string | null;

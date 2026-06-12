@@ -1,29 +1,6 @@
 <template>
   <div class="app-container agent-conversation-page">
     <section class="agent-conversation-shell">
-      <header class="agent-conversation-toolbar">
-        <div class="agent-conversation-toolbar__main">
-          <div>
-            <h2>{{ pageTitle }}</h2>
-            <span>{{ pageSubtitle }}</span>
-          </div>
-          <div v-if="roleActionList.length" class="agent-conversation-role-actions">
-            <el-button
-              v-for="action in roleActionList"
-              :key="action.key"
-              :type="action.type || 'default'"
-              :icon="action.icon"
-              @click="openRoleAction(action)"
-            >
-              {{ action.label }}
-            </el-button>
-          </div>
-        </div>
-        <div class="agent-conversation-actions">
-          <el-button @click="reloadFrame">刷新</el-button>
-          <el-button type="primary" @click="openStandalone">新窗口打开</el-button>
-        </div>
-      </header>
       <el-alert
         v-if="handoffError"
         :title="handoffError"
@@ -76,10 +53,9 @@
       </section>
       <iframe
         ref="frameRef"
-        :key="frameKey"
         :src="agentUrl"
         class="agent-conversation-frame"
-        :title="`Agent ${pageTitle}`"
+        :title="roleResidentQuery.roleTitle || 'Agent 会话'"
         @load="postErpCredentialsToFrame"
       />
     </section>
@@ -95,9 +71,7 @@ import { getToken } from "@/utils/auth";
 
 const route = useRoute();
 const router = useRouter();
-const frameKey = ref(0);
 const frameRef = ref(null);
-const reloadNonce = ref(Date.now());
 const handoffTicket = ref("");
 const handoffError = ref("");
 let handoffRequestSeq = 0;
@@ -108,6 +82,7 @@ let warehouseNoticeTimer = null;
 let handoffTimer = null;
 const AGENT_DEFAULT_PORT = "19081";
 const agentBaseUrl = resolveAgentBaseUrl(import.meta.env.VITE_AGENT_WEB_URL);
+const pausedRoleResidentKeys = new Set(["warehouse", "warehouse_user", "warehouse-user"]);
 const agentOrigin = computed(() => {
   try {
     return new URL(agentBaseUrl).origin;
@@ -197,21 +172,6 @@ const roleResidentProfiles = {
     roleLabel: "设计主管",
     roleTitle: "设计主管常驻会话",
   },
-  "warehouse-user": {
-    roleResident: "warehouse_user",
-    roleLabel: "仓库人员",
-    roleTitle: "仓库人员常驻会话",
-  },
-  warehouse_user: {
-    roleResident: "warehouse_user",
-    roleLabel: "仓库人员",
-    roleTitle: "仓库人员常驻会话",
-  },
-  warehouse: {
-    roleResident: "warehouse_user",
-    roleLabel: "仓库人员",
-    roleTitle: "仓库人员常驻会话",
-  },
   supplier: {
     roleResident: "supplier",
     roleLabel: "供应商",
@@ -243,6 +203,17 @@ const roleResidentQuery = computed(() => {
   const paramRoleResident = normalizeQueryText(route.params.roleResident);
   const queryRoleResident = normalizeQueryText(route.query.roleResident || route.query.roleKey || route.query.aiRole);
   const pathRoleResident = inferRoleResidentFromPath(route.path);
+  if (
+    isPausedRoleResidentKey(queryRoleResident) ||
+    isPausedRoleResidentKey(paramRoleResident) ||
+    isPausedRoleResidentKey(pathRoleResident)
+  ) {
+    return {
+      roleResident: "",
+      roleTitle: "",
+      roleLabel: "",
+    };
+  }
   const roleProfile =
     roleResidentProfiles[queryRoleResident] ||
     roleResidentProfiles[paramRoleResident] ||
@@ -263,221 +234,6 @@ const roleResidentQuery = computed(() => {
     roleLabel,
   };
 });
-const roleActionProfiles = {
-  design_user: [
-    {
-      key: "design-upload-steel",
-      label: "上传钢料清单",
-      path: "/design/upload/index",
-      query: { sheetType: "steel" },
-      type: "primary",
-      icon: "Upload",
-    },
-    {
-      key: "design-upload-hardware",
-      label: "上传五金清单",
-      path: "/design/upload/index",
-      query: { sheetType: "hardware" },
-      type: "success",
-      icon: "Upload",
-    },
-    {
-      key: "design-order",
-      label: "设计订单",
-      path: "/design/order/index",
-      icon: "Tickets",
-    },
-  ],
-  design_manager: [
-    {
-      key: "design-order",
-      label: "设计订单",
-      path: "/design/order/index",
-      type: "primary",
-      icon: "Tickets",
-    },
-  ],
-  purchase_user: [
-    {
-      key: "purchase-workbench",
-      label: "采购工作台",
-      path: "/purchase/workbench",
-      type: "primary",
-      icon: "DataAnalysis",
-    },
-    {
-      key: "purchase-split",
-      label: "拆单分组",
-      path: "/purchase/split-workbench/index",
-      icon: "Operation",
-    },
-    {
-      key: "purchase-decision",
-      label: "采购决策",
-      path: "/purchase/decision/index",
-      icon: "Tickets",
-    },
-    {
-      key: "purchase-order",
-      label: "采购订单",
-      path: "/purchase/order/index",
-      icon: "Document",
-    },
-    {
-      key: "purchase-delivery-plan",
-      label: "送货计划",
-      path: "/purchase/deliveryPlan",
-      icon: "Van",
-    },
-    {
-      key: "purchase-arrival",
-      label: "到货确认",
-      path: "/purchase/arrival-confirm/index",
-      icon: "Checked",
-    },
-  ],
-  purchase_manager: [
-    {
-      key: "purchase-approval",
-      label: "采购审批",
-      path: "/purchase/approval/index",
-      type: "primary",
-      icon: "Checked",
-    },
-    {
-      key: "purchase-decision",
-      label: "采购决策",
-      path: "/purchase/decision/index",
-      icon: "Tickets",
-    },
-    {
-      key: "purchase-overview",
-      label: "采购视图",
-      path: "/purchase/overview/index",
-      icon: "DataAnalysis",
-    },
-  ],
-  outsource_manager: [
-    {
-      key: "entrust-project",
-      label: "委外项目",
-      path: "/entrust/project",
-      type: "primary",
-      icon: "FolderOpened",
-    },
-    {
-      key: "outsource-order",
-      label: "委外工单",
-      path: "/production/outsourceOrder/index",
-      icon: "Document",
-    },
-    {
-      key: "outsource-batch",
-      label: "委外批次",
-      path: "/production/outsourceBatch/index",
-      icon: "Tickets",
-    },
-    {
-      key: "entrust-inquiry",
-      label: "询价管理",
-      path: "/entrust/inquiry",
-      icon: "ChatLineRound",
-    },
-  ],
-  production_planner: [
-    {
-      key: "smart-scheduling",
-      label: "预排产",
-      path: "/scheduling/planning/smart",
-      type: "primary",
-      icon: "Calendar",
-    },
-    {
-      key: "gantt",
-      label: "甘特计划",
-      path: "/scheduling/planning/gantt",
-      icon: "TrendCharts",
-    },
-  ],
-  warehouse_user: [
-    {
-      key: "arrival-confirm",
-      label: "到货确认",
-      path: "/purchase/arrival-confirm/index",
-      type: "primary",
-      icon: "Checked",
-    },
-    {
-      key: "warehouse-inbound",
-      label: "入库登记",
-      path: "/warehouse/inbound",
-      icon: "Box",
-    },
-    {
-      key: "inbound-allocation",
-      label: "入库分配",
-      path: "/warehouse/inboundAllocation",
-      icon: "Box",
-    },
-  ],
-  supplier: [
-    {
-      key: "supplier-order",
-      label: "我的订单",
-      path: "/supplier/order/index",
-      type: "primary",
-      icon: "Document",
-    },
-    {
-      key: "supplier-delivery",
-      label: "供应商发货",
-      path: "/supplier/delivery/index",
-      icon: "Van",
-    },
-    {
-      key: "supplier-inbound",
-      label: "入库结果",
-      path: "/supplier/inbound/index",
-      icon: "Box",
-    },
-  ],
-  processor: [
-    {
-      key: "processor-order",
-      label: "加工订单",
-      path: "/entrust/processor/order/index",
-      type: "primary",
-      icon: "Document",
-    },
-    {
-      key: "processor-progress",
-      label: "加工进度",
-      path: "/entrust/processor/progress/index",
-      icon: "TrendCharts",
-    },
-  ],
-  quality_user: [
-    {
-      key: "part-check",
-      label: "齐套检查",
-      path: "/production/partCheck/index",
-      type: "primary",
-      icon: "Checked",
-    },
-    {
-      key: "exception-center",
-      label: "异常中心",
-      path: "/scheduling/planning/exception-center",
-      icon: "Warning",
-    },
-  ],
-};
-const roleActionList = computed(() => roleActionProfiles[roleResidentQuery.value.roleResident] || []);
-const pageTitle = computed(() => roleResidentQuery.value.roleTitle || "采购 AI 会话");
-const pageSubtitle = computed(() => {
-  const label = roleResidentQuery.value.roleLabel;
-  return label ? `${label}独立角色入口` : "采购 AI 独立入口";
-});
 const showWarehouseNoticePanel = computed(() => roleResidentQuery.value.roleResident === "warehouse_user");
 const agentUrl = computed(() => {
   const url = new URL(`${agentBaseUrl}/chat`);
@@ -486,15 +242,7 @@ const agentUrl = computed(() => {
     url.searchParams.set("handoff", handoffTicket.value);
   }
   appendRoleResidentQuery(url);
-  url.searchParams.set("_reload", String(reloadNonce.value));
   return url.toString();
-});
-const erpStandaloneUrl = computed(() => {
-  const resolved = router.resolve({
-    path: route.path,
-    query: route.query,
-  });
-  return new URL(resolved.href, window.location.origin).toString();
 });
 
 function resolveAgentBaseUrl(configuredUrl) {
@@ -550,6 +298,10 @@ function normalizeRoleResidentKey(value) {
   return profile?.roleResident || "";
 }
 
+function isPausedRoleResidentKey(value) {
+  return pausedRoleResidentKeys.has(normalizeQueryText(value).toLowerCase());
+}
+
 function inferRoleResidentFromPath(path) {
   const normalizedPath = String(path || "").replace(/\/+$/, "");
   const lastSegment = normalizedPath.split("/").pop() || "";
@@ -567,21 +319,6 @@ function appendRoleResidentQuery(url) {
   if (roleLabel) {
     url.searchParams.set("roleLabel", roleLabel);
   }
-}
-
-function openRoleAction(action) {
-  router.push({
-    path: action.path,
-    query: action.query || {},
-  });
-}
-
-async function reloadFrame() {
-  await refreshHandoff();
-  frameKey.value += 1;
-  reloadNonce.value = Date.now();
-  await nextTick();
-  postErpCredentialsToFrame();
 }
 
 function postErpCredentialsToFrame() {
@@ -616,10 +353,6 @@ function sendErpCredentialsToFrame() {
       agentOrigin.value,
     );
   }
-}
-
-function openStandalone() {
-  window.open(erpStandaloneUrl.value, "_blank", "noopener,noreferrer");
 }
 
 async function refreshHandoff() {
@@ -829,13 +562,13 @@ onBeforeUnmount(() => {
   inset: 0;
   display: flex;
   min-height: 0;
-  padding: 10px;
-  background: #f3f6fb;
+  padding: 0;
+  background: var(--el-bg-color);
   box-sizing: border-box;
 }
 
 :global(html.dark .agent-conversation-page) {
-  background: #0f1117;
+  background: var(--el-bg-color);
 }
 
 :global(.app-main:has(.agent-conversation-page)) {
@@ -853,59 +586,10 @@ onBeforeUnmount(() => {
   min-width: 0;
   min-height: 0;
   flex-direction: column;
-  border: 1px solid var(--el-border-color-light);
-  border-radius: 8px;
-  background: var(--el-bg-color);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   overflow: hidden;
-}
-
-.agent-conversation-toolbar {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  flex: 0 0 auto;
-  min-height: 58px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--el-border-color-lighter);
-  background: var(--el-bg-color);
-}
-
-.agent-conversation-toolbar__main {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  flex: 1 1 auto;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-
-.agent-conversation-toolbar h2 {
-  margin: 0;
-  font-size: 16px;
-  line-height: 1.3;
-  color: var(--el-text-color-primary);
-}
-
-.agent-conversation-toolbar span {
-  display: block;
-  margin-top: 4px;
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
-}
-
-.agent-conversation-actions {
-  display: flex;
-  gap: 8px;
-  flex: 0 0 auto;
-}
-
-.agent-conversation-role-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 0 1 auto;
-  flex-wrap: wrap;
 }
 
 .agent-conversation-frame {
@@ -1005,16 +689,6 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 720px) {
-  .agent-conversation-toolbar {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .agent-conversation-actions,
-  .agent-conversation-role-actions {
-    width: 100%;
-  }
-
   .agent-conversation-warehouse-notices__item {
     flex-direction: column;
   }

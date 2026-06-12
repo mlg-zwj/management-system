@@ -81,6 +81,7 @@ function localRoleResident(
 }
 
 const DEFAULT_BUYER_ROLE_RESIDENT = localRoleResident("purchase_user", "采购人员", "采购人员常驻会话", true);
+const PAUSED_ROLE_RESIDENT_KEYS = new Set(["warehouse", "warehouse_user", "warehouse-user"]);
 
 const LOCAL_ADMIN_ROLE_RESIDENTS: ErpRoleResident[] = [
   localRoleResident("purchase_user", "采购人员", "采购人员常驻会话", true),
@@ -89,7 +90,6 @@ const LOCAL_ADMIN_ROLE_RESIDENTS: ErpRoleResident[] = [
   localRoleResident("production_planner", "排产人员", "排产人员常驻会话"),
   localRoleResident("design_user", "设计人员", "设计人员常驻会话"),
   localRoleResident("design_manager", "设计主管", "设计主管常驻会话"),
-  localRoleResident("warehouse_user", "仓库人员", "仓库人员常驻会话"),
   localRoleResident("supplier", "供应商", "供应商常驻会话"),
   localRoleResident("processor", "加工方", "加工方常驻会话"),
   localRoleResident("quality_user", "品质人员", "品质人员常驻会话"),
@@ -158,6 +158,10 @@ function isBuyerResidentKey(roleKey: string) {
   return roleKey === "buyer" || roleKey === "purchase_user";
 }
 
+function isPausedRoleResidentKey(roleKey: string) {
+  return PAUSED_ROLE_RESIDENT_KEYS.has(roleKey.trim().toLowerCase());
+}
+
 function readEntryRoleResident(): EntryRoleResident | null {
   if (typeof window === "undefined") {
     return null;
@@ -167,6 +171,9 @@ function readEntryRoleResident(): EntryRoleResident | null {
     params.get("roleResident") ?? params.get("aiRole") ?? params.get("roleKey"),
   );
   if (!key) {
+    return null;
+  }
+  if (isPausedRoleResidentKey(key)) {
     return null;
   }
   const label = getQueryText(params.get("roleLabel") ?? params.get("label")) || roleResidentLabel(key);
@@ -255,13 +262,13 @@ function supplierOrderHomeSections(orders: ProcurementOrderAssignment[]) {
     {
       key: "quote",
       title: "询价报价",
-      hint: "需要填写报价和预计交期",
+      hint: "需要填写报价，交期按订单要求",
       orders: orders.filter(orderRequiresPrice),
     },
     {
       key: "acceptance",
       title: "接单确认",
-      hint: "ERP 已带价，只确认是否接单和交期",
+      hint: "ERP 已带价，只确认是否接单",
       orders: orders.filter((order) => !orderRequiresPrice(order)),
     },
   ].filter((section) => section.orders.length > 0);
@@ -382,6 +389,9 @@ export default function ChatPage() {
     if (!key) {
       return null;
     }
+    if (isPausedRoleResidentKey(key)) {
+      return null;
+    }
     const label = getQueryText(searchParams.get("roleLabel") ?? searchParams.get("label")) || roleResidentLabel(key);
     const title = getQueryText(searchParams.get("roleTitle") ?? searchParams.get("title")) || `${label}常驻会话`;
     return { key, label, title };
@@ -416,14 +426,16 @@ export default function ChatPage() {
     : roleLabel(user?.role);
   const isAdminActor = user?.role === "admin" || erpContext?.displayRole === "admin";
   const roleResidents = useMemo(
-    () =>
-      isErpEmbedded
+    () => {
+      const residents = isErpEmbedded
         ? erpContext?.availableRoleResidents ?? []
         : user?.role === "admin"
           ? LOCAL_ADMIN_ROLE_RESIDENTS
           : user?.role === "buyer"
             ? [DEFAULT_BUYER_ROLE_RESIDENT]
-            : [],
+            : [];
+      return residents.filter((role) => !isPausedRoleResidentKey(role.key));
+    },
     [erpContext?.availableRoleResidents, isErpEmbedded, user?.role],
   );
   const primaryRoleResident = useMemo(
@@ -432,6 +444,9 @@ export default function ChatPage() {
   );
   const requestedRoleResident = useMemo(() => {
     if (!requestedRoleKey) {
+      return null;
+    }
+    if (isPausedRoleResidentKey(requestedRoleKey)) {
       return null;
     }
     const matchedRole = roleResidents.find((role) => role.key === requestedRoleKey);

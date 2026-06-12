@@ -445,6 +445,9 @@ async def test_publish_inquiry_removes_task_from_active_workbench() -> None:
         ],
     }
     assert procurement_orders.payloads[0]["externalOrderId"] == "501"
+    assert procurement_orders.payloads[0]["categoryName"] == "钢料"
+    assert procurement_orders.payloads[0]["payload"]["categoryName"] == "钢料"
+    assert procurement_orders.payloads[0]["erpPayload"]["group"]["categoryName"] == "钢料"
     assert procurement_orders.payloads[0]["payload"]["erpSplitGroupNo"] == "PG20260610001"
     assert procurement_orders.payloads[0]["erpPayload"]["routePreview"]["shouldDispatchQuote"] is True
     assert result["routePreviews"][0]["routeStatus"] == "inquiry_required"
