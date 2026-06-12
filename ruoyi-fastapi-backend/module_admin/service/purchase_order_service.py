@@ -2,6 +2,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import and_, case, delete, exists, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -46,6 +47,7 @@ class PurchaseOrderService:
     """Purchase order service."""
 
     OPEN_REJECT_TRANSFER_STATUSES = {'pending_transfer', 'manual_required'}
+    ORDER_NO_RETRY_ATTEMPTS = 8
 
     @staticmethod
     def _row_value(row: dict, *keys: str, default=None):
@@ -1556,6 +1558,7 @@ class PurchaseOrderService:
 
     @classmethod
     async def _create_purchase_order_core(cls, db: AsyncSession, purchase_order: PurchaseOrderModel) -> PurchaseOrder:
+        generated_order_no = not purchase_order.order_no
         if not purchase_order.order_no:
             purchase_order.order_no = await cls.generate_order_no(db)
 
@@ -1572,7 +1575,11 @@ class PurchaseOrderService:
             await cls._sync_request_order_relation_snapshot(db, purchase_order)
 
         purchase_order.status = 0
-        db_purchase_order = await PurchaseOrderDao.add_purchase_order_dao(db, purchase_order)
+        db_purchase_order = await cls._add_purchase_order_with_order_no_retry(
+            db,
+            purchase_order,
+            allow_order_no_retry=generated_order_no,
+        )
 
         for detail in purchase_order.detail_list or []:
             detail.order_id = db_purchase_order.id
@@ -1582,6 +1589,70 @@ class PurchaseOrderService:
         await PurchaseRequestDetailService.sync_tracking_for_request_details(db, request_detail_ids)
         await cls._sync_bom_purchase_state(db, bom_ids)
         return db_purchase_order
+
+    @classmethod
+    async def _add_purchase_order_with_order_no_retry(
+        cls,
+        db: AsyncSession,
+        purchase_order: PurchaseOrderModel,
+        *,
+        allow_order_no_retry: bool,
+    ) -> PurchaseOrder:
+        last_order_no = str(purchase_order.order_no or '')
+        for attempt in range(cls.ORDER_NO_RETRY_ATTEMPTS):
+            try:
+                async with db.begin_nested():
+                    return await PurchaseOrderDao.add_purchase_order_dao(db, purchase_order)
+            except IntegrityError as exc:
+                if (
+                    not allow_order_no_retry
+                    or not cls._is_order_no_unique_violation(exc)
+                    or attempt >= cls.ORDER_NO_RETRY_ATTEMPTS - 1
+                ):
+                    raise
+                next_order_no = await cls.generate_order_no(db)
+                if cls._order_no_lte(next_order_no, last_order_no):
+                    next_order_no = cls._increment_order_no(last_order_no)
+                purchase_order.order_no = next_order_no
+                last_order_no = next_order_no
+
+        raise RuntimeError('采购订单号生成重试次数已耗尽')
+
+    @classmethod
+    def _is_order_no_unique_violation(cls, exc: IntegrityError) -> bool:
+        message = f'{exc} {getattr(exc, "orig", "")}'.lower()
+        return (
+            'uk_purchase_order_no' in message
+            or 'purchase_order_order_no' in message
+            or ('unique' in message and 'purchase_order' in message and 'order_no' in message)
+        )
+
+    @classmethod
+    def _order_no_lte(cls, left: str | None, right: str | None) -> bool:
+        left_seq = cls._parse_order_no_sequence(left)
+        right_seq = cls._parse_order_no_sequence(right)
+        if left_seq is None or right_seq is None:
+            return str(left or '') <= str(right or '')
+        return left_seq <= right_seq
+
+    @staticmethod
+    def _parse_order_no_sequence(order_no: str | None) -> tuple[str, int, int] | None:
+        normalized = str(order_no or '').strip()
+        if not normalized:
+            return None
+        prefix = normalized.rstrip('0123456789')
+        suffix = normalized[len(prefix):]
+        if not prefix or not suffix.isdigit():
+            return None
+        return prefix, int(suffix), len(suffix)
+
+    @classmethod
+    def _increment_order_no(cls, order_no: str) -> str:
+        parsed = cls._parse_order_no_sequence(order_no)
+        if parsed is None:
+            return order_no
+        prefix, sequence, width = parsed
+        return f'{prefix}{sequence + 1:0{width}d}'
 
     @classmethod
     async def create_purchase_orders_from_workbench_groups_services(
