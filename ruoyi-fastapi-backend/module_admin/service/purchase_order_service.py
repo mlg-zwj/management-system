@@ -921,6 +921,43 @@ class PurchaseOrderService:
         return snapshot_map
 
     @classmethod
+    async def sync_order_execution_snapshot_services(
+        cls, db: AsyncSession, order_ids: set[int] | list[int] | tuple[int, ...]
+    ) -> dict[int, dict[str, float]]:
+        normalized_order_ids = sorted({int(order_id) for order_id in order_ids if order_id is not None})
+        if not normalized_order_ids:
+            return {}
+
+        snapshot_map = await cls._load_order_execution_snapshot_map(db, normalized_order_ids)
+        for order_id in normalized_order_ids:
+            purchase_order = await PurchaseOrderDao.get_purchase_order_by_id(db, order_id)
+            if not purchase_order or int(purchase_order.get('status') or 0) == 4:
+                continue
+
+            execution_fields = cls._build_order_execution_fields(
+                purchase_order,
+                snapshot_map.get(order_id, {}),
+            )
+            ordered_quantity = cls._to_float(execution_fields.get('orderedQuantity'))
+            inbound_quantity = cls._to_float(execution_fields.get('inboundQuantity'))
+            current_status = int(purchase_order.get('status') or 0)
+            supplier_confirm_status = int(purchase_order.get('supplier_confirm_status') or 0)
+
+            if ordered_quantity > 0 and inbound_quantity >= ordered_quantity:
+                order_status = 3
+            elif inbound_quantity > 0:
+                order_status = 2
+            elif supplier_confirm_status == 1:
+                order_status = 1
+            else:
+                order_status = current_status
+
+            if order_status != current_status:
+                await PurchaseOrderDao.edit_purchase_order_dao(db, {'id': order_id, 'status': order_status})
+
+        return snapshot_map
+
+    @classmethod
     async def _enrich_order_execution_rows(cls, db: AsyncSession, rows: list[dict]) -> list[dict]:
         order_ids = [int(row.get('id')) for row in rows if row.get('id') is not None]
         snapshot_map = await cls._load_order_execution_snapshot_map(db, order_ids)

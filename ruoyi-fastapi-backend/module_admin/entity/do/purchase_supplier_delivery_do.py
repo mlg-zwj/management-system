@@ -35,6 +35,8 @@ class PurchaseSupplierDelivery(Base):
     source_direct_delivery_id = Column(BigInteger, nullable=True, comment='source direct delivery id')
     status = Column(String(30), nullable=True, default='shipping', comment='shipping/partial_received/received/cancelled')
     arrival_status = Column(String(30), nullable=True, default='pending_arrival_confirm', comment='pending_arrival_confirm/partial_arrival_confirmed/arrival_confirmed/cancelled')
+    modify_confirm_status = Column(String(30), nullable=True, default='none', comment='none/pending/confirmed/rejected')
+    pending_modify_request_id = Column(BigInteger, nullable=True, comment='pending supplier delivery modify request id')
     remark = Column(Text, nullable=True, comment='remark')
     created_at = Column(DateTime, nullable=True, default=datetime.now, comment='created at')
     updated_at = Column(DateTime, nullable=True, onupdate=datetime.now, comment='updated at')
@@ -119,3 +121,32 @@ class PurchaseSupplierDeliveryChangeLog(Base):
     changed_by = Column(BigInteger, nullable=True, comment='changed by')
     changed_by_name = Column(String(100), nullable=True, comment='changed by name')
     changed_at = Column(DateTime, nullable=True, default=datetime.now, comment='changed at')
+
+
+class PurchaseSupplierDeliveryModifyRequest(Base):
+    """Supplier delivery modify request waiting for supplier confirmation."""
+
+    __tablename__ = 'purchase_supplier_delivery_modify_request'
+    __table_args__ = {'comment': 'purchase supplier delivery modify request'}
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, nullable=False, comment='primary key')
+    request_no = Column(String(50), nullable=False, unique=True, comment='request no')
+    delivery_id = Column(BigInteger, nullable=False, comment='delivery id')
+    delivery_no = Column(String(50), nullable=True, comment='delivery no')
+    partner_id = Column(BigInteger, nullable=True, comment='supplier partner id')
+    partner_name = Column(String(200), nullable=True, comment='supplier partner name')
+    before_payload = Column(Text, nullable=True, comment='before payload json')
+    after_payload = Column(Text, nullable=True, comment='after payload json')
+    change_reason = Column(String(500), nullable=True, comment='change reason')
+    status = Column(String(30), nullable=True, default='pending', comment='pending/confirmed/rejected/closed')
+    supplier_remark = Column(String(500), nullable=True, comment='supplier remark')
+    exception_id = Column(BigInteger, nullable=True, comment='related delivery exception id')
+    requested_by = Column(BigInteger, nullable=True, comment='requested by')
+    requested_by_name = Column(String(100), nullable=True, comment='requested by name')
+    requested_at = Column(DateTime, nullable=True, default=datetime.now, comment='requested at')
+    confirmed_by = Column(BigInteger, nullable=True, comment='confirmed by')
+    confirmed_by_name = Column(String(100), nullable=True, comment='confirmed by name')
+    confirmed_at = Column(DateTime, nullable=True, comment='confirmed at')
+    created_at = Column(DateTime, nullable=True, default=datetime.now, comment='created at')
+    updated_at = Column(DateTime, nullable=True, onupdate=datetime.now, comment='updated at')
+    is_deleted = Column(SmallInteger, nullable=True, default=0, comment='soft delete flag')

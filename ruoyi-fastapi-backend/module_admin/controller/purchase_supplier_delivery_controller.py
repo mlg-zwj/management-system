@@ -16,6 +16,8 @@ from module_admin.entity.vo.purchase_supplier_delivery_vo import (
     PurchaseSupplierDeliveryModel,
     PurchaseSupplierDeliveryExceptionModel,
     PurchaseSupplierDeliveryExceptionPageQueryModel,
+    PurchaseSupplierDeliveryModifyRequestModel,
+    PurchaseSupplierDeliveryModifySubmitModel,
     PurchaseSupplierDeliveryPageQueryModel,
     PurchaseSupplierDeliveryProcessModel,
     PurchaseSupplierDeliveryUpdateModel,
@@ -47,6 +49,65 @@ async def get_purchase_supplier_delivery_list(
     result = await PurchaseSupplierDeliveryService.get_delivery_list_services(query_db, query, is_page=True)
     logger.info('Get purchase supplier delivery list successfully')
     return ResponseUtil.success(model_content=result)
+
+
+@purchase_supplier_delivery_controller.get(
+    '/modifiable-list',
+    summary='Get modifiable supplier delivery list',
+    response_model=PageResponseModel[PurchaseSupplierDeliveryModel],
+    dependencies=[UserInterfaceAuthDependency('material:inbound:modifyDelivery')],
+)
+async def get_purchase_supplier_delivery_modifiable_list(
+    request: Request,
+    query: Annotated[PurchaseSupplierDeliveryPageQueryModel, Query()],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    query.only_modifiable = True
+    query.exclude_pending_modify = True
+    result = await PurchaseSupplierDeliveryService.get_delivery_list_services(query_db, query, is_page=True)
+    logger.info('Get modifiable supplier delivery list successfully')
+    return ResponseUtil.success(model_content=result)
+
+
+@purchase_supplier_delivery_controller.get(
+    '/{delivery_id}/modify-preview',
+    summary='Get supplier delivery modify preview',
+    response_model=DynamicResponseModel[PurchaseSupplierDeliveryModel],
+    dependencies=[UserInterfaceAuthDependency('purchase:supplierDelivery:query')],
+)
+async def get_purchase_supplier_delivery_modify_preview(
+    request: Request,
+    delivery_id: Annotated[int, Path(description='Delivery ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    result = await PurchaseSupplierDeliveryService.get_delivery_modify_preview_services(query_db, delivery_id)
+    logger.info('Get supplier delivery modify preview successfully')
+    return ResponseUtil.success(data=result)
+
+
+@purchase_supplier_delivery_controller.post(
+    '/{delivery_id}/modify-request',
+    summary='Create supplier delivery modify request',
+    response_model=DynamicResponseModel[PurchaseSupplierDeliveryModifyRequestModel],
+    dependencies=[UserInterfaceAuthDependency('material:inbound:modifyDelivery')],
+)
+@Log(title='Supplier Delivery Modify Request', business_type=BusinessType.INSERT)
+async def create_purchase_supplier_delivery_modify_request(
+    request: Request,
+    delivery_id: Annotated[int, Path(description='Delivery ID')],
+    payload: PurchaseSupplierDeliveryModifySubmitModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await PurchaseSupplierDeliveryService.create_delivery_modify_request_services(
+        query_db,
+        delivery_id,
+        payload,
+        current_user.user.user_id,
+        current_user.user.nick_name or current_user.user.user_name,
+    )
+    logger.info('Create supplier delivery modify request successfully')
+    return ResponseUtil.success(data=result, msg='已提交发货单修改申请，等待供应商确认')
 
 
 @purchase_supplier_delivery_controller.get(

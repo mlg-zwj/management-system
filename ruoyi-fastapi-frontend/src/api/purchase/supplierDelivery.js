@@ -8,9 +8,24 @@ export function listPurchaseSupplierDelivery(query) {
   })
 }
 
+export function listPurchaseSupplierDeliveryModifiable(query) {
+  return request({
+    url: '/purchase/supplier-delivery/modifiable-list',
+    method: 'get',
+    params: query
+  })
+}
+
 export function getPurchaseSupplierDelivery(id) {
   return request({
     url: '/purchase/supplier-delivery/' + id,
+    method: 'get'
+  })
+}
+
+export function getPurchaseSupplierDeliveryModifyPreview(id) {
+  return request({
+    url: '/purchase/supplier-delivery/' + id + '/modify-preview',
     method: 'get'
   })
 }
@@ -19,6 +34,14 @@ export function updatePurchaseSupplierDelivery(id, data) {
   return request({
     url: '/purchase/supplier-delivery/' + id,
     method: 'put',
+    data
+  })
+}
+
+export function createPurchaseSupplierDeliveryModifyRequest(id, data) {
+  return request({
+    url: '/purchase/supplier-delivery/' + id + '/modify-request',
+    method: 'post',
     data
   })
 }
