@@ -3042,12 +3042,52 @@ export function SessionConversation({
     }
     return anchorKey;
   }, [moldZipProgress, timelineItems]);
-  const workOrderGenerationAnchorKey = workOrderGenerationPanel.anchorMessageId
-    ? `message:${workOrderGenerationPanel.anchorMessageId}`
-    : null;
-  const generatedWorkOrderAnchorKey = generatedWorkOrderCard.anchorMessageId
-    ? `message:${generatedWorkOrderCard.anchorMessageId}`
-    : null;
+  const workOrderGenerationAnchorKey = useMemo(() => {
+    if (!workOrderGenerationPanel.visible) {
+      return null;
+    }
+    const explicitKey = workOrderGenerationPanel.anchorMessageId
+      ? `message:${workOrderGenerationPanel.anchorMessageId}`
+      : null;
+    if (explicitKey && timelineItems.some((item) => item.key === explicitKey)) {
+      return explicitKey;
+    }
+    let fallbackKey: string | null = null;
+    for (const item of timelineItems) {
+      if (
+        item.kind === "message" &&
+        item.message.role === "assistant" &&
+        item.message.meta === "生产工单" &&
+        /(可下工单零件|下方卡片展示|批量下达)/.test(item.message.content)
+      ) {
+        fallbackKey = item.key;
+      }
+    }
+    return fallbackKey;
+  }, [timelineItems, workOrderGenerationPanel.anchorMessageId, workOrderGenerationPanel.visible]);
+  const generatedWorkOrderAnchorKey = useMemo(() => {
+    if (!generatedWorkOrderCard.visible) {
+      return null;
+    }
+    const explicitKey = generatedWorkOrderCard.anchorMessageId
+      ? `message:${generatedWorkOrderCard.anchorMessageId}`
+      : null;
+    if (explicitKey && timelineItems.some((item) => item.key === explicitKey)) {
+      return explicitKey;
+    }
+    let fallbackKey: string | null = null;
+    for (const item of timelineItems) {
+      if (
+        item.kind === "message" &&
+        item.message.role === "assistant" &&
+        item.message.meta === "生产工单" &&
+        /(已下达生产工单|本次工单|下方卡片)/.test(item.message.content)
+      ) {
+        fallbackKey = item.key;
+      }
+    }
+    return fallbackKey;
+  }, [generatedWorkOrderCard.anchorMessageId, generatedWorkOrderCard.visible, timelineItems]);
   const messagesScrollKey = useMemo(() => {
     const messageKey = messages
       .map(
@@ -3400,6 +3440,12 @@ export function SessionConversation({
       values: {
         sessionId,
         order,
+        requestedOrders: result.requestedOrders,
+        preplanRows: result.rows.map((row) => ({
+          order: row.order,
+          mold: row.mold,
+          part: row.part,
+        })),
         title: widget.title ?? (order ? `${order} 预排产方案` : "预排产方案"),
         stats: widget.stats ?? [],
         operationSection,
@@ -4750,6 +4796,70 @@ export function SessionConversation({
     touchSession(sessionId);
   }
 
+  function uniqueNonEmptyStrings(items: unknown[]) {
+    const result: string[] = [];
+    const seen = new Set<string>();
+    for (const item of items) {
+      const text = getString(item);
+      if (!text || text === "-") {
+        continue;
+      }
+      if (!seen.has(text)) {
+        seen.add(text);
+        result.push(text);
+      }
+    }
+    return result;
+  }
+
+  function openFormalScheduleFromEmbeddedPreplan(values: Record<string, unknown>) {
+    const preplanRows = getRecordArray(values.preplanRows);
+    const timelineRows = getRecordArray(getRecord(values.timelineSection)?.rows);
+    const operationRows = getRecordArray(getRecord(values.operationSection)?.rows);
+    const rows = preplanRows.length ? preplanRows : timelineRows.length ? timelineRows : operationRows;
+    const explicitOrder = getString(values.order);
+    const requestedOrders = uniqueNonEmptyStrings(Array.isArray(values.requestedOrders) ? values.requestedOrders : []);
+    const rowOrders = uniqueNonEmptyStrings(rows.map((row) => row.order));
+    const orders = uniqueNonEmptyStrings([
+      explicitOrder,
+      ...(requestedOrders.length ? requestedOrders : rowOrders),
+    ]);
+
+    if (orders.length > 1) {
+      openSchedulingWriteConfirmationCard("scheduling.batch_schedule.confirm", {
+        ...values,
+        orders,
+        batchScope: "explicit_orders",
+        action: "run",
+        preplanSessionId: values.sessionId,
+        preplanSource: "embedded_preplan",
+      });
+      return;
+    }
+
+    const order = explicitOrder ?? orders[0];
+    if (!order) {
+      appendLocalAssistantMessage(
+        "预排结果里没有可用于正式排产的工单号，请重新生成预排产或直接说“对当前待排产工单做批量排产”。",
+        "排产确认",
+      );
+      return;
+    }
+    const part =
+      getString(values.part) ??
+      getString(values.partNo) ??
+      getString(rows.find((row) => getString(row.order) === order)?.part) ??
+      getString(rows[0]?.part);
+    openSchedulingWriteConfirmationCard("scheduling.formal_schedule.confirm", {
+      ...values,
+      order,
+      part,
+      action: "run",
+      preplanSessionId: values.sessionId,
+      preplanSource: "embedded_preplan",
+    });
+  }
+
   function openEmbeddedPreplanModal(submission: InteractionSubmission, values: Record<string, unknown>) {
     const selectedValue = String(submission.value ?? "operations");
     if (selectedValue === "outsourceChoice") {
@@ -4757,10 +4867,7 @@ export function SessionConversation({
       return;
     }
     if (selectedValue === "formalSchedule") {
-      openSchedulingWriteConfirmationCard("scheduling.formal_schedule.confirm", {
-        ...values,
-        action: "run",
-      });
+      openFormalScheduleFromEmbeddedPreplan(values);
       return;
     }
     const selected = selectedValue as EmbeddedPreplanModalKind;
@@ -5043,11 +5150,11 @@ export function SessionConversation({
 
         {moldZipProgress && !moldZipCardAnchorKey ? renderMoldZipProgressCard() : null}
 
-        {workOrderGenerationPanel.visible && !workOrderGenerationPanel.anchorMessageId
+        {workOrderGenerationPanel.visible && !workOrderGenerationAnchorKey
           ? renderWorkOrderGenerationPanel()
           : null}
 
-        {generatedWorkOrderCard.visible && !generatedWorkOrderCard.anchorMessageId ? renderGeneratedWorkOrderCard() : null}
+        {generatedWorkOrderCard.visible && !generatedWorkOrderAnchorKey ? renderGeneratedWorkOrderCard() : null}
 
         {receiveSiteGroups.length > 0 ? (
           <section className="workflow-action-panel">
