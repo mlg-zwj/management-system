@@ -26,7 +26,8 @@
         <div v-if="loadRate > 0" class="load-indicator">
           负荷率: <span :class="loadRate > 80 ? 'load-high' : 'load-ok'">{{ loadRate }}%</span>
         </div>
-        <a-tag v-if="dragInfo" color="processing" style="margin:0">
+        <a-tag v-if="agentDialogReadOnly" color="default" style="margin:0">只读查看</a-tag>
+        <a-tag v-if="dragInfo && !agentDialogReadOnly" color="processing" style="margin:0">
           拖拽中: {{ shortName(dragInfo.task.item) }} → {{ dragInfo.newStart }}
         </a-tag>
         <a-button size="small" @click="fetchData" :loading="loading">
@@ -145,7 +146,7 @@
                           <div>时间: {{ fmtDate(displayTaskStart(task)) }} ~ {{ fmtDate(displayTaskEnd(task)) }}</div>
                           <div v-if="taskFaceName(task)">加工面: {{ taskFaceName(task) }}</div>
                           <div>状态: {{ statusText(task.status) }}</div>
-                          <div class="bt-hint">拖拽可调整排程</div>
+                          <div v-if="!agentDialogReadOnly" class="bt-hint">拖拽可调整排程</div>
                         </div>
                       </template>
                       <div
@@ -162,7 +163,7 @@
                           zIndex: isDragging(machine.name, idx) ? 20 : 2,
                         }"
                         @click.stop="openTaskDetail(machine, task)"
-                        @mousedown.prevent="onDragStart($event, machine, task, idx)"
+                        @mousedown.prevent="handleTaskBarMouseDown($event, machine, task, idx)"
                       >
                         <span class="bar-text" v-if="task._barWidth > 50">
                           {{ shortName(task.item) }} {{ formatHours(displayTaskHours(task)) }}
@@ -259,7 +260,7 @@
             <a-empty v-else description="暂无工序记录" :image-style="{ height: '40px' }" />
           </div>
 
-          <div class="detail-actions">
+          <div v-if="!agentDialogReadOnly" class="detail-actions">
             <a-button
               type="primary"
               danger
@@ -320,6 +321,7 @@
 </template>
 
 <script setup>
+import { computed } from 'vue'
 import { useMachineScheduleWorkspace } from '@/composables/scheduling/useMachineScheduleWorkspace'
 
 const {
@@ -435,6 +437,18 @@ const {
   viewScale,
   xToTime,
 } = useMachineScheduleWorkspace()
+
+const agentDialogReadOnly = computed(() => {
+  const query = route.query || {}
+  return query.readOnly === '1' || query.readonly === '1' || query.fromAgent === '1'
+})
+
+function handleTaskBarMouseDown(event, machine, task, idx) {
+  if (agentDialogReadOnly.value) {
+    return
+  }
+  onDragStart(event, machine, task, idx)
+}
 </script>
 
 <style scoped src="./MachineScheduleWorkspace.scss"></style>

@@ -854,6 +854,20 @@ function embeddedPreplanIntent(content: string) {
   return /(预排产|预排|试排|生成预案|生成预排|排产方案)/.test(text);
 }
 
+function schedulingViewIntent(content: string): "gantt" | "machine_schedule" | null {
+  const text = content.trim();
+  if (!text || !/(查看|打开|看|弹窗|窗口|页面|图|计划|排程)/.test(text)) {
+    return null;
+  }
+  if (/(甘特图|甘特计划|甘特)/.test(text)) {
+    return "gantt";
+  }
+  if (/(机台排程|机台计划|设备排程|设备计划|机器排程|资源排程)/.test(text)) {
+    return "machine_schedule";
+  }
+  return null;
+}
+
 function formalSchedulingIntent(content: string) {
   const text = content.trim();
   if (!text) {
@@ -886,6 +900,19 @@ function extractSchedulingOrderFromText(content: string): string | null {
 function extractSchedulingOrdersFromText(content: string): string[] {
   const matches = content.match(/(?<![A-Za-z0-9_.-])WO[A-Za-z0-9_.-]{4,}(?![A-Za-z0-9_.-])/gi) ?? [];
   return Array.from(new Set(matches.map((item) => item.toUpperCase())));
+}
+
+function extractSchedulingMachineFromText(content: string): string | null {
+  const text = content.trim();
+  const afterLabel = text.match(/(?:机台|设备|资源)\s*(?:为|是|:|：)?\s*([A-Za-z][A-Za-z0-9_-]{1,24})/i);
+  if (afterLabel) {
+    return afterLabel[1].toUpperCase();
+  }
+  const beforeLabel = text.match(/(?<![A-Za-z0-9_.-])([A-Za-z][A-Za-z0-9_-]{1,24})\s*(?:机台|设备|资源)/i);
+  if (beforeLabel) {
+    return beforeLabel[1].toUpperCase();
+  }
+  return null;
 }
 
 function schedulingPageContext(sessionState?: Record<string, unknown>) {
@@ -3592,6 +3619,12 @@ export function SessionConversation({
     if (!cleanContent) {
       return;
     }
+    const schedulingView = attachments.length ? null : schedulingViewIntent(cleanContent);
+    if (schedulingView) {
+      appendLocalMessage("user", cleanContent);
+      openSchedulingViewCard(schedulingView, cleanContent);
+      return;
+    }
     if (!attachments.length && formalSchedulingIntent(cleanContent)) {
       appendLocalMessage("user", cleanContent);
       const orders = extractSchedulingOrdersFromText(cleanContent);
@@ -4490,6 +4523,63 @@ export function SessionConversation({
     );
   }
 
+  function openSchedulingViewCard(view: "gantt" | "machine_schedule", content: string) {
+    const title = view === "gantt" ? "甘特图" : "机台排程";
+    const submitLabel = view === "gantt" ? "打开甘特图" : "打开机台排程";
+    const machine = view === "machine_schedule" ? extractSchedulingMachineFromText(content) : null;
+    const query =
+      view === "machine_schedule"
+        ? {
+            ...schedulingContext,
+            ...(machine ? { resource: machine, machine } : {}),
+            fromAgent: "1",
+            readOnly: "1",
+          }
+        : {
+            ...schedulingContext,
+            fromAgent: "1",
+            readOnly: "1",
+          };
+    const interaction: InteractionRequest = {
+      id: `scheduling-view-open-${view}-${Date.now()}`,
+      type: "form",
+      actionType: "scheduling.view.open",
+      title: `查看${title}`,
+      message: "将在当前页面打开只读查看窗口，不会提交排产调整。",
+      riskLevel: "low",
+      submitLabel,
+      values: {
+        view,
+        title,
+        query,
+      },
+    };
+    appendLocalAssistantMessage(`可以，点击下方按钮即可在弹窗中查看${title}。`, "排产查看", undefined, interaction);
+  }
+
+  function openSchedulingViewDialog(values: Record<string, unknown>) {
+    const view = getString(values.view);
+    if (view !== "gantt" && view !== "machine_schedule") {
+      appendLocalAssistantMessage("暂不支持这个排产视图。", "排产查看");
+      return;
+    }
+    const title = getString(values.title) ?? (view === "gantt" ? "甘特图" : "机台排程");
+    const query = getRecord(values.query) ?? {};
+    if (typeof window !== "undefined" && window.parent && window.parent !== window) {
+      window.parent.postMessage(
+        {
+          type: "agent.schedulingViewRequest",
+          view,
+          title,
+          query,
+        },
+        "*",
+      );
+      return;
+    }
+    appendLocalAssistantMessage("当前不在 management-system 内嵌会话中，无法打开排产弹窗。", "排产查看");
+  }
+
   function openSchedulingWriteConfirmationCard(
     actionType: "scheduling.formal_schedule.confirm" | "scheduling.batch_schedule.confirm" | "scheduling.outsource.confirm",
     values: Record<string, unknown>,
@@ -4722,6 +4812,10 @@ export function SessionConversation({
     }
     if (actionType === "embedded.outsource.choose") {
       handleEmbeddedOutsourceChoice(values, interactionKey);
+      return;
+    }
+    if (actionType === "scheduling.view.open") {
+      openSchedulingViewDialog(values);
       return;
     }
     if (actionType.startsWith("scheduling.") && submission.value !== undefined) {

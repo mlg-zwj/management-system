@@ -223,7 +223,8 @@ export function useMachineScheduleWorkspace() {
   }
   function applyRouteContext() {
     applyingRouteContext.value = true
-    searchText.value = normalizeQueryValue(route.query.search) || ''
+    const routeSearch = normalizeQueryValue(route.query.search) || ''
+    searchText.value = routeSearch && routeSearch !== effectiveMachineFilter.value ? routeSearch : ''
     const routeFrom = normalizeQueryValue(route.query.from)
     const routeTo = normalizeQueryValue(route.query.to)
     if (routeFrom && routeTo && dayjs(routeFrom).isValid() && dayjs(routeTo).isValid()) {

@@ -248,6 +248,20 @@ export const constantRoutes = [
     hidden: true
   },
   {
+    path: '/scheduling-embed/gantt',
+    component: () => import('@/views/scheduling/center/GanttChart.vue'),
+    name: 'SchedulingGanttEmbed',
+    hidden: true,
+    meta: { title: '甘特图', noCache: true }
+  },
+  {
+    path: '/scheduling-embed/machine-schedule',
+    component: () => import('@/views/scheduling/center/MachineSchedule.vue'),
+    name: 'SchedulingMachineScheduleEmbed',
+    hidden: true,
+    meta: { title: '机台排程', noCache: true }
+  },
+  {
     path: '/scheduling',
     component: Layout,
     hidden: true,

@@ -82,6 +82,22 @@
         :title="`Agent ${pageTitle}`"
         @load="postErpCredentialsToFrame"
       />
+      <el-dialog
+        v-model="schedulingViewDialog.visible"
+        :title="schedulingViewDialog.title"
+        width="92vw"
+        top="4vh"
+        append-to-body
+        destroy-on-close
+        class="agent-scheduling-view-dialog"
+      >
+        <iframe
+          v-if="schedulingViewDialog.url"
+          :src="schedulingViewDialog.url"
+          class="agent-scheduling-view-frame"
+          :title="schedulingViewDialog.title"
+        />
+      </el-dialog>
     </section>
   </div>
 </template>
@@ -116,6 +132,11 @@ let handoffRequestSeq = 0;
 const warehouseNoticeList = ref([]);
 const warehouseNoticeLoading = ref(false);
 const warehouseNoticeError = ref("");
+const schedulingViewDialog = ref({
+  visible: false,
+  title: "",
+  url: "",
+});
 let warehouseNoticeTimer = null;
 const caiGouBaseUrl = resolveCaiGouBaseUrl();
 const caiGouOrigin = computed(() => {
@@ -482,6 +503,17 @@ const roleActionProfiles = {
     },
   ],
 };
+
+const schedulingViewRoutes = {
+  gantt: {
+    title: "甘特图",
+    path: "/scheduling-embed/gantt",
+  },
+  machine_schedule: {
+    title: "机台排程",
+    path: "/scheduling-embed/machine-schedule",
+  },
+};
 const roleActionList = computed(() => roleActionProfiles[roleResidentQuery.value.roleResident] || []);
 const pageTitle = computed(() => roleResidentQuery.value.roleTitle || "采购 AI 会话");
 const pageSubtitle = computed(() => {
@@ -697,7 +729,14 @@ async function handleAgentSchedulingRequest(event) {
     return;
   }
   const payload = event.data;
-  if (!payload || typeof payload !== "object" || payload.type !== "agent.schedulingRequest") {
+  if (!payload || typeof payload !== "object") {
+    return;
+  }
+  if (payload.type === "agent.schedulingViewRequest") {
+    openAgentSchedulingView(payload);
+    return;
+  }
+  if (payload.type !== "agent.schedulingRequest") {
     return;
   }
   const requestId = String(payload.requestId || "");
@@ -731,6 +770,75 @@ async function handleAgentSchedulingRequest(event) {
       agentOrigin.value,
     );
   }
+}
+
+function normalizeSchedulingViewQuery(value) {
+  const raw = normalizeRouteQuery(value);
+  const allowedKeys = [
+    "project",
+    "mold",
+    "part",
+    "order",
+    "preplan_session",
+    "resource",
+    "machine",
+    "from",
+    "to",
+    "search",
+    "page",
+    "page_size",
+    "fromAgent",
+    "readOnly",
+    "readonly",
+  ];
+  return allowedKeys.reduce((query, key) => {
+    const current = raw[key];
+    if (Array.isArray(current)) {
+      const values = current.map((item) => String(item || "").trim()).filter(Boolean);
+      if (values.length) {
+        query[key] = values;
+      }
+      return query;
+    }
+    const text = String(current || "").trim();
+    if (text) {
+      query[key] = text;
+    }
+    return query;
+  }, {});
+}
+
+function openAgentSchedulingView(payload) {
+  const view = String(payload.view || "");
+  const routeConfig = schedulingViewRoutes[view];
+  if (!routeConfig) {
+    return;
+  }
+  const query = normalizeSchedulingViewQuery(payload.query);
+  query.fromAgent = "1";
+  query.readOnly = "1";
+  if (view === "machine_schedule") {
+    const resource = query.resource || query.machine || query.search;
+    if (resource) {
+      query.resource = resource;
+      query.machine = resource;
+      if (query.search === resource) {
+        delete query.search;
+      }
+    }
+  }
+  const resolved = router.resolve({
+    path: routeConfig.path,
+    query: {
+      ...query,
+      t: String(Date.now()),
+    },
+  });
+  schedulingViewDialog.value = {
+    visible: true,
+    title: String(payload.title || routeConfig.title),
+    url: new URL(resolved.href, window.location.origin).toString(),
+  };
 }
 
 function openStandalone() {
@@ -1029,6 +1137,24 @@ onBeforeUnmount(() => {
   flex: 1;
   width: 100%;
   min-height: 0;
+  border: 0;
+  background: #fff;
+}
+
+:global(.agent-scheduling-view-dialog) {
+  --el-dialog-margin-top: 4vh;
+}
+
+:global(.agent-scheduling-view-dialog .el-dialog__body) {
+  height: 82vh;
+  padding: 0;
+  overflow: hidden;
+}
+
+.agent-scheduling-view-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
   border: 0;
   background: #fff;
 }
