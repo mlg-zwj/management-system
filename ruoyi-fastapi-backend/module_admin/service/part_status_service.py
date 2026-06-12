@@ -2,7 +2,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import and_, desc, or_, select
+from sqlalchemy import and_, desc, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
@@ -23,7 +23,8 @@ from module_admin.entity.do.purchase_supplier_delivery_do import (
 )
 from module_admin.entity.do.work_order_do import WorkOrder
 from module_admin.entity.do.work_report_do import WorkReport
-from module_admin.entity.vo.part_status_vo import PartStatusQueryModel
+from module_admin.entity.vo.part_status_vo import PartProcessingQueryModel, PartStatusQueryModel
+from module_admin.service.part_service import PartService
 
 
 REQUEST_STATUS_LABELS = {
@@ -217,7 +218,7 @@ class PartStatusService:
                 'partNo': part_no,
                 'projectNo': project_no,
             },
-            'part': cls._part_payload(part),
+            'part': await cls._part_payload(query_db, part),
             'currentStatus': current_status,
             'quantitySummary': quantity_summary,
             'nodes': nodes,
@@ -232,6 +233,298 @@ class PartStatusService:
                 'label': '第二阶段：采购/委外/生产/异常全链路',
             },
         }
+
+    @classmethod
+    async def get_part_processing_services(
+        cls, query_db: AsyncSession, query: PartProcessingQueryModel
+    ) -> dict[str, Any]:
+        mold_no = cls._clean(query.mold_no)
+        part_no = cls._clean(query.part_no)
+        project_no = cls._clean(query.project_no)
+
+        part = await cls._get_part(query_db, mold_no, part_no)
+        rows = await cls._collect_processing_rows(query_db, mold_no, part_no, project_no)
+        operations = [cls._processing_operation_payload(row) for row in rows]
+
+        return {
+            'query': {
+                'moldNo': mold_no,
+                'partNo': part_no,
+                'projectNo': project_no,
+            },
+            'part': await cls._part_payload(query_db, part),
+            'summary': cls._processing_summary(operations),
+            'operations': operations,
+        }
+
+    @classmethod
+    async def _collect_processing_rows(
+        cls,
+        query_db: AsyncSession,
+        mold_no: str,
+        part_no: str,
+        project_no: str | None,
+    ) -> list[dict[str, Any]]:
+        part_suffix = f'%-{part_no}' if part_no else ''
+        query = text(
+            """
+            WITH processing_ops AS (
+                SELECT
+                    op.reference,
+                    coalesce(op.status, '') AS operationplan_status,
+                    coalesce(op.operation_id, '') AS operation_name,
+                    regexp_replace(trim(coalesce(op.operation_id, '')), '\\s+[^ ]+$', '') AS part_code,
+                    regexp_replace(
+                        regexp_replace(trim(coalesce(op.operation_id, '')), '^.*\\s', ''),
+                        '-U[0-9A-Fa-f]{8}$',
+                        ''
+                    ) AS process_name,
+                    coalesce(op.gongdan_id, '') AS work_order_no,
+                    coalesce(op.project_id, '') AS project_code,
+                    coalesce(op.mold_id, '') AS mold_code,
+                    coalesce(
+                        nullif(btrim(coalesce(op.face_name, '')), ''),
+                        nullif(trim(concat_ws(' ', nullif(op.plan ->> 'face_code', ''), nullif(op.plan ->> 'face_name', ''))), ''),
+                        ''
+                    ) AS face_detail,
+                    op_meta.sequence AS operation_sequence,
+                    extract(epoch from op_meta.duration_per) / 3600 AS plan_hours,
+                    op.quantity,
+                    op.quantity_completed,
+                    op.startdate,
+                    op.enddate,
+                    op.actual_start,
+                    op.actual_end,
+                    coalesce(op.is_outsourced, false) AS is_outsourced,
+                    coalesce(op.outsource_id, '') AS outsource_id,
+                    coalesce(nullif(i.uom, ''), '件') AS unit,
+                    resources.resources AS resources,
+                    latest_report.report_type AS latest_report_type,
+                    latest_report.report_time AS latest_report_time,
+                    latest_report.progress AS latest_report_progress,
+                    latest_report.remark AS latest_report_remark
+                FROM operationplan op
+                LEFT JOIN operation_p op_meta
+                  ON op.operation_id = op_meta.name
+                LEFT JOIN item i
+                  ON i.name = regexp_replace(trim(coalesce(op.operation_id, '')), '\\s+[^ ]+$', '')
+                LEFT JOIN LATERAL (
+                    SELECT string_agg(opr.resource_id, ', ' ORDER BY opr.id) AS resources
+                    FROM operationplanresource opr
+                    WHERE opr.operationplan_id = op.reference
+                ) resources ON TRUE
+                LEFT JOIN LATERAL (
+                    SELECT pwr.report_type, pwr.report_time, pwr.progress, pwr.remark
+                    FROM procedure_work_report pwr
+                    WHERE pwr.order_ref = op.reference
+                    ORDER BY pwr.report_time DESC NULLS LAST, pwr.id DESC
+                    LIMIT 1
+                ) latest_report ON TRUE
+                WHERE op.type = 'MO'
+                  AND op.reference IS NOT NULL
+                  AND coalesce(op.mold_id, '') = :mold_no
+                  AND (:project_no = '' OR coalesce(op.project_id, '') = :project_no)
+                  AND (
+                        lower(regexp_replace(trim(coalesce(op.operation_id, '')), '\\s+[^ ]+$', '')) = lower(:part_no)
+                     OR lower(regexp_replace(trim(coalesce(op.operation_id, '')), '\\s+[^ ]+$', '')) LIKE lower(:part_suffix)
+                     OR lower(coalesce(i.name, '')) = lower(:part_no)
+                  )
+            )
+            SELECT *
+            FROM processing_ops
+            ORDER BY
+                work_order_no ASC,
+                operation_sequence ASC NULLS LAST,
+                startdate ASC NULLS LAST,
+                enddate ASC NULLS LAST,
+                reference ASC
+            """
+        )
+        result = await query_db.execute(
+            query,
+            {
+                'mold_no': mold_no,
+                'part_no': part_no,
+                'part_suffix': part_suffix,
+                'project_no': project_no or '',
+            },
+        )
+        return [dict(row) for row in result.mappings().all()]
+
+    @classmethod
+    def _processing_operation_payload(cls, row: dict[str, Any]) -> dict[str, Any]:
+        latest_report_type = cls._clean(row.get('latest_report_type')).lower()
+        status = cls._processing_status(row, latest_report_type)
+        progress = cls._processing_progress(row, latest_report_type)
+        resources = cls._processing_resources(row.get('resources'))
+        return {
+            'reference': cls._clean(row.get('reference')),
+            'workOrderNo': cls._clean(row.get('work_order_no')),
+            'projectNo': cls._clean(row.get('project_code')),
+            'moldNo': cls._clean(row.get('mold_code')),
+            'partNo': cls._clean(row.get('part_code')),
+            'operationName': cls._clean(row.get('operation_name')),
+            'processName': cls._clean(row.get('process_name')),
+            'sequence': cls._int(row.get('operation_sequence')),
+            'faceDetail': cls._clean(row.get('face_detail')),
+            'equipment': resources[0] if resources else '',
+            'resources': resources,
+            'planHours': cls._nullable_number(row.get('plan_hours'), digits=1),
+            'quantity': cls._nullable_number(row.get('quantity')),
+            'completedQuantity': cls._nullable_number(row.get('quantity_completed')),
+            'unit': cls._clean(row.get('unit')) or '件',
+            'plannedStart': cls._dt(row.get('startdate')),
+            'plannedEnd': cls._dt(row.get('enddate')),
+            'actualStart': cls._dt(row.get('actual_start')),
+            'actualEnd': cls._dt(row.get('actual_end')),
+            'status': status,
+            'statusLabel': cls._processing_status_label(status),
+            'progress': progress,
+            'isOutsourced': cls._bool(row.get('is_outsourced')) or latest_report_type == 'outsource',
+            'outsourceId': cls._clean(row.get('outsource_id')),
+            'latestReportType': cls._clean(row.get('latest_report_type')),
+            'latestReportTime': cls._dt(row.get('latest_report_time')),
+            'latestReportRemark': cls._clean(row.get('latest_report_remark')),
+        }
+
+    @classmethod
+    def _processing_summary(cls, operations: list[dict[str, Any]]) -> dict[str, Any]:
+        total = len(operations)
+        completed = len([item for item in operations if cls._clean(item.get('status')).lower() in {'completed', 'closed'}])
+        outsourced = len([item for item in operations if item.get('isOutsourced')])
+        running = len([item for item in operations if cls._clean(item.get('status')).lower() == 'running'])
+        paused = len([item for item in operations if cls._clean(item.get('status')).lower() == 'paused'])
+        pending = max(0, total - completed - running - paused - outsourced)
+        latest_report_time = cls._max_dt(item.get('latestReportTime') for item in operations)
+        planned_start = cls._min_dt(item.get('plannedStart') for item in operations)
+        planned_end = cls._max_dt(item.get('plannedEnd') for item in operations)
+        actual_start = cls._min_dt(item.get('actualStart') for item in operations)
+        actual_end = cls._max_dt(item.get('actualEnd') for item in operations)
+        progress = round(sum(cls._number(item.get('progress')) for item in operations) / total) if total else 0
+        status = cls._processing_overall_status(total, completed, outsourced, running, paused)
+        return {
+            'operationCount': total,
+            'completedCount': completed,
+            'runningCount': running,
+            'pausedCount': paused,
+            'outsourcedCount': outsourced,
+            'pendingCount': pending,
+            'progress': progress,
+            'status': status,
+            'statusLabel': cls._processing_overall_status_label(status),
+            'latestReportTime': latest_report_time,
+            'plannedStart': planned_start,
+            'plannedEnd': planned_end,
+            'actualStart': actual_start,
+            'actualEnd': actual_end,
+        }
+
+    @classmethod
+    def _processing_status(cls, row: dict[str, Any], latest_report_type: str | None = None) -> str:
+        status = cls._clean(row.get('operationplan_status')).lower()
+        report_type = cls._clean(latest_report_type).lower()
+        if cls._bool(row.get('is_outsourced')) or report_type == 'outsource' or status == 'outsourced':
+            return 'outsourced'
+        if status in {'completed', 'closed'} or report_type in {'complete', 'quality'}:
+            return 'completed'
+        if report_type == 'pause' or status == 'paused':
+            return 'paused'
+        if report_type in {'start', 'progress'} or status in {'running', 'started', 'in_progress'}:
+            return 'running'
+        if status in {'confirmed', 'approved', 'proposed', 'scheduled'}:
+            return 'scheduled'
+        if status:
+            return status
+        return 'pending'
+
+    @classmethod
+    def _processing_progress(cls, row: dict[str, Any], latest_report_type: str | None = None) -> int:
+        status = cls._processing_status(row, latest_report_type)
+        if status in {'completed', 'closed'}:
+            return 100
+        if status == 'outsourced':
+            return 0
+        report_progress = cls._nullable_number(row.get('latest_report_progress'))
+        if report_progress is not None:
+            return max(0, min(100, round(report_progress)))
+        quantity = cls._number(row.get('quantity'))
+        completed = cls._number(row.get('quantity_completed'))
+        if quantity > 0 and completed > 0:
+            return max(1, min(99, round((completed / quantity) * 100)))
+        if status == 'running':
+            return 1
+        return 0
+
+    @staticmethod
+    def _processing_status_label(status: str) -> str:
+        return {
+            'pending': '待加工',
+            'scheduled': '已排程',
+            'running': '加工中',
+            'paused': '暂停',
+            'completed': '已完成',
+            'closed': '已关闭',
+            'outsourced': '已委外',
+        }.get(status, status or '-')
+
+    @staticmethod
+    def _processing_overall_status(
+        total: int,
+        completed: int,
+        outsourced: int,
+        running: int,
+        paused: int,
+    ) -> str:
+        if total <= 0:
+            return 'not_found'
+        if completed >= total:
+            return 'completed'
+        if running > 0:
+            return 'running'
+        if paused > 0:
+            return 'paused'
+        if outsourced > 0 and completed + outsourced >= total:
+            return 'outsourced'
+        return 'scheduled'
+
+    @staticmethod
+    def _processing_overall_status_label(status: str) -> str:
+        return {
+            'not_found': '未查询到加工工序',
+            'scheduled': '已排程',
+            'running': '加工中',
+            'paused': '暂停',
+            'completed': '全部完成',
+            'outsourced': '委外中',
+        }.get(status, status or '-')
+
+    @staticmethod
+    def _processing_resources(value: Any) -> list[str]:
+        return [item.strip() for item in str(value or '').split(',') if item and item.strip()]
+
+    @staticmethod
+    def _bool(value: Any) -> bool:
+        if isinstance(value, bool):
+            return value
+        return str(value or '').strip().lower() in {'1', 'true', 'yes', 'y', 'on'}
+
+    @classmethod
+    def _nullable_number(cls, value: Any, *, digits: int = 3) -> float | int | None:
+        if value in (None, ''):
+            return None
+        number = cls._number(value)
+        rounded = round(number, digits)
+        return int(rounded) if float(rounded).is_integer() else rounded
+
+    @classmethod
+    def _min_dt(cls, values: Any) -> str | None:
+        candidates = [cls._clean(value) for value in values if cls._clean(value)]
+        return min(candidates) if candidates else None
+
+    @classmethod
+    def _max_dt(cls, values: Any) -> str | None:
+        candidates = [cls._clean(value) for value in values if cls._clean(value)]
+        return max(candidates) if candidates else None
 
     @classmethod
     async def _get_part(cls, query_db: AsyncSession, mold_no: str, part_no: str) -> Part | None:
@@ -1238,17 +1531,31 @@ class PartStatusService:
         }
 
     @staticmethod
-    def _part_payload(part: Part | None) -> dict[str, Any] | None:
+    async def _part_payload(query_db: AsyncSession, part: Part | None) -> dict[str, Any] | None:
         if not part:
             return None
+        process_code = await PartService.resolve_part_process_code_route(query_db, part)
         return {
             'id': part.id,
             'partNo': part.part_no,
             'partName': part.part_name,
             'moldNo': part.mold_no,
+            'processCode': process_code,
+            'processId': getattr(part, 'process_id', None),
+            'processName': getattr(part, 'process_name', None),
+            'category': getattr(part, 'category', None),
+            'material': getattr(part, 'material', None),
+            'hardness': getattr(part, 'hardness', None),
+            'surfaceTreatment': getattr(part, 'surface_treatment', None),
+            'dimension': getattr(part, 'dimension', None),
+            'length': PartStatusService._nullable_number(getattr(part, 'length', None)),
+            'width': PartStatusService._nullable_number(getattr(part, 'width', None)),
+            'height': PartStatusService._nullable_number(getattr(part, 'height', None)),
+            'weight': PartStatusService._nullable_number(getattr(part, 'weight', None)),
             'drawingNo': part.drawing_no,
             'drawingVersion': part.drawing_version,
             'quantity': PartStatusService._normalize_quantity(getattr(part, 'quantity', None)),
+            'completedQuantity': PartStatusService._normalize_quantity(getattr(part, 'completed_quantity', None)),
             'status': part.status,
             'statusLabel': PartStatusService._part_status_label(part.status),
             'ncProgramStatusLabel': part.nc_program_status_label,
@@ -1361,7 +1668,7 @@ class PartStatusService:
     @staticmethod
     def _normalize_quantity(value: Any) -> int | float:
         number = PartStatusService._number(value)
-        return int(number) if number.is_integer() else round(number, 3)
+        return int(number) if float(number).is_integer() else round(number, 3)
 
     @staticmethod
     def _int(value: Any) -> int | None:

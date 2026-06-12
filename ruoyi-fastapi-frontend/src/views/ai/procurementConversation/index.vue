@@ -906,6 +906,9 @@ function isAllowedManagementAgentRequest(path, method) {
   if (method === "GET" && url.pathname === "/system/mold/list") {
     return true;
   }
+  if (method === "GET" && url.pathname === "/part-status/processing") {
+    return true;
+  }
   return method === "POST" && /^\/system\/mold\/\d+\/launch-mold-outsource$/.test(url.pathname);
 }
 

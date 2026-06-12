@@ -2262,6 +2262,15 @@ html[data-theme="dark"] .settings-option-card:not([data-active="true"]) {
   width: 100%;
 }
 
+.message-row:has(.ai-data-widget[data-widget-type="part.processing.status"]) {
+  width: min(1120px, calc(100% - 24px));
+  max-width: min(1120px, calc(100% - 24px));
+}
+
+.message-row:has(.ai-data-widget[data-widget-type="part.processing.status"]) .message-bubble {
+  width: 100%;
+}
+
 .message-row:has(.mold-zip-progress-card) {
   width: min(520px, calc(100% - 32px));
   max-width: min(520px, calc(100% - 32px));
@@ -2715,6 +2724,11 @@ html[data-theme="dark"] .settings-option-card:not([data-active="true"]) {
   table-layout: fixed;
 }
 
+.ai-data-widget[data-widget-type="part.processing.status"] .ai-data-table {
+  min-width: 0;
+  table-layout: fixed;
+}
+
 .ai-data-table th,
 .ai-data-table td {
   border-bottom: 1px solid var(--line);
@@ -2737,6 +2751,47 @@ html[data-theme="dark"] .settings-option-card:not([data-active="true"]) {
 .ai-data-table td {
   color: var(--text);
   overflow-wrap: anywhere;
+}
+
+.ai-data-widget[data-widget-type="part.processing.status"] .ai-data-table th,
+.ai-data-widget[data-widget-type="part.processing.status"] .ai-data-table td {
+  padding: 8px 9px;
+  overflow-wrap: normal;
+  word-break: keep-all;
+}
+
+.ai-data-widget[data-widget-type="part.processing.status"] .ai-data-table th[data-column-key="sequence"],
+.ai-data-widget[data-widget-type="part.processing.status"] .ai-data-table td[data-column-key="sequence"] {
+  width: 42px;
+  white-space: nowrap;
+}
+
+.ai-data-widget[data-widget-type="part.processing.status"] .ai-data-table th[data-column-key="operation"],
+.ai-data-widget[data-widget-type="part.processing.status"] .ai-data-table td[data-column-key="operation"] {
+  width: 158px;
+  white-space: normal;
+}
+
+.ai-data-widget[data-widget-type="part.processing.status"] .ai-data-table th[data-column-key="machine"],
+.ai-data-widget[data-widget-type="part.processing.status"] .ai-data-table td[data-column-key="machine"],
+.ai-data-widget[data-widget-type="part.processing.status"] .ai-data-table th[data-column-key="status"],
+.ai-data-widget[data-widget-type="part.processing.status"] .ai-data-table td[data-column-key="status"],
+.ai-data-widget[data-widget-type="part.processing.status"] .ai-data-table th[data-column-key="progress"],
+.ai-data-widget[data-widget-type="part.processing.status"] .ai-data-table td[data-column-key="progress"],
+.ai-data-widget[data-widget-type="part.processing.status"] .ai-data-table th[data-column-key="outsourced"],
+.ai-data-widget[data-widget-type="part.processing.status"] .ai-data-table td[data-column-key="outsourced"] {
+  width: 62px;
+  white-space: nowrap;
+}
+
+.ai-data-widget[data-widget-type="part.processing.status"] .ai-data-table th[data-column-key="plannedTime"],
+.ai-data-widget[data-widget-type="part.processing.status"] .ai-data-table td[data-column-key="plannedTime"],
+.ai-data-widget[data-widget-type="part.processing.status"] .ai-data-table th[data-column-key="actualTime"],
+.ai-data-widget[data-widget-type="part.processing.status"] .ai-data-table td[data-column-key="actualTime"],
+.ai-data-widget[data-widget-type="part.processing.status"] .ai-data-table th[data-column-key="latestReportTime"],
+.ai-data-widget[data-widget-type="part.processing.status"] .ai-data-table td[data-column-key="latestReportTime"] {
+  width: 246px;
+  white-space: nowrap;
 }
 
 .ai-data-widget[data-widget-type="procurement.design_mold_repair.report"] .ai-data-table th:nth-child(1),

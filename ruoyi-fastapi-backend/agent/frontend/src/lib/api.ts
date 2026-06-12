@@ -1339,6 +1339,45 @@ type ManagementMoldListResponse = {
   data?: { rows?: unknown[] } | unknown[];
 };
 
+export type PartProcessingStatusResult = {
+  moldNo: string;
+  partNo: string;
+  projectNo: string;
+  part: Record<string, unknown> | null;
+  summary: Record<string, unknown>;
+  rows: Record<string, unknown>[];
+};
+
+type PartProcessingStatusResponse = {
+  rows?: unknown[];
+  records?: unknown[];
+  operations?: unknown[];
+  list?: unknown[];
+  data?:
+    | {
+        rows?: unknown[];
+        records?: unknown[];
+        operations?: unknown[];
+        list?: unknown[];
+        moldNo?: unknown;
+        mold_no?: unknown;
+        partNo?: unknown;
+        part_no?: unknown;
+        projectNo?: unknown;
+        project_no?: unknown;
+        part?: Record<string, unknown> | null;
+        query?: Record<string, unknown>;
+        summary?: Record<string, unknown>;
+      }
+    | unknown[];
+  moldNo?: unknown;
+  mold_no?: unknown;
+  partNo?: unknown;
+  part_no?: unknown;
+  projectNo?: unknown;
+  project_no?: unknown;
+};
+
 function getNumberLike(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value)) {
     return value;
@@ -1363,6 +1402,18 @@ function getString(value: unknown): string | null {
     return String(value);
   }
   return null;
+}
+
+function getRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function getRecordArray(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is Record<string, unknown> => Boolean(getRecord(item)))
+    : [];
 }
 
 function managementMoldRow(row: unknown): ManagementMoldRow | null {
@@ -1409,6 +1460,55 @@ export async function launchManagementMoldOutsource(moldId: number): Promise<Rec
     { method: "POST" },
     { fetchErrorMessage: "发起整套模具委外失败。" },
   );
+}
+
+export async function getPartProcessingStatus(input: {
+  moldNo: string;
+  partNo: string;
+  projectNo?: string | null;
+}): Promise<PartProcessingStatusResult> {
+  const params = new URLSearchParams();
+  params.set("moldNo", input.moldNo.trim());
+  params.set("partNo", input.partNo.trim());
+  if (input.projectNo?.trim()) {
+    params.set("projectNo", input.projectNo.trim());
+  }
+  const response = await requestEmbeddedManagementJson<PartProcessingStatusResponse>(
+    `/part-status/processing?${params.toString()}`,
+    { method: "GET" },
+    { fetchErrorMessage: "查询零件加工情况失败。" },
+  );
+  const data = getRecord(response.data);
+  const queryData = getRecord(data?.query);
+  const directRows =
+    getRecordArray(response.rows).length ? getRecordArray(response.rows)
+    : getRecordArray(response.operations).length ? getRecordArray(response.operations)
+    : getRecordArray(response.records).length ? getRecordArray(response.records)
+    : getRecordArray(response.list).length ? getRecordArray(response.list)
+    : [];
+  const dataRows = Array.isArray(response.data)
+    ? getRecordArray(response.data)
+    : data
+      ? getRecordArray(data.rows).length ? getRecordArray(data.rows)
+        : getRecordArray(data.operations).length ? getRecordArray(data.operations)
+          : getRecordArray(data.records).length ? getRecordArray(data.records)
+            : getRecordArray(data.list)
+      : [];
+  return {
+    moldNo:
+      getString(response.moldNo ?? response.mold_no ?? data?.moldNo ?? data?.mold_no ?? queryData?.moldNo) ??
+      input.moldNo.trim(),
+    partNo:
+      getString(response.partNo ?? response.part_no ?? data?.partNo ?? data?.part_no ?? queryData?.partNo) ??
+      input.partNo.trim(),
+    projectNo:
+      getString(response.projectNo ?? response.project_no ?? data?.projectNo ?? data?.project_no ?? queryData?.projectNo) ??
+      input.projectNo?.trim() ??
+      "",
+    part: getRecord(data?.part),
+    summary: getRecord(data?.summary) ?? {},
+    rows: directRows.length ? directRows : dataRows,
+  };
 }
 
 function embeddedOutsourceSupplierCandidate(row: unknown): EmbeddedOutsourceSupplierCandidate | null {

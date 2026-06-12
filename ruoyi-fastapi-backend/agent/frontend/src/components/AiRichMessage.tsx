@@ -381,9 +381,14 @@ function DataWidgetSection({ section }: { section: MessageWidgetSection }) {
           <table className="ai-data-table">
             <thead>
               <tr>
-                {columns.map((column, index) => (
-                  <th key={columnKey(column, index)}>{column.label ?? columnKey(column, index)}</th>
-                ))}
+                {columns.map((column, index) => {
+                  const key = columnKey(column, index);
+                  return (
+                    <th data-column-key={key} key={key}>
+                      {column.label ?? key}
+                    </th>
+                  );
+                })}
               </tr>
             </thead>
             <tbody>
@@ -391,7 +396,11 @@ function DataWidgetSection({ section }: { section: MessageWidgetSection }) {
                 <tr key={rowIndex}>
                   {columns.map((column, columnIndex) => {
                     const key = columnKey(column, columnIndex);
-                    return <td key={key}>{displayCellValue(row[key])}</td>;
+                    return (
+                      <td data-column-key={key} key={key}>
+                        {displayCellValue(row[key])}
+                      </td>
+                    );
                   })}
                 </tr>
               ))}

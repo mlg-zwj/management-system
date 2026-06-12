@@ -46,6 +46,7 @@ import {
   confirmProcurementDesignImport,
   ensureRoleResidentSession,
   generateProductionWorkOrders,
+  getPartProcessingStatus,
   getProductionMoldZipImportTask,
   importProductionMoldZip,
   launchManagementMoldOutsource,
@@ -72,6 +73,7 @@ import {
   type EmbeddedPreplanRunResult,
   type ManagementMoldRow,
   type MoldZipImportTask,
+  type PartProcessingStatusResult,
   type ProcurementSupplier,
   type ProcurementOrderAssignment,
   type ProcurementPurchaseOrder,
@@ -911,6 +913,15 @@ function schedulingOutsourceModalIntent(content: string) {
   return /(零件委外|工序委外|批次委外|排产.{0,8}委外|委外弹窗|打开.{0,8}委外|发起.{0,8}(零件|工序).{0,4}委外)/.test(text);
 }
 
+function partProcessingStatusIntent(content: string) {
+  const text = content.trim();
+  if (!text) {
+    return false;
+  }
+  const processingKeyword = /(加工情况|加工状态|加工进度|生产情况|生产进度|报工|工序状态)/;
+  return processingKeyword.test(text);
+}
+
 function extractMoldNoFromText(content: string): string | null {
   const text = content.trim();
   const afterLabel = text.match(/(?:模具号|模具编号|模号|模具)\s*(?:为|是|:|：)?\s*([A-Za-z0-9][A-Za-z0-9_.-]{2,48})/i);
@@ -919,6 +930,88 @@ function extractMoldNoFromText(content: string): string | null {
   }
   const generic = text.match(/(?<![A-Za-z0-9_.-])M\d{3,}[A-Za-z0-9_.-]*(?![A-Za-z0-9_.-])/i);
   return generic ? generic[0].toUpperCase() : null;
+}
+
+function splitMoldPartCode(value: string | null | undefined): { moldNo: string; partNo: string } | null {
+  const text = String(value ?? "").trim().toUpperCase();
+  const segments = text.split("-").filter(Boolean);
+  if (segments.length < 3 || !/^M\d{3,}/i.test(segments[0]) || !/^P\d+/i.test(segments[1])) {
+    return null;
+  }
+  return {
+    moldNo: segments.slice(0, 2).join("-"),
+    partNo: segments.slice(2).join("-"),
+  };
+}
+
+function extractPartProcessingProjectNo(content: string): string | null {
+  const match = content.match(/(?:项目号|项目|project)\s*(?:是|为|:|：)?\s*([A-Za-z0-9][A-Za-z0-9_.-]{1,48})/i);
+  return match ? match[1].toUpperCase() : null;
+}
+
+function extractPartNoFromText(content: string, moldNo?: string | null): string | null {
+  const text = content.trim();
+  const labeled = text.match(/(?:零件号|件号|料号|零件|part)\s*(?:是|为|:|：)?\s*([A-Za-z0-9][A-Za-z0-9_.-]{1,48})/i);
+  if (labeled) {
+    const labeledValue = labeled[1].toUpperCase();
+    const split = splitMoldPartCode(labeledValue);
+    return split?.partNo ?? labeledValue;
+  }
+  const fullCode = text.match(/(?<![A-Za-z0-9_.-])M\d{3,}[A-Za-z0-9_.-]*-P\d+[A-Za-z0-9_.-]*-[A-Za-z0-9][A-Za-z0-9_.-]*(?![A-Za-z0-9_.-])/i);
+  if (fullCode) {
+    return splitMoldPartCode(fullCode[0])?.partNo ?? fullCode[0].toUpperCase();
+  }
+  const withoutMold = moldNo ? text.replace(new RegExp(moldNo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "ig"), " ") : text;
+  const token = withoutMold.match(/(?<![A-Za-z0-9_.-])([A-Za-z][A-Za-z0-9]{0,16}-[A-Za-z0-9_.-]{1,32})(?![A-Za-z0-9_.-])/i);
+  if (token && !/^WO/i.test(token[1])) {
+    return token[1].toUpperCase();
+  }
+  return null;
+}
+
+function resolvePartProcessingQuery(content: string, context: ReturnType<typeof schedulingPageContext>) {
+  const fullCode = content.match(/(?<![A-Za-z0-9_.-])M\d{3,}[A-Za-z0-9_.-]*-P\d+[A-Za-z0-9_.-]*-[A-Za-z0-9][A-Za-z0-9_.-]*(?![A-Za-z0-9_.-])/i);
+  const split = fullCode ? splitMoldPartCode(fullCode[0]) : null;
+  const rawMoldNo = split?.moldNo ?? extractMoldNoFromText(content);
+  const normalizedMold = splitMoldPartCode(rawMoldNo)?.moldNo ?? rawMoldNo;
+  const partNo = split?.partNo ?? extractPartNoFromText(content, normalizedMold);
+  return {
+    moldNo: normalizedMold,
+    partNo,
+    projectNo: extractPartProcessingProjectNo(content) ?? context.project ?? "",
+  };
+}
+
+function partProcessingPromptStorageKey(sessionId: string) {
+  return `agent:part-processing-prompt:${sessionId}`;
+}
+
+function readStoredPartProcessingPrompt(sessionId: string): string | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  try {
+    const value = window.localStorage.getItem(partProcessingPromptStorageKey(sessionId));
+    return value?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredPartProcessingPrompt(sessionId: string, partNo: string | null) {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    const key = partProcessingPromptStorageKey(sessionId);
+    if (partNo?.trim()) {
+      window.localStorage.setItem(key, partNo.trim().toUpperCase());
+    } else {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // 本地存储不可用时仍使用组件内存状态。
+  }
 }
 
 function moldOutsourcePromptStorageKey(sessionId: string) {
@@ -3030,6 +3123,7 @@ export function SessionConversation({
   const [submittedInteractionKeys, setSubmittedInteractionKeys] = useState<Set<string>>(() => new Set());
   const [embeddedPreplanModal, setEmbeddedPreplanModal] = useState<EmbeddedPreplanModalState | null>(null);
   const [, setPendingMoldOutsourcePrompt] = useState(false);
+  const [, setPendingPartProcessingPartNo] = useState<string | null>(null);
   const [selectedBuyerQuote, setSelectedBuyerQuote] = useState<BuyerQuoteNotification | null>(null);
   const [locallyPublishedBuyerTaskIds, setLocallyPublishedBuyerTaskIds] = useState<Set<string>>(() => new Set());
   const [locallySubmittedBuyerQuoteIds, setLocallySubmittedBuyerQuoteIds] = useState<Set<string>>(() => new Set());
@@ -3051,6 +3145,7 @@ export function SessionConversation({
   const moldZipCompletionNotifiedRef = useRef("");
   const localMessageSeqRef = useRef(0);
   const pendingMoldOutsourcePromptRef = useRef(false);
+  const pendingPartProcessingPartNoRef = useRef<string | null>(null);
   // 组件只维护输入和上传等临时状态；持久化会话状态从状态存储和
   // 后端事件快照读取。
   const settings = useLocalSettings();
@@ -3095,6 +3190,14 @@ export function SessionConversation({
     writeStoredMoldOutsourcePrompt(sessionId, next);
     setPendingMoldOutsourcePrompt(next);
   }
+
+  function setPendingPartProcessingPartNoValue(next: string | null) {
+    const normalized = next?.trim().toUpperCase() || null;
+    pendingPartProcessingPartNoRef.current = normalized;
+    writeStoredPartProcessingPrompt(sessionId, normalized);
+    setPendingPartProcessingPartNo(normalized);
+  }
+
   const latestEventSeq = useMemo(
     () => events.reduce((maxSeq, event) => Math.max(maxSeq, event.seq), 0),
     [events],
@@ -3666,6 +3769,300 @@ export function SessionConversation({
       .finally(() => setBusy(false));
   }
 
+  function partProcessingValue(row: Record<string, unknown>, keys: string[]) {
+    for (const key of keys) {
+      const value = row[key];
+      const textValue = getString(value);
+      if (textValue) {
+        return value;
+      }
+      const numberValue = getNumberLike(value);
+      if (numberValue !== null) {
+        return numberValue;
+      }
+    }
+    return null;
+  }
+
+  function partProcessingText(row: Record<string, unknown>, keys: string[], fallback = "-") {
+    const value = partProcessingValue(row, keys);
+    if (value === null) {
+      return fallback;
+    }
+    const textValue = getString(value);
+    if (textValue) {
+      return textValue;
+    }
+    const numberValue = getNumberLike(value);
+    if (numberValue !== null) {
+      return String(numberValue);
+    }
+    return fallback;
+  }
+
+  function partProcessingDateTimeText(value: unknown) {
+    const text = getString(value);
+    if (!text || text === "-") {
+      return "-";
+    }
+    const match = text.match(/^(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2}:\d{2})/);
+    if (match) {
+      return `${match[1]} ${match[2]}`;
+    }
+    const cleaned = text.replace("T", " ").replace(/(?:Z|[+-]\d{2}:?\d{2})$/i, "").trim();
+    return cleaned || "-";
+  }
+
+  function partProcessingOutsourceText(row: Record<string, unknown>) {
+    const value =
+      getBoolean(row.isOutsourced) ??
+      getBoolean(row.is_outsourced) ??
+      getBoolean(row.outsourced) ??
+      getBoolean(row.outsource);
+    if (value !== null) {
+      return value ? "是" : "否";
+    }
+    return partProcessingText(row, ["outsourceStatus", "outsource_status", "outsourcedText", "outsourced_text"], "-");
+  }
+
+  function partProcessingProgressText(row: Record<string, unknown>) {
+    const text = partProcessingText(row, ["progressText", "progress_text", "progressRate", "progress_rate"], "");
+    if (text) {
+      return text;
+    }
+    const progress = getNumberLike(row.progress ?? row.progressPercent ?? row.progress_percent);
+    if (progress === null) {
+      return "-";
+    }
+    return progress > 0 && progress <= 1 ? `${Math.round(progress * 100)}%` : `${progress}%`;
+  }
+
+  function partProcessingOperationText(row: Record<string, unknown>) {
+    const processName = partProcessingText(row, ["processName", "process_name", "procedureName", "procedure_name"], "");
+    const faceDetail = partProcessingText(row, ["faceDetail", "face_detail", "faceName", "face_name"], "");
+    if (processName && faceDetail) {
+      return `${processName}（${faceDetail}）`;
+    }
+    if (processName) {
+      return processName;
+    }
+    const operationName = partProcessingText(row, ["operationName", "operation_name", "operation", "process"], "");
+    const simplified = operationName
+      .replace(/^[^\s]+[\s]+/, "")
+      .replace(/-U[0-9A-Fa-f]{8}$/i, "")
+      .trim();
+    return simplified || operationName || "-";
+  }
+
+  function partProcessingTimeRange(row: Record<string, unknown>, startKeys: string[], endKeys: string[]) {
+    const startValue = partProcessingValue(row, startKeys);
+    const endValue = partProcessingValue(row, endKeys);
+    const start = partProcessingDateTimeText(startValue);
+    const end = partProcessingDateTimeText(endValue);
+    if (start !== "-" && end !== "-") {
+      return `${start} ~ ${end}`;
+    }
+    return start !== "-" ? start : end;
+  }
+
+  function partProcessingTimeValue(
+    row: Record<string, unknown>,
+    startKeys: string[],
+    endKeys: string[],
+    singleKeys: string[],
+  ) {
+    const range = partProcessingTimeRange(row, startKeys, endKeys);
+    return range === "-" ? partProcessingDateTimeText(partProcessingValue(row, singleKeys)) : range;
+  }
+
+  function buildPartProcessingWidget(result: PartProcessingStatusResult): MessageWidget {
+    const summary = getRecord(result.summary) ?? {};
+    const part = getRecord(result.part);
+    const statusLabel = getString(summary.statusLabel ?? summary.status_label);
+    const progress = getNumberLike(summary.progress);
+    const completedCount = getNumberLike(summary.completedCount ?? summary.completed_count);
+    const runningCount = getNumberLike(summary.runningCount ?? summary.running_count);
+    const outsourcedCount = getNumberLike(summary.outsourcedCount ?? summary.outsourced_count);
+    const rows = result.rows.map((row, index) => ({
+      sequence: index + 1,
+      operation: partProcessingOperationText(row),
+      machine: partProcessingText(row, [
+        "equipment",
+        "equipmentName",
+        "equipment_name",
+        "machine",
+        "machineName",
+        "machine_name",
+        "resource",
+        "resourceName",
+        "resource_name",
+      ]),
+      plannedTime: partProcessingTimeValue(
+        row,
+        ["plannedStart", "planned_start", "planStart", "plan_start", "startPlanTime", "plan_start_time"],
+        ["plannedEnd", "planned_end", "planEnd", "plan_end", "endPlanTime", "plan_end_time"],
+        ["plannedTime", "planned_time", "planTime", "plan_time"],
+      ),
+      actualTime: partProcessingTimeValue(
+        row,
+        ["actualStart", "actual_start", "startActualTime", "actual_start_time"],
+        ["actualEnd", "actual_end", "endActualTime", "actual_end_time"],
+        ["actualTime", "actual_time"],
+      ),
+      status: partProcessingText(row, ["statusLabel", "status_label", "status", "state", "operationStatus", "operation_status"]),
+      progress: partProcessingProgressText(row),
+      outsourced: partProcessingOutsourceText(row),
+      latestReportTime: partProcessingDateTimeText(partProcessingValue(row, [
+        "latestReportTime",
+        "latest_report_time",
+        "lastReportTime",
+        "last_report_time",
+        "reportedAt",
+        "reported_at",
+        "workReportTime",
+        "work_report_time",
+      ])),
+    }));
+    const hasActualTime = rows.some((row) => row.actualTime !== "-");
+    const hasOutsourced = rows.some((row) => row.outsourced === "是");
+    const hasLatestReportTime = rows.some((row) => row.latestReportTime !== "-");
+    const partRows = part
+      ? [
+          {
+            partName: partProcessingText(part, ["partName", "part_name"], "-"),
+            quantity: partProcessingText(part, ["quantity"], "-"),
+            material: partProcessingText(part, ["material"], "-"),
+            dimension: partProcessingText(part, ["dimension"], "-"),
+            processName: partProcessingText(
+              part,
+              ["processCode", "process_code", "routeCode", "route_code", "processName", "process_name"],
+              "-",
+            ),
+            status: partProcessingText(part, ["statusLabel", "status_label", "status"], "-"),
+          },
+        ]
+      : [];
+    return {
+      id: `part-processing-status-${result.moldNo}-${result.partNo}-${Date.now()}`,
+      type: "part.processing.status",
+      title: `${result.moldNo} / ${result.partNo} 加工情况`,
+      badges: ["只读查询", "加工信息"],
+      stats: [
+        { label: "模具号", value: result.moldNo },
+        { label: "零件号", value: result.partNo },
+        ...(part ? [{ label: "零件名称", value: partProcessingText(part, ["partName", "part_name"], "-") }] : []),
+        ...(result.projectNo ? [{ label: "项目号", value: result.projectNo }] : []),
+        ...(statusLabel ? [{ label: "总体状态", value: statusLabel }] : []),
+        ...(progress !== null ? [{ label: "总进度", value: `${progress}%` }] : []),
+        { label: "工序数", value: rows.length },
+        ...(completedCount !== null ? [{ label: "已完成", value: completedCount }] : []),
+        ...(runningCount !== null ? [{ label: "加工中", value: runningCount }] : []),
+        ...(outsourcedCount !== null ? [{ label: "已委外", value: outsourcedCount }] : []),
+      ],
+      sections: [
+        ...(partRows.length
+          ? [
+              {
+                title: "零件信息",
+                columns: [
+                  { key: "partName", label: "零件名称" },
+                  { key: "quantity", label: "数量" },
+                  { key: "material", label: "材料" },
+                  { key: "dimension", label: "规格" },
+                  { key: "processName", label: "工艺路线" },
+                  { key: "status", label: "零件状态" },
+                ],
+                rows: partRows,
+              },
+            ]
+          : []),
+        {
+          title: "加工信息",
+          columns: [
+            { key: "sequence", label: "序号" },
+            { key: "operation", label: "工序" },
+            { key: "machine", label: "机台" },
+            { key: "plannedTime", label: "计划时间" },
+            ...(hasActualTime ? [{ key: "actualTime", label: "实际时间" }] : []),
+            { key: "status", label: "状态" },
+            { key: "progress", label: "进度" },
+            ...(hasOutsourced ? [{ key: "outsourced", label: "委外" }] : []),
+            ...(hasLatestReportTime ? [{ key: "latestReportTime", label: "最新报工" }] : []),
+          ],
+          rows,
+          total: rows.length,
+          unit: "道",
+          emptyText: "暂无加工信息",
+        },
+      ],
+    };
+  }
+
+  function showPartProcessingStatusFromChat(
+    content: string,
+    options: { appendUser?: boolean; fallbackPartNo?: string | null } = {},
+  ) {
+    const cleanContent = content.trim();
+    if (!cleanContent || busy) {
+      return;
+    }
+    if (options.appendUser !== false) {
+      appendLocalMessage("user", cleanContent);
+    }
+    const query = resolvePartProcessingQuery(cleanContent, schedulingContext);
+    if (!query.partNo && options.fallbackPartNo) {
+      query.partNo = options.fallbackPartNo;
+    }
+    if (!query.partNo && !query.moldNo) {
+      appendLocalAssistantMessage(
+        "请同时提供模具号和零件号后再查询加工情况，例如：查看模具 M250238-P4 零件 LB-01 的加工情况。",
+        "零件加工情况",
+      );
+      return;
+    }
+    if (query.partNo && !query.moldNo) {
+      setPendingPartProcessingPartNoValue(query.partNo);
+      appendLocalAssistantMessage(
+        `要查询零件 ${query.partNo} 的加工情况，还需要补充模具号。可以直接回复：模具 M250238-P4。`,
+        "零件加工情况",
+      );
+      return;
+    }
+    if (query.moldNo && !query.partNo) {
+      appendLocalAssistantMessage(
+        `要查询模具 ${query.moldNo} 下的零件加工情况，还需要补充零件号。`,
+        "零件加工情况",
+      );
+      return;
+    }
+    const moldNo = query.moldNo;
+    const partNo = query.partNo;
+    if (!moldNo || !partNo) {
+      return;
+    }
+    setPendingPartProcessingPartNoValue(null);
+    setBusy(true);
+    void getPartProcessingStatus({
+      moldNo,
+      partNo,
+      projectNo: query.projectNo,
+    })
+      .then((result) => {
+        appendLocalAssistantMessage(
+          result.rows.length
+            ? `已查询到 ${result.moldNo} / ${result.partNo} 的加工情况。`
+            : `未查询到 ${result.moldNo} / ${result.partNo} 的加工信息。`,
+          "零件加工情况",
+          [buildPartProcessingWidget(result)],
+        );
+        touchSession(sessionId);
+      })
+      .catch((error: unknown) => {
+        appendLocalAssistantMessage(error instanceof Error ? error.message : "查询零件加工情况失败。", "零件加工情况");
+      })
+      .finally(() => setBusy(false));
+  }
+
   function latestEmbeddedPreplanValues(): Record<string, unknown> | null {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       const interaction = messages[index]?.interaction;
@@ -3815,6 +4212,24 @@ export function SessionConversation({
       openSchedulingOutsourceModalCard(cleanContent);
       return;
     }
+    const pendingPartProcessingPartNo =
+      pendingPartProcessingPartNoRef.current ?? readStoredPartProcessingPrompt(sessionId);
+    if (!attachments.length && pendingPartProcessingPartNo) {
+      const moldNo = extractMoldNoFromText(cleanContent);
+      const partNo = extractPartNoFromText(cleanContent, moldNo) ?? pendingPartProcessingPartNo;
+      if (moldNo && partNo) {
+        appendLocalMessage("user", cleanContent);
+        showPartProcessingStatusFromChat(`查看模具 ${moldNo} 零件 ${partNo} 的加工情况`, {
+          appendUser: false,
+          fallbackPartNo: partNo,
+        });
+        return;
+      }
+    }
+    if (!attachments.length && partProcessingStatusIntent(cleanContent)) {
+      showPartProcessingStatusFromChat(cleanContent);
+      return;
+    }
     const schedulingView = attachments.length ? null : schedulingViewIntent(cleanContent);
     if (schedulingView) {
       appendLocalMessage("user", cleanContent);
@@ -3923,6 +4338,9 @@ export function SessionConversation({
     const storedPending = readStoredMoldOutsourcePrompt(sessionId);
     pendingMoldOutsourcePromptRef.current = storedPending;
     setPendingMoldOutsourcePrompt(storedPending);
+    const storedPartProcessingPartNo = readStoredPartProcessingPrompt(sessionId);
+    pendingPartProcessingPartNoRef.current = storedPartProcessingPartNo;
+    setPendingPartProcessingPartNo(storedPartProcessingPartNo);
   }, [sessionId, workOrderGenerationEnabled]);
 
   useEffect(() => {

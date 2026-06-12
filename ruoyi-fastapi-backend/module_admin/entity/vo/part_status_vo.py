@@ -8,3 +8,11 @@ class PartStatusQueryModel(BaseModel):
     mold_no: str = Field(description='Mold no')
     part_no: str = Field(description='Part no')
     project_no: str | None = Field(default=None, description='Project no')
+
+
+class PartProcessingQueryModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    mold_no: str = Field(min_length=1, description='Mold no')
+    part_no: str = Field(min_length=1, description='Part no')
+    project_no: str | None = Field(default=None, description='Project no')
