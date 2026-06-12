@@ -1,34 +1,40 @@
 # Agent
 
-Agent 是一个普通 AI 聊天项目。当前版本已从旧 Agent 类项目中收缩出来，只保留通用对话、账号、会话、SSE 消息流、基础文件归槽和 YAML 解析能力，不再包含 workflow、skills、刀库管理、NX/CAD 脚本执行、审批流或右侧执行状态栏。
+Agent 是深度内嵌在 ERP 内的采购 AI 对话协同子系统。当前架构以 ERP 传入的角色 key、ERP token 或短期 handoff 为入口依据，由前端路由加载对应角色工作台和会话，由后端按 activeRole 裁剪 prompt、skills 和任务权限，最后通过多套任务流协同 ERP 完成采购相关待办、询价、报价、接单、跟单和回调。
+
+当前长期架构说明以 `docs/reference/PROJECT_FLOW_ARCHITECTURE.md` 为准；本 README 只作为快速入口和启动说明。
 
 ## 项目定位
 
-Agent 的目标是提供一套干净的 AI 聊天项目底座：
+Agent 的目标不是替代 ERP 主系统，而是在 ERP 权威流程上提供一套按角色聚焦的 AI 协同层：
 
-- 前端提供聊天、登录、注册、会话历史和设置页。
-- 后端负责账号、会话、消息、SSE 事件和 LLM 调用。
-- 基础设施只包含 PostgreSQL、认证 PostgreSQL 和 Redis。
-- YAML 解析作为普通工具能力保留，用于读取配置类 YAML 文件。
+- ERP 负责登录、组织、角色、供应商身份、采购主数据、审批和业务单据状态。
+- Agent 前端根据 ERP 菜单传入的 `roleResident / aiRole / roleKey` 加载角色工作台、长期对话、待办入口和任务卡。
+- Agent 后端通过 ERP token 或 handoff 获取 `ErpUserContext`，再按角色画像决定 activeRole、system prompt、allowed skills 和可展示能力。
+- Agent 本地数据库保存会话、事件、任务卡快照、采购协同投影和 outbox，不作为 ERP 主业务数据权威。
+- Agent 通过采购员任务流、供应商订单流、审批/设计交互流、角色主动消息流和 outbox worker 协调 ERP。
 
 ## 当前能力
 
-- 普通 AI 闲聊与流式回复
-- 用户登录、注册和后台用户管理
-- 会话创建、会话恢复、历史消息读取和会话删除
-- SSE 事件推送
-- 基础文件上传归槽，供普通附件能力后续复用
-- 通用 YAML 文件加载与目录扫描
+- ERP token / handoff 身份校验，本地登录仅保留为开发调试和历史兼容。
+- 角色工作台、长期角色对话、待办工作台和角色常驻会话。
+- 基于角色画像的 prompt、skills 白名单、前端能力和任务卡隔离。
+- 普通 AI 对话、流式回复、reasoning、metrics 和富消息渲染。
+- 会话创建、恢复、删除、事件快照和 SSE 事件重放。
+- 采购主管审批后投射采购员任务，采购员确认固定拆单分组收货地区并发布询价。
+- 供应商询价报价、ERP award 后正式接单、拒单、异常反馈和发货登记。
+- 采购报价截单/到期提交 ERP、正式接单超时、跟单任务和 outbox 回调 ERP。
+- 基础文件上传归槽、设计上传解析入口和通用 YAML 文件读取能力。
 - Docker Compose 本地基础设施
 - Windows 一键启动脚本
 
 ## 不包含内容
 
-- workflow / LangGraph 执行引擎
-- local skills / SkillAdapter / 脚本执行
-- 刀具库、加工参数库、NX/CAD worker
-- MCP、MinIO、审批流、产物管理
-- 前端右侧执行面板和工作流状态视图
+- 不作为 ERP 主系统，不维护生产账号、组织、角色、供应商身份或采购主数据权威。
+- 不绕过 ERP 鉴权、审批、拆单、比价、订单、到货和入库等主业务状态判断。
+- 不恢复旧的 Agent 独立上传、审批、拆单、下单全流程 demo。
+- 不包含刀具库、加工参数库、NX/CAD worker、MCP、MinIO 等旧制造 demo 能力。
+- 仓库、排产、品质、加工方等预留或暂停角色是否开放，以 `docs/reference/ROLE_CAPABILITY_MATRIX.md` 为准。
 
 ## 技术栈
 
@@ -41,24 +47,25 @@ Agent 的目标是提供一套干净的 AI 聊天项目底座：
 - ORM / 迁移: SQLAlchemy Async + Alembic
 - 配置: `.env` + Pydantic Settings
 - 日志: structlog JSON 日志
+- AI 编排: LLM adapter、role profiles、skill router、事件重放和采购任务服务
 
 ## 目录结构
 
 ```text
 backend/
   app/
-    agent/        普通聊天编排
-    routers/      FastAPI 路由
-    services/     会话、事件、文件、用户等服务
+    agent/        对话编排、角色画像、skills、prompt 和主动角色消息
+    routers/      FastAPI 路由，包含会话、消息、采购、外部入站和 SSE
+    services/     会话、事件、采购订单、采购员任务、outbox、文件和用户服务
     db/           数据模型和迁移
     llm/          LLM 适配器
     yaml_parser.py
 frontend/
   src/
-    app/          Next.js 页面
-    components/   页面组件
-    lib/          API、认证、本地设置
-    stores/       前端状态
+    app/          Next.js 页面、角色入口、会话页和后端代理
+    components/   对话框、侧边栏、任务卡、富消息和供应商订单面板
+    lib/          API、认证、ERP token/handoff、角色能力和本地设置
+    stores/       会话、事件和工作台状态
 scripts/startup/  Windows 启动与缓存清理脚本
 docker-compose.yml
 pyproject.toml
@@ -221,7 +228,7 @@ docker compose --file docker-compose.yml config --quiet
 
 ## 维护说明
 
-- 当前仓库只保留根目录 `README.md` 作为项目说明。
-- 新增文档前先确认是否确实需要，避免重新积累旧项目文档。
-- 若调整端口、启动链路或项目边界，应同步更新本文件和 `.env.example`。
-- 若重新引入 workflow、skills、NX/CAD 或刀库能力，应作为新的专项需求处理，不要混入普通聊天主线。
+- 本 README 只维护快速说明、端口和启动方式；当前架构、角色、状态机和任务卡边界以 `docs/reference` 为准。
+- 新增文档前先判断放入 `docs/reference`、`docs/events` 还是 `docs/archive`，避免重新积累旧项目文档。
+- 若调整端口、启动链路、ERP 嵌入边界、角色入口、skills 或任务流，应同步更新本文件、`docs/reference` 和相关 API 文档。
+- 若重新引入 NX/CAD、刀库或旧制造 demo 能力，应作为新的专项需求处理，不要混入当前 ERP 采购协同主线。

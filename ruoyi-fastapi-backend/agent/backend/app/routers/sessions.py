@@ -634,8 +634,18 @@ def _first_non_empty_str(source: Any, *keys: str) -> str | None:
 
 
 def _is_visible_buyer_procurement_task(task: dict[str, Any]) -> bool:
-    label = _first_non_empty_str(task, "requestNo", "orderNo") or ""
-    return task.get("status") == "pending_split" and label.startswith("PR")
+    if task.get("status") != "pending_split":
+        return False
+    return bool(
+        _first_non_empty_str(
+            task,
+            "requestNo",
+            "orderNo",
+            "externalRequestId",
+            "externalOrderId",
+            "requestKey",
+        )
+    )
 
 
 def _is_actionable_buyer_quote_notification(notification: dict[str, Any]) -> bool:

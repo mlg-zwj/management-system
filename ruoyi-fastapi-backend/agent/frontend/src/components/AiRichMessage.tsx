@@ -114,6 +114,7 @@ type AiRichMessageProps = {
   interaction?: InteractionRequest;
   interactionState?: InteractionState;
   autoOpenApprovalDialog?: boolean;
+  beforeInteraction?: ReactNode;
   onInteractionSubmit?: (submission: InteractionSubmission) => void;
 };
 
@@ -785,6 +786,7 @@ export function AiRichMessage({
   interaction,
   interactionState,
   autoOpenApprovalDialog,
+  beforeInteraction,
   onInteractionSubmit,
 }: AiRichMessageProps) {
   const approvalDetailWidget = widgets.find(isApprovalDetailWidget);
@@ -812,6 +814,7 @@ export function AiRichMessage({
         {content ? <MarkdownBlock content={content} /> : streaming ? " " : null}
       </div>
       <MessageWidgetList widgets={visibleWidgets} />
+      {beforeInteraction}
       {showApprovalDialog ? (
         <ApprovalPreviewDialog
           interaction={interaction}

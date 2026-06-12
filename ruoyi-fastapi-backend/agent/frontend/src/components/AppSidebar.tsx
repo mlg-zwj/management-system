@@ -28,18 +28,14 @@ import {
 import {
   ApiError,
   deleteSession as deleteBackendSession,
-  ensureBuyerResidentSession,
-  ensureRoleResidentSession,
-  ensureSupplierResidentSession,
   getRoleQueueSummary,
-  type SessionResponse,
 } from "@/lib/api";
 import { withEmbeddedErpParams } from "@/lib/auth";
 import { t, term } from "@/lib/localization";
 import { isSessionWithinRetention } from "@/lib/settingsBehavior";
 import { useSessionStore } from "@/stores/session";
 
-type ChatEntry = "todo" | "new";
+type ChatEntry = "new";
 
 const roleParamKeys = ["roleResident", "aiRole", "roleKey", "roleLabel", "roleTitle"];
 const embeddedParamKeys = ["embedded", "handoff", "erpHandoff"];
@@ -185,35 +181,11 @@ function isTodoSession(session: {
   );
 }
 
-function getStringRecordValue(source: Record<string, unknown>, key: string) {
-  const value = source[key];
-  return typeof value === "string" ? value : "";
-}
-
-function roleResidentKeyFromSession(session: SessionResponse, fallbackRoleKey: string) {
-  return (
-    getStringRecordValue(session.state, "roleResidentKey") ||
-    getStringRecordValue(session.state, "roleContextKey") ||
-    fallbackRoleKey
-  );
-}
-
-function roleResidentTitleFromSession(session: SessionResponse, fallbackTitle: string) {
-  return (
-    session.title ||
-    getStringRecordValue(session.state, "roleResidentTitle") ||
-    getStringRecordValue(session.state, "roleContextTitle") ||
-    fallbackTitle ||
-    "常驻对话"
-  );
-}
-
 export function AppSidebar() {
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
   const sessions = useSessionStore((state) => state.sessions);
-  const addSession = useSessionStore((state) => state.addSession);
   const removeSession = useSessionStore((state) => state.removeSession);
   const syncSessionStatus = useSessionStore((state) => state.syncSessionStatus);
   const toggleSessionPinned = useSessionStore((state) => state.toggleSessionPinned);
@@ -227,7 +199,6 @@ export function AppSidebar() {
   const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null);
   const [deleteSessionError, setDeleteSessionError] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
-  const [openingTodo, setOpeningTodo] = useState(false);
   const [todoPendingCount, setTodoPendingCount] = useState(0);
   const roleResidentKey = useMemo(
     () => normalizeRoleResidentKey(searchParams),
@@ -248,7 +219,7 @@ export function AppSidebar() {
     [roleResidentKey, sessions],
   );
   const visibleMenuItems = [
-    { entry: "todo" as const, href: chatEntryHref("todo"), label: "常驻对话", icon: ClipboardList },
+    { entry: "todo" as const, href: todoHref(), label: "待办事项", icon: ClipboardList },
     { entry: "new" as const, href: chatEntryHref("new"), label: "新对话", icon: MessageSquarePlus },
   ];
 
@@ -260,49 +231,17 @@ export function AppSidebar() {
   function chatEntryHref(entry: ChatEntry) {
     const url = new URL("/chat", "http://localhost");
     url.searchParams.set("entry", entry);
-    if (entry === "todo") {
-      url.searchParams.set("autoOpen", "1");
-    }
     return embeddedHref(`${url.pathname}${url.search}`);
+  }
+
+  function todoHref() {
+    return embeddedHref("/todo");
   }
 
   function closeSessionActions() {
     setOpenSessionMenuId(null);
     setConfirmDeleteSessionId(null);
     setDeleteSessionError(null);
-  }
-
-  async function openResidentConversation() {
-    if (!roleResidentKey || openingTodo) {
-      router.push(chatEntryHref("todo"));
-      return;
-    }
-    setOpeningTodo(true);
-    closeSessionActions();
-    try {
-      const resident =
-        roleResidentKey === "supplier"
-          ? await ensureSupplierResidentSession()
-          : roleResidentKey === "buyer" || roleResidentKey === "purchase_user"
-            ? await ensureBuyerResidentSession()
-            : await ensureRoleResidentSession(roleResidentKey);
-      const nextRoleKey = roleResidentKeyFromSession(resident, roleResidentKey);
-      const title = roleResidentTitleFromSession(
-        resident,
-        searchParams.get("roleTitle") ?? searchParams.get("title") ?? "",
-      );
-      addSession({
-        sessionId: resident.session_id,
-        title,
-        roleResidentKey: nextRoleKey,
-        conversationKind: "todo",
-      });
-      router.push(sessionHref({ sessionId: resident.session_id, roleResidentKey: nextRoleKey }, embeddedHref));
-    } catch {
-      router.push(chatEntryHref("todo"));
-    } finally {
-      setOpeningTodo(false);
-    }
   }
 
   async function deleteSessionAndCleanup(sessionId: string) {
@@ -451,7 +390,7 @@ export function AppSidebar() {
           const Icon = item.icon;
           const active =
             item.entry === "todo"
-              ? (pathname === "/chat" && currentChatEntry === item.entry) || activeSessionIsTodo
+              ? pathname === "/todo" || (pathname === "/chat" && currentChatEntry === item.entry) || activeSessionIsTodo
               : pathname === "/chat" &&
                 (currentChatEntry === item.entry || (!currentChatEntry && item.entry === "new"));
           return (
@@ -460,18 +399,10 @@ export function AppSidebar() {
               data-active={active}
               href={item.href}
               key={item.href}
-              onClick={
-                item.entry === "todo"
-                  ? (event) => {
-                      event.preventDefault();
-                      void openResidentConversation();
-                    }
-                  : undefined
-              }
               title={item.entry === "todo" && todoPendingCount > 0 ? `有 ${todoPendingCount} 项待办` : undefined}
             >
               <Icon size={18} />
-              <span>{t(localSettings, openingTodo && item.entry === "todo" ? "打开中..." : item.label)}</span>
+              <span>{t(localSettings, item.label)}</span>
               {item.entry === "todo" && todoPendingCount > 0 ? (
                 <i className="sidebar-link-attention-dot" aria-hidden="true" />
               ) : null}

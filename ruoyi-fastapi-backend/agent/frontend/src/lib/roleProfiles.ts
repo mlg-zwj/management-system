@@ -93,6 +93,9 @@ const FALLBACK_ROLE_CAPABILITIES: Record<string, Partial<NormalizedRoleCapabilit
   purchase_user: { buyerTasks: true, proactiveConversation: true, workbenchLayout: "buyer_task_board" },
   buyer: { buyerTasks: true, proactiveConversation: true, workbenchLayout: "buyer_task_board" },
   purchaser: { buyerTasks: true, proactiveConversation: true, workbenchLayout: "buyer_task_board" },
+  purchase_staff: { buyerTasks: true, proactiveConversation: true, workbenchLayout: "buyer_task_board" },
+  entrust_purchaser: { buyerTasks: true, proactiveConversation: true, workbenchLayout: "buyer_task_board" },
+  entrust_purchase_user: { buyerTasks: true, proactiveConversation: true, workbenchLayout: "buyer_task_board" },
   outsource_manager: {
     outsourceManagement: true,
     proactiveConversation: true,
@@ -126,6 +129,10 @@ const FALLBACK_ROLE_CAPABILITIES: Record<string, Partial<NormalizedRoleCapabilit
 const ROLE_LABELS: Record<string, string> = {
   buyer: "采购人员",
   purchase_user: "采购人员",
+  purchaser: "采购人员",
+  purchase_staff: "采购人员",
+  entrust_purchaser: "采购人员",
+  entrust_purchase_user: "采购人员",
   purchase_manager: "采购主管",
   purchase_approver: "采购主管",
   purchase_supervisor: "采购主管",

@@ -163,6 +163,13 @@ type ChatMessage = {
   interaction?: InteractionRequest;
 };
 
+type WorkflowToast = {
+  id: string;
+  title: string;
+  step: string;
+  content: string;
+};
+
 type SupplierOrderTimelineItem = {
   id: string;
   order: ProcurementOrderAssignment;
@@ -181,7 +188,7 @@ type BuyerProcurementTaskTimelineItem = {
   seq: number;
 };
 
-type PurchaseWorkbenchAction = "materials" | "followup";
+type PurchaseWorkbenchAction = "materials" | "split" | "inquiry" | "order" | "followup";
 
 type PurchaseWorkbenchStatusTone = "pending" | "active" | "success" | "done" | "muted";
 
@@ -219,6 +226,8 @@ type PurchaseWorkbenchGroup = {
   erpOrderId?: string;
   groupNo?: string;
   supplierCode?: string;
+  receiveSiteName?: string;
+  receiveAddressSnapshot?: string;
   sourceOrderId?: string;
   deadlineLabel?: string;
   orderSupplierIds?: string[];
@@ -231,8 +240,26 @@ type PurchaseWorkbenchGroup = {
   statusLabel: string;
   statusTone: PurchaseWorkbenchStatusTone;
   supplierName?: string;
+  candidateSupplierNames?: string[];
+  routeStatusLabel?: string;
+  priceStatusLabel?: string;
+  routeReason?: string;
+  nextStepLabel: string;
+  buyerTask?: BuyerProcurementTask;
+  buyerTaskGroupKey?: string;
+  buyerTaskGroupName?: string;
   details: PurchaseWorkbenchDetail[];
   contextLines: string[];
+};
+
+type PurchaseWorkbenchTaskComponent = {
+  kind: Exclude<PurchaseWorkbenchAction, "materials">;
+  title: string;
+  statusLabel: string;
+  summary: string;
+  actionLabel: string;
+  action: PurchaseWorkbenchAction;
+  meta: Array<{ label: string; value: string }>;
 };
 
 type PurchaseWorkbenchOrderNode = {
@@ -265,6 +292,20 @@ type PurchaseWorkbenchSnapshot = {
   followupCount: number;
   groupCount: number;
 };
+
+const BUYER_WORKBENCH_ROLE_KEYS = new Set([
+  "purchase_user",
+  "buyer",
+  "purchaser",
+  "purchase_staff",
+  "entrust_purchaser",
+  "entrust_purchase_user",
+  "purchase_manager",
+  "purchase_approver",
+  "purchase_supervisor",
+  "procurement_manager",
+  "entrust_purchase_manager",
+]);
 
 type ConversationTimelineItem =
   | {
@@ -475,6 +516,491 @@ function completedDesignImportIdempotencyKeys(
     }
   }
   return keys;
+}
+
+type DesignUploadPreview = {
+  id: string;
+  idempotencyKey?: string | null;
+  fileName: string;
+  sheetTypeLabel: string;
+  statusLabel: string;
+  moldCode?: string | null;
+  rowCount: number;
+  totalQuantityLabel?: string | null;
+  errorCount: number;
+  warningCount: number;
+  missingCount: number;
+  techRequirements: DesignUploadTechRequirements | null;
+  columns: DesignUploadPreviewColumn[];
+  rows: Array<Record<string, unknown>>;
+  errors: string[];
+  warnings: string[];
+  missingItems: string[];
+};
+
+type DesignUploadPreviewColumn = {
+  key: string;
+  label: string;
+};
+
+type DesignUploadTechRequirements = {
+  requirements: string[];
+  toleranceRows: Array<Record<string, unknown>>;
+};
+
+const DESIGN_UPLOAD_ROW_HIDDEN_COLUMNS = new Set([
+  "tech_requirements",
+  "techRequirements",
+  "technical_requirements",
+  "technicalRequirements",
+]);
+
+const DESIGN_UPLOAD_PREVIEW_COLUMN_LABELS: Record<string, string> = {
+  seq: "序号",
+  spec: "规格范围",
+  diag_tol: "对角公差",
+  diagTol: "对角公差",
+  thick_tol: "厚度公差",
+  thickTol: "厚度公差",
+  length_tol: "长宽公差",
+  lengthTol: "长宽公差",
+  item_code_full: "料号",
+  itemCodeFull: "料号",
+  item_code: "编码",
+  itemCode: "编码",
+  part_no: "零件号",
+  partNo: "零件号",
+  item_name: "名称",
+  itemName: "名称",
+  part_name: "零件名称",
+  partName: "零件名称",
+  material_name: "材料名称",
+  materialName: "材料名称",
+  material_mark: "材质",
+  materialMark: "材质",
+  spec_raw: "规格",
+  specRaw: "规格",
+  specification: "规格",
+  qty: "数量",
+  quantity: "数量",
+  unit: "单位",
+  material_type: "材料类型",
+  materialType: "材料类型",
+  brand: "品牌",
+  weight: "重量",
+  post_treatment: "后处理",
+  postTreatment: "后处理",
+  drawing_flag: "图纸状态",
+  drawingFlag: "图纸状态",
+  drawing_match: "图纸匹配",
+  drawingMatch: "图纸匹配",
+  drawing_source: "图纸来源",
+  drawingSource: "图纸来源",
+  drawing_name: "图纸名称",
+  drawingName: "图纸名称",
+  drawing_file_name: "图纸文件",
+  drawingFileName: "图纸文件",
+  drawing_part_category: "图纸分类",
+  drawingPartCategory: "图纸分类",
+  drawing_preview_url: "图纸预览",
+  drawingPreviewUrl: "图纸预览",
+  milling_surface: "铣面",
+  millingSurface: "铣面",
+  grinding: "研磨",
+  chamfer_c: "倒角C",
+  chamferC: "倒角C",
+  angle_degree: "角度",
+  angleDegree: "角度",
+  deep_cooling: "深冷",
+  deepCooling: "深冷",
+  tech_requirements: "技术要求",
+  techRequirements: "技术要求",
+};
+
+function textList(value: unknown) {
+  return Array.isArray(value)
+    ? value
+        .map((item) => compactDisplayText(item) ?? (typeof item === "object" ? JSON.stringify(item) : ""))
+        .filter((item) => item.trim().length > 0)
+    : [];
+}
+
+function designUploadSheetTypeDisplay(value: unknown) {
+  const raw = compactDisplayText(value) ?? "";
+  const normalized = raw.toLowerCase();
+  if (normalized.includes("steel") || normalized.includes("gang") || raw.includes("钢")) {
+    return "钢料";
+  }
+  if (normalized.includes("hardware") || normalized.includes("wj") || raw.includes("五金")) {
+    return "五金";
+  }
+  return raw || "设计料单";
+}
+
+function designUploadStatusLabel(state: Record<string, unknown>, errors: string[], missingItems: string[]) {
+  const importStatus = firstCompactText([state], ["importStatus", "import_status", "status"])?.toLowerCase();
+  if (importStatus === "imported") {
+    return "已提交";
+  }
+  if (errors.length > 0 || missingItems.length > 0 || importStatus === "needs_fix") {
+    return "需修正";
+  }
+  if (getBooleanLike(state.canImport ?? state.can_import) === true) {
+    return "可提交";
+  }
+  return "已解析";
+}
+
+function designUploadPreviewRowsFromState(
+  state: Record<string, unknown>,
+  parseResult: Record<string, unknown>,
+): Record<string, unknown>[] {
+  const rows = getRecordArray(state.previewRows ?? state.preview_rows);
+  if (rows.length > 0) {
+    return rows;
+  }
+  for (const key of ["previewRows", "preview_rows", "rows", "items", "details"]) {
+    const nestedRows = getRecordArray(parseResult[key]);
+    if (nestedRows.length > 0) {
+      return nestedRows;
+    }
+  }
+  const data = getRecord(parseResult.data);
+  return data ? designUploadPreviewRowsFromState(data, data) : [];
+}
+
+function designUploadPreviewColumns(rows: Array<Record<string, unknown>>): DesignUploadPreviewColumn[] {
+  const keys: string[] = [];
+  const seen = new Set<string>();
+  rows.forEach((row) => {
+    Object.keys(row).forEach((key) => {
+      if (seen.has(key) || DESIGN_UPLOAD_ROW_HIDDEN_COLUMNS.has(key)) {
+        return;
+      }
+      seen.add(key);
+      keys.push(key);
+    });
+  });
+  return keys.map((key) => ({
+    key,
+    label: DESIGN_UPLOAD_PREVIEW_COLUMN_LABELS[key] ?? key,
+  }));
+}
+
+function designUploadTechRequirementsFromValue(value: unknown): DesignUploadTechRequirements | null {
+  if (Array.isArray(value)) {
+    const requirements = designUploadRequirementLines(textList(value));
+    return requirements.length > 0 ? { requirements, toleranceRows: [] } : null;
+  }
+  const record = getRecord(value);
+  if (!record) {
+    return null;
+  }
+  const requirements = designUploadRequirementLines(
+    textList(
+      record.requirements ??
+        record.technicalRequirements ??
+        record.technical_requirements ??
+        record.items,
+    ),
+  );
+  const rawToleranceRows = record.tolerance_table ?? record.toleranceTable;
+  const toleranceRows = getRecordArray(rawToleranceRows);
+  if (requirements.length === 0 && toleranceRows.length === 0) {
+    return null;
+  }
+  return { requirements, toleranceRows };
+}
+
+function designUploadRequirementLines(values: string[]) {
+  return values.flatMap((value) =>
+    value
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean),
+  );
+}
+
+function designUploadTechRequirementsFromState(
+  state: Record<string, unknown>,
+  parseResult: Record<string, unknown>,
+  rows: Array<Record<string, unknown>>,
+): DesignUploadTechRequirements | null {
+  const candidates = [
+    state.techRequirements,
+    state.tech_requirements,
+    state.technicalRequirements,
+    state.technical_requirements,
+    parseResult.techRequirements,
+    parseResult.tech_requirements,
+    parseResult.technicalRequirements,
+    parseResult.technical_requirements,
+    rows[0]?.techRequirements,
+    rows[0]?.tech_requirements,
+    rows[0]?.technicalRequirements,
+    rows[0]?.technical_requirements,
+  ];
+  for (const candidate of candidates) {
+    const normalized = designUploadTechRequirementsFromValue(candidate);
+    if (normalized) {
+      return normalized;
+    }
+  }
+  return null;
+}
+
+function designUploadPreviewNestedValueSummary(value: Record<string, unknown>, columnKey: string) {
+  if (["tech_requirements", "techRequirements"].includes(columnKey)) {
+    const requirements = Array.isArray(value.requirements) ? value.requirements : [];
+    const rawToleranceTable = value.tolerance_table ?? value.toleranceTable;
+    const toleranceTable = Array.isArray(rawToleranceTable) ? rawToleranceTable : [];
+    return [
+      requirements.length > 0 ? `技术要求 ${requirements.length} 条` : "",
+      toleranceTable.length > 0 ? `公差表 ${toleranceTable.length} 行` : "",
+    ]
+      .filter(Boolean)
+      .join("；") || "技术要求";
+  }
+  return JSON.stringify(value);
+}
+
+function designUploadPreviewCellValue(value: unknown, columnKey: string) {
+  if (value === null || value === undefined || value === "") {
+    return "-";
+  }
+  if (typeof value === "boolean") {
+    return value ? "是" : "否";
+  }
+  if (typeof value === "string" || typeof value === "number") {
+    return String(value);
+  }
+  if (Array.isArray(value)) {
+    return value.length > 0 ? value.map((item) => compactDisplayText(item) ?? JSON.stringify(item)).join("；") : "-";
+  }
+  if (typeof value === "object") {
+    return designUploadPreviewNestedValueSummary(value as Record<string, unknown>, columnKey);
+  }
+  return String(value);
+}
+
+function designUploadPreviewFromState(value: unknown): DesignUploadPreview | null {
+  const state = getRecord(value);
+  if (!state) {
+    return null;
+  }
+  const parseResult = getRecord(state.parseResult ?? state.parse_result) ?? {};
+  const previewRows = designUploadPreviewRowsFromState(state, parseResult);
+  const fileName =
+    firstCompactText([state, parseResult], ["fileName", "file_name", "originalFilename", "original_filename"]) ??
+    "设计上传文件";
+  const idempotencyKey = designImportStateIdempotencyKey(state);
+  const parseSessionId = firstCompactText([state, parseResult], ["parseSessionId", "parse_session_id", "sessionId", "session_id"]);
+  const errors = textList(state.errors ?? parseResult.errors);
+  const warnings = textList(state.warnings ?? parseResult.warnings);
+  const missingItems = textList(state.missingItems ?? state.missing_items ?? parseResult.missingItems ?? parseResult.missing_items);
+  const techRequirements = designUploadTechRequirementsFromState(state, parseResult, previewRows);
+  return {
+    id: idempotencyKey ?? [fileName, parseSessionId].filter(Boolean).join(":") ?? fileName,
+    idempotencyKey,
+    fileName,
+    sheetTypeLabel: designUploadSheetTypeDisplay(state.sheetType ?? state.sheet_type ?? parseResult.sheetType ?? parseResult.sheet_type),
+    statusLabel: designUploadStatusLabel(state, errors, missingItems),
+    moldCode: firstCompactText([state, parseResult], ["moldCode", "mold_code"]),
+    rowCount: previewRows.length,
+    totalQuantityLabel: firstCompactText([state, parseResult], ["totalQuantity", "total_quantity"]),
+    errorCount: errors.length,
+    warningCount: warnings.length,
+    missingCount: missingItems.length,
+    techRequirements,
+    columns: designUploadPreviewColumns(previewRows),
+    rows: previewRows,
+    errors,
+    warnings,
+    missingItems,
+  };
+}
+
+function designUploadPreviewMap(
+  events: StandardEvent[],
+  sessionState: Record<string, unknown> | undefined,
+) {
+  const previews = new Map<string, DesignUploadPreview>();
+  const addPreview = (value: unknown) => {
+    const preview = designUploadPreviewFromState(value);
+    if (!preview) {
+      return;
+    }
+    previews.set(preview.id, preview);
+    if (preview.idempotencyKey) {
+      previews.set(preview.idempotencyKey, preview);
+    }
+  };
+  for (const event of events) {
+    if (
+      event.type === "workflow.procurement.design_import_parsed" ||
+      event.type === "workflow.procurement.design_imported"
+    ) {
+      addPreview(event.payload);
+    }
+  }
+  addPreview(sessionState?.procurement_design_import);
+  return previews;
+}
+
+function designUploadPreviewForMessage(
+  message: ChatMessage,
+  previews: Map<string, DesignUploadPreview>,
+) {
+  if (message.role !== "assistant") {
+    return null;
+  }
+  const key = message.interaction ? designImportInteractionIdempotencyKey(message.interaction) : null;
+  return key ? previews.get(key) ?? null : null;
+}
+
+function DesignUploadTechRequirementsPanel({
+  requirements,
+}: {
+  requirements: DesignUploadTechRequirements;
+}) {
+  const toleranceColumns = designUploadPreviewColumns(requirements.toleranceRows);
+  return (
+    <section className="design-upload-tech-card">
+      <div className="design-upload-tech-heading">
+        <strong>全局技术要求</strong>
+        <span>
+          {requirements.requirements.length} 条要求
+          {requirements.toleranceRows.length > 0 ? ` / ${requirements.toleranceRows.length} 行公差表` : ""}
+        </span>
+      </div>
+      {requirements.requirements.length > 0 ? (
+        <div className="design-upload-tech-list">
+          {requirements.requirements.map((item, index) => (
+            <p key={`${index}:${item}`}>{item}</p>
+          ))}
+        </div>
+      ) : null}
+      {requirements.toleranceRows.length > 0 ? (
+        <div className="design-upload-tech-table-wrap">
+          <table className="ai-data-table design-upload-tech-table">
+            <thead>
+              <tr>
+                {toleranceColumns.map((column) => (
+                  <th key={column.key}>{column.label}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {requirements.toleranceRows.map((row, rowIndex) => (
+                <tr key={`tolerance:${rowIndex}`}>
+                  {toleranceColumns.map((column) => (
+                    <td key={column.key}>{designUploadPreviewCellValue(row[column.key], column.key)}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function DesignUploadFilePreview({ preview }: { preview: DesignUploadPreview }) {
+  const visibleRows = preview.rows;
+  const visibleColumns = preview.columns;
+  const issueItems = [...preview.errors, ...preview.missingItems, ...preview.warnings].slice(0, 3);
+  const summary = [
+    preview.sheetTypeLabel,
+    `${preview.rowCount} 条明细`,
+    preview.moldCode ? `模号 ${preview.moldCode}` : "",
+    preview.errorCount + preview.missingCount > 0
+      ? `${preview.errorCount + preview.missingCount} 个异常`
+      : preview.warningCount > 0
+        ? `${preview.warningCount} 个提醒`
+        : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  return (
+    <details className="design-upload-file-preview">
+      <summary>
+        <span className="design-upload-preview-icon">
+          <ClipboardList size={16} />
+        </span>
+        <span className="design-upload-preview-title">
+          <strong>{preview.fileName}</strong>
+          <span>{summary}</span>
+        </span>
+        <span className="design-upload-preview-action">
+          <Eye size={14} />
+          <span>预览文件</span>
+        </span>
+      </summary>
+      <div className="design-upload-preview-body">
+        <div className="design-upload-preview-stats">
+          <span>
+            <b>{preview.sheetTypeLabel}</b>
+            料单类型
+          </span>
+          <span>
+            <b>{preview.rowCount}</b>
+            明细行
+          </span>
+          <span>
+            <b>{preview.totalQuantityLabel ?? "-"}</b>
+            合计数量
+          </span>
+          <span>
+            <b>{preview.statusLabel}</b>
+            当前状态
+          </span>
+        </div>
+
+        {preview.techRequirements ? (
+          <DesignUploadTechRequirementsPanel requirements={preview.techRequirements} />
+        ) : null}
+
+        {visibleRows.length > 0 ? (
+          <div className="design-upload-preview-table-wrap">
+            <table className="ai-data-table design-upload-preview-table">
+              <thead>
+                <tr>
+                  {visibleColumns.map((column) => (
+                    <th key={column.key}>{column.label}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {visibleRows.map((row, rowIndex) => (
+                  <tr key={`${preview.id}:${rowIndex}`}>
+                    {visibleColumns.map((column) => (
+                      <td key={column.key}>{designUploadPreviewCellValue(row[column.key], column.key)}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <span className="design-upload-preview-more">
+              共显示 {visibleRows.length} 行 / {visibleColumns.length} 列
+            </span>
+          </div>
+        ) : (
+          <span className="design-upload-preview-empty">暂未识别到可预览明细</span>
+        )}
+
+        {issueItems.length > 0 ? (
+          <div className="design-upload-preview-issues">
+            <strong>解析提醒</strong>
+            {issueItems.map((item, index) => (
+              <span key={`${item}-${index}`}>{item}</span>
+            ))}
+          </div>
+        ) : null}
+      </div>
+    </details>
+  );
 }
 
 function isDesignApprovalTodoRow(row: Record<string, unknown>) {
@@ -1521,6 +2047,12 @@ function expandPurchaseWorkbenchRecords(records: Array<Record<string, unknown> |
     pushRecord(getRecord(record?.publishPayload));
     pushRecord(getRecord(payload?.publishPayload));
     pushRecord(getRecord(erpPayload?.publishPayload));
+    pushRecord(getRecord(record?.erpRoutePreview));
+    pushRecord(getRecord(record?.routePreview));
+    pushRecord(getRecord(payload?.erpRoutePreview));
+    pushRecord(getRecord(payload?.routePreview));
+    pushRecord(getRecord(erpPayload?.erpRoutePreview));
+    pushRecord(getRecord(erpPayload?.routePreview));
   }
   return result;
 }
@@ -1638,6 +2170,49 @@ const PURCHASE_WORKBENCH_GROUP_IDENTITY_KEYS = [
   "group_no",
   "groupName",
   "group_name",
+];
+
+const PURCHASE_WORKBENCH_RECEIVE_SITE_KEYS = [
+  "receiveSiteName",
+  "receive_site_name",
+  "receiveAddressSnapshot",
+  "receive_address_snapshot",
+  "warehouseName",
+  "warehouse_name",
+  "deliveryAddress",
+  "delivery_address",
+  "address",
+];
+
+const PURCHASE_WORKBENCH_ROUTE_STATUS_KEYS = [
+  "routeStatus",
+  "route_status",
+  "decisionRouteStatus",
+  "decision_route_status",
+];
+
+const PURCHASE_WORKBENCH_ROUTE_REASON_KEYS = [
+  "routeReason",
+  "route_reason",
+  "decisionReason",
+  "decision_reason",
+  "reason",
+];
+
+const PURCHASE_WORKBENCH_PRICE_STATUS_KEYS = [
+  "priceStatus",
+  "price_status",
+  "pricingStatus",
+  "pricing_status",
+];
+
+const PURCHASE_WORKBENCH_DISPATCH_QUOTE_KEYS = [
+  "shouldDispatchQuote",
+  "should_dispatch_quote",
+  "requiresQuote",
+  "requires_quote",
+  "requiresPrice",
+  "requires_price",
 ];
 
 const PURCHASE_WORKBENCH_STATUS_KEYS = [
@@ -1894,6 +2469,140 @@ function firstWorkbenchText(records: Array<Record<string, unknown> | null | unde
   return firstCompactText(records, keys) ?? undefined;
 }
 
+function firstWorkbenchBoolean(records: Array<Record<string, unknown> | null | undefined>, keys: string[]) {
+  for (const record of records) {
+    if (!record) {
+      continue;
+    }
+    for (const key of keys) {
+      const value = getBooleanLike(record[key]);
+      if (value !== null) {
+        return value;
+      }
+    }
+  }
+  return null;
+}
+
+function purchaseWorkbenchSupplierNames(records: Array<Record<string, unknown> | null | undefined>) {
+  const names = new Set<string>();
+  const addName = (record: Record<string, unknown> | null | undefined) => {
+    const label = firstCompactText(
+      [record],
+      [
+        "supplierName",
+        "supplier_name",
+        "recommendedSupplierName",
+        "recommended_supplier_name",
+        "supplierCode",
+        "supplier_code",
+        "partnerName",
+        "partner_name",
+        "partnerCode",
+        "partner_code",
+      ],
+    );
+    if (label) {
+      names.add(label);
+    }
+  };
+  for (const record of records) {
+    addName(record);
+    for (const key of [
+      "suppliers",
+      "candidateSuppliers",
+      "candidate_suppliers",
+      "supplierCandidates",
+      "supplier_candidates",
+      "assignments",
+    ]) {
+      getRecordArray(record?.[key]).forEach(addName);
+    }
+  }
+  return Array.from(names);
+}
+
+function purchaseWorkbenchRouteStatusLabel(
+  records: Array<Record<string, unknown> | null | undefined>,
+  tone: PurchaseWorkbenchStatusTone,
+) {
+  const status = firstWorkbenchText(records, PURCHASE_WORKBENCH_ROUTE_STATUS_KEYS)?.toLowerCase();
+  const priceStatus = firstWorkbenchText(records, PURCHASE_WORKBENCH_PRICE_STATUS_KEYS)?.toLowerCase();
+  const shouldDispatchQuote = firstWorkbenchBoolean(records, PURCHASE_WORKBENCH_DISPATCH_QUOTE_KEYS);
+  if (
+    shouldDispatchQuote === false ||
+    status === "direct_award" ||
+    status === "priced_ready" ||
+    priceStatus === "priced"
+  ) {
+    return "已有价，可直采";
+  }
+  if (
+    shouldDispatchQuote === true ||
+    status === "inquiry_required" ||
+    status === "quote_required" ||
+    priceStatus === "requires_quote"
+  ) {
+    return "需询价";
+  }
+  if (status === "preview_error") {
+    return "路由预览失败";
+  }
+  if (tone === "pending") {
+    return "确认拆单后判定";
+  }
+  if (tone === "active") {
+    return "询价中";
+  }
+  if (tone === "success") {
+    return "待采购决策";
+  }
+  if (tone === "done") {
+    return "跟单中";
+  }
+  return undefined;
+}
+
+function purchaseWorkbenchPriceStatusLabel(records: Array<Record<string, unknown> | null | undefined>) {
+  const priceStatus = firstWorkbenchText(records, PURCHASE_WORKBENCH_PRICE_STATUS_KEYS)?.toLowerCase();
+  if (!priceStatus) {
+    return undefined;
+  }
+  if (["priced", "has_price", "price_ready"].includes(priceStatus)) {
+    return "已有价格";
+  }
+  if (["requires_quote", "quote_required", "unpriced", "missing_price"].includes(priceStatus)) {
+    return "需要报价";
+  }
+  return firstWorkbenchText(records, PURCHASE_WORKBENCH_PRICE_STATUS_KEYS);
+}
+
+function purchaseWorkbenchNextStepLabel(
+  records: Array<Record<string, unknown> | null | undefined>,
+  tone: PurchaseWorkbenchStatusTone,
+) {
+  const routeLabel = purchaseWorkbenchRouteStatusLabel(records, tone);
+  if (tone === "pending") {
+    if (routeLabel === "已有价，可直采") {
+      return "确认拆单后直接确认采购，并派给供应商接单";
+    }
+    if (routeLabel === "需询价") {
+      return "确认拆单后发布询价，进入报价跟进";
+    }
+    return "确认拆单后提交 ERP，再按有价/无价规则进入直采或询价";
+  }
+  if (tone === "active") {
+    return "等待供应商报价，到期或截单后提交 ERP 比价";
+  }
+  if (tone === "success") {
+    return "报价或接单结果待采购确认，随后生成采购订单";
+  }
+  if (tone === "done") {
+    return "关注供应商接单、发货、到货和入库";
+  }
+  return "等待采购流程同步下一步";
+}
+
 function preferWorkbenchOrderLabel(values: Array<string | null | undefined>) {
   const labels = values
     .map((value) => value?.trim())
@@ -1930,6 +2639,7 @@ function buyerTaskDisplayLabel(task: BuyerProcurementTask) {
     task.orderNo,
     firstCompactText([erpPayload], ["requestNo", "externalOrderNo", "orderNo", "externalOrderId"]),
     task.externalOrderId,
+    task.externalRequestId,
     task.requestKey,
   ]);
 }
@@ -2580,6 +3290,15 @@ function purchaseStatusFromRaw(
   const assignmentStatuses = options.assignmentStatuses ?? [];
   const hasAssignmentStatus = (targets: string[]) =>
     assignmentStatuses.some((item) => targets.includes(item.toLowerCase()));
+  const pendingSplitStatuses = [
+    "pending_split",
+    "split_pending",
+    "pending_receive_site",
+    "split_grouped",
+    "pending",
+    "draft",
+    "created",
+  ];
 
   if (
     ["submitted_to_erp", "quote_submitted_to_erp", "accepted", "closed", "completed", "done"].includes(normalized) ||
@@ -2603,6 +3322,9 @@ function purchaseStatusFromRaw(
   ) {
     return { label: "待下单", tone: "success" };
   }
+  if (pendingSplitStatuses.includes(normalized)) {
+    return { label: "待拆单", tone: "pending" };
+  }
   if (
     ["quote_collecting", "published", "awaiting_quote", "inquiry_sent"].includes(normalized) ||
     priceStatus === "requires_quote" ||
@@ -2610,7 +3332,7 @@ function purchaseStatusFromRaw(
   ) {
     return { label: "待询价", tone: "active" };
   }
-  if (["pending_split", "pending", "draft", "created", ""].includes(normalized)) {
+  if (!normalized) {
     return { label: "待拆单", tone: "pending" };
   }
   return { label: plainText(status, "待拆单"), tone: "muted" };
@@ -2635,10 +3357,21 @@ function purchaseWorkbenchContextLines(group: PurchaseWorkbenchGroup) {
     `物料类别：${group.materialTypeLabel}`,
     `拆单组：${group.label}`,
     `拆单规则类别：${group.ruleLabel}`,
+    group.receiveSiteName ? `收货点：${group.receiveSiteName}` : "",
+    group.receiveAddressSnapshot && group.receiveAddressSnapshot !== group.receiveSiteName
+      ? `收货地址：${group.receiveAddressSnapshot}`
+      : "",
     group.deadlineLabel ? `订单交期：${group.deadlineLabel}` : "",
     `发货进度：${group.progressLabel}`,
     `当前状态：${group.statusLabel}`,
+    group.routeStatusLabel ? `ERP流向：${group.routeStatusLabel}` : "",
+    group.priceStatusLabel ? `价格状态：${group.priceStatusLabel}` : "",
+    group.routeReason ? `流向依据：${group.routeReason}` : "",
+    `下一步：${group.nextStepLabel}`,
     group.supplierName ? `相关供应商：${group.supplierName}` : "",
+    group.candidateSupplierNames?.length
+      ? `候选供应商：${group.candidateSupplierNames.join("、")}`
+      : "",
     group.supplierCode ? `供应商编码：${group.supplierCode}` : "",
     group.orderSupplierIds?.length ? `供应商任务ID：${group.orderSupplierIds.join("、")}` : "",
     group.dispatchIds?.length ? `ERP派发ID：${group.dispatchIds.join("、")}` : "",
@@ -2663,6 +3396,8 @@ function createPurchaseWorkbenchGroup(input: {
   erpOrderId?: string | null;
   groupNo?: string | null;
   supplierCode?: string | null;
+  receiveSiteName?: string | null;
+  receiveAddressSnapshot?: string | null;
   sourceOrderId?: string | null;
   deadlineLabel?: string | null;
   orderSupplierIds?: string[];
@@ -2674,6 +3409,10 @@ function createPurchaseWorkbenchGroup(input: {
   statusTone: PurchaseWorkbenchStatusTone;
   supplierName?: string | null;
   details?: PurchaseWorkbenchDetail[];
+  sourceRecords?: Array<Record<string, unknown> | null | undefined>;
+  buyerTask?: BuyerProcurementTask;
+  buyerTaskGroupKey?: string | null;
+  buyerTaskGroupName?: string | null;
 }) {
   const totalCount = Math.max(0, Math.round(input.totalCount));
   const completedCount = Math.min(
@@ -2681,6 +3420,20 @@ function createPurchaseWorkbenchGroup(input: {
     Math.max(0, Math.round(input.completedCount ?? 0)),
   );
   const progressPercent = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
+  const details = input.details ?? [];
+  const sourceRecords = [
+    ...(input.sourceRecords ?? []),
+    ...(details as Array<Record<string, unknown>>),
+  ];
+  const candidateSupplierNames = purchaseWorkbenchSupplierNames(sourceRecords);
+  const receiveSiteName =
+    input.receiveSiteName ??
+    firstWorkbenchText(sourceRecords, ["receiveSiteName", "receive_site_name", "warehouseName", "warehouse_name"]);
+  const receiveAddressSnapshot =
+    input.receiveAddressSnapshot ??
+    firstWorkbenchText(sourceRecords, ["receiveAddressSnapshot", "receive_address_snapshot", "deliveryAddress", "delivery_address", "address"]);
+  const routeStatusLabel = purchaseWorkbenchRouteStatusLabel(sourceRecords, input.statusTone);
+  const priceStatusLabel = purchaseWorkbenchPriceStatusLabel(sourceRecords);
   const group: PurchaseWorkbenchGroup = {
     id: input.id,
     projectLabel: input.projectLabel,
@@ -2698,6 +3451,8 @@ function createPurchaseWorkbenchGroup(input: {
     erpOrderId: input.erpOrderId ?? undefined,
     groupNo: input.groupNo ?? undefined,
     supplierCode: input.supplierCode ?? undefined,
+    receiveSiteName: receiveSiteName ?? undefined,
+    receiveAddressSnapshot: receiveAddressSnapshot ?? undefined,
     sourceOrderId: input.sourceOrderId ?? undefined,
     deadlineLabel: input.deadlineLabel ?? undefined,
     orderSupplierIds: input.orderSupplierIds?.filter(Boolean),
@@ -2709,7 +3464,15 @@ function createPurchaseWorkbenchGroup(input: {
     statusLabel: input.statusLabel,
     statusTone: input.statusTone,
     supplierName: input.supplierName ?? undefined,
-    details: input.details ?? [],
+    candidateSupplierNames,
+    routeStatusLabel,
+    priceStatusLabel,
+    routeReason: firstWorkbenchText(sourceRecords, PURCHASE_WORKBENCH_ROUTE_REASON_KEYS),
+    nextStepLabel: purchaseWorkbenchNextStepLabel(sourceRecords, input.statusTone),
+    buyerTask: input.buyerTask,
+    buyerTaskGroupKey: input.buyerTaskGroupKey ?? undefined,
+    buyerTaskGroupName: input.buyerTaskGroupName ?? undefined,
+    details,
     contextLines: [],
   };
   return { ...group, contextLines: purchaseWorkbenchContextLines(group) };
@@ -2820,6 +3583,7 @@ function purchaseWorkbenchGroupsFromOrder(order: ProcurementPurchaseOrder): Purc
               statusTone: status.tone,
               supplierName,
               details: detailGroup.details,
+              sourceRecords: groupSourceRecords,
             }),
           );
         })
@@ -2862,6 +3626,7 @@ function purchaseWorkbenchGroupsFromOrder(order: ProcurementPurchaseOrder): Purc
             statusTone: status.tone,
             supplierName,
             details: group.details,
+            sourceRecords,
           });
         });
   return groups;
@@ -2889,12 +3654,14 @@ function purchaseWorkbenchGroupsFromTask(item: BuyerProcurementTaskTimelineItem)
     ["groupNo", "group_no", "splitGroupNo", "split_group_no", "erpSplitGroupNo", "erp_split_group_no"],
   );
   return groups.flatMap((group, index) => {
+    const buyerTaskGroupKey = splitGroupKey(group, index);
     const groupDetails = purchaseWorkbenchEffectiveDetails(group, details);
     const totalCount =
       firstPositiveNumber([group], ["detailCount", "itemCount", "materialCount"]) ??
       splitGroupDetailCount(group, details) ??
       groupDetails.length;
     const groupSourceRecords = expandPurchaseWorkbenchRecords([group, ...sourceRecords]);
+    const buyerTaskGroupName = groupTitleLabelFromRecords(groupSourceRecords, splitGroupName(group, index));
     const fallbackLabel = materialGroupLabelFromRecords(
       groupSourceRecords,
       groupDetails.length > 0 ? groupDetails : details,
@@ -2940,6 +3707,10 @@ function purchaseWorkbenchGroupsFromTask(item: BuyerProcurementTaskTimelineItem)
         statusLabel: status.label,
         statusTone: status.tone,
         details: detailGroup.details,
+        sourceRecords: groupSourceRecords,
+        buyerTask: task,
+        buyerTaskGroupKey,
+        buyerTaskGroupName,
       }),
     );
   });
@@ -3023,6 +3794,7 @@ function purchaseWorkbenchGroupsFromQuote(item: BuyerQuoteTimelineItem): Purchas
       statusTone: status.tone,
       supplierName: notification.supplierName ?? notification.supplierCode,
       details: group.details,
+      sourceRecords: quoteSourceRecords,
     }),
   );
 }
@@ -3035,17 +3807,17 @@ function aggregatePurchaseStatus(groups: PurchaseWorkbenchGroup[]) {
   if (groups.length === 0) {
     return { label: "暂无状态", tone: "muted" as PurchaseWorkbenchStatusTone };
   }
-  if (groups.every((group) => group.statusTone === "done")) {
-    return { label: "跟单中", tone: "done" as PurchaseWorkbenchStatusTone };
-  }
-  if (groups.some((group) => group.statusTone === "success")) {
-    return { label: "待下单", tone: "success" as PurchaseWorkbenchStatusTone };
+  if (groups.some((group) => group.statusTone === "pending")) {
+    return { label: "待拆单", tone: "pending" as PurchaseWorkbenchStatusTone };
   }
   if (groups.some((group) => group.statusTone === "active")) {
     return { label: "待询价", tone: "active" as PurchaseWorkbenchStatusTone };
   }
-  if (groups.some((group) => group.statusTone === "pending")) {
-    return { label: "待拆单", tone: "pending" as PurchaseWorkbenchStatusTone };
+  if (groups.some((group) => group.statusTone === "success")) {
+    return { label: "待下单", tone: "success" as PurchaseWorkbenchStatusTone };
+  }
+  if (groups.every((group) => group.statusTone === "done")) {
+    return { label: "跟单中", tone: "done" as PurchaseWorkbenchStatusTone };
   }
   const fallback = groups.reduce(
     (best, group) => (purchaseStatusRank(group.statusTone) > purchaseStatusRank(best.statusTone) ? group : best),
@@ -3185,13 +3957,22 @@ function canUsePurchaseWorkbench(
   return (
     capability.buyerTasks ||
     approvalProfile === "purchase_manager" ||
-    ["purchase_user", "buyer", "purchaser", "purchase_manager", "purchase_supervisor"].includes(roleKey)
+    BUYER_WORKBENCH_ROLE_KEYS.has(roleKey)
   );
 }
 
 function purchaseWorkbenchActionLabel(action: PurchaseWorkbenchAction) {
   if (action === "materials") {
     return "物料分析";
+  }
+  if (action === "split") {
+    return "拆单处理";
+  }
+  if (action === "inquiry") {
+    return "询价跟进";
+  }
+  if (action === "order") {
+    return "下单决策";
   }
   return "跟单";
 }
@@ -3277,6 +4058,15 @@ function purchaseWorkbenchLaunchContent(group: PurchaseWorkbenchGroup, action: P
     const followupGuard =
       "请优先执行采购跟单 action；如果缺少真实供应商任务ID，才先用采购查询 skill 补齐 ID，不能凭空编造业务 ID。";
     return `${followupGuard}\n请跟进采购工作台中 ${path}。${actionLead}，向供应商发送跟单询问：“${message}”${supplierTaskTarget}。请使用下面的采购跟单payload调用 procurement_action.followup_status。\n采购跟单payload：${JSON.stringify(payload)}\n回复采购人员时请明确说明已向供应商发送跟单询问；如果已有供应商回复，请反馈能否按时交付、当前进度、风险和建议动作。\n已知上下文：${context}。\n${snapshot}`;
+  }
+  if (action === "split") {
+    return `当前采购工作台事项仍处于待拆单阶段，请不要按供应商跟单处理。请基于工作台中 ${path} 的拆单明细，协助采购人员确认拆单分组和收货点；如需继续执行，提示采购人员在采购工作台待拆单任务中完成“确认拆单并发布询价”。\n已知上下文：${context}。\n${snapshot}`;
+  }
+  if (action === "inquiry") {
+    return `${queryGuard}\n请跟进采购工作台中 ${path} 的询价进度。${queryInstruction}重点核对询价供应商、报价截止、已报价/未报价情况和需要催办的对象；如需要催办，请先确认真实供应商任务ID，再调用采购跟单 action。\n已知上下文：${context}。\n${snapshot}`;
+  }
+  if (action === "order") {
+    return `${queryGuard}\n请处理采购工作台中 ${path} 的下单决策。${queryInstruction}重点核对报价结果、ERP推荐供应商、价格状态、交期和下单风险；不要越过 ERP 当前决策状态直接编造采购订单。\n已知上下文：${context}。\n${snapshot}`;
   }
   return `${queryGuard}\n请分析采购工作台中 ${path} 的现有物料。${queryInstruction}输出时按“物料、总数、已发、已入”的口径说明订单内容、发货/入库差异、风险和下一步建议。\n已知上下文：${context}。\n${snapshot}`;
 }
@@ -3409,13 +4199,48 @@ function buyerTaskPublishMessage(task: BuyerProcurementTask, result: PublishBuye
   return `已提交拆单：${task.orderNo ?? task.requestNo ?? "当前采购任务"}。`;
 }
 
+function buyerTaskPublishStep(result: PublishBuyerInquiryResult) {
+  const routePreviews = Array.isArray(result.routePreviews) ? result.routePreviews : [];
+  const awards = Array.isArray(result.awards) ? result.awards : [];
+  const quoteRoutes = routePreviews.filter((route) => route.shouldDispatchQuote === true);
+  const pricedRoutes = routePreviews.filter(
+    (route) => route.priceStatus === "priced" && route.shouldDispatchQuote === false,
+  );
+  const manualRoutes = routePreviews.filter(
+    (route) => route.routeStatus === "manual_review" && route.shouldDispatchQuote === false,
+  );
+  const blockedRoutes = routePreviews.filter((route) => route.routeStatus === "blocked");
+  const previewErrors = routePreviews.filter((route) => route.routeStatus === "preview_error");
+  const quoteOrders = result.orders.filter(isQuotePublishOrder);
+  const purchaseOrders = result.orders.filter((order) => order.businessStage === "purchase");
+  const steps: string[] = [];
+
+  if (quoteRoutes.length > 0 || quoteOrders.length > 0 || previewErrors.length > 0) {
+    steps.push("自动询价/供应商报价");
+  }
+  if (awards.length > 0 || purchaseOrders.length > 0) {
+    steps.push("自动派单/供应商接单");
+  }
+  if (manualRoutes.length > 0 || pricedRoutes.length > 0) {
+    steps.push("人工复核/确认供应商");
+  }
+  if (blockedRoutes.length > 0) {
+    steps.push("异常处理");
+  }
+  if (steps.length === 0 && result.task.status === "route_resolved") {
+    steps.push("路由完成，等待后续处理");
+  }
+
+  return `当前进入步骤：${steps.length > 0 ? steps.join("、") : "采购决策/待办刷新"}`;
+}
+
 function buyerProcurementTaskLabel(task: BuyerProcurementTask) {
-  return plainText(task.requestNo ?? task.orderNo, "");
+  return plainText(task.requestNo ?? task.orderNo ?? task.externalRequestId ?? task.requestKey, "");
 }
 
 function isVisibleBuyerProcurementTask(task: BuyerProcurementTask) {
   const label = buyerProcurementTaskLabel(task);
-  return task.status === "pending_split" && label.startsWith("PR");
+  return task.status === "pending_split" && label.length > 0;
 }
 
 function shouldRefreshBuyerTaskSplitDetail(task: BuyerProcurementTask) {
@@ -3428,24 +4253,678 @@ function shouldRefreshBuyerTaskSplitDetail(task: BuyerProcurementTask) {
   return task.status === "pending_split" && groups.length <= 1 && /^\d+$/.test(requestId);
 }
 
+function purchaseWorkbenchGroupSupplierLabel(group: PurchaseWorkbenchGroup) {
+  const names = group.candidateSupplierNames?.length
+    ? group.candidateSupplierNames
+    : group.supplierName
+      ? [group.supplierName]
+      : [];
+  if (names.length === 0) {
+    return group.statusTone === "pending" ? "确认拆单后匹配" : "-";
+  }
+  const visible = names.slice(0, 3).join("、");
+  return names.length > 3 ? `${visible} 等 ${names.length} 家` : visible;
+}
+
+function purchaseWorkbenchGroupReceiveLabel(group: PurchaseWorkbenchGroup) {
+  return group.receiveSiteName ?? group.receiveAddressSnapshot ?? "待确认";
+}
+
+function purchaseWorkbenchGroupFocusTitle(group: PurchaseWorkbenchGroup) {
+  if (group.statusTone === "pending") {
+    return "拆单关注";
+  }
+  if (group.statusTone === "active") {
+    return "询价关注";
+  }
+  if (group.statusTone === "success") {
+    return "下单关注";
+  }
+  if (group.statusTone === "done") {
+    return "跟单关注";
+  }
+  return "当前关注";
+}
+
+function purchaseWorkbenchGroupFocusItems(group: PurchaseWorkbenchGroup) {
+  const supplierLabel = purchaseWorkbenchGroupSupplierLabel(group);
+  if (group.statusTone === "pending") {
+    return [
+      { label: "拆单依据", value: group.ruleLabel },
+      { label: "收货点", value: purchaseWorkbenchGroupReceiveLabel(group) },
+      { label: "候选供应商", value: supplierLabel },
+      { label: "后续流向", value: group.routeStatusLabel ?? "确认后判定" },
+    ];
+  }
+  if (group.statusTone === "active") {
+    return [
+      { label: "询价对象", value: supplierLabel },
+      { label: "报价截止", value: group.deadlineLabel ?? "-" },
+      { label: "价格状态", value: group.priceStatusLabel ?? "等待报价" },
+      { label: "后续流向", value: group.nextStepLabel },
+    ];
+  }
+  if (group.statusTone === "success") {
+    return [
+      { label: "当前供应商", value: supplierLabel },
+      { label: "价格状态", value: group.priceStatusLabel ?? "报价已回收" },
+      { label: "ERP流向", value: group.routeStatusLabel ?? "待采购决策" },
+      { label: "后续流向", value: group.nextStepLabel },
+    ];
+  }
+  return [
+    { label: "当前供应商", value: supplierLabel },
+    { label: "ERP派发ID", value: group.dispatchIds?.join("、") || "-" },
+    { label: "发货进度", value: group.progressLabel },
+    { label: "入库状态", value: group.details[0]?.warehouseStatusLabel ?? "待同步" },
+  ];
+}
+
+function purchaseWorkbenchTaskComponents(group: PurchaseWorkbenchGroup): PurchaseWorkbenchTaskComponent[] {
+  const supplierLabel = purchaseWorkbenchGroupSupplierLabel(group);
+  const receiveLabel = purchaseWorkbenchGroupReceiveLabel(group);
+  if (group.statusTone === "pending") {
+    return [
+      {
+        kind: "split",
+        title: "拆单",
+        statusLabel: group.statusLabel,
+        summary: "确认拆单分组、收货点和候选供应商，完成后由系统按 ERP 规则进入询价或直采。",
+        actionLabel: "创建拆单会话",
+        action: "split",
+        meta: [
+          { label: "拆单组", value: group.label },
+          { label: "收货点", value: receiveLabel },
+          { label: "候选供应商", value: supplierLabel },
+          { label: "后续流向", value: group.routeStatusLabel ?? "确认后判定" },
+        ],
+      },
+    ];
+  }
+  if (group.statusTone === "active") {
+    return [
+      {
+        kind: "inquiry",
+        title: "询价跟进",
+        statusLabel: group.statusLabel,
+        summary: "跟进供应商报价、报价截止和未回报价对象，必要时创建会话催办或核对报价。",
+        actionLabel: "创建询价会话",
+        action: "inquiry",
+        meta: [
+          { label: "询价对象", value: supplierLabel },
+          { label: "报价截止", value: group.deadlineLabel ?? "-" },
+          { label: "价格状态", value: group.priceStatusLabel ?? "等待报价" },
+          { label: "供应商任务", value: group.orderSupplierIds?.length ? `${group.orderSupplierIds.length} 个` : "-" },
+        ],
+      },
+    ];
+  }
+  if (group.statusTone === "success") {
+    return [
+      {
+        kind: "order",
+        title: "下单决策",
+        statusLabel: group.statusLabel,
+        summary: "核对报价、ERP推荐供应商和交期风险，确认后进入采购订单和供应商接单。",
+        actionLabel: "创建下单会话",
+        action: "order",
+        meta: [
+          { label: "供应商", value: supplierLabel },
+          { label: "价格状态", value: group.priceStatusLabel ?? "报价已回收" },
+          { label: "ERP流向", value: group.routeStatusLabel ?? "待采购决策" },
+          { label: "决策依据", value: group.routeReason ?? group.nextStepLabel },
+        ],
+      },
+    ];
+  }
+  if (group.statusTone === "done") {
+    return [
+      {
+        kind: "followup",
+        title: "跟单",
+        statusLabel: group.statusLabel,
+        summary: "跟进供应商接单、发货、到货和入库，必要时创建会话向供应商催办。",
+        actionLabel: "创建跟单会话",
+        action: "followup",
+        meta: [
+          { label: "供应商", value: supplierLabel },
+          { label: "ERP派发ID", value: group.dispatchIds?.join("、") || "-" },
+          { label: "发货进度", value: group.progressLabel },
+          { label: "入库状态", value: group.details[0]?.warehouseStatusLabel ?? "待同步" },
+        ],
+      },
+    ];
+  }
+  return [
+    {
+      kind: "inquiry",
+      title: "采购事项",
+      statusLabel: group.statusLabel,
+      summary: "当前事项状态未完整同步，可创建会话查询 ERP 最新状态。",
+      actionLabel: "创建会话",
+      action: "materials",
+      meta: [
+        { label: "订单", value: group.orderLabel },
+        { label: "物料组", value: group.label },
+        { label: "状态", value: group.statusLabel },
+        { label: "下一步", value: group.nextStepLabel },
+      ],
+    },
+  ];
+}
+
+function purchaseWorkbenchPrimaryAction(group: PurchaseWorkbenchGroup): PurchaseWorkbenchAction {
+  if (group.statusTone === "pending") {
+    return "split";
+  }
+  if (group.statusTone === "active") {
+    return "inquiry";
+  }
+  if (group.statusTone === "success") {
+    return "order";
+  }
+  if (group.statusTone === "done") {
+    return "followup";
+  }
+  return "materials";
+}
+
+function PurchaseWorkbenchSplitTaskCard({
+  busy,
+  group,
+  relatedGroups,
+  receiveSites,
+  onPublish,
+}: {
+  busy: boolean;
+  group: PurchaseWorkbenchGroup;
+  relatedGroups: PurchaseWorkbenchGroup[];
+  receiveSites: BuyerTaskReceiveSiteOption[];
+  onPublish: (task: BuyerProcurementTask, groups: Record<string, unknown>[]) => void;
+}) {
+  const task = group.buyerTask;
+  const rawDetails = task ? taskDetails(task) : [];
+  const rawGroups = task ? taskSplitGroups(task) : [];
+  const displayGroups = relatedGroups.length > 0 ? relatedGroups : [group];
+  const displayGroupKey = displayGroups.map((item) => `${item.id}:${item.details.length}`).join("|");
+  const displayDetailCount = displayGroups.reduce((sum, item) => sum + item.details.length, 0);
+  const receiveSiteOptions = receiveSites.length > 0 ? receiveSites : BUYER_RECEIVE_SITE_FALLBACKS;
+  const groupSelectionKey = rawGroups
+    .map((item, index) => `${splitGroupKey(item, index)}:${plainText(item.receiveSiteName)}`)
+    .join("|");
+  const receiveSitesKey = receiveSiteOptions.map((site) => site.value).join("|");
+  const [groupReceiveSites, setGroupReceiveSites] = useState<Record<string, string>>(
+    () => initialGroupReceiveSites(rawGroups, receiveSiteOptions),
+  );
+  const groupKeys = rawGroups.map((item, index) => splitGroupKey(item, index)).join("|");
+  const activeGroupKey = group.buyerTaskGroupKey ?? "";
+  const [expandedGroupKeys, setExpandedGroupKeys] = useState<Record<string, boolean>>(
+    () =>
+      Object.fromEntries(
+        displayGroups.map((item, index) => {
+          const key = item.buyerTaskGroupKey ?? item.id;
+          return [key, activeGroupKey ? key === activeGroupKey : index === 0];
+        }),
+      ),
+  );
+  const isPublished = task?.status === "inquiry_published";
+  const canPublish =
+    Boolean(task) &&
+    !isPublished &&
+    rawDetails.length > 0 &&
+    rawGroups.length > 0 &&
+    receiveSiteOptions.length > 0 &&
+    rawGroups.every((item, index) => Boolean(groupReceiveSites[splitGroupKey(item, index)]));
+  const publishGroups = task ? buildBuyerTaskPublishGroups(task, groupReceiveSites, receiveSiteOptions) : [];
+
+  function selectGroupReceiveSite(groupKey: string, site: string) {
+    setGroupReceiveSites((current) => ({ ...current, [groupKey]: site }));
+  }
+
+  function toggleGroupExpanded(groupKey: string) {
+    setExpandedGroupKeys((current) => ({ ...current, [groupKey]: !(current[groupKey] ?? false) }));
+  }
+
+  useEffect(() => {
+    setGroupReceiveSites((current) => {
+      const next: Record<string, string> = {};
+      for (const [index, item] of rawGroups.entries()) {
+        const key = splitGroupKey(item, index);
+        const currentValue = current[key];
+        next[key] = receiveSiteOptions.some((site) => site.value === currentValue)
+          ? currentValue
+          : receiveSiteValueFromGroup(item, receiveSiteOptions);
+      }
+      return next;
+    });
+  }, [groupSelectionKey, receiveSitesKey, task?.id]);
+
+  useEffect(() => {
+    setExpandedGroupKeys((current) => {
+      const next: Record<string, boolean> = {};
+      for (const [index, item] of displayGroups.entries()) {
+        const key = item.buyerTaskGroupKey ?? item.id;
+        next[key] = current[key] ?? (activeGroupKey ? key === activeGroupKey : index === 0);
+      }
+      return next;
+    });
+  }, [activeGroupKey, displayGroupKey, groupKeys, task?.id]);
+
+  if (!task) {
+    return (
+      <section className="purchase-workbench-task-card" data-kind="split">
+        <div className="purchase-workbench-task-card-main">
+          <div className="purchase-workbench-task-card-title">
+            <strong>拆单处理</strong>
+            <span className="purchase-workbench-status" data-tone={group.statusTone}>
+              {group.statusLabel}
+            </span>
+          </div>
+          <p>当前工作台未同步到可直接提交的采购任务，请刷新采购工作台后再处理拆单。</p>
+        </div>
+        <button disabled type="button">
+          <Send size={14} />
+          <span>等待任务同步</span>
+        </button>
+      </section>
+    );
+  }
+
+  return (
+    <section className="purchase-workbench-split-card">
+      <div className="purchase-workbench-task-card-main">
+        <div className="purchase-workbench-task-card-title">
+          <strong>拆单处理</strong>
+          <span className="purchase-workbench-status" data-tone={group.statusTone}>
+            {group.statusLabel}
+          </span>
+        </div>
+        <p>选择每个固定分组的收货地区后提交，系统会按 ERP 规则自动进入询价或已有价直采派单。</p>
+        <dl>
+          <div>
+            <dt>明细</dt>
+            <dd>{displayDetailCount} 条</dd>
+          </div>
+          <div>
+            <dt>固定分组</dt>
+            <dd>{displayGroups.length} 个</dd>
+          </div>
+          <div>
+            <dt>询价时效</dt>
+            <dd>{task.quoteTtlHours ?? 24} 小时</dd>
+          </div>
+          <div>
+            <dt>后续流向</dt>
+            <dd>{group.routeStatusLabel ?? "ERP判定"}</dd>
+          </div>
+        </dl>
+      </div>
+      <div className="purchase-workbench-split-groups">
+        {displayGroups.map((item, index) => {
+          const key = item.buyerTaskGroupKey ?? item.id;
+          const rawGroup = rawGroups.find((candidate, candidateIndex) => splitGroupKey(candidate, candidateIndex) === key);
+          const currentSite =
+            groupReceiveSites[key] ??
+            (rawGroup ? receiveSiteValueFromGroup(rawGroup, receiveSiteOptions) : receiveSiteOptions[0]?.value);
+          const name =
+            item.buyerTaskGroupName ??
+            (item.ruleLabel && item.ruleLabel !== "未同步规则类别" ? item.ruleLabel : item.label) ??
+            `拆单分组 ${index + 1}`;
+          const groupDetails = item.details;
+          const isExpanded = expandedGroupKeys[key] ?? false;
+          return (
+            <section className="purchase-workbench-split-group" data-active={key === activeGroupKey} key={`${key}:${index}`}>
+              <div className="buyer-task-group-main">
+                <button
+                  aria-expanded={isExpanded}
+                  className="buyer-task-group-toggle"
+                  type="button"
+                  onClick={() => toggleGroupExpanded(key)}
+                >
+                  {isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                  <span className="buyer-task-group-summary">
+                    <strong>{name}</strong>
+                    <span>{groupDetails.length} 条明细</span>
+                  </span>
+                </button>
+                <div className="buyer-task-site-toggle" role="radiogroup" aria-label={`${name}收货地区`}>
+                  {receiveSiteOptions.map((site) => (
+                    <button
+                      aria-checked={currentSite === site.value}
+                      className="workflow-secondary-button compact"
+                      data-active={currentSite === site.value}
+                      disabled={isPublished}
+                      key={site.value}
+                      role="radio"
+                      type="button"
+                      onClick={() => selectGroupReceiveSite(key, site.value)}
+                    >
+                      <span>{site.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {isExpanded ? (
+                <div className="workflow-detail-table buyer-task-group-detail-table">
+                  <div className="workflow-detail-row" data-header="true">
+                    <span>序号</span>
+                    <span>名称</span>
+                    <span>规格</span>
+                    <span>数量</span>
+                    <span>备注</span>
+                  </div>
+                  {groupDetails.map((detail, detailIndex) => (
+                    <div
+                      className="workflow-detail-row"
+                      key={`${key}:${detail.id}:${detailIndex}`}
+                    >
+                      <span>{detailIndex + 1}</span>
+                      <strong>{detail.itemName}</strong>
+                      <span>{detail.specification}</span>
+                      <span>{detail.quantityLabel}</span>
+                      <span>{detail.partNo ?? item.materialTypeLabel}</span>
+                    </div>
+                  ))}
+                  {groupDetails.length === 0 ? <div className="workflow-detail-empty">当前分组暂无明细。</div> : null}
+                </div>
+              ) : null}
+            </section>
+          );
+        })}
+      </div>
+      <div className="purchase-workbench-split-actions">
+        <button
+          className="workflow-primary-button"
+          disabled={busy || !canPublish}
+          type="button"
+          onClick={() => onPublish(task, publishGroups)}
+        >
+          {busy ? <Loader2 className="spin" size={16} /> : <Send size={16} />}
+          <span>{isPublished ? "已发布" : "确认拆单，按ERP规则询价/派单"}</span>
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function PurchaseWorkbenchTaskComponents({
+  busy,
+  group,
+  relatedGroups,
+  receiveSites,
+  todoOnly = false,
+  onAction,
+  onPublishSplit,
+}: {
+  busy: boolean;
+  group: PurchaseWorkbenchGroup;
+  relatedGroups: PurchaseWorkbenchGroup[];
+  receiveSites: BuyerTaskReceiveSiteOption[];
+  todoOnly?: boolean;
+  onAction: (group: PurchaseWorkbenchGroup, action: PurchaseWorkbenchAction) => void;
+  onPublishSplit: (task: BuyerProcurementTask, groups: Record<string, unknown>[]) => void;
+}) {
+  const components = purchaseWorkbenchTaskComponents(group);
+  if (group.statusTone === "pending") {
+    return (
+      <div className="purchase-workbench-task-components">
+        <PurchaseWorkbenchSplitTaskCard
+          busy={busy}
+          group={group}
+          relatedGroups={relatedGroups}
+          receiveSites={receiveSites}
+          onPublish={onPublishSplit}
+        />
+      </div>
+    );
+  }
+  return (
+    <div className="purchase-workbench-task-components">
+      {components.map((component) => (
+        <section className="purchase-workbench-task-card" data-kind={component.kind} key={component.kind}>
+          <div className="purchase-workbench-task-card-main">
+            <div className="purchase-workbench-task-card-title">
+              <strong>{component.title}</strong>
+              <span className="purchase-workbench-status" data-tone={group.statusTone}>
+                {component.statusLabel}
+              </span>
+            </div>
+            <p>{component.summary}</p>
+            <dl>
+              {component.meta.map((item) => (
+                <div key={item.label}>
+                  <dt>{item.label}</dt>
+                  <dd>{item.value || "-"}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+          {todoOnly ? null : (
+            <button disabled={busy} type="button" onClick={() => onAction(group, component.action)}>
+              <Send size={14} />
+              <span>{component.actionLabel}</span>
+            </button>
+          )}
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function PurchaseWorkbenchGroupDetailContent({
+  busy,
+  group,
+  relatedGroups,
+  receiveSites,
+  showSplitPanel,
+  onPublishSplit,
+}: {
+  busy: boolean;
+  group: PurchaseWorkbenchGroup;
+  relatedGroups: PurchaseWorkbenchGroup[];
+  receiveSites: BuyerTaskReceiveSiteOption[];
+  showSplitPanel: boolean;
+  onPublishSplit: (task: BuyerProcurementTask, groups: Record<string, unknown>[]) => void;
+}) {
+  const focusItems = purchaseWorkbenchGroupFocusItems(group);
+  const supplierLabel = purchaseWorkbenchGroupSupplierLabel(group);
+  const receiveLabel = purchaseWorkbenchGroupReceiveLabel(group);
+  const reason = group.routeReason;
+  if (showSplitPanel) {
+    return (
+      <div className="purchase-workbench-detail-content">
+        <PurchaseWorkbenchSplitTaskCard
+          busy={busy}
+          group={group}
+          relatedGroups={relatedGroups}
+          receiveSites={receiveSites}
+          onPublish={onPublishSplit}
+        />
+      </div>
+    );
+  }
+  return (
+    <div className="purchase-workbench-detail-content">
+      <div className="purchase-workbench-focus">
+        <div className="purchase-workbench-focus-title">
+          <span>{purchaseWorkbenchGroupFocusTitle(group)}</span>
+          <strong>{group.nextStepLabel}</strong>
+        </div>
+        <dl>
+          {focusItems.map((item) => (
+            <div key={item.label}>
+              <dt>{item.label}</dt>
+              <dd>{item.value || "-"}</dd>
+            </div>
+          ))}
+        </dl>
+        {reason ? <p>{reason}</p> : null}
+      </div>
+      {group.details.length > 0 ? (
+        <table className="purchase-workbench-detail-table">
+          <thead>
+            {group.statusTone === "pending" ? (
+              <tr>
+                <th>物料</th>
+                <th>数量/规格</th>
+                <th>拆单依据</th>
+                <th>收货点</th>
+              </tr>
+            ) : group.statusTone === "active" ? (
+              <tr>
+                <th>物料</th>
+                <th>数量</th>
+                <th>询价对象</th>
+                <th>状态/截止</th>
+              </tr>
+            ) : group.statusTone === "success" ? (
+              <tr>
+                <th>物料</th>
+                <th>数量</th>
+                <th>供应商/报价</th>
+                <th>当前决策</th>
+              </tr>
+            ) : (
+              <tr>
+                <th>物料</th>
+                <th>总数</th>
+                <th>已发</th>
+                <th>已入</th>
+              </tr>
+            )}
+          </thead>
+          <tbody>
+            {group.details.map((detail, index) => (
+              <tr key={`${group.id}:${detail.id}:${index}`}>
+                <td>
+                  <strong>{detail.itemName}</strong>
+                  <span>
+                    {[detail.partNo, detail.moldNo]
+                      .filter(Boolean)
+                      .join(" / ") || "-"}
+                  </span>
+                </td>
+                {group.statusTone === "pending" ? (
+                  <>
+                    <td>
+                      <strong>{detail.quantityLabel}</strong>
+                      <span>{detail.specification}</span>
+                    </td>
+                    <td>
+                      <strong>{detail.splitTypeLabel}</strong>
+                      <span>{detail.materialTypeLabel}</span>
+                    </td>
+                    <td>
+                      <strong>{detail.receiveSiteName ?? receiveLabel}</strong>
+                      <span>{group.routeStatusLabel ?? "确认后判定"}</span>
+                    </td>
+                  </>
+                ) : group.statusTone === "active" ? (
+                  <>
+                    <td>{detail.quantityLabel}</td>
+                    <td>
+                      <strong>{supplierLabel}</strong>
+                      <span>{group.orderSupplierIds?.length ? `${group.orderSupplierIds.length} 个供应商任务` : "-"}</span>
+                    </td>
+                    <td>
+                      <strong>{detail.statusLabel}</strong>
+                      <span>{group.deadlineLabel ?? "未同步截止"}</span>
+                    </td>
+                  </>
+                ) : group.statusTone === "success" ? (
+                  <>
+                    <td>{detail.quantityLabel}</td>
+                    <td>
+                      <strong>{supplierLabel}</strong>
+                      <span>{group.priceStatusLabel ?? "待确认"}</span>
+                    </td>
+                    <td>
+                      <strong>{group.routeStatusLabel ?? detail.statusLabel}</strong>
+                      <span>{group.routeReason ?? group.nextStepLabel}</span>
+                    </td>
+                  </>
+                ) : (
+                  <>
+                    <td>{detail.totalQuantityLabel}</td>
+                    <td>
+                      <strong>{detail.deliveredQuantityLabel}</strong>
+                      <span>{detail.statusLabel}</span>
+                    </td>
+                    <td>
+                      <strong>{detail.inboundQuantityLabel}</strong>
+                      <span>{detail.warehouseStatusLabel}</span>
+                    </td>
+                  </>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <div className="purchase-workbench-detail-empty">
+          当前订单未同步到逐项明细，可先用物料会话继续追问。
+        </div>
+      )}
+    </div>
+  );
+}
+
+function isPendingBuyerTaskSplitGroup(group: PurchaseWorkbenchGroup) {
+  return group.statusTone === "pending" && Boolean(group.buyerTask?.id);
+}
+
+function purchaseWorkbenchRelatedSplitGroups(
+  order: PurchaseWorkbenchOrderNode,
+  group: PurchaseWorkbenchGroup,
+) {
+  if (!isPendingBuyerTaskSplitGroup(group) || !group.buyerTask?.id) {
+    return [group];
+  }
+  const relatedGroups = order.groups.filter(
+    (item) => item.statusTone === "pending" && item.buyerTask?.id === group.buyerTask?.id,
+  );
+  return relatedGroups.length > 0 ? relatedGroups : [group];
+}
+
+function shouldRenderPurchaseWorkbenchGroup(
+  order: PurchaseWorkbenchOrderNode,
+  group: PurchaseWorkbenchGroup,
+) {
+  if (!isPendingBuyerTaskSplitGroup(group) || !group.buyerTask?.id) {
+    return true;
+  }
+  return purchaseWorkbenchRelatedSplitGroups(order, group)[0]?.id === group.id;
+}
+
+function purchaseWorkbenchRelatedDetailCount(groups: PurchaseWorkbenchGroup[]) {
+  return groups.reduce((sum, item) => sum + item.details.length, 0);
+}
+
 function PurchaseWorkbenchPanel({
   busy,
   error,
   loading,
+  receiveSites,
   snapshot,
+  todoOnly = false,
   onAction,
+  onPublishSplit,
   onRefresh,
 }: {
   busy: boolean;
   error: string;
   loading: boolean;
+  receiveSites: BuyerTaskReceiveSiteOption[];
   snapshot: PurchaseWorkbenchSnapshot;
+  todoOnly?: boolean;
   onAction: (group: PurchaseWorkbenchGroup, action: PurchaseWorkbenchAction) => void;
+  onPublishSplit: (task: BuyerProcurementTask, groups: Record<string, unknown>[]) => void;
   onRefresh: () => void;
 }) {
   const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({});
   const [expandedOrders, setExpandedOrders] = useState<Record<string, boolean>>({});
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [activeSplitGroupId, setActiveSplitGroupId] = useState<string | null>(null);
 
   const isProjectExpanded = (id: string) => expandedProjects[id] ?? true;
   const isOrderExpanded = (id: string) => expandedOrders[id] ?? true;
@@ -3460,7 +4939,18 @@ function PurchaseWorkbenchPanel({
   }
 
   function toggleGroup(id: string) {
+    setActiveSplitGroupId((current) => (current === id ? null : current));
     setExpandedGroups((current) => ({ ...current, [id]: !(current[id] ?? false) }));
+  }
+
+  function handlePrimaryAction(group: PurchaseWorkbenchGroup) {
+    const action = purchaseWorkbenchPrimaryAction(group);
+    if (action === "split") {
+      setActiveSplitGroupId(group.id);
+      setExpandedGroups({ [group.id]: true });
+      return;
+    }
+    onAction(group, action);
   }
 
   return (
@@ -3474,8 +4964,8 @@ function PurchaseWorkbenchPanel({
             {loading
               ? "正在同步采购数据"
               : snapshot.followupCount > 0
-                ? `${snapshot.followupCount}个订单有待跟进事项`
-                : "当前没有待跟进订单"}
+                ? `${snapshot.followupCount}个采购事项待处理`
+                : "当前没有待处理采购事项"}
           </strong>
           <span>{loading ? "请稍候" : `共 ${snapshot.groupCount} 个物料组`}</span>
         </div>
@@ -3534,84 +5024,79 @@ function PurchaseWorkbenchPanel({
                       </button>
                       {isOrderExpanded(order.id) ? (
                         <div className="purchase-workbench-group-list">
-                          {order.groups.map((group) => (
-                            <div className="purchase-workbench-group" key={group.id}>
+                          {order.groups.map((group) => {
+                            if (!shouldRenderPurchaseWorkbenchGroup(order, group)) {
+                              return null;
+                            }
+                            const relatedGroups = purchaseWorkbenchRelatedSplitGroups(order, group);
+                            const isPendingSplitGroup = isPendingBuyerTaskSplitGroup(group);
+                            const detailCount = isPendingSplitGroup
+                              ? purchaseWorkbenchRelatedDetailCount(relatedGroups)
+                              : group.details.length;
+                            const fixedGroupCount = relatedGroups.length;
+                            const primaryAction = purchaseWorkbenchPrimaryAction(group);
+                            const title = isPendingSplitGroup ? "拆单处理" : group.ruleLabel || group.label;
+                            const canShowPrimaryAction = !todoOnly || primaryAction === "split";
+                            return (
+                              <div className="purchase-workbench-group" key={group.id}>
                               <div className="purchase-workbench-group-main">
                                 <div className="purchase-workbench-group-title">
-                                  <strong>{group.ruleLabel || group.label}</strong>
+                                  <strong>{title}</strong>
                                 </div>
-                                <span>{group.progressLabel}</span>
-                                <span>{group.details.length}条明细</span>
+                                <span>{isPendingSplitGroup ? `${fixedGroupCount}个固定分组` : group.progressLabel}</span>
+                                <span>{detailCount}条明细</span>
                                 <span className="purchase-workbench-status" data-tone={group.statusTone}>
                                   {group.statusLabel}
                                 </span>
                                 {group.supplierName ? <em>{group.supplierName}</em> : null}
                               </div>
                               <div className="purchase-workbench-actions">
-                                <button
-                                  aria-expanded={isGroupExpanded(group.id)}
-                                  type="button"
-                                  onClick={() => toggleGroup(group.id)}
-                                >
-                                  <Eye size={14} />
-                                  <span>明细</span>
-                                </button>
-                                <button
-                                  disabled={busy}
-                                  type="button"
-                                  onClick={() => onAction(group, "materials")}
-                                >
-                                  <ClipboardList size={14} />
-                                  <span>分析</span>
-                                </button>
-                                <button
-                                  disabled={busy}
-                                  type="button"
-                                  onClick={() => onAction(group, "followup")}
-                                >
-                                  <RefreshCw size={14} />
-                                  <span>跟单</span>
-                                </button>
+                                {isPendingSplitGroup ? null : (
+                                  <button
+                                    aria-expanded={isGroupExpanded(group.id)}
+                                    type="button"
+                                    onClick={() => toggleGroup(group.id)}
+                                  >
+                                    <Eye size={14} />
+                                    <span>明细</span>
+                                  </button>
+                                )}
+                                {todoOnly ? null : (
+                                  <button
+                                    disabled={busy}
+                                    type="button"
+                                    onClick={() => onAction(group, "materials")}
+                                  >
+                                    <ClipboardList size={14} />
+                                    <span>分析</span>
+                                  </button>
+                                )}
+                                {canShowPrimaryAction ? (
+                                  <button
+                                    disabled={busy}
+                                    type="button"
+                                    onClick={() => handlePrimaryAction(group)}
+                                  >
+                                    <RefreshCw size={14} />
+                                    <span>{purchaseWorkbenchActionLabel(primaryAction)}</span>
+                                  </button>
+                                ) : null}
                               </div>
                               {isGroupExpanded(group.id) ? (
                                 <div className="purchase-workbench-detail-table-wrap">
-                                  {group.details.length > 0 ? (
-                                    <table className="purchase-workbench-detail-table">
-                                      <thead>
-                                        <tr>
-                                          <th>物料</th>
-                                          <th>总数</th>
-                                          <th>已发</th>
-                                          <th>已入</th>
-                                        </tr>
-                                      </thead>
-                                      <tbody>
-                                        {group.details.map((detail, index) => (
-                                          <tr key={`${group.id}:${detail.id}:${index}`}>
-                                            <td>
-                                              <strong>{detail.itemName}</strong>
-                                              <span>
-                                                {[detail.partNo, detail.moldNo]
-                                                  .filter(Boolean)
-                                                  .join(" / ") || "-"}
-                                              </span>
-                                            </td>
-                                            <td>{detail.totalQuantityLabel}</td>
-                                            <td>{detail.deliveredQuantityLabel}</td>
-                                            <td>{detail.inboundQuantityLabel}</td>
-                                          </tr>
-                                        ))}
-                                      </tbody>
-                                    </table>
-                                  ) : (
-                                    <div className="purchase-workbench-detail-empty">
-                                      当前订单未同步到逐项明细，可先用物料会话继续追问。
-                                    </div>
-                                  )}
+                                  <PurchaseWorkbenchGroupDetailContent
+                                    busy={busy}
+                                    group={group}
+                                    relatedGroups={relatedGroups}
+                                    receiveSites={receiveSites}
+                                    showSplitPanel={activeSplitGroupId === group.id}
+                                    onPublishSplit={onPublishSplit}
+                                  />
                                 </div>
                               ) : null}
-                            </div>
-                          ))}
+                              </div>
+                            );
+                          })}
                         </div>
                       ) : null}
                     </section>
@@ -3929,6 +5414,65 @@ function initialGroupReceiveSites(
   );
 }
 
+function taskGroupEffectiveDetails(group: Record<string, unknown>, allDetails: Record<string, unknown>[]) {
+  const indexes = Array.isArray(group.detailIndexes)
+    ? group.detailIndexes
+    : allDetails.map((_, index) => index);
+  const groupDetails = getRecordArray(group.details);
+  if (groupDetails.length > 0) {
+    return groupDetails;
+  }
+  return indexes
+    .map((value) => {
+      const index = Number(value);
+      return Number.isInteger(index) && index >= 0 && index < allDetails.length ? allDetails[index] : null;
+    })
+    .filter((item): item is Record<string, unknown> => Boolean(item));
+}
+
+function buyerTaskGroupDetailsWithReceiveSite(
+  group: Record<string, unknown>,
+  allDetails: Record<string, unknown>[],
+  receiveSiteOption: BuyerTaskReceiveSiteOption,
+) {
+  return taskGroupEffectiveDetails(group, allDetails).map((detail) => ({
+    ...detail,
+    receiveSiteId: receiveSiteOption.receiveSiteId,
+    receiveSiteName: receiveSiteOption.receiveSiteName,
+    receiveSiteType: receiveSiteOption.receiveSiteType,
+    receiveAddressSnapshot: receiveSiteOption.receiveAddressSnapshot ?? receiveSiteOption.receiveSiteName,
+  }));
+}
+
+function buildBuyerTaskPublishGroups(
+  task: BuyerProcurementTask,
+  groupReceiveSites: Record<string, string>,
+  receiveSiteOptions: BuyerTaskReceiveSiteOption[],
+) {
+  const details = taskDetails(task);
+  return taskSplitGroups(task).map((group, groupIndex) => {
+    const groupKey = splitGroupKey(group, groupIndex);
+    const receiveSiteOption = selectedReceiveSite(
+      groupReceiveSites[groupKey] ?? receiveSiteValueFromGroup(group, receiveSiteOptions),
+      receiveSiteOptions,
+    );
+    return {
+      groupKey: group.groupKey ?? groupKey,
+      groupName: group.groupName ?? splitGroupName(group, groupIndex),
+      detailIndexes: Array.isArray(group.detailIndexes)
+        ? group.detailIndexes
+        : details.map((_, index) => index),
+      details: buyerTaskGroupDetailsWithReceiveSite(group, details, receiveSiteOption),
+      receiveSiteId: receiveSiteOption.receiveSiteId,
+      receiveSiteName: receiveSiteOption.receiveSiteName,
+      receiveSiteType: receiveSiteOption.receiveSiteType,
+      receiveAddressSnapshot: receiveSiteOption.receiveAddressSnapshot ?? receiveSiteOption.receiveSiteName,
+      quoteTtlHours: task.quoteTtlHours,
+      replyTimeoutMinutes: task.replyTimeoutMinutes,
+    };
+  });
+}
+
 function BuyerProcurementTaskPanel({
   busy,
   receiveSites,
@@ -4053,7 +5597,7 @@ function BuyerProcurementTaskPanel({
           <ClipboardList size={17} />
         </div>
         <div>
-          <strong>{task.orderNo ?? task.requestNo ?? "待拆单采购任务"}</strong>
+          <strong>{buyerTaskDisplayLabel(task)}</strong>
           <span>{isPublished ? "询价已发布" : "待确认固定分组与收货地区"}</span>
         </div>
       </div>
@@ -4191,12 +5735,16 @@ export function SessionConversation({
   events,
   sessionState,
   defaultOpenPurchaseWorkbench = false,
+  todoOnly = false,
+  onSessionEventsRefresh,
 }: {
   sessionId: string;
   events: StandardEvent[];
   connectionStatus: string;
   sessionState?: Record<string, unknown>;
   defaultOpenPurchaseWorkbench?: boolean;
+  todoOnly?: boolean;
+  onSessionEventsRefresh?: () => Promise<void> | void;
 }) {
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -4204,6 +5752,7 @@ export function SessionConversation({
   const [designSheetType, setDesignSheetType] = useState<DesignUploadSheetType>("hardware");
   const [pendingAttachments, setPendingAttachments] = useState<AttachmentRef[]>([]);
   const [localMessages, setLocalMessages] = useState<ChatMessage[]>([]);
+  const [workflowToast, setWorkflowToast] = useState<WorkflowToast | null>(null);
   const [receiveSiteForms, setReceiveSiteForms] = useState<Record<string, ReceiveSiteAssignment>>({});
   const [supplierForm, setSupplierForm] = useState<SupplierResponseInput | null>(null);
   const [workflowSubmitting, setWorkflowSubmitting] = useState(false);
@@ -4305,6 +5854,15 @@ export function SessionConversation({
     [approvalProfile, effectiveSessionState],
   );
 
+  function refreshSessionEventsAfterAction(title: string) {
+    return Promise.resolve(onSessionEventsRefresh?.()).catch((error: unknown) => {
+      appendLocalAssistantMessage(
+        error instanceof Error ? `操作已提交，但页面刷新失败：${error.message}` : "操作已提交，但页面刷新失败。",
+        title,
+      );
+    });
+  }
+
   useEffect(() => {
     let cancelled = false;
     if (!canShowPurchaseWorkbench) {
@@ -4354,7 +5912,7 @@ export function SessionConversation({
 
   useEffect(() => {
     let cancelled = false;
-    if (!capability.buyerTasks) {
+    if (!canShowPurchaseWorkbench) {
       setBuyerReceiveSites(BUYER_RECEIVE_SITE_FALLBACKS);
       return () => {
         cancelled = true;
@@ -4378,7 +5936,7 @@ export function SessionConversation({
     return () => {
       cancelled = true;
     };
-  }, [capability.buyerTasks, sessionId]);
+  }, [canShowPurchaseWorkbench, sessionId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -4427,6 +5985,10 @@ export function SessionConversation({
     () => completedDesignImportIdempotencyKeys(events, effectiveSessionState),
     [events, effectiveSessionState],
   );
+  const designUploadPreviews = useMemo(
+    () => designUploadPreviewMap(events, effectiveSessionState),
+    [events, effectiveSessionState],
+  );
   const receiveSiteGroups = useMemo(() => latestReceiveSitePrompt(events), [events]);
   const supplierPrompt = useMemo(() => latestSupplierPrompt(events), [events]);
   const supplierOrderSession = useMemo(
@@ -4469,10 +6031,17 @@ export function SessionConversation({
         messages,
         supplierOrderSession,
         supplierOrderTimelineItems,
-        [],
+        buyerQuoteTimelineItems,
         [],
       ),
-    [messages, supplierOrderSession, supplierOrderTimelineItems],
+    [buyerQuoteTimelineItems, messages, supplierOrderSession, supplierOrderTimelineItems],
+  );
+  const visibleTimelineItems = useMemo(
+    () =>
+      todoOnly
+        ? timelineItems.filter((item) => item.kind !== "message" || isSilentApprovalDetailMessage(item.message))
+        : timelineItems,
+    [timelineItems, todoOnly],
   );
   const messagesScrollKey = useMemo(() => {
     const messageKey = messages
@@ -4508,6 +6077,25 @@ export function SessionConversation({
       },
     ]);
   }
+
+  function showWorkflowToast(title: string, step: string, content: string) {
+    setWorkflowToast({
+      id: `workflow-toast:${Date.now()}`,
+      title,
+      step,
+      content,
+    });
+  }
+
+  useEffect(() => {
+    if (!workflowToast) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setWorkflowToast((current) => (current?.id === workflowToast.id ? null : current));
+    }, 5200);
+    return () => window.clearTimeout(timer);
+  }, [workflowToast]);
 
   function getInteractionState(interaction?: InteractionRequest): InteractionState | undefined {
     if (!interaction) {
@@ -4633,6 +6221,7 @@ export function SessionConversation({
       .then(() => {
         touchSession(sessionId);
         setApprovalBootstrapReady(true);
+        return refreshSessionEventsAfterAction("审批待办");
       })
       .catch((error: unknown) => {
         setApprovalBootstrapReady(true);
@@ -4642,7 +6231,7 @@ export function SessionConversation({
         );
       })
       .finally(() => setWorkflowSubmitting(false));
-  }, [approvalBootstrapEnabled, effectiveRoleResidentKey, sessionId]);
+  }, [approvalBootstrapEnabled, effectiveRoleResidentKey, onSessionEventsRefresh, sessionId, touchSession]);
 
   useEffect(() => {
     const stream = messageStreamRef.current;
@@ -4843,7 +6432,10 @@ export function SessionConversation({
     }
     setWorkflowSubmitting(true);
     void bootstrapProcurementApproval(sessionId)
-      .then(() => touchSession(sessionId))
+      .then(() => {
+        touchSession(sessionId);
+        return refreshSessionEventsAfterAction("审批待办");
+      })
       .catch((error: unknown) => {
         appendLocalAssistantMessage(
           error instanceof Error ? error.message : "审批待办刷新失败",
@@ -4857,7 +6449,10 @@ export function SessionConversation({
     approvalDetailOpenAfterSeqRef.current = events.reduce((maxSeq, event) => Math.max(maxSeq, event.seq), 0);
     setWorkflowSubmitting(true);
     void openProcurementApprovalDetail(sessionId, approvalOpenPayload(row))
-      .then(() => touchSession(sessionId))
+      .then(() => {
+        touchSession(sessionId);
+        return refreshSessionEventsAfterAction("审批待办");
+      })
       .catch((error: unknown) => {
         appendLocalAssistantMessage(
           error instanceof Error ? error.message : "审批详情打开失败",
@@ -4903,9 +6498,14 @@ export function SessionConversation({
         if (actionType !== "procurement.approval.detail.open") {
           setSubmittedInteractionKeys((current) => new Set(current).add(interactionKey));
         }
+        if (actionType === "procurement.approval.detail.open") {
+          touchSession(sessionId);
+          return refreshSessionEventsAfterAction("审批待办");
+        }
         if (actionType === "procurement.approval.action") {
           touchSession(sessionId);
         }
+        return undefined;
       })
       .catch((error: unknown) => {
         appendLocalAssistantMessage(
@@ -4975,8 +6575,11 @@ export function SessionConversation({
       replyTimeoutMinutes: task.replyTimeoutMinutes,
     })
       .then((result) => {
+        const feedback = buyerTaskPublishMessage(task, result);
+        const nextStep = buyerTaskPublishStep(result);
         setLocallyPublishedBuyerTaskIds((current) => new Set(current).add(task.id));
-        appendLocalAssistantMessage(buyerTaskPublishMessage(task, result), "采购分流");
+        appendLocalAssistantMessage(feedback, "采购分流");
+        showWorkflowToast("拆单已提交", nextStep, feedback);
         touchSession(sessionId);
       })
       .catch((error: unknown) => {
@@ -4989,7 +6592,19 @@ export function SessionConversation({
   }
 
   return (
-    <section className="chat-window">
+    <section className={todoOnly ? "chat-window todo-only" : "chat-window"}>
+      {workflowToast ? (
+        <div aria-live="polite" className="procurement-toast" role="status">
+          <span className="procurement-toast-icon">
+            <Check size={16} />
+          </span>
+          <div>
+            <strong>{workflowToast.title}</strong>
+            <span className="procurement-toast-step">{workflowToast.step}</span>
+            <span>{workflowToast.content}</span>
+          </div>
+        </div>
+      ) : null}
       <div className="message-stream" ref={messageStreamRef}>
         {effectiveRoleResidentKey ? (
           <section className="role-session-context" data-layout={roleWorkbench.layout}>
@@ -5024,8 +6639,11 @@ export function SessionConversation({
             busy={workflowSubmitting}
             error={purchaseWorkbenchError}
             loading={purchaseWorkbenchLoading}
+            receiveSites={buyerReceiveSites}
             snapshot={purchaseWorkbenchSnapshot}
+            todoOnly={todoOnly}
             onAction={openPurchaseWorkbenchChat}
+            onPublishSplit={publishBuyerTaskInquiry}
             onRefresh={refreshPurchaseWorkbench}
           />
         ) : null}
@@ -5037,7 +6655,7 @@ export function SessionConversation({
             onRefresh={refreshApprovalInbox}
           />
         ) : null}
-        {timelineItems.map((item) =>
+        {visibleTimelineItems.map((item) =>
           item.kind === "message" && isSilentApprovalDetailMessage(item.message) ? (
             <AiRichMessage
               content={item.message.content}
@@ -5063,23 +6681,31 @@ export function SessionConversation({
                 {item.message.role === "assistant" ? <Bot size={17} /> : <UserRound size={17} />}
               </div>
               <div className="message-bubble" data-role={item.message.role}>
-                <AiRichMessage
-                  content={item.message.content}
-                  interaction={item.message.interaction}
-                  interactionState={getInteractionState(item.message.interaction)}
-                  autoOpenApprovalDialog={
-                    approvalDetailOpenAfterSeqRef.current !== null &&
-                    (item.message.seq ?? 0) > approvalDetailOpenAfterSeqRef.current
-                  }
-                  meta={item.message.meta}
-                  metrics={item.message.metrics}
-                  reasoningContent={item.message.reasoningContent}
-                  role={item.message.role}
-                  streaming={item.message.streaming}
-                  uiActions={item.message.uiActions}
-                  widgets={item.message.widgets}
-                  onInteractionSubmit={handleInteractionSubmit}
-                />
+                {(() => {
+                  const designPreview = designUploadPreviewForMessage(item.message, designUploadPreviews);
+                  return (
+                    <AiRichMessage
+                      content={item.message.content}
+                      interaction={item.message.interaction}
+                      interactionState={getInteractionState(item.message.interaction)}
+                      autoOpenApprovalDialog={
+                        approvalDetailOpenAfterSeqRef.current !== null &&
+                        (item.message.seq ?? 0) > approvalDetailOpenAfterSeqRef.current
+                      }
+                      beforeInteraction={
+                        designPreview ? <DesignUploadFilePreview preview={designPreview} /> : undefined
+                      }
+                      meta={item.message.meta}
+                      metrics={item.message.metrics}
+                      reasoningContent={item.message.reasoningContent}
+                      role={item.message.role}
+                      streaming={item.message.streaming}
+                      uiActions={item.message.uiActions}
+                      widgets={item.message.widgets}
+                      onInteractionSubmit={handleInteractionSubmit}
+                    />
+                  );
+                })()}
               </div>
             </article>
           ) : item.kind === "supplier-order" ? (
@@ -5269,8 +6895,19 @@ export function SessionConversation({
             </button>
           </div>
         </section>
-      ) : null}
+        ) : null}
       </div>
+
+      {todoOnly && localMessages.length > 0 ? (
+        <div className="todo-notice-list">
+          {localMessages.map((message) => (
+            <div className="todo-notice" key={message.id}>
+              <strong>{message.meta}</strong>
+              <span>{message.content}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
 
       {selectedBuyerQuote ? (
         <BuyerQuoteDetailDialog
@@ -5281,6 +6918,7 @@ export function SessionConversation({
         />
       ) : null}
 
+      {todoOnly ? null : (
       <form className="chat-input-bar" onSubmit={handleSubmit}>
         {pendingAttachments.length > 0 ? (
           <div className="composer-attachments">
@@ -5365,6 +7003,7 @@ export function SessionConversation({
           </button>
         </div>
       </form>
+      )}
     </section>
   );
 }

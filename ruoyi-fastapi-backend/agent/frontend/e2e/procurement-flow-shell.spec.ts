@@ -30,6 +30,7 @@ class ProcurementMockApi {
   uploadBodies: string[] = [];
   messageBodies: Record<string, unknown>[] = [];
   approvalActions: Record<string, unknown>[] = [];
+  buyerTaskPublishBodies: Record<string, unknown>[] = [];
 
   setSession(session: SessionFixture) {
     this.sessions.set(session.session_id, session);
@@ -192,7 +193,15 @@ class ProcurementMockApi {
       return;
     }
 
+    if (request.method === "GET" && url.pathname === "/api/procurement/purchase-orders") {
+      this.json(response, []);
+      return;
+    }
+
     if (request.method === "POST" && url.pathname.includes("/procurement/buyer-tasks/")) {
+      if (url.pathname.endsWith("/publish-inquiry")) {
+        this.buyerTaskPublishBodies.push(await this.readJson(request));
+      }
       this.json(response, {
         task: { id: "buyer-task-e2e", status: "inquiry_published" },
         orders: [{ id: "order-e2e", orderNo: "PO-E2E-001", status: "published", payload: {} }],
@@ -491,6 +500,31 @@ test.describe("ERP 当前状态轻量审批壳", () => {
         ],
       }),
     );
+    mockApi.setSession(
+      sessionFixture("purchase-staff-e2e", "purchase_staff", {
+        sessionKind: "purchase_staff_resident",
+        buyer_procurement_tasks: [
+          {
+            id: "purchase-staff-task-e2e",
+            status: "pending_split",
+            externalRequestId: "REQ-E2E-STAFF",
+            details: [
+              { materialName: "模架板", specification: "500L*400W*60T", quantity: 1, partNo: "DIE-01" },
+              { materialName: "模架板", specification: "500L*400W*60T", quantity: 1, partNo: "DIE-01" },
+              { materialName: "冲头", specification: "80L*70W*50T", quantity: 1, partNo: "PU-01" },
+              { materialName: "冲头", specification: "80L*70W*50T", quantity: 1, partNo: "PU-01" },
+            ],
+            splitGroups: [
+              { groupKey: "mold-base", groupName: "模架", detailIndexes: [0, 1] },
+              { groupKey: "parts", groupName: "零件", detailIndexes: [2, 3] },
+            ],
+            candidateSuppliers: [{ supplierCode: "S002", supplierName: "供应商B" }],
+            quoteTtlHours: 24,
+            replyTimeoutMinutes: 60,
+          },
+        ],
+      }),
+    );
     await mockApi.start();
   });
 
@@ -562,9 +596,26 @@ test.describe("ERP 当前状态轻量审批壳", () => {
 
     await gotoRoleSession(page.goto.bind(page), "buyer-e2e", "buyer");
     await expect(page.locator(".approval-current-panel")).toHaveCount(0);
-    await page.getByRole("button", { name: /PR-E2E-PURCHASE/ }).click();
-    await expect(page.getByText("待确认固定分组与收货地区")).toBeVisible();
-    await expect(page.getByRole("button", { name: /确认拆单并发布询价/ })).toBeVisible();
+    await page.getByRole("button", { name: "采购工作台" }).click();
+    const buyerTaskOrder = page.locator(".purchase-workbench-order").filter({ hasText: "PR-E2E-PURCHASE" });
+    const buyerTaskGroup = buyerTaskOrder.locator(".purchase-workbench-group").first();
+    await expect(buyerTaskGroup).toContainText("待拆单");
+    await buyerTaskGroup.getByRole("button", { name: /拆单处理/ }).click();
+    await expect(buyerTaskGroup.locator(".purchase-workbench-split-card")).toBeVisible();
+    await expect(buyerTaskGroup.locator(".purchase-workbench-focus")).toHaveCount(0);
+    await expect(buyerTaskGroup.getByRole("radiogroup", { name: /收货地区/ })).toBeVisible();
+    await buyerTaskGroup.getByRole("button", { name: /确认拆单，按ERP规则询价\/派单/ }).click();
+    await expect.poll(() => mockApi.buyerTaskPublishBodies.length).toBe(1);
+    await expect(page.locator(".procurement-toast")).toContainText("拆单已提交");
+    await expect(page.locator(".procurement-toast")).toContainText("当前进入步骤：自动询价/供应商报价");
+    expect(mockApi.buyerTaskPublishBodies[0]).toEqual(
+      expect.objectContaining({
+        groups: expect.arrayContaining([
+          expect.objectContaining({ receiveSiteName: "青岛" }),
+        ]),
+      }),
+    );
+    await expect(page.locator(".buyer-task-card")).toHaveCount(0);
 
     expect(mockApi.approvalActions).toEqual(
       expect.arrayContaining([
@@ -572,5 +623,39 @@ test.describe("ERP 当前状态轻量审批壳", () => {
         expect.objectContaining({ action: "approve", requestId: "362" }),
       ]),
     );
+  });
+
+  test("采购人员别名也能打开采购工作台并处理待拆单任务", async ({ page }) => {
+    await gotoRoleSession(page.goto.bind(page), "purchase-staff-e2e", "purchase_staff");
+
+    await expect(page.getByRole("button", { name: "采购工作台" })).toBeVisible();
+    await expect(page.locator(".purchase-workbench-panel")).toBeVisible();
+    await expect(page.locator(".purchase-workbench-panel")).toContainText("REQ-E2E-STAFF");
+    await expect(page.locator(".purchase-workbench-panel")).toContainText("待拆单");
+    const buyerTaskOrder = page.locator(".purchase-workbench-order").filter({ hasText: "REQ-E2E-STAFF" });
+    await expect(buyerTaskOrder.locator(".purchase-workbench-group")).toHaveCount(1);
+    const buyerTaskGroup = buyerTaskOrder.locator(".purchase-workbench-group").first();
+    await expect(buyerTaskGroup).toContainText("2个固定分组");
+    await expect(buyerTaskGroup).toContainText("2条明细");
+    await expect(buyerTaskGroup.getByRole("button", { name: /^明细$/ })).toHaveCount(0);
+    await buyerTaskGroup.getByRole("button", { name: /拆单处理/ }).click();
+    const splitCard = buyerTaskGroup.locator(".purchase-workbench-split-card");
+    await expect(splitCard).toBeVisible();
+    await expect(buyerTaskGroup.locator(".purchase-workbench-focus")).toHaveCount(0);
+    await expect(splitCard).toContainText("明细");
+    await expect(splitCard).toContainText("2 条");
+    await expect(splitCard).toContainText("固定分组");
+    await expect(splitCard).toContainText("2 个");
+    await expect(splitCard).toContainText("模架");
+    await expect(splitCard).toContainText("零件");
+    await expect(splitCard.locator(".purchase-workbench-split-group").filter({ hasText: "模架" })).toContainText("1 条明细");
+    await expect(splitCard.locator(".purchase-workbench-split-group").filter({ hasText: "零件" })).toContainText("1 条明细");
+    await expect(splitCard.getByRole("radiogroup", { name: /收货地区/ })).toHaveCount(2);
+    await expect(buyerTaskGroup.getByRole("button", { name: /确认拆单，按ERP规则询价\/派单/ })).toBeVisible();
+    await buyerTaskGroup.getByRole("button", { name: /确认拆单，按ERP规则询价\/派单/ }).click();
+    await expect.poll(() => mockApi.buyerTaskPublishBodies.length).toBe(1);
+    await expect(page.locator(".procurement-toast")).toContainText("拆单已提交");
+    await expect(page.locator(".procurement-toast")).toContainText("当前进入步骤：自动询价/供应商报价");
+    await expect(page.locator(".buyer-task-card")).toHaveCount(0);
   });
 });

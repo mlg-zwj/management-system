@@ -9,10 +9,11 @@ from backend.app.config.settings import Settings
 from backend.app.db.models.user import User
 from backend.app.services.buyer_procurement_tasks import (
     BuyerProcurementTaskService,
-    _receive_sites_by_erp_group_key,
     _normalize_intake_payload,
+    _receive_sites_by_erp_group_key,
 )
 from backend.app.services.session_state import SessionSnapshot
+from backend.app.workflow.procurement.client import ProcurementApiError
 
 
 class _FakeSessionState:
@@ -156,6 +157,110 @@ class _FakeErpClient:
             "order": {"orders": [{"orderId": 8801, "orderNo": "PO202606100001"}]},
             "updated": ["dispatch.accept_pending"],
         }
+
+
+class _AlreadySplitErpClient(_FakeErpClient):
+    def get_split_detail(self, request_id: int) -> dict[str, Any]:
+        self.split_detail_request_id = request_id
+        raise ProcurementApiError(
+            "GET",
+            f"/purchase/workbench/split/{request_id}",
+            200,
+            "当前申请没有可拆单明细",
+        )
+
+    def confirm_split(self, payload: dict[str, Any]) -> dict[str, Any]:
+        raise AssertionError("already split requests should not submit split again")
+
+    def list_decisions(self) -> dict[str, Any]:
+        return {
+            "data": [
+                {
+                    "groupId": 601,
+                    "groupNo": "PG20260612001",
+                    "requestId": 202,
+                    "requestNo": "PR-4",
+                    "bizType": "steel_plate",
+                    "categoryName": "钢料",
+                    "receiveSiteId": 1,
+                    "receiveSiteName": "青岛",
+                    "receiveSiteType": "factory",
+                }
+            ]
+        }
+
+    def get_decision(self, group_id: int) -> dict[str, Any]:
+        assert group_id == 601
+        return {
+            "groupId": 601,
+            "groupNo": "PG20260612001",
+            "requestId": 202,
+            "requestNo": "PR-4",
+            "categoryName": "钢料",
+            "details": [],
+        }
+
+
+class _StaleOrderedErpClient(_FakeErpClient):
+    def get_split_detail(self, request_id: int) -> dict[str, Any]:
+        self.split_detail_request_id = request_id
+        raise ProcurementApiError(
+            "GET",
+            f"/purchase/workbench/split/{request_id}",
+            200,
+            "当前申请没有可拆单明细",
+        )
+
+    def confirm_split(self, payload: dict[str, Any]) -> dict[str, Any]:
+        raise AssertionError("stale tasks should not submit split again")
+
+    def list_decisions(self) -> dict[str, Any]:
+        return {
+            "data": [
+                {
+                    "groupId": 701,
+                    "groupNo": "PG20260612001",
+                    "requestId": 321,
+                    "requestNo": "PR20260612160955",
+                    "moldNo": "M250238-P4",
+                    "categoryName": "模架",
+                    "bizType": "steel_plate",
+                    "groupStatus": "ordered",
+                    "orderNo": "PO20260612001",
+                    "receiveSiteId": 1,
+                    "receiveSiteName": "青岛",
+                    "receiveSiteType": "factory",
+                },
+                {
+                    "groupId": 702,
+                    "groupNo": "PG20260612002",
+                    "requestId": 321,
+                    "requestNo": "PR20260612160955",
+                    "moldNo": "M250238-P4",
+                    "categoryName": "零件",
+                    "bizType": "steel_plate",
+                    "groupStatus": "ordered",
+                    "orderNo": "PO20260612002",
+                    "receiveSiteId": 1,
+                    "receiveSiteName": "青岛",
+                    "receiveSiteType": "factory",
+                },
+            ]
+        }
+
+    def get_decision(self, group_id: int) -> dict[str, Any]:
+        return {
+            "groupId": group_id,
+            "requestId": 321,
+            "details": [],
+        }
+
+    def preview_decision_route(
+        self,
+        group_id: int,
+        supplier_ids: list[int] | None = None,
+    ) -> dict[str, Any]:
+        raise AssertionError("ordered groups should not preview decision routes")
 
 
 class _FakeScalarResult:
@@ -387,6 +492,28 @@ async def test_create_from_external_payload_is_idempotent_by_request_key() -> No
 
 
 @pytest.mark.anyio
+async def test_request_id_only_pending_split_task_stays_visible_for_buyer() -> None:
+    session_state = _FakeSessionState()
+    event_store = _FakeEventStore()
+    service = _service(session_state, event_store)
+    settings = Settings(ENV="dev")
+
+    created = await service.create_from_external_payload(
+        {
+            "requestId": 348,
+            "details": [{"materialName": "零件A", "quantity": 1}],
+        },
+        settings=settings,
+    )
+
+    tasks = session_state.snapshot.state["buyer_procurement_tasks"]
+    assert created["task"]["externalRequestId"] == "348"
+    assert session_state.snapshot.state["status"] == "purchase_user_resident_active"
+    assert len(tasks) == 1
+    assert tasks[0]["id"] == created["task"]["id"]
+
+
+@pytest.mark.anyio
 async def test_publish_inquiry_removes_task_from_active_workbench() -> None:
     session_state = _FakeSessionState()
     event_store = _FakeEventStore()
@@ -418,6 +545,14 @@ async def test_publish_inquiry_removes_task_from_active_workbench() -> None:
             "groups": [
                 {
                     "groupKey": "group-1",
+                    "details": [
+                        {
+                            "requestDetailId": 21,
+                            "materialName": "零件B",
+                            "specification": "20x30",
+                            "quantity": 1,
+                        }
+                    ],
                     "receiveSiteId": 1,
                     "receiveSiteName": "青岛",
                     "receiveSiteType": "factory",
@@ -461,6 +596,159 @@ async def test_publish_inquiry_removes_task_from_active_workbench() -> None:
         "workflow.buyer.procurement_task_updated",
         "workflow.buyer.inquiry_publish_confirmed",
     ]
+
+
+@pytest.mark.anyio
+async def test_publish_inquiry_recovers_existing_erp_split_when_no_pending_details() -> None:
+    session_state = _FakeSessionState()
+    event_store = _FakeEventStore()
+    procurement_orders = _FakeProcurementOrders()
+    erp_client = _AlreadySplitErpClient()
+    service = _service(
+        session_state,
+        event_store,
+        procurement_orders=procurement_orders,
+        erp_client=erp_client,
+    )
+    settings = Settings(ENV="dev", PROCUREMENT_BASE_URL="http://erp.test")
+
+    created = await service.create_from_external_payload(
+        {
+            "requestKey": "purchase-approved:PR-4",
+            "requestId": 202,
+            "requestNo": "PR-4",
+            "details": [{"materialName": "零件B", "quantity": 1}],
+            "suppliers": [{"supplierCode": "S01", "supplierName": "供应商一"}],
+        },
+        settings=settings,
+    )
+
+    result = await service.publish_inquiry(
+        task_id=created["task"]["id"],
+        actor_user_id=session_state.owner.id,
+        payload={
+            "groups": [
+                {
+                    "groupKey": "group-1",
+                    "details": [
+                        {
+                            "requestDetailId": 21,
+                            "materialName": "零件B",
+                            "specification": "20x30",
+                            "quantity": 1,
+                        }
+                    ],
+                    "receiveSiteId": 1,
+                    "receiveSiteName": "青岛",
+                    "receiveSiteType": "factory",
+                    "receiveAddressSnapshot": "青岛",
+                }
+            ]
+        },
+        erp_token="erp-token",
+        settings=settings,
+    )
+
+    assert result is not None
+    assert erp_client.split_detail_request_id == 202
+    assert procurement_orders.payloads[0]["externalOrderId"] == "601"
+    assert procurement_orders.payloads[0]["orderNo"] == "PR-4-PG20260612001"
+    assert procurement_orders.payloads[0]["details"][0]["requestDetailId"] == 21
+    assert procurement_orders.payloads[0]["details"][0]["quantity"] == 1
+    assert result["erpSplit"]["groupCount"] == 1
+    assert result["erpSplit"]["groups"][0]["groupId"] == 601
+    history = session_state.snapshot.state["buyer_procurement_task_history"]
+    assert history[0]["status"] == "inquiry_published"
+    assert history[0]["publishResult"]["erpSplit"]["groupCount"] == 1
+
+
+@pytest.mark.anyio
+async def test_publish_inquiry_resolves_stale_request_id_by_mold_and_skips_ordered_groups() -> None:
+    session_state = _FakeSessionState()
+    event_store = _FakeEventStore()
+    procurement_orders = _FakeProcurementOrders()
+    erp_client = _StaleOrderedErpClient()
+    service = _service(
+        session_state,
+        event_store,
+        procurement_orders=procurement_orders,
+        erp_client=erp_client,
+    )
+    settings = Settings(ENV="dev", PROCUREMENT_BASE_URL="http://erp.test")
+
+    created = await service.create_from_external_payload(
+        {
+            "requestKey": "purchase-approval:316",
+            "requestId": 316,
+            "requestNo": "PR20260612083226",
+            "orderNo": "PR20260612083226",
+            "details": [
+                {
+                    "requestDetailId": 31,
+                    "materialName": "下模板",
+                    "quantity": 1,
+                    "moldNo": "M250238-P4",
+                }
+            ],
+            "suppliers": [{"supplierCode": "S01", "supplierName": "供应商一"}],
+        },
+        settings=settings,
+    )
+
+    result = await service.publish_inquiry(
+        task_id=created["task"]["id"],
+        actor_user_id=session_state.owner.id,
+        payload={
+            "groups": [
+                {
+                    "groupKey": "frame",
+                    "groupName": "模架",
+                    "categoryName": "模架",
+                    "details": [
+                        {
+                            "requestDetailId": 31,
+                            "materialName": "下模板",
+                            "quantity": 1,
+                            "moldNo": "M250238-P4",
+                        }
+                    ],
+                    "receiveSiteId": 1,
+                    "receiveSiteName": "青岛",
+                    "receiveSiteType": "factory",
+                    "receiveAddressSnapshot": "青岛",
+                },
+                {
+                    "groupKey": "parts",
+                    "groupName": "零件",
+                    "categoryName": "零件",
+                    "details": [
+                        {
+                            "requestDetailId": 32,
+                            "materialName": "冲头",
+                            "quantity": 1,
+                            "moldNo": "M250238-P4",
+                        }
+                    ],
+                    "receiveSiteId": 1,
+                    "receiveSiteName": "青岛",
+                    "receiveSiteType": "factory",
+                    "receiveAddressSnapshot": "青岛",
+                },
+            ]
+        },
+        erp_token="erp-token",
+        settings=settings,
+    )
+
+    assert result is not None
+    assert erp_client.split_detail_request_id == 316
+    assert procurement_orders.payloads == []
+    assert result["erpSplit"]["requestId"] == 321
+    assert result["routePreviews"][0]["routeStatus"] == "already_ordered"
+    assert result["routePreviews"][1]["routeStatus"] == "already_ordered"
+    assert session_state.snapshot.state["buyer_procurement_tasks"] == []
+    history = session_state.snapshot.state["buyer_procurement_task_history"]
+    assert history[0]["status"] == "route_resolved"
 
 
 @pytest.mark.anyio

@@ -463,16 +463,32 @@ class BuyerProcurementTaskService:
             raise ValueError("当前采购任务缺少 ERP requestId，不能提交真实拆单。")
 
         client = self._erp_client_factory(base_url, token, ERP_SPLIT_TIMEOUT_SECONDS)
+        split_detail: dict[str, Any] | None = None
+        assignments: list[dict[str, Any]] = []
+        confirm_payload: dict[str, Any] = {"requestId": request_id, "assignments": assignments}
         try:
             split_detail = await asyncio.to_thread(client.get_split_detail, request_id)
             assignments = _erp_split_assignments(split_detail, groups)
             confirm_payload = {"requestId": request_id, "assignments": assignments}
             split_result = await asyncio.to_thread(client.confirm_split, confirm_payload)
         except ProcurementApiError as exc:
+            if _is_no_split_detail_error(exc.message):
+                recovered_split = await self._recover_existing_erp_split(
+                    client=client,
+                    task=task,
+                    request_id=request_id,
+                    requested_groups=groups,
+                    assignments=assignments,
+                    reason=exc.message,
+                )
+                if recovered_split is not None:
+                    return recovered_split
             raise ValueError(f"ERP 拆单提交失败：{exc.message}") from exc
         except Exception as exc:
             raise ValueError(f"ERP 拆单提交失败：{exc}") from exc
 
+        if split_detail is None:
+            raise ValueError("ERP 拆单提交失败：未返回拆单明细。")
         return {
             "requestId": request_id,
             "detail": split_detail,
@@ -480,6 +496,97 @@ class BuyerProcurementTaskService:
             "result": split_result,
             "summary": _erp_split_summary(
                 request_id=request_id,
+                assignments=assignments,
+                split_result=split_result,
+            ),
+        }
+
+    async def _recover_existing_erp_split(
+        self,
+        *,
+        client: Any,
+        task: dict[str, Any],
+        request_id: int,
+        requested_groups: list[dict[str, Any]],
+        assignments: list[dict[str, Any]],
+        reason: str,
+    ) -> dict[str, Any] | None:
+        try:
+            decision_payload = await asyncio.to_thread(client.list_decisions)
+        except Exception:
+            return None
+
+        decision_rows = _decision_rows_from_payload(decision_payload)
+        request_rows = [
+            row
+            for row in decision_rows
+            if _decision_row_request_id(row) == request_id
+        ]
+        recovered_request_id = request_id
+        if not request_rows:
+            request_rows = _matching_decision_rows_for_task(decision_rows, task)
+            recovered_request_id = (
+                _decision_row_request_id(request_rows[0]) if request_rows else request_id
+            ) or request_id
+        if not request_rows:
+            return None
+
+        erp_groups: list[dict[str, Any]] = []
+        result_groups: list[dict[str, Any]] = []
+        fallback_groups = _fallback_requested_split_groups(task, requested_groups)
+        for index, row in enumerate(request_rows, start=1):
+            group_id = _int_or_none(
+                _first_non_empty(row, "groupId", "group_id", "splitGroupId", "split_group_id", "id")
+            )
+            if group_id is None:
+                continue
+            group_no = _str_or_none(_first_non_empty(row, "groupNo", "group_no"))
+            fallback_group = _matching_fallback_group(row, fallback_groups, index)
+            try:
+                detail_payload = await asyncio.to_thread(client.get_decision, group_id)
+            except Exception:
+                detail_payload = {}
+            group = _existing_erp_group_from_decision(
+                row=row,
+                detail_payload=_dict(detail_payload),
+                requested_group=fallback_group,
+                index=index,
+            )
+            if not _list_dicts(group.get("details")):
+                continue
+            erp_groups.append(group)
+            result_groups.append({"groupId": group_id, "groupNo": group_no})
+
+        if not erp_groups:
+            return None
+
+        split_detail = {
+            "requestId": recovered_request_id,
+            "originalRequestId": request_id if recovered_request_id != request_id else None,
+            "pendingDetails": [
+                detail
+                for group in erp_groups
+                for detail in _list_dicts(group.get("details"))
+            ],
+            "groups": erp_groups,
+            "alreadyConfirmed": True,
+            "recoverReason": reason,
+        }
+        split_result = {
+            "requestId": recovered_request_id,
+            "originalRequestId": request_id if recovered_request_id != request_id else None,
+            "groupCount": len(result_groups),
+            "groups": result_groups,
+            "alreadyConfirmed": True,
+            "recoverReason": reason,
+        }
+        return {
+            "requestId": recovered_request_id,
+            "detail": split_detail,
+            "payload": {"requestId": recovered_request_id, "assignments": assignments},
+            "result": split_result,
+            "summary": _erp_split_summary(
+                request_id=recovered_request_id,
                 assignments=assignments,
                 split_result=split_result,
             ),
@@ -504,6 +611,11 @@ class BuyerProcurementTaskService:
             if group_id is None:
                 continue
             group_no = _str_or_none(_first_non_empty(group, "erpSplitGroupNo", "groupNo", "groupName"))
+            if _group_already_ordered(group):
+                preview_payload = _already_ordered_route_preview(group, group_id=group_id, group_no=group_no)
+                group["erpRoutePreview"] = preview_payload
+                route_previews.append(preview_payload)
+                continue
             supplier_ids = _supplier_ids_from_group(group)
             try:
                 preview = await asyncio.to_thread(
@@ -976,7 +1088,7 @@ def _inquiry_groups_from_erp_split(
         group_key = _str_or_none(erp_group.get("groupKey"))
         if not group_key:
             continue
-        detail_ids = [_int_or_none(value) for value in _list_values(erp_group.get("detailIds"))]
+        detail_ids = [_int_or_none(value) for value in _erp_group_detail_ids(erp_group)]
         normalized_ids = [item for item in detail_ids if item is not None]
         if not normalized_ids and index == 1:
             normalized_ids = list(details_by_id)
@@ -991,7 +1103,11 @@ def _inquiry_groups_from_erp_split(
         if not group_details:
             continue
         result_group = result_groups[index - 1] if index - 1 < len(result_groups) else {}
-        site = _receive_site_from_group(group_details[0]) or site_by_group_key.get(group_key)
+        site = (
+            _receive_site_from_group(group_details[0])
+            or _receive_site_from_group(erp_group)
+            or site_by_group_key.get(group_key)
+        )
         group_no = _str_or_none(_first_non_empty(result_group, "groupNo", "group_no"))
         category_name = _str_or_none(
             _first_non_empty(erp_group, "categoryName", "category_name", "ruleCategory", "rule_category")
@@ -1014,6 +1130,10 @@ def _inquiry_groups_from_erp_split(
                 "receiveSiteName": site.get("receiveSiteName") if site else None,
                 "receiveSiteType": site.get("receiveSiteType") if site else None,
                 "receiveAddressSnapshot": site.get("receiveAddressSnapshot") if site else None,
+                "groupStatus": _str_or_none(_first_non_empty(erp_group, "groupStatus", "group_status")),
+                "splitStatus": _str_or_none(_first_non_empty(erp_group, "splitStatus", "split_status")),
+                "orderId": _first_non_empty(erp_group, "orderId", "order_id"),
+                "orderNo": _str_or_none(_first_non_empty(erp_group, "orderNo", "order_no")),
                 "quoteTtlHours": _positive_int(requested_groups[0].get("quoteTtlHours"), 24)
                 if requested_groups
                 else _positive_int(task.get("quoteTtlHours"), 24),
@@ -1049,8 +1169,241 @@ def _inquiry_groups_from_erp_split(
     return groups
 
 
+def _is_no_split_detail_error(message: str | None) -> bool:
+    text = str(message or "")
+    return any(
+        keyword in text
+        for keyword in (
+            "没有可拆单明细",
+            "无可拆单明细",
+            "不存在可拆单明细",
+            "未返回可拆单明细",
+        )
+    )
+
+
+def _decision_rows_from_payload(payload: Any) -> list[dict[str, Any]]:
+    if isinstance(payload, list):
+        return _list_dicts(payload)
+    source = _dict(payload)
+    return _first_list_dicts(source, "rows", "items", "list", "groups", "data")
+
+
+def _decision_row_request_id(row: dict[str, Any]) -> int | None:
+    return _int_or_none(
+        _first_non_empty(
+            row,
+            "requestId",
+            "request_id",
+            "purchaseRequestId",
+            "purchase_request_id",
+            "approvalRequestId",
+            "approval_request_id",
+        )
+    )
+
+
+def _fallback_requested_split_groups(
+    task: dict[str, Any],
+    requested_groups: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    source_groups = requested_groups or _list_dicts(task.get("splitGroups"))
+    fallback_groups: list[dict[str, Any]] = []
+    for group in source_groups:
+        fallback_groups.append(
+            {
+                **group,
+                "details": _group_details(group, task),
+            }
+        )
+    return fallback_groups
+
+
+def _matching_fallback_group(
+    row: dict[str, Any],
+    fallback_groups: list[dict[str, Any]],
+    index: int,
+) -> dict[str, Any]:
+    row_group_key = _str_or_none(_first_non_empty(row, "groupKey", "group_key"))
+    row_category = _str_or_none(_first_non_empty(row, "categoryName", "category_name"))
+    row_biz_type = _str_or_none(_first_non_empty(row, "bizType", "biz_type"))
+    row_mold_no = _str_or_none(_first_non_empty(row, "moldNo", "mold_no"))
+    for group in fallback_groups:
+        group_key = _str_or_none(_first_non_empty(group, "groupKey", "group_key"))
+        if row_group_key and group_key == row_group_key:
+            return group
+    for group in fallback_groups:
+        group_category = _str_or_none(_first_non_empty(group, "categoryName", "category_name"))
+        group_biz_type = _str_or_none(_first_non_empty(group, "bizType", "biz_type"))
+        group_mold_no = _str_or_none(_first_non_empty(group, "moldNo", "mold_no"))
+        if row_category and group_category == row_category:
+            return group
+        if row_biz_type and group_biz_type == row_biz_type:
+            return group
+        if row_mold_no and group_mold_no == row_mold_no:
+            return group
+    return fallback_groups[index - 1] if index - 1 < len(fallback_groups) else {}
+
+
+def _matching_decision_rows_for_task(
+    decision_rows: list[dict[str, Any]],
+    task: dict[str, Any],
+) -> list[dict[str, Any]]:
+    request_no = _str_or_none(_first_non_empty(task, "requestNo", "orderNo"))
+    mold_nos = _task_mold_nos(task)
+    matched = [
+        row
+        for row in decision_rows
+        if _decision_row_matches_task(row, request_no=request_no, mold_nos=mold_nos)
+    ]
+    matched.sort(
+        key=lambda row: (
+            _decision_row_request_id(row) or 0,
+            _int_or_none(_first_non_empty(row, "groupId", "group_id", "id")) or 0,
+        )
+    )
+    return matched
+
+
+def _decision_row_matches_task(
+    row: dict[str, Any],
+    *,
+    request_no: str | None,
+    mold_nos: set[str],
+) -> bool:
+    row_request_no = _str_or_none(_first_non_empty(row, "requestNo", "request_no"))
+    if request_no and row_request_no == request_no:
+        return True
+    row_mold_no = _str_or_none(_first_non_empty(row, "moldNo", "mold_no"))
+    return bool(row_mold_no and row_mold_no in mold_nos)
+
+
+def _task_mold_nos(task: dict[str, Any]) -> set[str]:
+    mold_nos: set[str] = set()
+    for source in [
+        task,
+        _dict(task.get("payload")),
+        _dict(task.get("erpPayload")),
+        _dict(task.get("approvalResult")),
+    ]:
+        mold_no = _str_or_none(_first_non_empty(source, "moldNo", "mold_no", "moldCode"))
+        if mold_no:
+            mold_nos.add(mold_no)
+    for detail in _list_dicts(task.get("details")):
+        mold_no = _str_or_none(_first_non_empty(detail, "moldNo", "mold_no", "moldCode"))
+        if mold_no:
+            mold_nos.add(mold_no)
+    for group in _list_dicts(task.get("splitGroups")):
+        mold_no = _str_or_none(_first_non_empty(group, "moldNo", "mold_no", "moldCode"))
+        if mold_no:
+            mold_nos.add(mold_no)
+        for detail in _list_dicts(group.get("details")):
+            detail_mold_no = _str_or_none(
+                _first_non_empty(detail, "moldNo", "mold_no", "moldCode")
+            )
+            if detail_mold_no:
+                mold_nos.add(detail_mold_no)
+    return mold_nos
+
+
+def _existing_erp_group_from_decision(
+    *,
+    row: dict[str, Any],
+    detail_payload: dict[str, Any],
+    requested_group: dict[str, Any],
+    index: int,
+) -> dict[str, Any]:
+    sources = [detail_payload, row, requested_group]
+    group_id = _int_or_none(_first_non_empty_from_sources(sources, "groupId", "group_id", "id"))
+    group_no = _str_or_none(_first_non_empty_from_sources(sources, "groupNo", "group_no"))
+    group_key = (
+        _str_or_none(
+            _first_non_empty_from_sources(
+                sources,
+                "groupKey",
+                "group_key",
+                "erpGroupKey",
+                "erp_group_key",
+            )
+        )
+        or _str_or_none(requested_group.get("groupKey"))
+        or f"erp-existing:{group_id or group_no or index}"
+    )
+    details = (
+        _first_list_dicts(detail_payload, "details", "detailRows", "detail_rows", "rows", "items")
+        or _first_list_dicts(row, "details", "detailRows", "detail_rows", "rows", "items")
+        or _list_dicts(requested_group.get("details"))
+    )
+    detail_ids = [
+        detail_id
+        for detail in details
+        if (
+            detail_id := _int_or_none(
+                _first_non_empty(detail, "requestDetailId", "detailId", "request_detail_id", "id")
+            )
+        )
+        is not None
+    ]
+    return _clean_none(
+        {
+            "groupKey": group_key,
+            "groupId": group_id,
+            "groupNo": group_no,
+            "categoryName": _str_or_none(
+                _first_non_empty_from_sources(
+                    sources,
+                    "categoryName",
+                    "category_name",
+                    "ruleCategory",
+                    "rule_category",
+                )
+            ),
+            "bizType": _str_or_none(
+                _first_non_empty_from_sources(sources, "bizType", "biz_type", "materialCategory")
+            ),
+            "moldNo": _str_or_none(_first_non_empty_from_sources(sources, "moldNo", "mold_no")),
+            "receiveSiteId": _int_or_none(
+                _first_non_empty_from_sources(sources, "receiveSiteId", "receive_site_id")
+            ),
+            "receiveSiteName": _str_or_none(
+                _first_non_empty_from_sources(sources, "receiveSiteName", "receive_site_name")
+            ),
+            "receiveSiteType": _str_or_none(
+                _first_non_empty_from_sources(sources, "receiveSiteType", "receive_site_type")
+            ),
+            "receiveAddressSnapshot": _str_or_none(
+                _first_non_empty_from_sources(
+                    sources,
+                    "receiveAddressSnapshot",
+                    "receive_address_snapshot",
+                )
+            ),
+            "groupStatus": _str_or_none(
+                _first_non_empty_from_sources(sources, "groupStatus", "group_status")
+            ),
+            "splitStatus": _str_or_none(
+                _first_non_empty_from_sources(sources, "splitStatus", "split_status")
+            ),
+            "orderId": _first_non_empty_from_sources(sources, "orderId", "order_id"),
+            "orderNo": _str_or_none(_first_non_empty_from_sources(sources, "orderNo", "order_no")),
+            "detailIds": detail_ids,
+            "details": details,
+        }
+    )
+
+
 def _erp_pending_details(split_detail: dict[str, Any]) -> list[dict[str, Any]]:
-    return _list_dicts(split_detail.get("pendingDetails")) or _list_dicts(split_detail.get("details"))
+    direct_details = _list_dicts(split_detail.get("pendingDetails")) or _list_dicts(
+        split_detail.get("details")
+    )
+    if direct_details:
+        return direct_details
+    grouped_details: list[dict[str, Any]] = []
+    for group in _list_dicts(split_detail.get("groups")):
+        grouped_details.extend(
+            _first_list_dicts(group, "pendingDetails", "details", "detailList", "rows")
+        )
+    return grouped_details
 
 
 def _erp_detail_group_key_map(erp_groups: list[dict[str, Any]]) -> dict[int, str]:
@@ -1059,11 +1412,34 @@ def _erp_detail_group_key_map(erp_groups: list[dict[str, Any]]) -> dict[int, str
         group_key = _str_or_none(group.get("groupKey"))
         if not group_key:
             continue
-        for value in _list_values(group.get("detailIds")):
+        for value in _erp_group_detail_ids(group):
             detail_id = _int_or_none(value)
             if detail_id is not None:
                 detail_group_key[detail_id] = group_key
     return detail_group_key
+
+
+def _erp_group_detail_ids(group: dict[str, Any]) -> list[Any]:
+    direct_ids = (
+        _list_values(group.get("detailIds"))
+        or _list_values(group.get("requestDetailIds"))
+        or _list_values(group.get("detail_ids"))
+        or _list_values(group.get("request_detail_ids"))
+    )
+    if direct_ids:
+        return direct_ids
+    ids: list[Any] = []
+    for detail in _first_list_dicts(group, "pendingDetails", "details", "detailList", "rows"):
+        detail_id = _first_non_empty(
+            detail,
+            "requestDetailId",
+            "detailId",
+            "request_detail_id",
+            "id",
+        )
+        if detail_id not in (None, ""):
+            ids.append(detail_id)
+    return ids
 
 
 def _erp_detail_payload(detail: dict[str, Any], assignment: dict[str, Any]) -> dict[str, Any]:
@@ -1075,7 +1451,14 @@ def _erp_detail_payload(detail: dict[str, Any], assignment: dict[str, Any]) -> d
         "materialNo": _first_non_empty(detail, "materialNo", "material_no"),
         "materialName": _first_non_empty(detail, "materialName", "material_name", "name"),
         "specification": _first_non_empty(detail, "specification", "spec"),
-        "quantity": _first_non_empty(detail, "quantity", "remainingQuantity", "remaining_quantity"),
+        "quantity": _first_non_empty(
+            detail,
+            "quantity",
+            "remainingQuantity",
+            "remaining_quantity",
+            "groupQuantity",
+            "group_quantity",
+        ),
         "receiveSiteId": _int_or_none(assignment.get("receiveSiteId")),
         "receiveSiteName": _str_or_none(assignment.get("receiveSiteName")),
         "receiveSiteType": _str_or_none(assignment.get("receiveSiteType")),
@@ -1170,17 +1553,49 @@ def _normalize_route_preview(
     }
 
 
+def _already_ordered_route_preview(
+    group: dict[str, Any],
+    *,
+    group_id: int,
+    group_no: str | None,
+) -> dict[str, Any]:
+    order_no = _str_or_none(_first_non_empty(group, "orderNo", "order_no"))
+    return {
+        "groupId": group_id,
+        "groupNo": group_no,
+        "routeStatus": "already_ordered",
+        "priceStatus": "priced",
+        "routeReason": (
+            f"ERP 拆单组已生成采购订单 {order_no}，跳过重复询价/派单。"
+            if order_no
+            else "ERP 拆单组已生成采购订单，跳过重复询价/派单。"
+        ),
+        "shouldDispatchQuote": False,
+    }
+
+
+def _group_already_ordered(group: dict[str, Any]) -> bool:
+    group_status = _str_or_none(_first_non_empty(group, "groupStatus", "group_status"))
+    order_no = _str_or_none(_first_non_empty(group, "orderNo", "order_no"))
+    order_id = _first_non_empty(group, "orderId", "order_id")
+    return group_status == "ordered" or bool(order_no or order_id)
+
+
 def _group_should_publish_quote(group: dict[str, Any]) -> bool:
+    if _group_already_ordered(group):
+        return False
     preview = _dict(group.get("erpRoutePreview"))
     if not preview:
         return True
     route_status = _str_or_none(_first_non_empty(preview, "routeStatus", "route_status"))
-    if route_status == "blocked":
+    if route_status in {"blocked", "already_ordered"}:
         return False
     return _first_non_empty(preview, "shouldDispatchQuote", "should_dispatch_quote") is not False
 
 
 def _group_should_award_priced(group: dict[str, Any]) -> bool:
+    if _group_already_ordered(group):
+        return False
     preview = _dict(group.get("erpRoutePreview"))
     if not preview:
         return False
@@ -1444,10 +1859,17 @@ def _clean_none(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _receive_site_from_group(group: dict[str, Any]) -> dict[str, Any] | None:
-    receive_site_id = _int_or_none(group.get("receiveSiteId"))
-    receive_site_name = _str_or_none(group.get("receiveSiteName"))
-    receive_site_type = _str_or_none(group.get("receiveSiteType"))
-    receive_address = _str_or_none(group.get("receiveAddressSnapshot")) or receive_site_name
+    receive_site_id = _int_or_none(_first_non_empty(group, "receiveSiteId", "receive_site_id"))
+    receive_site_name = _str_or_none(
+        _first_non_empty(group, "receiveSiteName", "receive_site_name")
+    )
+    receive_site_type = _str_or_none(
+        _first_non_empty(group, "receiveSiteType", "receive_site_type")
+    )
+    receive_address = (
+        _str_or_none(_first_non_empty(group, "receiveAddressSnapshot", "receive_address_snapshot"))
+        or receive_site_name
+    )
     if receive_site_id is None and receive_site_name:
         fallback = _fixed_receive_site(receive_site_name)
         receive_site_id = fallback.get("receiveSiteId")
@@ -1539,8 +1961,20 @@ def _find_task_history_by_request_key(state: dict[str, Any], request_key: str) -
 
 
 def _is_open_resident_task(task: dict[str, Any]) -> bool:
-    label = _str_or_none(task.get("requestNo") or task.get("orderNo")) or ""
-    return str(task.get("status")) == "pending_split" and label.startswith("PR")
+    if str(task.get("status")) != "pending_split":
+        return False
+    return bool(
+        _str_or_none(
+            _first_non_empty(
+                task,
+                "requestNo",
+                "orderNo",
+                "externalRequestId",
+                "externalOrderId",
+                "requestKey",
+            )
+        )
+    )
 
 
 def _upsert_task_history(history_value: Any, task: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1675,6 +2109,14 @@ def _suppliers_from_split_groups(source: dict[str, Any]) -> list[dict[str, Any]]
 def _first_non_empty(source: dict[str, Any], *keys: str) -> Any:
     for key in keys:
         value = source.get(key)
+        if value not in (None, "", [], {}):
+            return value
+    return None
+
+
+def _first_non_empty_from_sources(sources: list[dict[str, Any]], *keys: str) -> Any:
+    for source in sources:
+        value = _first_non_empty(source, *keys)
         if value not in (None, "", [], {}):
             return value
     return None
