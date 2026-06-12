@@ -191,6 +191,7 @@ class PurchaseSupplierReturnService:
 
         affected_material_ids: set[int] = set()
         supplier_delivery_ids: set[int] = set()
+        synced_order_detail_ids: set[int] = set()
         for item in payload.details:
             detail = detail_map.get(int(item.inbound_detail_id))
             if detail is None:
@@ -253,6 +254,7 @@ class PurchaseSupplierReturnService:
                     'unit': getattr(detail, 'unit', None),
                     'inbound_qty': inbound_qty,
                     'return_qty': return_qty,
+                    'reissued_qty': Decimal('0'),
                     'unit_price': getattr(detail, 'unit_price', None),
                     'mold_id': getattr(detail, 'mold_id', None),
                     'mold_no': getattr(detail, 'mold_no', None),
@@ -319,8 +321,11 @@ class PurchaseSupplierReturnService:
                 affected_material_ids.add(int(detail.material_id))
             if detail.supplier_delivery_id is not None:
                 supplier_delivery_ids.add(int(detail.supplier_delivery_id))
+            if detail.order_detail_id is not None:
+                synced_order_detail_ids.add(int(detail.order_detail_id))
 
         await MaterialInboundService._refresh_material_stock(db, affected_material_ids)
+        await MaterialInboundService._sync_purchase_order_tracking(db, synced_order_detail_ids)
         if supplier_delivery_ids:
             from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
 

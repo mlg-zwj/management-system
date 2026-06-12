@@ -90,6 +90,63 @@ class PurchaseApprovalServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.rows[0]['requestId'], 301)
         self.assertEqual(result.rows[0]['itemCount'], 2)
 
+    async def test_get_todo_list_bootstraps_unbootstrapped_design_upload_requests(self):
+        db = SimpleNamespace(execute=AsyncMock(), commit=AsyncMock())
+        todo = SimpleNamespace(
+            id=102,
+            instance_id=202,
+            business_type='purchase_request',
+            business_id=302,
+            business_no='PR302',
+            title='bootstrapped todo',
+            node_name='purchase approval',
+            created_at='2026-06-11 17:58:23',
+        )
+        page = PageModel(rows=[todo], pageNum=1, pageSize=10, total=1, hasNext=False)
+        request_row = SimpleNamespace(
+            id=302,
+            request_no='PR302',
+            source_system='design_upload',
+            approval_status='pending',
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseRequestDao.get_unbootstrapped_design_upload_approval_request_list',
+                AsyncMock(return_value=[{'id': 302, 'request_no': 'PR302', 'source_system': 'design_upload'}]),
+            ) as get_unbootstrapped,
+            patch.object(
+                PurchaseApprovalService,
+                '_bootstrap_purchase_approval_workflow',
+                AsyncMock(),
+            ) as bootstrap_workflow,
+            patch(
+                'module_admin.service.purchase_approval_service.WorkflowDao.get_todo_task_list',
+                AsyncMock(return_value=page),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseRequestDao.get_purchase_request_map_by_ids',
+                AsyncMock(return_value={302: request_row}),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseRequestDao.get_legacy_pending_purchase_request_list',
+                AsyncMock(return_value=[]),
+            ),
+            patch.object(PurchaseApprovalService, '_load_purchase_approval_details', AsyncMock(return_value=[])),
+        ):
+            result = await PurchaseApprovalService.get_todo_list_services(
+                db,
+                PurchaseApprovalTodoQueryModel(page_num=1, page_size=10, request_no='PR302'),
+                10004,
+            )
+
+        get_unbootstrapped.assert_awaited_once()
+        bootstrap_workflow.assert_awaited_once()
+        db.commit.assert_awaited_once()
+        self.assertEqual(result.total, 1)
+        self.assertEqual(result.rows[0]['requestId'], 302)
+        self.assertEqual(result.rows[0]['approvalStatus'], 'pending')
+
     async def test_get_todo_list_accepts_camel_case_dict_workflow_rows(self):
         todo = {
             'id': 105,
@@ -116,6 +173,7 @@ class PurchaseApprovalServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 'module_admin.service.purchase_approval_service.PurchaseRequestDao.get_legacy_pending_purchase_request_list',
                 AsyncMock(return_value=[]),
             ),
+            patch.object(PurchaseApprovalService, '_load_purchase_approval_details', AsyncMock(return_value=[])),
         ):
             result = await PurchaseApprovalService.get_todo_list_services(
                 SimpleNamespace(),

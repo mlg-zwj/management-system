@@ -308,6 +308,32 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result[0].pending_inbound_qty, 0)
 
+    async def test_enrich_delivery_detail_releases_order_remaining_quantity_after_supplier_return(self):
+        detail = types.SimpleNamespace(
+            id=186,
+            purchase_order_detail_id=419,
+            delivery_qty=1,
+            arrival_confirmed_qty=1,
+            arrival_exception_qty=0,
+            received_qty=0,
+            return_qty=0,
+            mold_no=None,
+            part_no=None,
+        )
+        order_detail = types.SimpleNamespace(id=419, part_id=None, mold_no='M250238-P4', quantity=1)
+        db = types.SimpleNamespace(
+            execute=AsyncMock(
+                side_effect=[
+                    types.SimpleNamespace(scalars=lambda: types.SimpleNamespace(all=lambda: [order_detail])),
+                    _MappingResult([{'order_detail_id': 419, 'occupied_quantity': 0}]),
+                ]
+            )
+        )
+
+        result = await PurchaseSupplierDeliveryService._enrich_delivery_detail_list(db, [detail])
+
+        self.assertEqual(result[0].pending_inbound_qty, 1)
+
     async def test_assert_delivery_editable_rejects_received_delivery(self):
         delivery = types.SimpleNamespace(id=31, partner_id=88, status='received', received_qty=1, return_qty=0)
 

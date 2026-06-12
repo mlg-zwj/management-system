@@ -77,6 +77,7 @@ class DesignOrderItemDetailModel(BaseModel):
     purchase_quantity_after_deduction: float | None = Field(
         default=None, description="Purchase quantity after idle deduction"
     )
+    is_draft_item: bool = Field(default=False, description="Whether this item is still in design draft")
 
 
 class DesignOrderItemUpdateModel(BaseModel):

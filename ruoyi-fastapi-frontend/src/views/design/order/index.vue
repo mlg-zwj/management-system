@@ -171,7 +171,7 @@
                 <el-table-column label="闲置匹配" width="130" align="center">
                   <template #default="{ row }">
                     <el-popover
-                      v-if="canOperateDesignOrder && row.scrapMatchAvailable && !['active', 'skipped'].includes(String(row.scrapDecisionStatus || ''))"
+                      v-if="row.scrapMatchAvailable && !['active', 'skipped'].includes(String(row.scrapDecisionStatus || ''))"
                       placement="left"
                       width="360"
                       trigger="hover"
@@ -188,7 +188,7 @@
                           </div>
                           <div>{{ formatScrapCandidate(candidate) }}</div>
                           <div class="scrap-match-popover__note">{{ candidate.matchNote || "" }}</div>
-                          <div class="scrap-match-popover__actions">
+                          <div v-if="canOperateDesignOrder" class="scrap-match-popover__actions">
                             <el-button
                               type="primary"
                               link
@@ -202,7 +202,7 @@
                             </el-button>
                           </div>
                         </div>
-                        <div class="scrap-match-popover__footer">
+                        <div v-if="canOperateDesignOrder" class="scrap-match-popover__footer">
                           <el-button type="info" link @click="skipIdleDecision(row)">不使用闲置料</el-button>
                         </div>
                       </div>
@@ -309,7 +309,9 @@ import {
   deleteDesignOrder,
   getDesignOrderDetail,
   listDesignOrder,
+  releaseDesignOrderDraftItemScrapDecision,
   releaseDesignOrderItemScrapDecision,
+  saveDesignOrderDraftItemScrapDecision,
   saveDesignOrderItemScrapDecision,
   updateDesignOrderItem
 } from "@/api/design/order";
@@ -426,6 +428,7 @@ function normalizeDetail(source = {}) {
       scrapInventoryId: item.scrapInventoryId ?? item.scrap_inventory_id,
       scrapReservedQuantity: item.scrapReservedQuantity ?? item.scrap_reserved_quantity ?? 0,
       purchaseQuantityAfterDeduction: item.purchaseQuantityAfterDeduction ?? item.purchase_quantity_after_deduction,
+      isDraftItem: Boolean(item.isDraftItem ?? item.is_draft_item),
     })),
   };
 }
@@ -492,6 +495,20 @@ function formatScrapCandidate(candidate = {}) {
 function toNumber(value) {
   const numberValue = Number(value ?? 0);
   return Number.isFinite(numberValue) ? numberValue : 0;
+}
+
+async function saveRowScrapDecision(row = {}, payload = {}) {
+  if (row.isDraftItem) {
+    return saveDesignOrderDraftItemScrapDecision(detailData.value?.requestId, row.seq, payload);
+  }
+  return saveDesignOrderItemScrapDecision(row.id, payload);
+}
+
+async function releaseRowScrapDecision(row = {}) {
+  if (row.isDraftItem) {
+    return releaseDesignOrderDraftItemScrapDecision(detailData.value?.requestId, row.seq);
+  }
+  return releaseDesignOrderItemScrapDecision(row.id);
 }
 
 function resetEditDraft() {
@@ -649,8 +666,9 @@ async function saveRowEdit(row = {}) {
 
 async function saveIdleDecision(row = {}, candidate = {}, decision = "use") {
   const detailId = row.id;
+  const draftId = detailData.value?.requestId;
   const scrapInventoryId = candidate.id;
-  if (!detailId || !scrapInventoryId) return;
+  if ((!detailId && !row.isDraftItem) || (row.isDraftItem && !draftId) || !scrapInventoryId) return;
 
   const demandQuantity = toNumber(row.quantity);
   const availableQuantity = toNumber(candidate.availableQuantity);
@@ -695,12 +713,17 @@ async function saveIdleDecision(row = {}, candidate = {}, decision = "use") {
   }
 
   try {
-    await saveDesignOrderItemScrapDecision(detailId, {
+    const payload = {
       decision,
       scrapInventoryId,
       usedQuantity,
       matchNote: candidate.matchNote || ""
-    });
+    };
+    if (row.isDraftItem) {
+      await saveDesignOrderDraftItemScrapDecision(draftId, row.seq, payload);
+    } else {
+      await saveDesignOrderItemScrapDecision(detailId, payload);
+    }
     ElMessage.success(decision === "partial" ? "已部分使用闲置料" : "已使用闲置料");
     await refreshCurrentDetail();
   } catch (error) {
@@ -709,14 +732,15 @@ async function saveIdleDecision(row = {}, candidate = {}, decision = "use") {
 }
 
 async function skipIdleDecision(row = {}) {
-  if (!row.id) return;
+  const draftId = detailData.value?.requestId;
+  if (!row.id || (row.isDraftItem && !draftId)) return;
   try {
     await ElMessageBox.confirm("确认本明细不使用闲置料，继续正常下单？", "不使用闲置料", {
       type: "warning",
       confirmButtonText: "确定",
       cancelButtonText: "取消"
     });
-    await saveDesignOrderItemScrapDecision(row.id, {
+    await saveRowScrapDecision(row, {
       decision: "skip",
       matchNote: "不使用闲置料"
     });
@@ -729,14 +753,15 @@ async function skipIdleDecision(row = {}) {
 }
 
 async function releaseIdleDecision(row = {}) {
-  if (!row.id) return;
+  const draftId = detailData.value?.requestId;
+  if (!row.id || (row.isDraftItem && !draftId)) return;
   try {
     await ElMessageBox.confirm("确认释放当前明细占用的闲置料？", "释放闲置料", {
       type: "warning",
       confirmButtonText: "确定",
       cancelButtonText: "取消"
     });
-    await releaseDesignOrderItemScrapDecision(row.id);
+    await releaseRowScrapDecision(row);
     ElMessage.success("已释放闲置料");
     await refreshCurrentDetail();
   } catch (error) {

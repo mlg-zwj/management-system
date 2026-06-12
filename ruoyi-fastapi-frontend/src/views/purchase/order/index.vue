@@ -61,7 +61,7 @@
         <template #default="scope">
           <div class="execution-quantity">
             <span>订 {{ formatQuantity(scope.row.orderedQuantity) }}</span>
-            <span>本厂：发 {{ formatQuantity(orderFactoryDelivery(scope.row)) }} / 到 {{ formatQuantity(orderFactoryArrival(scope.row)) }} / 入 {{ formatQuantity(orderFactoryInbound(scope.row)) }}</span>
+            <span>本厂：发 {{ formatQuantity(orderFactoryDelivery(scope.row)) }} / 到 {{ formatQuantity(orderFactoryArrival(scope.row)) }} / 入 {{ formatQuantity(orderFactoryInbound(scope.row)) }} / 退 {{ formatQuantity(orderSupplierReturn(scope.row)) }}</span>
             <span>委外：发 {{ formatQuantity(orderOutsourceDelivery(scope.row)) }} / 外协收 {{ formatQuantity(orderOutsourceProcessor(scope.row)) }} / 公司确 {{ formatQuantity(orderOutsourceCompany(scope.row)) }}</span>
           </div>
         </template>
@@ -175,7 +175,7 @@
             <el-table-column label="执行数量" min-width="260">
               <template #default="scope">
                 <div class="execution-quantity execution-quantity--detail">
-                  <span>本厂：发 {{ formatQuantity(scope.row.factoryDeliveryQuantity) }} / 到 {{ formatQuantity(scope.row.factoryArrivalQuantity) }} / 入 {{ formatQuantity(scope.row.factoryInboundQuantity) }}</span>
+                  <span>本厂：发 {{ formatQuantity(scope.row.factoryDeliveryQuantity) }} / 到 {{ formatQuantity(scope.row.factoryArrivalQuantity) }} / 入 {{ formatQuantity(scope.row.factoryInboundQuantity) }} / 退 {{ formatQuantity(scope.row.supplierReturnQuantity) }}</span>
                   <span>委外：发 {{ formatQuantity(scope.row.outsourceDeliveryQuantity) }} / 外协收 {{ formatQuantity(scope.row.outsourceProcessorQuantity) }} / 公司确 {{ formatQuantity(scope.row.outsourceCompanyQuantity) }}</span>
                 </div>
               </template>
@@ -289,6 +289,10 @@ function orderFactoryInbound(row = {}) {
   return quantityValue(row, ["factoryInboundQuantity", "factory_inbound_quantity"], fallback);
 }
 
+function orderSupplierReturn(row = {}) {
+  return quantityValue(row, ["supplierReturnQuantity", "supplier_return_quantity"], 0);
+}
+
 function orderOutsourceDelivery(row = {}) {
   const fallback = orderReceiveMode(row) === "direct_to_outsource" ? row.deliveryQuantity ?? row.delivery_quantity : 0;
   return quantityValue(row, ["outsourceDeliveryQuantity", "outsource_delivery_quantity"], fallback);
@@ -348,6 +352,7 @@ function normalizePurchaseOrderDetail(source = {}) {
   const supplierDeliveryQuantity = Number(source.supplierDeliveryQuantity ?? source.supplier_delivery_quantity ?? 0);
   const arrivalConfirmedQuantity = Number(source.arrivalConfirmedQuantity ?? source.arrival_confirmed_quantity ?? source.arrivalConfirmedQty ?? source.arrival_confirmed_qty ?? 0);
   const inboundQuantity = Number(source.inboundQuantity ?? source.inbound_quantity ?? source.receivedQuantity ?? source.received_quantity ?? 0);
+  const supplierReturnQuantity = Number(source.supplierReturnQuantity ?? source.supplier_return_quantity ?? 0);
   return {
     id: source.id,
     requestDetailId: source.requestDetailId ?? source.request_detail_id,
@@ -362,6 +367,7 @@ function normalizePurchaseOrderDetail(source = {}) {
     supplierDeliveryQuantity,
     arrivalConfirmedQuantity,
     inboundQuantity,
+    supplierReturnQuantity,
     factoryDeliveryQuantity: quantityValue(source, ["factoryDeliveryQuantity", "factory_delivery_quantity"], receiveMode === "direct_to_outsource" ? 0 : supplierDeliveryQuantity),
     factoryArrivalQuantity: quantityValue(source, ["factoryArrivalQuantity", "factory_arrival_quantity"], receiveMode === "direct_to_outsource" ? 0 : arrivalConfirmedQuantity),
     factoryInboundQuantity: quantityValue(source, ["factoryInboundQuantity", "factory_inbound_quantity"], receiveMode === "direct_to_outsource" ? 0 : inboundQuantity),

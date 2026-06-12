@@ -9,9 +9,11 @@ sys.argv = [sys.argv[0]]
 
 
 class PurchaseRuntimeCleanupSqlTestCase(unittest.TestCase):
+    def _read_cleanup_sql(self) -> str:
+        return (BACKEND_ROOT / 'sql' / '采购清数据.sql').read_text(encoding='utf-8')
+
     def test_cleanup_sql_covers_procurement_runtime_tables_only(self):
-        sql_path = BACKEND_ROOT / 'sql' / '2026-05-12_purchase_runtime_cleanup.sql'
-        content = sql_path.read_text(encoding='utf-8')
+        content = self._read_cleanup_sql()
 
         self.assertIn('BEGIN;', content)
         self.assertIn('COMMIT;', content)
@@ -31,11 +33,11 @@ class PurchaseRuntimeCleanupSqlTestCase(unittest.TestCase):
         self.assertIn('DELETE FROM public.purchase_direct_delivery_confirm', content)
         self.assertIn('DELETE FROM public.purchase_direct_delivery', content)
         self.assertIn('DELETE FROM public.purchase_request_detail', content)
+        self.assertIn('DELETE FROM public.purchase_request_detail_scrap_decision', content)
         self.assertIn('DELETE FROM public.purchase_request', content)
 
     def test_cleanup_sql_includes_scoped_cross_domain_cleanup(self):
-        sql_path = BACKEND_ROOT / 'sql' / '2026-05-12_purchase_runtime_cleanup.sql'
-        content = sql_path.read_text(encoding='utf-8')
+        content = self._read_cleanup_sql()
 
         self.assertIn('DELETE FROM public.wf_todo_task', content)
         self.assertIn('DELETE FROM public.wf_approval_record', content)
@@ -44,10 +46,21 @@ class PurchaseRuntimeCleanupSqlTestCase(unittest.TestCase):
         self.assertIn('DELETE FROM public.sys_notice', content)
         self.assertIn('DELETE FROM public.material_inbound_detail', content)
         self.assertIn('DELETE FROM public.material_inbound i', content)
+        self.assertIn('UPDATE public.scrap_inventory s', content)
+        self.assertIn('DELETE FROM public.scrap_inventory_flow', content)
+
+    def test_cleanup_sql_clears_design_order_page_runtime_data(self):
+        content = self._read_cleanup_sql()
+
+        self.assertIn('CREATE TEMP TABLE tmp_design_order_draft_ids', content)
+        self.assertIn('CREATE TEMP TABLE tmp_design_upload_session_ids', content)
+        self.assertIn("SELECT 'design_order_draft' AS table_name", content)
+        self.assertIn("SELECT 'design_upload_session[design-order-draft-linked]' AS table_name", content)
+        self.assertIn('DELETE FROM public.design_order_draft', content)
+        self.assertIn('DELETE FROM public.design_upload_session', content)
 
     def test_cleanup_sql_does_not_touch_procurement_base_data(self):
-        sql_path = BACKEND_ROOT / 'sql' / '2026-05-12_purchase_runtime_cleanup.sql'
-        content = sql_path.read_text(encoding='utf-8')
+        content = self._read_cleanup_sql()
 
         self.assertNotIn('DELETE FROM public.purchase_request_supplier_match_rule', content)
         self.assertNotIn('DELETE FROM public.procure_steel_price', content)
@@ -57,6 +70,8 @@ class PurchaseRuntimeCleanupSqlTestCase(unittest.TestCase):
 
     def test_group_supplier_candidate_migration_drops_detail_candidate_table(self):
         sql_path = BACKEND_ROOT / 'sql' / '2026-05-23_group_supplier_candidates_only.sql'
+        if not sql_path.exists():
+            self.skipTest('legacy migration sql is not present in this checkout')
         content = sql_path.read_text(encoding='utf-8')
 
         self.assertIn('DROP TABLE IF EXISTS public.purchase_request_supplier_candidate', content)

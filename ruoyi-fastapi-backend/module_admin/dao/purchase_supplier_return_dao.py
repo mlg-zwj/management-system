@@ -57,6 +57,7 @@ class PurchaseSupplierReturnDao:
                 unit varchar(20),
                 inbound_qty numeric(12, 3) NOT NULL DEFAULT 0,
                 return_qty numeric(12, 3) NOT NULL DEFAULT 0,
+                reissued_qty numeric(12, 3) NOT NULL DEFAULT 0,
                 unit_price numeric(10, 2),
                 mold_id bigint,
                 mold_no varchar(50),
@@ -68,6 +69,23 @@ class PurchaseSupplierReturnDao:
                 created_at timestamp DEFAULT now(),
                 updated_at timestamp DEFAULT now()
             )
+        """))
+        await db.execute(text("""
+            ALTER TABLE public.purchase_supplier_return_detail
+            ADD COLUMN IF NOT EXISTS reissued_qty numeric(12, 3)
+        """))
+        await db.execute(text("""
+            UPDATE public.purchase_supplier_return_detail
+            SET reissued_qty = 0
+            WHERE reissued_qty IS NULL
+        """))
+        await db.execute(text("""
+            ALTER TABLE public.purchase_supplier_return_detail
+            ALTER COLUMN reissued_qty SET DEFAULT 0
+        """))
+        await db.execute(text("""
+            ALTER TABLE public.purchase_supplier_return_detail
+            ALTER COLUMN reissued_qty SET NOT NULL
         """))
         await db.execute(text(
             'CREATE INDEX IF NOT EXISTS idx_ps_return_inbound ON public.purchase_supplier_return (inbound_id, status)'

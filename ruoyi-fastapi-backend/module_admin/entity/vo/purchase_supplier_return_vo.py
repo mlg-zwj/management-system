@@ -41,6 +41,7 @@ class PurchaseSupplierReturnDetailModel(BaseModel):
     unit: str | None = None
     inbound_qty: float = 0
     return_qty: float = 0
+    reissued_qty: float = 0
     unit_price: float | None = None
     mold_no: str | None = None
     part_name: str | None = None

@@ -62,6 +62,7 @@ def upgrade() -> None:
         sa.Column('unit', sa.String(length=20), nullable=True),
         sa.Column('inbound_qty', sa.Numeric(12, 3), nullable=False, server_default='0'),
         sa.Column('return_qty', sa.Numeric(12, 3), nullable=False, server_default='0'),
+        sa.Column('reissued_qty', sa.Numeric(12, 3), nullable=False, server_default='0'),
         sa.Column('unit_price', sa.Numeric(10, 2), nullable=True),
         sa.Column('mold_id', sa.BigInteger(), nullable=True),
         sa.Column('mold_no', sa.String(length=50), nullable=True),

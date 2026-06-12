@@ -451,7 +451,7 @@ class DesignOrderService:
         if int(row.get("status") or 0) != 0:
             return False
         approval_status = str(row.get("approval_status") or "").strip()
-        if approval_status in {"pending", "approved"}:
+        if approval_status in {"pending", "approved", "design_approved", "converted", "cancelled"}:
             return False
         if int(row.get("purchase_order_count") or 0) > 0:
             return False
@@ -1183,29 +1183,92 @@ class DesignOrderService:
         ).model_dump(by_alias=True)
 
     @classmethod
-    def _serialize_draft_preview_item(cls, row: dict, seq: int) -> dict:
+    def _build_draft_match_row(cls, row: dict, sheet_type: str | None, seq: int) -> dict:
+        material_category = (
+            MaterialService.MATERIAL_CATEGORY_STEEL
+            if str(sheet_type or "").strip().lower() == "steel"
+            else MaterialService.MATERIAL_CATEGORY_HARDWARE
+        )
+        return {
+            "id": seq,
+            "material_no": str(row.get("item_code_full") or row.get("materialNo") or "").strip() or None,
+            "material_name": str(row.get("item_name") or row.get("materialName") or "").strip() or None,
+            "material_mark": str(row.get("material_mark") or "").strip() or None,
+            "specification": str(row.get("spec_raw") or row.get("specification") or "").strip() or None,
+            "material_category": material_category,
+            "length": row.get("length"),
+            "width": row.get("width"),
+            "height": row.get("height"),
+            "quantity": row.get("qty", row.get("quantity")),
+            "ordered_quantity": 0,
+        }
+
+    @classmethod
+    def _serialize_draft_preview_item(
+        cls,
+        row: dict,
+        seq: int,
+        *,
+        sheet_type: str | None = None,
+        scraps: list[ScrapInventory] | None = None,
+    ) -> dict:
+        match_row = cls._build_draft_match_row(row, sheet_type, seq)
+        scrap_match_payload = cls._build_scrap_match_payload(match_row, scraps or [])
+        scrap_decision = str(row.get("_scrap_decision") or "").strip().lower()
+        scrap_decision_status = str(row.get("_scrap_decision_status") or "").strip().lower()
+        scrap_decision_label = (
+            cls.SCRAP_DECISION_LABELS.get(scrap_decision)
+            if scrap_decision_status in {"active", "skipped"}
+            else None
+        )
+        remaining_quantity = match_row.get("quantity")
+        if scrap_decision_status == "active":
+            remaining_quantity = row.get("_scrap_purchase_quantity_after_deduction")
+        status_label = "待审批"
+        if scrap_decision_status == "active" and cls._to_number(remaining_quantity) <= 0:
+            status_label = "已用闲置"
         return DesignOrderItemDetailModel(
             id=seq,
             seq=seq,
-            material_no=str(row.get("item_code_full") or row.get("materialNo") or "").strip() or None,
-            material_name=str(row.get("item_name") or row.get("materialName") or "").strip() or None,
-            material_mark=str(row.get("material_mark") or "").strip() or None,
-            specification=str(row.get("spec_raw") or row.get("specification") or "").strip() or None,
-            material_category=None,
-            length=row.get("length"),
-            width=row.get("width"),
-            height=row.get("height"),
-            quantity=row.get("qty", row.get("quantity")),
-            status_label="待审批",
+            material_no=match_row.get("material_no"),
+            material_name=match_row.get("material_name"),
+            material_mark=match_row.get("material_mark"),
+            specification=match_row.get("specification"),
+            material_category=match_row.get("material_category"),
+            length=match_row.get("length"),
+            width=match_row.get("width"),
+            height=match_row.get("height"),
+            quantity=remaining_quantity,
+            status_label=status_label,
             supplier_name=None,
             editable=False,
             edit_blocked_reason="设计主管审批通过后才允许进入采购流程",
             request_stage_code="approval_confirm",
+            scrap_decision=scrap_decision or None,
+            scrap_decision_status=scrap_decision_status or None,
+            scrap_decision_label=scrap_decision_label,
+            scrap_inventory_id=row.get("_scrap_inventory_id"),
+            scrap_reserved_quantity=cls._to_number(row.get("_scrap_reserved_quantity")),
+            purchase_quantity_after_deduction=cls._to_number(row.get("_scrap_purchase_quantity_after_deduction")),
+            is_draft_item=True,
+            **scrap_match_payload,
         ).model_dump(by_alias=True)
 
     @classmethod
-    def _build_draft_detail_payload(cls, draft) -> dict:
+    async def _build_draft_detail_payload(cls, db: AsyncSession, draft) -> dict:
         parsed_rows = cls._loads_json(getattr(draft, "parsed_payload_json", None), [])
+        sheet_type = getattr(draft, "sheet_type", None)
+        draft_match_rows = [
+            cls._build_draft_match_row(row, sheet_type, index)
+            for index, row in enumerate(parsed_rows or [], start=1)
+        ]
+        available_scraps = await cls._load_available_scraps_for_detail_rows(db, draft_match_rows)
+        pending_order_count = 0
+        for row in parsed_rows or []:
+            if str(row.get("_scrap_decision_status") or "").strip().lower() != "active":
+                pending_order_count += 1
+            elif cls._to_number(row.get("_scrap_purchase_quantity_after_deduction")) > 0:
+                pending_order_count += 1
         nodes = [
             DesignOrderStageNodeModel(code="upload_import", label="上传导入", step=1, status="completed"),
             DesignOrderStageNodeModel(code="approval_confirm", label="审批确认", step=2, status="current"),
@@ -1222,8 +1285,8 @@ class DesignOrderService:
             request_id=int(getattr(draft, "id", 0) or 0),
             order_no=getattr(draft, "converted_request_no", None) or getattr(draft, "draft_no", None),
             mold_no=getattr(draft, "mold_code", None) or "-",
-            type_label=cls._build_type_label(getattr(draft, "sheet_type", None)),
-            source_label=cls._build_source_label(getattr(draft, "sheet_type", None), None, None),
+            type_label=cls._build_type_label(sheet_type),
+            source_label=cls._build_source_label(sheet_type, None, None),
             current_status_label=cls._draft_status_label(status),
             current_stage_code="approval_confirm",
             current_stage_label="审批确认",
@@ -1234,15 +1297,318 @@ class DesignOrderService:
             created_at=getattr(draft, "created_at", None),
             nodes=nodes,
             summary=DesignOrderSummaryModel(
-                pending_order_count=len(parsed_rows or []),
+                pending_order_count=pending_order_count,
                 total_count=len(parsed_rows or []),
             ),
             items=[
-                DesignOrderItemDetailModel.model_validate(cls._serialize_draft_preview_item(row, index))
+                DesignOrderItemDetailModel.model_validate(
+                    cls._serialize_draft_preview_item(row, index, sheet_type=sheet_type, scraps=available_scraps)
+                )
                 for index, row in enumerate(parsed_rows or [], start=1)
             ],
         )
         return detail_model.model_dump(by_alias=True)
+
+    @classmethod
+    async def _release_draft_row_scrap_reservation(
+        cls,
+        db: AsyncSession,
+        row: dict,
+        user_id: int | None,
+        *,
+        draft_id: int,
+        release_reason: str,
+    ) -> None:
+        if str(row.get("_scrap_decision_status") or "").strip().lower() != "active":
+            return
+        scrap_inventory_id = row.get("_scrap_inventory_id")
+        used_quantity = cls._to_decimal(row.get("_scrap_reserved_quantity"))
+        if scrap_inventory_id is None or used_quantity <= 0:
+            return
+        scrap = await ScrapInventoryDao.get_by_id_for_update(db, int(scrap_inventory_id))
+        if not scrap:
+            return
+        before_available = cls._to_decimal(getattr(scrap, "available_quantity", None))
+        before_reserved = cls._to_decimal(getattr(scrap, "reserved_quantity", None))
+        after_available = before_available + used_quantity
+        after_reserved = max(Decimal("0"), before_reserved - used_quantity)
+        await ScrapInventoryDao.edit(
+            db,
+            int(scrap.id),
+            {
+                "available_quantity": after_available,
+                "reserved_quantity": after_reserved,
+                "status": "available",
+                "updated_by": user_id,
+                "updated_at": datetime.now(),
+            },
+        )
+        await ScrapInventoryFlowDao.add(
+            db,
+            ScrapInventoryFlow(
+                scrap_inventory_id=int(scrap.id),
+                flow_type="release",
+                quantity=used_quantity,
+                before_quantity=before_available,
+                after_quantity=after_available,
+                business_type="design_order_draft",
+                business_id=draft_id,
+                remark=release_reason,
+                created_by=user_id,
+                created_at=datetime.now(),
+            ),
+        )
+
+    @classmethod
+    def _clear_draft_row_scrap_decision(cls, row: dict) -> None:
+        for key in (
+            "_scrap_decision",
+            "_scrap_decision_status",
+            "_scrap_inventory_id",
+            "_scrap_reserved_quantity",
+            "_scrap_purchase_quantity_after_deduction",
+            "_scrap_matched_quantity",
+            "_scrap_match_note",
+        ):
+            row.pop(key, None)
+
+    @classmethod
+    async def save_draft_scrap_decision_services(
+        cls,
+        db: AsyncSession,
+        draft_id: int,
+        seq: int,
+        decision_model: DesignOrderItemScrapDecisionModel,
+        user_id: int | None,
+    ) -> dict:
+        draft = await DesignOrderDraftDao.get_draft_by_id(db, draft_id)
+        if not draft or getattr(draft, "status", None) != "pending":
+            raise ServiceException(message="设计草稿不存在或当前状态不能选择闲置料")
+        rows = cls._loads_json(getattr(draft, "parsed_payload_json", None), [])
+        row_index = int(seq) - 1
+        if row_index < 0 or row_index >= len(rows):
+            raise ServiceException(message="设计草稿明细不存在")
+
+        row = rows[row_index]
+        await cls._release_draft_row_scrap_reservation(
+            db,
+            row,
+            user_id,
+            draft_id=int(draft_id),
+            release_reason="重新选择设计草稿闲置料",
+        )
+        cls._clear_draft_row_scrap_decision(row)
+
+        decision = str(decision_model.decision or "").strip().lower()
+        match_row = cls._build_draft_match_row(row, getattr(draft, "sheet_type", None), int(seq))
+        detail_quantity = cls._to_decimal(match_row.get("quantity"))
+        if detail_quantity <= 0:
+            raise ServiceException(message="明细数量必须大于0")
+
+        if decision in {"skip", "none", "no_use"}:
+            row.update(
+                {
+                    "_scrap_decision": "skip",
+                    "_scrap_decision_status": "skipped",
+                    "_scrap_reserved_quantity": 0,
+                    "_scrap_purchase_quantity_after_deduction": float(detail_quantity),
+                    "_scrap_match_note": cls._clean_text(decision_model.match_note) or "不使用闲置料",
+                }
+            )
+            await DesignOrderDraftDao.update_draft(
+                db,
+                int(draft_id),
+                {
+                    "parsed_payload_json": json.dumps(rows, ensure_ascii=False),
+                    "updated_by": user_id,
+                    "updated_at": datetime.now(),
+                },
+            )
+            await db.commit()
+            return {"draftId": int(draft_id), "seq": int(seq), "decision": "skip", "status": "skipped"}
+
+        if decision not in {"use", "partial"}:
+            raise ServiceException(message="闲置料决策只能是使用、部分使用或不使用")
+        if decision_model.scrap_inventory_id is None:
+            raise ServiceException(message="请选择闲置库存")
+
+        scrap = await ScrapInventoryDao.get_by_id_for_update(db, int(decision_model.scrap_inventory_id))
+        if not scrap or getattr(scrap, "status", None) not in {"available", "reserved"}:
+            raise ServiceException(message="闲置库存不存在或不可用")
+        match_payload = cls._build_scrap_match_payload(match_row, [scrap])
+        if not match_payload.get("scrap_match_available"):
+            raise ServiceException(message="所选闲置库存与当前明细不匹配")
+
+        available_quantity = cls._to_decimal(getattr(scrap, "available_quantity", None))
+        used_quantity = (
+            cls._to_decimal(decision_model.used_quantity)
+            if decision_model.used_quantity is not None
+            else detail_quantity
+        )
+        if used_quantity <= 0:
+            raise ServiceException(message="使用闲置料数量必须大于0")
+        if used_quantity > detail_quantity:
+            raise ServiceException(message="使用闲置料数量不能超过需求数量")
+        if used_quantity > available_quantity:
+            raise ServiceException(message="使用闲置料数量不能超过闲置库存可用数量")
+        if decision == "use" and used_quantity < detail_quantity:
+            raise ServiceException(message="完全使用闲置料必须覆盖需求数量，数量不足请选择部分使用")
+
+        before_available = available_quantity
+        before_reserved = cls._to_decimal(getattr(scrap, "reserved_quantity", None))
+        after_available = before_available - used_quantity
+        after_reserved = before_reserved + used_quantity
+        await ScrapInventoryDao.edit(
+            db,
+            int(scrap.id),
+            {
+                "available_quantity": after_available,
+                "reserved_quantity": after_reserved,
+                "status": "reserved" if after_available <= 0 else "available",
+                "updated_by": user_id,
+                "updated_at": datetime.now(),
+            },
+        )
+        await ScrapInventoryFlowDao.add(
+            db,
+            ScrapInventoryFlow(
+                scrap_inventory_id=int(scrap.id),
+                flow_type="reserve",
+                quantity=used_quantity,
+                before_quantity=before_available,
+                after_quantity=after_available,
+                business_type="design_order_draft",
+                business_id=int(draft_id),
+                remark=cls._clean_text(decision_model.match_note) or f"设计草稿占用闲置料: row {seq}",
+                created_by=user_id,
+                created_at=datetime.now(),
+            ),
+        )
+
+        purchase_quantity_after_deduction = max(Decimal("0"), detail_quantity - used_quantity)
+        row.update(
+            {
+                "_scrap_decision": decision,
+                "_scrap_decision_status": "active",
+                "_scrap_inventory_id": int(scrap.id),
+                "_scrap_reserved_quantity": float(used_quantity),
+                "_scrap_purchase_quantity_after_deduction": float(purchase_quantity_after_deduction),
+                "_scrap_matched_quantity": float(available_quantity),
+                "_scrap_match_note": cls._clean_text(decision_model.match_note),
+            }
+        )
+        await DesignOrderDraftDao.update_draft(
+            db,
+            int(draft_id),
+            {
+                "parsed_payload_json": json.dumps(rows, ensure_ascii=False),
+                "updated_by": user_id,
+                "updated_at": datetime.now(),
+            },
+        )
+        await db.commit()
+        return {
+            "draftId": int(draft_id),
+            "seq": int(seq),
+            "decision": decision,
+            "status": "active",
+            "usedQuantity": float(used_quantity),
+            "purchaseQuantityAfterDeduction": float(purchase_quantity_after_deduction),
+        }
+
+    @classmethod
+    async def release_draft_scrap_decision_services(
+        cls,
+        db: AsyncSession,
+        draft_id: int,
+        seq: int,
+        user_id: int | None,
+    ) -> dict:
+        draft = await DesignOrderDraftDao.get_draft_by_id(db, draft_id)
+        if not draft or getattr(draft, "status", None) != "pending":
+            raise ServiceException(message="设计草稿不存在或当前状态不能释放闲置料")
+        rows = cls._loads_json(getattr(draft, "parsed_payload_json", None), [])
+        row_index = int(seq) - 1
+        if row_index < 0 or row_index >= len(rows):
+            raise ServiceException(message="设计草稿明细不存在")
+        row = rows[row_index]
+        active = str(row.get("_scrap_decision_status") or "").strip().lower() == "active"
+        if active:
+            await cls._release_draft_row_scrap_reservation(
+                db,
+                row,
+                user_id,
+                draft_id=int(draft_id),
+                release_reason="取消设计草稿闲置料选择",
+            )
+        cls._clear_draft_row_scrap_decision(row)
+        await DesignOrderDraftDao.update_draft(
+            db,
+            int(draft_id),
+            {
+                "parsed_payload_json": json.dumps(rows, ensure_ascii=False),
+                "updated_by": user_id,
+                "updated_at": datetime.now(),
+            },
+        )
+        await db.commit()
+        return {"draftId": int(draft_id), "seq": int(seq), "released": active}
+
+    @classmethod
+    async def _create_scrap_decisions_from_draft_rows(
+        cls,
+        db: AsyncSession,
+        rows: list[dict],
+        details: list[PurchaseRequestDetail],
+        user_id: int | None,
+    ) -> int:
+        created_count = 0
+        for row, detail in zip(rows, details):
+            detail_id = getattr(detail, "id", None)
+            if detail_id is None:
+                continue
+            status = str(row.get("_scrap_decision_status") or "").strip().lower()
+            decision = str(row.get("_scrap_decision") or "").strip().lower()
+            detail_quantity = cls._to_decimal(getattr(detail, "quantity", None))
+            if status == "skipped" and decision == "skip":
+                await PurchaseRequestDetailScrapDecisionDao.add(
+                    db,
+                    PurchaseRequestDetailScrapDecision(
+                        request_detail_id=int(detail_id),
+                        scrap_inventory_id=None,
+                        decision="skip",
+                        matched_quantity=Decimal("0"),
+                        used_quantity=Decimal("0"),
+                        purchase_quantity_after_deduction=detail_quantity,
+                        match_score=Decimal("0"),
+                        match_note=cls._clean_text(row.get("_scrap_match_note")) or "不使用闲置料",
+                        status="skipped",
+                        created_by=user_id,
+                        created_at=datetime.now(),
+                    ),
+                )
+                created_count += 1
+            elif status == "active" and decision in {"use", "partial"} and row.get("_scrap_inventory_id") is not None:
+                await PurchaseRequestDetailScrapDecisionDao.add(
+                    db,
+                    PurchaseRequestDetailScrapDecision(
+                        request_detail_id=int(detail_id),
+                        scrap_inventory_id=int(row.get("_scrap_inventory_id")),
+                        decision=decision,
+                        matched_quantity=cls._to_decimal(row.get("_scrap_matched_quantity")),
+                        used_quantity=cls._to_decimal(row.get("_scrap_reserved_quantity")),
+                        purchase_quantity_after_deduction=cls._to_decimal(
+                            row.get("_scrap_purchase_quantity_after_deduction")
+                        ),
+                        match_score=Decimal("100"),
+                        match_note=cls._clean_text(row.get("_scrap_match_note")),
+                        status="active",
+                        created_by=user_id,
+                        created_at=datetime.now(),
+                    ),
+                )
+                created_count += 1
+        return created_count
 
     @classmethod
     async def get_design_order_list_services(
@@ -1271,7 +1637,7 @@ class DesignOrderService:
         if hasattr(db, "execute"):
             draft = await DesignOrderDraftDao.get_draft_by_id(db, request_id)
             if draft and getattr(draft, "status", None) in {"pending", "rejected", "cancelled"}:
-                return cls._build_draft_detail_payload(draft)
+                return await cls._build_draft_detail_payload(db, draft)
             if draft and getattr(draft, "status", None) == "converted" and getattr(draft, "converted_request_id", None):
                 request_id = int(getattr(draft, "converted_request_id"))
 
@@ -1356,12 +1722,10 @@ class DesignOrderService:
                 change_reason_sub_type=getattr(draft, "design_order_sub_type", None),
                 urgency_level=getattr(draft, "urgency_level", None),
                 expected_date=getattr(draft, "expected_date", None),
-                approval_status="design_approved",
-                current_stage_code="split_group",
-                stage_snapshot=UnifiedProcurementFlowService._build_snapshot(
-                    {"upload_import", "approval_confirm"},
-                    "split_group",
-                ),
+                workflow_instance_id=None,
+                approval_status=None,
+                current_stage_code="approval_confirm",
+                stage_snapshot=UnifiedProcurementFlowService._build_snapshot({"upload_import"}, "approval_confirm"),
                 source_system="design_upload",
                 source_type=source_type,
                 source_file_name=getattr(draft, "file_name", None),
@@ -1373,7 +1737,7 @@ class DesignOrderService:
             db.add(request)
             await db.flush()
             purchase_request_id = int(getattr(request, "id", 0) or 0)
-            await DesignUploadImportService.create_request_details(
+            created_details = await DesignUploadImportService.create_request_details(
                 db,
                 purchase_request_id,
                 request_no,
@@ -1382,7 +1746,26 @@ class DesignOrderService:
                 preview_rows,
                 user_id,
             )
+            await cls._create_scrap_decisions_from_draft_rows(db, preview_rows, created_details, user_id)
             now = datetime.now()
+            instance = await WorkflowService.start_process_services(
+                db,
+                StartProcessModel(
+                    process_code="purchase_request_approval",
+                    business_type="purchase_request",
+                    business_id=purchase_request_id,
+                    business_no=request_no,
+                    title=getattr(request, "title", None) or f"采购申请审批-{request_no}",
+                ),
+                user_id or int(getattr(request, "applicant_id", 0) or 0) or 0,
+                str(user_id or getattr(request, "applicant_name", None) or "系统"),
+            )
+            request.approval_status = "pending"
+            request.workflow_instance_id = instance.id
+            request.current_stage_code = "approval_confirm"
+            request.stage_snapshot = UnifiedProcurementFlowService._build_snapshot({"upload_import"}, "approval_confirm")
+            request.updated_by = user_id
+            request.updated_at = now
             await DesignOrderDraftDao.update_draft(
                 db,
                 int(getattr(draft, "id")),
@@ -1397,7 +1780,7 @@ class DesignOrderService:
                 },
             )
             await db.commit()
-            return {"draftId": int(getattr(draft, "id")), "requestId": purchase_request_id, "requestNo": request_no, "approvalStatus": "converted"}
+            return {"draftId": int(getattr(draft, "id")), "requestId": purchase_request_id, "requestNo": request_no, "approvalStatus": "pending"}
 
         header = await cls._query_design_order_detail_header(db, request_id)
         if not header:
@@ -1492,6 +1875,39 @@ class DesignOrderService:
         request_id: int,
         user_id: int | None,
     ) -> dict:
+        draft = await DesignOrderDraftDao.get_draft_by_id(db, request_id) if hasattr(db, "execute") else None
+        if draft and getattr(draft, "status", None) in {"pending", "rejected", "cancelled"}:
+            rows = cls._loads_json(getattr(draft, "parsed_payload_json", None), [])
+            released_count = 0
+            for row in rows:
+                if str(row.get("_scrap_decision_status") or "").strip().lower() == "active":
+                    await cls._release_draft_row_scrap_reservation(
+                        db,
+                        row,
+                        user_id,
+                        draft_id=int(request_id),
+                        release_reason="设计草稿删除释放闲置料占用",
+                    )
+                    released_count += 1
+            await DesignOrderDraftDao.update_draft(
+                db,
+                int(request_id),
+                {
+                    "status": "cancelled",
+                    "parsed_payload_json": json.dumps(rows, ensure_ascii=False),
+                    "updated_by": user_id,
+                    "updated_at": datetime.now(),
+                    "is_deleted": 1,
+                },
+            )
+            await db.commit()
+            return {
+                "requestId": int(request_id),
+                "deleted": True,
+                "releasedIdleDecisionCount": released_count,
+                "cancelledWorkflowCount": 0,
+            }
+
         request = await db.get(PurchaseRequest, int(request_id))
         if (
             not request

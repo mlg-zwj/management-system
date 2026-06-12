@@ -445,6 +445,28 @@ function findFirstGroupMissingReceiveSite(groups = []) {
   return groups.find(group => group.detailIds.length > 0 && !group.receiveSiteId) || null;
 }
 
+function findDefaultReceiveSite() {
+  const activeSites = receiveSiteOptions.value.filter(site => site.id);
+  return (
+    activeSites.find(site => site.siteCode === "FACTORY-DEFAULT") ||
+    activeSites.find(site => site.siteType === "factory" && site.siteName === "青岛") ||
+    activeSites.find(site => site.siteType === "factory" && site.siteName.includes("青岛")) ||
+    null
+  );
+}
+
+function applyDefaultReceiveSiteToMissingGroups() {
+  const defaultSite = findDefaultReceiveSite();
+  if (!defaultSite || !drawerData.value?.groups?.length) {
+    return;
+  }
+  drawerData.value.groups.forEach(group => {
+    if (!group.receiveSiteId) {
+      applyReceiveSiteToGroup(group, defaultSite.id);
+    }
+  });
+}
+
 function getGroupLabelForDetail(requestDetailId) {
   const group = derivedGroups.value.find(item => item.detailIds.includes(requestDetailId));
   if (!group) {
@@ -552,6 +574,7 @@ async function openSplitDrawer(row) {
   try {
     const response = await getPurchaseWorkbenchSplitDetail(row.requestId);
     drawerData.value = normalizeDrawerData(response.data || response || {});
+    applyDefaultReceiveSiteToMissingGroups();
     initialGroupMap.value = buildInitialGroupMap(drawerData.value.groups);
     stagedAssignments.value = {};
     activeGroupKey.value = drawerData.value.groups[0]?.groupKey || "";

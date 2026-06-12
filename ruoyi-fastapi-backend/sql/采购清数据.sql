@@ -15,6 +15,19 @@ CREATE TEMP TABLE tmp_purchase_request_detail_ids ON COMMIT DROP AS
 SELECT id
 FROM public.purchase_request_detail;
 
+CREATE TEMP TABLE tmp_purchase_request_detail_scrap_decision_ids ON COMMIT DROP AS
+SELECT id
+FROM public.purchase_request_detail_scrap_decision
+WHERE request_detail_id IN (SELECT id FROM tmp_purchase_request_detail_ids);
+
+CREATE TEMP TABLE tmp_purchase_request_detail_scrap_decision_release ON COMMIT DROP AS
+SELECT scrap_inventory_id, SUM(used_quantity) AS release_quantity
+FROM public.purchase_request_detail_scrap_decision
+WHERE id IN (SELECT id FROM tmp_purchase_request_detail_scrap_decision_ids)
+  AND scrap_inventory_id IS NOT NULL
+  AND status = 'active'
+GROUP BY scrap_inventory_id;
+
 CREATE TEMP TABLE tmp_purchase_split_group_ids ON COMMIT DROP AS
 SELECT id
 FROM public.purchase_request_split_group;
@@ -42,6 +55,15 @@ FROM public.purchase_supplier_arrival_confirm;
 CREATE TEMP TABLE tmp_purchase_direct_delivery_ids ON COMMIT DROP AS
 SELECT id
 FROM public.purchase_direct_delivery;
+
+CREATE TEMP TABLE tmp_design_order_draft_ids ON COMMIT DROP AS
+SELECT id
+FROM public.design_order_draft;
+
+CREATE TEMP TABLE tmp_design_upload_session_ids ON COMMIT DROP AS
+SELECT DISTINCT session_id AS id
+FROM public.design_order_draft
+WHERE session_id IS NOT NULL;
 
 CREATE TEMP TABLE tmp_purchase_request_workflow_instance_ids ON COMMIT DROP AS
 SELECT id
@@ -120,6 +142,14 @@ UNION ALL
 SELECT 'purchase_request_detail' AS table_name, COUNT(*) AS delete_count
 FROM tmp_purchase_request_detail_ids
 UNION ALL
+SELECT 'purchase_request_detail_scrap_decision' AS table_name, COUNT(*) AS delete_count
+FROM tmp_purchase_request_detail_scrap_decision_ids
+UNION ALL
+SELECT 'scrap_inventory_flow[purchase-request-detail]' AS table_name, COUNT(*) AS delete_count
+FROM public.scrap_inventory_flow
+WHERE business_type = 'purchase_request_detail'
+  AND business_id IN (SELECT id FROM tmp_purchase_request_detail_ids)
+UNION ALL
 SELECT 'purchase_request_split_group' AS table_name, COUNT(*) AS delete_count
 FROM tmp_purchase_split_group_ids
 UNION ALL
@@ -158,6 +188,12 @@ FROM tmp_purchase_direct_delivery_ids
 UNION ALL
 SELECT 'purchase_direct_delivery_confirm' AS table_name, COUNT(*) AS delete_count
 FROM public.purchase_direct_delivery_confirm
+UNION ALL
+SELECT 'design_order_draft' AS table_name, COUNT(*) AS delete_count
+FROM tmp_design_order_draft_ids
+UNION ALL
+SELECT 'design_upload_session[design-order-draft-linked]' AS table_name, COUNT(*) AS delete_count
+FROM tmp_design_upload_session_ids
 UNION ALL
 SELECT 'wf_process_instance[purchase_request]' AS table_name, COUNT(*) AS delete_count
 FROM tmp_purchase_request_workflow_instance_ids
@@ -286,10 +322,34 @@ DELETE FROM public.purchase_request_supplier_decision
 WHERE request_id IN (SELECT id FROM tmp_purchase_request_ids)
    OR request_detail_id IN (SELECT id FROM tmp_purchase_request_detail_ids);
 
+UPDATE public.scrap_inventory s
+SET available_quantity = COALESCE(s.available_quantity, 0) + COALESCE(r.release_quantity, 0),
+    reserved_quantity = GREATEST(0, COALESCE(s.reserved_quantity, 0) - COALESCE(r.release_quantity, 0)),
+    status = CASE
+        WHEN COALESCE(s.available_quantity, 0) + COALESCE(r.release_quantity, 0) > 0 THEN 'available'
+        ELSE s.status
+    END,
+    updated_at = now()
+FROM tmp_purchase_request_detail_scrap_decision_release r
+WHERE s.id = r.scrap_inventory_id;
+
+DELETE FROM public.scrap_inventory_flow
+WHERE business_type = 'purchase_request_detail'
+  AND business_id IN (SELECT id FROM tmp_purchase_request_detail_ids);
+
+DELETE FROM public.purchase_request_detail_scrap_decision
+WHERE id IN (SELECT id FROM tmp_purchase_request_detail_scrap_decision_ids);
+
 DELETE FROM public.purchase_request_detail
 WHERE id IN (SELECT id FROM tmp_purchase_request_detail_ids);
 
 DELETE FROM public.purchase_request
 WHERE id IN (SELECT id FROM tmp_purchase_request_ids);
+
+DELETE FROM public.design_order_draft
+WHERE id IN (SELECT id FROM tmp_design_order_draft_ids);
+
+DELETE FROM public.design_upload_session
+WHERE id IN (SELECT id FROM tmp_design_upload_session_ids);
 
 COMMIT;

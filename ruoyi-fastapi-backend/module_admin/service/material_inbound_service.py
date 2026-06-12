@@ -27,6 +27,7 @@ from module_admin.entity.do.purchase_direct_delivery_do import PurchaseDirectDel
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_supplier_delivery_do import PurchaseSupplierDelivery, PurchaseSupplierDeliveryDetail
+from module_admin.entity.do.purchase_supplier_return_do import PurchaseSupplierReturn, PurchaseSupplierReturnDetail
 from module_admin.entity.do.role_do import SysRole, SysRoleMenu
 from module_admin.entity.do.user_do import SysUser, SysUserRole
 from module_admin.entity.vo.material_batch_vo import MaterialBatchModel
@@ -1548,7 +1549,10 @@ class MaterialInboundService:
         if detail.unit_price is None:
             detail.unit_price = purchase_order_detail.unit_price
         if detail.total_price is None:
-            detail.total_price = float((detail.inbound_quantity or 0) * (detail.unit_price or 0))
+            detail.total_price = float(
+                MaterialInboundService._to_decimal(detail.inbound_quantity)
+                * MaterialInboundService._to_decimal(detail.unit_price)
+            )
         await MaterialInboundService._fill_requirement_snapshot(db, detail, purchase_order_detail)
         return purchase_order_detail
 
@@ -1700,9 +1704,30 @@ class MaterialInboundService:
             )
             if order_detail_id in available_quantity_by_order_detail:
                 continue
+            return_summary_subquery = (
+                select(
+                    PurchaseSupplierReturnDetail.inbound_detail_id.label('inbound_detail_id'),
+                    func.coalesce(func.sum(PurchaseSupplierReturnDetail.return_qty), 0).label('return_qty'),
+                )
+                .select_from(PurchaseSupplierReturnDetail)
+                .join(PurchaseSupplierReturn, PurchaseSupplierReturn.id == PurchaseSupplierReturnDetail.return_id)
+                .where(
+                    PurchaseSupplierReturn.is_deleted == 0,
+                    PurchaseSupplierReturn.status != 'cancelled',
+                )
+                .group_by(PurchaseSupplierReturnDetail.inbound_detail_id)
+                .subquery()
+            )
             total_quantity_result = await db.execute(
-                select(func.coalesce(func.sum(MaterialInboundDetail.inbound_quantity), 0))
+                select(
+                    func.coalesce(func.sum(MaterialInboundDetail.inbound_quantity), 0)
+                    - func.coalesce(func.sum(return_summary_subquery.c.return_qty), 0)
+                )
                 .join(MaterialInbound, MaterialInbound.id == MaterialInboundDetail.inbound_id)
+                .outerjoin(
+                    return_summary_subquery,
+                    return_summary_subquery.c.inbound_detail_id == MaterialInboundDetail.id,
+                )
                 .where(
                     MaterialInboundDetail.order_detail_id == order_detail_id,
                     MaterialInboundDetail.inbound_id != material_inbound.id if material_inbound.id is not None else True,
@@ -1835,9 +1860,30 @@ class MaterialInboundService:
                 request_detail_ids.add(int(purchase_order_detail.request_detail_id))
             if purchase_order_detail.bom_id is not None:
                 bom_ids.add(int(purchase_order_detail.bom_id))
+            return_summary_subquery = (
+                select(
+                    PurchaseSupplierReturnDetail.inbound_detail_id.label('inbound_detail_id'),
+                    func.coalesce(func.sum(PurchaseSupplierReturnDetail.return_qty), 0).label('return_qty'),
+                )
+                .select_from(PurchaseSupplierReturnDetail)
+                .join(PurchaseSupplierReturn, PurchaseSupplierReturn.id == PurchaseSupplierReturnDetail.return_id)
+                .where(
+                    PurchaseSupplierReturn.is_deleted == 0,
+                    PurchaseSupplierReturn.status != 'cancelled',
+                )
+                .group_by(PurchaseSupplierReturnDetail.inbound_detail_id)
+                .subquery()
+            )
             inbound_quantity_result = await db.execute(
-                select(func.coalesce(func.sum(MaterialInboundDetail.inbound_quantity), 0))
+                select(
+                    func.coalesce(func.sum(MaterialInboundDetail.inbound_quantity), 0)
+                    - func.coalesce(func.sum(return_summary_subquery.c.return_qty), 0)
+                )
                 .join(MaterialInbound, MaterialInbound.id == MaterialInboundDetail.inbound_id)
+                .outerjoin(
+                    return_summary_subquery,
+                    return_summary_subquery.c.inbound_detail_id == MaterialInboundDetail.id,
+                )
                 .where(
                     MaterialInboundDetail.order_detail_id == order_detail_id,
                     func.coalesce(MaterialInbound.status, 0) == 1,

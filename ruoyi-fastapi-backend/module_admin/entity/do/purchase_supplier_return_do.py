@@ -53,6 +53,7 @@ class PurchaseSupplierReturnDetail(Base):
     unit = Column(String(20), nullable=True, comment='unit')
     inbound_qty = Column(Numeric(12, 3), nullable=False, default=0, comment='source inbound qty')
     return_qty = Column(Numeric(12, 3), nullable=False, default=0, comment='return qty')
+    reissued_qty = Column(Numeric(12, 3), nullable=False, default=0, comment='reissued qty')
     unit_price = Column(Numeric(10, 2), nullable=True, comment='unit price')
     mold_id = Column(BigInteger, nullable=True, comment='mold id')
     mold_no = Column(String(50), nullable=True, comment='mold no')

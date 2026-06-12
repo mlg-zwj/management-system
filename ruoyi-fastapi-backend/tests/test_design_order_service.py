@@ -1,6 +1,7 @@
 import sys
 import types
 import unittest
+import json
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -109,6 +110,17 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 has_supplier_exception=False,
             ),
             "待下单",
+        )
+
+    def test_can_design_approve_blocks_design_approved_status(self):
+        self.assertFalse(
+            DesignOrderService._can_design_approve(
+                {
+                    "status": 0,
+                    "approval_status": "design_approved",
+                    "purchase_order_count": 0,
+                }
+            )
         )
 
     def test_build_detail_summary_groups_items_by_unified_status(self):
@@ -379,6 +391,179 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["items"][0]["editBlockedReason"], "当前阶段请先联系供应商沟通修改")
         self.assertTrue(result["items"][1]["editable"])
 
+    async def test_get_design_order_detail_services_matches_idle_material_for_draft_rows(self):
+        draft = SimpleNamespace(
+            id=88,
+            draft_no="DOD20260611152027",
+            converted_request_no=None,
+            mold_code="M250238-P4",
+            sheet_type="steel",
+            status="pending",
+            converted_request_id=None,
+            created_at=datetime(2026, 6, 11, 15, 20, 27),
+            parsed_payload_json=json.dumps(
+                [
+                    {
+                        "item_code_full": "B2-02",
+                        "item_name": "Down Spacer",
+                        "material_mark": "45#",
+                        "spec_raw": "1650L*261W*101T",
+                        "length": 1650,
+                        "width": 261,
+                        "height": 101,
+                        "qty": 1,
+                    }
+                ]
+            ),
+            tech_requirements_json=None,
+        )
+        scrap = SimpleNamespace(
+            id=9001,
+            scrap_no="XL20260611001",
+            scrap_category="steel_scrap",
+            material_category="steel_plate",
+            material_no="",
+            material_name="Down Spacer",
+            material_mark="45#",
+            specification="1700L*300W*110T",
+            length=1700,
+            width=300,
+            height=110,
+            available_quantity=1,
+        )
+        fake_db = SimpleNamespace(execute=AsyncMock())
+
+        with (
+            patch(
+                "module_admin.service.design_order_service.DesignOrderDraftDao.get_draft_by_id",
+                AsyncMock(return_value=draft),
+            ),
+            patch.object(DesignOrderService, "_load_available_scraps_for_detail_rows", AsyncMock(return_value=[scrap])),
+        ):
+            result = await DesignOrderService.get_design_order_detail_services(fake_db, 88)
+
+        self.assertEqual(result["orderNo"], "DOD20260611152027")
+        self.assertTrue(result["items"][0]["isDraftItem"])
+        self.assertTrue(result["items"][0]["scrapMatchAvailable"])
+        self.assertEqual(result["items"][0]["scrapMatchCandidates"][0]["id"], 9001)
+
+    async def test_get_design_order_detail_services_deducts_draft_idle_quantity(self):
+        draft = SimpleNamespace(
+            id=88,
+            draft_no="DOD20260611152027",
+            converted_request_no=None,
+            mold_code="M250238-P4",
+            sheet_type="steel",
+            status="pending",
+            converted_request_id=None,
+            created_at=datetime(2026, 6, 11, 15, 20, 27),
+            parsed_payload_json=json.dumps(
+                [
+                    {
+                        "item_code_full": "B2-02",
+                        "item_name": "Down Spacer",
+                        "material_mark": "45#",
+                        "spec_raw": "1650L*261W*101T",
+                        "length": 1650,
+                        "width": 261,
+                        "height": 101,
+                        "qty": 1,
+                        "_scrap_decision": "use",
+                        "_scrap_decision_status": "active",
+                        "_scrap_inventory_id": 9001,
+                        "_scrap_reserved_quantity": 1,
+                        "_scrap_purchase_quantity_after_deduction": 0,
+                    }
+                ]
+            ),
+            tech_requirements_json=None,
+        )
+        fake_db = SimpleNamespace(execute=AsyncMock())
+
+        with (
+            patch(
+                "module_admin.service.design_order_service.DesignOrderDraftDao.get_draft_by_id",
+                AsyncMock(return_value=draft),
+            ),
+            patch.object(DesignOrderService, "_load_available_scraps_for_detail_rows", AsyncMock(return_value=[])),
+        ):
+            result = await DesignOrderService.get_design_order_detail_services(fake_db, 88)
+
+        self.assertEqual(result["summary"]["pendingOrderCount"], 0)
+        self.assertEqual(result["summary"]["totalCount"], 1)
+        self.assertEqual(result["items"][0]["quantity"], 0.0)
+        self.assertEqual(result["items"][0]["statusLabel"], "已用闲置")
+        self.assertEqual(result["items"][0]["purchaseQuantityAfterDeduction"], 0.0)
+
+    async def test_save_draft_scrap_decision_reserves_idle_material_and_updates_draft(self):
+        rows = [
+            {
+                "item_code_full": "B2-02",
+                "item_name": "Down Spacer",
+                "material_mark": "45#",
+                "spec_raw": "1650L*261W*101T",
+                "length": 1650,
+                "width": 261,
+                "height": 101,
+                "qty": 1,
+            }
+        ]
+        draft = SimpleNamespace(
+            id=88,
+            sheet_type="steel",
+            status="pending",
+            parsed_payload_json=json.dumps(rows),
+        )
+        scrap = SimpleNamespace(
+            id=9001,
+            scrap_no="XL20260611001",
+            scrap_category="steel_scrap",
+            material_category="steel_plate",
+            material_no="",
+            material_name="Down Spacer",
+            material_mark="45#",
+            specification="1700L*300W*110T",
+            length=1700,
+            width=300,
+            height=110,
+            available_quantity=1,
+            reserved_quantity=0,
+            status="available",
+        )
+        fake_db = SimpleNamespace(commit=AsyncMock())
+
+        with (
+            patch(
+                "module_admin.service.design_order_service.DesignOrderDraftDao.get_draft_by_id",
+                AsyncMock(return_value=draft),
+            ),
+            patch(
+                "module_admin.service.design_order_service.ScrapInventoryDao.get_by_id_for_update",
+                AsyncMock(return_value=scrap),
+            ),
+            patch("module_admin.service.design_order_service.ScrapInventoryDao.edit", AsyncMock()) as edit_scrap,
+            patch("module_admin.service.design_order_service.ScrapInventoryFlowDao.add", AsyncMock()) as add_flow,
+            patch("module_admin.service.design_order_service.DesignOrderDraftDao.update_draft", AsyncMock()) as update_draft,
+        ):
+            result = await DesignOrderService.save_draft_scrap_decision_services(
+                fake_db,
+                88,
+                1,
+                SimpleNamespace(decision="use", scrap_inventory_id=9001, used_quantity=1, match_note="ok"),
+                7,
+            )
+
+        self.assertEqual(result["status"], "active")
+        self.assertEqual(result["usedQuantity"], 1.0)
+        edit_scrap.assert_awaited_once()
+        add_flow.assert_awaited_once()
+        update_payload = update_draft.await_args.args[2]
+        updated_rows = json.loads(update_payload["parsed_payload_json"])
+        self.assertEqual(updated_rows[0]["_scrap_decision"], "use")
+        self.assertEqual(updated_rows[0]["_scrap_decision_status"], "active")
+        self.assertEqual(updated_rows[0]["_scrap_inventory_id"], 9001)
+        fake_db.commit.assert_awaited_once()
+
     async def test_update_design_order_item_services_rejects_empty_modify_reason(self):
         with self.assertRaises(Exception) as context:
             await DesignOrderService.update_design_order_item_services(
@@ -477,6 +662,69 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request.workflow_instance_id, 8801)
         self.assertEqual(request.approval_status, "pending")
         start_process.assert_awaited_once()
+        fake_db.commit.assert_awaited_once()
+
+    async def test_approve_design_order_converted_draft_starts_purchase_approval_workflow(self):
+        draft = SimpleNamespace(
+            id=88,
+            draft_no="DOD20260611152027",
+            status="pending",
+            parsed_payload_json=json.dumps([{"item_name": "Down Spacer", "spec_raw": "1650L*261W*101T", "qty": 1}]),
+            sheet_type="steel",
+            mold_code="M250238-P4",
+            remark="source_type=steel",
+            file_name="upload.xlsx",
+            tech_requirements_json=None,
+            design_order_type="new_model",
+            design_order_sub_type=None,
+            urgency_level="normal",
+            expected_date=None,
+            created_by=7,
+        )
+        added = []
+
+        def add(obj):
+            if obj.__class__.__name__ == "PurchaseRequest":
+                obj.id = 3301
+            added.append(obj)
+
+        fake_db = SimpleNamespace(add=add, flush=AsyncMock(), commit=AsyncMock(), execute=AsyncMock())
+
+        with (
+            patch(
+                "module_admin.service.design_order_service.DesignOrderDraftDao.get_draft_by_id",
+                AsyncMock(return_value=draft),
+            ),
+            patch(
+                "module_admin.service.purchase_request_service.PurchaseRequestService.generate_request_no",
+                AsyncMock(return_value="PR20260611171754"),
+            ),
+            patch(
+                "module_admin.service.design_upload_import_service.DesignUploadImportService.create_request_details",
+                AsyncMock(return_value=[]),
+            ),
+            patch.object(DesignOrderService, "_create_scrap_decisions_from_draft_rows", AsyncMock(return_value=0)),
+            patch(
+                "module_admin.service.design_order_service.WorkflowService.start_process_services",
+                AsyncMock(return_value=SimpleNamespace(id=9901)),
+            ) as start_process,
+            patch(
+                "module_admin.service.design_order_service.DesignOrderDraftDao.update_draft",
+                AsyncMock(),
+            ) as update_draft,
+        ):
+            result = await DesignOrderService.approve_design_order_services(fake_db, 88, 7)
+
+        request = added[0]
+        self.assertEqual(result["approvalStatus"], "pending")
+        self.assertEqual(result["requestId"], 3301)
+        self.assertEqual(request.approval_status, "pending")
+        self.assertEqual(request.workflow_instance_id, 9901)
+        self.assertEqual(request.current_stage_code, "approval_confirm")
+        start_process.assert_awaited_once()
+        update_payload = update_draft.await_args.args[2]
+        self.assertEqual(update_payload["status"], "converted")
+        self.assertEqual(update_payload["converted_request_id"], 3301)
         fake_db.commit.assert_awaited_once()
 
     async def test_delete_design_order_releases_idle_and_soft_deletes_request(self):

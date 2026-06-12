@@ -258,12 +258,13 @@ class DesignUploadImportService:
         sheet_type: str,
         preview_rows: list[dict],
         user_id: int,
-    ) -> None:
+    ) -> list[PurchaseRequestDetail]:
         material_category = cls._resolve_import_material_category(sheet_type)
         procurement_strategy = cls._resolve_import_procurement_strategy(material_category)
         mold = await MoldDao.get_mold_by_mold_no(db, str(mold_code or "").strip())
         mold_id = int(mold.id) if mold and getattr(mold, "id", None) is not None else None
         part_cache: dict[str, int | None] = {}
+        details: list[PurchaseRequestDetail] = []
         for row in preview_rows:
             identity = cls.build_import_material_identity(mold_code, sheet_type, row)
             specification = str(row.get("spec_raw") or row.get("specification") or "").strip() or None
@@ -310,6 +311,9 @@ class DesignUploadImportService:
                 created_by=user_id,
             )
             db.add(detail)
+            details.append(detail)
+        await db.flush()
+        return details
 
     @classmethod
     async def _resolve_import_part_id(
@@ -320,7 +324,7 @@ class DesignUploadImportService:
         cache: dict[str, int | None],
     ) -> int | None:
         normalized_code = str(board_part_code or "").strip()
-        if not normalized_code:
+        if not normalized_code or mold_id is None:
             return None
         cache_key = f"{mold_id or '-'}|{normalized_code}"
         if cache_key in cache:

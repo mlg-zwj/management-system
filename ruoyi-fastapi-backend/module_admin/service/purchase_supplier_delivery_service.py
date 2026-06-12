@@ -30,6 +30,7 @@ from module_admin.entity.do.purchase_supplier_delivery_do import (
     PurchaseSupplierDeliveryDetail,
     PurchaseSupplierDeliveryException,
 )
+from module_admin.entity.do.purchase_supplier_return_do import PurchaseSupplierReturn, PurchaseSupplierReturnDetail
 from module_admin.entity.vo.material_inbound_detail_vo import MaterialInboundDetailModel
 from module_admin.entity.vo.material_inbound_vo import MaterialInboundModel, MaterialInboundPageQueryModel
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderPageQueryModel
@@ -497,14 +498,35 @@ class PurchaseSupplierDeliveryService:
             }
         occupied_quantity_by_order_detail_id: dict[int, float] = {}
         if order_detail_ids:
+            return_summary_subquery = (
+                select(
+                    PurchaseSupplierReturnDetail.inbound_detail_id.label('inbound_detail_id'),
+                    func.coalesce(func.sum(PurchaseSupplierReturnDetail.return_qty), 0).label('return_qty'),
+                )
+                .select_from(PurchaseSupplierReturnDetail)
+                .join(PurchaseSupplierReturn, PurchaseSupplierReturn.id == PurchaseSupplierReturnDetail.return_id)
+                .where(
+                    PurchaseSupplierReturn.is_deleted == 0,
+                    PurchaseSupplierReturn.status != 'cancelled',
+                )
+                .group_by(PurchaseSupplierReturnDetail.inbound_detail_id)
+                .subquery()
+            )
             occupied_rows = (
                 await db.execute(
                     select(
                         MaterialInboundDetail.order_detail_id.label('order_detail_id'),
-                        func.coalesce(func.sum(MaterialInboundDetail.inbound_quantity), 0).label('occupied_quantity'),
+                        (
+                            func.coalesce(func.sum(MaterialInboundDetail.inbound_quantity), 0)
+                            - func.coalesce(func.sum(return_summary_subquery.c.return_qty), 0)
+                        ).label('occupied_quantity'),
                     )
                     .select_from(MaterialInboundDetail)
                     .join(MaterialInbound, MaterialInbound.id == MaterialInboundDetail.inbound_id)
+                    .outerjoin(
+                        return_summary_subquery,
+                        return_summary_subquery.c.inbound_detail_id == MaterialInboundDetail.id,
+                    )
                     .where(
                         MaterialInboundDetail.order_detail_id.in_(order_detail_ids),
                         func.coalesce(MaterialInbound.status, 0) != 2,
