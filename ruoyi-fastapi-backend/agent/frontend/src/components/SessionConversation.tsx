@@ -201,6 +201,13 @@ function replaceSessionIdInCurrentUrl(sessionId: string) {
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
+function localMessageId(role: "assistant" | "user") {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${role}:local:${crypto.randomUUID()}`;
+  }
+  return `${role}:local:${Date.now()}:${Math.random().toString(36).slice(2)}`;
+}
+
 type ChatMessage = {
   id: string;
   seq?: number;
@@ -1940,8 +1947,9 @@ function buildEventMessages(events: StandardEvent[], settings: LocalSettings): C
           event.seq,
         );
       } else {
+        const payloadId = getString(event.payload.id);
         messages.push({
-          id: `${role}:event:${event.seq}`,
+          id: payloadId || `${role}:event:${event.seq}`,
           seq: event.seq,
           role,
           content:
@@ -2895,11 +2903,6 @@ export function SessionConversation({
   const generatedWorkOrderAnchorKey = generatedWorkOrderCard.anchorMessageId
     ? `message:${generatedWorkOrderCard.anchorMessageId}`
     : null;
-  const timelineKeySet = useMemo(() => new Set(timelineItems.map((item) => item.key)), [timelineItems]);
-  const workOrderGenerationAnchorFound =
-    Boolean(workOrderGenerationAnchorKey) && timelineKeySet.has(workOrderGenerationAnchorKey as string);
-  const generatedWorkOrderAnchorFound =
-    Boolean(generatedWorkOrderAnchorKey) && timelineKeySet.has(generatedWorkOrderAnchorKey as string);
   const messagesScrollKey = useMemo(() => {
     const messageKey = messages
       .map(
@@ -2955,7 +2958,7 @@ export function SessionConversation({
 
   function appendLocalMessage(role: "assistant" | "user", content: string, meta?: string) {
     const message = {
-      id: `${role}:local:${Date.now()}`,
+      id: localMessageId(role),
       role,
       content,
       meta,
@@ -4033,9 +4036,11 @@ export function SessionConversation({
 
         {moldZipProgress && !moldZipCardAnchorKey ? renderMoldZipProgressCard() : null}
 
-        {workOrderGenerationPanel.visible && !workOrderGenerationAnchorFound ? renderWorkOrderGenerationPanel() : null}
+        {workOrderGenerationPanel.visible && !workOrderGenerationPanel.anchorMessageId
+          ? renderWorkOrderGenerationPanel()
+          : null}
 
-        {generatedWorkOrderCard.visible && !generatedWorkOrderAnchorFound ? renderGeneratedWorkOrderCard() : null}
+        {generatedWorkOrderCard.visible && !generatedWorkOrderCard.anchorMessageId ? renderGeneratedWorkOrderCard() : null}
 
         {receiveSiteGroups.length > 0 ? (
           <section className="workflow-action-panel">

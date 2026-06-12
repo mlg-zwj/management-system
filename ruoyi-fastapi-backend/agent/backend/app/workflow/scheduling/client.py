@@ -29,6 +29,9 @@ class SchedulingApiClient:
         return self._request("GET", "/scheduling/api/order-scheduling/parts/", params=_clean(params))
 
     def list_operations(self, **params: Any) -> dict[str, Any]:
+        if params.get("part") and not params.get("item"):
+            params = {**params, "item": params.get("part")}
+            params.pop("part", None)
         return self._request("GET", "/scheduling/api/order-scheduling/operations/", params=_clean(params))
 
     def list_machine_schedule(self, **params: Any) -> dict[str, Any]:

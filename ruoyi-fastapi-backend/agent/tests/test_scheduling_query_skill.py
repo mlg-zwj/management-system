@@ -82,6 +82,73 @@ def test_build_scheduling_query_request_is_read_only() -> None:
     assert payload["readOnly"] is True
 
 
+def test_build_scheduling_query_request_combines_mold_and_short_part() -> None:
+    payload = build_scheduling_query_request(
+        question="模具号：M250238-P4，零件号：UB-07，查询未排产工序",
+        intent="part_operations",
+        filters={},
+    )
+
+    assert payload["intent"] == "part_operations"
+    assert payload["filters"]["mold"] == "M250238-P4"
+    assert payload["filters"]["part"] == "M250238-P4-UB-07"
+
+
+def test_scheduling_client_maps_operation_part_to_item(monkeypatch: Any) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_request(
+        self: SchedulingApiClient,
+        method: str,
+        path: str,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        captured["method"] = method
+        captured["path"] = path
+        captured["params"] = kwargs.get("params")
+        return {"operations": []}
+
+    monkeypatch.setattr(SchedulingApiClient, "_request", fake_request)
+
+    SchedulingApiClient("http://schedule.local").list_operations(
+        order="WO202606110001",
+        part="M250238-P4-UB-07",
+    )
+
+    assert captured == {
+        "method": "GET",
+        "path": "/scheduling/api/order-scheduling/operations/",
+        "params": {
+            "order": "WO202606110001",
+            "item": "M250238-P4-UB-07",
+        },
+    }
+
+
+def test_scheduling_operation_widget_row_uses_pending_status_and_duration_display() -> None:
+    service = object.__new__(AgentService)
+
+    row = service._scheduling_query_row(
+        "part_operations",
+        {
+            "sequence": 1,
+            "name": "M250238-P4-UB-07 CNC钻孔",
+            "type": "time_per",
+            "duration_display": "0.65h",
+            "business_status": "pending",
+        },
+    )
+
+    assert row == {
+        "sequence": 1,
+        "operation": "M250238-P4-UB-07 CNC钻孔",
+        "type": "time_per",
+        "hours": "0.65h",
+        "resource": "-",
+        "status": "pending",
+    }
+
+
 def test_run_scheduling_query_skill_calls_orders_endpoint(monkeypatch: Any) -> None:
     captured: dict[str, Any] = {}
 
@@ -122,6 +189,44 @@ def test_run_scheduling_query_skill_calls_orders_endpoint(monkeypatch: Any) -> N
     assert result["status"] == "ok"
     assert result["intent"] == "list_orders"
     assert result["rows"][0]["name"] == "WO202606110001"
+
+
+def test_part_operations_without_part_uses_order_parts(monkeypatch: Any) -> None:
+    captured: dict[str, Any] = {"parts": [], "operations": []}
+
+    def fake_list_parts(self: SchedulingApiClient, **params: Any) -> dict[str, Any]:
+        captured["parts"].append(params)
+        return {"parts": [{"name": "M250238-P4-UB-07", "description": "上垫板"}]}
+
+    def fake_list_operations(self: SchedulingApiClient, **params: Any) -> dict[str, Any]:
+        captured["operations"].append(params)
+        return {
+            "operations": [
+                {
+                    "sequence": 10,
+                    "operation": "CNC",
+                    "standard_hours": 2.5,
+                    "resource": "CNC01",
+                }
+            ]
+        }
+
+    monkeypatch.setattr(SchedulingApiClient, "list_parts", fake_list_parts)
+    monkeypatch.setattr(SchedulingApiClient, "list_operations", fake_list_operations)
+
+    result = run_scheduling_query_skill(
+        base_url="http://schedule.local",
+        token="",
+        question="查看 WO202606110001 的工序工时",
+        intent="part_operations",
+    )
+
+    assert captured["parts"] == [{"order": "WO202606110001"}]
+    assert captured["operations"] == [{"order": "WO202606110001", "part": "M250238-P4-UB-07"}]
+    assert result["status"] == "ok"
+    assert result["intent"] == "part_operations"
+    assert result["rows"][0]["part"] == "M250238-P4-UB-07"
+    assert result["rows"][0]["operation"] == "CNC"
 
 
 def test_agent_routes_llm_tool_call_to_scheduling_query() -> None:
@@ -309,6 +414,172 @@ def test_production_planner_explicit_scheduling_message_bypasses_llm_router(monk
 
     assert response.decision == "scheduling.query.machine_schedule"
     assert captured["question"] == "查看机台排程"
+
+
+def test_production_planner_combines_mold_and_short_part_before_query(monkeypatch: Any) -> None:
+    snapshot = _planner_snapshot()
+    service = AgentService(
+        _FakeSessionState(snapshot),
+        _FakeEventBus(),
+        llm=MockLLM(
+            response=LLMResponse(
+                raw_output='{"message":"should not be used"}',
+                parsed_text="should not be used",
+                tool_calls=[],
+                finish_reason="stop",
+            )
+        ),
+    )
+    captured: dict[str, Any] = {}
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.get_settings",
+        lambda: SimpleNamespace(
+            scheduling_base_url="http://schedule.local",
+            scheduling_api_token="",
+            scheduling_timeout_seconds=15.0,
+        ),
+    )
+
+    def fake_run_scheduling_query_skill(**kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        return {
+            "status": "ok",
+            "intent": "part_operations",
+            "request": {"filters": kwargs["filters"]},
+            "rows": [
+                {
+                    "name": "M250238-P4-UB-07 CNC钻孔",
+                    "item_id": "M250238-P4-UB-07",
+                    "sequence": 1,
+                    "business_status": "pending",
+                    "duration_display": "0.65h",
+                }
+            ],
+            "total": 1,
+            "errors": [],
+        }
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.run_scheduling_query_skill",
+        fake_run_scheduling_query_skill,
+    )
+
+    response = _run(
+        service.handle_message(
+            session_id=str(snapshot.id),
+            content="模具号：M250238-P4，零件号：UB-07，查询未排产工序",
+            actor_role="production_planner",
+        )
+    )
+
+    assert response.decision == "scheduling.query.part_operations"
+    assert captured["intent"] == "part_operations"
+    assert captured["filters"]["mold"] == "M250238-P4"
+    assert captured["filters"]["part"] == "M250238-P4-UB-07"
+
+
+def test_production_planner_asks_for_part_when_only_mold_for_operations() -> None:
+    snapshot = _planner_snapshot()
+    service = AgentService(
+        _FakeSessionState(snapshot),
+        _FakeEventBus(),
+        llm=MockLLM(
+            response=LLMResponse(
+                raw_output='{"message":"should not be used"}',
+                parsed_text="should not be used",
+                tool_calls=[],
+                finish_reason="stop",
+            )
+        ),
+    )
+
+    response = _run(
+        service.handle_message(
+            session_id=str(snapshot.id),
+            content="模具号：M250238-P4，查询未排产工序",
+            actor_role="production_planner",
+        )
+    )
+
+    assert response.decision == "scheduling.query.missing_part"
+    context = service.session_state.snapshot.state["scheduling_context"]
+    assert context["pendingIntent"] == "part_operations"
+    assert context["lastMold"] == "M250238-P4"
+
+
+def test_production_planner_short_part_reply_continues_pending_operation_query(monkeypatch: Any) -> None:
+    snapshot = _planner_snapshot()
+    snapshot = SessionSnapshot(
+        id=snapshot.id,
+        user_id=snapshot.user_id,
+        title=snapshot.title,
+        state={
+            **snapshot.state,
+            "scheduling_context": {
+                "pendingIntent": "part_operations",
+                "lastMold": "M250238-P4",
+            },
+        },
+    )
+    service = AgentService(
+        _FakeSessionState(snapshot),
+        _FakeEventBus(),
+        llm=MockLLM(
+            response=LLMResponse(
+                raw_output='{"message":"should not be used"}',
+                parsed_text="should not be used",
+                tool_calls=[],
+                finish_reason="stop",
+            )
+        ),
+    )
+    captured: dict[str, Any] = {}
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.get_settings",
+        lambda: SimpleNamespace(
+            scheduling_base_url="http://schedule.local",
+            scheduling_api_token="",
+            scheduling_timeout_seconds=15.0,
+        ),
+    )
+
+    def fake_run_scheduling_query_skill(**kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        return {
+            "status": "ok",
+            "intent": "part_operations",
+            "request": {"filters": kwargs["filters"]},
+            "rows": [
+                {
+                    "name": "M250238-P4-UB-07 CNC钻孔",
+                    "item_id": "M250238-P4-UB-07",
+                    "sequence": 1,
+                    "business_status": "pending",
+                    "duration_display": "0.65h",
+                }
+            ],
+            "total": 1,
+            "errors": [],
+        }
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.run_scheduling_query_skill",
+        fake_run_scheduling_query_skill,
+    )
+
+    response = _run(
+        service.handle_message(
+            session_id=str(snapshot.id),
+            content="UB-07",
+            actor_role="production_planner",
+        )
+    )
+
+    assert response.decision == "scheduling.query.part_operations"
+    assert captured["filters"]["mold"] == "M250238-P4"
+    assert captured["filters"]["part"] == "M250238-P4-UB-07"
 
 
 def test_message_active_role_key_forces_scheduling_domain(monkeypatch: Any) -> None:

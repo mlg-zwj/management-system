@@ -330,6 +330,15 @@ SCHEDULING_ORDER_CODE_RE = re.compile(
     r"(?<![A-Za-z0-9_.-])WO[A-Za-z0-9_.-]{4,}(?![A-Za-z0-9_.-])",
     re.I,
 )
+SCHEDULING_FULL_PART_CODE_RE = re.compile(
+    r"(?<![A-Za-z0-9_.-])(M\d{6}-P\d+-[A-Za-z0-9][A-Za-z0-9_.-]*)(?![A-Za-z0-9_.-])",
+    re.I,
+)
+SCHEDULING_MOLD_CODE_RE = re.compile(
+    r"(?<![A-Za-z0-9_.-])(M\d{6}-P\d+)(?![A-Za-z0-9_.-])",
+    re.I,
+)
+SCHEDULING_PART_TOKEN_RE = re.compile(r"^[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+){0,4}$")
 PRODUCTION_PLANNER_SMALLTALK = {
     "hi",
     "hello",
@@ -465,13 +474,27 @@ class AgentService:
 
         active_role = self._active_role_profile(snapshot, actor_role)
         active_role_key = active_role.key if active_role is not None else None
-        if active_role_key == "production_planner" and self._production_planner_should_query_scheduling(clean_content):
+        if active_role_key == "production_planner" and (
+            self._production_planner_should_query_scheduling(clean_content)
+            or self._production_planner_should_continue_scheduling(snapshot, clean_content)
+        ):
+            intent = self._infer_scheduling_query_intent(clean_content)
+            context = self._scheduling_context(snapshot)
+            if (
+                intent == "list_orders"
+                and str(context.get("pendingIntent") or "") == "part_operations"
+                and self._extract_scheduling_part_no(clean_content, context=context)
+            ):
+                intent = "part_operations"
             return await self._query_scheduling_status(
                 snapshot=snapshot,
                 trace_id=trace_id,
                 content=clean_content,
                 routed_query=clean_content,
-                routed_payload={"intent": self._infer_scheduling_query_intent(clean_content), "filters": {}},
+                routed_payload={
+                    "intent": intent,
+                    "filters": self._scheduling_filters_from_text(clean_content, context=context),
+                },
             )
         if active_role_key == "production_planner":
             return await self._assistant_only(
@@ -1084,6 +1107,45 @@ class AgentService:
         structured_filters = structured_payload.get("filters")
         structured_filters = structured_filters if isinstance(structured_filters, dict) else {}
         query = (routed_query or "").strip()
+        intent = str(structured_payload.get("intent") or "") or self._infer_scheduling_query_intent(content)
+        context = self._scheduling_context(snapshot)
+        text_filters = self._scheduling_filters_from_text(content, context=context)
+        structured_filters = {**text_filters, **structured_filters}
+        mold = str(structured_filters.get("mold") or "").strip().upper()
+        part = str(structured_filters.get("part") or "").strip().upper()
+        if mold and part:
+            structured_filters = {**structured_filters, "mold": mold, "part": self._scheduling_part_item(mold, part)}
+        elif mold:
+            structured_filters = {**structured_filters, "mold": mold}
+        if intent == "part_operations" and not str(structured_filters.get("part") or "").strip():
+            requested_order = str(structured_filters.get("order") or "").strip()
+            order_match = SCHEDULING_ORDER_CODE_RE.search(content)
+            if order_match and not requested_order:
+                requested_order = order_match.group(0).upper()
+                structured_filters = {**structured_filters, "order": requested_order}
+            last_order = str(context.get("lastOrder") or "").strip()
+            last_part = str(context.get("lastPart") or "").strip()
+            if last_part and (not requested_order or not last_order or requested_order == last_order):
+                structured_filters = {**structured_filters, "part": last_part}
+            if not requested_order and not str(structured_filters.get("part") or "").strip() and mold:
+                pending_context = {
+                    **context,
+                    "pendingIntent": "part_operations",
+                    "lastMold": mold,
+                    "updatedAt": datetime.now(UTC).isoformat(),
+                }
+                await self.session_state.patch_state(str(snapshot.id), {"scheduling_context": pending_context})
+                return await self._assistant_only(
+                    snapshot=snapshot,
+                    trace_id=trace_id,
+                    decision="scheduling.query.missing_part",
+                    assistant_message=(
+                        f"要查模具 {mold} 的未排产工序，还需要零件号。"
+                        "请回复零件号，例如 UB-07；也可以直接说：模具号 M250238-P4，零件号 UB-07，查询未排产工序。"
+                    ),
+                    status=str(snapshot.state.get("status") or "created"),
+                )
+            structured_payload = {**structured_payload, "intent": intent, "filters": structured_filters}
         settings = get_settings()
         await self._publish(
             "workflow.scheduling.query.started",
@@ -1097,7 +1159,7 @@ class AgentService:
             token=settings.scheduling_api_token.strip(),
             question=content,
             query=query,
-            intent=str(structured_payload.get("intent") or "") or None,
+            intent=intent or None,
             filters=structured_filters,
             timeout=settings.scheduling_timeout_seconds,
         )
@@ -3749,6 +3811,88 @@ class AgentService:
             return False
         return self._fallback_has_scheduling_query_intent(content)
 
+    def _production_planner_should_continue_scheduling(self, snapshot: SessionSnapshot, content: str) -> bool:
+        context = self._scheduling_context(snapshot)
+        return (
+            str(context.get("pendingIntent") or "") == "part_operations"
+            and bool(context.get("lastMold"))
+            and bool(self._extract_scheduling_part_no(content, context=context))
+        )
+
+    def _scheduling_context(self, snapshot: SessionSnapshot) -> dict[str, Any]:
+        context = snapshot.state.get("scheduling_context")
+        return context if isinstance(context, dict) else {}
+
+    def _scheduling_filters_from_text(
+        self,
+        content: str,
+        *,
+        context: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        filters: dict[str, Any] = {}
+        order_match = SCHEDULING_ORDER_CODE_RE.search(content)
+        if order_match:
+            filters["order"] = order_match.group(0).upper()
+
+        full_part_match = SCHEDULING_FULL_PART_CODE_RE.search(content)
+        if full_part_match:
+            full_part = full_part_match.group(1).upper()
+            filters["part"] = full_part
+            mold_match = SCHEDULING_MOLD_CODE_RE.search(full_part)
+            if mold_match:
+                filters["mold"] = mold_match.group(1).upper()
+            return filters
+
+        mold_match = SCHEDULING_MOLD_CODE_RE.search(content)
+        mold = mold_match.group(1).upper() if mold_match else ""
+
+        part = self._extract_scheduling_part_no(content, context=context)
+        if not mold and part and context:
+            mold = str(context.get("lastMold") or "").strip().upper()
+        if mold:
+            filters["mold"] = mold
+        if part:
+            filters["part"] = self._scheduling_part_item(mold, part)
+        return filters
+
+    def _extract_scheduling_part_no(
+        self,
+        content: str,
+        *,
+        context: dict[str, Any] | None = None,
+    ) -> str:
+        full_part_match = SCHEDULING_FULL_PART_CODE_RE.search(content)
+        if full_part_match:
+            return full_part_match.group(1).upper()
+
+        for label in ("零件号", "零件", "钢料号", "钢料", "part"):
+            match = re.search(
+                rf"{label}\s*[:：=是为]?\s*([A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+){{0,4}})",
+                content,
+                re.I,
+            )
+            if match:
+                return match.group(1).upper()
+
+        if context and str(context.get("pendingIntent") or "") == "part_operations":
+            token = content.strip().upper()
+            if (
+                SCHEDULING_PART_TOKEN_RE.fullmatch(token)
+                and not SCHEDULING_ORDER_CODE_RE.fullmatch(token)
+                and not SCHEDULING_MOLD_CODE_RE.fullmatch(token)
+            ):
+                return token
+        return ""
+
+    def _scheduling_part_item(self, mold: str, part: str) -> str:
+        normalized_part = str(part or "").strip().upper()
+        normalized_mold = str(mold or "").strip().upper()
+        if not normalized_part:
+            return ""
+        if normalized_mold and not normalized_part.startswith(f"{normalized_mold}-"):
+            return f"{normalized_mold}-{normalized_part}"
+        return normalized_part
+
     def _fallback_warehouse_skill_route(self, content: str, *, reason: str) -> SkillRoutingDecision:
         if self._is_warehouse_list_question(content):
             return SkillRoutingDecision(skill_name="warehouse_list", source="fallback", error=reason)
@@ -4124,7 +4268,9 @@ class AgentService:
                 "lastIntent": result.get("intent"),
                 "lastOrder": filters.get("order") or self._first_non_empty(first, "name", "gongdan_id", "order"),
                 "lastPart": filters.get("part") or self._first_non_empty(first, "item_id", "name", "part_code"),
+                "lastMold": filters.get("mold") or self._first_non_empty(first, "mold_code", "mold"),
                 "lastMachine": filters.get("machine") or self._first_non_empty(first, "resource", "machine"),
+                "pendingIntent": "",
                 "updatedAt": datetime.now(UTC).isoformat(),
             }
         }
@@ -4268,9 +4414,19 @@ class AgentService:
                 "sequence": self._first_non_empty(row, "sequence", "operation_sequence", "seq") or "-",
                 "operation": self._first_non_empty(row, "operation", "operation_name", "name") or "-",
                 "type": self._first_non_empty(row, "type", "operation_type") or "-",
-                "hours": self._first_non_empty(row, "duration", "standard_hours", "man_hours", "hours") or "-",
+                "hours": self._first_non_empty(
+                    row,
+                    "duration_display",
+                    "total_standard_duration_display",
+                    "standard_duration_display",
+                    "duration",
+                    "standard_hours",
+                    "man_hours",
+                    "hours",
+                )
+                or "-",
                 "resource": self._first_non_empty(row, "resource", "machine", "resource_id") or "-",
-                "status": self._first_non_empty(row, "status", "scheduling_status") or "-",
+                "status": self._first_non_empty(row, "business_status", "status", "scheduling_status", "mo_status") or "-",
             }
         if intent == "machine_schedule":
             return {
