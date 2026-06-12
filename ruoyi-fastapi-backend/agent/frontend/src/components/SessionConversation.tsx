@@ -791,7 +791,17 @@ function designUploadPreviewFromState(value: unknown): DesignUploadPreview | nul
   const parseResult = getRecord(state.parseResult ?? state.parse_result) ?? {};
   const previewRows = designUploadPreviewRowsFromState(state, parseResult);
   const fileName =
-    firstCompactText([state, parseResult], ["fileName", "file_name", "originalFilename", "original_filename"]) ??
+    firstCompactText(
+      [state, parseResult],
+      [
+        "displayFileName",
+        "display_file_name",
+        "originalFilename",
+        "original_filename",
+        "fileName",
+        "file_name",
+      ],
+    ) ??
     "设计上传文件";
   const idempotencyKey = designImportStateIdempotencyKey(state);
   const parseSessionId = firstCompactText([state, parseResult], ["parseSessionId", "parse_session_id", "sessionId", "session_id"]);
