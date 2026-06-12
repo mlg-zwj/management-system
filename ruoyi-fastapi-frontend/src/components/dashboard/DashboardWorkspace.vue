@@ -1,6 +1,6 @@
 ﻿<template>
-  <div class="dashboard-page">
-    <a-card :bordered="false" class="toolbar-card">
+  <div :class="['dashboard-page', { 'dashboard-page--modal-only': isAgentModalOnly }]">
+    <a-card v-if="!isAgentModalOnly" :bordered="false" class="toolbar-card">
       <div class="toolbar">
         <div class="toolbar-left">
           <h2 class="page-title">工序任务</h2>
@@ -52,7 +52,7 @@
       </div>
     </a-card>
 
-    <a-card :bordered="false" class="detail-card page-section">
+    <a-card v-if="!isAgentModalOnly" :bordered="false" class="detail-card page-section">
       <div class="section-header">
         <div class="section-header__left">
           <span class="section-title">工单进度报表</span>
@@ -192,6 +192,7 @@
       width="860px"
       :confirm-loading="outsourceBatchSaving"
       :ok-button-props="{ disabled: !outsourceBatchCheckedKeys.length || outsourceBatchLoading }"
+      :mask="!isAgentModalOnly"
       ok-text="创建批次"
       cancel-text="取消"
       @ok="confirmOutsourceBatch"
@@ -484,9 +485,10 @@ const {
   handleOutsourceBatchScopeChange,
   handleOutsourceStatusClick,
   hasLinkedContext,
-  isDoneStatus,
-  isHeatTreatmentProcess,
-  isOrderActionLoading,
+      isDoneStatus,
+      isHeatTreatmentProcess,
+      isAgentModalOnly,
+      isOrderActionLoading,
   isOrderDone,
   isOutsourceCreateOrderDisabled,
   isOutsourceLoading,

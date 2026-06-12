@@ -48,6 +48,8 @@ import {
   generateProductionWorkOrders,
   getProductionMoldZipImportTask,
   importProductionMoldZip,
+  launchManagementMoldOutsource,
+  listManagementMolds,
   listProductionWorkOrderCandidates,
   openProcurementApprovalDetail,
   parseProcurementDesignUpload,
@@ -68,6 +70,7 @@ import {
   type BuyerTaskRoutePreview,
   type DesignUploadSheetType,
   type EmbeddedPreplanRunResult,
+  type ManagementMoldRow,
   type MoldZipImportTask,
   type ProcurementSupplier,
   type ProcurementOrderAssignment,
@@ -890,6 +893,83 @@ function embeddedOutsourceSuggestionIntent(content: string) {
     return false;
   }
   return /(委外建议|建议委外|哪些.{0,12}委外|委外处理|候选供应商|外协建议|建议外协)/.test(text);
+}
+
+function moldWholeOutsourceIntent(content: string) {
+  const text = content.trim();
+  if (!text) {
+    return false;
+  }
+  return /(模具|模号).{0,12}(整套|整模|整单|全部)?委外|整套.{0,8}委外/.test(text);
+}
+
+function schedulingOutsourceModalIntent(content: string) {
+  const text = content.trim();
+  if (!text || moldWholeOutsourceIntent(text)) {
+    return false;
+  }
+  return /(零件委外|工序委外|批次委外|排产.{0,8}委外|委外弹窗|打开.{0,8}委外|发起.{0,8}(零件|工序).{0,4}委外)/.test(text);
+}
+
+function extractMoldNoFromText(content: string): string | null {
+  const text = content.trim();
+  const afterLabel = text.match(/(?:模具号|模具编号|模号|模具)\s*(?:为|是|:|：)?\s*([A-Za-z0-9][A-Za-z0-9_.-]{2,48})/i);
+  if (afterLabel && !/^(整套|整模|委外|全部)$/i.test(afterLabel[1])) {
+    return afterLabel[1].toUpperCase();
+  }
+  const generic = text.match(/(?<![A-Za-z0-9_.-])M\d{3,}[A-Za-z0-9_.-]*(?![A-Za-z0-9_.-])/i);
+  return generic ? generic[0].toUpperCase() : null;
+}
+
+function moldOutsourcePromptStorageKey(sessionId: string) {
+  return `agent:mold-outsource-prompt:${sessionId}`;
+}
+
+function readStoredMoldOutsourcePrompt(sessionId: string) {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  try {
+    return window.localStorage.getItem(moldOutsourcePromptStorageKey(sessionId)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeStoredMoldOutsourcePrompt(sessionId: string, pending: boolean) {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    const key = moldOutsourcePromptStorageKey(sessionId);
+    if (pending) {
+      window.localStorage.setItem(key, "1");
+    } else {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // 本地存储不可用时仍使用组件内存状态。
+  }
+}
+
+function hasRecentMoldOutsourcePrompt(messages: ChatMessage[]) {
+  const recentMessages = messages.slice(-8);
+  let promptSeen = false;
+  for (const message of recentMessages) {
+    if (message.role !== "assistant") {
+      continue;
+    }
+    const content = String(message.content || "");
+    const meta = String(message.meta || "");
+    const actionType = String(message.interaction?.actionType || "");
+    if (actionType === "management.mold_outsource.confirm" || /确认.*整套模具.*委外/.test(content)) {
+      promptSeen = false;
+    }
+    if (meta === "模具委外" && /请告诉我模具号|哪套模具|模具号/.test(content)) {
+      promptSeen = true;
+    }
+  }
+  return promptSeen;
 }
 
 function extractSchedulingOrderFromText(content: string): string | null {
@@ -2915,6 +2995,7 @@ export function SessionConversation({
   const [submittingInteractionKey, setSubmittingInteractionKey] = useState<string | null>(null);
   const [submittedInteractionKeys, setSubmittedInteractionKeys] = useState<Set<string>>(() => new Set());
   const [embeddedPreplanModal, setEmbeddedPreplanModal] = useState<EmbeddedPreplanModalState | null>(null);
+  const [, setPendingMoldOutsourcePrompt] = useState(false);
   const [selectedBuyerQuote, setSelectedBuyerQuote] = useState<BuyerQuoteNotification | null>(null);
   const [locallyPublishedBuyerTaskIds, setLocallyPublishedBuyerTaskIds] = useState<Set<string>>(() => new Set());
   const [locallySubmittedBuyerQuoteIds, setLocallySubmittedBuyerQuoteIds] = useState<Set<string>>(() => new Set());
@@ -2935,6 +3016,7 @@ export function SessionConversation({
   const moldZipDisplayPercentRef = useRef(0);
   const moldZipCompletionNotifiedRef = useRef("");
   const localMessageSeqRef = useRef(0);
+  const pendingMoldOutsourcePromptRef = useRef(false);
   // 组件只维护输入和上传等临时状态；持久化会话状态从状态存储和
   // 后端事件快照读取。
   const settings = useLocalSettings();
@@ -2974,6 +3056,11 @@ export function SessionConversation({
   const approvalBootstrapEnabled = approvalProfile !== null;
   const approvalBootstrapRef = useRef("");
   const approvalDetailOpenAfterSeqRef = useRef<number | null>(null);
+  function setPendingMoldOutsourcePromptValue(next: boolean) {
+    pendingMoldOutsourcePromptRef.current = next;
+    writeStoredMoldOutsourcePrompt(sessionId, next);
+    setPendingMoldOutsourcePrompt(next);
+  }
   const latestEventSeq = useMemo(
     () => events.reduce((maxSeq, event) => Math.max(maxSeq, event.seq), 0),
     [events],
@@ -3652,10 +3739,13 @@ export function SessionConversation({
     }
     const key = interactionIdentity(interaction);
     const designImportKey = designImportInteractionIdempotencyKey(interaction);
+    const actionType = String(interaction.actionType ?? interaction.id ?? "").trim();
+    const reusableOpenAction =
+      actionType === "scheduling.view.open" || actionType === "scheduling.outsource_modal.open";
     return {
       submitting: submittingInteractionKey === key,
       submitted:
-        submittedInteractionKeys.has(key) ||
+        (!reusableOpenAction && submittedInteractionKeys.has(key)) ||
         Boolean(designImportKey && completedDesignImportKeys.has(designImportKey)),
     };
   }
@@ -3663,6 +3753,27 @@ export function SessionConversation({
   function queuePreparedMessage(messageContent: string, attachments: AttachmentRef[] = []) {
     const cleanContent = messageContent.trim();
     if (!cleanContent) {
+      return;
+    }
+    const awaitingMoldOutsourcePrompt =
+      pendingMoldOutsourcePromptRef.current ||
+      readStoredMoldOutsourcePrompt(sessionId) ||
+      hasRecentMoldOutsourcePrompt(messages);
+    if (!attachments.length && awaitingMoldOutsourcePrompt) {
+      const moldNo = extractMoldNoFromText(cleanContent);
+      if (moldNo) {
+        appendLocalMessage("user", cleanContent);
+        setPendingMoldOutsourcePromptValue(false);
+        openMoldWholeOutsourceConfirmation(moldNo);
+        return;
+      }
+    }
+    if (!attachments.length && moldWholeOutsourceIntent(cleanContent)) {
+      openMoldWholeOutsourceFromChat(cleanContent);
+      return;
+    }
+    if (!attachments.length && schedulingOutsourceModalIntent(cleanContent)) {
+      openSchedulingOutsourceModalCard(cleanContent);
       return;
     }
     const schedulingView = attachments.length ? null : schedulingViewIntent(cleanContent);
@@ -3770,6 +3881,9 @@ export function SessionConversation({
   useEffect(() => {
     setWorkOrderGenerationPanel(EMPTY_WORK_ORDER_GENERATION_PANEL);
     setGeneratedWorkOrderCard(EMPTY_GENERATED_WORK_ORDER_CARD);
+    const storedPending = readStoredMoldOutsourcePrompt(sessionId);
+    pendingMoldOutsourcePromptRef.current = storedPending;
+    setPendingMoldOutsourcePrompt(storedPending);
   }, [sessionId, workOrderGenerationEnabled]);
 
   useEffect(() => {
@@ -4605,11 +4719,11 @@ export function SessionConversation({
 
   function openSchedulingViewDialog(values: Record<string, unknown>) {
     const view = getString(values.view);
-    if (view !== "gantt" && view !== "machine_schedule") {
+    if (view !== "gantt" && view !== "machine_schedule" && view !== "outsource_batch") {
       appendLocalAssistantMessage("暂不支持这个排产视图。", "排产查看");
       return;
     }
-    const title = getString(values.title) ?? (view === "gantt" ? "甘特图" : "机台排程");
+    const title = getString(values.title) ?? (view === "gantt" ? "甘特图" : view === "machine_schedule" ? "机台排程" : "批次委外");
     const query = getRecord(values.query) ?? {};
     if (typeof window !== "undefined" && window.parent && window.parent !== window) {
       window.parent.postMessage(
@@ -4624,6 +4738,136 @@ export function SessionConversation({
       return;
     }
     appendLocalAssistantMessage("当前不在 management-system 内嵌会话中，无法打开排产弹窗。", "排产查看");
+  }
+
+  function openSchedulingOutsourceModalCard(content: string) {
+    appendLocalMessage("user", content);
+    const scope = /工序委外/.test(content) ? "operation" : /零件委外/.test(content) ? "part" : undefined;
+    const interaction: InteractionRequest = {
+      id: `scheduling-outsource-batch-open-${Date.now()}`,
+      type: "form",
+      actionType: "scheduling.outsource_modal.open",
+      title: "打开排产委外弹窗",
+      message: "将在当前页面打开排产工作台的批次委外弹窗，可在弹窗里选择零件委外或工序委外。",
+      riskLevel: "low",
+      submitLabel: "打开委外弹窗",
+      values: {
+        view: "outsource_batch",
+        title: "批次委外",
+        query: {
+          modal: "outsource-batch",
+          ...(scope ? { outsource_scope: scope } : {}),
+          fromAgent: "1",
+        },
+      },
+    };
+    appendLocalAssistantMessage(
+      "可以，点击下方按钮会打开排产工作台里的委外弹窗；具体选择和提交仍在弹窗内完成。",
+      "排产委外",
+      undefined,
+      interaction,
+    );
+  }
+
+  function openMoldWholeOutsourceConfirmation(moldNo: string) {
+    const interaction: InteractionRequest = {
+      id: `management-mold-outsource-${moldNo}-${Date.now()}`,
+      type: "approval",
+      actionType: "management.mold_outsource.confirm",
+      title: "确认模具整套委外",
+      message: [
+        `确定要将模具号为 ${moldNo} 的整套模具发起委外吗？`,
+        "确认后将按模具管理里的“模具委外”入口创建委外项目。",
+        "未确认前不会创建委外项目。",
+      ].join("\n"),
+      riskLevel: "high",
+      submitLabel: "确认发起委外",
+      values: {
+        moldNo,
+        idempotencyKey: `management:mold-outsource:${moldNo}`,
+      },
+      options: [{ label: "确认发起委外", value: "confirm", description: "确认无误后提交" }],
+    };
+    appendLocalAssistantMessage(
+      [`请确认是否发起整套模具委外。`, `模具号：${moldNo}`].join("\n"),
+      "模具委外",
+      undefined,
+      interaction,
+    );
+  }
+
+  function openMoldWholeOutsourceFromChat(content: string) {
+    appendLocalMessage("user", content);
+    const moldNo = extractMoldNoFromText(content);
+    if (!moldNo) {
+      setPendingMoldOutsourcePromptValue(true);
+      appendLocalAssistantMessage(
+        "要发起哪套模具的整套委外？请告诉我模具号，例如：M250238-P4。",
+        "模具委外",
+      );
+      return;
+    }
+    setPendingMoldOutsourcePromptValue(false);
+    openMoldWholeOutsourceConfirmation(moldNo);
+  }
+
+  function pickMoldOutsourceTarget(rows: ManagementMoldRow[], moldNo: string): ManagementMoldRow | null {
+    const normalized = moldNo.trim().toUpperCase();
+    return (
+      rows.find((row) => row.moldNo.trim().toUpperCase() === normalized) ??
+      rows.find((row) => row.moldNo.trim().toUpperCase().includes(normalized)) ??
+      rows[0] ??
+      null
+    );
+  }
+
+  async function executeMoldWholeOutsource(values: Record<string, unknown>, interactionKey: string) {
+    const moldNo = getString(values.moldNo);
+    if (!moldNo) {
+      appendLocalAssistantMessage("缺少模具号，未发起模具委外。", "模具委外");
+      return;
+    }
+    setWorkflowSubmitting(true);
+    try {
+      const rows = await listManagementMolds({ moldNo });
+      const target = pickMoldOutsourceTarget(rows, moldNo);
+      if (!target) {
+        appendLocalAssistantMessage(`没有在模具管理里找到模具 ${moldNo}，请核对模具号后再试。`, "模具委外");
+        return;
+      }
+      const result = await launchManagementMoldOutsource(target.id);
+      const data = getRecord(result.data) ?? result;
+      const created = data.created !== false;
+      const projectNo = getString(data.projectNo ?? data.project_no ?? data.projectCode ?? data.project_code);
+      const projectId = getString(data.projectId ?? data.project_id ?? data.id);
+      const widget: MessageWidget = {
+        id: `management-mold-outsource-result-${Date.now()}`,
+        type: "management.mold_outsource.result",
+        title: "模具整套委外结果",
+        subtitle: "已调用模具管理操作列的模具委外入口",
+        badges: [created ? "已发起" : "已存在", "模具委外"],
+        stats: [
+          { label: "模具号", value: target.moldNo },
+          { label: "模具名称", value: target.moldName || "-" },
+          { label: "处理结果", value: created ? "已发起模具委外" : "已存在模具委外项目" },
+          ...(projectNo ? [{ label: "项目号", value: projectNo }] : []),
+          ...(projectId ? [{ label: "项目ID", value: projectId }] : []),
+        ],
+      };
+      appendLocalAssistantMessage(
+        created
+          ? `已按模具 ${target.moldNo} 发起整套模具委外。`
+          : `模具 ${target.moldNo} 已存在委外项目，未重复创建。`,
+        "模具委外",
+        [widget],
+      );
+      setSubmittedInteractionKeys((current) => new Set(current).add(interactionKey));
+      touchSession(sessionId);
+    } catch (error) {
+      appendLocalAssistantMessage(error instanceof Error ? error.message : "发起模具委外失败。", "模具委外");
+    } finally {
+      setWorkflowSubmitting(false);
+    }
   }
 
   function openSchedulingWriteConfirmationCard(
@@ -4923,6 +5167,14 @@ export function SessionConversation({
     }
     if (actionType === "scheduling.view.open") {
       openSchedulingViewDialog(values);
+      return;
+    }
+    if (actionType === "scheduling.outsource_modal.open") {
+      openSchedulingViewDialog(values);
+      return;
+    }
+    if (actionType === "management.mold_outsource.confirm") {
+      void executeMoldWholeOutsource(values, interactionKey);
       return;
     }
     if (actionType.startsWith("scheduling.") && submission.value !== undefined) {

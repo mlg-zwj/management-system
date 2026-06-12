@@ -58,6 +58,7 @@ export function useDashboardWorkspace() {
   let outsourceBatchRequestToken = 0
   const route = useRoute()
   const router = useRouter()
+  const isAgentModalOnly = computed(() => normalizeQueryValue(route.query.modal_only) === '1')
   const { markSchedulingVersion, ingestSchedulingLink } = useSchedulingAutoRefresh({
     moduleName: 'dashboard',
     refresh: async () => {
@@ -730,8 +731,10 @@ export function useDashboardWorkspace() {
 
   async function openOutsourceBatchModal() {
     if (outsourceBatchVisible.value) return
+    const requestedScope = normalizeQueryValue(route.query.outsource_scope)
+    const requestedProcessType = normalizeQueryValue(route.query.process_type)
     outsourceBatchVisible.value = true
-    outsourceBatchScope.value = 'part'
+    outsourceBatchScope.value = requestedScope === 'operation' ? 'operation' : 'part'
     outsourceBatchNo.value = ''
     outsourceBatchTree.value = []
     outsourceBatchCheckedKeys.value = []
@@ -739,9 +742,14 @@ export function useDashboardWorkspace() {
     outsourceBatchLoading.value = false
     outsourceBatchError.value = ''
     outsourceBatchRemark.value = ''
-    outsourceBatchProcessType.value = ''
+    outsourceBatchProcessType.value = requestedScope === 'operation' ? requestedProcessType : ''
     outsourceBatchProcessOptions.value = []
     await loadOutsourceBatchCandidates()
+  }
+
+  function closeAgentModalOnlyContainer() {
+    if (!isAgentModalOnly.value || typeof window === 'undefined' || window.parent === window) return
+    window.parent.postMessage({ type: 'agent.schedulingViewClose' }, window.location.origin)
   }
 
   function cancelOutsourceBatch() {
@@ -752,6 +760,7 @@ export function useDashboardWorkspace() {
     outsourceBatchLoading.value = false
     outsourceBatchCheckedKeys.value = []
     outsourceBatchProcessType.value = ''
+    closeAgentModalOnlyContainer()
   }
 
   async function handleOutsourceBatchScopeChange() {
@@ -828,6 +837,7 @@ export function useDashboardWorkspace() {
       outsourceBatchCheckedKeys.value = []
       outsourceBatchRemark.value = ''
       message.success(`批次委外创建成功${batchNo ? `：${batchNo}` : ''}${itemCount ? `，共 ${itemCount} 项` : ''}`)
+      closeAgentModalOnlyContainer()
 
       Promise.allSettled([
         fetchDashboardOverview(),
@@ -1215,6 +1225,7 @@ export function useDashboardWorkspace() {
     hasLinkedContext,
     isDoneStatus,
     isHeatTreatmentProcess,
+    isAgentModalOnly,
     isOrderActionLoading,
     isOrderDone,
     isOutsourceCreateOrderDisabled,

@@ -861,6 +861,80 @@ async function requestEmbeddedSchedulingViaParent<T>(
   });
 }
 
+async function requestEmbeddedManagementViaParent<T>(
+  path: string,
+  init: RequestInit = {},
+  options: { timeoutMs?: number; fetchErrorMessage?: string } = {},
+): Promise<T> {
+  const requestId =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : `management:${Date.now()}:${Math.random().toString(36).slice(2)}`;
+  const timeoutMs = options.timeoutMs ?? 60_000;
+  const body = typeof init.body === "string" ? init.body : init.body ? String(init.body) : null;
+
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      window.removeEventListener("message", handleResponse);
+      reject(new Error("management-system 管理接口请求超时。"));
+    }, timeoutMs);
+
+    function handleResponse(event: MessageEvent) {
+      const payload = event.data;
+      if (!payload || typeof payload !== "object") {
+        return;
+      }
+      const response = payload as {
+        type?: unknown;
+        requestId?: unknown;
+        ok?: unknown;
+        status?: unknown;
+        body?: unknown;
+      };
+      if (response.type !== "agent.managementResponse" || response.requestId !== requestId) {
+        return;
+      }
+      window.clearTimeout(timer);
+      window.removeEventListener("message", handleResponse);
+
+      const responseBody = String(response.body ?? "");
+      if (!response.ok) {
+        const status = Number(response.status || 0);
+        reject(new ApiError(responseBody || `management-system 接口返回 ${status}`, status));
+        return;
+      }
+      try {
+        resolve(JSON.parse(responseBody) as T);
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error("management-system 接口响应不可解析。"));
+      }
+    }
+
+    window.addEventListener("message", handleResponse);
+    window.parent.postMessage(
+      {
+        type: "agent.managementRequest",
+        requestId,
+        path,
+        method: init.method || "GET",
+        body,
+      },
+      "*",
+    );
+  });
+}
+
+async function requestEmbeddedManagementJson<T>(
+  path: string,
+  init: RequestInit = {},
+  options: { timeoutMs?: number; fetchErrorMessage?: string } = {},
+): Promise<T> {
+  if (typeof window !== "undefined" && window.parent && window.parent !== window) {
+    return requestEmbeddedManagementViaParent<T>(path, init, options);
+  }
+  throw new Error(options.fetchErrorMessage ?? "当前不在 management-system 内嵌会话中，无法调用管理接口。");
+}
+
 type EmbeddedSchedulingOrder = {
   name?: string | null;
   gongdan_id?: string | null;
@@ -1252,6 +1326,64 @@ type EmbeddedOutsourceSuppliersResponse = {
   rows?: unknown[];
   data?: { rows?: unknown[] };
 };
+
+export type ManagementMoldRow = {
+  id: number;
+  moldNo: string;
+  moldName: string;
+  projectNo: string;
+};
+
+type ManagementMoldListResponse = {
+  rows?: unknown[];
+  data?: { rows?: unknown[] } | unknown[];
+};
+
+function managementMoldRow(row: unknown): ManagementMoldRow | null {
+  if (!row || typeof row !== "object" || Array.isArray(row)) {
+    return null;
+  }
+  const record = row as Record<string, unknown>;
+  const id = getNumberLike(record.id ?? record.moldId ?? record.mold_id);
+  const moldNo = getString(record.moldNo ?? record.mold_no);
+  if (!id || !moldNo) {
+    return null;
+  }
+  return {
+    id,
+    moldNo,
+    moldName: getString(record.moldName ?? record.mold_name) ?? "",
+    projectNo: getString(record.projectNo ?? record.project_no) ?? "",
+  };
+}
+
+export async function listManagementMolds(input: { moldNo?: string; moldName?: string } = {}): Promise<ManagementMoldRow[]> {
+  const params = new URLSearchParams();
+  params.set("pageNum", "1");
+  params.set("pageSize", "10");
+  if (input.moldNo?.trim()) {
+    params.set("moldNo", input.moldNo.trim());
+  }
+  if (input.moldName?.trim()) {
+    params.set("moldName", input.moldName.trim());
+  }
+  const response = await requestEmbeddedManagementJson<ManagementMoldListResponse>(
+    `/system/mold/list?${params.toString()}`,
+    { method: "GET" },
+    { fetchErrorMessage: "查询模具列表失败。" },
+  );
+  const dataRows = Array.isArray(response.data) ? response.data : response.data?.rows;
+  const rows = response.rows ?? dataRows ?? [];
+  return rows.map((row) => managementMoldRow(row)).filter((row): row is ManagementMoldRow => Boolean(row));
+}
+
+export async function launchManagementMoldOutsource(moldId: number): Promise<Record<string, unknown>> {
+  return requestEmbeddedManagementJson<Record<string, unknown>>(
+    `/system/mold/${encodeURIComponent(String(moldId))}/launch-mold-outsource`,
+    { method: "POST" },
+    { fetchErrorMessage: "发起整套模具委外失败。" },
+  );
+}
 
 function embeddedOutsourceSupplierCandidate(row: unknown): EmbeddedOutsourceSupplierCandidate | null {
   if (!row || typeof row !== "object" || Array.isArray(row)) {

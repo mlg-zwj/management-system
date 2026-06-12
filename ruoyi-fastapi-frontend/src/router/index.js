@@ -262,6 +262,13 @@ export const constantRoutes = [
     meta: { title: '机台排程', noCache: true }
   },
   {
+    path: '/scheduling-embed/dashboard',
+    component: () => import('@/views/scheduling/dashboard/Dashboard.vue'),
+    name: 'SchedulingDashboardEmbed',
+    hidden: true,
+    meta: { title: '排产工作台', noCache: true }
+  },
+  {
     path: '/scheduling',
     component: Layout,
     hidden: true,

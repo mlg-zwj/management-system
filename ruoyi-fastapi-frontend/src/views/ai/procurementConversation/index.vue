@@ -85,18 +85,162 @@
       <el-dialog
         v-model="schedulingViewDialog.visible"
         :title="schedulingViewDialog.title"
-        width="92vw"
+        :width="schedulingViewDialog.modalOnly ? '980px' : '92vw'"
         top="4vh"
         append-to-body
         destroy-on-close
-        class="agent-scheduling-view-dialog"
+        :class="[
+          'agent-scheduling-view-dialog',
+          { 'agent-scheduling-view-dialog--modal-only': schedulingViewDialog.modalOnly },
+        ]"
       >
         <iframe
           v-if="schedulingViewDialog.url"
           :src="schedulingViewDialog.url"
-          class="agent-scheduling-view-frame"
+          :class="[
+            'agent-scheduling-view-frame',
+            { 'agent-scheduling-view-frame--modal-only': schedulingViewDialog.modalOnly },
+          ]"
           :title="schedulingViewDialog.title"
         />
+      </el-dialog>
+      <el-dialog
+        v-model="agentOutsourceDialog.visible"
+        title="批次委外"
+        width="860px"
+        append-to-body
+        destroy-on-close
+        class="agent-outsource-dialog"
+        :close-on-click-modal="false"
+      >
+        <div class="agent-outsource">
+          <div class="agent-outsource__toolbar">
+            <div class="agent-outsource__row">
+              <span class="agent-outsource__label required">委外类型</span>
+              <el-radio-group
+                v-model="agentOutsourceDialog.scope"
+                size="small"
+                :disabled="agentOutsourceDialog.loading || agentOutsourceDialog.saving"
+                @change="handleAgentOutsourceScopeChange"
+              >
+                <el-radio-button label="part">零件委外</el-radio-button>
+                <el-radio-button label="operation">工序委外</el-radio-button>
+              </el-radio-group>
+            </div>
+            <div class="agent-outsource__row">
+              <span class="agent-outsource__label">批次号预览</span>
+              <span class="agent-outsource__batch-no">{{ agentOutsourceDialog.batchNo || "-" }}</span>
+            </div>
+            <div v-if="agentOutsourceDialog.scope === 'operation'" class="agent-outsource__row">
+              <span class="agent-outsource__label">工序种类</span>
+              <el-select
+                v-model="agentOutsourceDialog.processType"
+                clearable
+                filterable
+                size="small"
+                placeholder="全部工序"
+                class="agent-outsource__process-select"
+                :disabled="agentOutsourceDialog.loading || agentOutsourceDialog.saving"
+                @change="handleAgentOutsourceProcessTypeChange"
+              >
+                <el-option
+                  v-for="option in agentOutsourceDialog.processOptions"
+                  :key="option.value"
+                  :label="option.label"
+                  :value="option.value"
+                />
+              </el-select>
+            </div>
+          </div>
+
+          <el-alert
+            v-if="agentOutsourceDialog.error"
+            :title="agentOutsourceDialog.error"
+            type="error"
+            show-icon
+            :closable="false"
+          />
+          <el-alert
+            v-else
+            :title="agentOutsourceHelpText"
+            type="info"
+            show-icon
+            :closable="false"
+          />
+
+          <div class="agent-outsource__tree-panel">
+            <div class="agent-outsource__tree-header">
+              <span>工单树</span>
+              <el-button
+                link
+                type="primary"
+                :loading="agentOutsourceDialog.loading"
+                @click="loadAgentOutsourceCandidates(false)"
+              >
+                重新加载
+              </el-button>
+            </div>
+            <div v-if="agentOutsourceDialog.loading" class="agent-outsource__loading">
+              正在加载候选树...
+            </div>
+            <el-empty
+              v-else-if="!agentOutsourceDialog.tree.length"
+              description="当前没有可委外候选项"
+              :image-size="80"
+            />
+            <el-tree
+              v-else
+              ref="agentOutsourceTreeRef"
+              :data="agentOutsourceDialog.tree"
+              node-key="key"
+              show-checkbox
+              default-expand-all
+              :props="agentOutsourceTreeProps"
+              @check="handleAgentOutsourceCheck"
+            >
+              <template #default="{ data }">
+                <span class="agent-outsource-node">
+                  <span class="agent-outsource-node__title">{{ data.title }}</span>
+                  <el-tag v-if="data.type === 'part'" size="small">零件</el-tag>
+                  <el-tag v-else-if="data.type === 'operation'" size="small" type="primary">
+                    {{ data.process_name || "工序" }}
+                  </el-tag>
+                  <el-tag v-else size="small" type="info">工单</el-tag>
+                  <el-tag v-if="data.completed" size="small" type="success">已完成</el-tag>
+                  <el-tag v-if="data.already_batched" size="small" type="warning">已入批次</el-tag>
+                  <span v-if="!data.selectable && data.disabled_reason" class="agent-outsource-node__reason">
+                    {{ data.disabled_reason }}
+                  </span>
+                </span>
+              </template>
+            </el-tree>
+          </div>
+
+          <div class="agent-outsource__footer">
+            <div class="agent-outsource__stats">
+              <span>已选工单 {{ agentOutsourceStats.orderCount }}</span>
+              <span>{{ agentOutsourceStats.scopeLabel }} {{ agentOutsourceStats.leafCount }}</span>
+              <span>关联工序 {{ agentOutsourceStats.operationCount }}</span>
+            </div>
+            <el-input
+              v-model="agentOutsourceDialog.remark"
+              maxlength="500"
+              placeholder="备注，可选"
+              class="agent-outsource__remark"
+            />
+          </div>
+        </div>
+        <template #footer>
+          <el-button @click="agentOutsourceDialog.visible = false">取消</el-button>
+          <el-button
+            type="primary"
+            :loading="agentOutsourceDialog.saving"
+            :disabled="!agentOutsourceCheckedLeafKeys.length || agentOutsourceDialog.loading"
+            @click="confirmAgentOutsourceBatch"
+          >
+            创建批次
+          </el-button>
+        </template>
       </el-dialog>
     </section>
   </div>
@@ -104,11 +248,14 @@
 
 <script setup name="AiProcurementConversation">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { ElMessage } from "element-plus";
 import { useRoute, useRouter } from "vue-router";
 import { createProcurementConversationHandoff } from "@/api/ai/procurementConversation";
 import schedulingHttp from "@/api/scheduling";
+import { createOutsourceBatch, fetchOutsourceBatchCandidates } from "@/api/scheduling/dashboard";
 import { listMessage, markMessageRead } from "@/api/system/message";
 import { getToken } from "@/utils/auth";
+import request from "@/utils/request";
 
 const route = useRoute();
 const router = useRouter();
@@ -136,7 +283,28 @@ const schedulingViewDialog = ref({
   visible: false,
   title: "",
   url: "",
+  modalOnly: false,
 });
+const agentOutsourceTreeRef = ref(null);
+const agentOutsourceDialog = ref({
+  visible: false,
+  scope: "part",
+  batchNo: "",
+  tree: [],
+  checkedKeys: [],
+  loading: false,
+  saving: false,
+  error: "",
+  remark: "",
+  processType: "",
+  processOptions: [],
+});
+const agentOutsourceTreeProps = {
+  label: "title",
+  children: "children",
+  disabled: "disabled",
+};
+let agentOutsourceRequestToken = 0;
 let warehouseNoticeTimer = null;
 const caiGouBaseUrl = resolveCaiGouBaseUrl();
 const caiGouOrigin = computed(() => {
@@ -513,6 +681,10 @@ const schedulingViewRoutes = {
     title: "机台排程",
     path: "/scheduling-embed/machine-schedule",
   },
+  outsource_batch: {
+    title: "批次委外",
+    path: "/scheduling-embed/dashboard",
+  },
 };
 const roleActionList = computed(() => roleActionProfiles[roleResidentQuery.value.roleResident] || []);
 const pageTitle = computed(() => roleResidentQuery.value.roleTitle || "采购 AI 会话");
@@ -724,16 +896,94 @@ async function fetchSchedulingPayload(payload) {
   };
 }
 
-async function handleAgentSchedulingRequest(event) {
-  if (event.origin !== agentOrigin.value) {
-    return;
+function isAllowedManagementAgentRequest(path, method) {
+  let url;
+  try {
+    url = new URL(path, window.location.origin);
+  } catch {
+    return false;
   }
+  if (method === "GET" && url.pathname === "/system/mold/list") {
+    return true;
+  }
+  return method === "POST" && /^\/system\/mold\/\d+\/launch-mold-outsource$/.test(url.pathname);
+}
+
+async function fetchManagementPayload(payload) {
+  const path = String(payload.path || "");
+  const method = String(payload.method || "GET").toUpperCase();
+  if (!isAllowedManagementAgentRequest(path, method)) {
+    return {
+      ok: false,
+      status: 403,
+      body: "当前 AI 会话不允许调用该管理接口。",
+    };
+  }
+  let data;
+  if (payload.body !== undefined && payload.body !== null) {
+    const rawBody = String(payload.body);
+    try {
+      data = JSON.parse(rawBody);
+    } catch {
+      data = rawBody;
+    }
+  }
+  try {
+    const response = await request({
+      url: path,
+      method: method.toLowerCase(),
+      data,
+      showError: false,
+    });
+    return {
+      ok: true,
+      status: 200,
+      body: JSON.stringify(response ?? null),
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      status: 500,
+      body: error instanceof Error ? error.message : String(error || "management-system 接口调用失败"),
+    };
+  }
+}
+
+async function handleAgentSchedulingRequest(event) {
   const payload = event.data;
   if (!payload || typeof payload !== "object") {
     return;
   }
+  if (payload.type === "agent.schedulingViewClose") {
+    if (event.origin === window.location.origin) {
+      schedulingViewDialog.value.visible = false;
+    }
+    return;
+  }
+  if (event.origin !== agentOrigin.value) {
+    return;
+  }
   if (payload.type === "agent.schedulingViewRequest") {
     openAgentSchedulingView(payload);
+    return;
+  }
+  if (payload.type === "agent.managementRequest") {
+    const requestId = String(payload.requestId || "");
+    const targetWindow = frameRef.value?.contentWindow;
+    if (!requestId || !targetWindow) {
+      return;
+    }
+    const result = await fetchManagementPayload(payload);
+    targetWindow.postMessage(
+      {
+        type: "agent.managementResponse",
+        requestId,
+        ok: result.ok,
+        status: result.status,
+        body: result.body,
+      },
+      agentOrigin.value,
+    );
     return;
   }
   if (payload.type !== "agent.schedulingRequest") {
@@ -790,6 +1040,10 @@ function normalizeSchedulingViewQuery(value) {
     "fromAgent",
     "readOnly",
     "readonly",
+    "modal",
+    "modal_only",
+    "outsource_scope",
+    "process_type",
   ];
   return allowedKeys.reduce((query, key) => {
     const current = raw[key];
@@ -808,6 +1062,252 @@ function normalizeSchedulingViewQuery(value) {
   }, {});
 }
 
+function normalizeAgentOutsourceTreeNodes(nodes = []) {
+  return (Array.isArray(nodes) ? nodes : []).map((node) => {
+    const selectable = Boolean(node?.selectable);
+    const children = normalizeAgentOutsourceTreeNodes(node?.children || []);
+    return {
+      ...node,
+      key: String(node?.key || "").trim(),
+      title: String(node?.title || "").trim(),
+      selectable,
+      disabled: !selectable,
+      completed: Boolean(node?.completed),
+      already_batched: Boolean(node?.already_batched),
+      disabled_reason: String(node?.disabled_reason || "").trim(),
+      children,
+    };
+  });
+}
+
+function normalizeAgentOutsourceProcessOptions(options = []) {
+  const seen = new Set();
+  return (Array.isArray(options) ? options : [])
+    .map((option) => {
+      const value = String(option?.value || option?.process_type || option || "").trim();
+      if (!value || seen.has(value)) {
+        return null;
+      }
+      seen.add(value);
+      const label = String(option?.label || option?.process_label || value).trim() || value;
+      return { value, label };
+    })
+    .filter(Boolean);
+}
+
+const agentOutsourceLeafKeySet = computed(() => {
+  const keySet = new Set();
+  function visit(nodes = []) {
+    nodes.forEach((node) => {
+      if (!node) return;
+      const children = Array.isArray(node.children) ? node.children : [];
+      if (!children.length && node.selectable) {
+        keySet.add(String(node.key || "").trim());
+      }
+      if (children.length) {
+        visit(children);
+      }
+    });
+  }
+  visit(agentOutsourceDialog.value.tree);
+  return keySet;
+});
+
+const agentOutsourceCheckedLeafKeys = computed(() => {
+  const leafKeySet = agentOutsourceLeafKeySet.value;
+  return agentOutsourceDialog.value.checkedKeys.filter((key) => leafKeySet.has(String(key || "").trim()));
+});
+
+const agentOutsourceStats = computed(() => {
+  const selectedLeaves = new Set(agentOutsourceCheckedLeafKeys.value);
+  const selectedOrders = new Set();
+  const selectedParts = new Set();
+  let operationCount = 0;
+
+  function visit(nodes = [], orderKey = "", partKey = "") {
+    nodes.forEach((node) => {
+      if (!node) return;
+      const normalizedKey = String(node.key || "").trim();
+      const nodeType = String(node.type || "").trim();
+      const children = Array.isArray(node.children) ? node.children : [];
+      let nextOrderKey = orderKey;
+      let nextPartKey = partKey;
+      if (nodeType === "order") nextOrderKey = normalizedKey;
+      if (nodeType === "part") nextPartKey = normalizedKey;
+      if (!children.length && selectedLeaves.has(normalizedKey)) {
+        if (nextOrderKey) selectedOrders.add(nextOrderKey);
+        if (nextPartKey) selectedParts.add(nextPartKey);
+        operationCount += 1;
+      }
+      if (children.length) {
+        visit(children, nextOrderKey, nextPartKey);
+      }
+    });
+  }
+
+  visit(agentOutsourceDialog.value.tree);
+  return {
+    orderCount: selectedOrders.size,
+    leafCount: agentOutsourceCheckedLeafKeys.value.length,
+    operationCount,
+    scopeLabel: agentOutsourceDialog.value.scope === "part" ? "已选零件" : "已选工序",
+  };
+});
+
+const agentOutsourceHelpText = computed(() => {
+  if (agentOutsourceDialog.value.scope === "part") {
+    return "零件委外仅展示到零件层；勾选零件表示该零件全部未完成工序一起委外。";
+  }
+  return "工序委外会展开到工序层；已被其他有效批次占用的节点会禁用并显示原因。";
+});
+
+function getAgentOutsourceErrorMessage(error, fallback) {
+  return error?.response?.data?.error || error?.response?.data?.detail || error?.message || fallback;
+}
+
+function getAgentOutsourceConflictMessage(conflicts) {
+  if (!Array.isArray(conflicts) || !conflicts.length) return "";
+  return conflicts
+    .slice(0, 3)
+    .map((item) => {
+      const part = String(item?.part_no || "").trim();
+      const process = String(item?.process_name || item?.operation_name || "").trim();
+      const batchNo = String(item?.batch_no || "").trim();
+      return [part, process, batchNo ? `已在 ${batchNo}` : ""].filter(Boolean).join(" / ");
+    })
+    .filter(Boolean)
+    .join("；");
+}
+
+async function loadAgentOutsourceCandidates(keepSelection = false) {
+  const requestToken = ++agentOutsourceRequestToken;
+  agentOutsourceDialog.value.loading = true;
+  agentOutsourceDialog.value.error = "";
+  if (!keepSelection) {
+    agentOutsourceDialog.value.checkedKeys = [];
+    agentOutsourceTreeRef.value?.setCheckedKeys?.([]);
+  }
+  try {
+    const params = {
+      outsource_scope: agentOutsourceDialog.value.scope,
+      process_type: agentOutsourceDialog.value.processType,
+    };
+    if (agentOutsourceDialog.value.scope !== "operation" || !params.process_type) {
+      delete params.process_type;
+    }
+    const { data } = await fetchOutsourceBatchCandidates(params);
+    if (requestToken !== agentOutsourceRequestToken) return;
+    agentOutsourceDialog.value.batchNo = String(data?.batch_no_preview || "").trim();
+    agentOutsourceDialog.value.processOptions =
+      agentOutsourceDialog.value.scope === "operation"
+        ? normalizeAgentOutsourceProcessOptions(data?.process_options || [])
+        : [];
+    agentOutsourceDialog.value.tree = normalizeAgentOutsourceTreeNodes(data?.tree || []);
+    if (keepSelection) {
+      const availableLeafKeys = agentOutsourceLeafKeySet.value;
+      agentOutsourceDialog.value.checkedKeys = agentOutsourceDialog.value.checkedKeys.filter((key) =>
+        availableLeafKeys.has(String(key || "").trim()),
+      );
+      await nextTick();
+      agentOutsourceTreeRef.value?.setCheckedKeys?.(agentOutsourceDialog.value.checkedKeys);
+    }
+  } catch (error) {
+    if (requestToken !== agentOutsourceRequestToken) return;
+    agentOutsourceDialog.value.tree = [];
+    agentOutsourceDialog.value.batchNo = "";
+    agentOutsourceDialog.value.error = getAgentOutsourceErrorMessage(error, "加载批次委外候选树失败");
+    if (agentOutsourceDialog.value.scope !== "operation") {
+      agentOutsourceDialog.value.processOptions = [];
+    }
+  } finally {
+    if (requestToken === agentOutsourceRequestToken) {
+      agentOutsourceDialog.value.loading = false;
+    }
+  }
+}
+
+async function openAgentOutsourceBatchDialog(query = {}) {
+  const requestedScope = String(query.outsource_scope || "").trim();
+  const requestedProcessType = String(query.process_type || "").trim();
+  agentOutsourceDialog.value.visible = true;
+  agentOutsourceDialog.value.scope = requestedScope === "operation" ? "operation" : "part";
+  agentOutsourceDialog.value.batchNo = "";
+  agentOutsourceDialog.value.tree = [];
+  agentOutsourceDialog.value.checkedKeys = [];
+  agentOutsourceDialog.value.loading = false;
+  agentOutsourceDialog.value.saving = false;
+  agentOutsourceDialog.value.error = "";
+  agentOutsourceDialog.value.remark = "";
+  agentOutsourceDialog.value.processType =
+    agentOutsourceDialog.value.scope === "operation" ? requestedProcessType : "";
+  agentOutsourceDialog.value.processOptions = [];
+  await loadAgentOutsourceCandidates(false);
+}
+
+async function handleAgentOutsourceScopeChange() {
+  agentOutsourceDialog.value.checkedKeys = [];
+  agentOutsourceTreeRef.value?.setCheckedKeys?.([]);
+  if (agentOutsourceDialog.value.scope !== "operation") {
+    agentOutsourceDialog.value.processType = "";
+    agentOutsourceDialog.value.processOptions = [];
+  }
+  await loadAgentOutsourceCandidates(false);
+}
+
+async function handleAgentOutsourceProcessTypeChange(value) {
+  agentOutsourceDialog.value.processType = String(value || "").trim();
+  agentOutsourceDialog.value.checkedKeys = [];
+  agentOutsourceTreeRef.value?.setCheckedKeys?.([]);
+  await loadAgentOutsourceCandidates(false);
+}
+
+function handleAgentOutsourceCheck() {
+  const checkedKeys = agentOutsourceTreeRef.value?.getCheckedKeys?.(true) || [];
+  const leafKeySet = agentOutsourceLeafKeySet.value;
+  agentOutsourceDialog.value.checkedKeys = checkedKeys.filter((key) => leafKeySet.has(String(key || "").trim()));
+}
+
+async function confirmAgentOutsourceBatch() {
+  if (!agentOutsourceCheckedLeafKeys.value.length) {
+    ElMessage.warning(`请至少选择一个${agentOutsourceDialog.value.scope === "part" ? "零件" : "工序"}节点`);
+    return;
+  }
+  if (agentOutsourceDialog.value.saving) return;
+  agentOutsourceDialog.value.saving = true;
+  agentOutsourceDialog.value.error = "";
+  try {
+    const payload = {
+      outsource_scope: agentOutsourceDialog.value.scope,
+      selected_keys: agentOutsourceCheckedLeafKeys.value,
+    };
+    const remark = String(agentOutsourceDialog.value.remark || "").trim();
+    if (remark) {
+      payload.remark = remark;
+    }
+    const { data } = await createOutsourceBatch(payload);
+    if (!data?.success) {
+      const conflictMessage = getAgentOutsourceConflictMessage(data?.conflicts);
+      ElMessage.error([data?.error || "批次委外失败", conflictMessage].filter(Boolean).join("："));
+      return;
+    }
+    const batchNo = String(data?.batch_no || "").trim();
+    const itemCount = Number(data?.item_count || 0);
+    agentOutsourceDialog.value.visible = false;
+    agentOutsourceDialog.value.checkedKeys = [];
+    agentOutsourceDialog.value.remark = "";
+    ElMessage.success(`批次委外创建成功${batchNo ? `：${batchNo}` : ""}${itemCount ? `，共 ${itemCount} 项` : ""}`);
+  } catch (error) {
+    const responseData = error?.response?.data;
+    const conflictMessage = getAgentOutsourceConflictMessage(responseData?.conflicts);
+    ElMessage.error([getAgentOutsourceErrorMessage(error, "批次委外失败"), conflictMessage].filter(Boolean).join("："));
+    if (error?.response?.status === 409) {
+      await loadAgentOutsourceCandidates(false);
+    }
+  } finally {
+    agentOutsourceDialog.value.saving = false;
+  }
+}
+
 function openAgentSchedulingView(payload) {
   const view = String(payload.view || "");
   const routeConfig = schedulingViewRoutes[view];
@@ -815,8 +1315,18 @@ function openAgentSchedulingView(payload) {
     return;
   }
   const query = normalizeSchedulingViewQuery(payload.query);
+  if (view === "outsource_batch") {
+    void openAgentOutsourceBatchDialog(query);
+    return;
+  }
   query.fromAgent = "1";
-  query.readOnly = "1";
+  if (view !== "outsource_batch") {
+    query.readOnly = "1";
+  }
+  if (view === "outsource_batch") {
+    query.modal = "outsource-batch";
+    query.modal_only = "1";
+  }
   if (view === "machine_schedule") {
     const resource = query.resource || query.machine || query.search;
     if (resource) {
@@ -838,6 +1348,7 @@ function openAgentSchedulingView(payload) {
     visible: true,
     title: String(payload.title || routeConfig.title),
     url: new URL(resolved.href, window.location.origin).toString(),
+    modalOnly: view === "outsource_batch",
   };
 }
 
@@ -1151,12 +1662,148 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 
+:global(.agent-scheduling-view-dialog--modal-only .el-dialog__body) {
+  height: 680px;
+  background: transparent;
+}
+
+:global(.agent-scheduling-view-dialog--modal-only .el-dialog__header) {
+  display: none;
+}
+
+:global(.agent-scheduling-view-dialog--modal-only.el-dialog) {
+  background: transparent;
+  box-shadow: none;
+}
+
 .agent-scheduling-view-frame {
   display: block;
   width: 100%;
   height: 100%;
   border: 0;
   background: #fff;
+}
+
+.agent-scheduling-view-frame--modal-only {
+  background: transparent;
+}
+
+:global(.agent-outsource-dialog .el-dialog__body) {
+  padding-top: 8px;
+}
+
+.agent-outsource {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.agent-outsource__toolbar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.agent-outsource__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.agent-outsource__label {
+  min-width: 72px;
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+}
+
+.agent-outsource__label.required::after {
+  content: " *";
+  color: var(--el-color-danger);
+}
+
+.agent-outsource__batch-no {
+  min-height: 22px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: #f5f7fa;
+  color: var(--el-text-color-primary);
+  font-size: 13px;
+  line-height: 22px;
+}
+
+.agent-outsource__process-select {
+  width: 180px;
+}
+
+.agent-outsource__tree-panel {
+  min-height: 320px;
+  max-height: 320px;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 8px;
+  background: #fbfcfe;
+}
+
+.agent-outsource__tree-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  color: var(--el-text-color-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.agent-outsource__loading {
+  padding-top: 48px;
+  color: var(--el-text-color-secondary);
+  text-align: center;
+}
+
+.agent-outsource-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+  padding: 2px 0;
+}
+
+.agent-outsource-node__title {
+  color: var(--el-text-color-primary);
+  line-height: 1.5;
+}
+
+.agent-outsource-node__reason {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.agent-outsource__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.agent-outsource__stats {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  color: var(--el-text-color-regular);
+  font-size: 12px;
+}
+
+.agent-outsource__remark {
+  width: 320px;
+  max-width: 100%;
 }
 
 .agent-conversation-warehouse-notices {
