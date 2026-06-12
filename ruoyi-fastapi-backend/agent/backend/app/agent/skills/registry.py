@@ -243,12 +243,46 @@ SCHEDULING_QUERY_TOOL: dict[str, Any] = {
     },
 }
 
+SCHEDULING_ACTION_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "scheduling_action",
+        "description": (
+            "Execute confirmed high-risk scheduling writes. Only production_planner may use it. "
+            "Every request must include confirmed=true, business scope, and idempotencyKey."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "formal_schedule_part",
+                        "formal_schedule_batch",
+                        "outsource_operation",
+                    ],
+                    "description": "Scheduling write action to execute after user confirmation.",
+                },
+                "payload": {
+                    "type": "object",
+                    "description": (
+                        "Scheduling API payload. Must include confirmed=true, idempotencyKey, "
+                        "and business scope such as order, part, action/operation and preplanSessionId/reference."
+                    ),
+                },
+            },
+            "required": ["action", "payload"],
+        },
+    },
+}
+
 SKILL_DOC_PATHS = (
     SKILLS_DIR / "procurement_query.md",
     SKILLS_DIR / "outsource_query.md",
     SKILLS_DIR / "procurement_action.md",
     SKILLS_DIR / "warehouse_query.md",
     SKILLS_DIR / "scheduling_query.md",
+    SKILLS_DIR / "scheduling_action.md",
 )
 SKILL_DOC_PATH_BY_SKILL = {
     "procurement_query": SKILLS_DIR / "procurement_query.md",
@@ -257,6 +291,7 @@ SKILL_DOC_PATH_BY_SKILL = {
     "warehouse_mold_query": SKILLS_DIR / "warehouse_query.md",
     "warehouse_part_query": SKILLS_DIR / "warehouse_query.md",
     "scheduling_query": SKILLS_DIR / "scheduling_query.md",
+    "scheduling_action": SKILLS_DIR / "scheduling_action.md",
 }
 SKILL_TOOLS = (
     PROCUREMENT_QUERY_TOOL,
@@ -265,6 +300,7 @@ SKILL_TOOLS = (
     WAREHOUSE_MOLD_QUERY_TOOL,
     WAREHOUSE_PART_QUERY_TOOL,
     SCHEDULING_QUERY_TOOL,
+    SCHEDULING_ACTION_TOOL,
 )
 
 
@@ -282,6 +318,7 @@ def _skill_router_system_prompt_for_profile(profile: Any) -> str:
     allowed_skills = getattr(profile, "allowed_skills", frozenset())
     for skill_name in sorted(str(item) for item in allowed_skills):
         base_name = "procurement_action" if skill_name.startswith("procurement_action.") else skill_name
+        base_name = "scheduling_action" if skill_name.startswith("scheduling_action.") else base_name
         path = SKILL_DOC_PATH_BY_SKILL.get(base_name)
         if path is None or path in seen:
             continue

@@ -496,6 +496,7 @@ const agentUrl = computed(() => {
     url.searchParams.set("handoff", handoffTicket.value);
   }
   appendRoleResidentQuery(url);
+  appendSchedulingContextQuery(url);
   url.searchParams.set("_reload", String(reloadNonce.value));
   return url.toString();
 });
@@ -625,6 +626,32 @@ function sendErpCredentialsToFrame() {
       },
       agentOrigin.value,
     );
+  }
+}
+
+function queryTextValue(value) {
+  if (Array.isArray(value)) {
+    return String(value[0] || "").trim();
+  }
+  return String(value || "").trim();
+}
+
+function appendSchedulingContextQuery(url) {
+  const order = queryTextValue(route.query.order);
+  const part = queryTextValue(route.query.part);
+  const mold = queryTextValue(route.query.mold);
+  const project = queryTextValue(route.query.project);
+  if (order) {
+    url.searchParams.set("schedulingOrder", order);
+  }
+  if (part) {
+    url.searchParams.set("schedulingPart", part);
+  }
+  if (mold) {
+    url.searchParams.set("schedulingMold", mold);
+  }
+  if (project) {
+    url.searchParams.set("schedulingProject", project);
   }
 }
 

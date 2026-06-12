@@ -60,20 +60,48 @@ def test_warehouse_role_only_gets_warehouse_query_tools() -> None:
     assert action_enum == ["followup_status"]
 
 
-def test_production_planner_only_gets_scheduling_query_tools() -> None:
+def test_production_planner_gets_scheduling_query_and_action_tools() -> None:
     payload = role_profile_payload("production_planner")
     assert payload is not None
     assert payload["capabilities"]["schedulingQuery"] is True
+    assert payload["capabilities"]["schedulingAction"] is True
+    assert "scheduling_action.formal_schedule_part" in payload["allowedSkills"]
+    assert "scheduling_action.formal_schedule_batch" in payload["allowedSkills"]
+    assert "scheduling_action.outsource_operation" in payload["allowedSkills"]
 
     tools = available_skill_tools("production_planner")
     tool_names = {tool["function"]["name"] for tool in tools}
-    assert tool_names == {"scheduling_query"}
+    assert tool_names == {"scheduling_query", "scheduling_action"}
     assert all("procurement" not in tool["function"]["name"] for tool in tools)
+    scheduling_action = _tool_by_name(tools, "scheduling_action")
+    action_enum = scheduling_action["function"]["parameters"]["properties"]["action"]["enum"]
+    assert {
+        "formal_schedule_part",
+        "formal_schedule_batch",
+        "outsource_operation",
+    }.issubset(set(action_enum))
 
     prompt = build_skill_router_system_prompt("production_planner")
     assert "scheduling_query" in prompt
+    assert "scheduling_action" in prompt
     assert "procurement_query" not in prompt
     assert "采购订单号" not in prompt
+
+
+def test_non_production_roles_do_not_get_scheduling_action_tool() -> None:
+    for role_key in [
+        "design_user",
+        "purchase_user",
+        "purchase_manager",
+        "outsource_manager",
+        "warehouse_user",
+        "supplier",
+        "processor",
+        "quality_user",
+    ]:
+        tools = available_skill_tools(role_key)
+        tool_names = {tool["function"]["name"] for tool in tools}
+        assert "scheduling_action" not in tool_names
 
 
 def test_outsource_manager_only_gets_outsource_query_and_followup_action() -> None:

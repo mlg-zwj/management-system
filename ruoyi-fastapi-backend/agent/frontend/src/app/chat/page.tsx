@@ -133,6 +133,30 @@ function getQueryText(value: string | null) {
   return trimmed ? trimmed : "";
 }
 
+function schedulingContextFromSearchParams(searchParams: URLSearchParams) {
+  const order = getQueryText(searchParams.get("schedulingOrder") ?? searchParams.get("order"));
+  const part = getQueryText(searchParams.get("schedulingPart") ?? searchParams.get("part"));
+  const mold = getQueryText(searchParams.get("schedulingMold") ?? searchParams.get("mold"));
+  const project = getQueryText(searchParams.get("schedulingProject") ?? searchParams.get("project"));
+  const context: Record<string, string> = {};
+  if (order) {
+    context.lastOrder = order;
+    context.order = order;
+  }
+  if (part) {
+    context.lastPart = part;
+    context.part = part;
+  }
+  if (mold) {
+    context.lastMold = mold;
+    context.mold = mold;
+  }
+  if (project) {
+    context.project = project;
+  }
+  return Object.keys(context).length ? context : null;
+}
+
 function roleResidentLabel(key: string) {
   const labels: Record<string, string> = {
     buyer: "采购人员",
@@ -391,6 +415,10 @@ export default function ChatPage() {
   }, [searchParams]);
   const shouldAutoOpenTodo = useMemo(
     () => searchParams.get("autoOpen") === "1",
+    [searchParams],
+  );
+  const schedulingContext = useMemo(
+    () => schedulingContextFromSearchParams(searchParams),
     [searchParams],
   );
   const entryRoleResidentFromUrl = useMemo(() => {
@@ -652,8 +680,11 @@ export default function ChatPage() {
               roleContextKey: activeRoleResident.key,
               roleContextLabel: activeRoleResident.label,
               roleContextTitle: roleContextTitle ?? undefined,
+              schedulingContext,
             }
-          : {},
+          : schedulingContext
+            ? { schedulingContext }
+            : {},
       );
       setSessionId(session.session_id);
       addSession({

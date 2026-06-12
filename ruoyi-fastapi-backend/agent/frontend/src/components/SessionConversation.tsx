@@ -854,6 +854,22 @@ function embeddedPreplanIntent(content: string) {
   return /(预排产|预排|试排|生成预案|生成预排|排产方案)/.test(text);
 }
 
+function formalSchedulingIntent(content: string) {
+  const text = content.trim();
+  if (!text) {
+    return false;
+  }
+  return /(正式.{0,8}排[产程]|APS.{0,8}排[产程]|批量.{0,8}排[产程]|排[产程].{0,8}(正式|APS|批量))/.test(text);
+}
+
+function batchSchedulingIntent(content: string) {
+  const text = content.trim();
+  if (!text) {
+    return false;
+  }
+  return /(批量|全部|所有|当前.{0,8}待排产|待排产工单).{0,12}排[产程]|排[产程].{0,12}(批量|全部|所有|待排产工单)/.test(text);
+}
+
 function embeddedOutsourceSuggestionIntent(content: string) {
   const text = content.trim();
   if (!text) {
@@ -865,6 +881,24 @@ function embeddedOutsourceSuggestionIntent(content: string) {
 function extractSchedulingOrderFromText(content: string): string | null {
   const match = content.match(/(?<![A-Za-z0-9_.-])WO[A-Za-z0-9_.-]{4,}(?![A-Za-z0-9_.-])/i);
   return match ? match[0].toUpperCase() : null;
+}
+
+function extractSchedulingOrdersFromText(content: string): string[] {
+  const matches = content.match(/(?<![A-Za-z0-9_.-])WO[A-Za-z0-9_.-]{4,}(?![A-Za-z0-9_.-])/gi) ?? [];
+  return Array.from(new Set(matches.map((item) => item.toUpperCase())));
+}
+
+function schedulingPageContext(sessionState?: Record<string, unknown>) {
+  const context = getRecord(sessionState?.scheduling_context);
+  if (!context) {
+    return {};
+  }
+  return {
+    order: getString(context.lastOrder) ?? getString(context.order),
+    part: getString(context.lastPart) ?? getString(context.part),
+    mold: getString(context.lastMold) ?? getString(context.mold),
+    project: getString(context.project),
+  };
 }
 
 function extractSchedulingModeFromText(content: string): "backward" | "forward" | undefined {
@@ -1223,6 +1257,33 @@ function interactionIdentity(interaction: InteractionRequest) {
   const values = getRecord(interaction.values) ?? {};
   const idempotencyKey = getString(values.idempotencyKey) ?? getString(values.idempotency_key);
   return [interaction.actionType ?? "unknown", interaction.id ?? "", idempotencyKey ?? ""].join(":");
+}
+
+function schedulingIdempotencyKey(actionType: string, values: Record<string, unknown>) {
+  const existing = getString(values.idempotencyKey) ?? getString(values.idempotency_key);
+  if (existing) {
+    return existing;
+  }
+  const scope = [
+    getString(values.order) ?? getString(values.orderNo) ?? getString(values.order_no),
+    getString(values.part) ?? getString(values.partNo) ?? getString(values.part_no),
+    getString(values.outsourceKey) ?? getString(values.target),
+  ]
+    .filter(Boolean)
+    .join(":");
+  const nonce =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `${Date.now()}:${Math.random().toString(36).slice(2)}`;
+  return `scheduling:${actionType}:${scope || "conversation"}:${nonce}`;
+}
+
+function isSchedulingConfirmAction(actionType: string) {
+  return (
+    actionType === "scheduling.formal_schedule.confirm" ||
+    actionType === "scheduling.batch_schedule.confirm" ||
+    actionType === "scheduling.outsource.confirm"
+  );
 }
 
 function designImportInteractionIdempotencyKey(interaction: InteractionRequest) {
@@ -2846,10 +2907,12 @@ export function SessionConversation({
   const moldZipProgressAnimationTimerRef = useRef<number | null>(null);
   const moldZipDisplayPercentRef = useRef(0);
   const moldZipCompletionNotifiedRef = useRef("");
+  const localMessageSeqRef = useRef(0);
   // 组件只维护输入和上传等临时状态；持久化会话状态从状态存储和
   // 后端事件快照读取。
   const settings = useLocalSettings();
   const router = useRouter();
+  const schedulingContext = useMemo(() => schedulingPageContext(sessionState), [sessionState]);
   const addSession = useSessionStore((state) => state.addSession);
   const touchSession = useSessionStore((state) => state.touchSession);
   const takePendingLaunch = useSessionStore((state) => state.takePendingLaunch);
@@ -2884,12 +2947,22 @@ export function SessionConversation({
   const approvalBootstrapEnabled = approvalProfile !== null;
   const approvalBootstrapRef = useRef("");
   const approvalDetailOpenAfterSeqRef = useRef<number | null>(null);
+  const latestEventSeq = useMemo(
+    () => events.reduce((maxSeq, event) => Math.max(maxSeq, event.seq), 0),
+    [events],
+  );
+  useEffect(() => {
+    localMessageSeqRef.current = Math.max(localMessageSeqRef.current, latestEventSeq);
+  }, [latestEventSeq]);
   const approvalInbox = useMemo(
     () => currentApprovalInbox(sessionState, approvalProfile),
     [approvalProfile, sessionState],
   );
   const messages = useMemo(() => {
-    return compactApprovalMessages([...buildEventMessages(events, settings), ...localMessages]);
+    const eventMessages = buildEventMessages(events, settings);
+    const eventIds = new Set(eventMessages.map((message) => message.id));
+    const pendingLocalMessages = localMessages.filter((message) => !eventIds.has(message.id));
+    return compactApprovalMessages([...eventMessages, ...pendingLocalMessages]);
   }, [events, localMessages, settings]);
   const completedDesignImportKeys = useMemo(
     () => completedDesignImportIdempotencyKeys(events, sessionState),
@@ -3009,8 +3082,11 @@ export function SessionConversation({
     interaction?: InteractionRequest,
     uiActions?: UIAction[],
   ) {
-    const message = {
+    const optimisticSeq = Math.max(localMessageSeqRef.current, latestEventSeq) + 1;
+    localMessageSeqRef.current = optimisticSeq;
+    const message: ChatMessage = {
       id: localMessageId(role),
+      seq: optimisticSeq,
       role,
       content,
       meta,
@@ -3018,17 +3094,16 @@ export function SessionConversation({
       interaction: role === "assistant" ? interaction : undefined,
       uiActions: role === "assistant" && uiActions && uiActions.length > 0 ? uiActions : undefined,
     };
+    setLocalMessages((current) => [...current, message]);
     void persistLocalSessionMessage(sessionId, message)
-      .then(() => touchSession(sessionId))
-      .catch(() => {
-        setLocalMessages((current) => [
-          ...current,
-          {
-            ...message,
-            id: `${message.id}:${current.length}`,
-          },
-        ]);
-      });
+      .then((event) => {
+        localMessageSeqRef.current = Math.max(localMessageSeqRef.current, event.seq);
+        setLocalMessages((current) =>
+          current.map((item) => (item.id === message.id ? { ...item, seq: event.seq } : item)),
+        );
+        touchSession(sessionId);
+      })
+      .catch(() => undefined);
     return message.id;
   }
 
@@ -3297,6 +3372,7 @@ export function SessionConversation({
       riskLevel: "low",
       values: {
         sessionId,
+        order,
         title: widget.title ?? (order ? `${order} 预排产方案` : "预排产方案"),
         stats: widget.stats ?? [],
         operationSection,
@@ -3310,6 +3386,7 @@ export function SessionConversation({
       options: [
         { label: "查看工序明细", value: "operations", description: "在对话内查看完整预排工序、设备和风险" },
         { label: "查看时间线", value: "timeline", description: "按开始/结束时间查看预排落点" },
+        { label: "转正式排产", value: "formalSchedule", description: "确认无误后提交正式排产" },
         ...(result.outsourceRows.length > 0
           ? [
               { label: "查看委外判断", value: "outsource", description: "在对话内查看委外工序、原因和候选" },
@@ -3513,6 +3590,28 @@ export function SessionConversation({
   function queuePreparedMessage(messageContent: string, attachments: AttachmentRef[] = []) {
     const cleanContent = messageContent.trim();
     if (!cleanContent) {
+      return;
+    }
+    if (!attachments.length && formalSchedulingIntent(cleanContent)) {
+      appendLocalMessage("user", cleanContent);
+      const orders = extractSchedulingOrdersFromText(cleanContent);
+      if (batchSchedulingIntent(cleanContent)) {
+        openSchedulingWriteConfirmationCard("scheduling.batch_schedule.confirm", {
+          ...schedulingContext,
+          orders: orders.length > 0 ? orders : undefined,
+          batchScope: orders.length > 0 ? "explicit_orders" : "pending_orders",
+          status: "pending",
+          action: "run",
+          query: cleanContent,
+        });
+        return;
+      }
+      openSchedulingWriteConfirmationCard("scheduling.formal_schedule.confirm", {
+        ...schedulingContext,
+        order: orders[0] ?? schedulingContext.order,
+        action: "run",
+        query: cleanContent,
+      });
       return;
     }
     if (!attachments.length && embeddedOutsourceSuggestionIntent(cleanContent)) {
@@ -4391,6 +4490,96 @@ export function SessionConversation({
     );
   }
 
+  function openSchedulingWriteConfirmationCard(
+    actionType: "scheduling.formal_schedule.confirm" | "scheduling.batch_schedule.confirm" | "scheduling.outsource.confirm",
+    values: Record<string, unknown>,
+  ) {
+    const idempotencyKey = schedulingIdempotencyKey(actionType, values);
+    const order = getString(values.order) ?? getString(values.orderNo) ?? getString(values.order_no);
+    const part = getString(values.part) ?? getString(values.partNo) ?? getString(values.part_no);
+    const orders = Array.isArray(values.orders) ? values.orders.filter((item) => item) : [];
+    const batchScope = getString(values.batchScope);
+    const selectedOutsource = getRecord(values.selectedOutsource);
+    const target = getString(values.target) ?? getString(selectedOutsource?.target);
+    const scopeItems = [
+      actionType === "scheduling.batch_schedule.confirm" && orders.length > 0 ? `工单 ${orders.length} 张` : null,
+      actionType === "scheduling.batch_schedule.confirm" && orders.length === 0 && batchScope === "pending_orders"
+        ? "当前待排产工单"
+        : null,
+      order ? `工单 ${order}` : null,
+      part ? `零件 ${part}` : null,
+      target ? `委外目标 ${target}` : null,
+    ].filter(Boolean);
+    const title =
+      actionType === "scheduling.outsource.confirm"
+        ? "确认委外处理"
+        : actionType === "scheduling.batch_schedule.confirm"
+          ? "确认批量正式排产"
+          : "确认正式排产";
+    const submitLabel =
+      actionType === "scheduling.outsource.confirm"
+        ? "确认委外处理"
+        : actionType === "scheduling.batch_schedule.confirm"
+          ? "确认批量正式排产"
+          : "确认正式排产";
+    const actionHint =
+      actionType === "scheduling.outsource.confirm"
+        ? "确认后会提交委外处理。"
+        : actionType === "scheduling.batch_schedule.confirm"
+          ? "确认后会把选中的工单提交到正式排产。"
+          : "确认后会把该工单提交到正式排产。";
+    const interaction: InteractionRequest = {
+      id: `${actionType}-${Date.now()}`,
+      type: "approval",
+      actionType,
+      title,
+      message: [
+        actionHint,
+        "未确认前不会写入排产结果。",
+        scopeItems.length ? `请核对：${scopeItems.join(" / ")}。` : "请核对下方排产信息。",
+      ].join("\n"),
+      riskLevel: "high",
+      submitLabel,
+      values: {
+        ...values,
+        actionType,
+        idempotencyKey,
+        confirmationSource: "frontend_interaction_card",
+      },
+      options: [{ label: submitLabel, value: "confirm", description: "确认无误后提交" }],
+    };
+    appendLocalAssistantMessage(
+      [
+        "请核对下方排产信息。",
+        "确认无误后点击按钮；如果信息不对，可以直接忽略这张卡片。",
+      ].join("\n"),
+      "排产确认",
+      undefined,
+      interaction,
+    );
+  }
+
+  function maybeOpenSchedulingSelectionConfirmation(submission: InteractionSubmission, values: Record<string, unknown>) {
+    const selectedValue = String(values.selectedValue ?? submission.value ?? "").trim();
+    if (selectedValue === "formal_schedule") {
+      openSchedulingWriteConfirmationCard("scheduling.formal_schedule.confirm", {
+        ...values,
+        selectedValue,
+        action: values.action ?? "run",
+      });
+      return true;
+    }
+    if (selectedValue === "batch_schedule") {
+      openSchedulingWriteConfirmationCard("scheduling.batch_schedule.confirm", {
+        ...values,
+        selectedValue,
+        action: values.action ?? "run",
+      });
+      return true;
+    }
+    return false;
+  }
+
   function handleEmbeddedOutsourceChoice(values: Record<string, unknown>, interactionKey: string) {
     const outsourceRows = getRecordArray(values.outsourceRows);
     const supplierCandidates = getRecordArray(values.supplierCandidates);
@@ -4454,6 +4643,20 @@ export function SessionConversation({
       [widget],
     );
     setSubmittedInteractionKeys((current) => new Set(current).add(interactionKey));
+    if (decision === "accept") {
+      openSchedulingWriteConfirmationCard("scheduling.outsource.confirm", {
+        ...values,
+        action: "outsource_operation",
+        target: selectedRow.target ?? null,
+        resource: selectedRow.resource ?? null,
+        window: selectedRow.window ?? null,
+        selectedOutsource: selectedRow,
+        selectedSupplier: selectedSupplier ?? null,
+        supplierId: supplierId || null,
+        supplierName: selectedSupplier?.name ?? null,
+        reason,
+      });
+    }
     touchSession(sessionId);
   }
 
@@ -4461,6 +4664,13 @@ export function SessionConversation({
     const selectedValue = String(submission.value ?? "operations");
     if (selectedValue === "outsourceChoice") {
       openEmbeddedOutsourceChoiceCard(values);
+      return;
+    }
+    if (selectedValue === "formalSchedule") {
+      openSchedulingWriteConfirmationCard("scheduling.formal_schedule.confirm", {
+        ...values,
+        action: "run",
+      });
       return;
     }
     const selected = selectedValue as EmbeddedPreplanModalKind;
@@ -4495,7 +4705,7 @@ export function SessionConversation({
   }
 
   function handleInteractionSubmit(submission: InteractionSubmission) {
-    const actionType = submission.interaction.actionType ?? submission.interaction.id ?? "unknown";
+    const actionType = String(submission.interaction.actionType ?? submission.interaction.id ?? "unknown").trim();
     const interactionKey = interactionIdentity(submission.interaction);
     const currentState = getInteractionState(submission.interaction);
     if (currentState?.submitted || currentState?.submitting) {
@@ -4520,6 +4730,30 @@ export function SessionConversation({
     if (actionType.startsWith("scheduling.")) {
       values.actionType = actionType;
     }
+    if (actionType === "scheduling.preplan.select" && maybeOpenSchedulingSelectionConfirmation(submission, values)) {
+      setSubmittedInteractionKeys((current) => new Set(current).add(interactionKey));
+      touchSession(sessionId);
+      return;
+    }
+    if (isSchedulingConfirmAction(actionType)) {
+      setWorkflowSubmitting(true);
+      setSubmittingInteractionKey(interactionKey);
+      void submitSchedulingInteraction(sessionId, values)
+        .then(() => {
+          setSubmittedInteractionKeys((current) => new Set(current).add(interactionKey));
+        })
+        .catch((error: unknown) => {
+          appendLocalAssistantMessage(
+            error instanceof Error ? error.message : "交互提交失败",
+            "交互卡",
+          );
+        })
+        .finally(() => {
+          setSubmittingInteractionKey(null);
+          setWorkflowSubmitting(false);
+        });
+      return;
+    }
     setWorkflowSubmitting(true);
     setSubmittingInteractionKey(interactionKey);
     const request =
@@ -4533,7 +4767,7 @@ export function SessionConversation({
               ? runSchedulingPreplan(sessionId, values)
               : actionType === "scheduling.preplan.select"
                 ? submitSchedulingInteraction(sessionId, values)
-            : null;
+                : null;
     if (!request) {
       appendLocalAssistantMessage(`暂不支持的交互动作：${actionType}`, "交互卡");
       setSubmittingInteractionKey(null);

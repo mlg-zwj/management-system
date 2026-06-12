@@ -596,6 +596,10 @@ function InteractionCard({
   const submitted = state?.submitted === true;
   const submitting = state?.submitting === true;
   const isApprovalDetailOpen = interaction.actionType === "procurement.approval.detail.open";
+  const isHighRiskSchedulingWrite =
+    interaction.riskLevel === "high" &&
+    typeof interaction.actionType === "string" &&
+    interaction.actionType.startsWith("scheduling.");
   const disabled = isApprovalDetailOpen ? submitting : submitted || submitting;
   const [selectedValue, setSelectedValue] = useState<string>(
     toInputValue(interaction.defaultValue ?? options[0]?.value ?? "approve"),
@@ -658,6 +662,11 @@ function InteractionCard({
         </div>
         {interaction.riskLevel === "high" ? <AlertTriangle size={17} /> : <CheckCircle2 size={17} />}
       </div>
+      {isHighRiskSchedulingWrite ? (
+        <div className="ai-data-widget-empty">
+          请确认后提交；未确认前不会写入排产结果。
+        </div>
+      ) : null}
 
       {type === "preview" && previewRows.length > 0 ? (
         <div className="ai-preview-table">

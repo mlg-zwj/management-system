@@ -117,16 +117,6 @@ export const constantRoutes = [
     ]
   },
   {
-    path: '/ai/assistant',
-    redirect: to => ({ path: '/scheduling/ai/assistant', query: to.query }),
-    hidden: true
-  },
-  {
-    path: '/ai/knowledge',
-    redirect: to => ({ path: '/scheduling/ai/knowledge', query: to.query }),
-    hidden: true
-  },
-  {
     path: '/ai/procurementConversation',
     redirect: to => ({ path: '/ai/procurement-conversation', query: to.query }),
     hidden: true
@@ -273,18 +263,6 @@ export const constantRoutes = [
         component: () => import('@/views/scheduling/execution/ProductionMonitor.vue'),
         name: 'SchedulingProductionMonitorFallback',
         meta: { title: '运营看板', activeMenu: '/scheduling/cockpit/monitor' }
-      },
-      {
-        path: 'ai/assistant',
-        component: () => import('@/views/scheduling/ai/AIAssistant.vue'),
-        name: 'SchedulingAiAssistantFallback',
-        meta: { title: 'AI 助手', activeMenu: '/scheduling/ai/assistant' }
-      },
-      {
-        path: 'ai/knowledge',
-        component: () => import('@/views/scheduling/ai/KnowledgeBase.vue'),
-        name: 'SchedulingKnowledgeBaseFallback',
-        meta: { title: '知识库', activeMenu: '/scheduling/ai/knowledge' }
       },
       {
         path: 'planning/smart',

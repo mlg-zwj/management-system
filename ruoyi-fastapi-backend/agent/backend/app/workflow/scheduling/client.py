@@ -47,8 +47,47 @@ class SchedulingApiClient:
             params=_clean({"session_id": session_id}),
         )
 
+    def run_order_action(
+        self,
+        payload: dict[str, Any],
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/scheduling/api/order-scheduling/action/",
+            json=_clean(payload),
+            idempotency_key=idempotency_key,
+        )
+
+    def run_batch_action(
+        self,
+        payload: dict[str, Any],
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/scheduling/api/order-scheduling/batch-action/",
+            json=_clean(payload),
+            idempotency_key=idempotency_key,
+        )
+
+    def outsource_operation(
+        self,
+        payload: dict[str, Any],
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/scheduling/api/machine-schedule/outsource/",
+            json=_clean(payload),
+            idempotency_key=idempotency_key,
+        )
+
     def _request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
         headers = dict(kwargs.pop("headers", {}) or {})
+        idempotency_key = str(kwargs.pop("idempotency_key", "") or "").strip()
+        if idempotency_key:
+            headers["Idempotency-Key"] = idempotency_key
         if self.token:
             headers["Authorization"] = _bearer_authorization(self.token)
 

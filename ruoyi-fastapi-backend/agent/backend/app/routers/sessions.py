@@ -42,6 +42,7 @@ class CreateSessionBody(BaseModel):
     roleContextKey: str | None = None
     roleContextLabel: str | None = None
     roleContextTitle: str | None = None
+    schedulingContext: dict[str, Any] | None = None
 
 
 class SessionResponse(BaseModel):
@@ -173,6 +174,21 @@ async def create_session(
                 **role_state_payload(normalized_role),
             }
         )
+    if not is_supplier and isinstance(body.schedulingContext, dict):
+        scheduling_context = {
+            key: value
+            for key, value in body.schedulingContext.items()
+            if key in {"lastOrder", "lastPart", "lastMold", "order", "part", "mold", "project"}
+            and value not in (None, "")
+        }
+        if scheduling_context:
+            if "lastOrder" not in scheduling_context and scheduling_context.get("order"):
+                scheduling_context["lastOrder"] = scheduling_context["order"]
+            if "lastPart" not in scheduling_context and scheduling_context.get("part"):
+                scheduling_context["lastPart"] = scheduling_context["part"]
+            if "lastMold" not in scheduling_context and scheduling_context.get("mold"):
+                scheduling_context["lastMold"] = scheduling_context["mold"]
+            initial_state["scheduling_context"] = scheduling_context
 
     snapshot = await session_state.create_session(
         user_id=user.id,

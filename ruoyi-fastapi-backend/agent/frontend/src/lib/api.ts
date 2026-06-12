@@ -670,6 +670,7 @@ export type CreateSessionOptions = {
   roleContextKey?: string | null;
   roleContextLabel?: string | null;
   roleContextTitle?: string | null;
+  schedulingContext?: Record<string, unknown> | null;
 };
 
 export async function createSession(
@@ -1634,9 +1635,15 @@ export async function runSchedulingPreplan(
   );
 }
 
+export type SchedulingInteractionPayload = Record<string, unknown> & {
+  actionType?: string | null;
+  idempotencyKey?: string | null;
+  idempotency_key?: string | null;
+};
+
 export async function submitSchedulingInteraction(
   sessionId: string,
-  input: Record<string, unknown>,
+  input: SchedulingInteractionPayload,
 ): Promise<AgentMessageResponse> {
   return requestJson<AgentMessageResponse>(
     `/api/sessions/${sessionId}/scheduling/actions`,

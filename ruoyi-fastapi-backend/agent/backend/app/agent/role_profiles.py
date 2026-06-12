@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 PROCUREMENT_ACTION_PREFIX = "procurement_action."
+SCHEDULING_ACTION_PREFIX = "scheduling_action."
 TEMPLATE_VERSION = "role-profile-v1"
 
 
@@ -28,11 +29,22 @@ def _action(name: str) -> str:
     return f"{PROCUREMENT_ACTION_PREFIX}{name}"
 
 
+def _scheduling_action(name: str) -> str:
+    return f"{SCHEDULING_ACTION_PREFIX}{name}"
+
+
 QUERY_SKILL = "procurement_query"
 OUTSOURCE_QUERY_SKILL = "outsource_query"
 WAREHOUSE_MOLD_QUERY_SKILL = "warehouse_mold_query"
 WAREHOUSE_PART_QUERY_SKILL = "warehouse_part_query"
 SCHEDULING_QUERY_SKILL = "scheduling_query"
+SCHEDULING_ACTION_SKILLS = frozenset(
+    {
+        _scheduling_action("formal_schedule_part"),
+        _scheduling_action("formal_schedule_batch"),
+        _scheduling_action("outsource_operation"),
+    }
+)
 BUYER_ACTION_SKILLS = frozenset(
     {
         _action("dispatch_quote"),
@@ -267,10 +279,11 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
             "moldZipUpload": True,
             "workOrderGeneration": True,
             "schedulingQuery": True,
+            "schedulingAction": True,
             "proactiveConversation": True,
             "workbenchLayout": "planning_overview",
         },
-        allowed_skills=frozenset({SCHEDULING_QUERY_SKILL}),
+        allowed_skills=frozenset({SCHEDULING_QUERY_SKILL}) | SCHEDULING_ACTION_SKILLS,
         proactive_topics=("delivery_risk", "capacity_conflict", "schedule_followup"),
     ),
     AgentRoleProfile(
@@ -467,9 +480,21 @@ def allowed_procurement_action_names(profile: AgentRoleProfile | None) -> set[st
     return names
 
 
+def allowed_scheduling_action_names(profile: AgentRoleProfile | None) -> set[str]:
+    if profile is None:
+        return set()
+    names: set[str] = set()
+    for skill in profile.allowed_skills:
+        if skill.startswith(SCHEDULING_ACTION_PREFIX):
+            names.add(skill.removeprefix(SCHEDULING_ACTION_PREFIX))
+    return names
+
+
 def is_skill_allowed(profile: AgentRoleProfile | None, skill_name: str | None) -> bool:
     if profile is None or not skill_name:
         return True
+    if skill_name.startswith(SCHEDULING_ACTION_PREFIX):
+        return skill_name in profile.allowed_skills
     return skill_name in profile.allowed_skills
 
 
@@ -481,6 +506,7 @@ def filtered_skill_tools(
         return [deepcopy(tool) for tool in tools]
     next_tools: list[dict[str, Any]] = []
     allowed_actions = allowed_procurement_action_names(profile)
+    allowed_scheduling_actions = allowed_scheduling_action_names(profile)
     for tool in tools:
         copied = deepcopy(tool)
         function = copied.get("function") if isinstance(copied.get("function"), dict) else {}
@@ -502,6 +528,26 @@ def filtered_skill_tools(
             function["description"] = (
                 f"{function.get('description', '')} 当前 activeRole={profile.key}，"
                 f"只允许：{', '.join(sorted(allowed_actions))}。"
+            )
+            next_tools.append(copied)
+            continue
+        if name == "scheduling_action":
+            if not allowed_scheduling_actions:
+                continue
+            action_property = (
+                function.get("parameters", {})
+                .get("properties", {})
+                .get("action", {})
+            )
+            enum_values = action_property.get("enum")
+            if isinstance(enum_values, list):
+                filtered_enum = [value for value in enum_values if value in allowed_scheduling_actions]
+                if not filtered_enum:
+                    continue
+                action_property["enum"] = filtered_enum
+            function["description"] = (
+                f"{function.get('description', '')} activeRole={profile.key}; "
+                f"allowed actions: {', '.join(sorted(allowed_scheduling_actions))}."
             )
             next_tools.append(copied)
             continue

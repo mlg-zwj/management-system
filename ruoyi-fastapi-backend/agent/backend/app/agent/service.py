@@ -11,7 +11,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -52,6 +52,7 @@ from backend.app.agent.skills import (
     run_warehouse_query_skill,
     warehouse_list_result,
 )
+from backend.app.agent.skills.scheduling_action import run_scheduling_action_skill
 from backend.app.config.settings import get_settings
 from backend.app.core.tracing import new_trace_id
 from backend.app.db.session import async_session_factory
@@ -69,6 +70,7 @@ from backend.app.workflow.procurement import (
     run_procurement_workflow_from_supplier,
 )
 from backend.app.workflow.procurement.client import ProcurementApiClient
+from backend.app.workflow.scheduling.client import SchedulingApiClient, SchedulingApiError
 
 UTC = timezone.utc
 DESIGN_MANAGER_APPROVAL_PROFILE = "design_manager_approval"
@@ -326,6 +328,25 @@ SCHEDULING_QUERY_KEYWORDS = (
     "schedule",
     "scheduling",
 )
+SCHEDULING_WRITE_KEYWORDS = (
+    "正式排产",
+    "批量排产",
+    "委外",
+    "外协",
+    "下达",
+    "落库",
+    "formal schedule",
+    "outsource",
+)
+SCHEDULING_TEXT_CONFIRM_KEYWORDS = (
+    "确认",
+    "确定",
+    "同意",
+    "执行",
+    "提交",
+    "confirm",
+    "approved",
+)
 SCHEDULING_ORDER_CODE_RE = re.compile(
     r"(?<![A-Za-z0-9_.-])WO[A-Za-z0-9_.-]{4,}(?![A-Za-z0-9_.-])",
     re.I,
@@ -478,6 +499,21 @@ class AgentService:
 
         active_role = self._active_role_profile(snapshot, actor_role)
         active_role_key = active_role.key if active_role is not None else None
+        if active_role_key == "production_planner" and self._is_scheduling_text_confirmation(clean_content):
+            pending = snapshot.state.get("scheduling_pending_confirmation")
+            if isinstance(pending, dict) and pending.get("actionType"):
+                return await self._run_scheduling_action_from_pending(
+                    snapshot=snapshot,
+                    trace_id=trace_id,
+                    pending=pending,
+                    content=clean_content,
+                )
+        if active_role_key == "production_planner" and self._production_planner_should_write_scheduling(clean_content):
+            return await self._scheduling_action_confirmation_from_text(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                content=clean_content,
+            )
         if active_role_key == "production_planner" and (
             self._production_planner_should_query_scheduling(clean_content)
             or self._production_planner_should_continue_scheduling(snapshot, clean_content)
@@ -587,6 +623,25 @@ class AgentService:
                 content=clean_content,
                 routed_query=skill_decision.query,
                 routed_payload=skill_decision.payload or {},
+            )
+        if skill_decision.skill_name and skill_decision.skill_name.startswith("scheduling_action."):
+            if not role_capability(active_role, "schedulingAction", False):
+                return await self._assistant_only(
+                    snapshot=snapshot,
+                    trace_id=trace_id,
+                    decision="permission.denied.scheduling_action",
+                    assistant_message="当前会话没有排产操作权限，请从排产人员 AI 对话入口进入并通过确认卡操作。",
+                    status=str(snapshot.state.get("status") or "created"),
+                )
+            return await self._scheduling_action_confirmation(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                action_type=self._scheduling_action_type_for_skill(
+                    skill_decision.skill_name.removeprefix("scheduling_action.")
+                ),
+                action=skill_decision.skill_name.removeprefix("scheduling_action."),
+                values=skill_decision.payload or {},
+                reason="llm_tool_call_requires_user_confirmation",
             )
         if skill_decision.skill_name == "procurement_query":
             if not policy.allows(CAPABILITY_PROCUREMENT_QUERY):
@@ -1217,6 +1272,17 @@ class AgentService:
     ) -> AgentMessageResponse:
         trace_id = trace_id or new_trace_id()
         action_type = str(payload.get("actionType") or payload.get("action_type") or "").strip()
+        if action_type in {
+            "scheduling.formal_schedule.confirm",
+            "scheduling.batch_schedule.confirm",
+            "scheduling.outsource.confirm",
+        }:
+            return await self._handle_scheduling_action_interaction(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                action_type=action_type,
+                payload=payload,
+            )
         if action_type == "scheduling.preplan.preview":
             filters = {
                 key: value
@@ -1309,11 +1375,24 @@ class AgentService:
                 },
             )
         if selected == "formal_schedule":
+            values = self._scheduling_values_with_context(
+                snapshot,
+                self._scheduling_action_values(payload),
+            )
+            return await self._scheduling_action_confirmation(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                action_type="scheduling.formal_schedule.confirm",
+                action="formal_schedule_part",
+                values=values,
+                reason="preplan_select_formal_schedule",
+            )
+        if selected == "__formal_schedule_phase2_blocked__":
             return await self._assistant_only(
                 snapshot=snapshot,
                 trace_id=trace_id,
                 decision="scheduling.preplan.formal_schedule.blocked_phase2",
-                assistant_message="阶段二只生成和展示预排产方案，暂不调用正式排产写接口。正式排产需要进入阶段四的高风险确认和幂等审计链路。",
+                assistant_message="阶段二只生成和展示预排产方案，不会直接生成正式排产。正式排产需要你确认后才会执行。",
                 status=str(snapshot.state.get("status") or "created"),
             )
         return await self._assistant_only(
@@ -1322,6 +1401,291 @@ class AgentService:
             decision="scheduling.preplan.select.unknown",
             assistant_message="没有识别这一步排产选择，请重新选择“正式排产 / 查看委外 / 重算”。",
             status=str(snapshot.state.get("status") or "created"),
+        )
+
+    async def _handle_scheduling_action_interaction(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        action_type: str,
+        payload: dict[str, Any],
+    ) -> AgentMessageResponse:
+        profile = self._active_role_profile(snapshot)
+        if profile is None or not role_capability(profile, "schedulingAction", False):
+            return await self._assistant_only(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                decision="permission.denied.scheduling_action",
+                assistant_message="当前会话没有排产操作权限，只有排产人员 production_planner 可以执行正式排产或委外处理。",
+                status=str(snapshot.state.get("status") or "created"),
+            )
+        action = self._scheduling_action_for_action_type(action_type)
+        if not action:
+            return await self._assistant_only(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                decision="scheduling.action.unsupported",
+                assistant_message=f"暂不支持的排产确认动作：{action_type or 'unknown'}。",
+                status=str(snapshot.state.get("status") or "created"),
+            )
+        values = self._scheduling_values_with_context(
+            snapshot,
+            self._scheduling_action_values(payload),
+        )
+        if payload.get("confirmed") is False:
+            return await self._scheduling_action_confirmation(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                action_type=action_type,
+                action=action,
+                values=values,
+                reason="confirm_action_without_confirmed_flag",
+            )
+        values["confirmed"] = True
+        return await self._run_confirmed_scheduling_action(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            action_type=action_type,
+            action=action,
+            values=values,
+        )
+
+    async def _scheduling_action_confirmation_from_text(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        content: str,
+    ) -> AgentMessageResponse:
+        action = "outsource_operation" if self._scheduling_text_mentions_outsource(content) else "formal_schedule_part"
+        action_type = self._scheduling_action_type_for_skill(action)
+        values = self._scheduling_values_with_context(
+            snapshot,
+            self._scheduling_filters_from_text(content, context=self._scheduling_context(snapshot)),
+        )
+        return await self._scheduling_action_confirmation(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            action_type=action_type,
+            action=action,
+            values=values,
+            reason="text_write_intent_requires_confirmation",
+        )
+
+    async def _run_scheduling_action_from_pending(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        pending: dict[str, Any],
+        content: str,
+    ) -> AgentMessageResponse:
+        expires_at = str(pending.get("expiresAt") or "").strip()
+        if expires_at:
+            try:
+                expires = datetime.fromisoformat(expires_at)
+            except ValueError:
+                expires = None
+            if expires is not None and expires < datetime.now(UTC):
+                await self.session_state.patch_state(str(snapshot.id), {"scheduling_pending_confirmation": {}})
+                return await self._assistant_only(
+                    snapshot=snapshot,
+                    trace_id=trace_id,
+                    decision="scheduling.action.confirmation_expired",
+                    assistant_message="这次排产确认已过期，未执行。请重新从方案卡片发起确认。",
+                    status=str(snapshot.state.get("status") or "created"),
+                )
+        action_type = str(pending.get("actionType") or "").strip()
+        action = str(pending.get("action") or self._scheduling_action_for_action_type(action_type) or "").strip()
+        values = pending.get("payload") if isinstance(pending.get("payload"), dict) else {}
+        values = {**values, "confirmed": True, "confirmationText": content}
+        return await self._run_confirmed_scheduling_action(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            action_type=action_type,
+            action=action,
+            values=values,
+        )
+
+    async def _scheduling_action_confirmation(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        action_type: str,
+        action: str,
+        values: dict[str, Any],
+        reason: str,
+    ) -> AgentMessageResponse:
+        profile = self._active_role_profile(snapshot)
+        if profile is None or not role_capability(profile, "schedulingAction", False):
+            return await self._assistant_only(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                decision="permission.denied.scheduling_action",
+                assistant_message="当前会话没有排产操作权限，未生成排产确认卡。",
+                status=str(snapshot.state.get("status") or "created"),
+            )
+        values = self._scheduling_values_with_context(snapshot, values)
+        if action in {"formal_schedule_part", "formal_schedule_batch"} and not (
+            values.get("action") or values.get("operation") or values.get("scheduleAction")
+        ):
+            values["action"] = "run"
+        settings = get_settings()
+        enrichment_error = await self._scheduling_enrich_formal_action_values(action, values, settings)
+        if enrichment_error:
+            return await self._assistant_only(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                decision=f"scheduling.action.{action}.missing_part",
+                assistant_message=enrichment_error,
+                status=str(snapshot.state.get("status") or "created"),
+            )
+        values["idempotencyKey"] = self._ensure_scheduling_idempotency_key(action, values, snapshot)
+        missing = self._scheduling_missing_action_scope(action, values)
+        if missing:
+            return await self._assistant_only(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                decision=f"scheduling.action.{action}.missing_scope",
+                assistant_message=(
+                    "排产操作缺少必要业务范围，未生成确认卡，也未执行。"
+                    f"缺少字段：{', '.join(missing)}。请先从预排产结果或明确的订单/零件/工序卡片发起。"
+                ),
+                status=str(snapshot.state.get("status") or "created"),
+            )
+        pending = {
+            "actionType": action_type,
+            "action": action,
+            "idempotencyKey": values["idempotencyKey"],
+            "payload": values,
+            "reason": reason,
+            "expiresAt": (datetime.now(UTC) + timedelta(minutes=10)).isoformat(),
+        }
+        await self.session_state.patch_state(str(snapshot.id), {"scheduling_pending_confirmation": pending})
+        await self._publish(
+            "workflow.scheduling.action.confirmation_required",
+            snapshot=snapshot,
+            trace_id=trace_id,
+            payload=pending,
+        )
+        return await self._assistant_only(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            decision="scheduling.action.confirmation_required",
+            assistant_message=self._scheduling_confirmation_message(action, values),
+            status=str(snapshot.state.get("status") or "created"),
+            interaction=self._scheduling_confirmation_interaction(action_type, action, values),
+        )
+
+    async def _run_confirmed_scheduling_action(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        action_type: str,
+        action: str,
+        values: dict[str, Any],
+    ) -> AgentMessageResponse:
+        profile = self._active_role_profile(snapshot)
+        if profile is None or not role_capability(profile, "schedulingAction", False):
+            return await self._assistant_only(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                decision="permission.denied.scheduling_action",
+                assistant_message="当前会话没有排产操作权限，未执行。",
+                status=str(snapshot.state.get("status") or "created"),
+            )
+        values = self._scheduling_values_with_context(snapshot, values)
+        values["confirmed"] = True
+        if action in {"formal_schedule_part", "formal_schedule_batch"} and not (
+            values.get("action") or values.get("operation") or values.get("scheduleAction")
+        ):
+            values["action"] = "run"
+        settings = get_settings()
+        enrichment_error = await self._scheduling_enrich_formal_action_values(action, values, settings)
+        if enrichment_error:
+            return await self._assistant_only(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                decision=f"scheduling.action.{action}.missing_part",
+                assistant_message=enrichment_error,
+                status=str(snapshot.state.get("status") or "created"),
+            )
+        values["idempotencyKey"] = self._ensure_scheduling_idempotency_key(action, values, snapshot)
+        missing = self._scheduling_missing_action_scope(action, values)
+        if missing:
+            return await self._assistant_only(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                decision=f"scheduling.action.{action}.missing_scope",
+                assistant_message=(
+                    "排产操作缺少必要业务范围，未执行。"
+                    f"缺少字段：{', '.join(missing)}。"
+                ),
+                status=str(snapshot.state.get("status") or "created"),
+            )
+        await self._publish(
+            "workflow.scheduling.action.started",
+            snapshot=snapshot,
+            trace_id=trace_id,
+            payload={"actionType": action_type, "action": action, "request": self._scheduling_request_summary(values)},
+        )
+        result = await asyncio.to_thread(
+            run_scheduling_action_skill,
+            action=action,
+            base_url=settings.scheduling_base_url.strip(),
+            token=settings.scheduling_api_token.strip(),
+            payload={
+                key: value
+                for key, value in values.items()
+                if key
+                not in {
+                    "confirmed",
+                    "idempotencyKey",
+                    "idempotency_key",
+                    "actionType",
+                    "autoSelectedOrders",
+                    "autoSelectedPart",
+                    "batchScope",
+                    "batch_scope",
+                    "confirmationSource",
+                    "query",
+                    "selectedValue",
+                    "status",
+                }
+            },
+            confirmed=True,
+            idempotency_key=values["idempotencyKey"],
+            timeout=settings.scheduling_write_timeout_seconds,
+        )
+        await self._publish(
+            "workflow.scheduling.action.completed",
+            snapshot=snapshot,
+            trace_id=trace_id,
+            payload=result,
+        )
+        state_patch = {
+            "scheduling_pending_confirmation": {},
+            "scheduling_last_action_result": {
+                "actionType": action_type,
+                "action": action,
+                "status": result.get("status"),
+                "idempotencyKey": result.get("idempotencyKey"),
+                "updatedAt": datetime.now(UTC).isoformat(),
+            },
+        }
+        await self.session_state.patch_state(str(snapshot.id), state_patch)
+        widgets = [self._scheduling_action_result_widget(result)]
+        return await self._assistant_only(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            decision=f"scheduling.action.{action}",
+            assistant_message=self._scheduling_action_message(result),
+            status=str(snapshot.state.get("status") or "created"),
+            ui_actions=self._scheduling_action_ui_actions(result),
+            widgets=widgets,
         )
 
     async def _warehouse_query_response(
@@ -3872,6 +4236,14 @@ class AgentService:
                     },
                     source="llm",
                 )
+            if name == "scheduling_action":
+                action = str(arguments.get("action") or "").strip()
+                payload = arguments.get("payload")
+                return SkillRoutingDecision(
+                    skill_name=f"scheduling_action.{action}" if action else None,
+                    payload=payload if isinstance(payload, dict) else {},
+                    source="llm",
+                )
             if name == "procurement_action":
                 skill_name = str(arguments.get("skillName") or arguments.get("skill_name") or "")
                 payload = arguments.get("payload")
@@ -4030,6 +4402,508 @@ class AgentService:
         if normalized_mold and not normalized_part.startswith(f"{normalized_mold}-"):
             return f"{normalized_mold}-{normalized_part}"
         return normalized_part
+
+    def _production_planner_should_write_scheduling(self, content: str) -> bool:
+        normalized = content.strip().lower()
+        if not normalized:
+            return False
+        if re.search(r"(正式|APS|批量).{0,8}排[产程]|排[产程].{0,8}(正式|APS|批量)", content, re.I):
+            return True
+        if re.search(r"(重排|重新排产|取消排产|退回排产|委外|外协|落库)", content, re.I):
+            return True
+        return any(keyword.lower() in normalized for keyword in SCHEDULING_WRITE_KEYWORDS)
+
+    def _is_scheduling_text_confirmation(self, content: str) -> bool:
+        normalized = content.strip().lower()
+        if not normalized:
+            return False
+        return any(keyword.lower() in normalized for keyword in SCHEDULING_TEXT_CONFIRM_KEYWORDS)
+
+    def _scheduling_text_mentions_outsource(self, content: str) -> bool:
+        normalized = content.lower()
+        return any(keyword in normalized for keyword in ("委外", "外协", "outsource"))
+
+    def _scheduling_action_values(self, payload: dict[str, Any]) -> dict[str, Any]:
+        values: dict[str, Any] = {}
+        nested_payload = payload.get("payload")
+        if isinstance(nested_payload, dict):
+            values.update(nested_payload)
+        nested_values = payload.get("values")
+        if isinstance(nested_values, dict):
+            values.update(nested_values)
+        for key, value in payload.items():
+            if key in {"payload", "values", "actionType", "action_type", "selectedValue", "requestId", "selection", "value"}:
+                continue
+            if value not in (None, ""):
+                values[key] = value
+        return values
+
+    def _scheduling_values_with_context(
+        self,
+        snapshot: SessionSnapshot,
+        values: dict[str, Any],
+    ) -> dict[str, Any]:
+        merged = dict(values)
+        context = self._scheduling_context(snapshot)
+        defaults = {
+            "order": context.get("lastOrder"),
+            "part": context.get("lastPart"),
+            "mold": context.get("lastMold"),
+        }
+        for key, value in defaults.items():
+            if merged.get(key) in (None, "") and value not in (None, ""):
+                merged[key] = value
+        if merged.get("mold") and merged.get("part"):
+            merged["part"] = self._scheduling_part_item(str(merged.get("mold")), str(merged.get("part")))
+        return {key: value for key, value in merged.items() if value not in (None, "")}
+
+    async def _scheduling_enrich_formal_action_values(
+        self,
+        action: str,
+        values: dict[str, Any],
+        settings: Any,
+    ) -> str | None:
+        if action == "formal_schedule_batch":
+            return await self._scheduling_enrich_batch_action_values(values, settings)
+        if action != "formal_schedule_part" or self._scheduling_has_part(values):
+            return None
+        order = self._scheduling_order_value(values)
+        if not order:
+            return None
+        base_url = str(getattr(settings, "scheduling_base_url", "") or "").strip()
+        if not base_url:
+            return "已识别为正式排产，但尚未配置排产系统地址，无法自动读取工单零件。"
+        try:
+            response = await asyncio.to_thread(
+                self._scheduling_fetch_order_parts,
+                base_url,
+                str(getattr(settings, "scheduling_api_token", "") or "").strip(),
+                float(getattr(settings, "scheduling_timeout_seconds", 60.0) or 60.0),
+                order,
+            )
+        except SchedulingApiError as exc:
+            return f"未能读取工单 {order} 的零件列表，正式排产未执行。排产系统返回：{exc.message}"
+        except httpx.HTTPError as exc:
+            return f"未能连接排产系统读取工单 {order} 的零件列表，正式排产未执行。原因：{exc}"
+
+        parts = self._scheduling_parts_from_response(response)
+        part = self._scheduling_preferred_part(parts)
+        if not part:
+            return f"工单 {order} 没有返回可排产零件，正式排产未执行。请先在排产工作台确认该工单的零件列表。"
+        values["part"] = part
+        values["autoSelectedPart"] = part
+        return None
+
+    async def _scheduling_enrich_batch_action_values(
+        self,
+        values: dict[str, Any],
+        settings: Any,
+    ) -> str | None:
+        if self._scheduling_has_orders(values):
+            return None
+        batch_scope = str(values.get("batchScope") or values.get("batch_scope") or "").strip()
+        if batch_scope != "pending_orders":
+            return None
+        base_url = str(getattr(settings, "scheduling_base_url", "") or "").strip()
+        if not base_url:
+            return "已识别为批量正式排产，但尚未配置排产系统地址，无法读取待排产工单。"
+        try:
+            response = await asyncio.to_thread(
+                self._scheduling_fetch_orders,
+                base_url,
+                str(getattr(settings, "scheduling_api_token", "") or "").strip(),
+                float(getattr(settings, "scheduling_timeout_seconds", 60.0) or 60.0),
+                "pending",
+            )
+        except SchedulingApiError as exc:
+            return f"未能读取待排产工单列表，批量正式排产未执行。排产系统返回：{exc.message}"
+        except httpx.HTTPError as exc:
+            return f"未能连接排产系统读取待排产工单列表，批量正式排产未执行。原因：{exc}"
+        orders = self._scheduling_order_names_from_response(response)
+        if not orders:
+            return "排产系统没有返回待排产工单，批量正式排产未执行。"
+        values["orders"] = orders
+        values["autoSelectedOrders"] = orders
+        return None
+
+    def _scheduling_fetch_order_parts(
+        self,
+        base_url: str,
+        token: str,
+        timeout: float,
+        order: str,
+    ) -> dict[str, Any]:
+        client = SchedulingApiClient(base_url, token=token, timeout=timeout)
+        return client.list_parts(order=order)
+
+    def _scheduling_fetch_orders(
+        self,
+        base_url: str,
+        token: str,
+        timeout: float,
+        status: str,
+    ) -> dict[str, Any]:
+        client = SchedulingApiClient(base_url, token=token, timeout=timeout)
+        return client.list_orders(status=status)
+
+    def _scheduling_has_part(self, values: dict[str, Any]) -> bool:
+        return any(values.get(key) not in (None, "") for key in ("part", "item", "item_id", "partNo", "partName", "steelMaterial"))
+
+    def _scheduling_has_orders(self, values: dict[str, Any]) -> bool:
+        orders = values.get("orders")
+        if isinstance(orders, list) and any(item not in (None, "") for item in orders):
+            return True
+        return any(values.get(key) not in (None, "") for key in ("items", "selectedItems", "selected_parts"))
+
+    def _scheduling_order_value(self, values: dict[str, Any]) -> str:
+        return str(
+            values.get("order")
+            or values.get("orderNo")
+            or values.get("workOrderNo")
+            or values.get("gongdan_id")
+            or values.get("mo_ref")
+            or ""
+        ).strip()
+
+    def _scheduling_parts_from_response(self, response: dict[str, Any]) -> list[dict[str, Any]]:
+        candidates: list[Any] = [response]
+        data = response.get("data") if isinstance(response, dict) else None
+        if isinstance(data, dict):
+            candidates.append(data)
+        elif isinstance(data, list):
+            return self._list_dicts(data)
+        for candidate in candidates:
+            if not isinstance(candidate, dict):
+                continue
+            for key in ("parts", "rows", "items", "data"):
+                rows = candidate.get(key)
+                if isinstance(rows, list):
+                    return self._list_dicts(rows)
+        return []
+
+    def _scheduling_order_names_from_response(self, response: dict[str, Any]) -> list[str]:
+        candidates: list[Any] = [response]
+        data = response.get("data") if isinstance(response, dict) else None
+        if isinstance(data, dict):
+            candidates.append(data)
+        elif isinstance(data, list):
+            rows = self._list_dicts(data)
+            return self._scheduling_order_names_from_rows(rows)
+        for candidate in candidates:
+            if not isinstance(candidate, dict):
+                continue
+            for key in ("orders", "rows", "items", "data"):
+                rows = candidate.get(key)
+                if isinstance(rows, list):
+                    return self._scheduling_order_names_from_rows(self._list_dicts(rows))
+        return []
+
+    def _scheduling_order_names_from_rows(self, rows: list[dict[str, Any]]) -> list[str]:
+        names: list[str] = []
+        for row in rows:
+            name = str(self._first_non_empty(row, "name", "gongdan_id", "order", "orderNo", "workOrderNo") or "").strip()
+            if name and name not in names:
+                names.append(name)
+        return names
+
+    def _scheduling_preferred_part(self, parts: list[dict[str, Any]]) -> str:
+        def part_name(row: dict[str, Any]) -> str:
+            return str(
+                self._first_non_empty(row, "name", "item_id", "part", "part_code", "partNo", "steel_material", "steelMaterial")
+                or ""
+            ).strip()
+
+        def status_priority(row: dict[str, Any]) -> int:
+            status = str(row.get("scheduling_status") or row.get("status") or "").strip().lower()
+            priorities = {
+                "pending": 0,
+                "partial": 1,
+                "sendback": 2,
+                "delayed": 3,
+                "scheduled": 4,
+                "running": 5,
+                "paused": 6,
+                "completed": 7,
+                "canceled": 8,
+            }
+            return priorities.get(status, 99)
+
+        def unscheduled_count(row: dict[str, Any]) -> float:
+            try:
+                return float(row.get("unscheduled_count") or 0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        ordered = sorted(parts, key=lambda row: (-unscheduled_count(row), status_priority(row), part_name(row)))
+        return part_name(ordered[0]) if ordered else ""
+
+    def _scheduling_missing_action_scope(self, action: str, values: dict[str, Any]) -> list[str]:
+        def has_any(*keys: str) -> bool:
+            for key in keys:
+                value = values.get(key)
+                if isinstance(value, list) and value:
+                    return True
+                if isinstance(value, dict) and value:
+                    return True
+                if value not in (None, ""):
+                    return True
+            return False
+
+        missing: list[str] = []
+        if action == "formal_schedule_batch":
+            if not has_any("orders", "parts", "items", "selectedItems", "selected_parts"):
+                missing.append("orders/parts/items")
+            if not has_any("action", "operation", "scheduleAction"):
+                missing.append("action")
+            return missing
+        if not has_any("order", "orderNo", "workOrderNo"):
+            missing.append("order")
+        if not has_any("part", "item", "item_id"):
+            missing.append("part")
+        if action == "outsource_operation":
+            if not has_any("operation", "operationId", "operation_id", "taskId"):
+                missing.append("operation")
+            if not has_any("supplier", "supplierId", "supplier_id", "processorId", "processor_id"):
+                missing.append("supplier")
+        elif not has_any("action", "operation", "scheduleAction"):
+            missing.append("action")
+        return missing
+
+    def _ensure_scheduling_idempotency_key(
+        self,
+        action: str,
+        values: dict[str, Any],
+        snapshot: SessionSnapshot,
+    ) -> str:
+        existing = str(values.get("idempotencyKey") or values.get("idempotency_key") or "").strip()
+        if existing:
+            return existing
+        scope = {
+            key: value
+            for key, value in values.items()
+            if key
+            in {
+                "order",
+                "orderNo",
+                "part",
+                "item",
+                "orders",
+                "parts",
+                "action",
+                "operation",
+                "operationId",
+                "supplier",
+                "supplierId",
+                "preplanSessionId",
+                "reference",
+                "referenceId",
+            }
+        }
+        return f"scheduling:{action}:{snapshot.id}:{self._stable_hash(scope)}"
+
+    def _scheduling_action_for_action_type(self, action_type: str) -> str:
+        return {
+            "scheduling.formal_schedule.confirm": "formal_schedule_part",
+            "scheduling.batch_schedule.confirm": "formal_schedule_batch",
+            "scheduling.outsource.confirm": "outsource_operation",
+        }.get(action_type, "")
+
+    def _scheduling_action_type_for_skill(self, action: str) -> str:
+        return {
+            "formal_schedule_part": "scheduling.formal_schedule.confirm",
+            "formal_schedule_batch": "scheduling.batch_schedule.confirm",
+            "outsource_operation": "scheduling.outsource.confirm",
+        }.get(action, "scheduling.formal_schedule.confirm")
+
+    def _scheduling_action_label(self, action: str) -> str:
+        return {
+            "formal_schedule_part": "正式排产",
+            "formal_schedule_batch": "批量正式排产",
+            "outsource_operation": "工序委外",
+        }.get(action, action or "排产操作")
+
+    def _scheduling_business_scope_text(self, values: dict[str, Any]) -> str:
+        def first_text(*keys: str) -> str:
+            for key in keys:
+                value = values.get(key)
+                if value not in (None, ""):
+                    return str(value).strip()
+            return ""
+
+        scope_items: list[str] = []
+        order = first_text("order", "orderNo", "workOrderNo", "work_order_no")
+        part = first_text("part", "partNo", "part_no", "item", "item_id")
+        operation = first_text("operation", "operationId", "operation_id")
+        supplier = first_text("supplier", "supplierId", "supplier_id")
+        if order:
+            scope_items.append(f"工单 {order}")
+        if part:
+            scope_items.append(f"零件 {part}")
+        if operation:
+            scope_items.append(f"工序 {operation}")
+        if supplier:
+            scope_items.append(f"供应商 {supplier}")
+        for key, label in (
+            ("orders", "工单"),
+            ("parts", "零件"),
+            ("items", "项目"),
+            ("selectedItems", "已选项目"),
+            ("selected_parts", "已选零件"),
+        ):
+            value = values.get(key)
+            if isinstance(value, list) and value:
+                scope_items.append(f"{label} {len(value)} 条")
+        if scope_items:
+            return f"请核对：{' / '.join(scope_items)}。"
+        return "请核对下方排产信息。"
+
+    def _scheduling_confirmation_message(self, action: str, values: dict[str, Any]) -> str:
+        return (
+            f"请确认是否执行{self._scheduling_action_label(action)}。"
+            f"{self._scheduling_business_scope_text(values)}"
+            "确认前不会写入排产结果。"
+        )
+
+    def _scheduling_confirmation_interaction(
+        self,
+        action_type: str,
+        action: str,
+        values: dict[str, Any],
+    ) -> dict[str, Any]:
+        return {
+            "id": f"{action_type}:{values.get('idempotencyKey') or self._stable_hash(values)}",
+            "type": "approval",
+            "title": f"确认{self._scheduling_action_label(action)}",
+            "message": f"确认后会提交到排产系统；未确认前不会写入排产结果。{self._scheduling_business_scope_text(values)}",
+            "actionType": action_type,
+            "riskLevel": "high",
+            "values": values,
+            "submitLabel": f"确认{self._scheduling_action_label(action)}",
+        }
+
+    def _scheduling_request_summary(self, values: dict[str, Any]) -> dict[str, Any]:
+        keep = {
+            "order",
+            "orderNo",
+            "workOrderNo",
+            "part",
+            "item",
+            "item_id",
+            "action",
+            "operation",
+            "operationId",
+            "supplier",
+            "supplierId",
+            "preplanSessionId",
+            "reference",
+            "referenceId",
+            "idempotencyKey",
+        }
+        summary = {key: value for key, value in values.items() if key in keep and value not in (None, "")}
+        for key in ("orders", "parts", "items", "selectedItems", "selected_parts"):
+            value = values.get(key)
+            if isinstance(value, list):
+                summary[key] = {"count": len(value), "hash": self._stable_hash(value)}
+        return summary
+
+    def _scheduling_action_message(self, result: dict[str, Any]) -> str:
+        action = str(result.get("action") or "")
+        status = str(result.get("status") or "")
+        if status == "ok":
+            total = result.get("total") if isinstance(result.get("total"), int) else len(self._list_dicts(result.get("rows")))
+            return (
+                f"{self._scheduling_action_label(action)}已提交，排产系统返回 {total} 条结果。"
+                "请查看下方结果卡片。"
+            )
+        reason = self._scheduling_action_error_reason(result)
+        return (
+            f"{self._scheduling_action_label(action)}未完成。"
+            f"排产系统返回：{reason}"
+        )
+
+    def _scheduling_action_ui_actions(self, result: dict[str, Any]) -> list[dict[str, Any]]:
+        return [
+            {
+                "id": f"scheduling-action-{result.get('action') or 'write'}",
+                "title": self._scheduling_action_label(str(result.get("action") or "")),
+                "description": f"处理状态：{result.get('status') or result.get('statusCode') or '-'}",
+                "actionType": f"scheduling.action.{result.get('action') or 'write'}",
+                "riskLevel": "high",
+            }
+        ]
+
+    def _scheduling_action_result_widget(self, result: dict[str, Any]) -> dict[str, Any]:
+        rows = self._list_dicts(result.get("rows"))
+        raw = result.get("raw") if isinstance(result.get("raw"), dict) else {}
+        if not rows:
+            payload = raw.get("data") if isinstance(raw.get("data"), dict) else raw
+            rows = [payload] if isinstance(payload, dict) and payload else []
+        display_rows = [self._scheduling_action_result_row(row) for row in rows[:20]]
+        columns = self._scheduling_action_result_columns(display_rows)
+        status = str(result.get("status") or "")
+        return {
+            "id": f"scheduling-action-result-{result.get('idempotencyKey') or self._stable_hash(result)}",
+            "type": "scheduling.formal.result",
+            "title": f"{self._scheduling_action_label(str(result.get('action') or ''))}结果",
+            "subtitle": "排产系统已返回处理结果" if status == "ok" else "排产系统未完成，请查看失败原因",
+            "badges": ["已提交" if status == "ok" else "未完成", "排产"],
+            "stats": [
+                {"label": "处理状态", "value": "成功" if status == "ok" else status or "-"},
+                {"label": "结果条数", "value": len(rows)},
+            ],
+            "sections": [
+                {
+                    "title": "返回结果",
+                    "columns": columns,
+                    "rows": display_rows,
+                    "total": len(rows),
+                    "unit": "条",
+                    "truncated": len(rows) > len(display_rows),
+                    "emptyText": self._scheduling_action_error_reason(result) if status != "ok" else "排产系统未返回明细",
+                }
+            ],
+        }
+
+    def _scheduling_action_error_reason(self, result: dict[str, Any]) -> str:
+        errors = self._list_dicts(result.get("errors"))
+        if errors:
+            reason = str(errors[0].get("error") or "").strip()
+            if reason:
+                return reason
+        message = str(result.get("message") or "排产操作失败").strip()
+        match = re.search(r"原因[:：]\s*(.+)$", message)
+        if match:
+            return match.group(1).strip()
+        message = re.sub(r"接口[:：][^；。]+[；。]?", "", message).strip()
+        message = re.sub(r"状态[:：][^；。]+[；。]?", "", message).strip()
+        return message or "排产操作失败"
+
+    def _scheduling_action_result_columns(self, rows: list[dict[str, Any]]) -> list[dict[str, str]]:
+        if not rows:
+            return [{"key": "message", "label": "消息"}]
+        keys: list[str] = []
+        for row in rows:
+            for key in row:
+                if key not in keys:
+                    keys.append(key)
+                if len(keys) >= 6:
+                    break
+            if len(keys) >= 6:
+                break
+        return [{"key": key, "label": key} for key in keys]
+
+    def _scheduling_action_result_row(self, row: dict[str, Any]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in row.items():
+            if isinstance(value, (dict, list)):
+                result[key] = json.dumps(value, ensure_ascii=False, default=str)
+            elif value in (None, ""):
+                result[key] = "-"
+            else:
+                result[key] = value
+            if len(result) >= 6:
+                break
+        return result or {"message": "-"}
 
     def _fallback_warehouse_skill_route(self, content: str, *, reason: str) -> SkillRoutingDecision:
         if self._is_warehouse_list_question(content):
@@ -4552,7 +5426,7 @@ class AgentService:
             "id": f"scheduling-preplan-select:{session_id or self._stable_hash(values)}",
             "type": "select",
             "title": "选择下一步排产动作",
-            "message": "已生成预排产方案，请选择下一步。阶段二不会直接执行正式排产写入。",
+            "message": "已生成预排产方案，请选择下一步。阶段二不会直接执行正式排产。",
             "actionType": "scheduling.preplan.select",
             "riskLevel": "medium",
             "options": [
