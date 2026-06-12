@@ -61,7 +61,14 @@ class PurchaseDeliveryPlanDao:
         page_num = int(getattr(query_object, 'page_num', 1) or 1)
         page_size = int(getattr(query_object, 'page_size', 10) or 10)
         result = await db.execute(stmt.offset((page_num - 1) * page_size).limit(page_size))
-        return PageModel(rows=list(result.scalars().all()), total=total or 0)
+        total_count = total or 0
+        return PageModel(
+            rows=list(result.scalars().all()),
+            pageNum=page_num,
+            pageSize=page_size,
+            total=total_count,
+            hasNext=total_count > page_num * page_size,
+        )
 
     @staticmethod
     async def edit_plan(db: AsyncSession, payload: dict) -> None:

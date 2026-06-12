@@ -269,6 +269,33 @@ class SessionStateService:
         )
         return snapshot
 
+    async def find_supplier_resident_sessions_by_partner_id(
+        self,
+        partner_id: int,
+    ) -> list[SessionSnapshot]:
+        """Return existing supplier resident sessions that were synced with an ERP partner."""
+
+        async with self._session_factory() as session:
+            result = await session.execute(
+                select(AgentSession).order_by(AgentSession.created_at.asc())
+            )
+            snapshots: list[SessionSnapshot] = []
+            for row in result.scalars().all():
+                state = dict(row.state or {})
+                if self._is_deleted_state(state):
+                    continue
+                if state.get("sessionKind") != "supplier_resident":
+                    continue
+                try:
+                    erp_partner_id = int(str(state.get("erpPartnerId") or ""))
+                except (TypeError, ValueError):
+                    continue
+                if erp_partner_id == partner_id:
+                    snapshot = SessionSnapshot(row.id, row.user_id, row.title, state)
+                    await self._cache_set(snapshot)
+                    snapshots.append(snapshot)
+            return snapshots
+
     async def ensure_buyer_resident_session(self, *, user_id: UUID) -> SessionSnapshot:
         """Return the buyer's long-lived procurement conversation, creating it if needed."""
 
