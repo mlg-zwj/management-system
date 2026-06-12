@@ -352,7 +352,10 @@ class ProcurementAgentActionService:
             if group is None:
                 raise ServiceException(message=f'采购拆单分组不存在: {group_id}')
 
-            if cls._clean_text(getattr(group, 'group_status', None)) != 'decision_confirmed':
+            group_status = cls._clean_text(getattr(group, 'group_status', None))
+            if group_status == 'ordered':
+                order_id = cls._as_int(getattr(group, 'order_id', None)) or order_id
+            elif group_status != 'decision_confirmed':
                 decision_payload = cls._decision_confirm_payload(payload)
                 if decision_payload is None:
                     raise ServiceException(message='award 需要 supplierId、deliveryDate 和 finalConfirmedPrice 才能确认 ERP 采购决策')
@@ -370,15 +373,24 @@ class ProcurementAgentActionService:
                 raise ServiceException(message=f'采购拆单分组不存在: {group_id}')
             order_id = cls._as_int(getattr(group, 'order_id', None)) or order_id
             if not order_id and payload.get('createOrder', payload.get('create_order', True)) is not False:
-                created = await PurchaseDecisionService.create_purchase_order_from_group_services(
-                    db,
-                    group_id=group_id,
-                    operator_id=cls._user_id(current_user) or 0,
-                    operator_name=cls._user_name(current_user),
-                )
-                order_result = created.model_dump(by_alias=True)
-                if created.orders:
-                    order_id = int(created.orders[0].order_id)
+                try:
+                    created = await PurchaseDecisionService.create_purchase_order_from_group_services(
+                        db,
+                        group_id=group_id,
+                        operator_id=cls._user_id(current_user) or 0,
+                        operator_name=cls._user_name(current_user),
+                    )
+                    order_result = created.model_dump(by_alias=True)
+                    if created.orders:
+                        order_id = int(created.orders[0].order_id)
+                except ValueError as exc:
+                    if '已生成采购订单' not in str(exc):
+                        raise
+                    group = await PurchaseRequestSplitGroupDao.get_group_by_id(db, group_id)
+                    order_id = cls._as_int(getattr(group, 'order_id', None)) if group is not None else None
+                    if not order_id:
+                        raise
+                    order_result = {'duplicateOrder': True, 'existingOrderId': order_id}
                 group = await PurchaseRequestSplitGroupDao.get_group_by_id(db, group_id)
 
         supplier = await cls._resolve_award_supplier(db, payload, group_id=group_id, order_id=order_id)

@@ -2649,6 +2649,39 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         list_group_details.assert_not_awaited()
         create_orders.assert_not_awaited()
 
+    async def test_create_purchase_order_from_group_rejects_already_ordered_group(self):
+        group = SimpleNamespace(
+            id=21,
+            order_id=7001,
+            order_no='PO202605130001',
+            group_status='ordered',
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestDao.get_purchase_request_by_id',
+                AsyncMock(),
+            ) as get_request,
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseOrderService.create_purchase_orders_from_workbench_groups_services',
+                AsyncMock(),
+            ) as create_orders,
+        ):
+            with self.assertRaisesRegex(ValueError, '已生成采购订单'):
+                await PurchaseDecisionService.create_purchase_order_from_group_services(
+                    SimpleNamespace(),
+                    group_id=21,
+                    operator_id=7,
+                    operator_name='tester',
+                )
+
+        get_request.assert_not_awaited()
+        create_orders.assert_not_awaited()
+
     async def test_create_purchase_order_from_group_resolves_mold_id_from_mold_no(self):
         db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())
         group = SimpleNamespace(

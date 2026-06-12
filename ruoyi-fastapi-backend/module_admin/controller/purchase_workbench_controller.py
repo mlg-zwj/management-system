@@ -129,4 +129,14 @@ async def confirm_purchase_workbench_split(
         operator_name=current_user.user.nick_name or getattr(current_user.user, 'user_name', None),
     )
     logger.info('Confirm purchase workbench split successfully')
-    return ResponseUtil.success(data=result, msg='拆单已提交，请进入采购决策')
+    routed_count = len([item for item in result.auto_route_results if item.status == 'routed'])
+    manual_count = len([item for item in result.auto_route_results if item.status in {'failed', 'blocked', 'manual_review'}])
+    if routed_count and manual_count:
+        msg = f'拆单已提交，已自动路由 {routed_count} 个分组，{manual_count} 个分组需人工处理'
+    elif routed_count:
+        msg = f'拆单已提交，已自动路由 {routed_count} 个分组'
+    elif manual_count:
+        msg = '拆单已提交，自动路由未完成，请查看分组处理结果'
+    else:
+        msg = '拆单已提交'
+    return ResponseUtil.success(data=result, msg=msg)

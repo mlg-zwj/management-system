@@ -1,6 +1,7 @@
 import sys
 import types
 import unittest
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -114,6 +115,26 @@ class PurchaseOrderServiceTestCase(unittest.TestCase):
 
 
 class PurchaseOrderServiceAsyncTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_generate_order_no_locks_postgresql_daily_prefix_before_incrementing(self):
+        class _FakeResult:
+            def __init__(self, value=None):
+                self._value = value
+
+            def scalar(self):
+                return self._value
+
+        today = datetime.now().strftime('%Y%m%d')
+        db = SimpleNamespace(
+            execute=AsyncMock(side_effect=[_FakeResult(), _FakeResult(f'PO{today}0003')]),
+            get_bind=lambda: SimpleNamespace(dialect=SimpleNamespace(name='postgresql')),
+        )
+
+        order_no = await PurchaseOrderService.generate_order_no(db)
+
+        self.assertEqual(order_no, f'PO{today}0004')
+        self.assertEqual(db.execute.await_count, 2)
+        self.assertIn('pg_advisory_xact_lock', str(db.execute.await_args_list[0].args[0]))
+
     async def test_fill_detail_metrics_exposes_per_detail_delivery_chain(self):
         class _FakeMappings:
             def __init__(self, rows):

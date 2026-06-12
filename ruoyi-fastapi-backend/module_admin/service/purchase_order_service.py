@@ -1719,6 +1719,7 @@ class PurchaseOrderService:
     async def generate_order_no(cls, db: AsyncSession) -> str:
         today = datetime.now().strftime('%Y%m%d')
         prefix = f'PO{today}'
+        await cls._lock_order_no_generation(db, prefix)
         result = await db.execute(
             select(PurchaseOrder.order_no)
             .where(PurchaseOrder.order_no.like(f'{prefix}%'))
@@ -1732,6 +1733,24 @@ class PurchaseOrderService:
         else:
             seq = 1
         return f'{prefix}{seq:04d}'
+
+    @classmethod
+    async def _lock_order_no_generation(cls, db: AsyncSession, prefix: str) -> None:
+        if cls._db_dialect_name(db) != 'postgresql':
+            return
+        await db.execute(select(func.pg_advisory_xact_lock(func.hashtext(f'purchase_order:{prefix}'))))
+
+    @staticmethod
+    def _db_dialect_name(db: AsyncSession) -> str | None:
+        bind = getattr(db, 'bind', None)
+        if bind is None and hasattr(db, 'get_bind'):
+            try:
+                bind = db.get_bind()
+            except Exception:
+                bind = None
+        dialect = getattr(bind, 'dialect', None)
+        name = getattr(dialect, 'name', None)
+        return str(name).lower() if name else None
 
     @classmethod
     async def edit_purchase_order_services(cls, db: AsyncSession, purchase_order: PurchaseOrderModel) -> None:

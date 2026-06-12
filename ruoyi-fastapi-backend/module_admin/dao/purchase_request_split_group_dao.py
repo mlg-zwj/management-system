@@ -310,6 +310,18 @@ class PurchaseRequestSplitGroupDao:
         return row.scalars().first()
 
     @classmethod
+    async def get_group_by_id_for_update(cls, db: AsyncSession, group_id: int) -> PurchaseRequestSplitGroup | None:
+        row = await db.execute(
+            select(PurchaseRequestSplitGroup)
+            .where(
+                PurchaseRequestSplitGroup.id == int(group_id),
+                PurchaseRequestSplitGroup.is_deleted == 0,
+            )
+            .with_for_update()
+        )
+        return row.scalars().first()
+
+    @classmethod
     async def get_group_by_order_id(cls, db: AsyncSession, order_id: int) -> PurchaseRequestSplitGroup | None:
         row = await db.execute(
             select(PurchaseRequestSplitGroup).where(
