@@ -2444,11 +2444,21 @@ class AgentService:
         missing = self._list_any(parse_result.get("missingItems")) + self._list_any(ai_check_result.get("missingItems"))
         can_import = bool(parse_result.get("canImport") is True and not errors and not missing)
         parse_session_id = parse_result.get("sessionId") or parse_result.get("parseSessionId")
+        display_filename = self._design_import_display_filename(
+            {
+                "fileName": parse_result.get("fileName"),
+                "originalFilename": original_filename,
+            },
+            fallback=file_path.name,
+        )
         idempotency_key = self._stable_hash(
             {"sessionId": str(snapshot.id), "fileName": original_filename, "parseSessionId": parse_session_id}
         )
         return {
-            "fileName": parse_result.get("fileName") or original_filename or file_path.name,
+            "fileName": display_filename,
+            "displayFileName": display_filename,
+            "originalFilename": original_filename,
+            "erpFileName": parse_result.get("fileName"),
             "filePath": str(file_path),
             "parseSessionId": parse_session_id,
             "sheetType": parse_result.get("sheetType") or sheet_type,
@@ -2468,17 +2478,18 @@ class AgentService:
 
     def _design_import_message(self, state: dict[str, Any]) -> str:
         errors = self._list_any(state.get("errors"))
+        file_name = self._design_import_display_filename(state)
         if state.get("canImport"):
-            return f"设计文件 {state.get('fileName') or '-'} 已解析完成，可提交采购申请。"
+            return f"设计文件 {file_name} 已解析完成，可提交采购申请。"
         duplicate_request_no = self._duplicate_design_upload_request_no(errors)
         if duplicate_request_no:
             return (
-                f"设计文件 {state.get('fileName') or '-'} 检测到重复上传，"
+                f"设计文件 {file_name} 检测到重复上传，"
                 f"已存在采购申请：{duplicate_request_no}，请勿重复提交。"
             )
         error_text = "；".join(str(error) for error in errors[:3])
         suffix = f"：{error_text}" if error_text else ""
-        return f"设计文件 {state.get('fileName') or '-'} 已解析，但存在 {len(errors)} 个异常{suffix}。请修正后再上传。"
+        return f"设计文件 {file_name} 已解析，但存在 {len(errors)} 个异常{suffix}。请修正后再上传。"
 
     def _duplicate_design_upload_request_no(self, errors: list[Any]) -> str | None:
         for error in errors:
@@ -2498,7 +2509,7 @@ class AgentService:
         return {
             "id": f"design-import:{state.get('idempotencyKey') or self._stable_hash(state)}",
             "type": "procurement.design_import.parse",
-            "title": f"设计文件解析：{state.get('fileName') or '-'}",
+            "title": f"设计文件解析：{self._design_import_display_filename(state)}",
             "subtitle": "设计上传解析和 AI 校验",
             "badges": [str(state.get("importStatus") or "parsed")],
             "stats": [
@@ -2546,7 +2557,7 @@ class AgentService:
         return {
             "sessionId": current.get("parseSessionId") or parse_result.get("sessionId") or parse_result.get("parseSessionId"),
             "parseSessionId": current.get("parseSessionId"),
-            "fileName": current.get("fileName"),
+            "fileName": self._design_import_display_filename(current),
             "sheetType": current.get("sheetType"),
             "moldCode": parse_result.get("moldCode") or parse_result.get("mold_code"),
             "previewRows": self._list_dicts(current.get("previewRows")),
@@ -2580,6 +2591,25 @@ class AgentService:
             "specification": self._first_non_empty(row, "specification", "spec", "model") or "-",
             "quantity": self._first_non_empty(row, "quantity", "qty") or "-",
         }
+
+    def _design_import_display_filename(
+        self,
+        state: dict[str, Any],
+        *,
+        fallback: str = "-",
+    ) -> str:
+        value = (
+            self._first_non_empty(state, "displayFileName", "originalFilename", "original_filename")
+            or self._first_non_empty(state, "fileName", "file_name")
+            or fallback
+        )
+        return self._strip_generated_upload_prefix(str(value or fallback).strip()) or fallback
+
+    def _strip_generated_upload_prefix(self, file_name: str) -> str:
+        generated_prefix_pattern = (
+            r"^(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})_"
+        )
+        return re.sub(generated_prefix_pattern, "", file_name, flags=re.IGNORECASE)
 
     def _approval_profile_for_snapshot(self, snapshot: SessionSnapshot) -> str:
         active_profile = self._active_role_profile(snapshot)
