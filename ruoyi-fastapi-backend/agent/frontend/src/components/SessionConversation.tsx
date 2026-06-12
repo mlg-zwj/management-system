@@ -972,6 +972,40 @@ function hasRecentMoldOutsourcePrompt(messages: ChatMessage[]) {
   return promptSeen;
 }
 
+function isBareMoldNoText(content: string) {
+  const moldNo = extractMoldNoFromText(content);
+  if (!moldNo) {
+    return false;
+  }
+  const normalizedContent = content.replace(/[\s,，。.;；:：]/g, "").toUpperCase();
+  return normalizedContent === moldNo.replace(/[\s,，。.;；:：]/g, "").toUpperCase();
+}
+
+function hasRecentMoldWholeOutsourceContext(messages: ChatMessage[]) {
+  const recentMessages = messages.slice(-12);
+  let contextSeen = false;
+  for (const message of recentMessages) {
+    const content = String(message.content || "");
+    const meta = String(message.meta || "");
+    const actionType = String(message.interaction?.actionType || "");
+    if (actionType === "management.mold_outsource.confirm") {
+      contextSeen = false;
+      continue;
+    }
+    if (message.role === "user" && moldWholeOutsourceIntent(content)) {
+      contextSeen = true;
+      continue;
+    }
+    if (
+      message.role === "assistant" &&
+      (meta === "模具委外" || /模具委外|整套模具|哪套模具|请告诉我模具号/.test(content))
+    ) {
+      contextSeen = true;
+    }
+  }
+  return contextSeen;
+}
+
 function extractSchedulingOrderFromText(content: string): string | null {
   const match = content.match(/(?<![A-Za-z0-9_.-])WO[A-Za-z0-9_.-]{4,}(?![A-Za-z0-9_.-])/i);
   return match ? match[0].toUpperCase() : null;
@@ -3078,6 +3112,10 @@ export function SessionConversation({
     const pendingLocalMessages = localMessages.filter((message) => !eventIds.has(message.id));
     return compactApprovalMessages([...eventMessages, ...pendingLocalMessages]);
   }, [events, localMessages, settings]);
+  const messagesRef = useRef<ChatMessage[]>([]);
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
   const completedDesignImportKeys = useMemo(
     () => completedDesignImportIdempotencyKeys(events, sessionState),
     [events, sessionState],
@@ -3758,7 +3796,8 @@ export function SessionConversation({
     const awaitingMoldOutsourcePrompt =
       pendingMoldOutsourcePromptRef.current ||
       readStoredMoldOutsourcePrompt(sessionId) ||
-      hasRecentMoldOutsourcePrompt(messages);
+      hasRecentMoldOutsourcePrompt(messagesRef.current) ||
+      (isBareMoldNoText(cleanContent) && hasRecentMoldWholeOutsourceContext(messagesRef.current));
     if (!attachments.length && awaitingMoldOutsourcePrompt) {
       const moldNo = extractMoldNoFromText(cleanContent);
       if (moldNo) {
@@ -4248,6 +4287,20 @@ export function SessionConversation({
       return;
     }
     setDraft("");
+    const pendingMoldNo = !pendingAttachments.length ? extractMoldNoFromText(content) : null;
+    const shouldUsePendingMoldOutsource =
+      Boolean(pendingMoldNo) &&
+      isBareMoldNoText(content) &&
+      (pendingMoldOutsourcePromptRef.current ||
+        readStoredMoldOutsourcePrompt(sessionId) ||
+        hasRecentMoldOutsourcePrompt(messagesRef.current) ||
+        hasRecentMoldWholeOutsourceContext(messagesRef.current));
+    if (pendingMoldNo && shouldUsePendingMoldOutsource) {
+      appendLocalMessage("user", content);
+      setPendingMoldOutsourcePromptValue(false);
+      openMoldWholeOutsourceConfirmation(pendingMoldNo);
+      return;
+    }
     const workOrderMode = workOrderGenerationEnabled ? workOrderGenerationIntentMode(content) : null;
     if (workOrderMode === "direct") {
       void directGenerateProductionWorkOrders(content);

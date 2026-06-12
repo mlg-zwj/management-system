@@ -1339,6 +1339,32 @@ type ManagementMoldListResponse = {
   data?: { rows?: unknown[] } | unknown[];
 };
 
+function getNumberLike(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === "string") {
+    const text = value.trim();
+    if (!text) {
+      return null;
+    }
+    const parsed = Number(text);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function getString(value: unknown): string | null {
+  if (typeof value === "string") {
+    const text = value.trim();
+    return text || null;
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  return null;
+}
+
 function managementMoldRow(row: unknown): ManagementMoldRow | null {
   if (!row || typeof row !== "object" || Array.isArray(row)) {
     return null;
