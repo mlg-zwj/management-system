@@ -854,6 +854,14 @@ function embeddedPreplanIntent(content: string) {
   return /(预排产|预排|试排|生成预案|生成预排|排产方案)/.test(text);
 }
 
+function embeddedOutsourceSuggestionIntent(content: string) {
+  const text = content.trim();
+  if (!text) {
+    return false;
+  }
+  return /(委外建议|建议委外|哪些.{0,12}委外|委外处理|候选供应商|外协建议|建议外协)/.test(text);
+}
+
 function extractSchedulingOrderFromText(content: string): string | null {
   const match = content.match(/(?<![A-Za-z0-9_.-])WO[A-Za-z0-9_.-]{4,}(?![A-Za-z0-9_.-])/i);
   return match ? match[0].toUpperCase() : null;
@@ -3132,6 +3140,24 @@ export function SessionConversation({
       outsource: row.outsource,
       risk: formatRiskLevel(row.risk),
     }));
+    const supplierSummary = result.outsourceSupplierError
+      ? `候选加载失败：${result.outsourceSupplierError}`
+      : result.outsourceSupplierCandidates.length
+        ? `已返回 ${result.outsourceSupplierCandidates.length} 个候选`
+        : "未返回候选";
+    const outsourceDisplayRows = result.outsourceRows.slice(0, 10).map((row) => ({
+      ...row,
+      supplierSummary,
+      window: row.window.includes("~")
+        ? formatPreplanTimeRange(...(row.window.split("~").map((item) => item.trim()) as [string, string]))
+        : formatPreplanDateTime(row.window),
+    }));
+    const supplierRows = result.outsourceSupplierCandidates.slice(0, 20).map((supplier, index) => ({
+      sequence: index + 1,
+      code: supplier.code || "-",
+      name: supplier.name,
+      type: supplier.type === "outsource" ? "委外加工商" : "供应商",
+    }));
     const title = order ? `${order} 预排产方案` : "全部工单预排产方案";
     const modeText = result.usedModes.length
       ? result.usedModes.map((mode) => (mode === "forward" ? "正排" : "倒排")).join("、")
@@ -3151,6 +3177,7 @@ export function SessionConversation({
         { label: "风险", value: formatRiskLevel(result.riskLevel) },
         { label: "委外工序", value: result.outsourceOperationCount },
         { label: "额外建议", value: result.outsourceSuggestionCount },
+        { label: "候选供应商", value: result.outsourceSupplierCandidates.length },
       ],
       sections: [
         {
@@ -3182,21 +3209,31 @@ export function SessionConversation({
             { key: "target", label: "目标" },
             { key: "resource", label: "设备/资源" },
             { key: "window", label: "目标时间窗" },
+            { key: "supplierSummary", label: "候选供应商" },
             { key: "delayBefore", label: "委外前延期(h)" },
             { key: "delayAfter", label: "委外后延期(h)" },
             { key: "gain", label: "收益(h)" },
             { key: "reason", label: "原因" },
           ],
-          rows: result.outsourceRows.slice(0, 10).map((row) => ({
-            ...row,
-            window: row.window.includes("~")
-              ? formatPreplanTimeRange(...(row.window.split("~").map((item) => item.trim()) as [string, string]))
-              : formatPreplanDateTime(row.window),
-          })),
+          rows: outsourceDisplayRows,
           total: result.outsourceRows.length,
           unit: "条",
           truncated: result.outsourceRows.length > 10,
           emptyText: "本次预排没有委外工序或额外委外建议",
+        },
+        {
+          title: "候选供应商",
+          columns: [
+            { key: "sequence", label: "序号" },
+            { key: "code", label: "编码" },
+            { key: "name", label: "名称" },
+            { key: "type", label: "类型" },
+          ],
+          rows: supplierRows,
+          total: result.outsourceSupplierCandidates.length,
+          unit: "个",
+          truncated: result.outsourceSupplierCandidates.length > supplierRows.length,
+          emptyText: result.outsourceSupplierError ?? "排产服务未返回候选供应商",
         },
       ],
     };
@@ -3210,6 +3247,7 @@ export function SessionConversation({
     const sessionId = result.lastSessionId ?? "";
     const operationSection = widget.sections?.find((section) => section.title === "工序安排") ?? null;
     const outsourceSection = widget.sections?.find((section) => section.title === "委外判断") ?? null;
+    const supplierSection = widget.sections?.find((section) => section.title === "候选供应商") ?? null;
     const timelineRows = result.rows
       .slice()
       .sort((left, right) => {
@@ -3264,12 +3302,19 @@ export function SessionConversation({
         operationSection,
         timelineSection,
         outsourceSection,
+        supplierSection,
+        outsourceRows: result.outsourceRows,
+        supplierCandidates: result.outsourceSupplierCandidates,
+        supplierError: result.outsourceSupplierError,
       },
       options: [
         { label: "查看工序明细", value: "operations", description: "在对话内查看完整预排工序、设备和风险" },
         { label: "查看时间线", value: "timeline", description: "按开始/结束时间查看预排落点" },
         ...(result.outsourceRows.length > 0
-          ? [{ label: "查看委外判断", value: "outsource", description: "在对话内查看委外工序和额外建议" }]
+          ? [
+              { label: "查看委外判断", value: "outsource", description: "在对话内查看委外工序、原因和候选" },
+              { label: "选择委外处理", value: "outsourceChoice", description: "阶段三只记录人工选择预览，不执行委外写入" },
+            ]
           : []),
       ],
     };
@@ -3346,6 +3391,57 @@ export function SessionConversation({
       .finally(() => setBusy(false));
   }
 
+  function latestEmbeddedPreplanValues(): Record<string, unknown> | null {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const interaction = messages[index]?.interaction;
+      if (interaction?.actionType === "embedded.preplan.open") {
+        const values = getRecord(interaction.values);
+        if (values && getRecordArray(values.outsourceRows).length > 0) {
+          return values;
+        }
+      }
+    }
+    return null;
+  }
+
+  function showEmbeddedOutsourceSuggestionsFromChat(content: string) {
+    const cleanContent = content.trim();
+    if (!cleanContent || busy) {
+      return;
+    }
+    appendLocalMessage("user", cleanContent);
+    const values = latestEmbeddedPreplanValues();
+    if (!values) {
+      appendLocalAssistantMessage(
+        "当前会话还没有可用的预排产委外建议。请先生成预排产方案，例如：给 WO202606110001 做预排产。",
+        "委外建议",
+      );
+      return;
+    }
+    const title = getString(values.title) ?? "预排产方案";
+    const stats = getRecordArray(values.stats) as NonNullable<MessageWidget["stats"]>;
+    const outsourceSection = getRecord(values.outsourceSection);
+    const supplierSection = getRecord(values.supplierSection);
+    const sections = [outsourceSection, supplierSection].filter(Boolean) as NonNullable<MessageWidget["sections"]>;
+    const widget: MessageWidget = {
+      id: `embedded-outsource-suggestions-${Date.now()}`,
+      type: "scheduling.outsource.suggestion",
+      title: `${title} - 委外建议`,
+      subtitle: "来自最近一次预排产结果；阶段三仅展示和人工选择，不执行委外写入",
+      badges: ["委外建议", "只读预览"],
+      stats,
+      sections,
+    };
+    appendLocalAssistantMessage(
+      "已从最近一次预排产结果中取出委外建议和候选供应商。当前只展示预览，不写入排产系统。",
+      "委外建议",
+      [widget],
+    );
+    if (/(选择|处理|供应商|接受|忽略|复核)/.test(cleanContent)) {
+      openEmbeddedOutsourceChoiceCard(values);
+    }
+  }
+
   function renderMoldZipProgressCard(key = "mold-zip-progress-card") {
     if (!moldZipProgress) {
       return null;
@@ -3417,6 +3513,10 @@ export function SessionConversation({
   function queuePreparedMessage(messageContent: string, attachments: AttachmentRef[] = []) {
     const cleanContent = messageContent.trim();
     if (!cleanContent) {
+      return;
+    }
+    if (!attachments.length && embeddedOutsourceSuggestionIntent(cleanContent)) {
+      showEmbeddedOutsourceSuggestionsFromChat(cleanContent);
       return;
     }
     if (!attachments.length && embeddedPreplanIntent(cleanContent)) {
@@ -4202,8 +4302,168 @@ export function SessionConversation({
       .finally(() => setWorkflowSubmitting(false));
   }
 
+  function openEmbeddedOutsourceChoiceCard(values: Record<string, unknown>) {
+    const outsourceRows = getRecordArray(values.outsourceRows);
+    if (!outsourceRows.length) {
+      appendLocalAssistantMessage("当前预排方案没有可选择的委外建议或委外工序。", "委外选择预览");
+      return;
+    }
+    const supplierCandidates = getRecordArray(values.supplierCandidates);
+    const title = getString(values.title) ?? "预排产方案";
+    const supplierError = getString(values.supplierError);
+    const outsourceOptions = outsourceRows.slice(0, 50).map((row, index) => {
+      const target = String(row.target ?? `委外工序 ${index + 1}`);
+      const windowText = String(row.window ?? "-");
+      const reason = String(row.reason ?? "-");
+      const value = String(row.key ?? target);
+      return {
+        label: target,
+        value,
+        description: `${windowText}；${reason}`,
+      };
+    });
+    const supplierOptions = [
+      { label: supplierError ? `暂不指定供应商（${supplierError}）` : "暂不指定供应商", value: "" },
+      ...supplierCandidates.slice(0, 100).map((supplier) => {
+        const name = String(supplier.name ?? "-");
+        const code = String(supplier.code ?? "").trim();
+        const type = String(supplier.type ?? "supplier") === "outsource" ? "委外加工商" : "供应商";
+        return {
+          label: code ? `${name}（${code}）` : name,
+          value: String(supplier.id ?? name),
+          description: type,
+        };
+      }),
+    ];
+    const interaction: InteractionRequest = {
+      id: `embedded-outsource-choice-${Date.now()}`,
+      type: "form",
+      actionType: "embedded.outsource.choose",
+      title: "选择委外处理",
+      message: "阶段三只做人工选择预览，不会执行委外写入；正式委外写入留到阶段四确认。",
+      riskLevel: "medium",
+      submitLabel: "记录选择（不落库）",
+      values: {
+        title,
+        sessionId: values.sessionId,
+        outsourceRows,
+        supplierCandidates,
+        decision: "accept",
+        outsourceKey: String(outsourceOptions[0]?.value ?? ""),
+        supplierId: "",
+        reason: "",
+      },
+      schema: [
+        {
+          name: "decision",
+          label: "处理方式",
+          type: "select",
+          options: [
+            { label: "接受委外建议", value: "accept" },
+            { label: "暂不委外", value: "ignore" },
+            { label: "待人工复核", value: "review" },
+          ],
+        },
+        {
+          name: "outsourceKey",
+          label: "委外工序",
+          type: "select",
+          options: outsourceOptions,
+        },
+        {
+          name: "supplierId",
+          label: "候选供应商",
+          type: "select",
+          options: supplierOptions,
+        },
+        {
+          name: "reason",
+          label: "处理原因",
+          type: "textarea",
+        },
+      ],
+    };
+    appendLocalAssistantMessage(
+      `已列出 ${outsourceRows.length} 条委外建议/委外工序，可先选择处理意见。当前仅记录预览，不写入排产系统。`,
+      "委外选择预览",
+      undefined,
+      interaction,
+    );
+  }
+
+  function handleEmbeddedOutsourceChoice(values: Record<string, unknown>, interactionKey: string) {
+    const outsourceRows = getRecordArray(values.outsourceRows);
+    const supplierCandidates = getRecordArray(values.supplierCandidates);
+    const decision = String(values.decision ?? "accept");
+    const selectedKey = String(values.outsourceKey ?? "");
+    const supplierId = String(values.supplierId ?? "");
+    const selectedRow =
+      outsourceRows.find((row) => String(row.key ?? row.target ?? "") === selectedKey) ?? outsourceRows[0] ?? {};
+    const selectedSupplier = supplierCandidates.find((supplier) => String(supplier.id ?? "") === supplierId);
+    const decisionText =
+      decision === "ignore" ? "暂不委外" : decision === "review" ? "待人工复核" : "接受委外建议";
+    const supplierName = selectedSupplier
+      ? `${String(selectedSupplier.name ?? "-")}${
+          selectedSupplier.code ? `（${String(selectedSupplier.code)}）` : ""
+        }`
+      : "暂不指定";
+    const reason = String(values.reason ?? "").trim() || "-";
+    const widget: MessageWidget = {
+      id: `embedded-outsource-choice-result-${Date.now()}`,
+      type: "scheduling.outsource.selection.preview",
+      title: "委外人工选择预览",
+      subtitle: "阶段三仅记录选择，不执行 machine-schedule/outsource 写入",
+      badges: ["委外建议", "未落库"],
+      stats: [
+        { label: "处理方式", value: decisionText },
+        { label: "候选供应商", value: supplierName },
+        { label: "写入状态", value: "未写入排产系统" },
+      ],
+      sections: [
+        {
+          title: "选择明细",
+          columns: [
+            { key: "target", label: "目标" },
+            { key: "resource", label: "设备/资源" },
+            { key: "window", label: "目标时间窗" },
+            { key: "reason", label: "建议原因" },
+            { key: "choiceReason", label: "人工原因" },
+          ],
+          rows: [
+            {
+              target: selectedRow.target ?? "-",
+              resource: selectedRow.resource ?? "-",
+              window: selectedRow.window ?? "-",
+              reason: selectedRow.reason ?? "-",
+              choiceReason: reason,
+            },
+          ],
+        },
+      ],
+    };
+    appendLocalAssistantMessage(
+      [
+        "已记录本次委外人工选择预览。",
+        `处理方式：${decisionText}`,
+        `委外目标：${String(selectedRow.target ?? "-")}`,
+        `候选供应商：${supplierName}`,
+        `原因：${reason}`,
+        "注意：阶段三不会执行委外写入，未调用 machine-schedule/outsource。",
+      ].join("\n"),
+      "委外选择预览",
+      [widget],
+    );
+    setSubmittedInteractionKeys((current) => new Set(current).add(interactionKey));
+    touchSession(sessionId);
+  }
+
   function openEmbeddedPreplanModal(submission: InteractionSubmission, values: Record<string, unknown>) {
-    const selected = String(submission.value ?? "operations") as EmbeddedPreplanModalKind;
+    const selectedValue = String(submission.value ?? "operations");
+    if (selectedValue === "outsourceChoice") {
+      openEmbeddedOutsourceChoiceCard(values);
+      return;
+    }
+    const selected = selectedValue as EmbeddedPreplanModalKind;
     const stats = getRecordArray(values.stats);
     const title = getString(values.title) ?? "预排产分析";
     const section =
@@ -4212,6 +4472,7 @@ export function SessionConversation({
         : selected === "outsource"
           ? getRecord(values.outsourceSection)
           : getRecord(values.operationSection);
+    const supplierSection = selected === "outsource" ? getRecord(values.supplierSection) : null;
     const fallbackTitle =
       selected === "timeline" ? "预排时间线" : selected === "outsource" ? "委外判断" : "工序明细";
     setEmbeddedPreplanModal({
@@ -4219,7 +4480,10 @@ export function SessionConversation({
       title: `${title} - ${fallbackTitle}`,
       stats: stats as NonNullable<MessageWidget["stats"]>,
       sections: section
-        ? [section as NonNullable<MessageWidget["sections"]>[number]]
+        ? [
+            section as NonNullable<MessageWidget["sections"]>[number],
+            ...(supplierSection ? [supplierSection as NonNullable<MessageWidget["sections"]>[number]] : []),
+          ]
         : [
             {
               title: fallbackTitle,
@@ -4244,6 +4508,10 @@ export function SessionConversation({
     };
     if (actionType === "embedded.preplan.open") {
       openEmbeddedPreplanModal(submission, values);
+      return;
+    }
+    if (actionType === "embedded.outsource.choose") {
+      handleEmbeddedOutsourceChoice(values, interactionKey);
       return;
     }
     if (actionType.startsWith("scheduling.") && submission.value !== undefined) {

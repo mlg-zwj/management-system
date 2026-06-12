@@ -912,6 +912,7 @@ export type EmbeddedPreplanDisplayRow = {
 };
 
 export type EmbeddedOutsourceDisplayRow = {
+  key: string;
   target: string;
   resource: string;
   window: string;
@@ -919,6 +920,13 @@ export type EmbeddedOutsourceDisplayRow = {
   delayBefore: string;
   delayAfter: string;
   reason: string;
+};
+
+export type EmbeddedOutsourceSupplierCandidate = {
+  id: string | number;
+  name: string;
+  code: string;
+  type: string;
 };
 
 export type EmbeddedPreplanRunResult = {
@@ -942,6 +950,8 @@ export type EmbeddedPreplanRunResult = {
   rows: EmbeddedPreplanDisplayRow[];
   resources: string[];
   outsourceRows: EmbeddedOutsourceDisplayRow[];
+  outsourceSupplierCandidates: EmbeddedOutsourceSupplierCandidate[];
+  outsourceSupplierError: string | null;
 };
 
 function embeddedOrderName(order: EmbeddedSchedulingOrder): string {
@@ -1129,7 +1139,15 @@ function embeddedStringValue(record: Record<string, unknown> | null | undefined,
   return value === null ? null : String(value);
 }
 
-function embeddedOutsourceRow(suggestion: unknown): EmbeddedOutsourceDisplayRow | null {
+function embeddedOutsourceKey(parts: Array<string | number | null | undefined>): string {
+  return parts
+    .map((part) => String(part ?? "").trim())
+    .filter(Boolean)
+    .join("|")
+    .replace(/\s+/g, "_");
+}
+
+function embeddedOutsourceRow(suggestion: unknown, index = 0): EmbeddedOutsourceDisplayRow | null {
   if (!suggestion || typeof suggestion !== "object" || Array.isArray(suggestion)) {
     return null;
   }
@@ -1142,9 +1160,11 @@ function embeddedOutsourceRow(suggestion: unknown): EmbeddedOutsourceDisplayRow 
   const rawMold = embeddedStringValue(record, ["mold_code", "mold", "mold_name", "project_code", "project"]);
   const identity = embeddedPartIdentity(rawPart, rawMold);
   const operation = stripEmbeddedPartPrefix(rawTarget, identity);
+  const target =
+    [identity.mold, identity.part, operation].filter((item) => item && item !== "-").join(" / ") || rawTarget;
   return {
-    target:
-      [identity.mold, identity.part, operation].filter((item) => item && item !== "-").join(" / ") || rawTarget,
+    key: embeddedOutsourceKey(["suggestion", target, start, end, index]),
+    target,
     resource: embeddedStringValue(record, ["recommended_resource_id", "resource", "resource_id"]) ?? "-",
     window: start || end ? [start, end].filter(Boolean).join(" ~ ") : "-",
     gain: embeddedStringValue(record, ["gain_vs_internal_hours", "gain_hours"]) ?? "-",
@@ -1156,10 +1176,12 @@ function embeddedOutsourceRow(suggestion: unknown): EmbeddedOutsourceDisplayRow 
 
 function embeddedOutsourceRowFromTask(row: EmbeddedPreplanDisplayRow): EmbeddedOutsourceDisplayRow {
   const operation = row.process && row.process !== "-" ? row.process : row.operation;
+  const target =
+    [row.order, row.mold, row.part, operation, row.faceDetail].filter((item) => item && item !== "-").join(" / ") ||
+    "-";
   return {
-    target:
-      [row.order, row.mold, row.part, operation, row.faceDetail].filter((item) => item && item !== "-").join(" / ") ||
-      "-",
+    key: embeddedOutsourceKey(["task", target, row.start, row.end]),
+    target,
     resource: row.resource || "委外",
     window: row.start || row.end ? [row.start, row.end].filter((item) => item && item !== "-").join(" ~ ") : "-",
     gain: "-",
@@ -1225,6 +1247,49 @@ export async function listEmbeddedSchedulingOrders(): Promise<string[]> {
   return orders.map(embeddedOrderName).filter(Boolean);
 }
 
+type EmbeddedOutsourceSuppliersResponse = {
+  rows?: unknown[];
+  data?: { rows?: unknown[] };
+};
+
+function embeddedOutsourceSupplierCandidate(row: unknown): EmbeddedOutsourceSupplierCandidate | null {
+  if (!row || typeof row !== "object" || Array.isArray(row)) {
+    return null;
+  }
+  const record = row as Record<string, unknown>;
+  const id = embeddedRecordValue(record, ["id", "supplier_id", "supplierId", "value"]);
+  const name = embeddedStringValue(record, ["name", "supplier_name", "supplierName", "label", "partner_name"]);
+  if (id === null || !name) {
+    return null;
+  }
+  return {
+    id,
+    name,
+    code: embeddedStringValue(record, ["code", "supplier_code", "supplierCode", "partner_code"]) ?? "",
+    type: embeddedStringValue(record, ["type", "supplier_type", "supplierType", "partner_type"]) ?? "supplier",
+  };
+}
+
+export async function listEmbeddedOutsourceSuppliers(input: {
+  search?: string;
+  limit?: number;
+} = {}): Promise<EmbeddedOutsourceSupplierCandidate[]> {
+  const params = new URLSearchParams();
+  if (input.search?.trim()) {
+    params.set("search", input.search.trim());
+  }
+  params.set("limit", String(input.limit ?? 100));
+  const response = await requestEmbeddedSchedulingJson<EmbeddedOutsourceSuppliersResponse>(
+    `/scheduling/api/machine-schedule/outsource-suppliers/?${params.toString()}`,
+    { method: "GET" },
+    { fetchErrorMessage: "加载内嵌排产委外候选供应商失败。" },
+  );
+  const rows = response.data?.rows ?? response.rows ?? [];
+  return rows
+    .map((row) => embeddedOutsourceSupplierCandidate(row))
+    .filter((row): row is EmbeddedOutsourceSupplierCandidate => Boolean(row));
+}
+
 export async function runEmbeddedPreplanPreview(input: {
   orders?: string[];
   scheduleMode?: "backward" | "forward";
@@ -1251,6 +1316,8 @@ export async function runEmbeddedPreplanPreview(input: {
   const rows: EmbeddedPreplanDisplayRow[] = [];
   const resources = new Set<string>();
   const outsourceRows: EmbeddedOutsourceDisplayRow[] = [];
+  let outsourceSupplierCandidates: EmbeddedOutsourceSupplierCandidate[] = [];
+  let outsourceSupplierError: string | null = null;
   const fallbackModes: Array<"backward" | "forward"> = input.scheduleMode
     ? [input.scheduleMode]
     : ["backward", "forward"];
@@ -1310,7 +1377,7 @@ export async function runEmbeddedPreplanPreview(input: {
         outsourceOperationCount += taskOutsourceRows.length;
         const nextOutsourceRows = Array.isArray(data.outsource_suggestions)
           ? data.outsource_suggestions
-              .map((suggestion) => embeddedOutsourceRow(suggestion))
+              .map((suggestion, index) => embeddedOutsourceRow(suggestion, index))
               .filter((row): row is EmbeddedOutsourceDisplayRow => Boolean(row))
           : [];
         outsourceRows.push(...taskOutsourceRows, ...nextOutsourceRows);
@@ -1361,6 +1428,14 @@ export async function runEmbeddedPreplanPreview(input: {
     }
   }
 
+  if (outsourceRows.length > 0) {
+    try {
+      outsourceSupplierCandidates = await listEmbeddedOutsourceSuppliers({ limit: 100 });
+    } catch (error) {
+      outsourceSupplierError = error instanceof Error ? error.message : "加载委外候选供应商失败。";
+    }
+  }
+
   return {
     requestedOrders,
     successCount,
@@ -1382,6 +1457,8 @@ export async function runEmbeddedPreplanPreview(input: {
     rows,
     resources: Array.from(resources),
     outsourceRows,
+    outsourceSupplierCandidates,
+    outsourceSupplierError,
   };
 }
 
