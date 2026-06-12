@@ -3,7 +3,11 @@ import { NextResponse } from "next/server";
 const DEFAULT_API_PORT = process.env.NEXT_PUBLIC_API_PORT ?? "19080";
 
 function backendBaseUrl() {
-  return (process.env.NEXT_PUBLIC_API_BASE || `http://127.0.0.1:${DEFAULT_API_PORT}`).replace(/\/$/, "");
+  return (
+    process.env.AGENT_BACKEND_BASE_URL ||
+    process.env.PROCUREMENT_AI_BASE_URL ||
+    `http://127.0.0.1:${DEFAULT_API_PORT}`
+  ).replace(/\/$/, "");
 }
 
 function backendPath(params: { path?: string[] }) {

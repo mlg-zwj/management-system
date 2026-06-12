@@ -315,14 +315,6 @@ SCHEDULING_QUERY_KEYWORDS = (
     "待排产",
     "正式排产",
     "排程",
-    "工单",
-    "生产工单",
-    "可下达",
-    "下达",
-    "零件",
-    "清单",
-    "钢料",
-    "模具",
     "工序",
     "工时",
     "机台",
@@ -480,6 +472,18 @@ class AgentService:
                 content=clean_content,
                 routed_query=clean_content,
                 routed_payload={"intent": self._infer_scheduling_query_intent(clean_content), "filters": {}},
+            )
+        if active_role_key == "production_planner":
+            return await self._assistant_only(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                decision="scheduling.domain_only",
+                assistant_message=(
+                    "当前排产人员 AI 对话已关闭通用 LLM 兜底，只处理排产域确定性入口。"
+                    "可以问“查看待排产工单”“查看某工单工序/工时”“查看机台排程”；"
+                    "如果要生成生产工单，请在排产人员对话里输入“哪些工单可下达”触发工单候选卡片。"
+                ),
+                status=str(snapshot.state.get("status") or "created"),
             )
         skill_decision = await self._route_skill_with_llm(
             snapshot=snapshot,
@@ -3741,7 +3745,9 @@ class AgentService:
         normalized = content.strip().lower()
         if not normalized:
             return False
-        return normalized not in PRODUCTION_PLANNER_SMALLTALK
+        if normalized in PRODUCTION_PLANNER_SMALLTALK:
+            return False
+        return self._fallback_has_scheduling_query_intent(content)
 
     def _fallback_warehouse_skill_route(self, content: str, *, reason: str) -> SkillRoutingDecision:
         if self._is_warehouse_list_question(content):
@@ -3770,7 +3776,7 @@ class AgentService:
 
     def _fallback_has_scheduling_query_intent(self, content: str) -> bool:
         normalized = content.lower()
-        return bool(SCHEDULING_ORDER_CODE_RE.search(content)) or any(
+        return any(
             keyword.lower() in normalized for keyword in SCHEDULING_QUERY_KEYWORDS
         )
 

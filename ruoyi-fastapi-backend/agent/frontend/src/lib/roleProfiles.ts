@@ -115,6 +115,18 @@ const FALLBACK_ROLE_CAPABILITIES: Record<string, Partial<NormalizedRoleCapabilit
     proactiveConversation: true,
     workbenchLayout: "planning_overview",
   },
+  scheduling_user: {
+    moldZipUpload: true,
+    workOrderGeneration: true,
+    proactiveConversation: true,
+    workbenchLayout: "planning_overview",
+  },
+  scheduler: {
+    moldZipUpload: true,
+    workOrderGeneration: true,
+    proactiveConversation: true,
+    workbenchLayout: "planning_overview",
+  },
 };
 
 const ROLE_LABELS: Record<string, string> = {
@@ -136,6 +148,8 @@ const ROLE_LABELS: Record<string, string> = {
   quality_user: "品质人员",
   production_planner: "排产人员",
   production_user: "排产人员",
+  scheduling_user: "排产人员",
+  scheduler: "排产人员",
 };
 
 const WORKBENCH_LAYOUTS: Record<string, Omit<RoleWorkbenchView, "title" | "featureLabels">> = {

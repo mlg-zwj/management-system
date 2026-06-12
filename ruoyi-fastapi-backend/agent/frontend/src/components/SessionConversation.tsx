@@ -137,6 +137,8 @@ const ROLE_CAPABILITIES: Record<string, RoleCapabilities> = {
   buyer: { designUpload: false, approvalProfile: null, buyerTasks: true },
   production_planner: { designUpload: false, approvalProfile: null, buyerTasks: false, moldZipUpload: true, workOrderGeneration: true },
   production_user: { designUpload: false, approvalProfile: null, buyerTasks: false, moldZipUpload: true, workOrderGeneration: true },
+  scheduling_user: { designUpload: false, approvalProfile: null, buyerTasks: false, moldZipUpload: true, workOrderGeneration: true },
+  scheduler: { designUpload: false, approvalProfile: null, buyerTasks: false, moldZipUpload: true, workOrderGeneration: true },
   entrust_production_user: { designUpload: false, approvalProfile: null, buyerTasks: false, moldZipUpload: true, workOrderGeneration: true },
   scheduling_planner: { designUpload: false, approvalProfile: null, buyerTasks: false, moldZipUpload: true, workOrderGeneration: true },
   planner: { designUpload: false, approvalProfile: null, buyerTasks: false, moldZipUpload: true, workOrderGeneration: true },
@@ -804,7 +806,13 @@ function workOrderGenerationIntent(content: string) {
   if (!text) {
     return false;
   }
-  return /(下|生成|创建|新增|开|发|下达).{0,8}(生产)?工单|工单.{0,8}(生成|下达|创建|批量|全选|可下)/.test(text);
+  if (/(待排产|已排产|预排产|正式排产|排产计划|排程|机台|设备|工序|工时|甘特|产能)/.test(text)) {
+    return false;
+  }
+  return (
+    /(可下达|可下|能下|候选).{0,12}(生产)?工单|工单.{0,12}(可下达|可下|能下|候选)/.test(text) ||
+    /(生成|创建|新增|开|发|下达).{0,12}(生产)?工单|工单.{0,12}(生成|下达|创建|批量|全选)/.test(text)
+  );
 }
 
 function workOrderGenerationIntentMode(content: string): "preview" | "direct" | null {
@@ -3063,7 +3071,17 @@ export function SessionConversation({
   }
 
   function handlePendingLaunch(launch: PendingSessionLaunch) {
-    queuePreparedMessage(launch.content, launch.attachments ?? []);
+    const content = launch.content.trim();
+    const workOrderMode = workOrderGenerationEnabled ? workOrderGenerationIntentMode(content) : null;
+    if (workOrderMode === "direct") {
+      void directGenerateProductionWorkOrders(content);
+      return;
+    }
+    if (workOrderMode === "preview") {
+      openProductionWorkOrderGenerationPanel(content, "inline");
+      return;
+    }
+    queuePreparedMessage(content, launch.attachments ?? []);
   }
 
   useEffect(() => {

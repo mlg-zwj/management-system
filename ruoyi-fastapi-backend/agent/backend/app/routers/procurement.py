@@ -42,8 +42,11 @@ PURCHASE_APPROVAL_ROLE_KEYS = {"purchase_manager", "purchase_supervisor", "entru
 APPROVAL_PERMISSIONS = {"design:order:list", "design:order:approve", "purchase:approval:list", "purchase:approval:approve"}
 PRODUCTION_PLANNER_ROLE_KEYS = {
     "production_planner",
+    "production_user",
     "entrust_production_user",
     "scheduling_planner",
+    "scheduling_user",
+    "scheduler",
     "planner",
 }
 

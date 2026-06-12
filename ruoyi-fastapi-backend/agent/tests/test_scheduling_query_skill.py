@@ -145,25 +145,31 @@ def test_agent_routes_llm_tool_call_to_scheduling_query() -> None:
     assert decision.payload == {"intent": "list_orders", "filters": {}}
 
 
-def test_production_planner_preflight_routes_work_order_queries_to_scheduling() -> None:
+def test_production_planner_preflight_routes_only_explicit_scheduling_queries() -> None:
     service = object.__new__(AgentService)
 
     decision = service._role_scoped_preflight_route(
-        "今天能安排什么",
+        "查看机台排程",
         active_role_key="production_planner",
         reason="test",
     )
 
     assert decision.skill_name == "scheduling_query"
-    assert decision.payload == {"intent": "list_orders", "filters": {}}
+    assert decision.payload == {"intent": "machine_schedule", "filters": {}}
+
+    work_order_decision = service._role_scoped_preflight_route(
+        "看看哪些工单可下达",
+        active_role_key="production_planner",
+        reason="test",
+    )
+    assert work_order_decision.skill_name is None
 
     detail_decision = service._role_scoped_preflight_route(
         "查询 WO202606110001 的零件清单",
         active_role_key="production_planner",
         reason="test",
     )
-    assert detail_decision.skill_name == "scheduling_query"
-    assert detail_decision.payload == {"intent": "order_parts", "filters": {}}
+    assert detail_decision.skill_name is None
     assert service._fallback_has_procurement_query_intent("查询 WO202606110001 的零件清单") is False
 
     greeting = service._role_scoped_preflight_route(
@@ -252,7 +258,7 @@ def test_agent_handles_scheduling_query_with_widget(monkeypatch: Any) -> None:
     assert message["uiActions"][0]["riskLevel"] == "low"
 
 
-def test_production_planner_message_bypasses_llm_router(monkeypatch: Any) -> None:
+def test_production_planner_explicit_scheduling_message_bypasses_llm_router(monkeypatch: Any) -> None:
     snapshot = _planner_snapshot()
     service = AgentService(
         _FakeSessionState(snapshot),
@@ -281,7 +287,7 @@ def test_production_planner_message_bypasses_llm_router(monkeypatch: Any) -> Non
         captured.update(kwargs)
         return {
             "status": "ok",
-            "intent": "list_orders",
+            "intent": "machine_schedule",
             "request": {"filters": {}},
             "rows": [],
             "total": 0,
@@ -296,13 +302,13 @@ def test_production_planner_message_bypasses_llm_router(monkeypatch: Any) -> Non
     response = _run(
         service.handle_message(
             session_id=str(snapshot.id),
-            content="看看哪些工单可下达",
+            content="查看机台排程",
             actor_role="dev",
         )
     )
 
-    assert response.decision == "scheduling.query.list_orders"
-    assert captured["question"] == "看看哪些工单可下达"
+    assert response.decision == "scheduling.query.machine_schedule"
+    assert captured["question"] == "查看机台排程"
 
 
 def test_message_active_role_key_forces_scheduling_domain(monkeypatch: Any) -> None:
@@ -333,7 +339,7 @@ def test_message_active_role_key_forces_scheduling_domain(monkeypatch: Any) -> N
         captured.update(kwargs)
         return {
             "status": "ok",
-            "intent": "list_orders",
+            "intent": "machine_schedule",
             "request": {"filters": {}},
             "rows": [],
             "total": 0,
@@ -349,14 +355,14 @@ def test_message_active_role_key_forces_scheduling_domain(monkeypatch: Any) -> N
     response = _run(
         service.handle_message(
             session_id=str(snapshot.id),
-            content="看看哪些工单可下达",
+            content="查看机台排程",
             actor_role="dev",
             active_role_key="production_planner",
         )
     )
 
-    assert response.decision == "scheduling.query.list_orders"
-    assert captured["question"] == "看看哪些工单可下达"
+    assert response.decision == "scheduling.query.machine_schedule"
+    assert captured["question"] == "查看机台排程"
     assert service.session_state.snapshot.state["roleContextKey"] == "production_planner"
 
 
@@ -389,7 +395,7 @@ def test_scheduling_title_forces_scheduling_domain_without_role_param(monkeypatc
         captured.update(kwargs)
         return {
             "status": "ok",
-            "intent": "list_orders",
+            "intent": "machine_schedule",
             "request": {"filters": {}},
             "rows": [],
             "total": 0,
@@ -404,11 +410,11 @@ def test_scheduling_title_forces_scheduling_domain_without_role_param(monkeypatc
     response = _run(
         service.handle_message(
             session_id=str(snapshot.id),
-            content="看看哪些工单可下达",
+            content="查看机台排程",
             actor_role="dev",
         )
     )
 
-    assert response.decision == "scheduling.query.list_orders"
-    assert captured["question"] == "看看哪些工单可下达"
+    assert response.decision == "scheduling.query.machine_schedule"
+    assert captured["question"] == "查看机台排程"
     assert service.session_state.snapshot.state["roleContextKey"] == "production_planner"

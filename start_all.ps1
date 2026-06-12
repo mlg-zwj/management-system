@@ -310,7 +310,11 @@ function Start-CaiGouApp {
             -FilePath $node `
             -ArgumentList @($nextBin, 'dev', '--hostname', '0.0.0.0', '--port', [string]$CaiGouFrontendPort) `
             -WorkingDirectory $frontendDir `
-            -Environment @{ NEXT_PUBLIC_API_BASE = $ProcurementAiBrowserBaseUrl }
+            -Environment @{
+                AGENT_BACKEND_BASE_URL = $ProcurementAiBaseUrl
+                NEXT_PUBLIC_API_BASE = $ProcurementAiBrowserBaseUrl
+                NEXT_PUBLIC_API_PORT = [string]$CaiGouBackendPort
+            }
     }
     Wait-Http -Name 'Agent frontend' -Url "http://127.0.0.1:$CaiGouFrontendPort/chat" -TimeoutSec 90
 }
