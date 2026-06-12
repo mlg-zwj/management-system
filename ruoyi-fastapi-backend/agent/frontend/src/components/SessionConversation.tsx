@@ -783,6 +783,26 @@ function designUploadPreviewCellValue(value: unknown, columnKey: string) {
   return String(value);
 }
 
+function stripGeneratedUploadPrefix(fileName: string) {
+  return fileName.replace(
+    /^(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})_/i,
+    "",
+  );
+}
+
+function normalizeGeneratedUploadFilenames(content: string) {
+  const generatedFileNamePattern =
+    /\b(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})_([^\s，。]+?\.(?:xlsx|xls|csv))\b/gi;
+  return content.replace(
+    generatedFileNamePattern,
+    "$1",
+  );
+}
+
+function designUploadDisplayFileName(fileName: string | null | undefined) {
+  return stripGeneratedUploadPrefix(fileName?.trim() || "设计上传文件") || "设计上传文件";
+}
+
 function designUploadPreviewFromState(value: unknown): DesignUploadPreview | null {
   const state = getRecord(value);
   if (!state) {
@@ -790,7 +810,7 @@ function designUploadPreviewFromState(value: unknown): DesignUploadPreview | nul
   }
   const parseResult = getRecord(state.parseResult ?? state.parse_result) ?? {};
   const previewRows = designUploadPreviewRowsFromState(state, parseResult);
-  const fileName =
+  const fileName = designUploadDisplayFileName(
     firstCompactText(
       [state, parseResult],
       [
@@ -801,10 +821,13 @@ function designUploadPreviewFromState(value: unknown): DesignUploadPreview | nul
         "fileName",
         "file_name",
       ],
-    ) ??
-    "设计上传文件";
+    ),
+  );
   const idempotencyKey = designImportStateIdempotencyKey(state);
-  const parseSessionId = firstCompactText([state, parseResult], ["parseSessionId", "parse_session_id", "sessionId", "session_id"]);
+  const parseSessionId = firstCompactText(
+    [state, parseResult],
+    ["parseSessionId", "parse_session_id", "sessionId", "session_id"],
+  );
   const errors = textList(state.errors ?? parseResult.errors);
   const warnings = textList(state.warnings ?? parseResult.warnings);
   const missingItems = textList(state.missingItems ?? state.missing_items ?? parseResult.missingItems ?? parseResult.missing_items);
@@ -1287,17 +1310,21 @@ function compactApprovalMessages(messages: ChatMessage[]) {
 function normalizeDesignImportAssistantContent(content: string) {
   const parsedMatch = content.match(/^(设计文件\s+.+?\s+已解析完成)，识别\s+\d+\s+条明细，请确认后导入生成采购申请。$/);
   if (parsedMatch) {
-    return `${parsedMatch[1]}，可提交采购申请。`;
+    return normalizeGeneratedUploadFilenames(`${parsedMatch[1]}，可提交采购申请。`);
   }
-  const duplicateMatch = content.match(/^(设计文件\s+.+?)\s+已解析，但存在\s+\d+\s+个异常：duplicate upload:\s*([A-Za-z0-9_.-]+)。请修正后再上传。$/i);
+  const duplicateMatch = content.match(
+    /^(设计文件\s+.+?)\s+已解析，但存在\s+\d+\s+个异常：duplicate upload:\s*([A-Za-z0-9_.-]+)。请修正后再上传。$/i,
+  );
   if (duplicateMatch) {
-    return `${duplicateMatch[1]} 检测到重复上传，已存在采购申请：${duplicateMatch[2]}，请勿重复提交。`;
+    return normalizeGeneratedUploadFilenames(
+      `${duplicateMatch[1]} 检测到重复上传，已存在采购申请：${duplicateMatch[2]}，请勿重复提交。`,
+    );
   }
   const importedMatch = content.match(/^已生成采购申请，requestId：[^，。]+，requestNo：([^。]+)。.*$/);
   if (importedMatch) {
     return `已提交采购申请：${importedMatch[1]}。`;
   }
-  return content;
+  return normalizeGeneratedUploadFilenames(content);
 }
 
 function assistantContent(payload: Record<string, unknown>) {
@@ -1705,9 +1732,10 @@ function buildEventMessages(events: StandardEvent[], settings: LocalSettings): C
       const delta = getString(event.payload.delta) ?? "";
       const index = streamIndexes.get(id);
       const previous = index === undefined ? "" : messages[index].content;
+      const nextContent = content ?? `${previous}${delta}`;
       upsertAssistantStream(
         id,
-        { content: content ? normalizeDesignImportAssistantContent(content) : `${previous}${delta}`, streaming: true },
+        { content: normalizeDesignImportAssistantContent(nextContent), streaming: true },
         event.seq,
       );
     }
