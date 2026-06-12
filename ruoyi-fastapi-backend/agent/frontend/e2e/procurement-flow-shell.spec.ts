@@ -510,9 +510,9 @@ test.describe("ERP 当前状态轻量审批壳", () => {
             externalRequestId: "REQ-E2E-STAFF",
             details: [
               { materialName: "模架板", specification: "500L*400W*60T", quantity: 1, partNo: "DIE-01" },
-              { materialName: "模架板", specification: "500L*400W*60T", quantity: 1, partNo: "DIE-01" },
+              { materialName: "模架板", specification: "500L*400W*60T", quantity: 1, partNo: "DIE-02" },
               { materialName: "冲头", specification: "80L*70W*50T", quantity: 1, partNo: "PU-01" },
-              { materialName: "冲头", specification: "80L*70W*50T", quantity: 1, partNo: "PU-01" },
+              { materialName: "冲头", specification: "80L*70W*50T", quantity: 1, partNo: "PU-02" },
             ],
             splitGroups: [
               { groupKey: "mold-base", groupName: "模架", detailIndexes: [0, 1] },
@@ -636,20 +636,20 @@ test.describe("ERP 当前状态轻量审批壳", () => {
     await expect(buyerTaskOrder.locator(".purchase-workbench-group")).toHaveCount(1);
     const buyerTaskGroup = buyerTaskOrder.locator(".purchase-workbench-group").first();
     await expect(buyerTaskGroup).toContainText("2个固定分组");
-    await expect(buyerTaskGroup).toContainText("2条明细");
+    await expect(buyerTaskGroup).toContainText("4条明细");
     await expect(buyerTaskGroup.getByRole("button", { name: /^明细$/ })).toHaveCount(0);
     await buyerTaskGroup.getByRole("button", { name: /拆单处理/ }).click();
     const splitCard = buyerTaskGroup.locator(".purchase-workbench-split-card");
     await expect(splitCard).toBeVisible();
     await expect(buyerTaskGroup.locator(".purchase-workbench-focus")).toHaveCount(0);
     await expect(splitCard).toContainText("明细");
-    await expect(splitCard).toContainText("2 条");
+    await expect(splitCard).toContainText("4 条");
     await expect(splitCard).toContainText("固定分组");
     await expect(splitCard).toContainText("2 个");
     await expect(splitCard).toContainText("模架");
     await expect(splitCard).toContainText("零件");
-    await expect(splitCard.locator(".purchase-workbench-split-group").filter({ hasText: "模架" })).toContainText("1 条明细");
-    await expect(splitCard.locator(".purchase-workbench-split-group").filter({ hasText: "零件" })).toContainText("1 条明细");
+    await expect(splitCard.locator(".purchase-workbench-split-group").filter({ hasText: "模架" })).toContainText("2 条明细");
+    await expect(splitCard.locator(".purchase-workbench-split-group").filter({ hasText: "零件" })).toContainText("2 条明细");
     await expect(splitCard.getByRole("radiogroup", { name: /收货地区/ })).toHaveCount(2);
     await expect(buyerTaskGroup.getByRole("button", { name: /确认拆单，按ERP规则询价\/派单/ })).toBeVisible();
     await buyerTaskGroup.getByRole("button", { name: /确认拆单，按ERP规则询价\/派单/ }).click();

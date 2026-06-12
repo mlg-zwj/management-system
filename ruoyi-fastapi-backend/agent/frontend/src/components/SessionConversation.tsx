@@ -1965,7 +1965,17 @@ function purchaseWorkbenchDeliveredTotal(
 function purchaseWorkbenchDetailIdentity(row: Record<string, unknown>) {
   const explicitId = firstCompactText(
     [row],
-    ["orderDetailId", "order_detail_id", "purchaseOrderDetailId", "purchase_order_detail_id", "detailId", "detail_id"],
+    [
+      "orderDetailId",
+      "order_detail_id",
+      "purchaseOrderDetailId",
+      "purchase_order_detail_id",
+      "requestDetailId",
+      "request_detail_id",
+      "detailId",
+      "detail_id",
+      "id",
+    ],
   );
   if (explicitId) {
     return `id:${explicitId}`;
@@ -1976,6 +1986,25 @@ function purchaseWorkbenchDetailIdentity(row: Record<string, unknown>) {
 function purchaseWorkbenchDetailWeakIdentity(row: Record<string, unknown>) {
   return [
     "fallback",
+    firstCompactText(
+      [row],
+      ["rowIndex", "row_index", "sourceRow", "source_row", "lineNo", "line_no", "seq", "sequence", "index"],
+    ) ?? "",
+    firstCompactText(
+      [row],
+      [
+        "partNo",
+        "part_no",
+        "boardPartCode",
+        "board_part_code",
+        "materialNo",
+        "material_no",
+        "itemCode",
+        "item_code",
+        "item_code_full",
+        "code",
+      ],
+    ) ?? "",
     firstCompactText([row], ["materialName", "material_name", "partName", "part_name", "itemName", "name"]) ?? "",
     firstCompactText([row], ["specification", "specificationText", "specification_text", "spec"]) ?? "",
     firstCompactText([row], ["quantity", "qty", "orderQuantity", "order_quantity"]) ?? "",
@@ -1986,10 +2015,20 @@ function purchaseWorkbenchDetailCompleteness(row: Record<string, unknown>) {
   return [
     "orderDetailId",
     "purchaseOrderDetailId",
+    "requestDetailId",
+    "request_detail_id",
+    "detailId",
+    "detail_id",
     "partNo",
     "part_no",
+    "boardPartCode",
+    "board_part_code",
     "materialNo",
     "material_no",
+    "itemCode",
+    "item_code",
+    "item_code_full",
+    "code",
     "moldNo",
     "mold_no",
     "receiveSiteName",
