@@ -4983,6 +4983,7 @@ function PurchaseWorkbenchPanel({
   loading,
   receiveSites,
   snapshot,
+  synced,
   todoOnly = false,
   onAction,
   onPublishSplit,
@@ -4993,6 +4994,7 @@ function PurchaseWorkbenchPanel({
   loading: boolean;
   receiveSites: BuyerTaskReceiveSiteOption[];
   snapshot: PurchaseWorkbenchSnapshot;
+  synced: boolean;
   todoOnly?: boolean;
   onAction: (group: PurchaseWorkbenchGroup, action: PurchaseWorkbenchAction) => void;
   onPublishSplit: (task: BuyerProcurementTask, groups: Record<string, unknown>[]) => void;
@@ -5030,6 +5032,9 @@ function PurchaseWorkbenchPanel({
     onAction(group, action);
   }
 
+  const syncing = loading || !synced;
+  const showSnapshot = synced && snapshot.groupCount > 0;
+
   return (
     <section className="workflow-action-panel purchase-workbench-panel">
       <div className="purchase-workbench-alert">
@@ -5038,13 +5043,13 @@ function PurchaseWorkbenchPanel({
         </div>
         <div>
           <strong>
-            {loading
+            {syncing
               ? "正在同步采购数据"
               : snapshot.followupCount > 0
                 ? `${snapshot.followupCount}个采购事项待处理`
                 : "当前没有待处理采购事项"}
           </strong>
-          <span>{loading ? "请稍候" : `共 ${snapshot.groupCount} 个物料组`}</span>
+          <span>{syncing ? "请稍候" : `共 ${snapshot.groupCount} 个物料组`}</span>
         </div>
         <button
           aria-label="刷新采购工作台"
@@ -5058,7 +5063,8 @@ function PurchaseWorkbenchPanel({
         </button>
       </div>
       {error ? <div className="purchase-workbench-error">{error}</div> : null}
-      {snapshot.groupCount > 0 ? (
+      {!synced ? <div className="buyer-workbench-empty">采购数据同步中，请稍候。</div> : null}
+      {showSnapshot ? (
         <div className="purchase-workbench-tree">
           {snapshot.projects.map((project) => (
             <section className="purchase-workbench-project" key={project.id}>
@@ -5184,7 +5190,7 @@ function PurchaseWorkbenchPanel({
           ))}
         </div>
       ) : null}
-      {!loading && snapshot.groupCount === 0 ? (
+      {synced && !loading && snapshot.groupCount === 0 ? (
         <div className="buyer-workbench-empty">当前还没有可展示的采购订单、任务或报价。</div>
       ) : null}
     </section>
@@ -5843,6 +5849,7 @@ export function SessionConversation({
   const [purchaseWorkbenchOpen, setPurchaseWorkbenchOpen] = useState(defaultOpenPurchaseWorkbench);
   const [purchaseWorkbenchOrders, setPurchaseWorkbenchOrders] = useState<ProcurementPurchaseOrder[]>([]);
   const [purchaseWorkbenchLoading, setPurchaseWorkbenchLoading] = useState(false);
+  const [purchaseWorkbenchSyncedSessionId, setPurchaseWorkbenchSyncedSessionId] = useState("");
   const [purchaseWorkbenchError, setPurchaseWorkbenchError] = useState("");
   const [buyerReceiveSites, setBuyerReceiveSites] = useState<BuyerTaskReceiveSiteOption[]>(
     () => BUYER_RECEIVE_SITE_FALLBACKS,
@@ -5947,6 +5954,7 @@ export function SessionConversation({
       setPurchaseWorkbenchOrders([]);
       setPurchaseWorkbenchError("");
       setPurchaseWorkbenchLoading(false);
+      setPurchaseWorkbenchSyncedSessionId("");
       return () => {
         cancelled = true;
       };
@@ -5974,6 +5982,7 @@ export function SessionConversation({
       .finally(() => {
         if (!cancelled) {
           setPurchaseWorkbenchLoading(false);
+          setPurchaseWorkbenchSyncedSessionId(sessionId);
         }
       });
     return () => {
@@ -6718,6 +6727,7 @@ export function SessionConversation({
             loading={purchaseWorkbenchLoading}
             receiveSites={buyerReceiveSites}
             snapshot={purchaseWorkbenchSnapshot}
+            synced={purchaseWorkbenchSyncedSessionId === sessionId}
             todoOnly={todoOnly}
             onAction={openPurchaseWorkbenchChat}
             onPublishSplit={publishBuyerTaskInquiry}
