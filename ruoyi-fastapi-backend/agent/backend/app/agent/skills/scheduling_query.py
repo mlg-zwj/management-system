@@ -132,6 +132,12 @@ def build_scheduling_query_request(
 def _dispatch_query(client: SchedulingApiClient, request: dict[str, Any]) -> dict[str, Any]:
     intent = str(request.get("intent") or "list_orders")
     filters = request.get("filters") if isinstance(request.get("filters"), dict) else {}
+    if not filters.get("order") and request.get("query"):
+        import re
+        match = re.search(r"([0-9A-Za-z]+-[0-9A-Za-z]+|WO\d+)", str(request.get("query")))
+        if match:
+            filters["order"] = match.group(1)
+
     if intent == "preplan_preview":
         order = str(filters.get("order") or "").strip()
         if not order or order == "__all__":
@@ -197,10 +203,10 @@ def _list_operations_for_order_parts(client: SchedulingApiClient, order: Any) ->
     for part_row in parts:
         if not isinstance(part_row, dict):
             continue
-        part = _first_non_empty(part_row, "name", "item_id", "part_code", "part")
+        part = _first_non_empty(part_row, "name", "item", "item_id", "part_code", "part")
         if not part:
             continue
-        operations_response = client.list_operations(order=order, part=part)
+        operations_response = client.list_operations(order=order, part=part, item=part)
         part_operations = (
             operations_response.get("operations")
             if isinstance(operations_response.get("operations"), list)

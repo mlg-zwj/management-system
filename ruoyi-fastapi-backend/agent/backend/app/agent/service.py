@@ -350,7 +350,7 @@ SCHEDULING_TEXT_CONFIRM_KEYWORDS = (
     "approved",
 )
 SCHEDULING_ORDER_CODE_RE = re.compile(
-    r"(?<![A-Za-z0-9_.-])WO[A-Za-z0-9_.-]{4,}(?![A-Za-z0-9_.-])",
+    r"(?<![A-Za-z0-9_.-])(?:WO[A-Za-z0-9_.-]{4,}|\d{4,}-[A-Za-z]\d+)(?![A-Za-z0-9_.-])",
     re.I,
 )
 SCHEDULING_PREPLAN_SESSION_RE = re.compile(
@@ -6636,9 +6636,9 @@ class AgentService:
             ]
         if intent == "part_operations":
             return [
+                {"key": "order", "label": "工单"},
                 {"key": "sequence", "label": "序号"},
                 {"key": "operation", "label": "工序"},
-                {"key": "type", "label": "类型"},
                 {"key": "hours", "label": "工时"},
                 {"key": "resource", "label": "设备"},
                 {"key": "status", "label": "状态"},
@@ -6693,11 +6693,12 @@ class AgentService:
                 "part": self._first_non_empty(row, "name", "part_code", "item_id") or "-",
                 "description": self._first_non_empty(row, "description") or "-",
                 "operations": self._first_non_empty(row, "operation_count") or 0,
-                "status": self._first_non_empty(row, "scheduling_status", "status") or "-",
+                "status": self._translate_status(self._first_non_empty(row, "scheduling_status", "status")),
                 "weight": self._first_non_empty(row, "weight") or "-",
             }
         if intent == "part_operations":
             return {
+                "order": self._first_non_empty(row, "order", "gongdan_id") or "-",
                 "sequence": self._first_non_empty(row, "sequence", "operation_sequence", "seq") or "-",
                 "operation": self._first_non_empty(row, "operation", "operation_name", "name") or "-",
                 "type": self._first_non_empty(row, "type", "operation_type") or "-",
@@ -6713,7 +6714,7 @@ class AgentService:
                 )
                 or "-",
                 "resource": self._first_non_empty(row, "resource", "machine", "resource_id") or "-",
-                "status": self._first_non_empty(row, "business_status", "status", "scheduling_status", "mo_status") or "-",
+                "status": self._translate_status(self._first_non_empty(row, "business_status", "status", "scheduling_status", "mo_status")),
             }
         if intent == "machine_schedule":
             return {
@@ -6722,7 +6723,7 @@ class AgentService:
                 "operation": self._first_non_empty(row, "operation", "operation_name", "process") or "-",
                 "start": self._first_non_empty(row, "start", "startdate", "start_time") or "-",
                 "end": self._first_non_empty(row, "end", "enddate", "end_time") or "-",
-                "status": self._first_non_empty(row, "status") or "-",
+                "status": self._translate_status(self._first_non_empty(row, "status")),
             }
         if intent == "outsource_suppliers":
             return {
@@ -6730,7 +6731,7 @@ class AgentService:
                 "score": self._first_non_empty(row, "score", "rating") or "-",
                 "leadTime": self._first_non_empty(row, "lead_time_days", "leadTimeDays", "lead_time") or "-",
                 "capacity": self._first_non_empty(row, "capacity", "available_capacity") or "-",
-                "status": self._first_non_empty(row, "status") or "-",
+                "status": self._translate_status(self._first_non_empty(row, "status")),
             }
         if intent == "route_adjustment_preview":
             return {
@@ -6756,8 +6757,20 @@ class AgentService:
             "material": self._first_non_empty(row, "steel_material", "material", "item_id") or "-",
             "priority": self._first_non_empty(row, "priority") or "-",
             "due": self._first_non_empty(row, "due", "due_date") or "-",
-            "status": self._first_non_empty(row, "scheduling_status", "status") or "-",
+            "status": self._translate_status(self._first_non_empty(row, "scheduling_status", "status")),
         }
+
+    def _translate_status(self, status):
+        s = str(status).strip() if status else "-"
+        return {
+            "pending": "待排产",
+            "scheduled": "已排产",
+            "in_progress": "执行中",
+            "started": "执行中",
+            "completed": "已完成",
+            "outsource": "委外",
+            "outsourced": "已委外",
+        }.get(s, s)
 
     def _warehouse_query_message(self, result: dict[str, Any]) -> str:
         status = str(result.get("status") or "ok")

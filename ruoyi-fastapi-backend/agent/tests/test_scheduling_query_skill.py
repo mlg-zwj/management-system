@@ -119,6 +119,17 @@ def test_build_scheduling_request_infers_schedule_action_as_preplan_preview() ->
     assert payload["riskLevel"] == "medium"
 
 
+def test_build_scheduling_query_request_accepts_urgent_order_code() -> None:
+    payload = build_scheduling_query_request(
+        question="12321-D01 operations",
+        intent="part_operations",
+        filters={},
+    )
+
+    assert payload["intent"] == "part_operations"
+    assert payload["filters"]["order"] == "12321-D01"
+
+
 def test_scheduling_client_maps_operation_part_to_item(monkeypatch: Any) -> None:
     captured: dict[str, Any] = {}
 
@@ -192,12 +203,13 @@ def test_scheduling_operation_widget_row_uses_pending_status_and_duration_displa
     )
 
     assert row == {
+        "order": "-",
         "sequence": 1,
         "operation": "M250238-P4-UB-07 CNC钻孔",
         "type": "time_per",
         "hours": "0.65h",
         "resource": "-",
-        "status": "pending",
+        "status": "待排产",
     }
 
 
@@ -274,10 +286,38 @@ def test_part_operations_without_part_uses_order_parts(monkeypatch: Any) -> None
     )
 
     assert captured["parts"] == [{"order": "WO202606110001"}]
-    assert captured["operations"] == [{"order": "WO202606110001", "part": "M250238-P4-UB-07"}]
+    assert captured["operations"] == [{"order": "WO202606110001", "part": "M250238-P4-UB-07", "item": "M250238-P4-UB-07"}]
     assert result["status"] == "ok"
     assert result["intent"] == "part_operations"
     assert result["rows"][0]["part"] == "M250238-P4-UB-07"
+    assert result["rows"][0]["operation"] == "CNC"
+
+
+def test_part_operations_for_urgent_order_uses_order_parts(monkeypatch: Any) -> None:
+    captured: dict[str, Any] = {"parts": [], "operations": []}
+
+    def fake_list_parts(self: SchedulingApiClient, **params: Any) -> dict[str, Any]:
+        captured["parts"].append(params)
+        return {"parts": [{"name": "23132-12"}]}
+
+    def fake_list_operations(self: SchedulingApiClient, **params: Any) -> dict[str, Any]:
+        captured["operations"].append(params)
+        return {"operations": [{"operation": "CNC"}]}
+
+    monkeypatch.setattr(SchedulingApiClient, "list_parts", fake_list_parts)
+    monkeypatch.setattr(SchedulingApiClient, "list_operations", fake_list_operations)
+
+    result = run_scheduling_query_skill(
+        base_url="http://schedule.local",
+        token="",
+        question="12321-D01 operations",
+        intent="part_operations",
+    )
+
+    assert captured["parts"] == [{"order": "12321-D01"}]
+    assert captured["operations"] == [{"order": "12321-D01", "part": "23132-12", "item": "23132-12"}]
+    assert result["status"] == "ok"
+    assert result["rows"][0]["part"] == "23132-12"
     assert result["rows"][0]["operation"] == "CNC"
 
 
