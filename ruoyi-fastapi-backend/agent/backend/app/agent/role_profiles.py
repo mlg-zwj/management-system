@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 PROCUREMENT_ACTION_PREFIX = "procurement_action."
+OUTSOURCE_ACTION_PREFIX = "outsource_action."
 SCHEDULING_ACTION_PREFIX = "scheduling_action."
 TEMPLATE_VERSION = "role-profile-v1"
 
@@ -29,12 +30,28 @@ def _action(name: str) -> str:
     return f"{PROCUREMENT_ACTION_PREFIX}{name}"
 
 
+def _outsource_action(name: str) -> str:
+    return f"{OUTSOURCE_ACTION_PREFIX}{name}"
+
+
 def _scheduling_action(name: str) -> str:
     return f"{SCHEDULING_ACTION_PREFIX}{name}"
 
 
 QUERY_SKILL = "procurement_query"
 OUTSOURCE_QUERY_SKILL = "outsource_query"
+OUTSOURCE_FOLLOWUP_SKILL = "outsource_followup"
+OUTSOURCE_EXCEPTION_SKILL = "outsource_exception"
+OUTSOURCE_ACTION_SKILLS = frozenset(
+    {
+        _outsource_action("submit_decision"),
+        _outsource_action("batch_inquiry"),
+        _outsource_action("award_order"),
+        _outsource_action("material_ship"),
+        _outsource_action("product_receipt"),
+        _outsource_action("sequence"),
+    }
+)
 WAREHOUSE_MOLD_QUERY_SKILL = "warehouse_mold_query"
 WAREHOUSE_PART_QUERY_SKILL = "warehouse_part_query"
 SCHEDULING_QUERY_SKILL = "scheduling_query"
@@ -234,7 +251,14 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
             "proactiveConversation": True,
             "workbenchLayout": "outsource_management",
         },
-        allowed_skills=frozenset({OUTSOURCE_QUERY_SKILL, FOLLOWUP_ACTION_SKILL}),
+        allowed_skills=frozenset(
+            {
+                OUTSOURCE_QUERY_SKILL,
+                OUTSOURCE_FOLLOWUP_SKILL,
+                OUTSOURCE_EXCEPTION_SKILL,
+            }
+        )
+        | OUTSOURCE_ACTION_SKILLS,
         proactive_topics=(
             "outsource_project_decision_needed",
             "processor_inquiry_needed",
@@ -489,6 +513,16 @@ def allowed_procurement_action_names(profile: AgentRoleProfile | None) -> set[st
     return names
 
 
+def allowed_outsource_action_names(profile: AgentRoleProfile | None) -> set[str]:
+    if profile is None:
+        return set()
+    names: set[str] = set()
+    for skill in profile.allowed_skills:
+        if skill.startswith(OUTSOURCE_ACTION_PREFIX):
+            names.add(skill.removeprefix(OUTSOURCE_ACTION_PREFIX))
+    return names
+
+
 def allowed_scheduling_action_names(profile: AgentRoleProfile | None) -> set[str]:
     if profile is None:
         return set()
@@ -504,6 +538,10 @@ def is_skill_allowed(profile: AgentRoleProfile | None, skill_name: str | None) -
         return True
     if skill_name.startswith(SCHEDULING_ACTION_PREFIX):
         return skill_name in profile.allowed_skills
+    if skill_name.startswith(OUTSOURCE_ACTION_PREFIX):
+        return skill_name in profile.allowed_skills
+    if skill_name.startswith(PROCUREMENT_ACTION_PREFIX):
+        return skill_name in profile.allowed_skills
     return skill_name in profile.allowed_skills
 
 
@@ -515,6 +553,7 @@ def filtered_skill_tools(
         return [deepcopy(tool) for tool in tools]
     next_tools: list[dict[str, Any]] = []
     allowed_actions = allowed_procurement_action_names(profile)
+    allowed_outsource_actions = allowed_outsource_action_names(profile)
     allowed_scheduling_actions = allowed_scheduling_action_names(profile)
     for tool in tools:
         copied = deepcopy(tool)
@@ -537,6 +576,26 @@ def filtered_skill_tools(
             function["description"] = (
                 f"{function.get('description', '')} 当前 activeRole={profile.key}，"
                 f"只允许：{', '.join(sorted(allowed_actions))}。"
+            )
+            next_tools.append(copied)
+            continue
+        if name == "outsource_action":
+            if not allowed_outsource_actions:
+                continue
+            skill_property = (
+                function.get("parameters", {})
+                .get("properties", {})
+                .get("skillName", {})
+            )
+            enum_values = skill_property.get("enum")
+            if isinstance(enum_values, list):
+                filtered_enum = [value for value in enum_values if value in allowed_outsource_actions]
+                if not filtered_enum:
+                    continue
+                skill_property["enum"] = filtered_enum
+            function["description"] = (
+                f"{function.get('description', '')} 当前 activeRole={profile.key}，"
+                f"只允许：{', '.join(sorted(allowed_outsource_actions))}。"
             )
             next_tools.append(copied)
             continue

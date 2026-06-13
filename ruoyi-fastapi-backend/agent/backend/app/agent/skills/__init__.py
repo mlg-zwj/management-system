@@ -12,6 +12,13 @@ from backend.app.agent.skills.outsource_query import (
     build_outsource_query_request,
     run_outsource_query_skill,
 )
+from backend.app.agent.skills.outsource_actions import (
+    available_outsource_action_specs,
+    run_outsource_action_sequence,
+    run_outsource_action_skill,
+)
+from backend.app.agent.skills.outsource_followup import run_outsource_followup_skill
+from backend.app.agent.skills.outsource_exception import run_outsource_exception_skill
 from backend.app.agent.skills.warehouse_query import (
     build_warehouse_query_request,
     run_warehouse_query_skill,
@@ -46,6 +53,7 @@ from backend.app.agent.skills.purchase_approval import (
 __all__ = [
     "available_skill_tools",
     "available_procurement_action_specs",
+    "available_outsource_action_specs",
     "build_procurement_query_request",
     "build_scheduling_query_request",
     "build_outsource_query_request",
@@ -61,6 +69,10 @@ __all__ = [
     "run_procurement_query_skill",
     "run_scheduling_action_skill",
     "run_scheduling_query_skill",
+    "run_outsource_action_sequence",
+    "run_outsource_action_skill",
+    "run_outsource_exception_skill",
+    "run_outsource_followup_skill",
     "run_outsource_query_skill",
     "run_warehouse_query_skill",
     "run_purchase_approval_action",

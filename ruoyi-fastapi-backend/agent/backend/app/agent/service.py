@@ -41,6 +41,10 @@ from backend.app.agent.skills import (
     read_procurement_approval_context,
     read_purchase_approval_context,
     run_erp_context_skill,
+    run_outsource_action_sequence,
+    run_outsource_action_skill,
+    run_outsource_exception_skill,
+    run_outsource_followup_skill,
     run_outsource_query_skill,
     run_procurement_approval_action,
     run_procurement_approval_query,
@@ -53,6 +57,8 @@ from backend.app.agent.skills import (
     run_warehouse_query_skill,
     warehouse_list_result,
 )
+from backend.app.agent.skills.outsource_actions import extract_project_no
+from backend.app.agent.skills.outsource_l1_router import route_outsource_manager_message
 from backend.app.agent.skills.scheduling_action import run_scheduling_action_skill
 from backend.app.config.settings import get_settings
 from backend.app.core.tracing import new_trace_id
@@ -559,12 +565,43 @@ class AgentService:
                 ),
                 status=str(snapshot.state.get("status") or "created"),
             )
-        skill_decision = await self._route_skill_with_llm(
-            snapshot=snapshot,
-            trace_id=trace_id,
-            content=clean_content,
-            active_role_key=active_role_key,
-        )
+        if active_role_key == "outsource_manager":
+            l1_route = route_outsource_manager_message(
+                clean_content,
+                extract_query=lambda: self._extract_outsource_query(clean_content),
+                extract_project_no=lambda: extract_project_no(clean_content),
+            )
+            if l1_route.category == "chat":
+                return await self._chat_with_llm(
+                    snapshot=snapshot,
+                    trace_id=trace_id,
+                    actor_role=actor_role,
+                )
+            if l1_route.category == "action" and not l1_route.skill_name:
+                return await self._assistant_only(
+                    snapshot=snapshot,
+                    trace_id=trace_id,
+                    decision="outsource.action.missing_intent",
+                    assistant_message=(
+                        "已识别为委外写操作，但未匹配到具体动作。"
+                        "请补充项目号（如 E26-0001）或工单号，并说明要执行："
+                        "项目决策、询价加工商、定标选标、原料发料或成品收货。"
+                    ),
+                    status=str(snapshot.state.get("status") or "created"),
+                )
+            skill_decision = SkillRoutingDecision(
+                skill_name=l1_route.skill_name,
+                query=l1_route.query,
+                payload=l1_route.payload,
+                source=l1_route.source,
+            )
+        else:
+            skill_decision = await self._route_skill_with_llm(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                content=clean_content,
+                active_role_key=active_role_key,
+            )
         if not self._can_use_skill(active_role, skill_decision.skill_name):
             return await self._assistant_only(
                 snapshot=snapshot,
@@ -617,7 +654,55 @@ class AgentService:
                 content=clean_content,
                 bearer_token=bearer_token,
                 routed_query=skill_decision.query,
-                routed_payload=skill_decision.payload or {},
+            )
+        if skill_decision.skill_name == "outsource_followup":
+            if not role_capability(active_role, "outsourceManagement", False):
+                return await self._assistant_only(
+                    snapshot=snapshot,
+                    trace_id=trace_id,
+                    decision="permission.denied.outsource_followup",
+                    assistant_message="当前会话没有委外跟单权限，请从委外主管 AI 对话入口进入。",
+                    status=str(snapshot.state.get("status") or "created"),
+                )
+            return await self._run_outsource_followup(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                content=clean_content,
+                bearer_token=bearer_token,
+                routed_query=skill_decision.query,
+            )
+        if skill_decision.skill_name == "outsource_exception":
+            if not role_capability(active_role, "outsourceManagement", False):
+                return await self._assistant_only(
+                    snapshot=snapshot,
+                    trace_id=trace_id,
+                    decision="permission.denied.outsource_exception",
+                    assistant_message="当前会话没有委外异常处理权限，请从委外主管 AI 对话入口进入。",
+                    status=str(snapshot.state.get("status") or "created"),
+                )
+            return await self._run_outsource_exception(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                content=clean_content,
+                bearer_token=bearer_token,
+                routed_query=skill_decision.query,
+            )
+        if skill_decision.skill_name and skill_decision.skill_name.startswith("outsource_action."):
+            if not role_capability(active_role, "outsourceManagement", False):
+                return await self._assistant_only(
+                    snapshot=snapshot,
+                    trace_id=trace_id,
+                    decision="permission.denied.outsource_action",
+                    assistant_message="当前会话没有委外写操作权限，请从委外主管 AI 对话入口进入。",
+                    status=str(snapshot.state.get("status") or "created"),
+                )
+            return await self._run_outsource_action(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                content=clean_content,
+                bearer_token=bearer_token,
+                skill_name=skill_decision.skill_name.removeprefix("outsource_action."),
+                payload=skill_decision.payload or {},
             )
         if skill_decision.skill_name == "scheduling_query":
             if not role_capability(active_role, "schedulingQuery", False):
@@ -1123,11 +1208,7 @@ class AgentService:
         content: str,
         bearer_token: str | None,
         routed_query: str | None = None,
-        routed_payload: dict[str, Any] | None = None,
     ) -> AgentMessageResponse:
-        structured_payload = routed_payload if isinstance(routed_payload, dict) else {}
-        structured_filters = structured_payload.get("filters")
-        structured_filters = structured_filters if isinstance(structured_filters, dict) else {}
         query = (routed_query or "").strip() or self._extract_outsource_query(content)
 
         settings = get_settings()
@@ -1136,7 +1217,7 @@ class AgentService:
             "workflow.outsource.query.started",
             snapshot=snapshot,
             trace_id=trace_id,
-            payload={"query": query, "payload": structured_payload},
+            payload={"query": query},
         )
         result = await asyncio.to_thread(
             run_outsource_query_skill,
@@ -1144,8 +1225,6 @@ class AgentService:
             token=workflow_token,
             question=content,
             query=query,
-            intent=str(structured_payload.get("intent") or "") or None,
-            filters=structured_filters,
             timeout=settings.llm_timeout_seconds,
         )
         await self._publish(
@@ -1163,6 +1242,164 @@ class AgentService:
             status=str(snapshot.state.get("status") or "created"),
             ui_actions=self._outsource_query_ui_actions(result),
             widgets=widgets,
+        )
+
+    async def _run_outsource_followup(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        content: str,
+        bearer_token: str | None,
+        routed_query: str | None = None,
+    ) -> AgentMessageResponse:
+        query = (routed_query or "").strip() or self._extract_outsource_query(content)
+        settings = get_settings()
+        workflow_token = self._procurement_token(bearer_token, settings.procurement_token)
+        await self._publish(
+            "workflow.outsource.followup.started",
+            snapshot=snapshot,
+            trace_id=trace_id,
+            payload={"query": query},
+        )
+        result = await asyncio.to_thread(
+            run_outsource_followup_skill,
+            base_url=settings.procurement_base_url.strip(),
+            token=workflow_token,
+            question=content,
+            query=query,
+            timeout=settings.llm_timeout_seconds,
+        )
+        await self._publish(
+            "workflow.outsource.followup.completed",
+            snapshot=snapshot,
+            trace_id=trace_id,
+            payload=result,
+        )
+        widgets = self._outsource_query_widgets(result)
+        return await self._assistant_only(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            decision=f"outsource.followup.{result.get('intent') or 'progress'}",
+            assistant_message=self._outsource_followup_message(result, structured=bool(widgets)),
+            status=str(snapshot.state.get("status") or "created"),
+            ui_actions=self._outsource_query_ui_actions(result),
+            widgets=widgets,
+        )
+
+    async def _run_outsource_exception(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        content: str,
+        bearer_token: str | None,
+        routed_query: str | None = None,
+    ) -> AgentMessageResponse:
+        query = (routed_query or "").strip() or self._extract_outsource_query(content)
+        settings = get_settings()
+        workflow_token = self._procurement_token(bearer_token, settings.procurement_token)
+        await self._publish(
+            "workflow.outsource.exception.started",
+            snapshot=snapshot,
+            trace_id=trace_id,
+            payload={"query": query},
+        )
+        result = await asyncio.to_thread(
+            run_outsource_exception_skill,
+            base_url=settings.procurement_base_url.strip(),
+            token=workflow_token,
+            question=content,
+            query=query,
+            timeout=settings.llm_timeout_seconds,
+        )
+        await self._publish(
+            "workflow.outsource.exception.completed",
+            snapshot=snapshot,
+            trace_id=trace_id,
+            payload=result,
+        )
+        widgets = self._outsource_query_widgets(result) if result.get("mode") == "list" else []
+        return await self._assistant_only(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            decision=f"outsource.exception.{result.get('mode') or 'handle'}",
+            assistant_message=self._outsource_exception_message(result, structured=bool(widgets)),
+            status=str(snapshot.state.get("status") or "created"),
+            ui_actions=self._outsource_query_ui_actions(result) if widgets else [],
+            widgets=widgets,
+        )
+
+    async def _run_outsource_action(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        content: str,
+        bearer_token: str | None,
+        skill_name: str,
+        payload: dict[str, Any],
+    ) -> AgentMessageResponse:
+        settings = get_settings()
+        workflow_token = self._procurement_token(bearer_token, settings.procurement_token)
+        if not workflow_token:
+            return await self._assistant_only(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                decision="outsource.action.missing_token",
+                assistant_message="委外写操作必须使用 ERP 当前登录 token，不能用 Agent 本地账号代替。",
+                status=str(snapshot.state.get("status") or "created"),
+            )
+        if not settings.procurement_base_url.strip():
+            return await self._assistant_only(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                decision="outsource.action.missing_config",
+                assistant_message="尚未配置 ERP 地址，不能执行委外写操作。",
+                status=str(snapshot.state.get("status") or "created"),
+            )
+
+        await self._publish(
+            "workflow.outsource.action.started",
+            snapshot=snapshot,
+            trace_id=trace_id,
+            payload={"skillName": skill_name, "request": payload},
+        )
+        if skill_name == "sequence":
+            actions = payload.get("actions")
+            action_list = [str(item) for item in actions] if isinstance(actions, list) else []
+            result = await asyncio.to_thread(
+                run_outsource_action_sequence,
+                base_url=settings.procurement_base_url.strip(),
+                token=workflow_token,
+                question=content,
+                actions=action_list,
+                payload=payload,
+                timeout=settings.llm_timeout_seconds,
+            )
+        else:
+            result = await asyncio.to_thread(
+                run_outsource_action_skill,
+                base_url=settings.procurement_base_url.strip(),
+                token=workflow_token,
+                skill_name=skill_name,
+                question=content,
+                payload=payload,
+                timeout=settings.llm_timeout_seconds,
+            )
+        await self._publish(
+            "workflow.outsource.action.completed",
+            snapshot=snapshot,
+            trace_id=trace_id,
+            payload=result,
+        )
+        return await self._assistant_only(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            decision=f"outsource.action.{skill_name}",
+            assistant_message=self._outsource_action_message(result),
+            status=str(snapshot.state.get("status") or "created"),
+            ui_actions=self._outsource_action_ui_actions(result),
         )
 
     async def _query_scheduling_status(
@@ -4636,14 +4873,31 @@ class AgentService:
                 )
             if name == "outsource_query":
                 query = str(arguments.get("query") or "").strip() if "query" in arguments else content
-                filters = arguments.get("filters")
                 return SkillRoutingDecision(
                     skill_name="outsource_query",
                     query=query,
-                    payload={
-                        "intent": str(arguments.get("intent") or "").strip(),
-                        "filters": filters if isinstance(filters, dict) else {},
-                    },
+                    source="llm",
+                )
+            if name == "outsource_followup":
+                query = str(arguments.get("query") or "").strip() if "query" in arguments else content
+                return SkillRoutingDecision(
+                    skill_name="outsource_followup",
+                    query=query,
+                    source="llm",
+                )
+            if name == "outsource_exception":
+                query = str(arguments.get("query") or "").strip() if "query" in arguments else content
+                return SkillRoutingDecision(
+                    skill_name="outsource_exception",
+                    query=query,
+                    source="llm",
+                )
+            if name == "outsource_action":
+                skill_name = str(arguments.get("skillName") or arguments.get("skill_name") or "")
+                payload = arguments.get("payload")
+                return SkillRoutingDecision(
+                    skill_name=f"outsource_action.{skill_name}" if skill_name else None,
+                    payload=payload if isinstance(payload, dict) else {},
                     source="llm",
                 )
             if name == "scheduling_query":
@@ -4703,10 +4957,16 @@ class AgentService:
                 source="fallback",
                 error=reason,
             )
-        if self._fallback_has_outsource_query_intent(content):
+        outsource_route = route_outsource_manager_message(
+            content,
+            extract_query=lambda: self._extract_outsource_query(content),
+            extract_project_no=lambda: extract_project_no(content),
+        )
+        if outsource_route.category != "chat" and outsource_route.skill_name:
             return SkillRoutingDecision(
-                skill_name="outsource_query",
-                query=self._extract_outsource_query(content),
+                skill_name=outsource_route.skill_name,
+                query=outsource_route.query,
+                payload=outsource_route.payload,
                 source="fallback",
                 error=reason,
             )
@@ -7599,6 +7859,53 @@ class AgentService:
                 + "。"
             )
         return "\n".join(lines)
+
+    def _outsource_followup_message(self, result: dict[str, Any], *, structured: bool = False) -> str:
+        message = self._outsource_query_message(result, structured=structured)
+        if result.get("sendReminder"):
+            reminder_status = str(result.get("reminderStatus") or "")
+            reminder_message = str(result.get("reminderMessage") or "").strip()
+            if reminder_message:
+                prefix = "催办已发送。" if reminder_status == "ok" else "催办未发送。"
+                message = f"{message}\n{prefix}{reminder_message}"
+        return message
+
+    def _outsource_exception_message(self, result: dict[str, Any], *, structured: bool = False) -> str:
+        if result.get("mode") == "report":
+            status = str(result.get("status") or "")
+            message = str(result.get("message") or "").strip()
+            if status == "ok":
+                return message or "委外异常已上报，请到 ERP 委外管理查看处理进度。"
+            return message or "委外异常上报未成功，请补充项目号/工单号后重试。"
+        return self._outsource_query_message(result, structured=structured)
+
+    def _outsource_action_message(self, result: dict[str, Any]) -> str:
+        status = str(result.get("status") or "")
+        message = str(result.get("message") or "").strip()
+        follow_up = str(result.get("followUpHint") or "").strip()
+        if status in {"ok", "partial"}:
+            parts = [part for part in (message, follow_up) if part]
+            return "\n".join(parts) if parts else "委外操作已提交。"
+        return message or "委外操作未成功，请检查项目号/工单号和动作意图后重试。"
+
+    def _outsource_action_ui_actions(self, result: dict[str, Any]) -> list[dict[str, Any]]:
+        skill_name = str(result.get("skillName") or "outsource_action")
+        status = str(result.get("status") or "")
+        risk_level = "medium" if status in {"ok", "partial"} else "high"
+        project_no = str(result.get("projectNo") or "").strip()
+        return [
+            {
+                "id": f"outsource-action-{skill_name}",
+                "title": "调用 ERP 委外接口",
+                "description": (
+                    f"动作：{skill_name}；状态：{status or 'unknown'}"
+                    + (f"；项目：{project_no}" if project_no else "")
+                    + "。"
+                ),
+                "actionType": f"outsource.action.{skill_name}",
+                "riskLevel": risk_level,
+            }
+        ]
 
     def _outsource_query_ui_actions(self, result: dict[str, Any]) -> list[dict[str, Any]]:
         status = str(result.get("status") or "ok")

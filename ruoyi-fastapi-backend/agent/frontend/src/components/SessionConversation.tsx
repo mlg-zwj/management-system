@@ -210,6 +210,25 @@ const ROLE_CAPABILITIES: Record<string, RoleCapabilities> = {
   planner: { designUpload: false, approvalProfile: null, buyerTasks: false, moldZipUpload: true, workOrderGeneration: true },
 };
 
+const SCHEDULING_CONVERSATION_ROLE_KEYS = new Set([
+  "production_planner",
+  "production-planner",
+  "production_user",
+  "production-user",
+  "scheduling_user",
+  "scheduling-user",
+  "scheduler",
+  "scheduling_planner",
+  "scheduling-planner",
+  "planner",
+  "entrust_production_user",
+]);
+
+function isSchedulingConversationRole(roleKey: string): boolean {
+  const normalized = normalizeRoleResidentKey(roleKey);
+  return normalized ? SCHEDULING_CONVERSATION_ROLE_KEYS.has(normalized) : false;
+}
+
 type ApprovalTodoRow = {
   requestId: string;
   requestNo: string;
@@ -8034,7 +8053,7 @@ export function SessionConversation({
   const designUploadEnabled = capability.designUpload;
   const moldZipUploadEnabled = capability.moldZipUpload === true;
   const workOrderGenerationEnabled = capability.workOrderGeneration === true;
-  const schedulingInlineToolsEnabled = effectiveRoleResidentKey === "production_planner";
+  const schedulingInlineToolsEnabled = isSchedulingConversationRole(effectiveRoleResidentKey);
   const moldZipImportRunning = Boolean(
     moldZipProgress?.taskId && !isMoldZipImportFinished(moldZipProgress.status),
   );
