@@ -45,6 +45,9 @@ export type InteractionSchemaField = {
   type?: "text" | "number" | "date" | "select" | "textarea" | string | null;
   required?: boolean | null;
   options?: InteractionOption[];
+  dependsOn?: string | null;
+  optionGroups?: Record<string, InteractionOption[]>;
+  linkedValues?: Record<string, Record<string, unknown>>;
 };
 
 export type InteractionRequest = {
@@ -622,6 +625,42 @@ function InteractionCard({
     return next;
   });
 
+  function fieldOptions(field: InteractionSchemaField) {
+    const dependsOn = field.dependsOn ?? "";
+    if (dependsOn && field.optionGroups) {
+      const groupKey = toInputValue(values[dependsOn]);
+      return field.optionGroups[groupKey] ?? field.optionGroups[""] ?? field.options ?? [];
+    }
+    return field.options ?? [];
+  }
+
+  function updateFieldValue(field: InteractionSchemaField, name: string, value: string) {
+    setValues((current) => {
+      const next = { ...current, [name]: value };
+      const linked = field.linkedValues?.[value];
+      if (linked) {
+        Object.assign(next, linked);
+      }
+      return next;
+    });
+  }
+
+  function splitDateTimeValue(value: unknown) {
+    const text = toInputValue(value);
+    const match = text.match(/^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}))?/);
+    return {
+      date: match?.[1] ?? "",
+      time: match?.[2] ?? "",
+    };
+  }
+
+  function updateSplitDateTime(field: InteractionSchemaField, name: string, nextPart: { date?: string; time?: string }) {
+    const current = splitDateTimeValue(values[name]);
+    const date = nextPart.date ?? current.date;
+    const time = nextPart.time ?? current.time;
+    updateFieldValue(field, name, date || time ? `${date}T${time}` : "");
+  }
+
   function submit(value?: string | number | boolean | null) {
     if (disabled) {
       return;
@@ -661,6 +700,7 @@ function InteractionCard({
   return (
     <section
       className="ai-interaction-card"
+      data-action-type={interaction.actionType ?? interaction.id ?? ""}
       data-risk={interaction.riskLevel ?? "low"}
       data-submitted={submitted ? "true" : "false"}
     >
@@ -727,7 +767,7 @@ function InteractionCard({
                   <textarea
                     disabled={disabled}
                     value={toInputValue(values[name])}
-                    onChange={(event) => setValues((current) => ({ ...current, [name]: event.target.value }))}
+                    onChange={(event) => updateFieldValue(field, name, event.target.value)}
                   />
                 </label>
               );
@@ -739,14 +779,64 @@ function InteractionCard({
                   <select
                     disabled={disabled}
                     value={toInputValue(values[name])}
-                    onChange={(event) => setValues((current) => ({ ...current, [name]: event.target.value }))}
+                    onChange={(event) => updateFieldValue(field, name, event.target.value)}
                   >
-                    {(field.options ?? []).map((option, optionIndex) => (
+                    {fieldOptions(field).map((option, optionIndex) => (
                       <option key={`${option.value ?? optionIndex}`} value={toInputValue(option.value)}>
                         {option.label ?? String(option.value ?? "")}
                       </option>
                     ))}
                   </select>
+                </label>
+              );
+            }
+            if (fieldType === "datalist" || fieldType === "combobox") {
+              const listId = `interaction-${interaction.id ?? "form"}-${name}`;
+              return (
+                <label key={name}>
+                  <span>
+                    {field.label ?? name}
+                    {field.required ? " *" : ""}
+                  </span>
+                  <input
+                    disabled={disabled}
+                    list={listId}
+                    value={toInputValue(values[name])}
+                    onChange={(event) => updateFieldValue(field, name, event.target.value)}
+                  />
+                  <datalist id={listId}>
+                    {fieldOptions(field).map((option, optionIndex) => (
+                      <option key={`${option.value ?? optionIndex}`} value={toInputValue(option.value)}>
+                        {option.label ?? String(option.value ?? "")}
+                      </option>
+                    ))}
+                  </datalist>
+                </label>
+              );
+            }
+            if (fieldType === "datetime-split") {
+              const dateTime = splitDateTimeValue(values[name]);
+              return (
+                <label key={name}>
+                  <span>
+                    {field.label ?? name}
+                    {field.required ? " *" : ""}
+                  </span>
+                  <div className="ai-datetime-split">
+                    <input
+                      disabled={disabled}
+                      type="date"
+                      value={dateTime.date}
+                      onChange={(event) => updateSplitDateTime(field, name, { date: event.target.value })}
+                    />
+                    <input
+                      disabled={disabled}
+                      step="60"
+                      type="time"
+                      value={dateTime.time}
+                      onChange={(event) => updateSplitDateTime(field, name, { time: event.target.value })}
+                    />
+                  </div>
                 </label>
               );
             }
@@ -758,9 +848,9 @@ function InteractionCard({
                 </span>
                 <input
                   disabled={disabled}
-                  type={fieldType === "number" || fieldType === "date" ? fieldType : "text"}
+                  type={["number", "date", "time", "datetime-local"].includes(fieldType) ? fieldType : "text"}
                   value={toInputValue(values[name])}
-                  onChange={(event) => setValues((current) => ({ ...current, [name]: event.target.value }))}
+                  onChange={(event) => updateFieldValue(field, name, event.target.value)}
                 />
               </label>
             );

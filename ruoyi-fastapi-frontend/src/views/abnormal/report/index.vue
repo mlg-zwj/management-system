@@ -1,5 +1,5 @@
 <template>
-  <div class="app-container abnormal-report">
+  <div class="app-container abnormal-report" :class="{ 'abnormal-report--modal-only': modalOnlyMode }">
     <el-card shadow="never" class="toolbar-card">
       <div class="toolbar">
         <div class="toolbar-left">
@@ -777,7 +777,7 @@
 </template>
 
 <script setup name="AbnormalReport">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { parseTime } from '@/utils/ruoyi'
@@ -1478,6 +1478,15 @@ function queryFlag(...keys) {
   return 0
 }
 
+function queryNumber(...keys) {
+  const value = queryText(...keys)
+  if (!value) return undefined
+  const number = Number(value)
+  return Number.isFinite(number) ? number : undefined
+}
+
+const modalOnlyMode = computed(() => queryFlag('modal_only', 'modalOnly') === 1)
+
 function normalizeDecisionFlag(value) {
   return value === 1 || value === true || value === '1' ? 1 : 0
 }
@@ -1496,6 +1505,10 @@ function createEmptyAddForm() {
     'manual'
   const relatedDocType =
     queryText('relatedDocType', 'related_doc_type') || props.defaultRelatedDocType || ''
+  const affectedResource =
+    queryText('affectedResource', 'affected_resource', 'resource') || resourceKeyword.value
+  const machineResourceId =
+    queryText('machineResourceId', 'machine_resource_id', 'resourceId', 'resource_id') || affectedResource || undefined
   return {
     sourceType,
     sourceModule: queryText('sourceModule', 'source_module'),
@@ -1512,7 +1525,7 @@ function createEmptyAddForm() {
     relatedDocNo: queryText('relatedDocNo', 'related_doc_no', 'order_no'),
     relatedDocId: undefined,
     relatedDocLineId: undefined,
-    affectedQty: undefined,
+    affectedQty: queryNumber('affectedQty', 'affected_qty'),
     unit: queryText('unit') || '件',
     batchNo: queryText('batchNo', 'batch_no'),
     objectType: queryText('objectType', 'object_type'),
@@ -1526,16 +1539,16 @@ function createEmptyAddForm() {
     workOrderId: undefined,
     workId: queryText('workId', 'work_id'),
     partId: queryText('partNo', 'partId', 'part_id', 'part_no'),
-    affectedResource: resourceKeyword.value,
+    affectedResource,
     attachments: '',
     machineFaultDetail: {
-      resourceId: undefined,
-      faultStartTime: '',
-      faultEndTime: '',
-      remark: ''
+      resourceId: machineResourceId,
+      faultStartTime: queryText('faultStartTime', 'fault_start_time'),
+      faultEndTime: queryText('faultEndTime', 'fault_end_time'),
+      remark: queryText('faultRemark', 'fault_remark')
     },
-    description: '',
-    estHours: undefined
+    description: queryText('description', 'desc'),
+    estHours: queryNumber('estHours', 'est_hours')
   }
 }
 
@@ -2691,6 +2704,9 @@ function handleDelete(row) {
 }
 
 onMounted(async () => {
+  if (modalOnlyMode.value && typeof document !== 'undefined') {
+    document.body.classList.add('abnormal-report-modal-only-body')
+  }
   filterType.value = queryText('type', 'exceptionType', 'exception_type')
   if (props.fixedSourceType) {
     filterSource.value = props.fixedSourceType
@@ -2715,6 +2731,17 @@ onMounted(async () => {
         // ignore invalid deep-link
       }
     }
+  }
+  const mode = queryText('mode').toLowerCase()
+  const autoOpenCreate = queryFlag('autoOpen', 'auto_open') === 1 || ['create', 'add', 'report'].includes(mode)
+  if (!exceptionId && autoOpenCreate) {
+    await openAddDialog()
+  }
+})
+
+onBeforeUnmount(() => {
+  if (typeof document !== 'undefined') {
+    document.body.classList.remove('abnormal-report-modal-only-body')
   }
 })
 </script>
@@ -2989,6 +3016,45 @@ onMounted(async () => {
   width: 100%;
   height: 70vh;
   border: 0;
+}
+
+.abnormal-report--modal-only {
+  min-height: 100vh;
+  padding: 0 !important;
+  background: transparent !important;
+}
+
+.abnormal-report--modal-only > :not(.el-overlay) {
+  display: none !important;
+}
+
+:global(body.abnormal-report-modal-only-body) {
+  overflow: hidden !important;
+  background: transparent !important;
+}
+
+:global(body.abnormal-report-modal-only-body #app),
+:global(body.abnormal-report-modal-only-body .app-wrapper),
+:global(body.abnormal-report-modal-only-body .main-container),
+:global(body.abnormal-report-modal-only-body .app-main) {
+  min-height: 100vh !important;
+  margin-left: 0 !important;
+  background: transparent !important;
+}
+
+:global(body.abnormal-report-modal-only-body .sidebar-container),
+:global(body.abnormal-report-modal-only-body .fixed-header),
+:global(body.abnormal-report-modal-only-body .navbar),
+:global(body.abnormal-report-modal-only-body .tags-view-container) {
+  display: none !important;
+}
+
+:global(body.abnormal-report-modal-only-body .el-overlay) {
+  background-color: transparent !important;
+}
+
+:global(body.abnormal-report-modal-only-body .abnormal-report-dialog) {
+  margin-top: 4vh !important;
 }
 
 :global(.abnormal-report-dialog) {

@@ -1334,6 +1334,27 @@ export type ManagementMoldRow = {
   projectNo: string;
 };
 
+export type ManagementWorkOrderRow = {
+  id?: number | null;
+  orderNo: string;
+  moldNo: string;
+  partNo: string;
+  partName: string;
+};
+
+export type ManagementPartRow = {
+  id?: number | null;
+  partNo: string;
+  partName: string;
+  moldNo: string;
+};
+
+export type ManagementEquipmentRow = {
+  id?: number | null;
+  equipmentCode: string;
+  equipmentName: string;
+};
+
 type ManagementMoldListResponse = {
   rows?: unknown[];
   data?: { rows?: unknown[] } | unknown[];
@@ -1434,10 +1455,54 @@ function managementMoldRow(row: unknown): ManagementMoldRow | null {
   };
 }
 
-export async function listManagementMolds(input: { moldNo?: string; moldName?: string } = {}): Promise<ManagementMoldRow[]> {
+function responseRows(response: ManagementMoldListResponse) {
+  const dataRows = Array.isArray(response.data) ? response.data : response.data?.rows;
+  return response.rows ?? dataRows ?? [];
+}
+
+function managementWorkOrderRow(row: unknown): ManagementWorkOrderRow | null {
+  const record = getRecord(row);
+  if (!record) return null;
+  const orderNo = getString(record.orderNo ?? record.order_no ?? record.workOrderNo ?? record.work_order_no);
+  if (!orderNo) return null;
+  return {
+    id: getNumberLike(record.id ?? record.workOrderId ?? record.work_order_id),
+    orderNo,
+    moldNo: getString(record.moldNo ?? record.mold_no) ?? "",
+    partNo: getString(record.partNo ?? record.part_no ?? record.partId ?? record.part_id) ?? "",
+    partName: getString(record.partName ?? record.part_name) ?? "",
+  };
+}
+
+function managementPartRow(row: unknown): ManagementPartRow | null {
+  const record = getRecord(row);
+  if (!record) return null;
+  const partNo = getString(record.partNo ?? record.part_no ?? record.partCode ?? record.part_code);
+  if (!partNo) return null;
+  return {
+    id: getNumberLike(record.id ?? record.partId ?? record.part_id),
+    partNo,
+    partName: getString(record.partName ?? record.part_name ?? record.name) ?? "",
+    moldNo: getString(record.moldNo ?? record.mold_no) ?? "",
+  };
+}
+
+function managementEquipmentRow(row: unknown): ManagementEquipmentRow | null {
+  const record = getRecord(row);
+  if (!record) return null;
+  const equipmentCode = getString(record.equipmentCode ?? record.equipment_code ?? record.code ?? record.name);
+  if (!equipmentCode) return null;
+  return {
+    id: getNumberLike(record.id ?? record.equipmentId ?? record.equipment_id),
+    equipmentCode,
+    equipmentName: getString(record.equipmentName ?? record.equipment_name ?? record.description) ?? "",
+  };
+}
+
+export async function listManagementMolds(input: { moldNo?: string; moldName?: string; pageSize?: number } = {}): Promise<ManagementMoldRow[]> {
   const params = new URLSearchParams();
   params.set("pageNum", "1");
-  params.set("pageSize", "10");
+  params.set("pageSize", String(input.pageSize ?? 10));
   if (input.moldNo?.trim()) {
     params.set("moldNo", input.moldNo.trim());
   }
@@ -1449,9 +1514,48 @@ export async function listManagementMolds(input: { moldNo?: string; moldName?: s
     { method: "GET" },
     { fetchErrorMessage: "查询模具列表失败。" },
   );
-  const dataRows = Array.isArray(response.data) ? response.data : response.data?.rows;
-  const rows = response.rows ?? dataRows ?? [];
-  return rows.map((row) => managementMoldRow(row)).filter((row): row is ManagementMoldRow => Boolean(row));
+  return responseRows(response).map((row) => managementMoldRow(row)).filter((row): row is ManagementMoldRow => Boolean(row));
+}
+
+export async function listManagementWorkOrders(input: { pageSize?: number; orderNo?: string; moldNo?: string } = {}): Promise<ManagementWorkOrderRow[]> {
+  const params = new URLSearchParams();
+  params.set("pageNum", "1");
+  params.set("pageSize", String(input.pageSize ?? 80));
+  if (input.orderNo?.trim()) params.set("orderNo", input.orderNo.trim());
+  if (input.moldNo?.trim()) params.set("moldNo", input.moldNo.trim());
+  const response = await requestEmbeddedManagementJson<ManagementMoldListResponse>(
+    `/production/workOrder/list?${params.toString()}`,
+    { method: "GET" },
+    { fetchErrorMessage: "查询工单候选失败。" },
+  );
+  return responseRows(response).map((row) => managementWorkOrderRow(row)).filter((row): row is ManagementWorkOrderRow => Boolean(row));
+}
+
+export async function listManagementParts(input: { pageSize?: number; moldId?: number | null; moldNo?: string } = {}): Promise<ManagementPartRow[]> {
+  const params = new URLSearchParams();
+  params.set("pageNum", "1");
+  params.set("pageSize", String(input.pageSize ?? 80));
+  if (input.moldId) params.set("moldId", String(input.moldId));
+  if (input.moldNo?.trim()) params.set("moldNo", input.moldNo.trim());
+  const response = await requestEmbeddedManagementJson<ManagementMoldListResponse>(
+    `/system/part/list?${params.toString()}`,
+    { method: "GET" },
+    { fetchErrorMessage: "查询零件候选失败。" },
+  );
+  return responseRows(response).map((row) => managementPartRow(row)).filter((row): row is ManagementPartRow => Boolean(row));
+}
+
+export async function listManagementEquipment(input: { pageSize?: number } = {}): Promise<ManagementEquipmentRow[]> {
+  const params = new URLSearchParams();
+  params.set("pageNum", "1");
+  params.set("pageSize", String(input.pageSize ?? 80));
+  params.set("status", "1");
+  const response = await requestEmbeddedManagementJson<ManagementMoldListResponse>(
+    `/system/equipment/list?${params.toString()}`,
+    { method: "GET" },
+    { fetchErrorMessage: "查询设备资源候选失败。" },
+  );
+  return responseRows(response).map((row) => managementEquipmentRow(row)).filter((row): row is ManagementEquipmentRow => Boolean(row));
 }
 
 export async function launchManagementMoldOutsource(moldId: number): Promise<Record<string, unknown>> {
@@ -1459,6 +1563,17 @@ export async function launchManagementMoldOutsource(moldId: number): Promise<Rec
     `/system/mold/${encodeURIComponent(String(moldId))}/launch-mold-outsource`,
     { method: "POST" },
     { fetchErrorMessage: "发起整套模具委外失败。" },
+  );
+}
+
+export async function submitManagementProductionException(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return requestEmbeddedManagementJson<Record<string, unknown>>(
+    "/production/exception",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    { fetchErrorMessage: "异常上报失败。" },
   );
 }
 

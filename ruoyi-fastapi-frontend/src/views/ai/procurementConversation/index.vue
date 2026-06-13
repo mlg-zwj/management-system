@@ -85,13 +85,14 @@
       <el-dialog
         v-model="schedulingViewDialog.visible"
         :title="schedulingViewDialog.title"
-        :width="schedulingViewDialog.modalOnly ? '980px' : '92vw'"
+        :width="schedulingViewDialog.width || (schedulingViewDialog.modalOnly ? '980px' : '92vw')"
         top="4vh"
         append-to-body
         destroy-on-close
         :class="[
           'agent-scheduling-view-dialog',
           { 'agent-scheduling-view-dialog--modal-only': schedulingViewDialog.modalOnly },
+          { 'agent-scheduling-view-dialog--exception-report': schedulingViewDialog.variant === 'exception_report' },
         ]"
       >
         <iframe
@@ -100,6 +101,7 @@
           :class="[
             'agent-scheduling-view-frame',
             { 'agent-scheduling-view-frame--modal-only': schedulingViewDialog.modalOnly },
+            { 'agent-scheduling-view-frame--exception-report': schedulingViewDialog.variant === 'exception_report' },
           ]"
           :title="schedulingViewDialog.title"
         />
@@ -284,6 +286,8 @@ const schedulingViewDialog = ref({
   title: "",
   url: "",
   modalOnly: false,
+  variant: "",
+  width: "",
 });
 const agentOutsourceTreeRef = ref(null);
 const agentOutsourceDialog = ref({
@@ -685,6 +689,10 @@ const schedulingViewRoutes = {
     title: "批次委外",
     path: "/scheduling-embed/dashboard",
   },
+  exception_report: {
+    title: "异常上报",
+    path: "/abnormal/report/index",
+  },
 };
 const roleActionList = computed(() => roleActionProfiles[roleResidentQuery.value.roleResident] || []);
 const pageTitle = computed(() => roleResidentQuery.value.roleTitle || "采购 AI 会话");
@@ -906,7 +914,19 @@ function isAllowedManagementAgentRequest(path, method) {
   if (method === "GET" && url.pathname === "/system/mold/list") {
     return true;
   }
+  if (method === "GET" && url.pathname === "/production/workOrder/list") {
+    return true;
+  }
+  if (method === "GET" && url.pathname === "/system/part/list") {
+    return true;
+  }
+  if (method === "GET" && url.pathname === "/system/equipment/list") {
+    return true;
+  }
   if (method === "GET" && url.pathname === "/part-status/processing") {
+    return true;
+  }
+  if (method === "POST" && url.pathname === "/production/exception") {
     return true;
   }
   return method === "POST" && /^\/system\/mold\/\d+\/launch-mold-outsource$/.test(url.pathname);
@@ -1047,6 +1067,79 @@ function normalizeSchedulingViewQuery(value) {
     "modal_only",
     "outsource_scope",
     "process_type",
+    "autoOpen",
+    "auto_open",
+    "mode",
+    "sourceType",
+    "source_type",
+    "sourceModule",
+    "source_module",
+    "type",
+    "exceptionType",
+    "exception_type",
+    "level",
+    "handleType",
+    "handle_type",
+    "projectId",
+    "project_id",
+    "projectNo",
+    "project_no",
+    "moldId",
+    "mold_id",
+    "moldNo",
+    "mold_no",
+    "drawingNo",
+    "drawing_no",
+    "drawingVersion",
+    "drawing_version",
+    "relatedDocType",
+    "related_doc_type",
+    "relatedDocNo",
+    "related_doc_no",
+    "order_no",
+    "unit",
+    "batchNo",
+    "batch_no",
+    "objectType",
+    "object_type",
+    "objectNo",
+    "object_no",
+    "ownerDept",
+    "owner_dept",
+    "ownerUser",
+    "owner_user",
+    "subStatus",
+    "sub_status",
+    "needRepair",
+    "need_repair",
+    "needRemold",
+    "need_remold",
+    "needPlan",
+    "need_plan",
+    "workId",
+    "work_id",
+    "partNo",
+    "partId",
+    "part_id",
+    "part_no",
+    "affectedQty",
+    "affected_qty",
+    "affectedResource",
+    "affected_resource",
+    "machineResourceId",
+    "machine_resource_id",
+    "resourceId",
+    "resource_id",
+    "faultStartTime",
+    "fault_start_time",
+    "faultEndTime",
+    "fault_end_time",
+    "faultRemark",
+    "fault_remark",
+    "description",
+    "desc",
+    "estHours",
+    "est_hours",
   ];
   return allowedKeys.reduce((query, key) => {
     const current = raw[key];
@@ -1323,8 +1416,13 @@ function openAgentSchedulingView(payload) {
     return;
   }
   query.fromAgent = "1";
-  if (view !== "outsource_batch") {
+  if (view === "gantt" || view === "machine_schedule") {
     query.readOnly = "1";
+  }
+  if (view === "exception_report") {
+    query.autoOpen = query.autoOpen || "1";
+    query.mode = query.mode || "create";
+    query.modal_only = query.modal_only || "1";
   }
   if (view === "outsource_batch") {
     query.modal = "outsource-batch";
@@ -1351,7 +1449,9 @@ function openAgentSchedulingView(payload) {
     visible: true,
     title: String(payload.title || routeConfig.title),
     url: new URL(resolved.href, window.location.origin).toString(),
-    modalOnly: view === "outsource_batch",
+    modalOnly: view === "outsource_batch" || view === "exception_report",
+    variant: view,
+    width: view === "exception_report" ? "1260px" : "",
   };
 }
 
@@ -1679,6 +1779,22 @@ onBeforeUnmount(() => {
   box-shadow: none;
 }
 
+:global(.agent-scheduling-view-dialog--exception-report) {
+  margin: 0 auto !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+:global(.agent-scheduling-view-dialog--exception-report .el-dialog__header) {
+  display: none !important;
+}
+
+:global(.agent-scheduling-view-dialog--exception-report .el-dialog__body) {
+  height: 92vh;
+  padding: 0;
+  background: transparent;
+}
+
 .agent-scheduling-view-frame {
   display: block;
   width: 100%;
@@ -1688,6 +1804,10 @@ onBeforeUnmount(() => {
 }
 
 .agent-scheduling-view-frame--modal-only {
+  background: transparent;
+}
+
+.agent-scheduling-view-frame--exception-report {
   background: transparent;
 }
 
