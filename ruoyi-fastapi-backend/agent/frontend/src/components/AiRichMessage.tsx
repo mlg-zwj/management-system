@@ -327,9 +327,12 @@ function UIActionList({ actions }: { actions: UIAction[] }) {
   );
 }
 
-function displayCellValue(value: unknown) {
+function displayCellValue(value: unknown, key?: string) {
   if (value === null || value === undefined || value === "") {
     return "-";
+  }
+  if (key === "success" && typeof value === "boolean") {
+    return value ? "成功" : "失败";
   }
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
     return String(value);
@@ -339,6 +342,31 @@ function displayCellValue(value: unknown) {
 
 function columnKey(column: MessageWidgetColumn, index: number) {
   return column.key ?? column.prop ?? `column_${index}`;
+}
+
+function displayColumnLabel(column: MessageWidgetColumn, key: string) {
+  const labelMap: Record<string, string> = {
+    order: "工单号",
+    orderNo: "工单号",
+    workOrderNo: "工单号",
+    success: "结果",
+    message: "返回信息",
+    created: "新增",
+    updated: "更新",
+    reused: "沿用",
+    action: "动作",
+    status: "状态",
+    part: "零件",
+    operation: "工序",
+    operation_key: "工序标识",
+    sequence: "序号",
+    reference: "任务单号",
+    resource: "设备",
+    startdate: "计划开始",
+    enddate: "计划结束",
+  };
+  const label = column.label ?? key;
+  return label === key ? labelMap[key] ?? label : label;
 }
 
 const MATERIAL_DETAIL_COLUMNS: MessageWidgetColumn[] = [
@@ -374,10 +402,11 @@ function DataWidgetSection({ section }: { section: MessageWidgetSection }) {
   const columns = dataWidgetColumns(section, rows);
   const total = section.total ?? rows.length;
   const unit = section.unit ?? "项";
+  const title = section.title ?? "明细";
   return (
-    <div className="ai-data-widget-section">
+    <div className="ai-data-widget-section" data-section-title={title}>
       <div className="ai-data-widget-section-heading">
-        <strong>{section.title ?? "明细"}</strong>
+        <strong>{title}</strong>
         {section.truncated ? <span>显示前 {rows.length} / {total} {unit}</span> : null}
       </div>
       {rows.length > 0 ? (
@@ -389,7 +418,7 @@ function DataWidgetSection({ section }: { section: MessageWidgetSection }) {
                   const key = columnKey(column, index);
                   return (
                     <th data-column-key={key} key={key}>
-                      {column.label ?? key}
+                      {displayColumnLabel(column, key)}
                     </th>
                   );
                 })}
@@ -402,7 +431,7 @@ function DataWidgetSection({ section }: { section: MessageWidgetSection }) {
                     const key = columnKey(column, columnIndex);
                     return (
                       <td data-column-key={key} key={key}>
-                        {displayCellValue(row[key])}
+                        {displayCellValue(row[key], key)}
                       </td>
                     );
                   })}
@@ -613,6 +642,9 @@ function InteractionCard({
     interaction.riskLevel === "high" &&
     typeof interaction.actionType === "string" &&
     interaction.actionType.startsWith("scheduling.");
+  const isConfirmInteraction =
+    typeof interaction.actionType === "string" && interaction.actionType.includes(".confirm");
+  const shouldShowCancel = !isApprovalDetailOpen && (interaction.riskLevel === "high" || isConfirmInteraction);
   const disabled = isApprovalDetailOpen ? submitting : submitted || submitting;
   const [selectedValue, setSelectedValue] = useState<string>(
     toInputValue(interaction.defaultValue ?? options[0]?.value ?? "approve"),
@@ -662,6 +694,26 @@ function InteractionCard({
     updateFieldValue(field, name, date || time ? `${date}T${time}` : "");
   }
 
+  function selectedCheckboxValues(name: string) {
+    const current = values[name];
+    if (Array.isArray(current)) {
+      return current.map((item) => String(item));
+    }
+    const text = toInputValue(current);
+    return text ? text.split(",").map((item) => item.trim()).filter(Boolean) : [];
+  }
+
+  function updateCheckboxGroup(field: InteractionSchemaField, name: string, nextValues: string[]) {
+    setValues((current) => {
+      const next = { ...current, [name]: nextValues };
+      const linked = field.linkedValues?.[nextValues[0] ?? ""];
+      if (linked) {
+        Object.assign(next, linked);
+      }
+      return next;
+    });
+  }
+
   function submit(value?: string | number | boolean | null) {
     if (disabled) {
       return;
@@ -669,6 +721,13 @@ function InteractionCard({
     const effectiveValue = value ?? (type === "form" ? null : selectedValue);
     const option = options.find((item) => String(item.value) === String(effectiveValue)) ?? null;
     onSubmit?.({ interaction, value: effectiveValue, values, option });
+  }
+
+  function cancel() {
+    if (disabled) {
+      return;
+    }
+    onSubmit?.({ interaction, value: "__cancel", values, option: null });
   }
 
   if (isApprovalDetailOpen && options.length > 0) {
@@ -694,6 +753,11 @@ function InteractionCard({
         <button disabled={disabled} type="button" onClick={() => submit()}>
           {submitted ? "已提交" : submitting ? "提交中..." : interaction.submitLabel ?? "确认"}
         </button>
+        {shouldShowCancel ? (
+          <button className="ai-interaction-cancel-button" disabled={disabled} type="button" onClick={cancel}>
+            取消
+          </button>
+        ) : null}
       </div>
     );
   }
@@ -791,6 +855,56 @@ function InteractionCard({
                 </label>
               );
             }
+            if (fieldType === "checkbox-group") {
+              const options = fieldOptions(field);
+              const selectedValues = selectedCheckboxValues(name);
+              const optionValues = options.map((option) => toInputValue(option.value)).filter(Boolean);
+              const allSelected = optionValues.length > 0 && optionValues.every((value) => selectedValues.includes(value));
+              return (
+                <div className="ai-interaction-field" key={name}>
+                  <span>
+                    {field.label ?? name}
+                    {field.required ? " *" : ""}
+                  </span>
+                  <div className="ai-checkbox-group">
+                    <label className="ai-checkbox-group-all">
+                      <input
+                        checked={allSelected}
+                        disabled={disabled}
+                        type="checkbox"
+                        onChange={(event) => updateCheckboxGroup(field, name, event.target.checked ? optionValues : [])}
+                      />
+                      <span>全选</span>
+                      <small>{selectedValues.length} / {optionValues.length}</small>
+                    </label>
+                    {options.map((option, optionIndex) => {
+                      const value = toInputValue(option.value);
+                      return (
+                        <label key={`${option.value ?? optionIndex}`}>
+                          <input
+                            checked={selectedValues.includes(value)}
+                            disabled={disabled}
+                            type="checkbox"
+                            value={value}
+                            onChange={(event) => {
+                              const checked = event.target.checked;
+                              const nextValues = checked
+                                ? Array.from(new Set([...selectedValues, value]))
+                                : selectedValues.filter((item) => item !== value);
+                              updateCheckboxGroup(field, name, nextValues);
+                            }}
+                          />
+                          <span>
+                            <strong>{option.label ?? value}</strong>
+                            {option.description ? <small>{option.description}</small> : null}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            }
             if (fieldType === "datalist" || fieldType === "combobox") {
               const listId = `interaction-${interaction.id ?? "form"}-${name}`;
               return (
@@ -875,6 +989,11 @@ function InteractionCard({
         {type !== "approval" || options.length === 0 ? (
           <button disabled={disabled} type="button" onClick={() => submit()}>
             {submitted ? "已提交" : submitting ? "提交中..." : interaction.submitLabel ?? "确认"}
+          </button>
+        ) : null}
+        {shouldShowCancel ? (
+          <button className="ai-interaction-cancel-button" disabled={disabled} type="button" onClick={cancel}>
+            取消
           </button>
         ) : null}
       </div>

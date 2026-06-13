@@ -1149,7 +1149,73 @@ function embeddedFaceDetail(record: Record<string, unknown>): string {
   return "-";
 }
 
-function embeddedPreplanTaskRow(task: unknown, order: string, index: number): EmbeddedPreplanDisplayRow | null {
+function embeddedResourceValue(record: Record<string, unknown> | null | undefined): string | null {
+  if (!record) {
+    return null;
+  }
+  return embeddedStringValue(record, [
+    "recommended_resource_id",
+    "recommendedResourceId",
+    "preview_resource",
+    "previewResource",
+    "planned_resource",
+    "plannedResource",
+    "assigned_resource",
+    "assignedResource",
+    "resource",
+    "resource_name",
+    "machine",
+    "machine_name",
+    "resource_id",
+  ]);
+}
+
+function embeddedAssignmentKey(record: Record<string, unknown>, index: number): string {
+  const direct = embeddedStringValue(record, [
+    "operation_key",
+    "operationKey",
+    "task_key",
+    "taskKey",
+    "key",
+    "id",
+    "reference",
+  ]);
+  if (direct) {
+    return direct.trim().toUpperCase();
+  }
+  return [
+    embeddedStringValue(record, ["sequence", "operation_sequence", "seq", "index"]) ?? String(index + 1),
+    embeddedStringValue(record, ["part_name", "part", "item", "item_id"]) ?? "",
+    embeddedStringValue(record, ["operation", "operation_name", "process", "name", "task_name"]) ?? "",
+    embeddedFaceDetail(record),
+  ]
+    .join("|")
+    .trim()
+    .toUpperCase();
+}
+
+function embeddedPreplanAssignmentForTask(
+  taskRecord: Record<string, unknown>,
+  index: number,
+  assignments: Record<string, unknown>[],
+): Record<string, unknown> | null {
+  if (!assignments.length) {
+    return null;
+  }
+  const taskKey = embeddedAssignmentKey(taskRecord, index);
+  return (
+    assignments.find((assignment, assignmentIndex) => embeddedAssignmentKey(assignment, assignmentIndex) === taskKey) ??
+    assignments[index] ??
+    null
+  );
+}
+
+function embeddedPreplanTaskRow(
+  task: unknown,
+  order: string,
+  index: number,
+  assignment: Record<string, unknown> | null = null,
+): EmbeddedPreplanDisplayRow | null {
   if (!task || typeof task !== "object" || Array.isArray(task)) {
     return null;
   }
@@ -1160,16 +1226,7 @@ function embeddedPreplanTaskRow(task: unknown, order: string, index: number): Em
   const rawOperation = String(
     embeddedRecordValue(record, ["operation", "operation_name", "process", "name", "task_name"]) ?? "-",
   );
-  const resource = String(
-    embeddedRecordValue(record, [
-      "recommended_resource_id",
-      "resource",
-      "resource_name",
-      "machine",
-      "machine_name",
-      "resource_id",
-    ]) ?? (record.is_outsourced ? "委外" : "-"),
-  );
+  const resource = embeddedResourceValue(record) ?? embeddedResourceValue(assignment) ?? (record.is_outsourced ? "委外" : "-");
   const isOutsourced = /委外|outsource/i.test(resource);
   return {
     sequence: embeddedRecordValue(record, ["sequence", "operation_sequence", "seq", "index"]) ?? index + 1,
@@ -1251,13 +1308,69 @@ function embeddedOutsourceRow(suggestion: unknown, index = 0): EmbeddedOutsource
   return {
     key: embeddedOutsourceKey(["suggestion", target, start, end, index]),
     target,
-    resource: embeddedStringValue(record, ["recommended_resource_id", "resource", "resource_id"]) ?? "-",
+    resource: embeddedResourceValue(record) ?? "-",
     window: start || end ? [start, end].filter(Boolean).join(" ~ ") : "-",
     gain: embeddedStringValue(record, ["gain_vs_internal_hours", "gain_hours"]) ?? "-",
     delayBefore: embeddedStringValue(record, ["delay_hours_before", "recommended_delay_hours"]) ?? "-",
-    delayAfter: embeddedStringValue(record, ["estimated_delay_hours_after_outsource", "delay_hours_after_internal"]) ?? "-",
+    delayAfter:
+      embeddedStringValue(record, [
+        "estimated_delay_hours_after_outsource",
+        "estimatedDelayHoursAfterOutsource",
+        "delay_hours_after_internal",
+        "delayHoursAfterInternal",
+      ]) ?? "-",
     reason: embeddedStringValue(record, ["reason", "summary", "outsource_reason"]) ?? "-",
   };
+}
+
+function embeddedListValue(record: Record<string, unknown> | null | undefined, keys: string[]): unknown[] {
+  if (!record) {
+    return [];
+  }
+  for (const key of keys) {
+    const value = record[key];
+    if (Array.isArray(value)) {
+      return value;
+    }
+  }
+  return [];
+}
+
+function embeddedOutsourceSuggestionList(
+  data: EmbeddedPreplanPreviewResponse,
+  riskSummary: Record<string, unknown>,
+  recommendation: Record<string, unknown>,
+): unknown[] {
+  const keys = [
+    "outsource_suggestions",
+    "outsourceSuggestions",
+    "outsourcing_suggestions",
+    "outsourcingSuggestions",
+    "suggestions",
+    "items",
+  ];
+  const suggestions = [
+    ...embeddedListValue(data as unknown as Record<string, unknown>, keys),
+    ...embeddedListValue(riskSummary, keys),
+    ...embeddedListValue(recommendation, keys),
+  ];
+  const seen = new Set<string>();
+  return suggestions.filter((suggestion, index) => {
+    if (!suggestion || typeof suggestion !== "object" || Array.isArray(suggestion)) {
+      return true;
+    }
+    const record = suggestion as Record<string, unknown>;
+    const key = embeddedOutsourceKey([
+      embeddedStringValue(record, ["target_type", "targetType"]) ?? "suggest",
+      embeddedStringValue(record, ["target_code", "targetCode", "target_name", "targetName"]) ?? index,
+      embeddedStringValue(record, ["delay_hours_before", "delayHoursBefore"]) ?? "",
+    ]);
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
 }
 
 function embeddedOutsourceRowFromTask(row: EmbeddedPreplanDisplayRow): EmbeddedOutsourceDisplayRow {
@@ -1746,9 +1859,22 @@ export async function runEmbeddedPreplanPreview(input: {
         const sessionSummary =
           data.session?.summary && typeof data.session.summary === "object" ? data.session.summary : {};
         successCount += 1;
+        const machineAssignments = Array.isArray(data.machine_assignments)
+          ? data.machine_assignments.filter(
+              (assignment): assignment is Record<string, unknown> =>
+                Boolean(assignment && typeof assignment === "object" && !Array.isArray(assignment)),
+            )
+          : [];
         const taskRows = Array.isArray(data.tasks)
           ? data.tasks
-              .map((task, index) => embeddedPreplanTaskRow(task, order, index))
+              .map((task, index) => {
+                const taskRecord =
+                  task && typeof task === "object" && !Array.isArray(task) ? (task as Record<string, unknown>) : null;
+                const assignment = taskRecord
+                  ? embeddedPreplanAssignmentForTask(taskRecord, index, machineAssignments)
+                  : machineAssignments[index] ?? null;
+                return embeddedPreplanTaskRow(task, order, index, assignment);
+              })
               .filter((row): row is EmbeddedPreplanDisplayRow => Boolean(row))
           : [];
         taskRows.forEach((row) => {
@@ -1760,11 +1886,9 @@ export async function runEmbeddedPreplanPreview(input: {
         taskCount += taskRows.length;
         const taskOutsourceRows = taskRows.filter(embeddedIsOutsourcedRow).map(embeddedOutsourceRowFromTask);
         outsourceOperationCount += taskOutsourceRows.length;
-        const nextOutsourceRows = Array.isArray(data.outsource_suggestions)
-          ? data.outsource_suggestions
-              .map((suggestion, index) => embeddedOutsourceRow(suggestion, index))
-              .filter((row): row is EmbeddedOutsourceDisplayRow => Boolean(row))
-          : [];
+        const nextOutsourceRows = embeddedOutsourceSuggestionList(data, riskSummary, recommendation)
+          .map((suggestion, index) => embeddedOutsourceRow(suggestion, index))
+          .filter((row): row is EmbeddedOutsourceDisplayRow => Boolean(row));
         outsourceRows.push(...taskOutsourceRows, ...nextOutsourceRows);
         outsourceSuggestionCount += nextOutsourceRows.length;
         lastSessionId = data.session_id ?? data.session?.session_id ?? previewSessionId ?? lastSessionId;

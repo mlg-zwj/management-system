@@ -4975,13 +4975,37 @@ class AgentService:
                     break
             if len(keys) >= 6:
                 break
-        return [{"key": key, "label": key} for key in keys]
+        return [{"key": key, "label": self._scheduling_action_result_column_label(key)} for key in keys]
+
+    def _scheduling_action_result_column_label(self, key: str) -> str:
+        return {
+            "order": "工单号",
+            "orderNo": "工单号",
+            "workOrderNo": "工单号",
+            "success": "结果",
+            "message": "返回信息",
+            "created": "新增",
+            "updated": "更新",
+            "reused": "沿用",
+            "action": "动作",
+            "status": "状态",
+            "part": "零件",
+            "operation": "工序",
+            "operation_key": "工序标识",
+            "sequence": "序号",
+            "reference": "任务单号",
+            "resource": "设备",
+            "startdate": "计划开始",
+            "enddate": "计划结束",
+        }.get(key, key)
 
     def _scheduling_action_result_row(self, row: dict[str, Any]) -> dict[str, Any]:
         result: dict[str, Any] = {}
         for key, value in row.items():
             if isinstance(value, (dict, list)):
                 result[key] = json.dumps(value, ensure_ascii=False, default=str)
+            elif key == "success" and isinstance(value, bool):
+                result[key] = "成功" if value else "失败"
             elif value in (None, ""):
                 result[key] = "-"
             else:
