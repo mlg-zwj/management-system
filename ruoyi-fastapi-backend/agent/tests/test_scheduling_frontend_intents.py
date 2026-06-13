@@ -117,6 +117,8 @@ def test_scheduling_preplan_preview_and_result_suggest_safe_next_questions() -> 
     assert "preplan_session_id" in preplan_block
     assert "查看甘特图" in preplan_block
     assert "查看机台排程" in preplan_block
+    assert "正式排产确认" in preplan_block
+    assert '"high"' in preplan_block
     assert "if resource else" in preplan_block
     assert preplan_block.count("add(") >= 3
 
@@ -125,10 +127,10 @@ def test_scheduling_preplan_preview_and_result_suggest_safe_next_questions() -> 
         "scheduling.batch_schedule.confirm",
         "formal_schedule",
         "batch_schedule",
-        "正式排产",
         "确认正式",
         "执行正式",
         "直接执行",
+        "直接正式排产",
     ]:
         assert unsafe_phrase not in preplan_block
 
@@ -171,6 +173,8 @@ def test_scheduling_preplan_widget_suggestions_are_merged_on_frontend() -> None:
     assert "查看委外建议" in frontend_preplan_block
     assert "查看甘特图" in frontend_preplan_block
     assert "查看机台排程" in frontend_preplan_block
+    assert "正式排产确认" in frontend_preplan_block
+    assert '"high"' in frontend_preplan_block
     assert "if (resource)" in frontend_preplan_block
 
     merge_block = source.split("function mergeUiActionsWithSuggestions", 1)[1].split(
@@ -180,6 +184,56 @@ def test_scheduling_preplan_widget_suggestions_are_merged_on_frontend() -> None:
     assert "const suggestions = schedulingSuggestedQuestionActions(message);" in merge_block
     assert "for (const action of [...existing, ...suggestions])" in merge_block
     assert "seen.has(key)" in merge_block
+
+
+def test_stage3_scheduling_confirm_actions_are_guarded() -> None:
+    backend_source = BACKEND_SERVICE.read_text(encoding="utf-8")
+    frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    action_set_block = backend_source.split("if action_type in {", 1)[1].split("}:", 1)[0]
+    assert '"scheduling.route_adjustment.apply"' in action_set_block
+    assert '"scheduling.gantt.move.confirm"' in action_set_block
+
+    action_map_block = backend_source.split("def _scheduling_action_for_action_type", 1)[1].split(
+        "def _scheduling_action_type_for_skill",
+        1,
+    )[0]
+    assert '"scheduling.route_adjustment.apply": "apply_route_adjustment"' in action_map_block
+    assert '"scheduling.gantt.move.confirm": "move_gantt_item"' in action_map_block
+
+    missing_scope_block = backend_source.split("def _scheduling_missing_action_scope", 1)[1].split(
+        "def _ensure_scheduling_idempotency_key",
+        1,
+    )[0]
+    assert 'if action == "move_gantt_item":' in missing_scope_block
+    assert 'elif action == "apply_route_adjustment":' in missing_scope_block
+    assert "targetResource" in missing_scope_block
+    assert "ganttItemId" in missing_scope_block
+
+    assert "正式排产需要通过确认卡二次确认" in frontend_source
+    assert '["view_outsource", "recalculate"].includes(selectedValue)' in frontend_source
+
+
+def test_embedded_preplan_formal_schedule_uses_full_part_code() -> None:
+    backend_source = BACKEND_SERVICE.read_text(encoding="utf-8")
+    frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    frontend_block = frontend_source.split("function openFormalScheduleFromEmbeddedPreplan", 1)[1].split(
+        "function openEmbeddedPreplanModal",
+        1,
+    )[0]
+    assert "function schedulingPartWithMold" in frontend_source
+    assert "matchingRow" in frontend_block
+    assert "schedulingPartWithMold(mold, getString(matchingRow?.part))" in frontend_block
+    assert "mold," in frontend_block
+
+    backend_block = backend_source.split("def _scheduling_values_with_context", 1)[1].split(
+        "async def _scheduling_enrich_formal_action_values",
+        1,
+    )[0]
+    assert 'preplan_rows = self._list_dicts(merged.get("preplanRows"))' in backend_block
+    assert 'self._first_non_empty(matching_row, "mold", "mold_code", "moldNo")' in backend_block
+    assert 'merged["part"] = self._scheduling_part_item' in backend_block
 
 
 def test_role_context_participates_in_frontend_session_isolation() -> None:

@@ -2633,6 +2633,11 @@ function schedulingSuggestedQuestionActions(message: ChatMessage): UIAction[] {
     }
     add("查看甘特图", "查看甘特图");
   } else if (messageHasWidgetType(message, ["scheduling.preplan.preview"])) {
+    if (order) {
+      add("正式排产确认", `进入 ${order} 的正式排产确认`, "high");
+    } else {
+      add("批量排产确认", "进入当前预排产方案的批量正式排产确认", "high");
+    }
     if (preplanSessionId) {
       add("查看委外建议", `查看预排产会话 ${preplanSessionId} 的委外建议`);
       add("读取预排结果", `查看预排产会话 ${preplanSessionId} 的预排产结果`);
@@ -8223,7 +8228,7 @@ export function SessionConversation({
         ...(result.outsourceRows.length > 0
           ? [
               { label: "查看委外判断", value: "outsource", description: "在对话内查看委外工序、原因和候选" },
-              { label: "选择委外处理", value: "outsourceChoice", description: "阶段三只记录人工选择预览，不执行委外写入" },
+              { label: "选择委外处理", value: "outsourceChoice", description: "记录选择后进入委外确认，确认前不写入" },
             ]
           : []),
       ],
@@ -9794,7 +9799,7 @@ export function SessionConversation({
       type: "form",
       actionType: "embedded.outsource.choose",
       title: "选择委外处理",
-      message: "阶段三只做人工选择预览，不会执行委外写入；正式委外写入留到阶段四确认。",
+      message: "先记录人工选择；如选择接受建议，会继续打开委外确认卡。确认前不会写入排产系统。",
       riskLevel: "medium",
       submitLabel: "记录选择（不落库）",
       values: {
@@ -10655,7 +10660,9 @@ export function SessionConversation({
         `委外目标：已选 ${effectiveSelectedRows.length} 条`,
         `候选供应商：${supplierName}`,
         `原因：${reason}`,
-        "注意：阶段三不会执行委外写入，未调用 machine-schedule/outsource。",
+        decision === "accept"
+          ? "注意：下一步会打开委外确认卡，确认前不会写入排产系统。"
+          : "注意：本次未写入排产系统。",
       ].join("\n"),
       "委外选择预览",
       [widget],
@@ -10695,6 +10702,18 @@ export function SessionConversation({
     return result;
   }
 
+  function schedulingPartWithMold(mold: string | null | undefined, part: string | null | undefined) {
+    const normalizedPart = part?.trim();
+    const normalizedMold = mold?.trim();
+    if (!normalizedPart) {
+      return null;
+    }
+    if (normalizedMold && !normalizedPart.startsWith(`${normalizedMold}-`)) {
+      return `${normalizedMold}-${normalizedPart}`;
+    }
+    return normalizedPart;
+  }
+
   function openFormalScheduleFromEmbeddedPreplan(values: Record<string, unknown>) {
     const preplanRows = getRecordArray(values.preplanRows);
     const timelineRows = getRecordArray(getRecord(values.timelineSection)?.rows);
@@ -10728,14 +10747,16 @@ export function SessionConversation({
       );
       return;
     }
+    const matchingRow = rows.find((row) => getString(row.order) === order) ?? rows[0];
+    const mold = getString(values.mold) ?? getString(matchingRow?.mold);
     const part =
-      getString(values.part) ??
-      getString(values.partNo) ??
-      getString(rows.find((row) => getString(row.order) === order)?.part) ??
-      getString(rows[0]?.part);
+      schedulingPartWithMold(mold, getString(values.part)) ??
+      schedulingPartWithMold(mold, getString(values.partNo)) ??
+      schedulingPartWithMold(mold, getString(matchingRow?.part));
     openSchedulingWriteConfirmationCard("scheduling.formal_schedule.confirm", {
       ...values,
       order,
+      mold,
       part,
       action: "run",
       preplanSessionId: values.sessionId,
@@ -10840,6 +10861,18 @@ export function SessionConversation({
       setSubmittedInteractionKeys((current) => new Set(current).add(interactionKey));
       touchSession(sessionId);
       return;
+    }
+    if (actionType === "scheduling.preplan.select") {
+      const selectedValue = String(values.selectedValue ?? submission.value ?? "").trim();
+      if (!["view_outsource", "recalculate"].includes(selectedValue)) {
+        appendLocalAssistantMessage(
+          "这个预排产选择暂不支持直接提交。正式排产需要通过确认卡二次确认。",
+          "排产确认",
+        );
+        setSubmittedInteractionKeys((current) => new Set(current).add(interactionKey));
+        touchSession(sessionId);
+        return;
+      }
     }
     if (isSchedulingConfirmAction(actionType)) {
       setWorkflowSubmitting(true);

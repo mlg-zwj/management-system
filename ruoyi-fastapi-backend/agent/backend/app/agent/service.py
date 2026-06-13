@@ -1288,6 +1288,8 @@ class AgentService:
             "scheduling.formal_schedule.confirm",
             "scheduling.batch_schedule.confirm",
             "scheduling.outsource.confirm",
+            "scheduling.route_adjustment.apply",
+            "scheduling.gantt.move.confirm",
         }:
             return await self._handle_scheduling_action_interaction(
                 snapshot=snapshot,
@@ -1547,91 +1549,6 @@ class AgentService:
                 snapshot=snapshot,
                 trace_id=trace_id,
                 decision=f"scheduling.action.{result.get('action') or 'outsource_operation'}",
-                assistant_message=self._scheduling_action_message(result, structured=bool(widgets)),
-                status=str(snapshot.state.get("status") or "created"),
-                widgets=widgets,
-            )
-        if action_type == "scheduling.route_adjustment.apply":
-            settings = get_settings()
-            action_payload = {
-                key: value
-                for key, value in {
-                    "order": payload.get("order"),
-                    "part": payload.get("part"),
-                    "operation": payload.get("operation"),
-                    "targetResource": payload.get("targetResource") or payload.get("target_resource"),
-                    "reason": payload.get("reason"),
-                    "confirmed": payload.get("confirmed"),
-                    "idempotencyKey": payload.get("idempotencyKey") or payload.get("idempotency_key"),
-                    "actionType": action_type,
-                }.items()
-                if value not in (None, "")
-            }
-            result = await asyncio.to_thread(
-                run_scheduling_action_skill,
-                base_url=settings.scheduling_base_url.strip(),
-                token=settings.scheduling_api_token.strip(),
-                action="apply_route_adjustment",
-                payload=action_payload,
-                timeout=getattr(
-                    settings,
-                    "scheduling_write_timeout_seconds",
-                    settings.scheduling_timeout_seconds,
-                ),
-            )
-            await self._publish(
-                "workflow.scheduling.action.completed",
-                snapshot=snapshot,
-                trace_id=trace_id,
-                payload=result,
-            )
-            widgets = self._scheduling_action_widgets(result)
-            return await self._assistant_only(
-                snapshot=snapshot,
-                trace_id=trace_id,
-                decision=f"scheduling.action.{result.get('action') or 'apply_route_adjustment'}",
-                assistant_message=self._scheduling_action_message(result, structured=bool(widgets)),
-                status=str(snapshot.state.get("status") or "created"),
-                widgets=widgets,
-            )
-        if action_type == "scheduling.gantt.move.confirm":
-            settings = get_settings()
-            action_payload = {
-                key: value
-                for key, value in {
-                    "ganttItemId": payload.get("ganttItemId") or payload.get("gantt_item_id"),
-                    "targetStart": payload.get("targetStart") or payload.get("target_start"),
-                    "targetEnd": payload.get("targetEnd") or payload.get("target_end"),
-                    "resource": payload.get("resource") or payload.get("machine"),
-                    "confirmed": payload.get("confirmed"),
-                    "idempotencyKey": payload.get("idempotencyKey") or payload.get("idempotency_key"),
-                    "actionType": action_type,
-                }.items()
-                if value not in (None, "")
-            }
-            result = await asyncio.to_thread(
-                run_scheduling_action_skill,
-                base_url=settings.scheduling_base_url.strip(),
-                token=settings.scheduling_api_token.strip(),
-                action="move_gantt_item",
-                payload=action_payload,
-                timeout=getattr(
-                    settings,
-                    "scheduling_write_timeout_seconds",
-                    settings.scheduling_timeout_seconds,
-                ),
-            )
-            await self._publish(
-                "workflow.scheduling.action.completed",
-                snapshot=snapshot,
-                trace_id=trace_id,
-                payload=result,
-            )
-            widgets = self._scheduling_action_widgets(result)
-            return await self._assistant_only(
-                snapshot=snapshot,
-                trace_id=trace_id,
-                decision=f"scheduling.action.{result.get('action') or 'move_gantt_item'}",
                 assistant_message=self._scheduling_action_message(result, structured=bool(widgets)),
                 status=str(snapshot.state.get("status") or "created"),
                 widgets=widgets,
@@ -4961,6 +4878,25 @@ class AgentService:
         for key, value in defaults.items():
             if merged.get(key) in (None, "") and value not in (None, ""):
                 merged[key] = value
+        preplan_rows = self._list_dicts(merged.get("preplanRows"))
+        if preplan_rows and (merged.get("mold") in (None, "") or merged.get("part") in (None, "")):
+            order = str(merged.get("order") or "").strip()
+            matching_row = next(
+                (
+                    row
+                    for row in preplan_rows
+                    if not order or str(self._first_non_empty(row, "order", "orderNo", "workOrderNo") or "").strip() == order
+                ),
+                preplan_rows[0],
+            )
+            if merged.get("mold") in (None, ""):
+                mold = self._first_non_empty(matching_row, "mold", "mold_code", "moldNo")
+                if mold not in (None, ""):
+                    merged["mold"] = mold
+            if merged.get("part") in (None, ""):
+                part = self._first_non_empty(matching_row, "part", "partNo", "part_no", "item", "item_id")
+                if part not in (None, ""):
+                    merged["part"] = part
         if merged.get("mold") and merged.get("part"):
             merged["part"] = self._scheduling_part_item(str(merged.get("mold")), str(merged.get("part")))
         return {key: value for key, value in merged.items() if value not in (None, "")}
@@ -5164,6 +5100,12 @@ class AgentService:
             if not has_any("action", "operation", "scheduleAction"):
                 missing.append("action")
             return missing
+        if action == "move_gantt_item":
+            if not has_any("ganttItemId", "gantt_item_id", "taskId", "task_id", "operationId", "operation_id"):
+                missing.append("ganttItemId/taskId/operationId")
+            if not has_any("targetStart", "target_start", "start", "startTime", "start_time"):
+                missing.append("targetStart")
+            return missing
         if not has_any("order", "orderNo", "workOrderNo"):
             missing.append("order")
         if not has_any("part", "item", "item_id"):
@@ -5173,6 +5115,11 @@ class AgentService:
                 missing.append("operation")
             if not has_any("supplier", "supplierId", "supplier_id", "processorId", "processor_id"):
                 missing.append("supplier")
+        elif action == "apply_route_adjustment":
+            if not has_any("operation", "operationId", "operation_id", "process", "taskId", "task_id"):
+                missing.append("operation")
+            if not has_any("targetResource", "target_resource", "resource", "machine", "machine_id"):
+                missing.append("targetResource")
         elif not has_any("action", "operation", "scheduleAction"):
             missing.append("action")
         return missing
@@ -5205,6 +5152,19 @@ class AgentService:
                 "preplanSessionId",
                 "reference",
                 "referenceId",
+                "targetResource",
+                "target_resource",
+                "resource",
+                "machine",
+                "ganttItemId",
+                "gantt_item_id",
+                "taskId",
+                "task_id",
+                "targetStart",
+                "target_start",
+                "start",
+                "startTime",
+                "start_time",
             }
         }
         return f"scheduling:{action}:{snapshot.id}:{self._stable_hash(scope)}"
@@ -5214,6 +5174,8 @@ class AgentService:
             "scheduling.formal_schedule.confirm": "formal_schedule_part",
             "scheduling.batch_schedule.confirm": "formal_schedule_batch",
             "scheduling.outsource.confirm": "outsource_operation",
+            "scheduling.route_adjustment.apply": "apply_route_adjustment",
+            "scheduling.gantt.move.confirm": "move_gantt_item",
         }.get(action_type, "")
 
     def _scheduling_action_type_for_skill(self, action: str) -> str:
@@ -5221,6 +5183,8 @@ class AgentService:
             "formal_schedule_part": "scheduling.formal_schedule.confirm",
             "formal_schedule_batch": "scheduling.batch_schedule.confirm",
             "outsource_operation": "scheduling.outsource.confirm",
+            "apply_route_adjustment": "scheduling.route_adjustment.apply",
+            "move_gantt_item": "scheduling.gantt.move.confirm",
         }.get(action, "scheduling.formal_schedule.confirm")
 
     def _scheduling_action_label(self, action: str) -> str:
@@ -5228,6 +5192,8 @@ class AgentService:
             "formal_schedule_part": "正式排产",
             "formal_schedule_batch": "批量正式排产",
             "outsource_operation": "工序委外",
+            "apply_route_adjustment": "工艺调整应用",
+            "move_gantt_item": "甘特排程移动",
         }.get(action, action or "排产操作")
 
     def _scheduling_business_scope_text(self, values: dict[str, Any]) -> str:
@@ -5243,6 +5209,9 @@ class AgentService:
         part = first_text("part", "partNo", "part_no", "item", "item_id")
         operation = first_text("operation", "operationId", "operation_id")
         supplier = first_text("supplier", "supplierId", "supplier_id")
+        target_resource = first_text("targetResource", "target_resource", "resource", "machine")
+        gantt_item = first_text("ganttItemId", "gantt_item_id", "taskId", "task_id", "operationId", "operation_id")
+        target_start = first_text("targetStart", "target_start", "start", "startTime", "start_time")
         if order:
             scope_items.append(f"工单 {order}")
         if part:
@@ -5251,6 +5220,12 @@ class AgentService:
             scope_items.append(f"工序 {operation}")
         if supplier:
             scope_items.append(f"供应商 {supplier}")
+        if target_resource:
+            scope_items.append(f"目标资源 {target_resource}")
+        if gantt_item:
+            scope_items.append(f"排程项 {gantt_item}")
+        if target_start:
+            scope_items.append(f"目标开始 {target_start}")
         for key, label in (
             ("orders", "工单"),
             ("parts", "零件"),
@@ -6447,6 +6422,10 @@ class AgentService:
                 add("正排预排产", f"给 {order} 做正排预排产", "medium")
             add("查看甘特图", "查看甘特图")
         elif intent in {"preplan_preview", "preplan_result"}:
+            if order:
+                add("正式排产确认", f"进入 {order} 的正式排产确认", "high")
+            else:
+                add("批量排产确认", "进入当前预排产方案的批量正式排产确认", "high")
             if preplan_session_id:
                 add("查看委外建议", f"查看预排产会话 {preplan_session_id} 的委外建议")
                 if intent == "preplan_preview":
@@ -6470,7 +6449,7 @@ class AgentService:
         else:
             add("查看待排产", "看看现在有哪些工单待排产")
 
-        return actions[:4]
+        return actions[:5]
 
     def _scheduling_query_ui_actions(self, result: dict[str, Any]) -> list[dict[str, Any]]:
         if str(result.get("status") or "ok") not in {"ok", "partial"}:
