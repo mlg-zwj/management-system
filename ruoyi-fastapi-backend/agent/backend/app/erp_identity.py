@@ -98,6 +98,17 @@ ROLE_RESIDENT_PROFILES: tuple[RoleResidentProfile, ...] = (
                 "outsourcing_manager",
                 "production_outsource_manager",
                 "entrust_outsource_manager",
+                # ERP「委外AI对话」菜单同时授权给采购主管/采购人员等角色。
+                "purchase_manager",
+                "purchase_approver",
+                "procurement_manager",
+                "entrust_purchase_manager",
+                "purchase_user",
+                "buyer",
+                "purchaser",
+                "purchase_staff",
+                "entrust_purchaser",
+                "entrust_purchase_user",
             }
         ),
         permission_prefixes=(
@@ -110,6 +121,7 @@ ROLE_RESIDENT_PROFILES: tuple[RoleResidentProfile, ...] = (
             "entrust:exception:our",
             "system:outsourceOrder:",
             "system:outsourceBatch:",
+            "ai:procurementConversation:outsourceManager",
         ),
     ),
     RoleResidentProfile(
@@ -217,6 +229,43 @@ def role_resident_profile(role_key: str) -> RoleResidentProfile | None:
 def role_resident_title(role_key: str) -> str:
     profile = role_resident_profile(role_key)
     return profile.title if profile is not None else f"{role_key} 常驻会话"
+
+
+def user_can_access_role_resident(
+    role_key: str,
+    *,
+    role_keys: Any = None,
+    permissions: Any = None,
+    scope_type: str | None = None,
+    is_admin: bool = False,
+    is_supplier: bool = False,
+    current_auth_role: str | None = None,
+) -> bool:
+    """Return whether the current identity may open or view the given role resident."""
+
+    profile = role_resident_profile(role_key)
+    normalized = profile.key if profile is not None else str(role_key or "").strip().lower()
+    if not normalized:
+        return False
+    if is_admin:
+        return True
+    if is_supplier:
+        return normalized == "supplier"
+    if role_keys is not None or permissions is not None:
+        payloads = available_role_resident_payloads(
+            role_keys=role_keys,
+            permissions=permissions,
+            scope_type=scope_type,
+            is_admin=False,
+            is_supplier=is_supplier,
+        )
+        if any(item["key"] == normalized for item in payloads):
+            return True
+    if current_auth_role:
+        auth_profile = role_resident_profile(current_auth_role)
+        auth_key = auth_profile.key if auth_profile is not None else current_auth_role
+        return normalized == auth_key
+    return False
 
 
 def primary_role_resident_key(

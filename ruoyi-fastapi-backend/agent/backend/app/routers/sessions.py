@@ -22,7 +22,12 @@ from backend.app.dependencies import (
     get_session_state_service,
     require_session_owner,
 )
-from backend.app.erp_identity import RoleResidentProfile, role_resident_profile, role_resident_title
+from backend.app.erp_identity import (
+    RoleResidentProfile,
+    role_resident_profile,
+    role_resident_title,
+    user_can_access_role_resident,
+)
 from backend.app.events.schemas import StandardEvent
 from backend.app.services import (
     AuditLogWriter,
@@ -970,16 +975,21 @@ def _can_open_role_resident(
     profile = role_resident_profile(role_key)
     normalized_role_key = profile.key if profile is not None else role_key
     if erp_user is not None:
-        if erp_user.is_admin:
-            return True
-        if erp_user.is_supplier:
-            return False
-        return normalized_role_key == erp_user.role_resident_key
+        return user_can_access_role_resident(
+            normalized_role_key,
+            role_keys=erp_user.role_keys,
+            permissions=erp_user.permissions,
+            scope_type=erp_user.scope_type,
+            is_admin=erp_user.is_admin,
+            is_supplier=erp_user.is_supplier,
+        )
     if current_user is None:
         return False
-    if current_user.role == "admin":
-        return True
-    return normalized_role_key == _role_resident_key_for_auth_user(current_user)
+    return user_can_access_role_resident(
+        normalized_role_key,
+        is_admin=current_user.role == "admin",
+        current_auth_role=current_user.role,
+    )
 
 
 def _active_role_state_patch(
