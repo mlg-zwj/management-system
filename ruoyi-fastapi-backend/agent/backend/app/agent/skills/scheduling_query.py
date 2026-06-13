@@ -254,7 +254,13 @@ def _list_operations_for_order_parts(client: SchedulingApiClient, order: Any) ->
         for operation in part_operations:
             if not isinstance(operation, dict):
                 continue
-            operations.append({"part": part, **operation})
+            operations.append(
+                {
+                    **operation,
+                    "order": operation.get("order") or operation.get("gongdan_id") or order,
+                    "part": operation.get("part") or operation.get("item") or operation.get("item_id") or part,
+                }
+            )
     return {
         "operations": operations,
         "total": len(operations),
@@ -310,6 +316,18 @@ def _normalize_response(request: dict[str, Any], response: dict[str, Any]) -> di
     filtered_rows = _translate_statuses(filtered_rows)
     
     if intent == "part_operations":
+        filters = request.get("filters") if isinstance(request.get("filters"), dict) else {}
+        order = filters.get("order")
+        part = filters.get("part")
+        enriched_rows: list[dict[str, Any]] = []
+        for row in filtered_rows:
+            item = dict(row)
+            if order and not _first_non_empty(item, "order", "orderNo", "workOrderNo", "gongdan_id", "mo_ref"):
+                item["order"] = order
+            if part and not _first_non_empty(item, "part", "item", "item_id", "part_code"):
+                item["part"] = part
+            enriched_rows.append(item)
+        filtered_rows = enriched_rows
         filtered_rows = _sort_operations(filtered_rows)
 
     try:
