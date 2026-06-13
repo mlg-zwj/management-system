@@ -53,6 +53,16 @@ export default defineConfig(({ mode, command }) => {
           changeOrigin: true,
           rewrite: (p) => p.replace(/^\/dev-api/, '')
         },
+        '/ai/agent': {
+          target: 'http://127.0.0.1:19081',
+          ws: true,
+          changeOrigin: true
+        },
+        '/api/procurement-agent': {
+          target: 'http://127.0.0.1:19080',
+          ws: true,
+          changeOrigin: true
+        },
         '/scheduling/api': {
           target: env.VITE_FREPPLE_API_URL || 'http://127.0.0.1:8010',
           ws: true,

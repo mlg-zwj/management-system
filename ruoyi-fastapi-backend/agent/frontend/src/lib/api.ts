@@ -579,7 +579,16 @@ const AGENT_MESSAGE_TIMEOUT_MS = 120_000;
 
 function agentProxyPath(path: string): string {
   const proxyPath = path.startsWith("/api/") ? path.slice("/api".length) : path;
-  return `/api/procurement-agent${proxyPath}`;
+  return `${basePath()}/api/procurement-agent${proxyPath}`;
+}
+
+function basePath(): string {
+  const raw = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+  if (!raw.trim()) {
+    return "";
+  }
+  const normalized = raw.trim().replace(/\/+$/, "");
+  return normalized.startsWith("/") ? normalized : `/${normalized}`;
 }
 
 async function requestJson<T>(
@@ -1888,7 +1897,7 @@ export async function parseProcurementDesignUpload(
   formData.append("sheetType", sheetType);
   let response: Response;
   try {
-    response = await fetch(`/api/procurement-agent/sessions/${sessionId}/procurement/design-upload/parse`, {
+    response = await fetch(agentProxyPath(`/api/sessions/${sessionId}/procurement/design-upload/parse`), {
       method: "POST",
       headers: authHeaders(),
       body: formData,
@@ -1914,7 +1923,7 @@ export async function importProductionMoldZip(
 ): Promise<MoldZipImportTask> {
   const formData = new FormData();
   formData.append("file", file);
-  const response = await fetch(`/api/procurement-agent/sessions/${sessionId}/production/mold-zip/import`, {
+  const response = await fetch(agentProxyPath(`/api/sessions/${sessionId}/production/mold-zip/import`), {
     method: "POST",
     headers: authHeaders(),
     body: formData,

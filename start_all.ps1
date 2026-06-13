@@ -54,9 +54,12 @@ function Resolve-LanHost {
 }
 
 $ResolvedLanHost = Resolve-LanHost -ConfiguredHost $LanHost
+$AgentWebBasePath = '/ai/agent'
 $ProcurementAiBaseUrl = "http://127.0.0.1:$CaiGouBackendPort"
 $ProcurementAiBrowserBaseUrl = "http://$ResolvedLanHost`:$CaiGouBackendPort"
-$ProcurementAiWebUrl = "http://$ResolvedLanHost`:$CaiGouFrontendPort"
+$ProcurementAiWebUpstreamUrl = "http://127.0.0.1:$CaiGouFrontendPort"
+$ProcurementAiWebLanUrl = "http://$ResolvedLanHost`:$CaiGouFrontendPort"
+$ProcurementAiWebUrl = $AgentWebBasePath
 
 function Save-ProcessRecord {
     param(
@@ -319,11 +322,11 @@ function Start-CaiGouApp {
             -WorkingDirectory $frontendDir `
             -Environment @{
                 AGENT_BACKEND_BASE_URL = $ProcurementAiBaseUrl
-                NEXT_PUBLIC_API_BASE = $ProcurementAiBrowserBaseUrl
                 NEXT_PUBLIC_API_PORT = [string]$CaiGouBackendPort
+                NEXT_PUBLIC_BASE_PATH = $AgentWebBasePath
             }
     }
-    Wait-Http -Name 'Agent frontend' -Url "http://127.0.0.1:$CaiGouFrontendPort/chat" -TimeoutSec 90
+    Wait-Http -Name 'Agent frontend' -Url "http://127.0.0.1:$CaiGouFrontendPort$AgentWebBasePath/chat" -TimeoutSec 90
 }
 
 $state = [pscustomobject]@{
@@ -333,6 +336,9 @@ $state = [pscustomobject]@{
     procurementAiBaseUrl = $ProcurementAiBaseUrl
     procurementAiBrowserBaseUrl = $ProcurementAiBrowserBaseUrl
     procurementAiWebUrl = $ProcurementAiWebUrl
+    procurementAiWebUpstreamUrl = $ProcurementAiWebUpstreamUrl
+    procurementAiWebLanUrl = $ProcurementAiWebLanUrl
+    agentWebBasePath = $AgentWebBasePath
     lanHost = $ResolvedLanHost
 }
 $state | ConvertTo-Json | Set-Content -Path (Join-Path $RuntimeDir 'compose_state.json') -Encoding UTF8
@@ -351,6 +357,8 @@ $caiGouEnv = @{
 
 $erpEnv = @{
     PROCUREMENT_AI_BASE_URL = $ProcurementAiBaseUrl
+    PROCUREMENT_AI_WEB_URL = $ProcurementAiWebUpstreamUrl
+    PROCUREMENT_AI_WEB_BASE_PATH = $AgentWebBasePath
     PROCUREMENT_AI_ADMIN_TOKEN = $ProcurementAiAdminToken
     PROCUREMENT_AGENT_CALLBACK_TOKEN = $ProcurementAiAdminToken
     PROCUREMENT_AI_CALLBACK_BASE_URL = $ErpBackendBaseUrl
@@ -388,5 +396,6 @@ Wait-TcpPort -Name 'management-system frontend' -HostName '127.0.0.1' -Port 80 -
 Write-Host ''
 Write-Host 'All managed services started.'
 Write-Host 'management-system: http://127.0.0.1 or LAN address'
-Write-Host "Agent frontend: $ProcurementAiWebUrl"
+Write-Host "Agent frontend: http://$ResolvedLanHost$AgentWebBasePath"
+Write-Host "Agent frontend direct: $ProcurementAiWebLanUrl"
 Write-Host "Agent backend LAN: $ProcurementAiBrowserBaseUrl"
