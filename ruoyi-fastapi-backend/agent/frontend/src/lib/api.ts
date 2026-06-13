@@ -958,6 +958,31 @@ type EmbeddedSchedulingOrdersResponse = {
   data?: { orders?: EmbeddedSchedulingOrder[] };
 };
 
+type EmbeddedSchedulingOrderPartsResponse =
+  | {
+      parts?: unknown[];
+      rows?: unknown[];
+      items?: unknown[];
+      data?:
+        | {
+            parts?: unknown[];
+            rows?: unknown[];
+            items?: unknown[];
+          }
+        | unknown[];
+    }
+  | unknown[];
+
+export type EmbeddedSchedulingOrderPartRow = {
+  sequence: number;
+  partNo: string;
+  partName: string;
+  moldNo: string;
+  quantity: string;
+  status: string;
+  operationCount: string;
+};
+
 type EmbeddedPreplanPreviewResponse = {
   session_id?: string | null;
   session?: {
@@ -1444,6 +1469,61 @@ export async function listEmbeddedSchedulingOrders(): Promise<string[]> {
   );
   const orders = response.data?.orders ?? response.orders ?? [];
   return orders.map(embeddedOrderName).filter(Boolean);
+}
+
+function embeddedSchedulingOrderPartRows(response: EmbeddedSchedulingOrderPartsResponse): Record<string, unknown>[] {
+  if (Array.isArray(response)) {
+    return getRecordArray(response);
+  }
+  const root = getRecord(response) ?? {};
+  if (Array.isArray(root.data)) {
+    return getRecordArray(root.data);
+  }
+  const data = getRecord(root.data) ?? {};
+  return (
+    getRecordArray(root.parts).length
+      ? getRecordArray(root.parts)
+      : getRecordArray(root.rows).length
+        ? getRecordArray(root.rows)
+        : getRecordArray(root.items).length
+          ? getRecordArray(root.items)
+          : getRecordArray(data.parts).length
+            ? getRecordArray(data.parts)
+            : getRecordArray(data.rows).length
+              ? getRecordArray(data.rows)
+              : getRecordArray(data.items)
+  );
+}
+
+function embeddedSchedulingOrderPartRow(row: Record<string, unknown>, index: number): EmbeddedSchedulingOrderPartRow {
+  const operations = row.operations ?? row.operationList ?? row.operation_list ?? row.processes ?? row.processList;
+  const operationCount =
+    getNumberLike(row.operationCount ?? row.operation_count ?? row.processCount ?? row.process_count) ??
+    (Array.isArray(operations) ? operations.length : null);
+  return {
+    sequence: index + 1,
+    partNo:
+      getString(row.partNo ?? row.part_no ?? row.part ?? row.partCode ?? row.part_code ?? row.itemCode ?? row.item_code ?? row.code) ??
+      "-",
+    partName: getString(row.partName ?? row.part_name ?? row.name ?? row.description ?? row.partDesc ?? row.part_desc) ?? "-",
+    moldNo: getString(row.moldNo ?? row.mold_no ?? row.mold ?? row.moldCode ?? row.mold_code) ?? "-",
+    quantity: getString(row.quantity ?? row.qty ?? row.count ?? row.num) ?? "-",
+    status: getString(row.statusLabel ?? row.status_label ?? row.status ?? row.state) ?? "-",
+    operationCount: operationCount === null ? "-" : String(operationCount),
+  };
+}
+
+export async function listEmbeddedSchedulingOrderParts(order: string): Promise<EmbeddedSchedulingOrderPartRow[]> {
+  const orderNo = order.trim();
+  if (!orderNo) {
+    return [];
+  }
+  const response = await requestEmbeddedSchedulingJson<EmbeddedSchedulingOrderPartsResponse>(
+    `/scheduling/api/order-scheduling/parts/?order=${encodeURIComponent(orderNo)}`,
+    { method: "GET" },
+    { fetchErrorMessage: "加载内嵌排产工单零件失败。" },
+  );
+  return embeddedSchedulingOrderPartRows(response).map(embeddedSchedulingOrderPartRow);
 }
 
 type EmbeddedOutsourceSuppliersResponse = {

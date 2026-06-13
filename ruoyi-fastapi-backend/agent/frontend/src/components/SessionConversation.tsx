@@ -54,6 +54,7 @@ import {
   getProductionMoldZipImportTask,
   importProductionMoldZip,
   launchManagementMoldOutsource,
+  listEmbeddedSchedulingOrderParts,
   listEmbeddedSchedulingOrders,
   listManagementEquipment,
   listManagementMolds,
@@ -84,6 +85,7 @@ import {
   type BuyerTaskAwardResult,
   type BuyerTaskRoutePreview,
   type DesignUploadSheetType,
+  type EmbeddedSchedulingOrderPartRow,
   type EmbeddedPreplanRunResult,
   type ManagementEquipmentRow,
   type ManagementMoldRow,
@@ -1200,6 +1202,14 @@ function partProcessingStatusIntent(content: string) {
   }
   const processingKeyword = /(加工情况|加工状态|加工进度|生产情况|生产进度|报工|工序状态)/;
   return processingKeyword.test(text);
+}
+
+function schedulingOrderPartsIntent(content: string) {
+  const text = content.trim();
+  if (!text || !extractSchedulingOrderFromText(text)) {
+    return false;
+  }
+  return /(零件清单|零件明细|零件列表|零件|件号|part)/i.test(text);
 }
 
 function extractMoldNoFromText(content: string): string | null {
@@ -8314,6 +8324,64 @@ export function SessionConversation({
     };
   }
 
+  function buildSchedulingOrderPartsWidget(orderNo: string, parts: EmbeddedSchedulingOrderPartRow[]): MessageWidget {
+    return {
+      id: `scheduling-order-parts-${orderNo}-${Date.now()}`,
+      type: "scheduling.order.parts",
+      title: `${orderNo} 零件清单`,
+      badges: ["只读查询", "排产工单"],
+      stats: [
+        { label: "工单号", value: orderNo },
+        { label: "零件数", value: parts.length },
+      ],
+      sections: [
+        {
+          title: "零件清单",
+          columns: [
+            { key: "sequence", label: "序号" },
+            { key: "partNo", label: "零件号" },
+            { key: "partName", label: "零件名称" },
+            { key: "moldNo", label: "模具号" },
+            { key: "quantity", label: "数量" },
+            { key: "status", label: "状态" },
+            { key: "operationCount", label: "工序数" },
+          ],
+          rows: parts,
+          total: parts.length,
+          unit: "个",
+          emptyText: "未查询到该工单零件",
+        },
+      ],
+    };
+  }
+
+  function showSchedulingOrderPartsFromChat(content: string) {
+    const cleanContent = content.trim();
+    if (!cleanContent || busy) {
+      return;
+    }
+    appendLocalMessage("user", cleanContent);
+    const orderNo = extractSchedulingOrderFromText(cleanContent);
+    if (!orderNo) {
+      appendLocalAssistantMessage("请提供要查看零件的排产工单号，例如：查看 WO202606130003 的零件。", "工单零件清单");
+      return;
+    }
+    setBusy(true);
+    void listEmbeddedSchedulingOrderParts(orderNo)
+      .then((parts) => {
+        appendLocalAssistantMessage(
+          parts.length ? `已查询到 ${orderNo} 的 ${parts.length} 个零件。` : `未查询到 ${orderNo} 的零件。`,
+          "工单零件清单",
+          [buildSchedulingOrderPartsWidget(orderNo, parts)],
+        );
+        touchSession(sessionId);
+      })
+      .catch((error: unknown) => {
+        appendLocalAssistantMessage(error instanceof Error ? error.message : "查询工单零件失败。", "工单零件清单");
+      })
+      .finally(() => setBusy(false));
+  }
+
   function showPartProcessingStatusFromChat(
     content: string,
     options: { appendUser?: boolean; fallbackPartNo?: string | null } = {},
@@ -8564,6 +8632,10 @@ export function SessionConversation({
         });
         return;
       }
+    }
+    if (!attachments.length && schedulingOrderPartsIntent(cleanContent)) {
+      showSchedulingOrderPartsFromChat(cleanContent);
+      return;
     }
     if (!attachments.length && partProcessingStatusIntent(cleanContent)) {
       showPartProcessingStatusFromChat(cleanContent);

@@ -62,9 +62,9 @@
           <div class="kpi-foot">{{ item.foot }}</div>
         </div>
         <div class="kpi-side">
-          <span>{{ item.sideTop }}</span>
-          <strong>{{ item.sideValue }}</strong>
-          <span>{{ item.sideBottom }}</span>
+          <span class="kpi-side__label">{{ item.sideTop }}</span>
+          <strong class="kpi-side__value">{{ item.sideValue }}</strong>
+          <span class="kpi-side__detail" :title="item.sideBottom">{{ item.sideBottom }}</span>
         </div>
       </article>
     </section>
@@ -476,7 +476,7 @@ const workbenchReminderAckPending = new Set()
 const CUSTOM_QUICK_KEY = 'dashboard:customQuickKeys'
 const WORKBENCH_REMINDER_CLOSE_KEY = '__dashboardWorkbenchReminderClose'
 const WORKBENCH_REMINDER_ACK_KEY_PREFIX = 'dashboard:workbenchReminderAcknowledged'
-const WORKBENCH_REMINDER_ITEM_ACK_KEY_PREFIX = 'dashboard:workbenchReminderItemAcknowledged'
+const WORKBENCH_REMINDER_ITEM_ACK_KEY_PREFIX = 'dashboard:workbenchReminderItemViewed:v2'
 const WORKBENCH_REMINDER_ITEM_ACK_LIMIT = 500
 const WORKBENCH_ACTIVITY_ACK_KEY_PREFIX = 'dashboard:workbenchActivityAcknowledged'
 const WORKBENCH_ACTIVITY_ACK_LIMIT = 500
@@ -993,9 +993,9 @@ const qualityKpiCards = computed(() => {
     },
     {
       key: 'quality-exception',
-      label: '质量异常',
+      label: '异常待处理',
       value: permissionAwareValue(canViewQualityException.value, exceptionCount),
-      foot: permissionAwareText(canViewQualityException.value, qualityExceptionRows.value, '暂无质量异常'),
+      foot: permissionAwareText(canViewQualityException.value, qualityExceptionRows.value, '暂无待处理异常'),
       sideTop: '未关闭',
       sideValue: canViewQualityException.value ? `${formatNumber(qualityUnclosedExceptionRows.value.length)} 条` : '-',
       sideBottom: canViewQualityException.value ? qualityExceptionPreview(qualityExceptionRows.value) : '缺少异常查看权限',
@@ -1220,7 +1220,7 @@ const quickEntries = computed(() => {
       tone: 'red',
       domain: 'quality',
       permissions: ['production:exception:list', 'entrust:exception:list', 'entrust:exception:our'],
-      route: { path: '/scheduling/planning/exception-center', query: { sourceType: 'quality' } }
+      route: { path: '/scheduling/planning/exception-center' }
     },
     {
       key: 'qualityInventory',
@@ -1488,7 +1488,7 @@ const allTodoRows = computed(() => {
           id: `quality-exception-${item.id}`,
           source: 'quality_exception',
           raw: item,
-          title: item.title || '质量异常',
+          title: item.title || '异常待处理',
           meta: item.subtitle || item.description || '异常等待闭环',
           activityText: qualityExceptionActivityText(item),
           label: '异常',
@@ -1548,13 +1548,6 @@ const allTodoRows = computed(() => {
     : []
 
   return [...workflowRows, ...workOrderRows, ...designApprovalTodoRows, ...qualityTodoRows, ...supplierTodoRows]
-  return [
-    ...workflowRows,
-    ...purchaseWorkbenchTodoRows.value,
-    ...supplierConfirmRows,
-    ...deliveryPlanRows,
-    ...workOrderRows
-  ]
 })
 
 const visibleTodoRows = computed(() => allTodoRows.value.filter(item => canShowTodoItem(item)))
@@ -1702,13 +1695,15 @@ function normalizeQualityExceptionRow(source = {}) {
   const partNo = source.partNo ?? source.part_no ?? source.partId ?? source.part_id ?? ''
   const type = source.type ?? ''
   const status = source.status ?? ''
+  const sourceType = source.sourceType ?? source.source_type ?? ''
   return {
     id: source.id ?? `${relatedDocNo}-${partNo}-${type}`,
-    title: relatedDocNo || partNo || moldNo || '质量异常',
+    title: relatedDocNo || partNo || moldNo || '异常待处理',
     subtitle: [moldNo, partNo, qualityExceptionTypeLabel(type), qualityExceptionStatusLabel(status)].filter(Boolean).join(' / '),
     moldNo,
     partNo,
     type,
+    sourceType,
     level: source.level ?? '',
     status,
     description: source.description ?? '',
@@ -2048,7 +2043,7 @@ function isQualityRepairException(item = {}) {
   return ['repair', 'remold', '返修', '修模', '改模', '整修'].some(keyword => text.includes(keyword))
 }
 
-function qualityExceptionPreview(rows = [], fallback = '质量异常等待闭环') {
+function qualityExceptionPreview(rows = [], fallback = '异常等待闭环') {
   const texts = rows
     .slice(0, 2)
     .map(item => item.title || item.partNo || item.moldNo)
@@ -2796,7 +2791,6 @@ function markLocalWorkbenchReminderAcknowledged(signature, itemKeys = buildWorkb
   if (!signature) return
   const storageKey = workbenchReminderStorageKey()
   const sessionKey = workbenchReminderSessionKey(signature)
-  mergeLocalWorkbenchReminderItemKeys(itemKeys)
   try {
     if (storageKey) {
       window.localStorage.setItem(storageKey, JSON.stringify({
@@ -2818,7 +2812,6 @@ async function isWorkbenchReminderAcknowledged(signature) {
   try {
     const response = await getWorkbenchReminderAck(signature, itemKeys)
     const data = responseData(response)
-    mergeLocalWorkbenchReminderItemKeys(data?.itemKeys || data?.item_keys || [])
     const acknowledged = Boolean(data?.acknowledged)
     if (acknowledged) markLocalWorkbenchReminderAcknowledged(signature, itemKeys)
     return acknowledged
@@ -3089,7 +3082,7 @@ function processTodoSourceLabel(item = {}) {
   if (item.source === 'design_order') return '设计订单'
   if (item.source === 'quality_work_order') return '待质检工单'
   if (item.source === 'quality_inventory') return '库存质检'
-  if (item.source === 'quality_exception') return '质量异常'
+  if (item.source === 'quality_exception') return '异常待处理'
   if (item.raw?.todoType === 'repair_order') return '整修待办'
   return '工单事项'
 }
@@ -3206,7 +3199,7 @@ function openTodo(item) {
     return
   }
   if (item?.source === 'quality_exception') {
-    navigate({ path: '/scheduling/planning/exception-center', query: { sourceType: 'quality', exceptionId: item.raw?.id } })
+    navigate({ path: '/scheduling/planning/exception-center', query: { exceptionId: item.raw?.id } })
     return
   }
   if (['supplier_order_accept', 'supplier_order_delivery', 'supplier_process_confirm'].includes(item?.source)) {
@@ -3437,7 +3430,7 @@ async function loadWorkbench(options = {}) {
         ? listPartInventory({ pageNum: 1, pageSize: 50, status: 'pending_quality' })
         : Promise.resolve(null),
       showQualityWorkbench.value && canViewQualityException.value
-        ? listProductionException({ sourceType: 'quality', activeOnly: 1, limit: 80 })
+        ? listProductionException({ activeOnly: 1, limit: 80 })
         : Promise.resolve(null),
       showQualityWorkbench.value && canViewPartCheck.value
         ? listPartCheckRecord({ pageNum: 1, pageSize: 20 })
@@ -4340,20 +4333,47 @@ onBeforeUnmount(() => {
 
 .kpi-side {
   display: grid;
-  gap: 7px;
+  grid-template-rows: auto auto minmax(28px, auto);
+  gap: 5px;
   justify-items: end;
-  flex: 0 0 92px;
+  align-content: center;
+  flex: 0 0 clamp(108px, 31%, 148px);
   min-width: 0;
-  padding-left: 16px;
+  max-width: 42%;
+  padding-left: 14px;
   border-left: 1px solid var(--wb-divider);
   color: var(--wb-kpi-side-text);
   font-size: 12px;
+  text-align: right;
 }
 
-.kpi-side strong {
+.kpi-side__label,
+.kpi-side__value,
+.kpi-side__detail {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.kpi-side__label,
+.kpi-side__value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kpi-side__value {
   color: var(--wb-kpi-side-value);
   font-size: 15px;
   line-height: 1;
+}
+
+.kpi-side__detail {
+  display: -webkit-box;
+  overflow: hidden;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .kpi-card--blue .kpi-value {
