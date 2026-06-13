@@ -10,7 +10,6 @@ import httpx
 from backend.app.workflow.scheduling.client import SchedulingApiClient, SchedulingApiError
 
 ORDER_RE = re.compile(r"(?<![A-Za-z0-9_.-])WO[A-Za-z0-9_.-]{4,}(?![A-Za-z0-9_.-])", re.I)
-URGENT_ORDER_RE = re.compile(r"(?<![A-Za-z0-9_.-])\d{4,}-[A-Za-z]\d[A-Za-z0-9_.-]*(?![A-Za-z0-9_.-])", re.I)
 FULL_PART_RE = re.compile(
     r"(?<![A-Za-z0-9_.-])(M\d{6}-P\d+-[A-Za-z0-9][A-Za-z0-9_.-]*)(?![A-Za-z0-9_.-])",
     re.I,
@@ -734,10 +733,7 @@ def _infer_intent(text: str, filters: dict[str, Any]) -> str:
 
 def _extract_order(text: str) -> str:
     match = ORDER_RE.search(text or "")
-    if match:
-        return match.group(0).upper()
-    urgent_match = URGENT_ORDER_RE.search(text or "")
-    return urgent_match.group(0).upper() if urgent_match else ""
+    return match.group(0).upper() if match else ""
 
 
 def _extract_mold(text: str) -> str:

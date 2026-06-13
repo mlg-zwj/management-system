@@ -51,6 +51,18 @@ SUPPORTED_ACTIONS = {
             ("targetStart", "target_start", "start", "startTime", "start_time"),
         ),
     },
+    "create_exception": {
+        "path": "/scheduling/api/exceptions/",
+        "required_groups": (
+            ("machine", "resource", "machineId", "device"),
+        ),
+    },
+    "schedule_urgent_order": {
+        "path": "/scheduling/api/urgent-order/schedule/",
+        "required_groups": (
+            ("order", "orderNo", "workOrderNo", "gongdan_id", "mo_ref"),
+        ),
+    },
 }
 
 
@@ -279,6 +291,10 @@ def _dispatch_action(
         return client.outsource_operation(clean_payload, idempotency_key=idempotency_key)
     if action == "apply_route_adjustment":
         return client.apply_route_adjustment(clean_payload, idempotency_key=idempotency_key)
+    if action == "create_exception":
+        return client.report_exception(clean_payload, idempotency_key=idempotency_key)
+    if action == "schedule_urgent_order":
+        return client.schedule_urgent_order(clean_payload, idempotency_key=idempotency_key)
     return client.move_gantt_item(clean_payload, idempotency_key=idempotency_key)
 
 

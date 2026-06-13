@@ -245,7 +245,7 @@ def test_run_scheduling_query_skill_calls_orders_endpoint(monkeypatch: Any) -> N
     assert captured["token"] == "schedule-token"
     assert captured["params"] == {
         "q": None,
-        "status": None,
+        "status": "unscheduled",
         "order": None,
         "project": None,
         "mold": None,
@@ -253,6 +253,63 @@ def test_run_scheduling_query_skill_calls_orders_endpoint(monkeypatch: Any) -> N
     assert result["status"] == "ok"
     assert result["intent"] == "list_orders"
     assert result["rows"][0]["name"] == "WO202606110001"
+
+
+def test_unscheduled_order_query_keeps_only_not_started_orders(monkeypatch: Any) -> None:
+    def fake_list_orders(self: SchedulingApiClient, **params: Any) -> dict[str, Any]:
+        return {
+            "orders": [
+                {"name": "WO-PENDING", "scheduling_status": "pending"},
+                {"name": "WO-DELAYED", "scheduling_status": "delayed"},
+                {"name": "WO-SCHEDULED", "scheduling_status": "scheduled"},
+                {"name": "WO-COMPLETED", "scheduling_status": "completed"},
+                {"name": "WO-DELAYED-LABEL", "status": 0, "scheduleStatusLabel": "已延期"},
+                {"name": "WO-SCHEDULED-LABEL", "status": 0, "schedule_status_label": "已排产"},
+                {"name": "WO-NOT-STARTED-LABEL", "statusLabel": "未开始"},
+            ],
+            "total": 7,
+        }
+
+    monkeypatch.setattr(SchedulingApiClient, "list_orders", fake_list_orders)
+
+    result = run_scheduling_query_skill(
+        base_url="http://schedule.local",
+        token="schedule-token",
+        question="查看未排产的工单",
+        intent="list_orders",
+    )
+
+    assert {row["name"] for row in result["rows"]} == {"WO-PENDING", "WO-NOT-STARTED-LABEL"}
+    assert result["total"] == 2
+
+
+def test_unscheduled_order_query_sorts_work_orders_by_number(monkeypatch: Any) -> None:
+    def fake_list_orders(self: SchedulingApiClient, **params: Any) -> dict[str, Any]:
+        return {
+            "orders": [
+                {"name": "WO202606130014", "scheduling_status": "pending"},
+                {"name": "WO202606130008", "scheduling_status": "pending"},
+                {"name": "WO202606130009", "scheduling_status": "pending"},
+                {"name": "WO202606130010", "scheduling_status": "pending"},
+            ],
+            "total": 4,
+        }
+
+    monkeypatch.setattr(SchedulingApiClient, "list_orders", fake_list_orders)
+
+    result = run_scheduling_query_skill(
+        base_url="http://schedule.local",
+        token="schedule-token",
+        question="查看未排产的工单",
+        intent="list_orders",
+    )
+
+    assert [row["name"] for row in result["rows"]] == [
+        "WO202606130008",
+        "WO202606130009",
+        "WO202606130010",
+        "WO202606130014",
+    ]
 
 
 def test_part_operations_without_part_uses_order_parts(monkeypatch: Any) -> None:

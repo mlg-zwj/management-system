@@ -354,7 +354,7 @@ SCHEDULING_ORDER_CODE_RE = re.compile(
     re.I,
 )
 SCHEDULING_PREPLAN_SESSION_RE = re.compile(
-    r"(?<![A-Za-z0-9_.-])PP[A-Za-z0-9_.-]{4,}(?![A-Za-z0-9_.-])",
+    r"(?<![A-Za-z0-9_.-])(?:PP[A-Za-z0-9_.-]{4,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![A-Za-z0-9_.-])",
     re.I,
 )
 SCHEDULING_FULL_PART_CODE_RE = re.compile(
@@ -2348,6 +2348,25 @@ class AgentService:
                 },
             )
             return explicit_action
+
+        preflight = self._role_scoped_preflight_route(
+            content,
+            active_role_key=active_role_key,
+            reason="role_scoped_preflight",
+        )
+        if preflight.skill_name:
+            await self._publish(
+                "workflow.skill.routing.completed",
+                snapshot=snapshot,
+                trace_id=trace_id,
+                payload={
+                    "source": preflight.source,
+                    "skillName": preflight.skill_name,
+                    "query": preflight.query,
+                    "error": preflight.error,
+                },
+            )
+            return preflight
 
         if self.llm is None:
             return self._fallback_skill_route(content, reason="llm_not_configured")
@@ -4767,6 +4786,13 @@ class AgentService:
         active_role_key: str | None,
         reason: str,
     ) -> SkillRoutingDecision:
+        if active_role_key == "outsource_manager" and self._fallback_has_outsource_query_intent(content):
+            return SkillRoutingDecision(
+                skill_name="outsource_query",
+                query=self._extract_outsource_query(content),
+                source="fallback",
+                error=reason,
+            )
         if active_role_key == "production_planner" and self._production_planner_should_query_scheduling(content):
             return SkillRoutingDecision(
                 skill_name="scheduling_query",
@@ -4783,42 +4809,9 @@ class AgentService:
             return False
         if normalized in PRODUCTION_PLANNER_SMALLTALK:
             return False
-        if re.search(r"(可下达|下达|生成|创建).{0,8}(工单|生产工单)|(工单|生产工单).{0,8}(可下达|下达|生成|创建)", content):
+        if any(keyword in content for keyword in ("可下达", "哪些工单可下达", "生成生产工单", "生产工单候选")):
             return False
-        explicit_scheduling_markers = (
-            "待排产",
-            "已排产",
-            "未排产",
-            "排产工单",
-            "排产列表",
-            "查询排产",
-            "查看排产",
-            "排产状态",
-            "机台",
-            "设备",
-            "资源",
-            "甘特",
-            "排程",
-            "预排产",
-            "预排",
-            "排产方案",
-            "预案",
-            "进行排产",
-            "开始排产",
-            "安排排产",
-            "做排产",
-            "排一下",
-            "排产一下",
-            "委外建议",
-            "建议委外",
-            "候选供应商",
-            "委外供应商",
-            "工艺调整",
-            "路线调整",
-        )
-        if not any(keyword in content for keyword in explicit_scheduling_markers) and not any(
-            keyword in normalized for keyword in ("machine", "preplan", "route adjustment")
-        ):
+        if any(keyword in content for keyword in ("零件清单", "零件明细", "零件列表")):
             return False
         return self._fallback_has_scheduling_query_intent(content)
 
@@ -4846,7 +4839,7 @@ class AgentService:
             filters["order"] = order_match.group(0).upper()
         preplan_match = SCHEDULING_PREPLAN_SESSION_RE.search(content)
         if preplan_match:
-            filters["preplanSessionId"] = preplan_match.group(0).upper()
+            filters["preplanSessionId"] = preplan_match.group(0)
 
         full_part_match = SCHEDULING_FULL_PART_CODE_RE.search(content)
         if full_part_match:
@@ -5896,6 +5889,7 @@ class AgentService:
             if not rows:
                 rows = self._list_dicts(result.get("tasks"))
             outsource_suggestions = self._list_dicts(result.get("outsourceSuggestions"))
+            machine_assignments = self._list_dicts(result.get("machineAssignments"))
             session_id = (
                 result.get("preplanSessionId")
                 or result.get("sessionId")
@@ -5904,10 +5898,32 @@ class AgentService:
             summary = result.get("summary") if isinstance(result.get("summary"), dict) else {}
             if not summary and isinstance(result.get("riskSummary"), dict):
                 summary = result.get("riskSummary") or {}
+            first_resource = (
+                self._first_non_empty(rows[0], "resource", "machine", "resource_id", "workcenter")
+                if rows
+                else None
+            )
+            if not first_resource and outsource_suggestions:
+                first_resource = self._first_non_empty(
+                    outsource_suggestions[0],
+                    "resource",
+                    "machine",
+                    "resource_id",
+                    "workcenter",
+                )
+            if not first_resource and machine_assignments:
+                first_resource = self._first_non_empty(
+                    machine_assignments[0],
+                    "resource",
+                    "machine",
+                    "resource_id",
+                    "workcenter",
+                )
             return {
                 "scheduling_context": {
                     **self._scheduling_context_from_result_filters(filters),
                     "lastIntent": intent,
+                    "lastMachine": filters.get("machine") or filters.get("resource") or first_resource,
                     "updatedAt": datetime.now(UTC).isoformat(),
                 },
                 "scheduling_preplan": {
@@ -5918,9 +5934,11 @@ class AgentService:
                     or self._first_non_empty(session, "part", "item", "item_id", "part_code"),
                     "mold": filters.get("mold")
                     or self._first_non_empty(session, "mold", "mold_code"),
+                    "resource": filters.get("machine") or filters.get("resource") or first_resource,
                     "summary": summary,
                     "tasks": rows[:50],
                     "outsourceSuggestions": outsource_suggestions[:50],
+                    "machineAssignments": machine_assignments[:50],
                     "updatedAt": datetime.now(UTC).isoformat(),
                 },
             }
@@ -6333,6 +6351,127 @@ class AgentService:
         suffix = "，已在下方卡片展示。" if structured else "。"
         return f"查询到 {total_count} 条{label}{suffix}"
 
+    def _scheduling_next_question_action(
+        self,
+        *,
+        title: str,
+        prompt: str,
+        risk_level: str = "low",
+    ) -> dict[str, Any]:
+        return {
+            "id": f"scheduling-next:{self._stable_hash({'title': title, 'prompt': prompt})}",
+            "title": title,
+            "description": prompt,
+            "actionType": "chat.suggested_question.send",
+            "riskLevel": risk_level,
+            "prompt": prompt,
+        }
+
+    def _scheduling_result_value(self, result: dict[str, Any], *keys: str) -> str:
+        request = result.get("request") if isinstance(result.get("request"), dict) else {}
+        filters = request.get("filters") if isinstance(request.get("filters"), dict) else {}
+        session = result.get("session") if isinstance(result.get("session"), dict) else {}
+        sources = [filters, result, session]
+        rows = self._list_dicts(result.get("rows"))
+        if not rows:
+            rows = self._list_dicts(result.get("tasks"))
+        if not rows:
+            rows = self._list_dicts(result.get("operations"))
+        if not rows:
+            rows = self._list_dicts(result.get("outsourceSuggestions"))
+        if not rows:
+            rows = self._list_dicts(result.get("machineAssignments"))
+        if rows:
+            sources.append(rows[0])
+        for source in sources:
+            value = self._first_non_empty(source, *keys)
+            text = str(value or "").strip()
+            if text and text != "-":
+                return text
+        return ""
+
+    def _scheduling_preplan_session_id(self, result: dict[str, Any]) -> str:
+        session = result.get("session") if isinstance(result.get("session"), dict) else {}
+        return str(
+            result.get("preplanSessionId")
+            or result.get("sessionId")
+            or self._first_non_empty(session, "session_id", "sessionId", "session_code", "sessionCode", "id")
+            or ""
+        ).strip()
+
+    def _scheduling_next_question_ui_actions(self, result: dict[str, Any]) -> list[dict[str, Any]]:
+        if str(result.get("status") or "ok") not in {"ok", "partial"}:
+            return []
+        intent = str(result.get("intent") or "read")
+        order = self._scheduling_result_value(
+            result,
+            "order",
+            "orderNo",
+            "workOrderNo",
+            "gongdan_id",
+            "mo_ref",
+            "name",
+        )
+        resource = self._scheduling_result_value(result, "resource", "machine", "resource_id", "workcenter")
+        preplan_session_id = self._scheduling_preplan_session_id(result)
+        actions: list[dict[str, Any]] = []
+        seen: set[str] = set()
+
+        def add(title: str, prompt: str, risk_level: str = "low") -> None:
+            if not prompt or prompt in seen:
+                return
+            seen.add(prompt)
+            actions.append(
+                self._scheduling_next_question_action(
+                    title=title,
+                    prompt=prompt,
+                    risk_level=risk_level,
+                )
+            )
+
+        if intent == "list_orders":
+            if order:
+                add("查看工单零件", f"查看 {order} 的零件")
+                add("查看工序工时", f"查看 {order} 的工序工时")
+                add("正排预排产", f"给 {order} 做正排预排产", "medium")
+                add("倒排预排产", f"给 {order} 做倒排预排产", "medium")
+        elif intent == "order_parts":
+            if order:
+                add("查看工序工时", f"查看 {order} 的工序工时")
+                add("正排预排产", f"给 {order} 做正排预排产", "medium")
+                add("倒排预排产", f"给 {order} 做倒排预排产", "medium")
+            add("查看机台排程", f"查看 {resource} 的机台排程" if resource else "查看机台排程")
+        elif intent in {"part_operations", "part_processing_status"}:
+            add("查看机台排程", f"查看 {resource} 的机台排程" if resource else "查看机台排程")
+            if order:
+                add("正排预排产", f"给 {order} 做正排预排产", "medium")
+            add("查看甘特图", "查看甘特图")
+        elif intent in {"preplan_preview", "preplan_result"}:
+            if preplan_session_id:
+                add("查看委外建议", f"查看预排产会话 {preplan_session_id} 的委外建议")
+                if intent == "preplan_preview":
+                    add("读取预排结果", f"查看预排产会话 {preplan_session_id} 的预排产结果")
+            else:
+                add("查看委外建议", "查看刚才预排产方案里的委外建议")
+            add("查看甘特图", "查看甘特图")
+            add("查看机台排程", f"查看 {resource} 的机台排程" if resource else "查看机台排程")
+        elif intent in {"outsource_suggestions", "outsource_suppliers"}:
+            if preplan_session_id:
+                add("读取预排结果", f"查看预排产会话 {preplan_session_id} 的预排产结果")
+            add("查看甘特图", "查看甘特图")
+            add("查看机台排程", f"查看 {resource} 的机台排程" if resource else "查看机台排程")
+            if order:
+                add("查看工序工时", f"查看 {order} 的工序工时")
+        elif intent == "machine_schedule":
+            add("查看甘特图", "查看甘特图")
+            add("查看待排产", "看看现在有哪些工单待排产")
+            if order:
+                add("查看工序工时", f"查看 {order} 的工序工时")
+        else:
+            add("查看待排产", "看看现在有哪些工单待排产")
+
+        return actions[:4]
+
     def _scheduling_query_ui_actions(self, result: dict[str, Any]) -> list[dict[str, Any]]:
         if str(result.get("status") or "ok") not in {"ok", "partial"}:
             return []
@@ -6347,17 +6486,18 @@ class AgentService:
                     "actionType": f"scheduling.query.{intent}",
                     "riskLevel": "low",
                 }
-            ]
+            ] + self._scheduling_next_question_ui_actions(result)
         if intent in {"preplan_preview", "preplan_result"}:
+            session_id = self._scheduling_preplan_session_id(result)
             return [
                 {
-                    "id": f"scheduling-preplan-{result.get('sessionId') or 'preview'}",
+                    "id": f"scheduling-preplan-{session_id or 'preview'}",
                     "title": "读取预排产方案",
-                    "description": f"预排产会话：{result.get('sessionId') or '-'}。",
+                    "description": f"预排产会话：{session_id or '-'}。",
                     "actionType": f"scheduling.query.{intent}",
                     "riskLevel": "medium",
                 }
-            ]
+            ] + self._scheduling_next_question_ui_actions(result)
         total = result.get("total") if isinstance(result.get("total"), int) else len(self._list_dicts(result.get("rows")))
         if intent == "preplan_preview":
             risk_level = "medium"
@@ -6376,7 +6516,7 @@ class AgentService:
                 "actionType": f"scheduling.query.{intent}",
                 "riskLevel": risk_level,
             }
-        ]
+        ] + self._scheduling_next_question_ui_actions(result)
 
     def _scheduling_query_interaction(self, result: dict[str, Any]) -> dict[str, Any] | None:
         if str(result.get("status") or "ok") not in {"ok", "partial"}:

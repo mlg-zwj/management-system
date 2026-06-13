@@ -1,9 +1,12 @@
+import re
 from pathlib import Path
 
 
 AGENT_ROOT = Path(__file__).resolve().parents[1]
+AI_RICH_MESSAGE = AGENT_ROOT / "frontend" / "src" / "components" / "AiRichMessage.tsx"
 SESSION_CONVERSATION = AGENT_ROOT / "frontend" / "src" / "components" / "SessionConversation.tsx"
 FRONTEND_API = AGENT_ROOT / "frontend" / "src" / "lib" / "api.ts"
+BACKEND_SERVICE = AGENT_ROOT / "backend" / "app" / "agent" / "service.py"
 
 
 def test_scheduling_order_parts_intent_is_deterministic_entry() -> None:
@@ -25,3 +28,175 @@ def test_scheduling_order_parts_frontend_uses_read_only_parts_endpoint() -> None
     assert "export async function listEmbeddedSchedulingOrderParts" in source
     assert "/scheduling/api/order-scheduling/parts/?order=" in source
     assert "method: \"GET\"" in source
+
+
+def test_scheduling_urgent_order_view_is_supported_after_intent_match() -> None:
+    source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    assert 'return "urgent_order"' in source
+    assert 'view !== "urgent_order"' in source
+    assert 'view === "urgent_order"' in source
+    assert 'readOnly: "1",' in source
+
+    urgent_query = source.split('view === "gantt"', 1)[1].split('const message =', 1)[0]
+    urgent_branch = urgent_query.rsplit(': {', 1)[-1]
+    assert 'readOnly: "1"' not in urgent_branch
+
+
+def test_scheduling_suggested_question_ui_action_prompt_is_preserved() -> None:
+    rich_source = AI_RICH_MESSAGE.read_text(encoding="utf-8")
+    conversation_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    assert "prompt?: string | null;" in rich_source
+
+    normalize_block = conversation_source.split("function normalizeUiActions", 1)[1].split(
+        "function normalizeMessageWidgets",
+        1,
+    )[0]
+    assert re.search(r"prompt\s*:\s*getString\([^)]*action\.prompt", normalize_block)
+
+
+def test_scheduling_suggested_question_action_type_exists() -> None:
+    rich_source = AI_RICH_MESSAGE.read_text(encoding="utf-8")
+    backend_source = BACKEND_SERVICE.read_text(encoding="utf-8")
+
+    assert 'action.actionType === "chat.suggested_question.send"' in rich_source
+    assert re.search(r'"actionType"\s*:\s*"chat\.suggested_question\.send"', backend_source)
+
+
+def test_session_conversation_queues_suggested_question_prompt() -> None:
+    source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    assert "onUiActionClick=" in source
+    assert "chat.suggested_question.send" in source
+    assert re.search(r"queuePreparedMessage\(\s*action\.prompt", source)
+
+
+def test_scheduling_suggested_questions_render_as_compact_guidance() -> None:
+    rich_source = AI_RICH_MESSAGE.read_text(encoding="utf-8")
+    style_source = (AGENT_ROOT / "frontend" / "src" / "app" / "globals.css").read_text(encoding="utf-8")
+
+    assert "下一步建议" in rich_source
+    assert "ai-suggested-question-chip" in rich_source
+    assert ".ai-suggested-question-list" in style_source
+    assert "flex-wrap: wrap;" in style_source
+
+
+def test_scheduling_suggested_question_shortcuts_cover_phase_one_topics() -> None:
+    source = BACKEND_SERVICE.read_text(encoding="utf-8")
+
+    for phrase in ["待排产", "工单零件", "工序工时", "预排产", "委外建议", "甘特图", "机台排程"]:
+        assert phrase in source
+
+
+def test_scheduling_preplan_preview_and_result_suggest_safe_next_questions() -> None:
+    source = BACKEND_SERVICE.read_text(encoding="utf-8")
+
+    next_question_block = source.split("def _scheduling_next_question_ui_actions", 1)[1].split(
+        "def _scheduling_query_ui_actions",
+        1,
+    )[0]
+    preplan_block = next_question_block.split('elif intent in {"preplan_preview", "preplan_result"}:', 1)[1].split(
+        'elif intent in {"outsource_suggestions", "outsource_suppliers"}:',
+        1,
+    )[0]
+
+    assert "查看委外建议" in preplan_block
+    assert "preplan_session_id" in preplan_block
+    assert "查看甘特图" in preplan_block
+    assert "查看机台排程" in preplan_block
+    assert "if resource else" in preplan_block
+    assert preplan_block.count("add(") >= 3
+
+    for unsafe_phrase in [
+        "scheduling.formal_schedule.confirm",
+        "scheduling.batch_schedule.confirm",
+        "formal_schedule",
+        "batch_schedule",
+        "正式排产",
+        "确认正式",
+        "执行正式",
+        "直接执行",
+    ]:
+        assert unsafe_phrase not in preplan_block
+
+
+def test_scheduling_preplan_ui_actions_keep_session_and_append_suggestions() -> None:
+    source = BACKEND_SERVICE.read_text(encoding="utf-8")
+
+    query_actions_source = source.split("def _scheduling_query_ui_actions", 1)[1].split(
+        "def _scheduling_query_interaction",
+        1,
+    )[0]
+    ui_action_block = query_actions_source.split('if intent in {"preplan_preview", "preplan_result"}:', 1)[1].split(
+        "total =",
+        1,
+    )[0]
+    session_id_helper = source.split("def _scheduling_preplan_session_id", 1)[1].split(
+        "def _scheduling_next_question_ui_actions",
+        1,
+    )[0]
+    assert 'result.get("preplanSessionId")' in session_id_helper
+    assert 'result.get("sessionId")' in session_id_helper
+    assert "session_id = self._scheduling_preplan_session_id(result)" in ui_action_block
+    assert '"actionType": f"scheduling.query.{intent}"' in ui_action_block
+    assert '"riskLevel": "medium"' in ui_action_block
+    assert "] + self._scheduling_next_question_ui_actions(result)" in ui_action_block
+
+    assert 'if intent == "preplan_result" and not str(structured_filters.get("preplanSessionId")' in source
+    assert 'structured_filters = {**structured_filters, "preplanSessionId": session_id}' in source
+    assert 'if intent == "outsource_suggestions" and not (' in source
+    assert 'next_filters["preplanSessionId"] = str(session_id)' in source
+
+
+def test_scheduling_preplan_widget_suggestions_are_merged_on_frontend() -> None:
+    source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    frontend_preplan_block = source.split('messageHasWidgetType(message, ["scheduling.preplan.preview"])', 1)[1].split(
+        'messageHasWidgetType(message, ["scheduling.outsource.suggestion"])',
+        1,
+    )[0]
+    assert "查看委外建议" in frontend_preplan_block
+    assert "查看甘特图" in frontend_preplan_block
+    assert "查看机台排程" in frontend_preplan_block
+    assert "if (resource)" in frontend_preplan_block
+
+    merge_block = source.split("function mergeUiActionsWithSuggestions", 1)[1].split(
+        "function normalizeInteraction",
+        1,
+    )[0]
+    assert "const suggestions = schedulingSuggestedQuestionActions(message);" in merge_block
+    assert "for (const action of [...existing, ...suggestions])" in merge_block
+    assert "seen.has(key)" in merge_block
+
+
+def test_role_context_participates_in_frontend_session_isolation() -> None:
+    source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+    role_block = source.split("const roleResidentKey = useMemo", 1)[1].split(
+        "const routeRoleResidentKey = useMemo",
+        1,
+    )[0]
+
+    assert "sessionState?.roleResidentKey" in role_block
+    assert "sessionState?.roleContextKey" in role_block
+    assert "sessionState?.agent_profile" in role_block
+    assert "activeRole?.key" in role_block
+    assert 'const schedulingInlineToolsEnabled = effectiveRoleResidentKey === "production_planner";' in source
+    assert "schedulingInlineToolsEnabled && embeddedOutsourceSuggestionIntent(cleanContent)" in source
+
+    session_page = (AGENT_ROOT / "frontend" / "src" / "app" / "session" / "[id]" / "page.tsx").read_text(
+        encoding="utf-8",
+    )
+    assert "function sessionBoundRoleKey" in session_page
+    assert "currentRole && currentRole !== routeRoleResidentKey" in session_page
+    assert "不能用新的角色入口继续复用" in session_page
+
+
+def test_scheduling_list_orders_does_not_suggest_same_query_again() -> None:
+    source = BACKEND_SERVICE.read_text(encoding="utf-8")
+
+    list_orders_block = source.split('if intent == "list_orders":', 1)[1].split('elif intent == "order_parts":', 1)[0]
+
+    assert "看看现在有哪些工单待排产" not in list_orders_block
+    assert "查看工单零件" in list_orders_block
+    assert "查看工序工时" in list_orders_block

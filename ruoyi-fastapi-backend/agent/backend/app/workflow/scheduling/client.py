@@ -138,6 +138,61 @@ class SchedulingApiClient:
             timeout=self.write_timeout,
         )
 
+    def get_monitor_data(self, **params: Any) -> dict[str, Any]:
+        return self._request("GET", "/scheduling/api/monitor/data/", params=_clean(params))
+
+    def get_urgent_orders(self, **params: Any) -> dict[str, Any]:
+        return self._request("GET", "/scheduling/api/urgent-orders/", params=_clean(params))
+
+    def analyze_insertion_impact(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/scheduling/api/insertion-impact/",
+            json=_clean(payload),
+            timeout=self.write_timeout,
+        )
+
+    def schedule_urgent_order(
+        self,
+        payload: dict[str, Any],
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/scheduling/api/urgent-order/schedule/",
+            json=_clean(payload),
+            headers=_idempotency_headers(idempotency_key),
+            timeout=self.write_timeout,
+        )
+
+    def list_exceptions(self, **params: Any) -> dict[str, Any]:
+        return self._request("GET", "/scheduling/api/exceptions/", params=_clean(params))
+
+    def report_exception(
+        self,
+        payload: dict[str, Any],
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/scheduling/api/exceptions/",
+            json=_clean(payload),
+            headers=_idempotency_headers(idempotency_key),
+            timeout=self.write_timeout,
+        )
+
+    def get_machine_schedule_detail(self, **params: Any) -> dict[str, Any]:
+        return self._request("GET", "/scheduling/api/machine-schedule/detail/", params=_clean(params))
+
+    def list_business_molds(self, **params: Any) -> dict[str, Any]:
+        return self._request("GET", "/scheduling/api/business/molds/", params=_clean(params))
+
+    def list_business_tasks(self, **params: Any) -> dict[str, Any]:
+        return self._request("GET", "/scheduling/api/business/tasks/", params=_clean(params))
+
+    def list_business_parts(self, **params: Any) -> dict[str, Any]:
+        return self._request("GET", "/scheduling/api/business/parts/", params=_clean(params))
+
     def _request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
         headers = dict(kwargs.pop("headers", {}) or {})
         idempotency_key = str(kwargs.pop("idempotency_key", "") or "").strip()

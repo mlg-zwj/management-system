@@ -1460,7 +1460,6 @@ function embeddedSchedulingErrorMessage(body: string, status: number): string {
   }
   return message;
 }
-
 export async function listEmbeddedSchedulingOrders(): Promise<string[]> {
   const response = await requestEmbeddedSchedulingJson<EmbeddedSchedulingOrdersResponse>(
     "/scheduling/api/order-scheduling/orders/",
