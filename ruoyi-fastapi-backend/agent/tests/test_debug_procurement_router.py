@@ -58,7 +58,7 @@ def test_debug_award_payload_uses_default_misumi_supplier() -> None:
     )
 
     assert payload["externalOrderId"] == "DEBUG-AWARD-11111111"
-    assert payload["replyTimeoutMinutes"] == 10
+    assert payload["replyTimeoutMinutes"] == 30
     assert payload["selectedSuppliers"][0]["externalSupplierId"] == 920210
     assert payload["selectedSuppliers"][0]["supplierCode"] == "S03.0071"
 

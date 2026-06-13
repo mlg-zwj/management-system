@@ -127,6 +127,7 @@ async def confirm_purchase_workbench_split(
         assignments=body.assignments,
         operator_id=current_user.user.user_id,
         operator_name=current_user.user.nick_name or getattr(current_user.user, 'user_name', None),
+        auto_route=body.autoRoute,
     )
     logger.info('Confirm purchase workbench split successfully')
     routed_count = len([item for item in result.auto_route_results if item.status == 'routed'])

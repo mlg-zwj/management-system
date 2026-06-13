@@ -117,7 +117,7 @@ class SupplierShipmentBody(BaseModel):
 
 
 class SupplierTimeoutBody(BaseModel):
-    timeoutMinutes: int = Field(default=10, ge=1, le=1440)
+    timeoutMinutes: int = Field(default=30, ge=1, le=1440)
 
 
 @router.get("/suppliers")

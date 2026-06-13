@@ -48,7 +48,7 @@ class DebugQuoteTaskBody(BaseModel):
 class DebugAwardBody(BaseModel):
     scenario: str = "m250231-p4-hardware"
     externalOrderId: str | None = None
-    replyTimeoutMinutes: int = Field(default=10, ge=1, le=1440)
+    replyTimeoutMinutes: int = Field(default=30, ge=1, le=1440)
     supplierExternalId: int | None = 920210
     supplierCode: str | None = "S03.0071"
     supplierName: str | None = "米思米（中国）精密机械贸易有限公司"

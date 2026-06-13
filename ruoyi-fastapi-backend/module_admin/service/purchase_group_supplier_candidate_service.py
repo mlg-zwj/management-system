@@ -136,9 +136,15 @@ class PurchaseGroupSupplierCandidateService:
         detail_ids: list[int],
         operator_id: int | None,
     ):
+        request_id = cls._optional_int(cls._get_group_value(group, "request_id"))
+        split_group_id = cls._optional_int(cls._get_group_value(group, "id"))
+        if request_id is None:
+            raise ValueError("拆单组缺少 request_id，不能生成候选供应商。")
+        if split_group_id is None:
+            raise ValueError("拆单组缺少 id，不能生成候选供应商。")
         return {
-            "request_id": int(cls._get_group_value(group, "request_id")),
-            "split_group_id": int(cls._get_group_value(group, "id")),
+            "request_id": request_id,
+            "split_group_id": split_group_id,
             "group_uid": cls._get_group_value(group, "group_uid"),
             "biz_type": cls._get_group_value(group, "biz_type"),
             "category_name": cls._get_group_value(group, "category_name"),

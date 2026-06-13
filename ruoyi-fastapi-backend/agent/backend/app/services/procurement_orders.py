@@ -44,7 +44,7 @@ ACTIVE_SUPPLIER_ORDER_STATUSES = {
     "submitted_to_erp",
     "expired",
 }
-PRICED_REPLY_TIMEOUT_MINUTES = 10
+PRICED_REPLY_TIMEOUT_MINUTES = 30
 DEFAULT_QUOTE_TTL_HOURS = 24
 NIL_UUID = UUID("00000000-0000-0000-0000-000000000000")
 
@@ -2281,7 +2281,7 @@ async def _apply_timeout_to_order(
         assignment=assignment,
         event_type="supplier_reply_timeout",
         order_status="supplier_timeout_pending_backend_decision",
-        message="供应商超过 10 分钟未回复，等待后端判断继续等待还是切到下一家。",
+        message=f"供应商超过 {timeout_minutes} 分钟未回复，等待后端判断继续等待还是切到下一家。",
         now=now,
         timeout_minutes=timeout_minutes,
     )

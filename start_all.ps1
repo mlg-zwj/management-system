@@ -393,6 +393,7 @@ $caiGouEnv = @{
     PROCUREMENT_CALLBACK_ACCEPTANCE_PATH = '/api/agent/procurement/order-acceptance'
     PROCUREMENT_CALLBACK_EXCEPTION_PATH = '/api/agent/procurement/exceptions'
     PROCUREMENT_CALLBACK_FOLLOWUP_PATH = '/api/agent/procurement/followups'
+    PROCUREMENT_DEFAULT_ACCEPTANCE_TIMEOUT_MINUTES = '30'
     PROCUREMENT_AI_ADMIN_TOKEN = $ProcurementAiAdminToken
     PROCUREMENT_AGENT_CALLBACK_TOKEN = $ProcurementAiAdminToken
 }
