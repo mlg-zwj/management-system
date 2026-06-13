@@ -159,7 +159,8 @@ class DesignUploadParseService:
         if db is not None and mold_code and preview_rows:
             duplicate_context = await cls._get_duplicate_upload_context(db, sheet_type, mold_code, preview_rows)
             if duplicate_context.get("isDuplicate"):
-                errors.append(f"duplicate upload: {duplicate_context.get('requestNo')}")
+                duplicate_no = str(duplicate_context.get("requestNo") or "").strip()
+                errors.append(f"duplicate upload: {duplicate_no}" if duplicate_no else "duplicate upload")
 
         total_quantity = cls._calculate_total_quantity(preview_rows)
         line_count = cls._calculate_line_count(preview_rows)
@@ -899,6 +900,7 @@ class DesignUploadParseService:
                 select(
                     DesignOrderDraft.id,
                     DesignOrderDraft.draft_no,
+                    DesignOrderDraft.converted_request_no,
                     DesignOrderDraft.mold_code,
                     DesignOrderDraft.parsed_payload_json,
                 )
@@ -919,7 +921,8 @@ class DesignUploadParseService:
                 continue
             historical_mold_code = cls._normalize_text(getattr(draft_row, "mold_code", None) or mold_code or "")
             if current_fingerprint == cls._build_upload_fingerprint(sheet_type, historical_mold_code, historical_rows):
-                return {"isDuplicate": True, "requestNo": draft_row.draft_no}
+                request_no = getattr(draft_row, "converted_request_no", None) or getattr(draft_row, "draft_no", None)
+                return {"isDuplicate": True, "requestNo": request_no}
 
         request_rows = (
             await execute(

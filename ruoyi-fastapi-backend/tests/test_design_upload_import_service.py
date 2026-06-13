@@ -1,7 +1,6 @@
 import sys
 import types
 import unittest
-import json
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -161,14 +160,8 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
             AsyncMock(return_value=None),
         )
         self.part_lookup_mock = self.part_lookup_patch.start()
-        self.draft_no_patch = patch(
-            "module_admin.service.design_upload_import_service.DesignOrderDraftDao.generate_draft_no",
-            AsyncMock(return_value="DOD202605060001"),
-        )
-        self.draft_no_mock = self.draft_no_patch.start()
 
     async def asyncTearDown(self):
-        self.draft_no_patch.stop()
         self.part_lookup_patch.stop()
         self.mold_lookup_patch.stop()
         self.material_resolver_patch.stop()
@@ -209,11 +202,17 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(identity["material_token"], "Cr12MoV")
         self.assertTrue(identity["inventory_identity_key"].startswith("mold:MOLD-001|part:DIE-01|material:CR12MOV"))
 
-    async def test_confirm_import_creates_design_order_draft_only(self):
+    async def test_confirm_import_creates_purchase_request_and_returns_request_no(self):
         db = FakeDb()
         session = SimpleNamespace(file_name="material.xlsx", status="parsed")
 
-        with patch.object(DesignUploadImportService, "_load_session", AsyncMock(return_value=session)):
+        with (
+            patch.object(DesignUploadImportService, "_load_session", AsyncMock(return_value=session)),
+            patch(
+                "module_admin.service.design_upload_import_service.PurchaseRequestService.generate_request_no",
+                AsyncMock(return_value="PR202605060001"),
+            ),
+        ):
             result = await DesignUploadImportService.confirm_import_services(
                 db=db,
                 session_id=12,
@@ -235,17 +234,21 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 expected_date="2026-06-05",
             )
 
-        self.assertEqual(result["draftNo"], "DOD202605060001")
-        self.assertNotIn("requestNo", result)
-        self.assertEqual(len(db.added), 1)
-        draft = db.added[0]
-        self.assertEqual(draft.__class__.__name__, "DesignOrderDraft")
-        self.assertEqual(draft.status, "pending")
-        self.assertEqual(draft.mold_code, "M260013-P3")
-        self.assertEqual(draft.sheet_type, "steel")
-        self.assertEqual(draft.expected_date.strftime("%Y-%m-%d"), "2026-06-05")
-        rows = json.loads(draft.parsed_payload_json)
-        self.assertEqual(rows[0]["item_code_full"], "U1-01")
+        self.assertEqual(result["requestId"], 1001)
+        self.assertEqual(result["requestNo"], "PR202605060001")
+        self.assertEqual(result["createdMode"], "new_request")
+        self.assertNotIn("draftNo", result)
+        self.assertEqual(len(db.added), 2)
+        request = db.added[0]
+        detail = db.added[1]
+        self.assertEqual(request.__class__.__name__, "PurchaseRequest")
+        self.assertEqual(request.request_no, "PR202605060001")
+        self.assertEqual(request.approval_status, "design_pending")
+        self.assertEqual(request.current_stage_code, "approval_confirm")
+        self.assertEqual(request.expected_date.strftime("%Y-%m-%d"), "2026-06-05")
+        self.assertEqual(detail.request_id, 1001)
+        self.assertEqual(detail.request_no, "PR202605060001")
+        self.assertEqual(detail.material_no, "U1-01")
         self.assertEqual(session.status, "imported")
         db.commit.assert_awaited_once()
 

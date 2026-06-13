@@ -45,6 +45,7 @@ class PurchaseOrderDaoTestCase(unittest.IsolatedAsyncioTestCase):
             deliveryQuantity=3,
             arrivalConfirmedQuantity=1,
             inboundQuantity=0,
+            supplierReturnQuantity=1,
             factoryDeliveryQuantity=3,
             factoryArrivalQuantity=1,
             factoryInboundQuantity=0,
@@ -74,6 +75,7 @@ class PurchaseOrderDaoTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('delivery_quantity', created_payload)
         self.assertNotIn('arrival_confirmed_quantity', created_payload)
         self.assertNotIn('inbound_quantity', created_payload)
+        self.assertNotIn('supplier_return_quantity', created_payload)
         self.assertNotIn('factory_delivery_quantity', created_payload)
         self.assertNotIn('factory_arrival_quantity', created_payload)
         self.assertNotIn('factory_inbound_quantity', created_payload)
@@ -149,6 +151,7 @@ class PurchaseOrderDaoTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_get_purchase_order_list_applies_request_id_filter(self):
         query_object = SimpleNamespace(
             order_no=None,
+            mold_no=None,
             partner_id=None,
             receive_mode=None,
             receive_party_id=None,

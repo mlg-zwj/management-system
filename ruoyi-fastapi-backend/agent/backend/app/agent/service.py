@@ -3767,23 +3767,34 @@ class AgentService:
         file_name = self._design_import_display_filename(state)
         if state.get("canImport"):
             return f"设计文件 {file_name} 已解析完成，可提交采购申请。"
-        duplicate_request_no = self._duplicate_design_upload_request_no(errors)
-        if duplicate_request_no:
+        duplicate_record = self._duplicate_design_upload_record(errors)
+        if duplicate_record:
+            duplicate_label, duplicate_no = duplicate_record
+            duplicate_suffix = f"：{duplicate_no}" if duplicate_no else ""
             return (
                 f"设计文件 {file_name} 检测到重复上传，"
-                f"已存在采购申请：{duplicate_request_no}，请勿重复提交。"
+                f"已存在{duplicate_label}{duplicate_suffix}，请勿重复提交。"
             )
         error_text = "；".join(str(error) for error in errors[:3])
         suffix = f"：{error_text}" if error_text else ""
         return f"设计文件 {file_name} 已解析，但存在 {len(errors)} 个异常{suffix}。请修正后再上传。"
 
-    def _duplicate_design_upload_request_no(self, errors: list[Any]) -> str | None:
+    def _duplicate_design_upload_record(self, errors: list[Any]) -> tuple[str, str] | None:
         for error in errors:
             text = str(error)
             if "duplicate upload" not in text.lower():
                 continue
             match = re.search(r"\bPR[A-Za-z0-9_.-]+\b", text)
-            return match.group(0) if match else "-"
+            if match:
+                return "采购申请", match.group(0)
+            match = re.search(r"\bDOD[A-Za-z0-9_.-]+\b", text)
+            if match:
+                return "设计草稿", match.group(0)
+            _, _, suffix = text.partition(":")
+            duplicate_no = suffix.strip()
+            if duplicate_no and duplicate_no.lower() not in {"none", "null", "-"}:
+                return "上传记录", duplicate_no
+            return "相同上传记录", ""
         return None
 
     def _design_import_imported_message(self, state: dict[str, Any]) -> str:
