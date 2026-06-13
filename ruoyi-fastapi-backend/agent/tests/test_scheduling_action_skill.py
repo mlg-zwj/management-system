@@ -109,6 +109,16 @@ def _scheduling_action_module() -> Any:
             "/scheduling/api/gantt/move/",
             {"ganttItemId": "G-1", "targetStart": "2026-06-13T08:00:00+08:00"},
         ),
+        (
+            "report_exception",
+            "/scheduling/api/exceptions/",
+            {"machine": "CNC04", "durationHours": 2, "reason": "故障"},
+        ),
+        (
+            "schedule_urgent_order",
+            "/scheduling/api/urgent-order/schedule/",
+            {"order": "WO202606120001", "reason": "客户急单"},
+        ),
     ],
 )
 def test_scheduling_client_write_methods_pass_idempotency_key(
@@ -242,6 +252,25 @@ def test_scheduling_action_requires_confirmation_before_write(monkeypatch: Any) 
                 "targetStart": "2026-06-13T08:00:00+08:00",
             },
             "schedule:gantt:G-1:20260613T080000",
+        ),
+        (
+            "create_exception",
+            "report_exception",
+            {
+                "machine": "CNC04",
+                "durationHours": 2,
+                "reason": "故障",
+            },
+            "schedule:exception:CNC04:20260613",
+        ),
+        (
+            "schedule_urgent_order",
+            "schedule_urgent_order",
+            {
+                "order": "WO202606120001",
+                "reason": "客户急单",
+            },
+            "schedule:urgent:WO202606120001",
         ),
     ],
 )
@@ -739,3 +768,110 @@ def test_agent_scheduling_interaction_confirmed_returns_result_card(
     message = assistant_events[-1].payload
     assert message["widgets"][0]["type"] == "scheduling.formal.result"
     assert message["widgets"][0]["sections"][0]["rows"][0]["operation"] == "CNC"
+
+
+def test_agent_urgent_order_interaction_confirmed_dispatches_action(monkeypatch: Any) -> None:
+    snapshot = _planner_snapshot()
+    event_bus = _FakeEventBus()
+    service = AgentService(_FakeSessionState(snapshot), event_bus)
+    captured: dict[str, Any] = {}
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.get_settings",
+        lambda: SimpleNamespace(
+            scheduling_base_url="http://schedule.local",
+            scheduling_api_token="schedule-token",
+            scheduling_timeout_seconds=15.0,
+            scheduling_write_timeout_seconds=180.0,
+        ),
+    )
+
+    def fake_action(**kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        return {
+            "status": "ok",
+            "action": "schedule_urgent_order",
+            "result": {"order": "WO202606120001", "scheduled_count": 1},
+            "rows": [{"order": "WO202606120001", "status": "scheduled"}],
+            "total": 1,
+        }
+
+    monkeypatch.setattr("backend.app.agent.service.run_scheduling_action_skill", fake_action, raising=False)
+
+    response = _run(
+        service.submit_scheduling_interaction(
+            snapshot=snapshot,
+            trace_id="trace-urgent-confirmed",
+            payload={
+                "actionType": "scheduling.urgent.schedule.confirm",
+                "confirmed": True,
+                "values": {
+                    "order": "WO202606120001",
+                    "reason": "客户急单",
+                    "idempotencyKey": "schedule:urgent:WO202606120001",
+                },
+            },
+        )
+    )
+
+    assert response.decision == "scheduling.action.schedule_urgent_order"
+    assert captured["action"] == "schedule_urgent_order"
+    assert captured["payload"]["order"] == "WO202606120001"
+    assert captured["payload"]["reason"] == "客户急单"
+    assert captured["idempotency_key"] == "schedule:urgent:WO202606120001"
+    assistant_events = [event for event in event_bus.events if event.type == "message.assistant.created"]
+    assert assistant_events[-1].payload["widgets"][0]["type"] == "scheduling.urgent.result"
+
+
+def test_agent_exception_interaction_confirmed_dispatches_action(monkeypatch: Any) -> None:
+    snapshot = _planner_snapshot()
+    event_bus = _FakeEventBus()
+    service = AgentService(_FakeSessionState(snapshot), event_bus)
+    captured: dict[str, Any] = {}
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.get_settings",
+        lambda: SimpleNamespace(
+            scheduling_base_url="http://schedule.local",
+            scheduling_api_token="schedule-token",
+            scheduling_timeout_seconds=15.0,
+            scheduling_write_timeout_seconds=180.0,
+        ),
+    )
+
+    def fake_action(**kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        return {
+            "status": "ok",
+            "action": "create_exception",
+            "result": {"machine": "CNC04", "status": "open"},
+            "rows": [{"machine": "CNC04", "status": "open", "reason": "故障"}],
+            "total": 1,
+        }
+
+    monkeypatch.setattr("backend.app.agent.service.run_scheduling_action_skill", fake_action, raising=False)
+
+    response = _run(
+        service.submit_scheduling_interaction(
+            snapshot=snapshot,
+            trace_id="trace-exception-confirmed",
+            payload={
+                "actionType": "scheduling.exception.create.confirm",
+                "confirmed": True,
+                "values": {
+                    "machine": "CNC04",
+                    "durationHours": 2,
+                    "reason": "故障",
+                    "idempotencyKey": "schedule:exception:CNC04:20260613",
+                },
+            },
+        )
+    )
+
+    assert response.decision == "scheduling.action.create_exception"
+    assert captured["action"] == "create_exception"
+    assert captured["payload"]["machine"] == "CNC04"
+    assert captured["payload"]["durationHours"] == 2
+    assert captured["idempotency_key"] == "schedule:exception:CNC04:20260613"
+    assistant_events = [event for event in event_bus.events if event.type == "message.assistant.created"]
+    assert assistant_events[-1].payload["widgets"][0]["type"] == "scheduling.exception.result"

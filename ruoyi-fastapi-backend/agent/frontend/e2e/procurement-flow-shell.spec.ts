@@ -28,6 +28,8 @@ class ProcurementMockApi {
   private server: http.Server | null = null;
   private nextSeq = 1;
   uploadBodies: string[] = [];
+  sessionBodies: Record<string, unknown>[] = [];
+  moldZipUploadSessionIds: string[] = [];
   messageBodies: Record<string, unknown>[] = [];
   approvalActions: Record<string, unknown>[] = [];
   buyerTaskPublishBodies: Record<string, unknown>[] = [];
@@ -104,6 +106,7 @@ class ProcurementMockApi {
 
     if (request.method === "POST" && url.pathname === "/api/sessions") {
       const body = await this.readJson(request);
+      this.sessionBodies.push(body);
       const sessionId = "created-chat-e2e";
       const roleContextKey = typeof body.roleContextKey === "string" ? body.roleContextKey : "";
       const session = sessionFixture(sessionId, roleContextKey || "purchase_user", {
@@ -172,6 +175,86 @@ class ProcurementMockApi {
     if (request.method === "POST" && sessionId && url.pathname === `/api/sessions/${sessionId}/procurement/design-upload/parse`) {
       this.uploadBodies.push((await this.readBody(request)).toString("utf8"));
       this.json(response, this.agentResponse(sessionId, "design-upload.parse"));
+      return;
+    }
+
+    if (request.method === "POST" && sessionId && url.pathname === `/api/sessions/${sessionId}/production/mold-zip/import`) {
+      await this.readBody(request);
+      this.moldZipUploadSessionIds.push(sessionId);
+      this.json(response, {
+        taskId: "mold-zip-task-e2e",
+        status: "pending",
+        currentStage: "pending",
+        zipFileName: "M250238-P4.zip",
+      });
+      return;
+    }
+
+    if (request.method === "GET" && sessionId && url.pathname === `/api/sessions/${sessionId}/production/work-orders/candidates`) {
+      this.json(response, {
+        data: [
+          {
+            partId: 101,
+            projectNo: "M250238",
+            moldId: 201,
+            moldNo: "M250238-P4",
+            partNo: "P4-001",
+            partName: "下模板",
+            partQuantity: 1,
+            remainingQuantity: 1,
+            processName: "CNC",
+            operationCount: 3,
+            bomVersion: "BOM-1",
+            bomCount: 8,
+            shortageItemCount: 0,
+            ncProgramStatus: "ready",
+            ncProgramStatusLabel: "已就绪",
+            selectable: true,
+            blockReason: "",
+            simulatedPlanQuantity: 1,
+          },
+          {
+            partId: 102,
+            projectNo: "M250238",
+            moldId: 201,
+            moldNo: "M250238-P4",
+            partNo: "P4-002",
+            partName: "上模板",
+            partQuantity: 1,
+            remainingQuantity: 1,
+            processName: "CNC",
+            operationCount: 2,
+            bomVersion: "BOM-1",
+            bomCount: 5,
+            shortageItemCount: 0,
+            ncProgramStatus: "ready",
+            ncProgramStatusLabel: "已就绪",
+            selectable: true,
+            blockReason: "",
+            simulatedPlanQuantity: 1,
+          },
+          {
+            partId: 103,
+            projectNo: "M250238",
+            moldId: 201,
+            moldNo: "M250238-P4",
+            partNo: "P4-003",
+            partName: "冲头",
+            partQuantity: 1,
+            remainingQuantity: 1,
+            processName: "磨床",
+            operationCount: 1,
+            bomVersion: "BOM-1",
+            bomCount: 2,
+            shortageItemCount: 0,
+            ncProgramStatus: "ready",
+            ncProgramStatusLabel: "已就绪",
+            selectable: true,
+            blockReason: "",
+            simulatedPlanQuantity: 1,
+          },
+        ],
+      });
       return;
     }
 
@@ -525,6 +608,14 @@ test.describe("ERP 当前状态轻量审批壳", () => {
         ],
       }),
     );
+    mockApi.setSession(
+      sessionFixture("production-planner-e2e", "production_planner", {
+        sessionKind: "chat",
+        roleContextKey: "production_planner",
+        roleContextLabel: "排产人员",
+        messages: [],
+      }),
+    );
     await mockApi.start();
   });
 
@@ -550,8 +641,8 @@ test.describe("ERP 当前状态轻量审批壳", () => {
   test("设计人员只显示设计上传能力，并通过 Agent 代理上传料单类型", async ({ page }) => {
     await gotoRoleSession(page.goto.bind(page), "design-user-e2e", "design_user");
 
-    await expect(page.getByPlaceholder("可上传五金/钢料料单，也可以输入设计侧补充说明...")).toBeVisible();
-    await expect(page.getByRole("radiogroup", { name: "设计上传料单类型" })).toBeVisible();
+    await expect(page.getByPlaceholder("可上传五金/钢料料单或修模改模图纸，也可以输入设计侧补充说明...")).toBeVisible();
+    await expect(page.getByRole("radiogroup", { name: "设计上传类型" })).toBeVisible();
     await expect(page.getByRole("radio", { name: "五金" })).toHaveAttribute("aria-checked", "true");
     await expect(page.locator(".approval-current-panel")).toHaveCount(0);
 
@@ -570,6 +661,41 @@ test.describe("ERP 当前状态轻量审批壳", () => {
     await expect.poll(() => mockApi.uploadBodies.length).toBe(1);
     expect(mockApi.uploadBodies[0]).toContain('name="sheetType"');
     expect(mockApi.uploadBodies[0]).toContain("steel");
+  });
+
+  test("排产入口上传模具 ZIP 时创建本次新会话，不进入常驻历史对话", async ({ page }) => {
+    await page.goto("/chat?embedded=erp&token=e2e-token&roleResident=production_planner&roleLabel=排产人员&roleTitle=排产人员AI对话");
+
+    await expect(page.getByPlaceholder("可直接上传模具 ZIP，也可以输入排产问题...")).toBeVisible();
+
+    const chooserPromise = page.waitForEvent("filechooser");
+    await page.getByLabel("上传模具 ZIP").click();
+    const chooser = await chooserPromise;
+    await chooser.setFiles({
+      name: "M250238-P4.zip",
+      mimeType: "application/zip",
+      buffer: Buffer.from("e2e-mold-zip"),
+    });
+
+    await expect.poll(() => mockApi.moldZipUploadSessionIds).toEqual(["created-chat-e2e"]);
+    await expect(page).toHaveURL(/\/session\/created-chat-e2e\?.*embedded=erp/);
+    expect(mockApi.sessionBodies[0]).toEqual(expect.objectContaining({
+      roleContextKey: "production_planner",
+      roleContextLabel: "排产人员",
+      roleContextTitle: "排产人员AI对话",
+    }));
+  });
+
+  test("排产人员查询可下达工单后显示候选卡片", async ({ page }) => {
+    await gotoRoleSession(page.goto.bind(page), "production-planner-e2e", "production_planner");
+
+    await page.getByLabel("输入消息").fill("查看有哪些工单可以下达");
+    await page.getByRole("button", { name: "发送" }).click();
+
+    await expect(page.getByText("找到 3 个可下工单零件")).toBeVisible();
+    await expect(page.locator(".work-order-generation-card")).toBeVisible();
+    await expect(page.locator(".work-order-generation-card")).toContainText("下模板");
+    await expect(page.locator(".work-order-generation-card")).toContainText("批量生成工单");
   });
 
   test("设计主管到采购主管再到采购员，全链路按钮来自当前待办并在审批后消失", async ({ page }) => {

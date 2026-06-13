@@ -20,7 +20,6 @@ import {
 } from "lucide-react";
 import {
   createSession,
-  ensureRoleResidentSession,
   getErpContext,
   importProductionMoldZip,
   listSupplierOrders,
@@ -745,19 +744,26 @@ export default function ChatPage() {
     setMoldZipUploading(true);
     setStatus("正在上传模具 ZIP");
     try {
-      const resident = await ensureRoleResidentSession(activeRoleResident.key);
-      setSessionId(resident.session_id);
-      addSession({
-        sessionId: resident.session_id,
-        title: resident.title ?? activeRoleResident.title,
-        roleResidentKey: activeRoleResident.key,
-        conversationKind: "todo",
+      const roleContextTitle = roleLongTermTitle(activeRoleResident);
+      const sessionTitle = createSessionTitle({ userInput: `上传模具 ZIP：${file.name}` }, settings);
+      const session = await createSession(sessionTitle, {
+        roleContextKey: activeRoleResident.key,
+        roleContextLabel: activeRoleResident.label,
+        roleContextTitle: roleContextTitle ?? undefined,
+        schedulingContext,
       });
-      await importProductionMoldZip(resident.session_id, file);
-      router.push(roleResidentSessionPath(resident.session_id, {
+      setSessionId(session.session_id);
+      addSession({
+        sessionId: session.session_id,
+        title: createSessionTitle({ userInput: `上传模具 ZIP：${file.name}`, backendTitle: session.title }, settings),
+        roleResidentKey: activeRoleResident.key,
+        conversationKind: "chat",
+      });
+      await importProductionMoldZip(session.session_id, file);
+      router.push(roleResidentSessionPath(session.session_id, {
         key: activeRoleResident.key,
         label: activeRoleResident.label,
-        title: resident.title ?? activeRoleResident.title,
+        title: roleContextTitle ?? activeRoleResident.title,
       }));
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "模具 ZIP 导入请求失败。");

@@ -11199,6 +11199,9 @@ export function SessionConversation({
             />
           ),
         )}
+        {renderMoldZipProgressCard()}
+        {renderWorkOrderGenerationPanel()}
+        {renderGeneratedWorkOrderCard()}
 
         {receiveSiteGroups.length > 0 ? (
           <section className="workflow-action-panel">
