@@ -71,6 +71,26 @@ class MessageCenterServiceTestCase(unittest.TestCase):
         self.assertEqual(item.route_query['from'], 'approvalManage')
         self.assertEqual(item.action_label, '查看审批')
 
+    def test_build_notice_item_sends_supplier_delivery_to_arrival_confirm(self):
+        notice = SimpleNamespace(
+            notice_id=301,
+            notice_title='供应商发货-PSD202606100001',
+            notice_content='供应商已提交发货单'.encode('utf-8'),
+            notice_type='1',
+            create_by='供应商A',
+            create_time=None,
+            status='0',
+            remark='[MSG_META]{"bt":"purchase_supplier_delivery","bi":33,"bn":"PSD202606100001","mt":"business"}',
+        )
+
+        item = MessageCenterService._build_notice_item(notice, None)
+
+        self.assertEqual(item.module_name, '供应商发货')
+        self.assertEqual(item.route_path, '/purchase/arrival-confirm/index')
+        self.assertEqual(item.route_query['deliveryId'], '33')
+        self.assertEqual(item.route_query['autoOpen'], '1')
+        self.assertEqual(item.action_label, '确认到货')
+
 
     def test_targeted_notice_visibility_uses_recipient_user_ids(self):
         notice = SimpleNamespace(remark='[MSG_META]{"ru":[10009,10010]}')

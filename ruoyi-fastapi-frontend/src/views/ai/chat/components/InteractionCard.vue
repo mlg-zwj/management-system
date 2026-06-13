@@ -247,10 +247,41 @@ const summaryItems = computed(() =>
 const previewRows = computed(() =>
   Array.isArray(props.interaction?.previewRows) ? props.interaction.previewRows.slice(0, 5) : [],
 );
+const materialPreviewColumnDefs = [
+  {
+    label: "编号",
+    aliases: ["materialNo", "material_no", "itemCodeFull", "item_code_full", "code", "itemCode", "item_code", "编号", "编码", "料号"],
+    tableMinWidth: 120,
+  },
+  {
+    label: "名称",
+    aliases: ["materialName", "material_name", "itemName", "item_name", "name", "partName", "part_name", "名称", "品名"],
+    tableMinWidth: 120,
+  },
+  {
+    label: "材质",
+    aliases: ["materialMark", "material_mark", "mark", "steelMark", "steel_mark", "材质", "材料"],
+    tableMinWidth: 100,
+  },
+  {
+    label: "规格",
+    aliases: ["specification", "specRaw", "spec_raw", "spec", "size", "规格", "尺寸"],
+    tableMinWidth: 180,
+  },
+  {
+    label: "数量",
+    aliases: ["quantity", "qty", "count", "数量", "采购数量"],
+    tableMinWidth: 80,
+  },
+];
 const previewColumns = computed(() => {
   const columns = Array.isArray(props.interaction?.tableColumns)
     ? props.interaction.tableColumns
     : [];
+  const materialColumns = buildMaterialPreviewColumns(previewRows.value[0] || {});
+  if (materialColumns.length >= 4) {
+    return materialColumns;
+  }
   if (columns.length) {
     return columns.slice(0, 6);
   }
@@ -422,6 +453,29 @@ function resolveOptionButtonType(option) {
     return "primary";
   }
   return "default";
+}
+
+function buildMaterialPreviewColumns(row = {}) {
+  if (!row || typeof row !== "object") {
+    return [];
+  }
+  const resolved = materialPreviewColumnDefs
+    .map((definition) => {
+      const prop = definition.aliases.find((alias) => Object.prototype.hasOwnProperty.call(row, alias));
+      return prop
+        ? {
+            prop,
+            label: definition.label,
+            tableMinWidth: definition.tableMinWidth,
+          }
+        : null;
+    })
+    .filter(Boolean);
+  const labels = new Set(resolved.map((column) => column.label));
+  if (!labels.has("名称") || !labels.has("规格") || !labels.has("数量")) {
+    return [];
+  }
+  return resolved;
 }
 </script>
 

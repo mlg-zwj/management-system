@@ -16,6 +16,7 @@ from module_admin.entity.vo.purchase_decision_vo import (
     PurchaseDecisionDetailModel,
     PurchaseDecisionHardwareQuoteSubmitModel,
     PurchaseDecisionHardwareQuoteSubmitResultModel,
+    PurchaseDecisionRoutePreviewModel,
     PurchaseDecisionRowModel,
     PurchaseDecisionSupplierInquirySendModel,
     PurchaseDecisionSupplierInquirySendResultModel,
@@ -66,6 +67,27 @@ async def get_purchase_decision_detail(
     detail = await PurchaseDecisionService.get_group_detail_services(query_db, group_id, preview_supplier_id=supplier_id)
     logger.info('Get purchase decision detail successfully')
     return ResponseUtil.success(data=detail)
+
+
+@purchase_decision_controller.get(
+    '/{group_id}/route-preview',
+    summary='Preview purchase decision route',
+    response_model=DataResponseModel[PurchaseDecisionRoutePreviewModel],
+    dependencies=[UserInterfaceAuthDependency('purchase:workbench:list')],
+)
+async def preview_purchase_decision_route(
+    request: Request,
+    group_id: Annotated[int, Path(description='Split group ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    supplier_ids: Annotated[list[int] | None, Query(alias='supplierIds', description='Candidate supplier IDs')] = None,
+) -> Response:
+    result = await PurchaseDecisionService.preview_group_route_services(
+        query_db,
+        group_id=group_id,
+        supplier_ids=supplier_ids,
+    )
+    logger.info('Preview purchase decision route successfully')
+    return ResponseUtil.success(data=result)
 
 
 @purchase_decision_controller.post(

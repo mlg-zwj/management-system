@@ -1,0 +1,33 @@
+from backend.app.routers.auth import router as auth_router
+from backend.app.routers.buyer_procurement_tasks import (
+    external_router as external_buyer_procurement_tasks_router,
+)
+from backend.app.routers.buyer_procurement_tasks import router as buyer_procurement_tasks_router
+from backend.app.routers.debug_procurement import router as debug_procurement_router
+from backend.app.routers.external_procurement import router as external_procurement_router
+from backend.app.routers.external_role_messages import router as external_role_messages_router
+from backend.app.routers.files import router as files_router
+from backend.app.routers.messages import router as messages_router
+from backend.app.routers.procurement import router as procurement_router
+from backend.app.routers.procurement_orders import router as procurement_orders_router
+from backend.app.routers.scheduling import router as scheduling_router
+from backend.app.routers.sessions import router as sessions_router
+from backend.app.routers.sse import router as sse_router
+from backend.app.routers.supplier_inquiries import router as supplier_inquiries_router
+
+__all__ = [
+    "auth_router",
+    "buyer_procurement_tasks_router",
+    "debug_procurement_router",
+    "external_buyer_procurement_tasks_router",
+    "external_procurement_router",
+    "external_role_messages_router",
+    "files_router",
+    "messages_router",
+    "procurement_router",
+    "procurement_orders_router",
+    "scheduling_router",
+    "sessions_router",
+    "supplier_inquiries_router",
+    "sse_router",
+]

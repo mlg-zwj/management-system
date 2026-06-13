@@ -288,11 +288,11 @@ class PurchaseApprovalService:
         if not request_row:
             raise ValueError('采购申请不存在')
 
-        if not cls._is_purchase_approval_ready_request(request_row):
-            raise ValueError('设计上传单需要先由设计主管确认后，才能进入采购审批')
-
         instance = await WorkflowDao.get_process_instance_by_business(db, 'purchase_request', int(action_model.request_id))
         if not instance:
+            if not cls._is_purchase_approval_ready_request(request_row):
+                raise ValueError('设计上传单需要先由设计主管确认后，才能进入采购审批')
+
             start_data = StartProcessModel(
                 process_code='purchase_request_approval',
                 business_type='purchase_request',

@@ -1,0 +1,534 @@
+import sys
+import types
+import unittest
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from sqlalchemy.orm import DeclarativeBase
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+sys.argv = [sys.argv[0]]
+
+
+class _TestBase(DeclarativeBase):
+    pass
+
+
+config_database_stub = types.ModuleType('config.database')
+config_database_stub.Base = _TestBase
+sys.modules['config.database'] = config_database_stub
+
+common_util_stub = types.ModuleType('utils.common_util')
+common_util_stub.CamelCaseUtil = types.SimpleNamespace(transform_result=lambda value: value)
+common_util_stub.SnakeCaseUtil = types.SimpleNamespace(transform_result=lambda value: value)
+common_util_stub.SqlalchemyUtil = types.SimpleNamespace(get_server_default_null=lambda *args, **kwargs: None)
+common_util_stub.bytes2human = lambda value: value
+sys.modules['utils.common_util'] = common_util_stub
+
+pydantic_validation_stub = types.ModuleType('pydantic_validation_decorator')
+
+
+def _passthrough_validator(*args, **kwargs):
+    def decorator(func):
+        return func
+
+    return decorator
+
+
+pydantic_validation_stub.NotBlank = _passthrough_validator
+pydantic_validation_stub.Network = _passthrough_validator
+pydantic_validation_stub.Pattern = _passthrough_validator
+pydantic_validation_stub.Size = _passthrough_validator
+pydantic_validation_stub.Xss = _passthrough_validator
+sys.modules['pydantic_validation_decorator'] = pydantic_validation_stub
+
+from module_admin.service.procurement_agent_action_service import ProcurementAgentActionService
+from module_admin.entity.vo.purchase_decision_vo import PurchaseDecisionRoutePreviewModel
+
+
+class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_dispatch_quote_auto_routes_priced_split_group_to_acceptance(self):
+        current_user = SimpleNamespace(
+            roles=['purchaser'],
+            user=SimpleNamespace(user_id=7, nick_name='采购员', user_name='buyer', admin=False, role=[]),
+        )
+        route_preview = PurchaseDecisionRoutePreviewModel(
+            group_id=41,
+            group_no='SG-41',
+            route_status='direct_award',
+            price_status='priced',
+            route_reason='候选供应商已有完整价格，可直接确认采购决策并生成采购订单',
+            delivery_date=datetime(2026, 6, 30),
+            pricing_mode='weight_based',
+            recommended_supplier_id=920216,
+            recommended_supplier_name='钢料供应商A',
+            suggested_price=149.03,
+            final_confirmed_price=149.03,
+            can_confirm_decision=True,
+            can_create_order=True,
+            supplier_count=2,
+            priced_supplier_count=1,
+            unpriced_supplier_count=1,
+            decision_payload={
+                'groupId': 41,
+                'supplierId': 920216,
+                'supplierName': '钢料供应商A',
+                'deliveryDate': datetime(2026, 6, 30),
+                'pricingMode': 'weight_based',
+                'suggestedPrice': 149.03,
+                'finalConfirmedPrice': 149.03,
+            },
+        )
+
+        with (
+            patch.object(ProcurementAgentActionService, '_duplicate_result', AsyncMock(return_value=None)),
+            patch.object(
+                ProcurementAgentActionService,
+                '_resolve_source',
+                AsyncMock(return_value={'sourceType': 'split_group', 'sourceId': 41, 'sourceNo': 'SG-41'}),
+            ),
+            patch.object(
+                ProcurementAgentActionService,
+                '_resolve_supplier_inputs',
+                AsyncMock(
+                    return_value=[
+                        {'supplierId': 920216, 'supplierName': '钢料供应商A'},
+                        {'supplierId': 920208, 'supplierName': '钢料供应商B'},
+                    ]
+                ),
+            ),
+            patch(
+                'module_admin.service.procurement_agent_action_service.PurchaseDecisionService.preview_group_route_services',
+                AsyncMock(return_value=route_preview),
+            ),
+            patch.object(
+                ProcurementAgentActionService,
+                'award_supplier_acceptance',
+                AsyncMock(
+                    return_value={
+                        'actionName': 'award_supplier_acceptance',
+                        'dispatchId': 501,
+                        'updated': ['dispatch.accept_pending'],
+                    }
+                ),
+            ) as award,
+            patch.object(ProcurementAgentActionService, '_upsert_dispatch', AsyncMock()) as upsert_dispatch,
+        ):
+            result = await ProcurementAgentActionService.dispatch_quote(
+                SimpleNamespace(),
+                payload={'groupId': 41, 'supplierIds': [920216, 920208]},
+                current_user=current_user,
+            )
+
+        self.assertTrue(result['autoRouted'])
+        self.assertEqual(result['routeReason'], 'direct_award')
+        self.assertEqual(result['routePreview']['routeStatus'], 'direct_award')
+        self.assertIn('dispatch.auto_routed_to_accept', result['updated'])
+        award_payload = award.await_args.kwargs['payload']
+        self.assertEqual(award_payload['supplierId'], 920216)
+        self.assertEqual(award_payload['finalConfirmedPrice'], 149.03)
+        self.assertEqual(award_payload['suggestedPrice'], 149.03)
+        self.assertEqual(award_payload['pricingMode'], 'weight_based')
+        upsert_dispatch.assert_not_awaited()
+
+    async def test_dispatch_quote_blocks_when_erp_route_preview_blocks_group(self):
+        current_user = SimpleNamespace(
+            roles=['purchaser'],
+            user=SimpleNamespace(user_id=7, nick_name='采购员', user_name='buyer', admin=False, role=[]),
+        )
+        route_preview = PurchaseDecisionRoutePreviewModel(
+            group_id=41,
+            group_no='SG-41',
+            route_status='blocked',
+            price_status='blocked',
+            route_reason='当前拆单组已生成采购订单，不能重复询价或下单',
+            blocked_reason='ordered',
+        )
+
+        with (
+            patch.object(ProcurementAgentActionService, '_duplicate_result', AsyncMock(return_value=None)),
+            patch.object(
+                ProcurementAgentActionService,
+                '_resolve_source',
+                AsyncMock(return_value={'sourceType': 'split_group', 'sourceId': 41, 'sourceNo': 'SG-41'}),
+            ),
+            patch.object(
+                ProcurementAgentActionService,
+                '_resolve_supplier_inputs',
+                AsyncMock(return_value=[{'supplierId': 920216, 'supplierName': '钢料供应商A'}]),
+            ),
+            patch(
+                'module_admin.service.procurement_agent_action_service.PurchaseDecisionService.preview_group_route_services',
+                AsyncMock(return_value=route_preview),
+            ),
+            patch.object(ProcurementAgentActionService, 'award_supplier_acceptance', AsyncMock()) as award,
+            patch.object(ProcurementAgentActionService, '_upsert_dispatch', AsyncMock()) as upsert_dispatch,
+        ):
+            result = await ProcurementAgentActionService.dispatch_quote(
+                SimpleNamespace(),
+                payload={'groupId': 41, 'supplierIds': [920216]},
+                current_user=current_user,
+            )
+
+        self.assertTrue(result['blocked'])
+        self.assertEqual(result['routePreview']['blockedReason'], 'ordered')
+        self.assertIn('dispatch.blocked_by_erp_route_preview', result['updated'])
+        award.assert_not_awaited()
+        upsert_dispatch.assert_not_awaited()
+
+    async def test_dispatch_quote_returns_manual_review_without_dispatch_when_erp_preview_requires_it(self):
+        current_user = SimpleNamespace(
+            roles=['purchaser'],
+            user=SimpleNamespace(user_id=7, nick_name='采购员', user_name='buyer', admin=False, role=[]),
+        )
+        route_preview = PurchaseDecisionRoutePreviewModel(
+            group_id=41,
+            group_no='SG-41',
+            route_status='manual_review',
+            price_status='priced',
+            route_reason='候选供应商已有完整价格，但缺少交期，需补齐后才能下单',
+            should_dispatch_quote=False,
+        )
+
+        with (
+            patch.object(ProcurementAgentActionService, '_duplicate_result', AsyncMock(return_value=None)),
+            patch.object(
+                ProcurementAgentActionService,
+                '_resolve_source',
+                AsyncMock(return_value={'sourceType': 'split_group', 'sourceId': 41, 'sourceNo': 'SG-41'}),
+            ),
+            patch.object(
+                ProcurementAgentActionService,
+                '_resolve_supplier_inputs',
+                AsyncMock(return_value=[{'supplierId': 920216, 'supplierName': '钢料供应商A'}]),
+            ),
+            patch(
+                'module_admin.service.procurement_agent_action_service.PurchaseDecisionService.preview_group_route_services',
+                AsyncMock(return_value=route_preview),
+            ),
+            patch.object(ProcurementAgentActionService, 'award_supplier_acceptance', AsyncMock()) as award,
+            patch.object(ProcurementAgentActionService, '_upsert_dispatch', AsyncMock()) as upsert_dispatch,
+        ):
+            result = await ProcurementAgentActionService.dispatch_quote(
+                SimpleNamespace(),
+                payload={'groupId': 41, 'supplierIds': [920216]},
+                current_user=current_user,
+            )
+
+        self.assertTrue(result['manualReview'])
+        self.assertEqual(result['routePreview']['routeStatus'], 'manual_review')
+        self.assertIn('dispatch.manual_review_by_erp_route_preview', result['updated'])
+        award.assert_not_awaited()
+        upsert_dispatch.assert_not_awaited()
+
+    async def test_award_supplier_acceptance_closes_non_selected_dispatches(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        current_user = SimpleNamespace(
+            roles=['purchaser'],
+            user=SimpleNamespace(user_id=7, nick_name='采购员', user_name='buyer', admin=False, role=[]),
+        )
+        dispatch = SimpleNamespace(id=701)
+
+        with (
+            patch.object(ProcurementAgentActionService, '_duplicate_result', AsyncMock(return_value=None)),
+            patch.object(
+                ProcurementAgentActionService,
+                '_resolve_award_supplier',
+                AsyncMock(return_value={'supplierId': 88, 'supplierName': '中标供应商'}),
+            ),
+            patch.object(
+                ProcurementAgentActionService,
+                '_resolve_source',
+                AsyncMock(return_value={'sourceType': 'purchase_order', 'sourceId': 200, 'sourceNo': 'PO-200'}),
+            ),
+            patch.object(ProcurementAgentActionService, '_upsert_dispatch', AsyncMock(return_value=dispatch)),
+            patch.object(ProcurementAgentActionService, '_add_message', AsyncMock()),
+            patch.object(
+                ProcurementAgentActionService,
+                '_close_loser_dispatches_after_award',
+                AsyncMock(return_value=2),
+            ) as close_losers,
+        ):
+            result = await ProcurementAgentActionService.award_supplier_acceptance(
+                db,
+                payload={'orderId': 200, 'supplierId': 88},
+                current_user=current_user,
+            )
+
+        self.assertEqual(result['dispatchId'], 701)
+        self.assertEqual(result['closedLoserDispatchCount'], 2)
+        self.assertIn('dispatch.loser_closed', result['updated'])
+        close_losers.assert_awaited_once()
+        self.assertEqual(close_losers.await_args.kwargs['selected_supplier_id'], 88)
+        db.commit.assert_awaited_once()
+
+    async def test_award_supplier_acceptance_reuses_ordered_group_order(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        current_user = SimpleNamespace(
+            roles=['purchaser'],
+            user=SimpleNamespace(user_id=7, nick_name='采购员', user_name='buyer', admin=False, role=[]),
+        )
+        group = SimpleNamespace(
+            id=41,
+            group_status='ordered',
+            order_id=300,
+            supplier_id=88,
+            supplier_name='中标供应商',
+        )
+        dispatch = SimpleNamespace(id=702)
+
+        with (
+            patch.object(ProcurementAgentActionService, '_duplicate_result', AsyncMock(return_value=None)),
+            patch(
+                'module_admin.service.procurement_agent_action_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.procurement_agent_action_service.PurchaseDecisionService.confirm_group_decision_services',
+                AsyncMock(),
+            ) as confirm_decision,
+            patch(
+                'module_admin.service.procurement_agent_action_service.PurchaseDecisionService.create_purchase_order_from_group_services',
+                AsyncMock(),
+            ) as create_order,
+            patch.object(
+                ProcurementAgentActionService,
+                '_resolve_award_supplier',
+                AsyncMock(return_value={'supplierId': 88, 'supplierName': '中标供应商'}),
+            ),
+            patch.object(
+                ProcurementAgentActionService,
+                '_resolve_source',
+                AsyncMock(return_value={'sourceType': 'split_group', 'sourceId': 41, 'sourceNo': None}),
+            ),
+            patch.object(ProcurementAgentActionService, '_order_no', AsyncMock(return_value='PO-300')),
+            patch.object(ProcurementAgentActionService, '_upsert_dispatch', AsyncMock(return_value=dispatch)),
+            patch.object(ProcurementAgentActionService, '_add_message', AsyncMock()),
+            patch.object(
+                ProcurementAgentActionService,
+                '_close_loser_dispatches_after_award',
+                AsyncMock(return_value=0),
+            ),
+        ):
+            result = await ProcurementAgentActionService.award_supplier_acceptance(
+                db,
+                payload={'groupId': 41, 'supplierId': 88, 'createOrder': True},
+                current_user=current_user,
+            )
+
+        self.assertEqual(result['orderId'], 300)
+        confirm_decision.assert_not_awaited()
+        create_order.assert_not_awaited()
+        db.commit.assert_awaited_once()
+
+    async def test_supplier_exception_creates_erp_delivery_exception_when_delivery_context_exists(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        current_user = SimpleNamespace(
+            roles=['supplier'],
+            user=SimpleNamespace(
+                user_id=9,
+                nick_name='供应商用户',
+                user_name='supplier',
+                admin=False,
+                partner_id=88,
+                role=[],
+            ),
+        )
+        payload = {
+            'orderId': 200,
+            'deliveryId': 31,
+            'deliveryDetailId': 311,
+            'exceptionType': 'delivery_delay',
+            'exceptionQty': 2,
+            'message': '物流延误，预计明天到',
+        }
+        delivery = SimpleNamespace(
+            id=31,
+            partner_id=88,
+            partner_name='供应商A',
+            purchase_order_id=200,
+            purchase_order_no='PO-200',
+        )
+        delivery_detail = SimpleNamespace(
+            id=311,
+            delivery_id=31,
+            purchase_order_id=200,
+            purchase_order_no='PO-200',
+            purchase_order_detail_id=418,
+            material_id=1,
+            material_no='M1',
+            material_name='材料1',
+        )
+        created_exception = SimpleNamespace(id=7001)
+
+        with (
+            patch.object(ProcurementAgentActionService, '_assert_supplier_payload_scope', AsyncMock()),
+            patch(
+                'module_admin.service.procurement_agent_action_service.ProcurementAgentCallbackService.handle_callback',
+                AsyncMock(return_value={'updated': ['dispatch.followup_exception']}),
+            ),
+            patch(
+                'module_admin.service.procurement_agent_action_service.PurchaseSupplierDeliveryDao.get_by_id',
+                AsyncMock(return_value=delivery),
+            ),
+            patch(
+                'module_admin.service.procurement_agent_action_service.PurchaseSupplierDeliveryDetailDao.get_by_id',
+                AsyncMock(return_value=delivery_detail),
+            ),
+            patch(
+                'module_admin.service.procurement_agent_action_service.PurchaseSupplierDeliveryExceptionDao.add',
+                AsyncMock(return_value=created_exception),
+            ) as add_exception,
+        ):
+            result = await ProcurementAgentActionService.supplier_exception(
+                db,
+                payload=payload,
+                current_user=current_user,
+            )
+
+        self.assertEqual(result['erpExceptionId'], 7001)
+        self.assertIn('dispatch.followup_exception', result['updated'])
+        self.assertIn('delivery_exception.created', result['updated'])
+        exception_model = add_exception.await_args.args[1]
+        self.assertEqual(exception_model.delivery_id, 31)
+        self.assertEqual(exception_model.delivery_detail_id, 311)
+        self.assertEqual(exception_model.purchase_order_id, 200)
+        self.assertEqual(exception_model.purchase_order_detail_id, 418)
+        self.assertEqual(exception_model.partner_id, 88)
+        self.assertEqual(exception_model.exception_type, 'delivery_delay')
+        self.assertEqual(exception_model.exception_qty, 2)
+        self.assertEqual(exception_model.remark, '物流延误，预计明天到')
+        db.commit.assert_awaited_once()
+
+    async def test_supplier_reply_ship_order_creates_erp_delivery_and_marks_dispatch_shipped(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        current_user = SimpleNamespace(
+            roles=['supplier'],
+            user=SimpleNamespace(
+                user_id=9,
+                nick_name='供应商用户',
+                user_name='supplier',
+                admin=False,
+                partner_id=88,
+                role=[],
+            ),
+        )
+        dispatch = SimpleNamespace(
+            id=601,
+            source_type='purchase_order',
+            source_id=200,
+            supplier_id=88,
+            external_session_id='session-601',
+            stage='accept',
+            status='accepted',
+            reply=None,
+            closed_at=datetime(2026, 6, 10),
+            closed_reason='已接单',
+        )
+        payload = {
+            'replyType': 'ship_order',
+            'dispatchId': 601,
+            'orderId': 200,
+            'logisticsNo': 'SF123456',
+            'expectedArrivalTime': '2026-06-13',
+            'receiveMode': 'company_warehouse',
+            'detailList': [
+                {
+                    'purchaseOrderDetailId': 418,
+                    'deliveryQty': 3,
+                    'remark': '先发一批',
+                }
+            ],
+        }
+        created_delivery = SimpleNamespace(id=31, delivery_no='PSD202606100001')
+
+        with (
+            patch.object(ProcurementAgentActionService, '_duplicate_result', AsyncMock(return_value=None)),
+            patch.object(
+                ProcurementAgentActionService,
+                '_resolve_dispatch_for_supplier',
+                AsyncMock(return_value=dispatch),
+            ),
+            patch(
+                'module_admin.service.procurement_agent_action_service.PurchaseSupplierDeliveryService.add_delivery_services',
+                AsyncMock(return_value=created_delivery),
+            ) as add_delivery,
+            patch.object(ProcurementAgentActionService, '_add_message', AsyncMock()) as add_message,
+        ):
+            result = await ProcurementAgentActionService.supplier_reply(
+                db,
+                payload=payload,
+                current_user=current_user,
+            )
+
+        self.assertEqual(result['replyType'], 'ship_order')
+        self.assertEqual(result['deliveryId'], 31)
+        self.assertEqual(result['deliveryNo'], 'PSD202606100001')
+        self.assertIn('delivery.shipping', result['updated'])
+        self.assertIn('message_center.warehouse_delivery_notice', result['updated'])
+        self.assertEqual(dispatch.stage, 'followup')
+        self.assertEqual(dispatch.status, 'shipped')
+        self.assertEqual(dispatch.reply['deliveryId'], 31)
+        self.assertIsNone(dispatch.closed_at)
+        self.assertIsNone(dispatch.closed_reason)
+
+        add_delivery.assert_awaited_once()
+        delivery_model = add_delivery.await_args.args[1]
+        self.assertEqual(delivery_model.purchase_order_id, 200)
+        self.assertEqual(delivery_model.logistics_no, 'SF123456')
+        self.assertEqual(delivery_model.receive_mode, 'company_warehouse')
+        self.assertEqual(len(delivery_model.detail_list), 1)
+        self.assertEqual(delivery_model.detail_list[0].purchase_order_detail_id, 418)
+        self.assertEqual(delivery_model.detail_list[0].delivery_qty, 3)
+        self.assertEqual(add_delivery.await_args.args[2], 88)
+        self.assertEqual(add_delivery.await_args.args[3], 9)
+        add_message.assert_awaited_once()
+        self.assertEqual(add_message.await_args.kwargs['event_type'], 'supplier_order_shipped')
+        db.commit.assert_awaited_once()
+
+    def test_supplier_reply_type_infers_ship_order_from_shipped_payload(self):
+        payload = {
+            'orderId': 200,
+            'shipped': True,
+            'detailList': [
+                {
+                    'purchaseOrderDetailId': 418,
+                    'deliveryQty': 1,
+                }
+            ],
+        }
+
+        self.assertEqual(ProcurementAgentActionService._supplier_reply_type(payload), 'ship_order')
+
+    def test_delivery_model_from_supplier_reply_accepts_nested_delivery_payload(self):
+        model = ProcurementAgentActionService._delivery_model_from_supplier_reply(
+            {
+                'reply': {
+                    'delivery': {
+                        'logisticsNo': 'JD001',
+                        'expectedArrivalTime': '2026-06-14',
+                        'receiveMode': 'company_warehouse',
+                        'detailList': [
+                            {
+                                'orderDetailId': 501,
+                                'shipQty': '2.5',
+                            }
+                        ],
+                    }
+                }
+            },
+            order_id=200,
+        )
+
+        self.assertEqual(model.purchase_order_id, 200)
+        self.assertEqual(model.logistics_no, 'JD001')
+        self.assertEqual(model.detail_list[0].purchase_order_detail_id, 501)
+        self.assertEqual(model.detail_list[0].delivery_qty, 2.5)
+
+
+if __name__ == '__main__':
+    unittest.main()

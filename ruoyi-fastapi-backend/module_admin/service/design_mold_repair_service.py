@@ -23,9 +23,27 @@ class DesignMoldRepairService:
 
     @classmethod
     def _safe_filename(cls, filename: str) -> str:
-        name = os.path.basename(filename or 'upload.dxf')
+        name = cls._display_filename(filename or 'upload.dxf')
         name = re.sub(r'[<>:"/\\|?*]', '_', name)
         return name or 'upload.dxf'
+
+    @classmethod
+    def _display_filename(cls, filename: str) -> str:
+        name = re.split(r'[\\/]', str(filename or ''))[-1].strip()
+        while True:
+            cleaned = re.sub(r'^[0-9a-fA-F]{32}_+', '', name)
+            if cleaned == name:
+                return cleaned or 'upload.dxf'
+            name = cleaned
+
+    @classmethod
+    def _extract_factory_model(cls, filename: str) -> str:
+        cleaned = cls._display_filename(filename)
+        stem = os.path.splitext(os.path.basename(cleaned))[0]
+        match = re.search(r'[A-Za-z]\d+(?:[-_][A-Za-z0-9]+)*-P\d+', stem, re.IGNORECASE)
+        if match:
+            return match.group(0).replace('_', '-')
+        return re.sub(r'[-_]*(?:修改|修模|改模)?[-_]*$', '', extract_factory_model(cleaned))
 
     @classmethod
     def _archive_uploaded_dxf(cls, saved_path: str, factory_model: str) -> None:
@@ -85,7 +103,8 @@ class DesignMoldRepairService:
         file_name: str,
         owner_user: str,
     ) -> list[dict]:
-        factory_model = report.get('factory_model') or extract_factory_model(file_name)
+        file_name = cls._display_filename(file_name)
+        factory_model = cls._extract_factory_model(report.get('factory_model') or file_name)
         created: list[dict] = []
 
         for item in report.get('items') or []:
@@ -135,7 +154,8 @@ class DesignMoldRepairService:
     ) -> DesignMoldRepairResultModel:
         saved_path = await cls._save_upload_file(upload_file, user_id)
         file_name = os.path.basename(upload_file.filename or saved_path)
-        factory_model = extract_factory_model(file_name)
+        file_name = cls._display_filename(file_name)
+        factory_model = cls._extract_factory_model(file_name)
 
         work_root = os.path.join(MoldRepairConfig.mold_repair_work_dir, str(user_id))
         os.makedirs(work_root, exist_ok=True)

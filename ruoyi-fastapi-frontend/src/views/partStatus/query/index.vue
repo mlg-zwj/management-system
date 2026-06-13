@@ -1,62 +1,123 @@
 <template>
   <div class="app-container part-status-page">
-    <section class="query-panel">
-      <div class="query-title">
-        <div>
-          <h2>零件状态查询</h2>
-          <p>按模具号和零件号追踪采购、发货、入库和库存状态</p>
+    <section class="hero-panel">
+      <div class="query-panel">
+        <div class="query-title">
+          <div>
+            <h2>零件状态查询</h2>
+            <p>按模具号和零件号查看来源链路、数量分布和加工明细</p>
+          </div>
         </div>
+
+        <el-form :model="queryForm" inline class="query-form" @submit.prevent>
+          <el-form-item label="模具号" required>
+            <el-input v-model.trim="queryForm.moldNo" clearable placeholder="请输入模具号" @keyup.enter="handleQuery" />
+          </el-form-item>
+          <el-form-item label="零件号" required>
+            <el-input v-model.trim="queryForm.partNo" clearable placeholder="请输入零件号" @keyup.enter="handleQuery" />
+          </el-form-item>
+          <el-form-item label="项目号">
+            <el-input v-model.trim="queryForm.projectNo" clearable placeholder="可选" @keyup.enter="handleQuery" />
+          </el-form-item>
+          <el-form-item>
+            <el-button type="primary" :loading="loading" @click="handleQuery">
+              <el-icon><Search /></el-icon>
+              查询
+            </el-button>
+            <el-button @click="resetQuery">
+              <el-icon><RefreshRight /></el-icon>
+              重置
+            </el-button>
+          </el-form-item>
+        </el-form>
       </div>
 
-      <el-form :model="queryForm" inline class="query-form" @submit.prevent>
-        <el-form-item label="模具号" required>
-          <el-input v-model.trim="queryForm.moldNo" clearable placeholder="请输入模具号" @keyup.enter="handleQuery" />
-        </el-form-item>
-        <el-form-item label="零件号" required>
-          <el-input v-model.trim="queryForm.partNo" clearable placeholder="请输入零件号" @keyup.enter="handleQuery" />
-        </el-form-item>
-        <el-form-item label="项目号">
-          <el-input v-model.trim="queryForm.projectNo" clearable placeholder="可选" @keyup.enter="handleQuery" />
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" :loading="loading" @click="handleQuery">
-            <el-icon><Search /></el-icon>
-            查询
-          </el-button>
-          <el-button @click="resetQuery">
-            <el-icon><RefreshRight /></el-icon>
-            重置
-          </el-button>
-        </el-form-item>
-      </el-form>
+      <div class="status-panel">
+        <div class="status-main">
+          <div class="status-label">当前状态</div>
+          <div class="status-value">
+            <el-tag :type="currentStatus.type || 'info'" size="large">{{ currentStatus.label || '待查询' }}</el-tag>
+            <span>{{ currentStatus.description || '请输入模具号和零件号查询' }}</span>
+          </div>
+        </div>
+        <div class="part-summary">
+          <div>
+            <span>零件名称</span>
+            <strong>{{ partInfo.partName || '-' }}</strong>
+          </div>
+          <div>
+            <span>图号/版本</span>
+            <strong>{{ drawingText }}</strong>
+          </div>
+          <div>
+            <span>来源记录</span>
+            <strong>{{ summary.sourceCount || 0 }}</strong>
+          </div>
+          <div>
+            <span>总数量</span>
+            <strong>{{ formatQty(quantitySummary.totalQty) }} {{ quantitySummary.unit || '件' }}</strong>
+          </div>
+        </div>
+      </div>
     </section>
 
-    <section class="status-panel">
-      <div class="status-main">
-        <div class="status-label">当前状态</div>
-        <div class="status-value">
-          <el-tag :type="currentStatus.type || 'info'" size="large">{{ currentStatus.label || '待查询' }}</el-tag>
-          <span>{{ currentStatus.description || '请输入模具号和零件号查询' }}</span>
+    <section class="processing-panel">
+      <div class="section-head">
+        <div>
+          <h3>加工明细</h3>
+          <p>来自排产与报工数据</p>
+        </div>
+        <div class="processing-summary">
+          <el-tag :type="processingStatusTag">{{ processingSummary.statusLabel || '待查询' }}</el-tag>
+          <strong>{{ processingSummary.progress ?? 0 }}%</strong>
+          <span>{{ processingSummary.operationCount || 0 }} 道工序</span>
         </div>
       </div>
-      <div class="part-summary">
-        <div>
-          <span>零件名称</span>
-          <strong>{{ partInfo.partName || '-' }}</strong>
-        </div>
-        <div>
-          <span>图号/版本</span>
-          <strong>{{ drawingText }}</strong>
-        </div>
-        <div>
-          <span>来源记录</span>
-          <strong>{{ summary.sourceCount || 0 }}</strong>
-        </div>
-        <div>
-          <span>总数量</span>
-          <strong>{{ formatQty(quantitySummary.totalQty) }} {{ quantitySummary.unit || '件' }}</strong>
-        </div>
+      <div v-if="processingPart" class="processing-part">
+        <span>零件名称：{{ processingPart.partName || '-' }}</span>
+        <span>材料：{{ processingPart.material || '-' }}</span>
+        <span>规格：{{ processingPart.dimension || '-' }}</span>
+        <span>工艺：{{ processingPart.processName || '-' }}</span>
       </div>
+      <el-table
+        v-loading="loading"
+        :data="processingOperations"
+        border
+        max-height="210"
+        empty-text="暂无加工明细"
+      >
+        <el-table-column label="序号" prop="sequence" width="70" align="center">
+          <template #default="{ row, $index }">{{ row.sequence || $index + 1 }}</template>
+        </el-table-column>
+        <el-table-column label="工单号" prop="workOrderNo" min-width="150" show-overflow-tooltip />
+        <el-table-column label="工序" min-width="120" show-overflow-tooltip>
+          <template #default="{ row }">{{ formatProcessName(row) }}</template>
+        </el-table-column>
+        <el-table-column label="面别" prop="faceDetail" min-width="90" show-overflow-tooltip />
+        <el-table-column label="机台" width="88" class-name="nowrap-cell" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.equipment || row.resources?.join(', ') || '-' }}</template>
+        </el-table-column>
+        <el-table-column label="计划时间" min-width="340" show-overflow-tooltip>
+          <template #default="{ row }">{{ formatRange(row.plannedStart, row.plannedEnd) }}</template>
+        </el-table-column>
+        <el-table-column label="实际时间" min-width="340" show-overflow-tooltip>
+          <template #default="{ row }">{{ formatRange(row.actualStart, row.actualEnd) }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="92" align="center" class-name="nowrap-cell">
+          <template #default="{ row }">
+            <el-tag :type="processingStatusTagOf(row.status)" effect="plain">{{ row.statusLabel || row.status || '-' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="进度" width="74" align="right" class-name="nowrap-cell">
+          <template #default="{ row }">{{ row.progress ?? 0 }}%</template>
+        </el-table-column>
+        <el-table-column label="委外" width="68" align="center" class-name="nowrap-cell">
+          <template #default="{ row }">{{ row.isOutsourced ? '是' : '否' }}</template>
+        </el-table-column>
+        <el-table-column label="最新报工" min-width="160" class-name="nowrap-cell">
+          <template #default="{ row }">{{ formatTime(row.latestReportTime) }}</template>
+        </el-table-column>
+      </el-table>
     </section>
 
     <section class="quantity-panel">
@@ -149,7 +210,7 @@ import { CircleCheck, Clock, Location, RefreshRight, Search } from '@element-plu
 import { ElMessage } from 'element-plus'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { getPartStatus } from '@/api/partStatus/query'
+import { getPartProcessingStatus, getPartStatus } from '@/api/partStatus/query'
 import { parseTime } from '@/utils/ruoyi'
 
 defineOptions({
@@ -160,6 +221,7 @@ const route = useRoute()
 const router = useRouter()
 const loading = ref(false)
 const statusData = ref({})
+const processingData = ref({})
 const queryForm = reactive({
   moldNo: '',
   partNo: '',
@@ -173,6 +235,10 @@ const sourceRows = computed(() => statusData.value.sourceRows || [])
 const summary = computed(() => statusData.value.summary || {})
 const quantitySummary = computed(() => statusData.value.quantitySummary || {})
 const quantityBuckets = computed(() => quantitySummary.value.buckets || [])
+const processingSummary = computed(() => processingData.value.summary || {})
+const processingOperations = computed(() => processingData.value.operations || [])
+const processingPart = computed(() => processingData.value.part || null)
+const processingStatusTag = computed(() => processingStatusTagOf(processingSummary.value.status))
 const drawingText = computed(() => {
   const drawingNo = partInfo.value.drawingNo || '-'
   const version = partInfo.value.drawingVersion ? ` / ${partInfo.value.drawingVersion}` : ''
@@ -197,8 +263,12 @@ async function handleQuery() {
       partNo: queryForm.partNo,
       projectNo: queryForm.projectNo || undefined
     }
-    const response = await getPartStatus(params)
-    statusData.value = response.data || {}
+    const [statusResponse, processingResponse] = await Promise.all([
+      getPartStatus(params),
+      getPartProcessingStatus(params)
+    ])
+    statusData.value = statusResponse.data || {}
+    processingData.value = processingResponse.data || {}
     router.replace({ path: '/part-status/query', query: params })
   } finally {
     loading.value = false
@@ -210,6 +280,7 @@ function resetQuery() {
   queryForm.partNo = ''
   queryForm.projectNo = ''
   statusData.value = {}
+  processingData.value = {}
   router.replace({ path: '/part-status/query' })
 }
 
@@ -241,7 +312,55 @@ function progressStatus(type) {
 }
 
 function formatTime(value) {
-  return parseTime(value) || '-'
+  if (!value) return '-'
+  const text = String(value).trim()
+  if (!text) return '-'
+  const isoMatch = text.match(/^(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2}:\d{2})/)
+  if (isoMatch) return `${isoMatch[1]} ${isoMatch[2]}`
+  return parseTime(value, '{y}-{m}-{d} {h}:{i}:{s}') || text.replace('T', ' ').replace(/([+-]\d{2}:?\d{2}|Z)$/i, '')
+}
+
+function formatRange(start, end) {
+  const startText = formatTime(start)
+  const endText = formatTime(end)
+  if (startText === '-' && endText === '-') return '-'
+  if (startText === '-') return endText
+  if (endText === '-') return startText
+  return `${startText} ~ ${endText}`
+}
+
+function formatProcessName(row) {
+  const raw = String(row.processName || row.operationName || '').trim()
+  if (!raw) return '-'
+  const normalized = raw.replace(/\s+/g, ' ')
+  const prefixes = [
+    row.partNo,
+    `${queryForm.moldNo}-${queryForm.partNo}`,
+    queryForm.partNo
+  ]
+    .map((item) => String(item || '').trim())
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length)
+  for (const prefix of prefixes) {
+    if (normalized.toUpperCase().startsWith(prefix.toUpperCase())) {
+      const stripped = normalized.slice(prefix.length).replace(/^[-/：:\s]+/, '').trim()
+      return stripped || normalized
+    }
+  }
+  const firstSpaceIndex = normalized.indexOf(' ')
+  if (firstSpaceIndex > 0 && /^M[A-Za-z0-9_.-]+/i.test(normalized.slice(0, firstSpaceIndex))) {
+    return normalized.slice(firstSpaceIndex + 1).trim() || normalized
+  }
+  return normalized
+}
+
+function processingStatusTagOf(status) {
+  const value = String(status || '').toLowerCase()
+  if (['completed', 'closed'].includes(value)) return 'success'
+  if (['running', 'scheduled'].includes(value)) return 'primary'
+  if (['paused', 'outsourced'].includes(value)) return 'warning'
+  if (value === 'not_found') return 'info'
+  return 'info'
 }
 
 function openSource(row) {
@@ -261,23 +380,35 @@ onMounted(() => {
 .part-status-page {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   height: calc(100vh - 84px);
   min-height: 0;
   overflow: hidden;
   background: #f5f7fb;
 }
 
-.query-panel,
+.hero-panel,
 .status-panel,
+.processing-panel,
 .quantity-panel,
 .flow-panel,
 .evidence-panel {
   border: 1px solid #e5eaf3;
   border-radius: 8px;
   background: #fff;
-  padding: 12px 16px;
+  padding: 10px 16px;
   min-height: 0;
+}
+
+.hero-panel {
+  display: grid;
+  grid-template-columns: minmax(620px, 1fr) minmax(520px, 0.95fr);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.query-panel {
+  min-width: 0;
 }
 
 .query-title,
@@ -303,26 +434,56 @@ onMounted(() => {
   color: #1f2d3d;
 }
 
+.query-title h2 {
+  font-size: 22px;
+  line-height: 28px;
+}
+
+.section-head h3 {
+  font-size: 16px;
+}
+
 .query-title p {
-  margin: 4px 0 0;
+  margin: 2px 0 0;
   color: #718096;
   font-size: 13px;
 }
 
+.section-head p {
+  margin: 2px 0 0;
+  color: #8a98aa;
+  font-size: 12px;
+}
+
 .query-form {
-  margin-top: 12px;
+  display: grid;
+  grid-template-columns: 250px 250px 250px auto;
+  gap: 10px 12px;
+  align-items: center;
+  margin-top: 10px;
 }
 
 .query-form :deep(.el-form-item) {
   margin-bottom: 0;
+  margin-right: 0;
+}
+
+.query-form :deep(.el-form-item__label) {
+  padding-right: 8px;
+  color: #435269;
+  font-weight: 600;
+}
+
+.query-form :deep(.el-input__wrapper) {
+  box-shadow: 0 0 0 1px #d8e0ec inset;
 }
 
 .status-main {
-  min-width: 260px;
+  min-width: 240px;
 }
 
 .status-label {
-  margin-bottom: 6px;
+  margin-bottom: 5px;
   color: #718096;
   font-size: 13px;
 }
@@ -334,14 +495,17 @@ onMounted(() => {
 }
 
 .part-summary {
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .part-summary div {
-  min-width: 130px;
-  padding-left: 14px;
-  border-left: 1px solid #e7edf5;
+  min-width: 112px;
+  padding: 7px 10px;
+  border: 1px solid #e7edf5;
+  border-radius: 6px;
+  background: #f8fbff;
 }
 
 .part-summary span {
@@ -352,7 +516,7 @@ onMounted(() => {
 
 .part-summary strong {
   display: block;
-  margin-top: 4px;
+  margin-top: 3px;
   color: #25364a;
 }
 
@@ -451,6 +615,7 @@ onMounted(() => {
 }
 
 .quantity-panel,
+.processing-panel,
 .flow-panel,
 .evidence-panel {
   display: flex;
@@ -460,6 +625,68 @@ onMounted(() => {
 
 .quantity-panel {
   flex: 0 1 138px;
+}
+
+.processing-panel {
+  flex: 0 1 280px;
+  padding-top: 12px;
+}
+
+.processing-panel :deep(.el-table) {
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+.processing-panel :deep(.el-table th.el-table__cell) {
+  background: #f6f8fb;
+  color: #40516a;
+  font-weight: 600;
+}
+
+.processing-panel :deep(.el-table .cell) {
+  line-height: 18px;
+}
+
+.processing-panel :deep(.el-table td.el-table__cell),
+.processing-panel :deep(.el-table th.el-table__cell) {
+  padding: 6px 0;
+}
+
+.processing-panel :deep(.nowrap-cell .cell) {
+  white-space: nowrap;
+}
+
+.processing-panel :deep(.el-tag) {
+  max-width: 100%;
+}
+
+.processing-summary,
+.processing-part {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  color: #718096;
+  font-size: 13px;
+}
+
+.processing-summary {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #f6f9ff;
+}
+
+.processing-summary strong {
+  color: #1769d8;
+}
+
+.processing-part {
+  margin-top: 10px;
+  padding: 7px 10px;
+  border: 1px solid #e7edf5;
+  border-radius: 6px;
+  background: #fbfcff;
+  color: #25364a;
 }
 
 .flow-panel {
@@ -501,6 +728,26 @@ onMounted(() => {
   opacity: 0.62;
 }
 
+@media (max-width: 1450px) {
+  .hero-panel {
+    grid-template-columns: 1fr;
+  }
+
+  .query-form {
+    grid-template-columns: repeat(3, minmax(210px, 1fr)) auto;
+  }
+
+  .part-summary {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 1180px) {
+  .query-form {
+    grid-template-columns: repeat(2, minmax(220px, 1fr));
+  }
+}
+
 @media (max-width: 900px) {
   .status-panel,
   .query-title {
@@ -508,9 +755,12 @@ onMounted(() => {
     flex-direction: column;
   }
 
+  .query-form {
+    grid-template-columns: 1fr;
+  }
+
   .part-summary div {
-    padding-left: 0;
-    border-left: 0;
+    width: 100%;
   }
 }
 </style>

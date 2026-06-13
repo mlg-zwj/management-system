@@ -6,12 +6,6 @@
     "aliases": ["首页", "主页", "工作台", "控制台", "仪表盘", "总览", "概况", "dashboard"]
   },
   {
-    "id": "aiassistant",
-    "path": "/scheduling/ai/assistant",
-    "name": "AI 助手",
-    "aliases": ["AI助手", "AI 助手", "智能助手", "排产助手", "assistant"]
-  },
-  {
     "id": "smartscheduling",
     "path": "/scheduling/planning/smart",
     "name": "预排产",
@@ -70,12 +64,6 @@
     "path": "/scheduling/planning/urgent-order",
     "name": "紧急插单",
     "aliases": ["紧急插单", "插单", "急单"]
-  },
-  {
-    "id": "knowledge",
-    "path": "/scheduling/ai/knowledge",
-    "name": "知识库",
-    "aliases": ["RAG知识库", "RAG 知识库", "知识库", "知识中心"]
   },
   {
     "id": "productionmonitor",

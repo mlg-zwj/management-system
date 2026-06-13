@@ -1,0 +1,661 @@
+import { once } from "node:events";
+import http, { type IncomingMessage, type ServerResponse } from "node:http";
+import { expect, test } from "@playwright/test";
+
+type StandardEvent = {
+  type: string;
+  seq: number;
+  layer: "frontend" | "api" | "agent" | "llm" | "infra";
+  trace_id: string | null;
+  session_id: string;
+  error_code: string | null;
+  payload: Record<string, unknown>;
+};
+
+type SessionFixture = {
+  session_id: string;
+  user_id: string;
+  title: string;
+  state: Record<string, unknown>;
+};
+
+const API_PORT = Number(process.env.PLAYWRIGHT_API_PORT ?? "19180");
+
+class ProcurementMockApi {
+  private readonly sessions = new Map<string, SessionFixture>();
+  private readonly events = new Map<string, StandardEvent[]>();
+  private readonly streams = new Map<string, Set<ServerResponse>>();
+  private server: http.Server | null = null;
+  private nextSeq = 1;
+  uploadBodies: string[] = [];
+  messageBodies: Record<string, unknown>[] = [];
+  approvalActions: Record<string, unknown>[] = [];
+  buyerTaskPublishBodies: Record<string, unknown>[] = [];
+
+  setSession(session: SessionFixture) {
+    this.sessions.set(session.session_id, session);
+    this.events.set(session.session_id, []);
+  }
+
+  async start() {
+    this.server = http.createServer((request, response) => {
+      void this.handle(request, response);
+    });
+    this.server.listen(API_PORT, "127.0.0.1");
+    await once(this.server, "listening");
+  }
+
+  async stop() {
+    for (const clients of this.streams.values()) {
+      for (const response of clients) {
+        response.end();
+      }
+    }
+    this.streams.clear();
+    if (!this.server) {
+      return;
+    }
+    const server = this.server;
+    this.server = null;
+    server.close();
+    await once(server, "close");
+  }
+
+  private async handle(request: IncomingMessage, response: ServerResponse) {
+    const url = new URL(request.url ?? "/", `http://127.0.0.1:${API_PORT}`);
+    this.addCorsHeaders(response);
+    if (request.method === "OPTIONS") {
+      response.writeHead(204);
+      response.end();
+      return;
+    }
+
+    const sessionId = this.sessionIdFromPath(url.pathname);
+    if (request.method === "GET" && url.pathname === "/api/auth/erp-context") {
+      this.json(response, {
+        scopeType: "buyer",
+        userId: "erp-user-e2e",
+        userName: "erp-user-e2e",
+        nickName: "ERP用户",
+        roleKeys: ["purchase_user"],
+        permissions: ["procurement:buyer:task"],
+        partnerId: null,
+        partnerName: null,
+        dept: {},
+        site: {},
+        displayRole: "buyer",
+        availableRoleResidents: [
+          {
+            key: "purchase_user",
+            label: "采购人员",
+            title: "采购人员常驻会话",
+            matchedRoleKeys: ["purchase_user"],
+            matchedPermissions: [],
+            source: "e2e",
+            isPrimary: true,
+            capabilities: { buyerTasks: true, workbenchLayout: "buyer_task_board" },
+            allowedSkills: [],
+            proactiveTopics: [],
+          },
+        ],
+      });
+      return;
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/sessions") {
+      const body = await this.readJson(request);
+      const sessionId = "created-chat-e2e";
+      const roleContextKey = typeof body.roleContextKey === "string" ? body.roleContextKey : "";
+      const session = sessionFixture(sessionId, roleContextKey || "purchase_user", {
+        title: body.title,
+        sessionKind: "chat",
+        roleContextKey,
+        roleContextLabel: body.roleContextLabel,
+        roleContextTitle: body.roleContextTitle,
+        messages: [],
+      });
+      session.title = typeof body.title === "string" ? body.title : "新对话";
+      this.setSession(session);
+      this.json(response, session);
+      return;
+    }
+
+    if (request.method === "GET" && sessionId && url.pathname === `/api/sessions/${sessionId}`) {
+      this.json(response, this.sessions.get(sessionId) ?? null, this.sessions.has(sessionId) ? 200 : 404);
+      return;
+    }
+
+    if (request.method === "GET" && sessionId && url.pathname === `/api/sessions/${sessionId}/events/snapshot`) {
+      this.json(response, this.events.get(sessionId) ?? []);
+      return;
+    }
+
+    if (request.method === "GET" && sessionId && url.pathname === `/api/sessions/${sessionId}/events`) {
+      this.streamEvents(request, response, sessionId, Number(url.searchParams.get("last_seq") ?? "0"));
+      return;
+    }
+
+    if (request.method === "POST" && sessionId && url.pathname === `/api/sessions/${sessionId}/messages`) {
+      const body = await this.readJson(request);
+      this.messageBodies.push(body);
+      const content = typeof body.content === "string" ? body.content : "";
+      this.publish(sessionId, "message.user.created", { role: "user", content });
+      this.publish(sessionId, "message.assistant.created", {
+        role: "assistant",
+        content: `已收到：${content}`,
+      });
+      this.json(response, this.agentResponse(sessionId, "message.sent"));
+      return;
+    }
+
+    if (request.method === "POST" && sessionId && url.pathname === `/api/sessions/${sessionId}/procurement/approval/bootstrap`) {
+      this.publishList(sessionId);
+      this.json(response, this.agentResponse(sessionId, "approval.bootstrap"));
+      return;
+    }
+
+    if (request.method === "POST" && sessionId && url.pathname === `/api/sessions/${sessionId}/procurement/approval/detail`) {
+      const body = await this.readJson(request);
+      this.publishApprovalDetail(sessionId, body);
+      this.json(response, this.agentResponse(sessionId, "approval.detail"));
+      return;
+    }
+
+    if (request.method === "POST" && sessionId && url.pathname === `/api/sessions/${sessionId}/procurement/approval/action`) {
+      const body = await this.readJson(request);
+      this.approvalActions.push(body);
+      this.removeCurrentApprovalRow(sessionId, body);
+      this.json(response, this.agentResponse(sessionId, "approval.action"));
+      return;
+    }
+
+    if (request.method === "POST" && sessionId && url.pathname === `/api/sessions/${sessionId}/procurement/design-upload/parse`) {
+      this.uploadBodies.push((await this.readBody(request)).toString("utf8"));
+      this.json(response, this.agentResponse(sessionId, "design-upload.parse"));
+      return;
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/procurement/buyer-tasks/receive-sites") {
+      this.json(response, [
+        {
+          receiveSiteId: 1,
+          receiveSiteName: "青岛",
+          receiveSiteType: "factory",
+          receiveAddressSnapshot: "青岛工厂",
+        },
+        {
+          receiveSiteId: 2,
+          receiveSiteName: "江苏",
+          receiveSiteType: "factory",
+          receiveAddressSnapshot: "江苏工厂",
+        },
+      ]);
+      return;
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/procurement/purchase-orders") {
+      this.json(response, []);
+      return;
+    }
+
+    if (request.method === "POST" && url.pathname.includes("/procurement/buyer-tasks/")) {
+      if (url.pathname.endsWith("/publish-inquiry")) {
+        this.buyerTaskPublishBodies.push(await this.readJson(request));
+      }
+      this.json(response, {
+        task: { id: "buyer-task-e2e", status: "inquiry_published" },
+        orders: [{ id: "order-e2e", orderNo: "PO-E2E-001", status: "published", payload: {} }],
+        assignments: [{ id: "supplier-assignment-e2e", supplierName: "供应商A", status: "pending", payload: {} }],
+      });
+      return;
+    }
+
+    this.json(response, { detail: `Unhandled mock route: ${request.method} ${url.pathname}` }, 404);
+  }
+
+  private addCorsHeaders(response: ServerResponse) {
+    response.setHeader("access-control-allow-origin", "*");
+    response.setHeader("access-control-allow-methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
+    response.setHeader("access-control-allow-headers", "authorization,content-type,x-procurement-token,x-trace-id");
+  }
+
+  private sessionIdFromPath(pathname: string) {
+    const match = pathname.match(/^\/api\/sessions\/([^/]+)/);
+    return match?.[1] ? decodeURIComponent(match[1]) : "";
+  }
+
+  private streamEvents(request: IncomingMessage, response: ServerResponse, sessionId: string, lastSeq: number) {
+    response.writeHead(200, {
+      "content-type": "text/event-stream",
+      "cache-control": "no-cache",
+      connection: "keep-alive",
+      "access-control-allow-origin": "*",
+    });
+    for (const event of this.events.get(sessionId) ?? []) {
+      if (event.seq > lastSeq) {
+        response.write(`data: ${JSON.stringify(event)}\n\n`);
+      }
+    }
+    const clients = this.streams.get(sessionId) ?? new Set<ServerResponse>();
+    clients.add(response);
+    this.streams.set(sessionId, clients);
+    request.on("close", () => {
+      clients.delete(response);
+    });
+  }
+
+  private publish(sessionId: string, type: string, payload: Record<string, unknown>) {
+    const event: StandardEvent = {
+      type,
+      seq: this.nextSeq++,
+      layer: "agent",
+      trace_id: null,
+      session_id: sessionId,
+      error_code: null,
+      payload,
+    };
+    const history = this.events.get(sessionId) ?? [];
+    history.push(event);
+    this.events.set(sessionId, history);
+    for (const response of this.streams.get(sessionId) ?? []) {
+      response.write(`data: ${JSON.stringify(event)}\n\n`);
+    }
+  }
+
+  private publishList(sessionId: string) {
+    const state = this.sessions.get(sessionId)?.state ?? {};
+    const profile = approvalProfileForState(state);
+    if (!profile) {
+      return;
+    }
+    const key = approvalStateKey(profile);
+    this.publish(sessionId, approvalEventType(profile, "list_loaded"), {
+      approvalState: state[key] as Record<string, unknown>,
+    });
+  }
+
+  private publishApprovalDetail(sessionId: string, body: Record<string, unknown>) {
+    const state = this.sessions.get(sessionId)?.state ?? {};
+    const profile: ApprovalProfile = approvalProfileForState(state) || "design_manager";
+    const requestNo = String(body.requestNo ?? this.currentRows(state, profile)[0]?.requestNo ?? "PR-E2E-001");
+    const requestId = String(body.requestId ?? this.currentRows(state, profile)[0]?.requestId ?? "262");
+    this.publish(sessionId, "message.assistant.created", {
+      content: "",
+      widgets: [
+        {
+          id: `approval-detail:${profile}:${requestId}`,
+          type: profile === "purchase_manager" ? "procurement.purchase_manager_approval.detail" : "procurement.design_manager_approval.detail",
+          title: requestNo,
+          subtitle: "当前申请",
+          badges: [profile === "purchase_manager" ? "采购主管审批" : "设计主管审批"],
+          stats: [{ label: "明细", value: "1" }],
+          sections: [
+            {
+              title: "明细预览",
+              rows: [{ name: "下模板", specification: "706L*705W*70T", quantity: 1 }],
+            },
+          ],
+        },
+      ],
+      interaction: {
+        id: `approval-action:${profile}:${requestId}`,
+        type: "form",
+        actionType: "procurement.approval.action",
+        values: {
+          requestId,
+          requestNo,
+          taskId: body.taskId ?? "9001",
+          sourceMode: body.sourceMode ?? "design_upload",
+          profile,
+          rejectSupported: profile === "purchase_manager",
+        },
+      },
+    });
+  }
+
+  private removeCurrentApprovalRow(sessionId: string, body: Record<string, unknown>) {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      return;
+    }
+    const profile: ApprovalProfile = approvalProfileForState(session.state) || "design_manager";
+    const key = approvalStateKey(profile);
+    const approvalState = asRecord(session.state[key]);
+    const requestId = String(body.requestId ?? "");
+    const rows = getRows(approvalState.rows).filter((row) => String(row.requestId) !== requestId);
+    const nextApprovalState = {
+      ...approvalState,
+      rows,
+      total: rows.length,
+      status: approvalStatus(profile, "listed"),
+    };
+    session.state = {
+      ...session.state,
+      status: approvalStatus(profile, "listed"),
+      [key]: nextApprovalState,
+    };
+    this.sessions.set(sessionId, session);
+    this.publish(sessionId, approvalEventType(profile, "submitted"), {
+      action: body.action ?? "approve",
+      requestId,
+      requestNo: body.requestNo ?? "PR-E2E-001",
+      approvalState: nextApprovalState,
+    });
+  }
+
+  private currentRows(state: Record<string, unknown>, profile: ApprovalProfile) {
+    return getRows(asRecord(state[approvalStateKey(profile)]).rows);
+  }
+
+  private agentResponse(sessionId: string, decision: string) {
+    return {
+      session_id: sessionId,
+      decision,
+      assistant_message: "ok",
+      status: "ok",
+    };
+  }
+
+  private json(response: ServerResponse, payload: unknown, status = 200) {
+    response.writeHead(status, { "content-type": "application/json" });
+    response.end(JSON.stringify(payload));
+  }
+
+  private async readJson(request: IncomingMessage): Promise<Record<string, unknown>> {
+    const body = (await this.readBody(request)).toString("utf8");
+    return body ? (JSON.parse(body) as Record<string, unknown>) : {};
+  }
+
+  private readBody(request: IncomingMessage): Promise<Buffer> {
+    return new Promise((resolve, reject) => {
+      const chunks: Buffer[] = [];
+      request.on("data", (chunk: Buffer) => chunks.push(chunk));
+      request.on("end", () => resolve(Buffer.concat(chunks)));
+      request.on("error", reject);
+    });
+  }
+}
+
+type ApprovalProfile = "design_manager" | "purchase_manager";
+
+function approvalProfileForState(state: Record<string, unknown>): ApprovalProfile | "" {
+  const role = String(state.roleResidentKey ?? "").toLowerCase();
+  if (role.includes("purchase_manager")) {
+    return "purchase_manager";
+  }
+  if (role.includes("design_manager")) {
+    return "design_manager";
+  }
+  return "";
+}
+
+function approvalStateKey(profile: ApprovalProfile) {
+  return profile === "purchase_manager" ? "purchase_manager_approval" : "design_order_transfer";
+}
+
+function approvalEventType(profile: ApprovalProfile, phase: "list_loaded" | "submitted") {
+  const prefix = profile === "purchase_manager" ? "workflow.procurement.purchase_approval" : "workflow.procurement.design_order_transfer";
+  return `${prefix}.${phase}`;
+}
+
+function approvalStatus(profile: ApprovalProfile, phase: "listed") {
+  return profile === "purchase_manager" ? `purchase_manager_approval_${phase}` : `design_order_transfer_${phase}`;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+function getRows(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value) ? value.filter((item): item is Record<string, unknown> => Boolean(asRecord(item))) : [];
+}
+
+function sessionFixture(sessionId: string, roleResidentKey: string, state: Record<string, unknown>): SessionFixture {
+  return {
+    session_id: sessionId,
+    user_id: `user-${roleResidentKey}`,
+    title: `${roleResidentKey} 常驻会话`,
+    state: {
+      status: "created",
+      roleResidentKey,
+      roleResidentLabel: roleResidentKey,
+      roleResidentTitle: `${roleResidentKey} 常驻会话`,
+      ...state,
+    },
+  };
+}
+
+function approvalState(row: Record<string, unknown>) {
+  return {
+    status: "listed",
+    rows: [row],
+    total: 1,
+    pageNum: 1,
+    pageSize: 20,
+  };
+}
+
+async function gotoRoleSession(pageUrl: (path: string) => Promise<unknown>, sessionId: string, role: string) {
+  await pageUrl(`/session/${sessionId}?embedded=erp&token=e2e-token&roleResident=${role}`);
+}
+
+test.describe("ERP 当前状态轻量审批壳", () => {
+  let mockApi: ProcurementMockApi;
+
+  test.beforeEach(async () => {
+    mockApi = new ProcurementMockApi();
+    mockApi.setSession(
+      sessionFixture("design-user-e2e", "design_user", {
+        messages: [{ role: "assistant", content: "这里是设计人员常驻会话。" }],
+      }),
+    );
+    mockApi.setSession(
+      sessionFixture("design-manager-e2e", "design_manager", {
+        status: "design_order_transfer_listed",
+        design_order_transfer: approvalState({
+          requestId: "262",
+          requestNo: "PR-E2E-DESIGN",
+          title: "PR-E2E-DESIGN",
+          taskId: "9001",
+          sourceMode: "design_upload",
+          approvalStatus: "design_pending",
+          canDesignApprove: true,
+        }),
+        messages: [
+          {
+            role: "assistant",
+            content: "已读取到 7 条设计主管审批待办，请点击订单号查看详情。",
+            interaction: {
+              actionType: "procurement.approval.detail.open",
+              options: [{ label: "PR-STALE-OLD", value: "old" }],
+            },
+          },
+        ],
+      }),
+    );
+    mockApi.setSession(
+      sessionFixture("purchase-manager-e2e", "purchase_manager", {
+        status: "purchase_manager_approval_listed",
+        purchase_manager_approval: approvalState({
+          requestId: "362",
+          requestNo: "PR-E2E-PURCHASE",
+          title: "PR-E2E-PURCHASE",
+          taskId: "9101",
+          sourceMode: "purchase_approval",
+        }),
+      }),
+    );
+    mockApi.setSession(
+      sessionFixture("buyer-e2e", "buyer", {
+        buyer_procurement_tasks: [
+          {
+            id: "buyer-task-e2e",
+            status: "pending_split",
+            orderNo: "PR-E2E-PURCHASE",
+            details: [{ materialName: "下模板", specification: "706L*705W*70T", quantity: 1 }],
+            candidateSuppliers: [{ supplierCode: "S001", supplierName: "供应商A" }],
+            quoteTtlHours: 24,
+            replyTimeoutMinutes: 60,
+          },
+        ],
+      }),
+    );
+    mockApi.setSession(
+      sessionFixture("purchase-staff-e2e", "purchase_staff", {
+        sessionKind: "purchase_staff_resident",
+        buyer_procurement_tasks: [
+          {
+            id: "purchase-staff-task-e2e",
+            status: "pending_split",
+            externalRequestId: "REQ-E2E-STAFF",
+            details: [
+              { materialName: "模架板", specification: "500L*400W*60T", quantity: 1, partNo: "DIE-01" },
+              { materialName: "模架板", specification: "500L*400W*60T", quantity: 1, partNo: "DIE-02" },
+              { materialName: "冲头", specification: "80L*70W*50T", quantity: 1, partNo: "PU-01" },
+              { materialName: "冲头", specification: "80L*70W*50T", quantity: 1, partNo: "PU-02" },
+            ],
+            splitGroups: [
+              { groupKey: "mold-base", groupName: "模架", detailIndexes: [0, 1] },
+              { groupKey: "parts", groupName: "零件", detailIndexes: [2, 3] },
+            ],
+            candidateSuppliers: [{ supplierCode: "S002", supplierName: "供应商B" }],
+            quoteTtlHours: 24,
+            replyTimeoutMinutes: 60,
+          },
+        ],
+      }),
+    );
+    await mockApi.start();
+  });
+
+  test.afterEach(async () => {
+    await mockApi.stop();
+  });
+
+  test("ERP 嵌入入口输入文字后进入会话并发送首条消息", async ({ page }) => {
+    await page.goto("/chat?embedded=erp&token=e2e-token&roleResident=purchase_user&roleLabel=采购人员&roleTitle=采购人员AI对话");
+
+    await page.getByLabel("新对话内容").fill("查一下采购订单");
+    await page.getByRole("button", { name: "发送" }).click();
+
+    await expect(page).toHaveURL(/\/session\/created-chat-e2e\?.*embedded=erp/);
+    await expect(page.locator(".route-loading")).toHaveCount(0);
+    await expect(page.getByRole("main").getByText("查一下采购订单", { exact: true })).toBeVisible();
+    await expect(page.getByText("已收到：查一下采购订单")).toBeVisible();
+    await expect.poll(() => mockApi.messageBodies).toEqual([
+      expect.objectContaining({ content: "查一下采购订单" }),
+    ]);
+  });
+
+  test("设计人员只显示设计上传能力，并通过 Agent 代理上传料单类型", async ({ page }) => {
+    await gotoRoleSession(page.goto.bind(page), "design-user-e2e", "design_user");
+
+    await expect(page.getByPlaceholder("可上传五金/钢料料单，也可以输入设计侧补充说明...")).toBeVisible();
+    await expect(page.getByRole("radiogroup", { name: "设计上传料单类型" })).toBeVisible();
+    await expect(page.getByRole("radio", { name: "五金" })).toHaveAttribute("aria-checked", "true");
+    await expect(page.locator(".approval-current-panel")).toHaveCount(0);
+
+    await page.getByRole("radio", { name: "钢料" }).click();
+    await expect(page.getByLabel("上传钢料料单")).toBeVisible();
+
+    const chooserPromise = page.waitForEvent("filechooser");
+    await page.getByLabel("上传钢料料单").click();
+    const chooser = await chooserPromise;
+    await chooser.setFiles({
+      name: "M250239-P4料单.XLSX",
+      mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      buffer: Buffer.from("e2e-design-sheet"),
+    });
+
+    await expect.poll(() => mockApi.uploadBodies.length).toBe(1);
+    expect(mockApi.uploadBodies[0]).toContain('name="sheetType"');
+    expect(mockApi.uploadBodies[0]).toContain("steel");
+  });
+
+  test("设计主管到采购主管再到采购员，全链路按钮来自当前待办并在审批后消失", async ({ page }) => {
+    await gotoRoleSession(page.goto.bind(page), "design-manager-e2e", "design_manager");
+
+    await expect(page.locator(".approval-current-panel")).toContainText("设计主管审批");
+    await expect(page.locator(".approval-current-list button").filter({ hasText: "PR-E2E-DESIGN" })).toHaveCount(1);
+    await expect(page.getByRole("button", { name: "PR-STALE-OLD" })).toHaveCount(0);
+
+    await page.locator(".approval-current-list button").filter({ hasText: "PR-E2E-DESIGN" }).click();
+    await expect(page.locator(".approval-preview-dialog")).toContainText("PR-E2E-DESIGN");
+    await page.getByRole("button", { name: "审批通过" }).click();
+    await expect(page.locator(".approval-current-list button").filter({ hasText: "PR-E2E-DESIGN" })).toHaveCount(0);
+    await expect(page.locator(".approval-current-panel")).toContainText("当前没有待处理订单");
+
+    await gotoRoleSession(page.goto.bind(page), "purchase-manager-e2e", "purchase_manager");
+    await expect(page.locator(".approval-current-panel")).toContainText("采购主管审批");
+    await expect(page.locator(".approval-current-list button").filter({ hasText: "PR-E2E-PURCHASE" })).toHaveCount(1);
+
+    await page.locator(".approval-current-list button").filter({ hasText: "PR-E2E-PURCHASE" }).click();
+    await expect(page.locator(".approval-preview-dialog")).toContainText("PR-E2E-PURCHASE");
+    await page.getByRole("button", { name: "审批通过" }).click();
+    await expect(page.locator(".approval-current-list button").filter({ hasText: "PR-E2E-PURCHASE" })).toHaveCount(0);
+
+    await gotoRoleSession(page.goto.bind(page), "buyer-e2e", "buyer");
+    await expect(page.locator(".approval-current-panel")).toHaveCount(0);
+    await page.getByRole("button", { name: "采购工作台" }).click();
+    const buyerTaskOrder = page.locator(".purchase-workbench-order").filter({ hasText: "PR-E2E-PURCHASE" });
+    const buyerTaskGroup = buyerTaskOrder.locator(".purchase-workbench-group").first();
+    await expect(buyerTaskGroup).toContainText("待拆单");
+    await buyerTaskGroup.getByRole("button", { name: /拆单处理/ }).click();
+    await expect(buyerTaskGroup.locator(".purchase-workbench-split-card")).toBeVisible();
+    await expect(buyerTaskGroup.locator(".purchase-workbench-focus")).toHaveCount(0);
+    await expect(buyerTaskGroup.getByRole("radiogroup", { name: /收货地区/ })).toBeVisible();
+    await buyerTaskGroup.getByRole("button", { name: /确认拆单，按ERP规则询价\/派单/ }).click();
+    await expect.poll(() => mockApi.buyerTaskPublishBodies.length).toBe(1);
+    await expect(page.locator(".procurement-toast")).toContainText("拆单已提交");
+    await expect(page.locator(".procurement-toast")).toContainText("当前进入步骤：自动询价/供应商报价");
+    expect(mockApi.buyerTaskPublishBodies[0]).toEqual(
+      expect.objectContaining({
+        groups: expect.arrayContaining([
+          expect.objectContaining({ receiveSiteName: "青岛" }),
+        ]),
+      }),
+    );
+    await expect(page.locator(".buyer-task-card")).toHaveCount(0);
+
+    expect(mockApi.approvalActions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ action: "approve", requestId: "262" }),
+        expect.objectContaining({ action: "approve", requestId: "362" }),
+      ]),
+    );
+  });
+
+  test("采购人员别名也能打开采购工作台并处理待拆单任务", async ({ page }) => {
+    await gotoRoleSession(page.goto.bind(page), "purchase-staff-e2e", "purchase_staff");
+
+    await expect(page.getByRole("button", { name: "采购工作台" })).toBeVisible();
+    await expect(page.locator(".purchase-workbench-panel")).toBeVisible();
+    await expect(page.locator(".purchase-workbench-panel")).toContainText("REQ-E2E-STAFF");
+    await expect(page.locator(".purchase-workbench-panel")).toContainText("待拆单");
+    const buyerTaskOrder = page.locator(".purchase-workbench-order").filter({ hasText: "REQ-E2E-STAFF" });
+    await expect(buyerTaskOrder.locator(".purchase-workbench-group")).toHaveCount(1);
+    const buyerTaskGroup = buyerTaskOrder.locator(".purchase-workbench-group").first();
+    await expect(buyerTaskGroup).toContainText("2个固定分组");
+    await expect(buyerTaskGroup).toContainText("4条明细");
+    await expect(buyerTaskGroup.getByRole("button", { name: /^明细$/ })).toHaveCount(0);
+    await buyerTaskGroup.getByRole("button", { name: /拆单处理/ }).click();
+    const splitCard = buyerTaskGroup.locator(".purchase-workbench-split-card");
+    await expect(splitCard).toBeVisible();
+    await expect(buyerTaskGroup.locator(".purchase-workbench-focus")).toHaveCount(0);
+    await expect(splitCard).toContainText("明细");
+    await expect(splitCard).toContainText("4 条");
+    await expect(splitCard).toContainText("固定分组");
+    await expect(splitCard).toContainText("2 个");
+    await expect(splitCard).toContainText("模架");
+    await expect(splitCard).toContainText("零件");
+    await expect(splitCard.locator(".purchase-workbench-split-group").filter({ hasText: "模架" })).toContainText("2 条明细");
+    await expect(splitCard.locator(".purchase-workbench-split-group").filter({ hasText: "零件" })).toContainText("2 条明细");
+    await expect(splitCard.getByRole("radiogroup", { name: /收货地区/ })).toHaveCount(2);
+    await expect(buyerTaskGroup.getByRole("button", { name: /确认拆单，按ERP规则询价\/派单/ })).toBeVisible();
+    await buyerTaskGroup.getByRole("button", { name: /确认拆单，按ERP规则询价\/派单/ }).click();
+    await expect.poll(() => mockApi.buyerTaskPublishBodies.length).toBe(1);
+    await expect(page.locator(".procurement-toast")).toContainText("拆单已提交");
+    await expect(page.locator(".procurement-toast")).toContainText("当前进入步骤：自动询价/供应商报价");
+    await expect(page.locator(".buyer-task-card")).toHaveCount(0);
+  });
+});

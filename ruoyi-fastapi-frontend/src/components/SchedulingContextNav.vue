@@ -63,7 +63,6 @@ const contextLabels = {
 const pageGroups = [
   { path: '/scheduling/cockpit/dashboard', label: '工作台' },
   { path: '/scheduling/cockpit/monitor', label: '运营看板' },
-  { path: '/scheduling/ai/assistant', label: 'AI助手' },
   { path: '/scheduling/planning/smart', label: '预排产' },
   { path: '/scheduling/planning/order', label: '订单排程' },
   { path: '/scheduling/planning/gantt', label: '甘特计划' },

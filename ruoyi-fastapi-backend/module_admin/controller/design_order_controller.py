@@ -18,6 +18,7 @@ from module_admin.entity.vo.design_order_vo import (
     DesignOrderItemUpdateModel,
     DesignOrderModel,
     DesignOrderPageQueryModel,
+    DesignOrderRejectModel,
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.design_order_service import DesignOrderService

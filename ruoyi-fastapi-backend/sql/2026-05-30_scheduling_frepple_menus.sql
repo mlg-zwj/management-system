@@ -1,7 +1,6 @@
 DO $$
 DECLARE
     v_parent_id bigint;
-    v_ai_id bigint;
     v_cockpit_id bigint;
     v_planning_id bigint;
     v_production_id bigint;
@@ -50,7 +49,6 @@ BEGIN
      );
 
     v_cockpit_id := nextval('scheduling_menu_id_seq');
-    v_ai_id := nextval('scheduling_menu_id_seq');
     v_planning_id := nextval('scheduling_menu_id_seq');
     v_production_id := nextval('scheduling_menu_id_seq');
     v_resource_id := nextval('scheduling_menu_id_seq');
@@ -59,18 +57,15 @@ BEGIN
         (menu_id, menu_name, parent_id, order_num, path, component, query, route_name, is_frame, is_cache, menu_type, visible, status, perms, icon, create_by, create_time, update_by, update_time, remark)
     VALUES
         (v_cockpit_id, '仪表盘', v_parent_id, 1, 'cockpit', 'ParentView', '', 'SchedulingCockpit', 1, 0, 'M', '0', '0', '', 'dashboard', 'admin', now(), 'admin', now(), ''),
-        (v_ai_id, 'AI 平台', v_parent_id, 2, 'ai', 'ParentView', '', 'SchedulingAi', 1, 0, 'M', '0', '0', '', 'robot', 'admin', now(), 'admin', now(), ''),
-        (v_planning_id, '计划排产', v_parent_id, 3, 'planning', 'ParentView', '', 'SchedulingPlanning', 1, 0, 'M', '0', '0', '', 'schedule', 'admin', now(), 'admin', now(), ''),
-        (v_production_id, '生产现场', v_parent_id, 4, 'production', 'ParentView', '', 'SchedulingProduction', 1, 0, 'M', '0', '0', '', 'control', 'admin', now(), 'admin', now(), ''),
-        (v_resource_id, '资源配置', v_parent_id, 5, 'resource', 'ParentView', '', 'SchedulingResource', 1, 0, 'M', '0', '0', '', 'peoples', 'admin', now(), 'admin', now(), '');
+        (v_planning_id, '计划排产', v_parent_id, 2, 'planning', 'ParentView', '', 'SchedulingPlanning', 1, 0, 'M', '0', '0', '', 'schedule', 'admin', now(), 'admin', now(), ''),
+        (v_production_id, '生产现场', v_parent_id, 3, 'production', 'ParentView', '', 'SchedulingProduction', 1, 0, 'M', '0', '0', '', 'control', 'admin', now(), 'admin', now(), ''),
+        (v_resource_id, '资源配置', v_parent_id, 4, 'resource', 'ParentView', '', 'SchedulingResource', 1, 0, 'M', '0', '0', '', 'peoples', 'admin', now(), 'admin', now(), '');
 
     INSERT INTO public.sys_menu
         (menu_id, menu_name, parent_id, order_num, path, component, query, route_name, is_frame, is_cache, menu_type, visible, status, perms, icon, create_by, create_time, update_by, update_time, remark)
     VALUES
         (nextval('scheduling_menu_id_seq'), '工作台', v_cockpit_id, 1, 'dashboard', 'scheduling/dashboard/Dashboard', '', 'SchedulingDashboard', 1, 0, 'C', '0', '0', 'scheduling:dashboard:view', 'dashboard', 'admin', now(), 'admin', now(), ''),
         (nextval('scheduling_menu_id_seq'), '运营看板', v_cockpit_id, 2, 'monitor', 'scheduling/execution/ProductionMonitor', '', 'SchedulingProductionMonitor', 1, 0, 'C', '0', '0', 'scheduling:productionMonitor:list', 'monitor', 'admin', now(), 'admin', now(), ''),
-        (nextval('scheduling_menu_id_seq'), 'AI 助手', v_ai_id, 1, 'assistant', 'scheduling/ai/AIAssistant', '', 'SchedulingAiAssistant', 1, 0, 'C', '0', '0', 'scheduling:ai:assistant', 'message', 'admin', now(), 'admin', now(), ''),
-        (nextval('scheduling_menu_id_seq'), '知识库', v_ai_id, 2, 'knowledge', 'scheduling/ai/KnowledgeBase', '', 'SchedulingKnowledgeBase', 1, 0, 'C', '0', '0', 'scheduling:ai:knowledge', 'documentation', 'admin', now(), 'admin', now(), ''),
         (nextval('scheduling_menu_id_seq'), '预排产', v_planning_id, 1, 'smart', 'scheduling/center/SmartScheduling', '', 'SchedulingSmart', 1, 0, 'C', '0', '0', 'scheduling:smart:list', 'guide', 'admin', now(), 'admin', now(), ''),
         (nextval('scheduling_menu_id_seq'), '订单排程', v_planning_id, 2, 'order', 'scheduling/center/OrderScheduling', '', 'SchedulingOrder', 1, 0, 'C', '0', '0', 'scheduling:order:list', 'list', 'admin', now(), 'admin', now(), ''),
         (nextval('scheduling_menu_id_seq'), '甘特计划', v_planning_id, 3, 'gantt', 'scheduling/center/GanttChart', '', 'SchedulingGantt', 1, 0, 'C', '0', '0', 'scheduling:gantt:list', 'chart', 'admin', now(), 'admin', now(), ''),

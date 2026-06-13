@@ -37,9 +37,9 @@ class LLMSettings(BaseSettings):
     LLM配置
     """
 
-    llm_base_url: str = 'https://dashscope.aliyuncs.com/compatible-mode/v1'
-    llm_api_key: str = 'sk-3b116e101f244f3e88ebf88f5d712408'
-    llm_model: str = 'qwen3-max'
+    llm_base_url: str = 'https://api.edgefn.net/v1'
+    llm_api_key: str = 'sk-h79guL3snvALtq9q74F796B1580c4eBeA45f9b3730Fb0269'
+    llm_model: str = 'deepseek-v4-flash'
 
 
 class JwtSettings(BaseSettings):

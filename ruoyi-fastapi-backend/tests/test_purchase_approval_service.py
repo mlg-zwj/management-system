@@ -90,8 +90,7 @@ class PurchaseApprovalServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.rows[0]['requestId'], 301)
         self.assertEqual(result.rows[0]['itemCount'], 2)
 
-    async def test_get_todo_list_bootstraps_unbootstrapped_design_upload_requests(self):
-        db = SimpleNamespace(execute=AsyncMock(), commit=AsyncMock())
+    async def test_get_todo_list_skips_design_upload_before_design_approval(self):
         todo = SimpleNamespace(
             id=102,
             instance_id=202,
@@ -108,6 +107,14 @@ class PurchaseApprovalServiceTestCase(unittest.IsolatedAsyncioTestCase):
             request_no='PR302',
             source_system='design_upload',
             approval_status='pending',
+            title='设计未确认待办',
+            node_name='采购主管审批',
+            created_at='2026-05-08 15:00:00',
+        )
+        page = PageModel(rows=[todo], pageNum=1, pageSize=10, total=1, hasNext=False)
+        request_row = SimpleNamespace(
+            source_system='design_upload',
+            approval_status='design_pending',
         )
 
         with (
@@ -133,19 +140,22 @@ class PurchaseApprovalServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(return_value=[]),
             ),
             patch.object(PurchaseApprovalService, '_load_purchase_approval_details', AsyncMock(return_value=[])),
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseApprovalService._load_purchase_approval_details',
+                AsyncMock(return_value=[{'id': 1}]),
+            ) as load_details,
         ):
             result = await PurchaseApprovalService.get_todo_list_services(
-                db,
-                PurchaseApprovalTodoQueryModel(page_num=1, page_size=10, request_no='PR302'),
-                10004,
+                SimpleNamespace(),
+                PurchaseApprovalTodoQueryModel(page_num=1, page_size=10),
+                7,
             )
 
         get_unbootstrapped.assert_awaited_once()
         bootstrap_workflow.assert_awaited_once()
         db.commit.assert_awaited_once()
-        self.assertEqual(result.total, 1)
-        self.assertEqual(result.rows[0]['requestId'], 302)
-        self.assertEqual(result.rows[0]['approvalStatus'], 'pending')
+        self.assertEqual(result.rows, [])
+        load_details.assert_not_awaited()
 
     async def test_get_todo_list_accepts_camel_case_dict_workflow_rows(self):
         todo = {
@@ -173,7 +183,10 @@ class PurchaseApprovalServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 'module_admin.service.purchase_approval_service.PurchaseRequestDao.get_legacy_pending_purchase_request_list',
                 AsyncMock(return_value=[]),
             ),
-            patch.object(PurchaseApprovalService, '_load_purchase_approval_details', AsyncMock(return_value=[])),
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseApprovalService._load_purchase_approval_details',
+                AsyncMock(return_value=[]),
+            ),
         ):
             result = await PurchaseApprovalService.get_todo_list_services(
                 SimpleNamespace(),
@@ -406,6 +419,54 @@ class PurchaseApprovalServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         approve_model = approve_services.await_args.args[1]
         self.assertEqual(approve_model.task_id, 802)
+        db.commit.assert_awaited_once()
+
+    async def test_existing_workflow_task_is_used_before_design_upload_ready_guard(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        request_row = SimpleNamespace(
+            id=21,
+            request_no='PR21',
+            title='设计上传已流转单',
+            applicant_id=12,
+            applicant_name='张三',
+            source_system='design_upload',
+            approval_status='design_approved',
+        )
+        pending_task = SimpleNamespace(id=803, assignee_id=7)
+
+        with (
+            patch(
+                'module_admin.service.purchase_approval_service.PurchaseRequestDao.get_purchase_request_base_by_id',
+                AsyncMock(return_value=request_row),
+                create=True,
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.WorkflowDao.get_process_instance_by_business',
+                AsyncMock(return_value=SimpleNamespace(id=9012)),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.WorkflowDao.get_pending_tasks_by_instance',
+                AsyncMock(return_value=[pending_task]),
+            ),
+            patch(
+                'module_admin.service.purchase_approval_service.WorkflowService.start_process_services',
+                AsyncMock(),
+            ) as start_process_services,
+            patch(
+                'module_admin.service.purchase_approval_service.WorkflowService.approve_services',
+                AsyncMock(),
+            ) as approve_services,
+        ):
+            await PurchaseApprovalService.approve_task_services(
+                db,
+                PurchaseApprovalActionModel(request_id=21, comment='同意'),
+                7,
+                '采购主管',
+            )
+
+        start_process_services.assert_not_awaited()
+        approve_model = approve_services.await_args.args[1]
+        self.assertEqual(approve_model.task_id, 803)
         db.commit.assert_awaited_once()
 
     async def test_admin_can_approve_legacy_request_when_workflow_creates_no_tasks(self):

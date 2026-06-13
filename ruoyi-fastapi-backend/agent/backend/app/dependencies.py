@@ -1,0 +1,342 @@
+﻿from __future__ import annotations
+
+# 模块职责：集中提供 FastAPI 依赖，包括用户解析、会话归属校验、
+# 服务构造和 LLM 适配器选择。
+from dataclasses import dataclass
+from functools import lru_cache
+from typing import Annotated, Any
+from uuid import UUID
+
+from fastapi import Depends, Header, HTTPException
+from redis.asyncio import Redis
+
+from backend.app.agent import AgentService
+from backend.app.agent.skills.erp_context import run_erp_context_skill
+from backend.app.auth import decode_access_token
+from backend.app.auth_db.models import AuthUser
+from backend.app.auth_db.session import auth_session_factory
+from backend.app.config.settings import get_settings
+from backend.app.db.session import async_session_factory
+from backend.app.erp_handoff import verify_erp_handoff
+from backend.app.erp_identity import primary_role_resident_key, role_resident_profile
+from backend.app.events import event_bus
+from backend.app.llm import DeepSeekLLM, LLMAdapter, LocalQwenLLM, MockLLM
+from backend.app.services import (
+    AIConversationWriter,
+    AuditLogWriter,
+    EventStore,
+    ProcurementOrderService,
+    ProcurementSupplierInquiryService,
+    SessionStateService,
+    UserService,
+)
+from backend.app.services.buyer_procurement_tasks import BuyerProcurementTaskService
+from backend.app.services.session_state import SessionSnapshot
+
+
+@dataclass(frozen=True, slots=True)
+class ErpUserContext:
+    """通过 ERP 登录 token 解析出的当前用户身份。"""
+
+    token: str
+    scope_type: str
+    user_id: str
+    user_name: str
+    nick_name: str | None
+    role_keys: tuple[str, ...]
+    permissions: tuple[str, ...]
+    partner_id: str | None
+    partner_name: str | None
+    dept: dict[str, Any]
+    site: dict[str, Any]
+    raw: dict[str, Any]
+
+    @property
+    def is_admin(self) -> bool:
+        return self.scope_type == "admin" or "admin" in self.role_keys
+
+    @property
+    def is_supplier(self) -> bool:
+        return self.scope_type == "supplier" or self.partner_id not in (None, "")
+
+    @property
+    def is_buyer_like(self) -> bool:
+        return self.is_admin or self.scope_type in {"buyer", "purchase", "procurement"}
+
+    @property
+    def partner_id_int(self) -> int | None:
+        if self.partner_id in (None, ""):
+            return None
+        try:
+            return int(str(self.partner_id))
+        except ValueError:
+            return None
+
+    @property
+    def display_role(self) -> str:
+        if self.is_admin:
+            return "admin"
+        if self.is_supplier:
+            return "supplier"
+        return "buyer"
+
+    @property
+    def role_resident_key(self) -> str:
+        return primary_role_resident_key(
+            role_keys=self.role_keys,
+            scope_type=self.scope_type,
+            permissions=self.permissions,
+        )
+
+
+def _token_value(header: str | None) -> str | None:
+    value = (header or "").strip()
+    if not value:
+        return None
+    scheme, _, token = value.partition(" ")
+    if scheme.lower() == "bearer" and token.strip():
+        return token.strip()
+    return value
+
+
+async def get_current_erp_user_optional(
+    x_procurement_token: Annotated[str | None, Header(alias="x-procurement-token")] = None,
+    x_erp_token: Annotated[str | None, Header(alias="x-erp-token")] = None,
+    x_erp_authorization: Annotated[str | None, Header(alias="x-erp-authorization")] = None,
+    x_procurement_handoff: Annotated[str | None, Header(alias="x-procurement-handoff")] = None,
+) -> ErpUserContext | None:
+    """从 ERP token 读取当前用户身份；没有 token 时不报错。"""
+
+    settings = get_settings()
+    token = (
+        _token_value(x_procurement_token)
+        or _token_value(x_erp_token)
+        or _token_value(x_erp_authorization)
+    )
+    if not token and x_procurement_handoff:
+        context = verify_erp_handoff(x_procurement_handoff, settings)
+        return _erp_user_context_from_payload(
+            context,
+            token=_token_value(x_procurement_handoff) or "",
+        )
+    if not token:
+        return None
+    result = run_erp_context_skill(
+        base_url=settings.procurement_base_url,
+        token=token,
+        timeout=10.0,
+    )
+    if result.get("status") != "ok":
+        raise HTTPException(
+            status_code=401,
+            detail=str(result.get("message") or "ERP 登录 token 无效或已过期。"),
+        )
+    context = result.get("context") if isinstance(result.get("context"), dict) else {}
+    return _erp_user_context_from_payload(context, token=token)
+
+
+def _erp_user_context_from_payload(context: dict[str, Any], *, token: str) -> ErpUserContext:
+    user_id = context.get("userId")
+    if user_id in (None, ""):
+        raise HTTPException(status_code=401, detail="ERP 当前用户缺少 userId。")
+    role_keys = context.get("roleKeys")
+    permissions = context.get("permissions")
+    return ErpUserContext(
+        token=token,
+        scope_type=str(context.get("scopeType") or "buyer"),
+        user_id=str(user_id),
+        user_name=str(context.get("userName") or user_id),
+        nick_name=str(context.get("nickName")) if context.get("nickName") not in (None, "") else None,
+        role_keys=tuple(str(item) for item in role_keys if item)
+        if isinstance(role_keys, list)
+        else (),
+        permissions=tuple(str(item) for item in permissions if item)
+        if isinstance(permissions, list)
+        else (),
+        partner_id=str(context.get("partnerId")) if context.get("partnerId") not in (None, "") else None,
+        partner_name=str(context.get("partnerName"))
+        if context.get("partnerName") not in (None, "")
+        else None,
+        dept=dict(context.get("dept") or {}) if isinstance(context.get("dept"), dict) else {},
+        site=dict(context.get("site") or {}) if isinstance(context.get("site"), dict) else {},
+        raw=context,
+    )
+
+
+async def get_current_erp_user(
+    erp_user: Annotated[ErpUserContext | None, Depends(get_current_erp_user_optional)],
+) -> ErpUserContext:
+    if erp_user is None:
+        raise HTTPException(status_code=401, detail="缺少 ERP 登录 token。")
+    return erp_user
+
+
+async def get_current_auth_user_optional(
+    authorization: Annotated[str | None, Header()] = None,
+) -> AuthUser | None:
+    """在允许匿名调用的前提下解析可选 bearer token。"""
+
+    if not authorization:
+        return None
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token:
+        raise HTTPException(status_code=401, detail="登录凭证格式不正确")
+    try:
+        payload = decode_access_token(token)
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    async with auth_session_factory() as session:
+        user = await session.get(AuthUser, UUID(str(payload.user_id)))
+        if user is None:
+            raise HTTPException(status_code=401, detail="用户不存在")
+        if not user.is_active:
+            raise HTTPException(status_code=403, detail="账号已停用")
+        return user
+
+
+async def get_current_auth_user(
+    user: Annotated[AuthUser | None, Depends(get_current_auth_user_optional)],
+) -> AuthUser:
+    if user is None:
+        raise HTTPException(status_code=401, detail="请先登录")
+    return user
+
+
+@lru_cache
+def get_session_state_service() -> SessionStateService:
+    settings = get_settings()
+    redis_client = Redis.from_url(settings.redis_url, decode_responses=True)
+    return SessionStateService(async_session_factory, redis_client=redis_client)
+
+
+async def get_effective_user(
+    current_user: Annotated[AuthUser | None, Depends(get_current_auth_user_optional)],
+    erp_user: Annotated[ErpUserContext | None, Depends(get_current_erp_user_optional)],
+    session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
+):
+    settings = get_settings()
+    if erp_user is not None:
+        return await session_state.ensure_erp_user_identity(
+            erp_user.user_id,
+            user_name=erp_user.user_name,
+        )
+    if current_user is not None:
+        return await session_state.ensure_auth_user_identity(current_user.id)
+    if settings.is_dev:
+        return await session_state.ensure_dev_user()
+    raise HTTPException(status_code=401, detail="请先登录")
+
+
+async def require_session_owner(
+    session_id: str,
+    session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
+    current_user: Annotated[AuthUser | None, Depends(get_current_auth_user_optional)],
+    erp_user: Annotated[ErpUserContext | None, Depends(get_current_erp_user_optional)],
+) -> SessionSnapshot:
+    """在路由逻辑执行前加载会话，并拒绝非归属用户访问。"""
+
+    snapshot = await session_state.get_session(session_id)
+    if snapshot is None:
+        raise HTTPException(status_code=404, detail="SESSION_NOT_FOUND")
+    if erp_user is not None:
+        user = await session_state.ensure_erp_user_identity(
+            erp_user.user_id,
+            user_name=erp_user.user_name,
+        )
+    elif current_user is not None:
+        user = await session_state.ensure_auth_user_identity(current_user.id)
+    elif get_settings().is_dev:
+        user = await session_state.ensure_dev_user()
+    else:
+        raise HTTPException(status_code=401, detail="请先登录")
+    state = dict(snapshot.state or {})
+    role_resident_key = str(state.get("roleResidentKey") or "").strip().lower()
+    if role_resident_key:
+        if erp_user is not None:
+            if erp_user.is_admin:
+                return snapshot
+            if erp_user.is_supplier:
+                raise HTTPException(status_code=404, detail="SESSION_NOT_FOUND")
+            if role_resident_key == erp_user.role_resident_key:
+                return snapshot
+        elif current_user is not None:
+            if current_user.role == "admin":
+                return snapshot
+            if role_resident_key == _role_resident_key_for_auth_user(current_user):
+                return snapshot
+    if snapshot.user_id != user.id:
+        raise HTTPException(status_code=404, detail="SESSION_NOT_FOUND")
+    return snapshot
+
+
+def _role_resident_key_for_auth_user(user: AuthUser) -> str:
+    profile = role_resident_profile(user.role)
+    return profile.key if profile is not None else user.role
+
+
+@lru_cache
+def get_audit_log_writer() -> AuditLogWriter:
+    return AuditLogWriter(async_session_factory)
+
+
+@lru_cache
+def get_event_store() -> EventStore:
+    return EventStore(async_session_factory, live_bus=event_bus)
+
+
+@lru_cache
+def get_ai_conversation_writer() -> AIConversationWriter:
+    return AIConversationWriter(async_session_factory)
+
+
+@lru_cache
+def get_procurement_supplier_inquiry_service() -> ProcurementSupplierInquiryService:
+    return ProcurementSupplierInquiryService(async_session_factory)
+
+
+@lru_cache
+def get_procurement_order_service() -> ProcurementOrderService:
+    return ProcurementOrderService(async_session_factory)
+
+
+@lru_cache
+def get_buyer_procurement_task_service() -> BuyerProcurementTaskService:
+    return BuyerProcurementTaskService(
+        async_session_factory,
+        auth_session_factory,
+        session_state=get_session_state_service(),
+        event_store=get_event_store(),
+        procurement_orders=get_procurement_order_service(),
+    )
+
+
+@lru_cache
+def get_user_service() -> UserService:
+    return UserService(auth_session_factory)
+
+
+@lru_cache
+def get_agent_service() -> AgentService:
+    return AgentService(
+        session_state=get_session_state_service(),
+        event_bus=get_event_store(),  # type: ignore[arg-type]
+        llm=get_llm_adapter(),
+    )
+
+
+@lru_cache
+def get_llm_adapter() -> LLMAdapter:
+    settings = get_settings()
+    provider = settings.llm_provider.strip().lower()
+    writer = get_ai_conversation_writer()
+    if provider == "deepseek":
+        return DeepSeekLLM(settings, writer=writer)
+    if provider == "local_qwen":
+        return LocalQwenLLM(settings, writer=writer)
+    if provider == "mock":
+        return MockLLM(writer=writer)
+    raise HTTPException(status_code=500, detail=f"Unsupported LLM_PROVIDER: {provider}")
+
+
+def get_admin_token() -> str:
+    return get_settings().admin_token

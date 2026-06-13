@@ -1,0 +1,643 @@
+﻿param(
+  [ValidateSet("toggle", "start", "stop", "status")]
+  [string]$Action = "toggle"
+)
+
+$ErrorActionPreference = "Stop"
+
+$ProjectDir = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+$RuntimeDir = Join-Path $ProjectDir ".runtime"
+$LogDir = Join-Path $ProjectDir "logs"
+$BackendPidFile = Join-Path $RuntimeDir "backend.pid"
+$FrontendPidFile = Join-Path $RuntimeDir "frontend.pid"
+$BackendOutLog = Join-Path $LogDir "backend.out.log"
+$BackendErrLog = Join-Path $LogDir "backend.err.log"
+$FrontendOutLog = Join-Path $LogDir "frontend.out.log"
+$FrontendErrLog = Join-Path $LogDir "frontend.err.log"
+$CacheCleanupLog = Join-Path $LogDir "cache_cleanup.log"
+
+function Get-ProjectSetting([string]$Name, [string]$Default) {
+  $processValue = [Environment]::GetEnvironmentVariable($Name, "Process")
+  if (-not [string]::IsNullOrWhiteSpace($processValue)) {
+    return $processValue
+  }
+
+  foreach ($fileName in @(".env", ".env.example")) {
+    $path = Join-Path $ProjectDir $fileName
+    if (-not (Test-Path $path)) {
+      continue
+    }
+    $line = Get-Content -LiteralPath $path -ErrorAction SilentlyContinue |
+      Where-Object { $_ -match "^\s*$([regex]::Escape($Name))\s*=" } |
+      Select-Object -Last 1
+    if (-not $line) {
+      continue
+    }
+    $parts = $line -split "=", 2
+    if ($parts.Count -lt 2) {
+      continue
+    }
+    $value = $parts[1].Trim()
+    if (($value.StartsWith('"') -and $value.EndsWith('"')) -or ($value.StartsWith("'") -and $value.EndsWith("'"))) {
+      $value = $value.Substring(1, $value.Length - 2)
+    }
+    if (-not [string]::IsNullOrWhiteSpace($value)) {
+      return $value
+    }
+  }
+
+  return $Default
+}
+
+function Get-ProjectIntSetting([string]$Name, [int]$Default) {
+  $value = Get-ProjectSetting $Name ([string]$Default)
+  $parsed = 0
+  if ([int]::TryParse($value, [ref]$parsed)) {
+    return $parsed
+  }
+  return $Default
+}
+
+$ComposeProject = Get-ProjectSetting "COMPOSE_PROJECT_NAME" "agent"
+$BackendPort = Get-ProjectIntSetting "AGENT_BACKEND_PORT" 19080
+$FrontendPort = Get-ProjectIntSetting "AGENT_FRONTEND_PORT" 19081
+$PostgresPort = Get-ProjectIntSetting "AGENT_DB_PORT" 19432
+$AuthPostgresPort = Get-ProjectIntSetting "AGENT_AUTH_DB_PORT" 19433
+$RedisPort = Get-ProjectIntSetting "AGENT_REDIS_PORT" 19379
+$LanAddress = (
+  Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+    Where-Object {
+      $_.IPAddress -notlike "127.*" -and
+      $_.IPAddress -notlike "169.254.*" -and
+      $_.PrefixOrigin -ne "WellKnown"
+    } |
+    Sort-Object InterfaceMetric |
+    Select-Object -First 1 -ExpandProperty IPAddress
+)
+if ([string]::IsNullOrWhiteSpace($LanAddress)) {
+  $LanAddress = "127.0.0.1"
+}
+
+New-Item -ItemType Directory -Path $RuntimeDir, $LogDir -Force | Out-Null
+Set-Location $ProjectDir
+
+function Write-Info([string]$Message) {
+  Write-Host "[Agent] $Message"
+}
+
+function Get-PortOwner([int]$Port) {
+  $owner = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+  if ($null -ne $owner) {
+    return $owner
+  }
+
+  $netstat = Join-Path $env:WINDIR "System32\netstat.exe"
+  if (-not (Test-Path $netstat)) {
+    $netstatCommand = Get-Command netstat -ErrorAction SilentlyContinue
+    if ($null -eq $netstatCommand) {
+      return $null
+    }
+    $netstat = $netstatCommand.Source
+  }
+  $lines = & $netstat -ano 2>$null
+  foreach ($line in $lines) {
+    if ($line -match "^\s*TCP\s+\S+:$Port\s+\S+\s+LISTENING\s+(\d+)\s*$") {
+      return [pscustomobject]@{
+        LocalPort = $Port
+        OwningProcess = [int]$Matches[1]
+      }
+    }
+  }
+  return $null
+}
+
+function Get-ProcessCommandLine([int]$ProcessId) {
+  if ($ProcessId -le 0) {
+    return ""
+  }
+  $process = Get-CimInstance Win32_Process -Filter "ProcessId=$ProcessId" -ErrorAction SilentlyContinue
+  if ($null -eq $process) {
+    return ""
+  }
+  return [string]$process.CommandLine
+}
+
+function Get-PidFileProcessId([string]$PidFile) {
+  if (-not (Test-Path $PidFile)) {
+    return 0
+  }
+  $pidText = (Get-Content -LiteralPath $PidFile -ErrorAction SilentlyContinue | Select-Object -First 1)
+  if (-not $pidText) {
+    return 0
+  }
+  $processId = 0
+  if (-not [int]::TryParse($pidText, [ref]$processId)) {
+    return 0
+  }
+  return $processId
+}
+
+function Test-ProcessDescendsFrom([int]$ProcessId, [int]$AncestorProcessId) {
+  if ($ProcessId -le 0 -or $AncestorProcessId -le 0) {
+    return $false
+  }
+
+  $current = Get-CimInstance Win32_Process -Filter "ProcessId=$ProcessId" -ErrorAction SilentlyContinue
+  $visited = @{}
+  while ($null -ne $current -and $current.ParentProcessId -gt 0) {
+    $parentId = [int]$current.ParentProcessId
+    if ($parentId -eq $AncestorProcessId) {
+      return $true
+    }
+    if ($visited.ContainsKey($parentId)) {
+      return $false
+    }
+    $visited[$parentId] = $true
+    $current = Get-CimInstance Win32_Process -Filter "ProcessId=$parentId" -ErrorAction SilentlyContinue
+  }
+  return $false
+}
+
+function Test-ProjectProcess([int]$ProcessId) {
+  foreach ($pidFile in @($BackendPidFile, $FrontendPidFile)) {
+    $pidFileProcessId = Get-PidFileProcessId $pidFile
+    if ($pidFileProcessId -eq $ProcessId) {
+      return $true
+    }
+    if (Test-ProcessDescendsFrom $ProcessId $pidFileProcessId) {
+      return $true
+    }
+  }
+
+  $commandLine = Get-ProcessCommandLine $ProcessId
+  if ($commandLine -like "*$ProjectDir*") {
+    return $true
+  }
+  if ($commandLine -like "*backend.app.main:app*" -and $commandLine -like "*$BackendPort*") {
+    return $true
+  }
+  return $false
+}
+
+function Test-PidFileRunning([string]$PidFile) {
+  $processId = Get-PidFileProcessId $PidFile
+  if ($processId -le 0) {
+    return $false
+  }
+  return $null -ne (Get-Process -Id $processId -ErrorAction SilentlyContinue)
+}
+
+function Test-ProjectPortRunning([int]$Port, [string]$PidFile = "") {
+  $owner = Get-PortOwner $Port
+  if ($null -eq $owner) {
+    return $false
+  }
+  if (Test-ProjectProcess ([int]$owner.OwningProcess)) {
+    return $true
+  }
+
+  if (-not [string]::IsNullOrWhiteSpace($PidFile)) {
+    $pidFileProcessId = Get-PidFileProcessId $PidFile
+    if ($pidFileProcessId -gt 0 -and $null -ne (Get-Process -Id $pidFileProcessId -ErrorAction SilentlyContinue)) {
+      return Test-ProjectProcess $pidFileProcessId
+    }
+  }
+
+  return $false
+}
+
+function Get-LogTail([string]$Path, [int]$Lines = 30) {
+  if (-not (Test-Path $Path)) {
+    return ""
+  }
+  return ((Get-Content -LiteralPath $Path -Tail $Lines -ErrorAction SilentlyContinue) -join "`n").Trim()
+}
+
+function Clear-LogFiles([string[]]$Paths) {
+  foreach ($path in $Paths) {
+    if (Test-Path $path) {
+      Clear-Content -LiteralPath $path -ErrorAction SilentlyContinue
+    }
+  }
+}
+
+function Wait-ProjectPortReady(
+  [int]$Port,
+  [string]$Name,
+  [string]$PidFile,
+  [string]$ErrLog,
+  [int]$TimeoutSeconds = 45
+) {
+  Write-Info "Waiting for $Name on port $Port..."
+  $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+  while ((Get-Date) -lt $deadline) {
+    $owner = Get-PortOwner $Port
+    if ($null -ne $owner -and (Test-ProjectProcess ([int]$owner.OwningProcess))) {
+      Set-Content -LiteralPath $PidFile -Value ([int]$owner.OwningProcess)
+      Write-Info "$Name is ready on http://127.0.0.1:$Port"
+      if ($LanAddress -ne "127.0.0.1") {
+        Write-Info "$Name LAN URL http://$LanAddress`:$Port"
+      }
+      return
+    }
+
+    $processId = Get-PidFileProcessId $PidFile
+    if ($null -ne $owner -and $processId -gt 0 -and $null -ne (Get-Process -Id $processId -ErrorAction SilentlyContinue)) {
+      Write-Info "$Name is ready on http://127.0.0.1:$Port"
+      if ($LanAddress -ne "127.0.0.1") {
+        Write-Info "$Name LAN URL http://$LanAddress`:$Port"
+      }
+      return
+    }
+
+    if ($processId -gt 0 -and $null -eq (Get-Process -Id $processId -ErrorAction SilentlyContinue)) {
+      break
+    }
+    Start-Sleep -Seconds 1
+  }
+
+  $tail = Get-LogTail $ErrLog
+  if ($tail) {
+    throw @"
+[启动失败] $Name 没有在 $TimeoutSeconds 秒内监听端口 $Port。
+请查看日志：$ErrLog
+
+最近错误：
+$tail
+"@
+  }
+
+  throw "[启动失败] $Name 没有在 $TimeoutSeconds 秒内监听端口 $Port。请查看日志：$ErrLog"
+}
+
+function Invoke-DatabaseMigrations([string]$Python) {
+  Write-Info "Applying database migrations..."
+  $exitCode = 1
+  $previousErrorActionPreference = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    & $Python -m alembic upgrade head 1>> $BackendOutLog 2>> $BackendErrLog
+    $exitCode = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $previousErrorActionPreference
+  }
+  if ($exitCode -ne 0) {
+    $tail = Get-LogTail $BackendErrLog
+    throw @"
+[启动失败] 数据库迁移失败，后端未启动。
+请查看日志：$BackendErrLog
+
+最近错误：
+$tail
+"@
+  }
+}
+
+function Invoke-StartupCacheCleanup([string]$Python) {
+  $cleanupScript = Join-Path $ProjectDir "scripts\startup\clear_cache.py"
+  if (-not (Test-Path $cleanupScript)) {
+    return
+  }
+
+  Write-Info "Clearing startup caches..."
+  if (Test-Path $CacheCleanupLog) {
+    Clear-Content -LiteralPath $CacheCleanupLog -ErrorAction SilentlyContinue
+  }
+
+  $previousErrorActionPreference = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    & $Python $cleanupScript "--project-dir" $ProjectDir 1> $CacheCleanupLog 2>&1
+    $exitCode = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $previousErrorActionPreference
+  }
+
+  if ($exitCode -ne 0) {
+    Write-Info "Startup cache cleanup failed; continuing startup. See $CacheCleanupLog"
+    return
+  }
+  Write-Info "Startup caches cleared. Log: $CacheCleanupLog"
+}
+
+function Assert-PortFreeOrProjectOwned([int]$Port, [string]$Name) {
+  $owner = Get-PortOwner $Port
+  if ($null -eq $owner) {
+    return
+  }
+  $processId = [int]$owner.OwningProcess
+  if (Test-ProjectProcess $processId) {
+    return
+  }
+  $commandLine = Get-ProcessCommandLine $processId
+  throw "$Name port $Port is already used by another process. PID=$processId Command=$commandLine"
+}
+
+function Invoke-DockerRaw([string[]]$Arguments) {
+  $docker = Get-Command docker -ErrorAction SilentlyContinue
+  if ($null -eq $docker) {
+    throw "[启动失败] 未找到 Docker 命令。请先安装并启动 Docker Desktop。"
+  }
+
+  $previousErrorActionPreference = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    $output = & docker @Arguments 2>&1
+    $exitCode = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $previousErrorActionPreference
+  }
+  return [pscustomobject]@{
+    ExitCode = $exitCode
+    Output = @($output)
+  }
+}
+
+function Assert-DockerReady {
+  $result = Invoke-DockerRaw @("info", "--format", "{{.ServerVersion}}")
+  if ($result.ExitCode -ne 0) {
+    $detail = ($result.Output -join "`n").Trim()
+    throw @"
+[启动失败] Docker Desktop 还没有就绪，基础服务无法启动。
+请先打开 Docker Desktop 后重新启动。
+
+Docker 返回：
+$detail
+"@
+  }
+}
+
+function Invoke-Compose([string[]]$Arguments) {
+  Assert-DockerReady
+  $composeFile = Join-Path $ProjectDir "docker-compose.yml"
+  $result = Invoke-DockerRaw (@("compose", "--project-name", $ComposeProject, "--file", $composeFile) + $Arguments)
+  if ($result.ExitCode -ne 0) {
+    $detail = ($result.Output -join "`n").Trim()
+    throw @"
+[启动失败] Docker Compose 执行失败：$($Arguments -join ' ')
+请确认 Docker Desktop 已启动，并检查端口 $PostgresPort/$AuthPostgresPort/$RedisPort 是否被占用。
+
+Docker 返回：
+$detail
+"@
+  }
+}
+
+function Get-ComposePublishedPorts([string]$Service, [int]$ContainerPort) {
+  try {
+    Assert-DockerReady
+  } catch {
+    return @()
+  }
+  $composeFile = Join-Path $ProjectDir "docker-compose.yml"
+  $result = Invoke-DockerRaw @("compose", "--project-name", $ComposeProject, "--file", $composeFile, "port", $Service, "$ContainerPort")
+  if ($result.ExitCode -ne 0 -or -not $result.Output) {
+    return @()
+  }
+  $ports = @()
+  foreach ($line in $result.Output) {
+    if ($line -match ":(\d+)$") {
+      $ports += [int]$Matches[1]
+    }
+  }
+  return $ports
+}
+
+function Test-ComposeServicePublishesPort([string]$Service, [int]$ContainerPort, [int]$HostPort) {
+  $ports = Get-ComposePublishedPorts $Service $ContainerPort
+  return $null -ne ($ports | Where-Object { $_ -eq $HostPort } | Select-Object -First 1)
+}
+
+function Assert-InfraPortFreeOrCurrentCompose([int]$Port, [string]$Name, [string]$Service) {
+  $owner = Get-PortOwner $Port
+  if ($null -eq $owner) {
+    return
+  }
+  $containerPort = 6379
+  if ($Service -in @("db", "auth_db")) {
+    $containerPort = 5432
+  }
+  if (Test-ComposeServicePublishesPort $Service $containerPort $Port) {
+    return
+  }
+  $processId = [int]$owner.OwningProcess
+  if (Test-ProjectProcess $processId) {
+    return
+  }
+  $commandLine = Get-ProcessCommandLine $processId
+  throw "$Name port $Port is already used by another process. PID=$processId Command=$commandLine"
+}
+
+function Ensure-EnvFile {
+  $envFile = Join-Path $ProjectDir ".env"
+  $example = Join-Path $ProjectDir ".env.example"
+  if (-not (Test-Path $envFile)) {
+    Copy-Item -LiteralPath $example -Destination $envFile
+    Write-Info "Created .env from .env.example"
+  }
+}
+
+function Ensure-UvAvailable {
+  & python -m uv --version >$null 2>&1
+  if ($LASTEXITCODE -eq 0) {
+    return
+  }
+
+  Write-Info "Python module 'uv' not found; installing uv with pip..."
+  & python -m pip --version >$null 2>&1
+  if ($LASTEXITCODE -ne 0) {
+    & python -m ensurepip --upgrade
+    if ($LASTEXITCODE -ne 0) {
+      throw "python -m ensurepip failed"
+    }
+  }
+
+  & python -m pip install --user uv
+  if ($LASTEXITCODE -ne 0) {
+    throw "python -m pip install --user uv failed"
+  }
+
+  & python -m uv --version >$null 2>&1
+  if ($LASTEXITCODE -ne 0) {
+    throw "uv installed but python -m uv is still unavailable"
+  }
+}
+
+function Ensure-PythonEnv {
+  $pythonEnv = Get-ProjectSetting "PYTHON_ENV" ""
+  if (-not [string]::IsNullOrWhiteSpace($pythonEnv)) {
+    $configuredPython = Join-Path $pythonEnv "python.exe"
+    if (Test-Path $configuredPython) {
+      Write-Info "Using configured Python environment: $pythonEnv"
+      return $configuredPython
+    }
+    throw "Configured PYTHON_ENV does not contain python.exe: $pythonEnv"
+  }
+
+  $python = Join-Path $ProjectDir ".venv\Scripts\python.exe"
+  if (-not (Test-Path $python)) {
+    Ensure-UvAvailable
+    Write-Info "Creating Python virtual environment with uv sync..."
+    & python -m uv sync
+    if ($LASTEXITCODE -ne 0) {
+      throw "python -m uv sync failed"
+    }
+  }
+  return $python
+}
+
+function Ensure-FrontendDeps {
+  $nodeModules = Join-Path $ProjectDir "frontend\node_modules"
+  if (-not (Test-Path $nodeModules)) {
+    Write-Info "Installing frontend dependencies..."
+    Push-Location (Join-Path $ProjectDir "frontend")
+    try {
+      & npm install
+      if ($LASTEXITCODE -ne 0) {
+        throw "npm install failed"
+      }
+    } finally {
+      Pop-Location
+    }
+  }
+}
+
+function Start-Infra {
+  Assert-DockerReady
+  Assert-InfraPortFreeOrCurrentCompose $PostgresPort "Main Postgres" "db"
+  Assert-InfraPortFreeOrCurrentCompose $AuthPostgresPort "Auth Postgres" "auth_db"
+  Assert-InfraPortFreeOrCurrentCompose $RedisPort "Redis" "redis"
+  Write-Info "Starting Docker infra (db/auth_db/redis) with Compose project '$ComposeProject'..."
+  Invoke-Compose @("up", "-d", "db", "auth_db", "redis")
+}
+
+function Start-Backend {
+  if (Test-ProjectPortRunning $BackendPort $BackendPidFile) {
+    Write-Info "Backend already running on $BackendPort"
+    return
+  }
+  Assert-PortFreeOrProjectOwned $BackendPort "Backend"
+  $python = Ensure-PythonEnv
+  Clear-LogFiles @($BackendOutLog, $BackendErrLog)
+  Invoke-DatabaseMigrations $python
+  Write-Info "Starting backend on http://0.0.0.0:$BackendPort"
+  $process = Start-Process -FilePath $python `
+    -ArgumentList @("-m", "uvicorn", "backend.app.main:app", "--host", "0.0.0.0", "--port", "$BackendPort") `
+    -WorkingDirectory $ProjectDir `
+    -RedirectStandardOutput $BackendOutLog `
+    -RedirectStandardError $BackendErrLog `
+    -WindowStyle Hidden `
+    -PassThru
+  Set-Content -LiteralPath $BackendPidFile -Value $process.Id
+  Wait-ProjectPortReady $BackendPort "Backend" $BackendPidFile $BackendErrLog 45
+}
+
+function Start-Frontend {
+  if (Test-ProjectPortRunning $FrontendPort $FrontendPidFile) {
+    Write-Info "Frontend already running on $FrontendPort"
+    return
+  }
+  Assert-PortFreeOrProjectOwned $FrontendPort "Frontend"
+  Ensure-FrontendDeps
+  $nextBin = Join-Path $ProjectDir "frontend\node_modules\next\dist\bin\next"
+  if (-not (Test-Path $nextBin)) {
+    throw "Next.js CLI not found: $nextBin"
+  }
+  Write-Info "Starting frontend on http://0.0.0.0:$FrontendPort"
+  $env:NEXT_PUBLIC_API_PORT = "$BackendPort"
+  [Environment]::SetEnvironmentVariable("NEXT_PUBLIC_API_PORT", "$BackendPort", "Process")
+  $process = Start-Process -FilePath "node.exe" `
+    -ArgumentList @($nextBin, "dev", "--hostname", "0.0.0.0", "--port", "$FrontendPort") `
+    -WorkingDirectory (Join-Path $ProjectDir "frontend") `
+    -RedirectStandardOutput $FrontendOutLog `
+    -RedirectStandardError $FrontendErrLog `
+    -WindowStyle Hidden `
+    -PassThru
+  Set-Content -LiteralPath $FrontendPidFile -Value $process.Id
+  Wait-ProjectPortReady $FrontendPort "Frontend" $FrontendPidFile $FrontendErrLog 60
+}
+
+function Stop-PidFileProcess([string]$PidFile, [string]$Name) {
+  if (-not (Test-Path $PidFile)) {
+    return
+  }
+  $processId = [int](Get-Content -LiteralPath $PidFile | Select-Object -First 1)
+  $process = Get-Process -Id $processId -ErrorAction SilentlyContinue
+  if ($null -ne $process) {
+    if (Test-ProjectProcess $processId) {
+      Write-Info "Stopping $Name PID $processId"
+      Stop-Process -Id $processId -Force
+    } else {
+      Write-Info "Skip $Name PID $processId because it is not from this project"
+    }
+  }
+  Remove-Item -LiteralPath $PidFile -Force -ErrorAction SilentlyContinue
+}
+
+function Stop-ProjectProcessByPort([int]$Port, [string]$Name) {
+  $owner = Get-PortOwner $Port
+  if ($null -eq $owner) {
+    return
+  }
+  $processId = [int]$owner.OwningProcess
+  if (Test-ProjectProcess $processId) {
+    Write-Info "Stopping $Name on port $Port PID $processId"
+    Stop-Process -Id $processId -Force
+  } else {
+    Write-Info "Skip $Name on port $Port because it is not from this project"
+  }
+}
+
+function Start-All {
+  Ensure-EnvFile
+  Start-Infra
+  $python = Ensure-PythonEnv
+  Invoke-StartupCacheCleanup $python
+  Start-Backend
+  Start-Frontend
+  Write-Info "Started. Local: http://127.0.0.1:$FrontendPort/chat"
+  if ($LanAddress -ne "127.0.0.1") {
+    Write-Info "LAN: http://$LanAddress`:$FrontendPort/chat"
+  }
+  Start-Process "http://127.0.0.1:$FrontendPort/chat"
+}
+
+function Stop-All {
+  Stop-PidFileProcess $FrontendPidFile "frontend"
+  Stop-PidFileProcess $BackendPidFile "backend"
+  Stop-ProjectProcessByPort $FrontendPort "frontend"
+  Stop-ProjectProcessByPort $BackendPort "backend"
+  Write-Info "Stopping Docker Compose services for project '$ComposeProject'..."
+  Invoke-Compose @("stop", "db", "auth_db", "redis")
+  Write-Info "Stopped current project services only."
+}
+
+function Show-Status {
+  Write-Info "Project: $ProjectDir"
+  Write-Info "Backend port $BackendPort project-owned: $(Test-ProjectPortRunning $BackendPort $BackendPidFile)"
+  Write-Info "Frontend port $FrontendPort project-owned: $(Test-ProjectPortRunning $FrontendPort $FrontendPidFile)"
+  Write-Info "Main Postgres configured host port $PostgresPort, running published ports: $((Get-ComposePublishedPorts 'db' 5432) -join ', ')"
+  Write-Info "Auth Postgres configured host port $AuthPostgresPort, running published ports: $((Get-ComposePublishedPorts 'auth_db' 5432) -join ', ')"
+  Write-Info "Redis configured host port $RedisPort, running published ports: $((Get-ComposePublishedPorts 'redis' 6379) -join ', ')"
+  Write-Info "Backend PID file running: $(Test-PidFileRunning $BackendPidFile)"
+  Write-Info "Frontend PID file running: $(Test-PidFileRunning $FrontendPidFile)"
+  Invoke-Compose @("ps")
+}
+
+$backendRunning = Test-ProjectPortRunning $BackendPort $BackendPidFile
+$frontendRunning = Test-ProjectPortRunning $FrontendPort $FrontendPidFile
+
+switch ($Action) {
+  "start" { Start-All }
+  "stop" { Stop-All }
+  "status" { Show-Status }
+  "toggle" {
+    if ($backendRunning -and $frontendRunning) {
+      Stop-All
+    } else {
+      Start-All
+    }
+  }
+}
+

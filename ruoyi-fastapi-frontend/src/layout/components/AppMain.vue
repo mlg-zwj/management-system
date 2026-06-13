@@ -36,7 +36,6 @@ const isSchedulingModule = computed(
     () =>
         route.path === "/scheduling/dashboard" ||
         route.path.startsWith("/scheduling/cockpit/") ||
-        route.path.startsWith("/scheduling/ai/") ||
         route.path.startsWith("/scheduling/center/") ||
         route.path.startsWith("/scheduling/planning/") ||
         route.path.startsWith("/scheduling/project/") ||

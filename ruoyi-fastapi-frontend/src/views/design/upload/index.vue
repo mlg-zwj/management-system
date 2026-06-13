@@ -2,7 +2,7 @@
   <div class="app-container design-upload-page">
     <upload-drop-zone
       :sheet-type="sheetType"
-      @change-type="sheetType = $event"
+      @change-type="handleSheetTypeChange"
       @files-selected="handleFilesSelected"
     />
 
@@ -26,16 +26,18 @@
 
 <script setup name="DesignUpload">
 import { ref } from "vue";
-import { useRouter } from "vue-router";
-import { ElMessage, ElLoading } from "element-plus";
+import { useRoute, useRouter } from "vue-router";
+import { ElLoading, ElMessage } from "element-plus";
 
 import { confirmDesignUploadImport, parseDesignUpload, uploadMoldRepairDrawing } from "@/api/design/upload";
 import UploadDropZone from "./components/UploadDropZone.vue";
 import UploadResultCard from "./components/UploadResultCard.vue";
 import MoldRepairResultCard from "./components/MoldRepairResultCard.vue";
 
+const route = useRoute();
 const router = useRouter();
-const sheetType = ref("hardware");
+const allowedSheetTypes = new Set(["steel", "hardware", "mold_repair"]);
+const sheetType = ref(normalizeSheetType(route.query.sheetType));
 const cards = ref([]);
 const moldRepairCards = ref([]);
 
@@ -91,6 +93,12 @@ function removeMoldRepairCard(card) {
   moldRepairCards.value = moldRepairCards.value.filter((item) => item.id !== card.id);
 }
 
+function normalizeSheetType(value) {
+  const raw = Array.isArray(value) ? value[0] : value;
+  const normalized = String(raw || "").trim();
+  return allowedSheetTypes.has(normalized) ? normalized : "hardware";
+}
+
 function goExceptionReport(card = {}, exceptionRow = null) {
   const firstException = exceptionRow || (Array.isArray(card.exceptions) ? card.exceptions[0] : null);
   router.push({
@@ -101,6 +109,20 @@ function goExceptionReport(card = {}, exceptionRow = null) {
       moldNo: card.factoryModel || undefined,
       partNo: firstException?.partNo || firstException?.partKey || undefined,
       exceptionId: firstException?.exceptionId || undefined,
+    },
+  });
+}
+
+function handleSheetTypeChange(value) {
+  const nextType = normalizeSheetType(value);
+  sheetType.value = nextType;
+  if (normalizeSheetType(route.query.sheetType) === nextType) {
+    return;
+  }
+  router.replace({
+    query: {
+      ...route.query,
+      sheetType: nextType,
     },
   });
 }

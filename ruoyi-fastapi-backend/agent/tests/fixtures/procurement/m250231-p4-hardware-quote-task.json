@@ -1,0 +1,116 @@
+{
+  "name": "m250231-p4-hardware",
+  "description": "M250231-P4 五金请购单拆单后，ERP 推给 Agent 的人工测试询价任务。",
+  "order": {
+    "requestKey": "debug:m250231-p4-hardware:replace-me",
+    "orderType": "quote",
+    "externalOrderId": "DEBUG-ERP-M250231-P4",
+    "externalOrderNo": "M250231-P4",
+    "orderNo": "M250231-P4-五金询价",
+    "requestNo": "M250231-P4",
+    "priceStatus": "requires_quote",
+    "quoteTtlHours": 24,
+    "replyTimeoutMinutes": 10,
+    "sourceStage": "debug_manual_split_decision",
+    "details": [
+      {
+        "lineNo": 1,
+        "partNo": "HW-M250231-001",
+        "partName": "内六角圆柱头螺钉",
+        "spec": "M6*20 12.9级 发黑",
+        "material": "合金钢",
+        "quantity": 200,
+        "unit": "件",
+        "requiredDeliveryDate": "2026-06-20",
+        "receiveSiteId": 1,
+        "receiveSiteName": "青岛",
+        "remark": "报价阶段不带价格"
+      },
+      {
+        "lineNo": 2,
+        "partNo": "HW-M250231-002",
+        "partName": "弹簧垫圈",
+        "spec": "M6 镀锌",
+        "material": "65Mn",
+        "quantity": 200,
+        "unit": "件",
+        "requiredDeliveryDate": "2026-06-20",
+        "receiveSiteId": 1,
+        "receiveSiteName": "青岛",
+        "remark": "与螺钉配套"
+      },
+      {
+        "lineNo": 3,
+        "partNo": "HW-M250231-003",
+        "partName": "直线轴承",
+        "spec": "LMK12UU 法兰型",
+        "material": "轴承钢",
+        "quantity": 16,
+        "unit": "件",
+        "requiredDeliveryDate": "2026-06-22",
+        "receiveSiteId": 1,
+        "receiveSiteName": "青岛",
+        "remark": "需要原厂或授权渠道"
+      },
+      {
+        "lineNo": 4,
+        "partNo": "HW-M250231-004",
+        "partName": "同步带轮",
+        "spec": "5M-24T-15 孔径12",
+        "material": "铝合金",
+        "quantity": 8,
+        "unit": "件",
+        "requiredDeliveryDate": "2026-06-25",
+        "receiveSiteId": 1,
+        "receiveSiteName": "青岛",
+        "remark": "需确认键槽"
+      }
+    ],
+    "suppliers": [
+      {
+        "externalSupplierId": 920210,
+        "partnerId": 920210,
+        "supplierCode": "S03.0071",
+        "supplierName": "米思米（中国）精密机械贸易有限公司",
+        "category": "五金",
+        "region": "中国",
+        "contactName": "测试联系人A",
+        "contactPhone": "13800000071",
+        "priorityIndex": 1
+      },
+      {
+        "externalSupplierId": 920212,
+        "partnerId": 920212,
+        "supplierCode": "S03.0078",
+        "supplierName": "青岛科达五金机电有限公司",
+        "category": "五金",
+        "region": "青岛",
+        "contactName": "测试联系人B",
+        "contactPhone": "13800000078",
+        "priorityIndex": 2
+      },
+      {
+        "externalSupplierId": 920213,
+        "partnerId": 920213,
+        "supplierCode": "S03.0081",
+        "supplierName": "上海标准件采购测试供应商",
+        "category": "五金",
+        "region": "上海",
+        "contactName": "测试联系人C",
+        "contactPhone": "13800000081",
+        "priorityIndex": 3
+      }
+    ],
+    "payload": {
+      "fixture": "m250231-p4-hardware-quote-task",
+      "note": "用于人工调试：ERP 拆单后询价任务进入 Agent，供应商报价先保存；采购截单或询价到期后统一提交 ERP 比价。"
+    }
+  },
+  "defaultAward": {
+    "externalSupplierId": 920210,
+    "partnerId": 920210,
+    "supplierCode": "S03.0071",
+    "supplierName": "米思米（中国）精密机械贸易有限公司",
+    "priorityIndex": 1
+  }
+}

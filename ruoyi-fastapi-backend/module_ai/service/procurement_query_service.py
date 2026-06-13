@@ -7,6 +7,7 @@ from sqlalchemy import Select, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.entity.do.material_inbound_do import MaterialInbound
+from module_admin.entity.do.partner_do import Partner
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
 from module_admin.entity.do.purchase_supplier_ai_dispatch_do import PurchaseSupplierAiDispatch
@@ -20,6 +21,8 @@ from module_ai.entity.vo.procurement_query_vo import ProcurementAiQueryRequestMo
 
 class ProcurementQueryService:
     """Read-only procurement query service scoped by the current ERP user."""
+
+    CLOSED_DISPATCH_STATUSES = {'closed', 'cancelled'}
 
     SUPPLIER_ROLE_KEYS = {
         'supplier',
@@ -63,6 +66,58 @@ class ProcurementQueryService:
         return await cls._query_orders(db, query, current_user)
 
     @classmethod
+    async def list_suppliers(
+        cls,
+        db: AsyncSession,
+        current_user: CurrentUserModel,
+        *,
+        keyword: str | None = None,
+        receive_site: str | None = None,
+        limit: int = 200,
+    ) -> dict[str, Any]:
+        if cls._is_supplier_scope(current_user):
+            return {
+                'scope': cls._scope_payload(current_user),
+                'total': 0,
+                'items': [],
+            }
+        query = select(Partner).where(
+            Partner.partner_type == 2,
+            Partner.status == 'active',
+            Partner.is_deleted == 0,
+        )
+        keyword_text = cls._clean_text(keyword)
+        if keyword_text:
+            like = f'%{keyword_text}%'
+            query = query.where(
+                or_(
+                    Partner.partner_code.like(like),
+                    Partner.partner_name.like(like),
+                    Partner.category_name.like(like),
+                    Partner.region_name.like(like),
+                )
+            )
+        site_text = cls._clean_text(receive_site)
+        if site_text:
+            site_like = f'%{site_text}%'
+            query = query.where(or_(Partner.region_name.is_(None), Partner.region_name.like(site_like)))
+        total = await cls._count(db, query)
+        rows = (
+            await db.scalars(
+                query.order_by(
+                    Partner.priority.is_(None),
+                    Partner.priority,
+                    Partner.id,
+                ).limit(max(1, min(int(limit or 200), 500)))
+            )
+        ).all()
+        return {
+            'scope': cls._scope_payload(current_user),
+            'total': total,
+            'items': [cls._supplier_payload(row) for row in rows],
+        }
+
+    @classmethod
     async def _query_orders(
         cls,
         db: AsyncSession,
@@ -82,6 +137,9 @@ class ProcurementQueryService:
         ).all()
         order_payloads = [cls._order_payload(order) for order in orders]
         await cls._attach_details(db, order_payloads)
+        await cls._attach_supplier_delivery_progress(db, order_payloads)
+        await cls._attach_delivery_rows(db, order_payloads)
+        await cls._attach_inbound_rows(db, order_payloads)
         return cls._result(
             query,
             current_user,
@@ -106,6 +164,7 @@ class ProcurementQueryService:
 
         order_payload = cls._order_payload(order)
         await cls._attach_details(db, [order_payload])
+        await cls._attach_supplier_delivery_progress(db, [order_payload], include_details=True)
         await cls._attach_delivery_rows(db, [order_payload])
         await cls._attach_inbound_rows(db, [order_payload])
         return cls._result(
@@ -157,7 +216,7 @@ class ProcurementQueryService:
             PurchaseSupplierAiDispatch.is_deleted == 0
         )
         dispatch_query = cls._apply_dispatch_scope(dispatch_query, current_user)
-        dispatch_query = cls._apply_dispatch_filters(dispatch_query, query.filters)
+        dispatch_query = cls._apply_dispatch_filters(dispatch_query, query.filters, hide_closed_by_default=True)
         total = await cls._count(db, dispatch_query)
         dispatches = (
             await db.scalars(
@@ -293,7 +352,13 @@ class ProcurementQueryService:
         return query
 
     @classmethod
-    def _apply_dispatch_filters(cls, query: Select, filters: dict[str, Any]) -> Select:
+    def _apply_dispatch_filters(
+        cls,
+        query: Select,
+        filters: dict[str, Any],
+        *,
+        hide_closed_by_default: bool = False,
+    ) -> Select:
         dispatch_id = cls._first_filter(filters, 'dispatchId', 'id')
         if dispatch_id is not None:
             query = query.where(PurchaseSupplierAiDispatch.id == int(dispatch_id))
@@ -309,6 +374,8 @@ class ProcurementQueryService:
         status = cls._first_filter(filters, 'status', 'statusText')
         if status:
             query = query.where(PurchaseSupplierAiDispatch.status.like(cls._like(str(status))))
+        elif hide_closed_by_default and dispatch_id is None:
+            query = query.where(PurchaseSupplierAiDispatch.status.notin_(cls.CLOSED_DISPATCH_STATUSES))
 
         keyword = cls._first_filter(filters, 'keyword')
         if keyword:
@@ -352,6 +419,10 @@ class ProcurementQueryService:
                 .where(
                     PurchaseSupplierDelivery.purchase_order_id.in_(order_ids),
                     PurchaseSupplierDelivery.is_deleted == 0,
+                    or_(
+                        PurchaseSupplierDelivery.status.is_(None),
+                        PurchaseSupplierDelivery.status != 'cancelled',
+                    ),
                 )
                 .order_by(PurchaseSupplierDelivery.id.desc())
             )
@@ -450,6 +521,10 @@ class ProcurementQueryService:
                 .where(
                     PurchaseSupplierDelivery.purchase_order_id.in_(order_ids),
                     PurchaseSupplierDelivery.is_deleted == 0,
+                    or_(
+                        PurchaseSupplierDelivery.status.is_(None),
+                        PurchaseSupplierDelivery.status != 'cancelled',
+                    ),
                 )
                 .order_by(PurchaseSupplierDelivery.id.desc())
             )
@@ -739,16 +814,24 @@ class ProcurementQueryService:
     ) -> dict[str, Any]:
         quantity = cls._decimal_value(detail.quantity)
         return {
+            'id': cls._json_value(detail.id),
+            'orderDetailId': cls._json_value(detail.id),
+            'orderId': cls._json_value(detail.order_id),
+            'orderNo': cls._json_value(detail.order_no),
             'materialNo': cls._json_value(detail.material_no),
             'materialName': cls._json_value(detail.material_name),
+            'moldNo': cls._json_value(detail.mold_no),
+            'partId': cls._json_value(detail.part_id),
             'partName': cls._json_value(detail.part_name),
             'specification': cls._json_value(detail.specification),
             'unit': cls._json_value(detail.unit),
             'quantity': cls._json_value(quantity),
             'deliveredQuantity': cls._json_value(delivered_quantity),
+            'inboundQuantity': cls._json_value(detail.inbound_quantity),
             'remainingQuantity': cls._json_value(remaining_quantity),
             'unfinishedQuantity': cls._json_value(remaining_quantity),
             'deliveryStatus': cls._supplier_delivery_status(quantity, delivered_quantity),
+            'status': cls._json_value(detail.status),
         }
 
     @classmethod
@@ -879,6 +962,38 @@ class ProcurementQueryService:
         if delivered_quantity > 0:
             return '部分发货'
         return '未发货'
+
+    @classmethod
+    def _supplier_payload(cls, row: Partner) -> dict[str, Any]:
+        return {
+            'id': cls._json_value(row.id),
+            'externalSupplierId': cls._json_value(row.id),
+            'supplierId': cls._json_value(row.id),
+            'partnerId': cls._json_value(row.id),
+            'supplierCode': cls._json_value(row.partner_code),
+            'supplierName': cls._json_value(row.partner_name),
+            'category': cls._json_value(row.category_name),
+            'region': cls._json_value(row.region_name),
+            'provinceCode': cls._json_value(row.province_code),
+            'cityCode': cls._json_value(row.city_code),
+            'districtCode': cls._json_value(row.district_code),
+            'address': cls._json_value(row.address),
+            'contactName': cls._json_value(row.contact_name),
+            'contactPhone': cls._json_value(row.contact_phone),
+            'supplierRank': cls._json_value(row.priority),
+            'paymentTerms': cls._json_value(row.payment_terms),
+            'isActive': row.status == 'active' and row.is_deleted == 0,
+            'status': cls._json_value(row.status),
+            'remark': cls._json_value(row.remark),
+            'source': 'erp_partner',
+        }
+
+    @classmethod
+    def _clean_text(cls, value: Any) -> str | None:
+        if value in (None, ''):
+            return None
+        text = str(value).strip()
+        return text or None
 
     @classmethod
     def _json_value(cls, value: Any) -> Any:

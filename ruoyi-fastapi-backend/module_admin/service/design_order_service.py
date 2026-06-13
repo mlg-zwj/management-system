@@ -45,6 +45,9 @@ from module_admin.entity.vo.design_order_vo import (
 )
 from module_admin.entity.vo.workflow_vo import StartProcessModel
 from module_admin.service.material_service import MaterialService
+from module_admin.service.purchase_supplier_ai_dispatch_lifecycle_service import (
+    PurchaseSupplierAiDispatchLifecycleService,
+)
 from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
 from module_admin.service.workflow_service import WorkflowService
 
@@ -430,6 +433,8 @@ class DesignOrderService:
 
     @classmethod
     def _resolve_order_status_label(cls, row: dict, progress_payload: dict | None = None) -> str:
+        if str(row.get("approval_status") or "").strip() == "rejected":
+            return "已驳回"
         if int(row.get("status") or 0) == 4:
             return "已取消"
         if row.get("current_stage_code") and row.get("stage_snapshot"):
@@ -652,6 +657,9 @@ class DesignOrderService:
             source_type=source_label,
             source_label=source_label,
             status_label=cls._resolve_order_status_label(row, progress_payload),
+            approval_status=row.get("approval_status"),
+            current_stage_code=progress_payload.get("currentStageCode"),
+            can_design_approve=cls._can_design_approve(row),
             purchase_order_count=int(row.get("purchase_order_count") or 0),
             total_amount=float(total_amount) if total_amount is not None else None,
             amount_display=cls._build_amount_display(total_amount),
@@ -816,6 +824,18 @@ class DesignOrderService:
                 or_(
                     PurchaseRequest.request_no.ilike(like_value),
                     func.coalesce(detail_subquery.c.mold_no, "").ilike(like_value),
+                )
+            )
+
+        if bool(getattr(query_object, "design_todo_only", False)):
+            base_query = base_query.where(
+                and_(
+                    or_(PurchaseRequest.status.is_(None), PurchaseRequest.status == 0),
+                    or_(
+                        PurchaseRequest.approval_status.is_(None),
+                        PurchaseRequest.approval_status == "design_pending",
+                    ),
+                    func.coalesce(order_subquery.c.purchase_order_count, 0) == 0,
                 )
             )
 
@@ -1814,6 +1834,59 @@ class DesignOrderService:
         return {"requestId": request_id, "approvalStatus": "pending"}
 
     @classmethod
+    async def reject_design_order_services(
+        cls,
+        db: AsyncSession,
+        request_id: int,
+        user_id: int | None,
+        comment: str | None = None,
+    ) -> dict:
+        header = await cls._query_design_order_detail_header(db, request_id)
+        if not header:
+            raise ServiceException(message="设计订单不存在")
+        if not cls._can_design_approve(header):
+            raise ServiceException(message="当前设计订单不能驳回")
+
+        request = await db.get(PurchaseRequest, request_id)
+        if not request or getattr(request, "source_system", None) != "design_upload":
+            raise ServiceException(message="设计订单不存在")
+
+        detail_ids = await cls._query_design_order_detail_ids(db, int(request_id))
+        if await cls._has_purchase_order_details(db, detail_ids):
+            raise ServiceException(message="已下单的设计订单不能驳回")
+
+        now = datetime.now()
+        reject_comment = (comment or "").strip() or "设计主管驳回"
+        released_count = await cls._release_active_scrap_decisions_for_details(db, detail_ids, user_id)
+        closed_ai_dispatch_count = await PurchaseSupplierAiDispatchLifecycleService.close_dispatches_for_purchase_request(
+            db,
+            request_id=int(request_id),
+            request_no=getattr(request, "request_no", None),
+            closed_reason=reject_comment,
+            operator_id=user_id,
+        )
+        await PurchaseRequestSplitGroupDao.delete_groups_by_request_ids(db, [int(request_id)], operator_id=user_id)
+        cancelled_workflow_count = await cls._cancel_pending_workflows_for_request(db, int(request_id))
+
+        request.status = 4
+        request.approval_status = "rejected"
+        request.approval_comment = reject_comment
+        request.last_approval_time = now
+        request.current_stage_code = "cancelled"
+        request.stage_snapshot = None
+        request.updated_by = user_id
+        request.updated_at = now
+        await db.commit()
+        return {
+            "requestId": int(request_id),
+            "approvalStatus": "rejected",
+            "comment": reject_comment,
+            "releasedIdleDecisionCount": released_count,
+            "cancelledWorkflowCount": cancelled_workflow_count,
+            "closedAiDispatchCount": closed_ai_dispatch_count,
+        }
+
+    @classmethod
     async def _query_design_order_detail_ids(cls, db: AsyncSession, request_id: int) -> list[int]:
         result = await db.execute(
             select(PurchaseRequestDetail.id)
@@ -1921,6 +1994,13 @@ class DesignOrderService:
             raise ServiceException(message="已下单的设计订单不能删除")
 
         released_count = await cls._release_active_scrap_decisions_for_details(db, detail_ids, user_id)
+        closed_ai_dispatch_count = await PurchaseSupplierAiDispatchLifecycleService.close_dispatches_for_purchase_request(
+            db,
+            request_id=int(request_id),
+            request_no=getattr(request, "request_no", None),
+            closed_reason="设计订单删除",
+            operator_id=user_id,
+        )
         await PurchaseRequestSplitGroupDao.delete_groups_by_request_ids(db, [int(request_id)], operator_id=user_id)
         cancelled_workflow_count = await cls._cancel_pending_workflows_for_request(db, int(request_id))
 
@@ -1940,6 +2020,7 @@ class DesignOrderService:
             "deleted": True,
             "releasedIdleDecisionCount": released_count,
             "cancelledWorkflowCount": cancelled_workflow_count,
+            "closedAiDispatchCount": closed_ai_dispatch_count,
         }
 
     @classmethod

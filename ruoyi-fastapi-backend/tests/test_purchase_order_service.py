@@ -1,10 +1,12 @@
 import sys
 import types
 import unittest
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -144,6 +146,60 @@ class PurchaseOrderServiceAsyncTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result[42]['delivery_quantity'], 6)
         edit_order.assert_awaited_once_with(db, {'id': 42, 'status': 1})
+    async def test_generate_order_no_locks_postgresql_daily_prefix_before_incrementing(self):
+        class _FakeResult:
+            def __init__(self, value=None):
+                self._value = value
+
+            def scalar(self):
+                return self._value
+
+        today = datetime.now().strftime('%Y%m%d')
+        db = SimpleNamespace(
+            execute=AsyncMock(side_effect=[_FakeResult(), _FakeResult(f'PO{today}0003')]),
+            get_bind=lambda: SimpleNamespace(dialect=SimpleNamespace(name='postgresql')),
+        )
+
+        order_no = await PurchaseOrderService.generate_order_no(db)
+
+        self.assertEqual(order_no, f'PO{today}0004')
+        self.assertEqual(db.execute.await_count, 2)
+        self.assertIn('pg_advisory_xact_lock', str(db.execute.await_args_list[0].args[0]))
+
+    async def test_add_purchase_order_retries_generated_order_no_after_unique_violation(self):
+        class _FakeSavepoint:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return False
+
+        db = SimpleNamespace(begin_nested=lambda: _FakeSavepoint())
+        purchase_order = PurchaseOrderModel(order_no='PO202606120003', partner_id=920207)
+        duplicate_error = IntegrityError(
+            'INSERT INTO purchase_order ...',
+            {'order_no': 'PO202606120003'},
+            Exception('duplicate key value violates unique constraint "uk_purchase_order_no"'),
+        )
+
+        with patch(
+            'module_admin.service.purchase_order_service.PurchaseOrderDao.add_purchase_order_dao',
+            AsyncMock(side_effect=[duplicate_error, SimpleNamespace(id=8, order_no='PO202606120004')]),
+        ) as add_purchase_order, patch.object(
+            PurchaseOrderService,
+            'generate_order_no',
+            AsyncMock(return_value='PO202606120004'),
+        ) as generate_order_no:
+            result = await PurchaseOrderService._add_purchase_order_with_order_no_retry(
+                db,
+                purchase_order,
+                allow_order_no_retry=True,
+            )
+
+        self.assertEqual(result.order_no, 'PO202606120004')
+        self.assertEqual(purchase_order.order_no, 'PO202606120004')
+        self.assertEqual(add_purchase_order.await_count, 2)
+        generate_order_no.assert_awaited_once()
 
     async def test_fill_detail_metrics_exposes_per_detail_delivery_chain(self):
         class _FakeMappings:

@@ -85,6 +85,7 @@
           <template v-if="selectedParts.length"> · {{ selectedParts.length }} 个零件 ({{ officialBarRows.length + preplanBarRows.length }} 道工序)</template>
           <template v-else> · 请选择零件</template>
         </span>
+        <a-tag v-if="agentDialogReadOnly" color="default">只读查看</a-tag>
         <a-tag v-if="effectivePreplanSessionId" color="cyan">预排产联动</a-tag>
         <a-select
           v-if="preplanSessionOptions.length"
@@ -199,7 +200,7 @@
                   ></div>
                   <div class="gantt-bar"
                     :class="{
-                      'is-draggable': row.source === 'formal' && row.reference && !row.is_outsourced,
+                      'is-draggable': row.source === 'formal' && row.reference && !row.is_outsourced && !agentDialogReadOnly,
                       'is-dragging': isDragging(row),
                       'gantt-bar-preplan': row.source === 'preplan',
                     }"
@@ -208,7 +209,7 @@
                       width: displayBarWidth(row) + 'px',
                       background: row.color,
                     }"
-                    @mousedown.prevent="onBarDragStart($event, row)">
+                    @mousedown.prevent="handleBarMouseDown($event, row)">
                     <span class="bar-text" v-if="row.barWidth > 40">{{ row.duration }}</span>
                   </div>
                 </div>
@@ -251,6 +252,7 @@
 </template>
 
 <script setup>
+import { computed } from 'vue'
 import { useGanttChartWorkspace } from '@/composables/scheduling/useGanttChartWorkspace'
 
 const {
@@ -353,6 +355,18 @@ const {
   todayLeft,
   xToTime,
 } = useGanttChartWorkspace()
+
+const agentDialogReadOnly = computed(() => {
+  const query = route.query || {}
+  return query.readOnly === '1' || query.readonly === '1' || query.fromAgent === '1'
+})
+
+function handleBarMouseDown(event, row) {
+  if (agentDialogReadOnly.value) {
+    return
+  }
+  onBarDragStart(event, row)
+}
 </script>
 
 <style lang="scss" scoped src="./GanttChartWorkspace.scss"></style>

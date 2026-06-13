@@ -610,6 +610,7 @@ class PurchaseRequestService:
                 await cls._release_active_scrap_decisions_for_details(db, detail_ids)
                 await PurchaseRequestDetailService.cleanup_stage4_artifacts_for_details(db, detail_ids)
                 await PurchaseRequestDetailDao.delete_purchase_request_detail_dao(db, detail_ids)
+            await WorkflowService.cancel_business_processes_services(db, 'purchase_request', request_ids)
             await PurchaseRequestSplitGroupDao.delete_groups_by_request_ids(db, request_ids)
             await PurchaseRequestDao.delete_purchase_request_dao(db, request_ids)
             await PurchaseRequestDetailService._sync_bom_purchase_state(db, bom_ids)
@@ -674,6 +675,7 @@ class PurchaseRequestService:
             'status': 4
         }
         await PurchaseRequestDao.edit_purchase_request_dao(db, update_dict)
+        await WorkflowService.cancel_business_processes_services(db, 'purchase_request', [int(purchase_request_id)])
         detail_list = await PurchaseRequestDetailDao.get_purchase_request_detail_list_by_request_id(db, purchase_request_id)
         bom_ids = {int(detail.bom_id) for detail in detail_list if detail.bom_id is not None}
         await PurchaseRequestDetailService._sync_bom_purchase_state(db, bom_ids)

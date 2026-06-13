@@ -11,10 +11,10 @@
                       :max="99"
                       class="chat-menu-badge" />
             <span
-              v-if="isApprovalMessageMenu && messageStore.approvalUnread > 0"
+              v-if="childMenuBadgeCount > 0"
               class="menu-count-badge"
             >
-              {{ formatMenuCount(messageStore.approvalUnread) }}
+              {{ formatMenuCount(childMenuBadgeCount) }}
             </span>
           </template>
         </el-menu-item>
@@ -25,6 +25,12 @@
       <template v-if="item.meta" #title>
         <svg-icon :icon-class="item.meta && item.meta.icon" />
         <span class="menu-title" :title="hasTitle(item.meta.title)">{{ item.meta.title }}</span>
+        <span
+          v-if="parentMenuBadgeCount > 0"
+          class="menu-count-badge"
+        >
+          {{ formatMenuCount(parentMenuBadgeCount) }}
+        </span>
       </template>
 
       <sidebar-item
@@ -123,13 +129,71 @@ const isChatMenu = computed(() => {
   return typeof p === 'string' && p === '/outsource/chat'
 })
 
-const isApprovalMessageMenu = computed(() => {
+const childMenuBadgeCount = computed(() => {
   const p = resolvePath(onlyOneChild.value.path)
-  const routeName = onlyOneChild.value.name || onlyOneChild.value.routeName
-  return routeName === 'ApprovalMessage'
-    || onlyOneChild.value.component === 'message/index'
-    || (typeof p === 'string' && p === '/workflow/approvalMessage')
+  return getMessageMenuBadgeCount(onlyOneChild.value, p)
 })
+
+const parentMenuBadgeCount = computed(() => {
+  const p = resolvePath(props.item.path)
+  return getMessageMenuBadgeCount(props.item, p)
+})
+
+function getMessageMenuBadgeCount(route = {}, path = '') {
+  if (isMessageManagementMenu(route, path)) return messageStore.managementTotal
+  if (isMyTodoMenu(route, path)) return messageStore.todoPending
+  if (isMessageCenterMenu(route, path)) return messageStore.messageUnread
+  if (isMyApplicationMenu(route, path)) return messageStore.applicationPending
+  return 0
+}
+
+function routeNameOf(route = {}) {
+  return route.name || route.routeName || ''
+}
+
+function routeComponentOf(route = {}) {
+  return typeof route.component === 'string' ? route.component : ''
+}
+
+function isMessageManagementMenu(route = {}, path = '') {
+  const routeName = routeNameOf(route)
+  return routeName === 'Workflow'
+    || route.path === 'workflow'
+    || route.path === '/workflow'
+    || (typeof path === 'string' && path === '/workflow')
+}
+
+function isMyTodoMenu(route = {}, path = '') {
+  const routeName = routeNameOf(route)
+  const component = routeComponentOf(route)
+  return routeName === 'MyTodo'
+    || component === 'workflow/myTodo/index'
+    || component === 'workflow/myTodo'
+    || route.path === 'myTodo'
+    || route.path === '/workflow/myTodo'
+    || (typeof path === 'string' && path === '/workflow/myTodo')
+}
+
+function isMessageCenterMenu(route = {}, path = '') {
+  const routeName = routeNameOf(route)
+  return routeName === 'ApprovalMessage'
+    || route.component === 'message/index'
+    || routeComponentOf(route) === 'message/index'
+    || route.path === 'approvalMessage'
+    || route.path === '/workflow/approvalMessage'
+    || (typeof path === 'string' && path === '/workflow/approvalMessage')
+}
+
+function isMyApplicationMenu(route = {}, path = '') {
+  const routeName = routeNameOf(route)
+  const component = routeComponentOf(route)
+  return routeName === 'MyApplication'
+    || component === 'workflow/myApplication/index'
+    || component === 'workflow/myApplication'
+    || route.path === 'myApplication'
+    || route.path === '/workflow/myApplication'
+    || (typeof path === 'string' && path === '/workflow/myApplication')
+}
 
 function formatMenuCount(value) {
   const count = Number(value || 0)
@@ -142,10 +206,15 @@ function formatMenuCount(value) {
   margin-left: 6px;
 }
 .chat-menu-badge :deep(.el-badge__content) {
+  border: 0;
+  background: #409eff;
+  color: #fff !important;
   font-size: 10px;
+  font-weight: 600;
   height: 16px;
   line-height: 16px;
   padding: 0 5px;
+  box-shadow: 0 2px 5px rgba(64, 158, 255, 0.24);
 }
 
 .menu-count-badge {
@@ -153,16 +222,23 @@ function formatMenuCount(value) {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  min-width: 24px;
+  min-width: 22px;
   height: 16px;
-  margin-left: 8px;
-  padding: 0 6px;
+  margin-left: 6px;
+  padding: 0 5px;
   border-radius: 999px;
   background: #409eff;
-  color: #fff;
-  font-size: 11px;
+  color: #fff !important;
+  font-size: 10px;
   font-weight: 600;
   line-height: 16px;
-  box-shadow: 0 2px 6px rgba(64, 158, 255, 0.28);
+  vertical-align: middle;
+  box-shadow: 0 2px 5px rgba(64, 158, 255, 0.24);
+}
+
+.el-menu-item.is-active .menu-count-badge,
+.el-sub-menu.is-active .menu-count-badge,
+.el-sub-menu__title .menu-count-badge {
+  color: #fff !important;
 }
 </style>

@@ -117,16 +117,6 @@ export const constantRoutes = [
     ]
   },
   {
-    path: '/ai/assistant',
-    redirect: to => ({ path: '/scheduling/ai/assistant', query: to.query }),
-    hidden: true
-  },
-  {
-    path: '/ai/knowledge',
-    redirect: to => ({ path: '/scheduling/ai/knowledge', query: to.query }),
-    hidden: true
-  },
-  {
     path: '/ai/procurementConversation',
     redirect: to => ({ path: '/ai/procurement-conversation', query: to.query }),
     hidden: true
@@ -141,6 +131,19 @@ export const constantRoutes = [
         component: () => import('@/views/ai/procurementConversation/index.vue'),
         name: 'AiProcurementConversationFallback',
         meta: { title: '采购 AI 会话', activeMenu: '/ai/procurement-conversation' }
+      }
+    ]
+  },
+  {
+    path: '/ai/procurement-conversation/:roleResident',
+    component: Layout,
+    hidden: true,
+    children: [
+      {
+        path: '',
+        component: () => import('@/views/ai/procurementConversation/index.vue'),
+        name: 'AiProcurementConversationRole',
+        meta: { title: '角色 AI 会话', activeMenu: '/ai/procurement-conversation' }
       }
     ]
   },
@@ -245,6 +248,34 @@ export const constantRoutes = [
     hidden: true
   },
   {
+    path: '/scheduling-embed/gantt',
+    component: () => import('@/views/scheduling/center/GanttChart.vue'),
+    name: 'SchedulingGanttEmbed',
+    hidden: true,
+    meta: { title: '甘特图', noCache: true }
+  },
+  {
+    path: '/scheduling-embed/machine-schedule',
+    component: () => import('@/views/scheduling/center/MachineSchedule.vue'),
+    name: 'SchedulingMachineScheduleEmbed',
+    hidden: true,
+    meta: { title: '机台排程', noCache: true }
+  },
+  {
+    path: '/scheduling-embed/dashboard',
+    component: () => import('@/views/scheduling/dashboard/Dashboard.vue'),
+    name: 'SchedulingDashboardEmbed',
+    hidden: true,
+    meta: { title: '排产工作台', noCache: true }
+  },
+  {
+    path: '/scheduling-embed/urgent-order',
+    component: () => import('@/views/scheduling/center/UrgentOrder.vue'),
+    name: 'SchedulingUrgentOrderEmbed',
+    hidden: true,
+    meta: { title: '紧急插单', noCache: true }
+  },
+  {
     path: '/scheduling',
     component: Layout,
     hidden: true,
@@ -260,18 +291,6 @@ export const constantRoutes = [
         component: () => import('@/views/scheduling/execution/ProductionMonitor.vue'),
         name: 'SchedulingProductionMonitorFallback',
         meta: { title: '运营看板', activeMenu: '/scheduling/cockpit/monitor' }
-      },
-      {
-        path: 'ai/assistant',
-        component: () => import('@/views/scheduling/ai/AIAssistant.vue'),
-        name: 'SchedulingAiAssistantFallback',
-        meta: { title: 'AI 助手', activeMenu: '/scheduling/ai/assistant' }
-      },
-      {
-        path: 'ai/knowledge',
-        component: () => import('@/views/scheduling/ai/KnowledgeBase.vue'),
-        name: 'SchedulingKnowledgeBaseFallback',
-        meta: { title: '知识库', activeMenu: '/scheduling/ai/knowledge' }
       },
       {
         path: 'planning/smart',

@@ -7,3 +7,11 @@ export function getPartStatus(query) {
     params: query
   })
 }
+
+export function getPartProcessingStatus(query) {
+  return request({
+    url: '/part-status/processing',
+    method: 'get',
+    params: query
+  })
+}

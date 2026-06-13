@@ -32,7 +32,7 @@
               v-model:value="selectedPart"
               placeholder="请选择零件"
               :options="partOptions"
-              :disabled="!selectedOrder"
+              :disabled="!selectedOrder || isAllOrdersSelected"
               show-search
               allow-clear
               @change="handlePartChange"
@@ -110,7 +110,7 @@
               生成预案
             </a-button>
             <a-button
-              :disabled="!currentSessionId"
+              :disabled="!currentSessionId || isAllOrdersSelected"
               :loading="recalcLoading"
               @click="recalcPreview"
             >
@@ -609,6 +609,7 @@ const {
   historyStatusFilter,
   historyStatusOptions,
   hydratingPreview,
+  isAllOrdersSelected,
   isOrderScope,
   loadSession,
   machineAssignments,
