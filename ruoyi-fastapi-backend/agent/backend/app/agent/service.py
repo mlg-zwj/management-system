@@ -5325,9 +5325,13 @@ class AgentService:
 
     def _fallback_has_scheduling_query_intent(self, content: str) -> bool:
         normalized = content.lower()
-        return any(
-            keyword.lower() in normalized for keyword in SCHEDULING_QUERY_KEYWORDS
-        )
+        if any(keyword.lower() in normalized for keyword in SCHEDULING_QUERY_KEYWORDS):
+            return True
+        if SCHEDULING_ORDER_CODE_RE.search(content) or SCHEDULING_FULL_PART_CODE_RE.search(content) or SCHEDULING_MOLD_CODE_RE.search(content):
+            return True
+        if any(keyword in normalized for keyword in ("零件", "物料", "钢料", "工单", "清单")):
+            return True
+        return False
 
     def _looks_like_scheduling_preplan_request(self, content: str) -> bool:
         if any(keyword in content for keyword in ("正式排产", "批量排产", "重排", "退回", "取消排产")):
