@@ -17,7 +17,10 @@ from backend.app.config.settings import Settings, get_settings
 from backend.app.db.models.user import User
 from backend.app.events import StandardEvent
 from backend.app.services.event_store import EventStore
-from backend.app.services.procurement_orders import ProcurementOrderService
+from backend.app.services.procurement_orders import (
+    PRICED_REPLY_TIMEOUT_MINUTES,
+    ProcurementOrderService,
+)
 from backend.app.services.session_state import SessionStateService
 from backend.app.workflow.procurement.client import ProcurementApiClient, ProcurementApiError
 
@@ -282,7 +285,7 @@ class BuyerProcurementTaskService:
                 ),
                 "replyTimeoutMinutes": _positive_int(
                     group.get("replyTimeoutMinutes") or payload.get("replyTimeoutMinutes"),
-                    _positive_int(task.get("replyTimeoutMinutes"), 10),
+                    _positive_int(task.get("replyTimeoutMinutes"), PRICED_REPLY_TIMEOUT_MINUTES),
                 ),
                 "details": details,
                 "suppliers": suppliers,
@@ -1139,10 +1142,10 @@ def _inquiry_groups_from_erp_split(
                 else _positive_int(task.get("quoteTtlHours"), 24),
                 "replyTimeoutMinutes": _positive_int(
                     requested_groups[0].get("replyTimeoutMinutes"),
-                    _positive_int(task.get("replyTimeoutMinutes"), 10),
+                    _positive_int(task.get("replyTimeoutMinutes"), PRICED_REPLY_TIMEOUT_MINUTES),
                 )
                 if requested_groups
-                else _positive_int(task.get("replyTimeoutMinutes"), 10),
+                else _positive_int(task.get("replyTimeoutMinutes"), PRICED_REPLY_TIMEOUT_MINUTES),
                 "erpSplitGroupId": _first_non_empty(result_group, "groupId", "group_id"),
                 "erpSplitGroupNo": group_no,
             }
@@ -1800,7 +1803,7 @@ def _priced_group_local_order_payload(
         "buyerUserId": buyer_user_id,
         "replyTimeoutMinutes": _positive_int(
             group.get("replyTimeoutMinutes") or publish_payload.get("replyTimeoutMinutes"),
-            _positive_int(task.get("replyTimeoutMinutes"), 10),
+            _positive_int(task.get("replyTimeoutMinutes"), PRICED_REPLY_TIMEOUT_MINUTES),
         ),
         "details": _group_details(group, task),
         "suppliers": [{**supplier, "priorityIndex": 1, "rank": 1}],

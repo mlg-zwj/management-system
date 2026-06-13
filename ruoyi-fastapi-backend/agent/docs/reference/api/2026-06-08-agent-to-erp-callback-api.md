@@ -172,8 +172,8 @@ POST /api/agent/procurement/exceptions
     "supplierPriorityIndex": 2,
     "status": "queued"
   },
-  "timeoutMinutes": 10,
-  "message": "供应商超过 10 分钟未回复，等待后端判断继续等待还是切到下一家。",
+  "timeoutMinutes": 30,
+  "message": "供应商超过 30 分钟未回复，等待后端判断继续等待还是切到下一家。",
   "createdAt": "2026-06-04T10:20:00+00:00"
 }
 ```

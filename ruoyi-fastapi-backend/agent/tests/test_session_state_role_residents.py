@@ -10,6 +10,7 @@ from backend.app.routers.sessions import (
     _is_actionable_buyer_quote_notification,
     _is_actionable_supplier_order,
     _resident_state_queue_items,
+    _sync_purchase_manager_execution_state,
     _sync_supplier_resident_orders,
 )
 from backend.app.services.session_state import SessionStateService
@@ -68,6 +69,33 @@ class _FakeSessionStatePatch:
             title="供应商常驻会话",
             state=patch,
         )
+
+
+class _FakePurchaseExecutionSessionState:
+    def __init__(
+        self,
+        *,
+        buyer_snapshot: SessionSnapshot | None,
+        manager_snapshot: SessionSnapshot,
+    ) -> None:
+        self.buyer_snapshot = buyer_snapshot
+        self.manager_snapshot = manager_snapshot
+        self.patch: dict[str, Any] | None = None
+
+    async def find_role_resident_session(self, role_key: str) -> SessionSnapshot | None:
+        assert role_key == "purchase_user"
+        return self.buyer_snapshot
+
+    async def patch_state(self, session_id: Any, patch: dict[str, Any]) -> SessionSnapshot:
+        assert str(session_id) == str(self.manager_snapshot.id)
+        self.patch = patch
+        self.manager_snapshot = SessionSnapshot(
+            id=self.manager_snapshot.id,
+            user_id=self.manager_snapshot.user_id,
+            title=self.manager_snapshot.title,
+            state={**self.manager_snapshot.state, **patch},
+        )
+        return self.manager_snapshot
 
 
 def _run(awaitable: Any) -> Any:
@@ -221,6 +249,54 @@ def test_role_queue_reads_existing_approval_inbox_by_role() -> None:
 
     assert len(items) == 1
     assert items[0].title == "采购审批：PR20260611001"
+
+
+def test_purchase_manager_execution_state_syncs_buyer_projection() -> None:
+    task = {
+        "id": "buyer-task-1",
+        "status": "pending_split",
+        "requestNo": "PR20260613100759",
+        "details": [{"requestDetailId": 1}],
+    }
+    quote = {"id": "quote-1", "status": "quote_collecting", "orderNo": "PO-1"}
+    buyer_snapshot = SessionSnapshot(
+        id=uuid4(),
+        user_id=uuid4(),
+        title="采购人员常驻会话",
+        state={
+            "roleResidentKey": "purchase_user",
+            "buyer_procurement_tasks": [task],
+            "buyer_quote_notifications": [quote],
+            "buyer_supplier_reply_notifications": [],
+        },
+    )
+    manager_snapshot = SessionSnapshot(
+        id=uuid4(),
+        user_id=uuid4(),
+        title="采购主管常驻会话",
+        state={
+            "roleResidentKey": "purchase_manager",
+            "buyer_procurement_tasks": [],
+        },
+    )
+    session_state = _FakePurchaseExecutionSessionState(
+        buyer_snapshot=buyer_snapshot,
+        manager_snapshot=manager_snapshot,
+    )
+
+    updated = _run(
+        _sync_purchase_manager_execution_state(
+            session_state=session_state,  # type: ignore[arg-type]
+            snapshot=manager_snapshot,
+        )
+    )
+
+    assert session_state.patch == {
+        "buyer_procurement_tasks": [task],
+        "buyer_quote_notifications": [quote],
+        "buyer_supplier_reply_notifications": [],
+    }
+    assert updated.state["buyer_procurement_tasks"] == [task]
 
 
 def test_role_queue_filters_design_approval_rows_by_actionable_flag() -> None:

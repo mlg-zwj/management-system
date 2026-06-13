@@ -188,9 +188,9 @@ type BuyerProcurementTaskTimelineItem = {
   seq: number;
 };
 
-type PurchaseWorkbenchAction = "materials" | "split" | "inquiry" | "order" | "followup";
+type PurchaseWorkbenchAction = "materials" | "split" | "inquiry" | "order" | "acceptance" | "followup";
 
-type PurchaseWorkbenchStatusTone = "pending" | "active" | "success" | "done" | "muted";
+type PurchaseWorkbenchStatusTone = "pending" | "active" | "success" | "accepting" | "done" | "muted";
 
 type PurchaseWorkbenchDetail = {
   id: string;
@@ -2634,6 +2634,9 @@ function purchaseWorkbenchRouteStatusLabel(
   if (tone === "success") {
     return "待采购决策";
   }
+  if (tone === "accepting") {
+    return "待供应商接单";
+  }
   if (tone === "done") {
     return "跟单中";
   }
@@ -2673,6 +2676,9 @@ function purchaseWorkbenchNextStepLabel(
   }
   if (tone === "success") {
     return "报价或接单结果待采购确认，随后生成采购订单";
+  }
+  if (tone === "accepting") {
+    return "等待供应商接单，接单后再跟进发货、到货和入库";
   }
   if (tone === "done") {
     return "关注供应商接单、发货、到货和入库";
@@ -3206,7 +3212,7 @@ function purchaseWorkbenchWarehouseStatusLabel(
     return "已发货，待到货";
   }
 
-  if (["待拆单", "待询价", "待下单"].includes(procurementStatusLabel)) {
+  if (["待拆单", "待询价", "待下单", "待接单"].includes(procurementStatusLabel)) {
     return "未进入发货";
   }
   if (procurementStatusLabel === "跟单中") {
@@ -3376,13 +3382,50 @@ function purchaseStatusFromRaw(
     "draft",
     "created",
   ];
+  const acceptedStatuses = ["accepted", "order_accepted", "supplier_order_accepted", "已接单", "接单"];
+  const waitingAcceptanceStatuses = [
+    "awaiting_supplier_acceptance",
+    "supplier_acceptance_published",
+    "accept_pending",
+    "pending_acceptance",
+    "pending_supplier_acceptance",
+    "awaiting_acceptance",
+    "waiting_supplier_acceptance",
+    "order_pending_acceptance",
+    "已下单",
+    "待接单",
+    "待供应商接单",
+    "待供应商确认",
+    "待确认接单",
+  ];
+  const completedStatuses = ["submitted_to_erp", "quote_submitted_to_erp", "closed", "completed", "done"];
+  const backendDecisionStatuses = [
+    "no_supplier_accepted",
+    "quote_rejected_pending_backend_decision",
+    "supplier_rejected_pending_backend_decision",
+    "supplier_timeout_pending_backend_decision",
+  ];
+  const hasWaitingAcceptanceAssignment = hasAssignmentStatus([
+    "published",
+    "accept_pending",
+    "awaiting_supplier_acceptance",
+    "pending_acceptance",
+  ]);
 
   if (
-    ["submitted_to_erp", "quote_submitted_to_erp", "accepted", "closed", "completed", "done"].includes(normalized) ||
-    stage === "purchase" ||
-    hasAssignmentStatus(["submitted_to_erp", "accepted"])
+    acceptedStatuses.includes(normalized) ||
+    completedStatuses.includes(normalized) ||
+    hasAssignmentStatus(["accepted", "order_accepted", "supplier_order_accepted", "submitted_to_erp"])
   ) {
     return { label: "跟单中", tone: "done" };
+  }
+  if (
+    waitingAcceptanceStatuses.includes(normalized) ||
+    (stage === "purchase" &&
+      (hasWaitingAcceptanceAssignment ||
+        !["rejected", "order_rejected", "supplier_rejected", ...backendDecisionStatuses].includes(normalized)))
+  ) {
+    return { label: "待接单", tone: "accepting" };
   }
   if (
     [
@@ -3877,7 +3920,7 @@ function purchaseWorkbenchGroupsFromQuote(item: BuyerQuoteTimelineItem): Purchas
 }
 
 function purchaseStatusRank(tone: PurchaseWorkbenchStatusTone) {
-  return { muted: 0, pending: 1, active: 2, success: 3, done: 4 }[tone];
+  return { muted: 0, pending: 1, active: 2, success: 3, accepting: 4, done: 5 }[tone];
 }
 
 function aggregatePurchaseStatus(groups: PurchaseWorkbenchGroup[]) {
@@ -3892,6 +3935,9 @@ function aggregatePurchaseStatus(groups: PurchaseWorkbenchGroup[]) {
   }
   if (groups.some((group) => group.statusTone === "success")) {
     return { label: "待下单", tone: "success" as PurchaseWorkbenchStatusTone };
+  }
+  if (groups.some((group) => group.statusTone === "accepting")) {
+    return { label: "待接单", tone: "accepting" as PurchaseWorkbenchStatusTone };
   }
   if (groups.every((group) => group.statusTone === "done")) {
     return { label: "跟单中", tone: "done" as PurchaseWorkbenchStatusTone };
@@ -4051,6 +4097,9 @@ function purchaseWorkbenchActionLabel(action: PurchaseWorkbenchAction) {
   if (action === "order") {
     return "下单决策";
   }
+  if (action === "acceptance") {
+    return "接单跟进";
+  }
   return "跟单";
 }
 
@@ -4144,6 +4193,9 @@ function purchaseWorkbenchLaunchContent(group: PurchaseWorkbenchGroup, action: P
   }
   if (action === "order") {
     return `${queryGuard}\n请处理采购工作台中 ${path} 的下单决策。${queryInstruction}重点核对报价结果、ERP推荐供应商、价格状态、交期和下单风险；不要越过 ERP 当前决策状态直接编造采购订单。\n已知上下文：${context}。\n${snapshot}`;
+  }
+  if (action === "acceptance") {
+    return `${queryGuard}\n请跟进采购工作台中 ${path} 的供应商接单状态。${queryInstruction}当前事项是采购订单已生成但供应商未接单，请不要按已接单后的发货跟单处理。重点核对供应商是否已接单、是否拒单、预计交付日期和需要采购介入的风险；如果需要催办，请先确认真实供应商任务ID，再发送接单确认询问。\n已知上下文：${context}。\n${snapshot}`;
   }
   return `${queryGuard}\n请分析采购工作台中 ${path} 的现有物料。${queryInstruction}输出时按“物料、总数、已发、已入”的口径说明订单内容、发货/入库差异、风险和下一步建议。\n已知上下文：${context}。\n${snapshot}`;
 }
@@ -4357,6 +4409,9 @@ function purchaseWorkbenchGroupFocusTitle(group: PurchaseWorkbenchGroup) {
   if (group.statusTone === "success") {
     return "下单关注";
   }
+  if (group.statusTone === "accepting") {
+    return "接单关注";
+  }
   if (group.statusTone === "done") {
     return "跟单关注";
   }
@@ -4386,6 +4441,14 @@ function purchaseWorkbenchGroupFocusItems(group: PurchaseWorkbenchGroup) {
       { label: "当前供应商", value: supplierLabel },
       { label: "价格状态", value: group.priceStatusLabel ?? "报价已回收" },
       { label: "ERP流向", value: group.routeStatusLabel ?? "待采购决策" },
+      { label: "后续流向", value: group.nextStepLabel },
+    ];
+  }
+  if (group.statusTone === "accepting") {
+    return [
+      { label: "当前供应商", value: supplierLabel },
+      { label: "接单状态", value: group.statusLabel },
+      { label: "ERP派发ID", value: group.dispatchIds?.join("、") || "-" },
       { label: "后续流向", value: group.nextStepLabel },
     ];
   }
@@ -4454,6 +4517,24 @@ function purchaseWorkbenchTaskComponents(group: PurchaseWorkbenchGroup): Purchas
       },
     ];
   }
+  if (group.statusTone === "accepting") {
+    return [
+      {
+        kind: "acceptance",
+        title: "接单",
+        statusLabel: group.statusLabel,
+        summary: "采购订单已生成，等待供应商接单或反馈拒单，接单后才进入发货跟单。",
+        actionLabel: "创建接单会话",
+        action: "acceptance",
+        meta: [
+          { label: "供应商", value: supplierLabel },
+          { label: "接单状态", value: group.statusLabel },
+          { label: "ERP派发ID", value: group.dispatchIds?.join("、") || "-" },
+          { label: "后续流向", value: group.nextStepLabel },
+        ],
+      },
+    ];
+  }
   if (group.statusTone === "done") {
     return [
       {
@@ -4499,6 +4580,9 @@ function purchaseWorkbenchPrimaryAction(group: PurchaseWorkbenchGroup): Purchase
   }
   if (group.statusTone === "success") {
     return "order";
+  }
+  if (group.statusTone === "accepting") {
+    return "acceptance";
   }
   if (group.statusTone === "done") {
     return "followup";
@@ -4861,6 +4945,13 @@ function PurchaseWorkbenchGroupDetailContent({
                 <th>供应商/报价</th>
                 <th>当前决策</th>
               </tr>
+            ) : group.statusTone === "accepting" ? (
+              <tr>
+                <th>物料</th>
+                <th>数量</th>
+                <th>供应商</th>
+                <th>接单状态</th>
+              </tr>
             ) : (
               <tr>
                 <th>物料</th>
@@ -4918,6 +5009,18 @@ function PurchaseWorkbenchGroupDetailContent({
                     <td>
                       <strong>{group.routeStatusLabel ?? detail.statusLabel}</strong>
                       <span>{group.routeReason ?? group.nextStepLabel}</span>
+                    </td>
+                  </>
+                ) : group.statusTone === "accepting" ? (
+                  <>
+                    <td>{detail.quantityLabel}</td>
+                    <td>
+                      <strong>{supplierLabel}</strong>
+                      <span>{group.dispatchIds?.join("、") || "未同步派发ID"}</span>
+                    </td>
+                    <td>
+                      <strong>{detail.statusLabel}</strong>
+                      <span>{group.nextStepLabel}</span>
                     </td>
                   </>
                 ) : (

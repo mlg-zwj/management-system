@@ -925,7 +925,7 @@ export async function listBuyerTaskReceiveSites(): Promise<BuyerReceiveSiteOptio
 }
 
 export async function markSupplierOrderTimeouts(
-  timeoutMinutes = 10,
+  timeoutMinutes = 30,
 ): Promise<{ count: number; items: ProcurementOrderAssignment[] }> {
   return requestJson<{ count: number; items: ProcurementOrderAssignment[] }>(
     "/api/procurement/supplier-orders/mark-timeouts",
