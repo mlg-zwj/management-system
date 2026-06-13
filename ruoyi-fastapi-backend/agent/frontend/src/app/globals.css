@@ -2724,6 +2724,18 @@ html[data-theme="dark"] .settings-option-card:not([data-active="true"]) {
   border-radius: 0;
 }
 
+.ai-data-widget-section[data-section-title="候选供应商"] .ai-data-table-wrap {
+  max-height: 198px;
+  overflow-y: auto;
+}
+
+.ai-data-widget-section[data-section-title="候选供应商"] .ai-data-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-muted);
+}
+
 .ai-data-table {
   width: 100%;
   min-width: 520px;
@@ -2902,14 +2914,79 @@ html[data-theme="dark"] .settings-option-card:not([data-active="true"]) {
   color: var(--subtle);
 }
 
-.ai-interaction-form label {
+.ai-interaction-form label,
+.ai-interaction-field {
   display: grid;
   gap: 5px;
 }
 
-.ai-interaction-form label > span {
+.ai-interaction-form label > span,
+.ai-interaction-field > span {
   color: var(--subtle);
   font-size: 12px;
+}
+
+.ai-checkbox-group {
+  display: grid;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  padding: 8px;
+}
+
+.ai-checkbox-group label {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  padding: 5px 6px;
+}
+
+.ai-checkbox-group label:hover {
+  background: rgba(37, 99, 235, 0.06);
+}
+
+.ai-checkbox-group input {
+  margin-top: 2px;
+}
+
+.ai-checkbox-group label > span {
+  display: grid;
+  gap: 2px;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.ai-checkbox-group strong {
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.ai-checkbox-group small {
+  color: var(--subtle);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.ai-checkbox-group .ai-checkbox-group-all {
+  position: sticky;
+  top: -8px;
+  z-index: 1;
+  grid-template-columns: 16px auto 1fr;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: #fff;
+  padding-bottom: 8px;
+}
+
+.ai-checkbox-group .ai-checkbox-group-all small {
+  justify-self: end;
 }
 
 .ai-interaction-form input,
@@ -2928,6 +3005,16 @@ html[data-theme="dark"] .settings-option-card:not([data-active="true"]) {
 .ai-interaction-form textarea {
   min-height: 70px;
   resize: vertical;
+}
+
+.ai-interaction-form .ai-checkbox-group input[type="checkbox"] {
+  width: 14px;
+  min-width: 14px;
+  height: 14px;
+  min-height: 14px;
+  margin-top: 2px;
+  padding: 0;
+  accent-color: var(--brand);
 }
 
 .ai-datetime-split {
@@ -3007,6 +3094,7 @@ html[data-theme="dark"] .settings-option-card:not([data-active="true"]) {
 .ai-interaction-actions button {
   min-height: 34px;
   border-radius: 8px;
+  border: 1px solid transparent;
   background: var(--brand);
   color: #fff;
   cursor: pointer;
@@ -3024,11 +3112,13 @@ html[data-theme="dark"] .settings-option-card:not([data-active="true"]) {
 .ai-inline-interaction-actions {
   display: flex;
   justify-content: flex-end;
+  gap: 8px;
 }
 
 .ai-inline-interaction-actions button {
   min-height: 36px;
   border-radius: 8px;
+  border: 1px solid transparent;
   background: var(--brand);
   color: #fff;
   cursor: pointer;
@@ -3040,6 +3130,26 @@ html[data-theme="dark"] .settings-option-card:not([data-active="true"]) {
   cursor: not-allowed;
   background: var(--muted);
   opacity: 0.65;
+}
+
+.ai-interaction-actions .ai-interaction-cancel-button,
+.ai-inline-interaction-actions .ai-interaction-cancel-button {
+  border-color: var(--line-strong);
+  background: #fff;
+  color: var(--text);
+}
+
+.ai-interaction-actions .ai-interaction-cancel-button:hover,
+.ai-inline-interaction-actions .ai-interaction-cancel-button:hover {
+  border-color: rgba(15, 23, 42, 0.28);
+  background: rgba(15, 23, 42, 0.04);
+}
+
+.ai-interaction-actions .ai-interaction-cancel-button:disabled,
+.ai-inline-interaction-actions .ai-interaction-cancel-button:disabled {
+  border-color: var(--line);
+  background: var(--surface-strong);
+  color: var(--subtle);
 }
 
 .ai-approval-link-list {

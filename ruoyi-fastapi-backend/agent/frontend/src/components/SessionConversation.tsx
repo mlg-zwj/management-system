@@ -5188,6 +5188,7 @@ export function SessionConversation({
         description: `${windowText}；${reason}`,
       };
     });
+    const selectedOutsourceKeys = outsourceOptions.map((option) => String(option.value)).filter(Boolean);
     const supplierOptions = [
       { label: supplierError ? `暂不指定供应商（${supplierError}）` : "暂不指定供应商", value: "" },
       ...supplierCandidates.slice(0, 100).map((supplier) => {
@@ -5216,6 +5217,7 @@ export function SessionConversation({
         supplierCandidates,
         decision: "accept",
         outsourceKey: String(outsourceOptions[0]?.value ?? ""),
+        selectedOutsourceKeys,
         supplierId: "",
         reason: "",
       },
@@ -5231,9 +5233,9 @@ export function SessionConversation({
           ],
         },
         {
-          name: "outsourceKey",
+          name: "selectedOutsourceKeys",
           label: "委外工序",
-          type: "select",
+          type: "checkbox-group",
           options: outsourceOptions,
         },
         {
@@ -5984,9 +5986,16 @@ export function SessionConversation({
     const supplierCandidates = getRecordArray(values.supplierCandidates);
     const decision = String(values.decision ?? "accept");
     const selectedKey = String(values.outsourceKey ?? "");
+    const hasMultiSelection = Array.isArray(values.selectedOutsourceKeys);
+    const selectedKeys = hasMultiSelection
+      ? values.selectedOutsourceKeys.map((item) => String(item)).filter(Boolean)
+      : selectedKey
+        ? [selectedKey]
+        : [];
     const supplierId = String(values.supplierId ?? "");
-    const selectedRow =
-      outsourceRows.find((row) => String(row.key ?? row.target ?? "") === selectedKey) ?? outsourceRows[0] ?? {};
+    const selectedRows = outsourceRows.filter((row) => selectedKeys.includes(String(row.key ?? row.target ?? "")));
+    const effectiveSelectedRows = selectedRows.length ? selectedRows : hasMultiSelection ? [] : outsourceRows.slice(0, 1);
+    const selectedRow = effectiveSelectedRows[0] ?? {};
     const selectedSupplier = supplierCandidates.find((supplier) => String(supplier.id ?? "") === supplierId);
     const decisionText =
       decision === "ignore" ? "暂不委外" : decision === "review" ? "待人工复核" : "接受委外建议";
@@ -6004,6 +6013,7 @@ export function SessionConversation({
       badges: ["委外建议", "未落库"],
       stats: [
         { label: "处理方式", value: decisionText },
+        { label: "已选委外", value: effectiveSelectedRows.length },
         { label: "候选供应商", value: supplierName },
         { label: "写入状态", value: "未写入排产系统" },
       ],
@@ -6017,15 +6027,15 @@ export function SessionConversation({
             { key: "reason", label: "建议原因" },
             { key: "choiceReason", label: "人工原因" },
           ],
-          rows: [
-            {
-              target: selectedRow.target ?? "-",
-              resource: selectedRow.resource ?? "-",
-              window: selectedRow.window ?? "-",
-              reason: selectedRow.reason ?? "-",
-              choiceReason: reason,
-            },
-          ],
+          rows: effectiveSelectedRows.map((row) => ({
+            target: row.target ?? "-",
+            resource: row.resource ?? "-",
+            window: row.window ?? "-",
+            reason: row.reason ?? "-",
+            choiceReason: reason,
+          })),
+          total: effectiveSelectedRows.length,
+          unit: "条",
         },
       ],
     };
@@ -6033,7 +6043,7 @@ export function SessionConversation({
       [
         "已记录本次委外人工选择预览。",
         `处理方式：${decisionText}`,
-        `委外目标：${String(selectedRow.target ?? "-")}`,
+        `委外目标：已选 ${effectiveSelectedRows.length} 条`,
         `候选供应商：${supplierName}`,
         `原因：${reason}`,
         "注意：阶段三不会执行委外写入，未调用 machine-schedule/outsource。",
@@ -6042,7 +6052,7 @@ export function SessionConversation({
       [widget],
     );
     setSubmittedInteractionKeys((current) => new Set(current).add(interactionKey));
-    if (decision === "accept") {
+    if (decision === "accept" && effectiveSelectedRows.length > 0) {
       openSchedulingWriteConfirmationCard("scheduling.outsource.confirm", {
         ...values,
         action: "outsource_operation",
@@ -6050,6 +6060,7 @@ export function SessionConversation({
         resource: selectedRow.resource ?? null,
         window: selectedRow.window ?? null,
         selectedOutsource: selectedRow,
+        selectedOutsourceRows: effectiveSelectedRows,
         selectedSupplier: selectedSupplier ?? null,
         supplierId: supplierId || null,
         supplierName: selectedSupplier?.name ?? null,
@@ -6169,6 +6180,16 @@ export function SessionConversation({
     const interactionKey = interactionIdentity(submission.interaction);
     const currentState = getInteractionState(submission.interaction);
     if (currentState?.submitted || currentState?.submitting) {
+      return;
+    }
+    const rawSubmitValue = String(submission.value ?? "").trim();
+    if (rawSubmitValue === "__cancel" || rawSubmitValue === "cancel") {
+      setSubmittedInteractionKeys((current) => new Set(current).add(interactionKey));
+      appendLocalAssistantMessage(
+        actionType.startsWith("scheduling.") ? "已取消，本次不会提交排产。" : "已取消，本次不会提交操作。",
+        "操作取消",
+      );
+      touchSession(sessionId);
       return;
     }
     const values = {
