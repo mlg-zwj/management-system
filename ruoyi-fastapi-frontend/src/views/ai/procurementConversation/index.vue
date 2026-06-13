@@ -1,29 +1,6 @@
 <template>
   <div class="app-container agent-conversation-page">
     <section class="agent-conversation-shell">
-      <header class="agent-conversation-toolbar">
-        <div class="agent-conversation-toolbar__main">
-          <div>
-            <h2>{{ pageTitle }}</h2>
-            <span>{{ pageSubtitle }}</span>
-          </div>
-          <div v-if="roleActionList.length" class="agent-conversation-role-actions">
-            <el-button
-              v-for="action in roleActionList"
-              :key="action.key"
-              :type="action.type || 'default'"
-              :icon="action.icon"
-              @click="openRoleAction(action)"
-            >
-              {{ action.label }}
-            </el-button>
-          </div>
-        </div>
-        <div class="agent-conversation-actions">
-          <el-button @click="reloadFrame">刷新</el-button>
-          <el-button type="primary" @click="openStandalone">新窗口打开</el-button>
-        </div>
-      </header>
       <el-alert
         v-if="handoffError"
         :title="handoffError"
@@ -76,22 +53,22 @@
       </section>
       <iframe
         ref="frameRef"
-        :key="frameKey"
         :src="agentUrl"
         class="agent-conversation-frame"
-        :title="`Agent ${pageTitle}`"
+        :title="roleResidentQuery.roleTitle || 'Agent 会话'"
         @load="postErpCredentialsToFrame"
       />
       <el-dialog
         v-model="schedulingViewDialog.visible"
         :title="schedulingViewDialog.title"
-        :width="schedulingViewDialog.modalOnly ? '980px' : '92vw'"
+        :width="schedulingViewDialog.width || (schedulingViewDialog.modalOnly ? '980px' : '92vw')"
         top="4vh"
         append-to-body
         destroy-on-close
         :class="[
           'agent-scheduling-view-dialog',
           { 'agent-scheduling-view-dialog--modal-only': schedulingViewDialog.modalOnly },
+          { 'agent-scheduling-view-dialog--exception-report': schedulingViewDialog.variant === 'exception_report' },
         ]"
       >
         <iframe
@@ -100,6 +77,7 @@
           :class="[
             'agent-scheduling-view-frame',
             { 'agent-scheduling-view-frame--modal-only': schedulingViewDialog.modalOnly },
+            { 'agent-scheduling-view-frame--exception-report': schedulingViewDialog.variant === 'exception_report' },
           ]"
           :title="schedulingViewDialog.title"
         />
@@ -259,7 +237,6 @@ import request from "@/utils/request";
 
 const route = useRoute();
 const router = useRouter();
-const frameKey = ref(0);
 const frameRef = ref(null);
 const reloadNonce = ref(Date.now());
 
@@ -284,6 +261,8 @@ const schedulingViewDialog = ref({
   title: "",
   url: "",
   modalOnly: false,
+  variant: "",
+  width: "",
 });
 const agentOutsourceTreeRef = ref(null);
 const agentOutsourceDialog = ref({
@@ -317,6 +296,7 @@ const caiGouOrigin = computed(() => {
 let handoffTimer = null;
 const AGENT_DEFAULT_PORT = "19081";
 const agentBaseUrl = resolveAgentBaseUrl(import.meta.env.VITE_AGENT_WEB_URL);
+const pausedRoleResidentKeys = new Set(["warehouse", "warehouse_user", "warehouse-user"]);
 const agentOrigin = computed(() => {
   try {
     return new URL(agentBaseUrl).origin;
@@ -406,21 +386,6 @@ const roleResidentProfiles = {
     roleLabel: "设计主管",
     roleTitle: "设计主管常驻会话",
   },
-  "warehouse-user": {
-    roleResident: "warehouse_user",
-    roleLabel: "仓库人员",
-    roleTitle: "仓库人员常驻会话",
-  },
-  warehouse_user: {
-    roleResident: "warehouse_user",
-    roleLabel: "仓库人员",
-    roleTitle: "仓库人员常驻会话",
-  },
-  warehouse: {
-    roleResident: "warehouse_user",
-    roleLabel: "仓库人员",
-    roleTitle: "仓库人员常驻会话",
-  },
   supplier: {
     roleResident: "supplier",
     roleLabel: "供应商",
@@ -452,6 +417,17 @@ const roleResidentQuery = computed(() => {
   const paramRoleResident = normalizeQueryText(route.params.roleResident);
   const queryRoleResident = normalizeQueryText(route.query.roleResident || route.query.roleKey || route.query.aiRole);
   const pathRoleResident = inferRoleResidentFromPath(route.path);
+  if (
+    isPausedRoleResidentKey(queryRoleResident) ||
+    isPausedRoleResidentKey(paramRoleResident) ||
+    isPausedRoleResidentKey(pathRoleResident)
+  ) {
+    return {
+      roleResident: "",
+      roleTitle: "",
+      roleLabel: "",
+    };
+  }
   const roleProfile =
     roleResidentProfiles[queryRoleResident] ||
     roleResidentProfiles[paramRoleResident] ||
@@ -689,6 +665,10 @@ const schedulingViewRoutes = {
     title: "紧急插单",
     path: "/scheduling-embed/urgent-order",
   },
+  exception_report: {
+    title: "异常上报",
+    path: "/abnormal/report/index",
+  },
 };
 const roleActionList = computed(() => roleActionProfiles[roleResidentQuery.value.roleResident] || []);
 const pageTitle = computed(() => roleResidentQuery.value.roleTitle || "采购 AI 会话");
@@ -708,13 +688,6 @@ const agentUrl = computed(() => {
   url.searchParams.set("_reload", String(reloadNonce.value));
   return url.toString();
 });
-const erpStandaloneUrl = computed(() => {
-  const resolved = router.resolve({
-    path: route.path,
-    query: route.query,
-  });
-  return new URL(resolved.href, window.location.origin).toString();
-});
 
 function resolveAgentBaseUrl(configuredUrl) {
   const fallbackUrl = buildDefaultAgentUrl();
@@ -725,7 +698,10 @@ function resolveAgentBaseUrl(configuredUrl) {
   try {
     const url = new URL(rawUrl || fallbackUrl, fallbackUrl);
     const currentHost = getCurrentBrowserHost();
-    if (currentHost && isLoopbackHost(url.hostname)) {
+    if (currentHost && isLoopbackHost(url.hostname) && !isLoopbackHost(currentHost)) {
+      url.hostname = currentHost;
+    }
+    if (currentHost && isLoopbackHost(currentHost) && isLocalNetworkHost(url.hostname)) {
       url.hostname = currentHost;
     }
     return url.toString().replace(/\/$/, "");
@@ -758,6 +734,18 @@ function isLoopbackHost(hostname) {
   return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
 }
 
+function isLocalNetworkHost(hostname) {
+  const host = String(hostname || "").trim().toLowerCase();
+  return (
+    isLoopbackHost(host) ||
+    host.startsWith("10.") ||
+    host.startsWith("192.168.") ||
+    /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(host) ||
+    host.startsWith("198.18.") ||
+    host.startsWith("198.19.")
+  );
+}
+
 function normalizeQueryText(value) {
   const raw = Array.isArray(value) ? value[0] : value;
   return typeof raw === "string" ? raw.trim() : "";
@@ -767,6 +755,10 @@ function normalizeRoleResidentKey(value) {
   const raw = normalizeQueryText(value).toLowerCase();
   const profile = roleResidentProfiles[raw];
   return profile?.roleResident || "";
+}
+
+function isPausedRoleResidentKey(value) {
+  return pausedRoleResidentKeys.has(normalizeQueryText(value).toLowerCase());
 }
 
 function inferRoleResidentFromPath(path) {
@@ -786,21 +778,6 @@ function appendRoleResidentQuery(url) {
   if (roleLabel) {
     url.searchParams.set("roleLabel", roleLabel);
   }
-}
-
-function openRoleAction(action) {
-  router.push({
-    path: action.path,
-    query: action.query || {},
-  });
-}
-
-async function reloadFrame() {
-  await refreshHandoff();
-  frameKey.value += 1;
-  reloadNonce.value = Date.now();
-  await nextTick();
-  postErpCredentialsToFrame();
 }
 
 function postErpCredentialsToFrame() {
@@ -910,7 +887,19 @@ function isAllowedManagementAgentRequest(path, method) {
   if (method === "GET" && url.pathname === "/system/mold/list") {
     return true;
   }
+  if (method === "GET" && url.pathname === "/production/workOrder/list") {
+    return true;
+  }
+  if (method === "GET" && url.pathname === "/system/part/list") {
+    return true;
+  }
+  if (method === "GET" && url.pathname === "/system/equipment/list") {
+    return true;
+  }
   if (method === "GET" && url.pathname === "/part-status/processing") {
+    return true;
+  }
+  if (method === "POST" && url.pathname === "/production/exception") {
     return true;
   }
   return method === "POST" && /^\/system\/mold\/\d+\/launch-mold-outsource$/.test(url.pathname);
@@ -1051,6 +1040,79 @@ function normalizeSchedulingViewQuery(value) {
     "modal_only",
     "outsource_scope",
     "process_type",
+    "autoOpen",
+    "auto_open",
+    "mode",
+    "sourceType",
+    "source_type",
+    "sourceModule",
+    "source_module",
+    "type",
+    "exceptionType",
+    "exception_type",
+    "level",
+    "handleType",
+    "handle_type",
+    "projectId",
+    "project_id",
+    "projectNo",
+    "project_no",
+    "moldId",
+    "mold_id",
+    "moldNo",
+    "mold_no",
+    "drawingNo",
+    "drawing_no",
+    "drawingVersion",
+    "drawing_version",
+    "relatedDocType",
+    "related_doc_type",
+    "relatedDocNo",
+    "related_doc_no",
+    "order_no",
+    "unit",
+    "batchNo",
+    "batch_no",
+    "objectType",
+    "object_type",
+    "objectNo",
+    "object_no",
+    "ownerDept",
+    "owner_dept",
+    "ownerUser",
+    "owner_user",
+    "subStatus",
+    "sub_status",
+    "needRepair",
+    "need_repair",
+    "needRemold",
+    "need_remold",
+    "needPlan",
+    "need_plan",
+    "workId",
+    "work_id",
+    "partNo",
+    "partId",
+    "part_id",
+    "part_no",
+    "affectedQty",
+    "affected_qty",
+    "affectedResource",
+    "affected_resource",
+    "machineResourceId",
+    "machine_resource_id",
+    "resourceId",
+    "resource_id",
+    "faultStartTime",
+    "fault_start_time",
+    "faultEndTime",
+    "fault_end_time",
+    "faultRemark",
+    "fault_remark",
+    "description",
+    "desc",
+    "estHours",
+    "est_hours",
   ];
   return allowedKeys.reduce((query, key) => {
     const current = raw[key];
@@ -1327,8 +1389,13 @@ function openAgentSchedulingView(payload) {
     return;
   }
   query.fromAgent = "1";
-  if (view !== "outsource_batch" && view !== "urgent_order") {
+  if (view === "gantt" || view === "machine_schedule") {
     query.readOnly = "1";
+  }
+  if (view === "exception_report") {
+    query.autoOpen = query.autoOpen || "1";
+    query.mode = query.mode || "create";
+    query.modal_only = query.modal_only || "1";
   }
   if (view === "outsource_batch") {
     query.modal = "outsource-batch";
@@ -1359,7 +1426,9 @@ function openAgentSchedulingView(payload) {
     visible: true,
     title: String(payload.title || routeConfig.title),
     url: new URL(resolved.href, window.location.origin).toString(),
-    modalOnly: view === "outsource_batch" || view === "urgent_order",
+    modalOnly: view === "outsource_batch" || view === "urgent_order" || view === "exception_report",
+    variant: view,
+    width: view === "exception_report" ? "1260px" : "",
   };
 }
 
@@ -1576,13 +1645,13 @@ onBeforeUnmount(() => {
   inset: 0;
   display: flex;
   min-height: 0;
-  padding: 10px;
-  background: #f3f6fb;
+  padding: 0;
+  background: var(--el-bg-color);
   box-sizing: border-box;
 }
 
 :global(html.dark .agent-conversation-page) {
-  background: #0f1117;
+  background: var(--el-bg-color);
 }
 
 :global(.app-main:has(.agent-conversation-page)) {
@@ -1600,59 +1669,10 @@ onBeforeUnmount(() => {
   min-width: 0;
   min-height: 0;
   flex-direction: column;
-  border: 1px solid var(--el-border-color-light);
-  border-radius: 8px;
-  background: var(--el-bg-color);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   overflow: hidden;
-}
-
-.agent-conversation-toolbar {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  flex: 0 0 auto;
-  min-height: 58px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--el-border-color-lighter);
-  background: var(--el-bg-color);
-}
-
-.agent-conversation-toolbar__main {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  flex: 1 1 auto;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-
-.agent-conversation-toolbar h2 {
-  margin: 0;
-  font-size: 16px;
-  line-height: 1.3;
-  color: var(--el-text-color-primary);
-}
-
-.agent-conversation-toolbar span {
-  display: block;
-  margin-top: 4px;
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
-}
-
-.agent-conversation-actions {
-  display: flex;
-  gap: 8px;
-  flex: 0 0 auto;
-}
-
-.agent-conversation-role-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 0 1 auto;
-  flex-wrap: wrap;
 }
 
 .agent-conversation-frame {
@@ -1687,6 +1707,22 @@ onBeforeUnmount(() => {
   box-shadow: none;
 }
 
+:global(.agent-scheduling-view-dialog--exception-report) {
+  margin: 0 auto !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+:global(.agent-scheduling-view-dialog--exception-report .el-dialog__header) {
+  display: none !important;
+}
+
+:global(.agent-scheduling-view-dialog--exception-report .el-dialog__body) {
+  height: 92vh;
+  padding: 0;
+  background: transparent;
+}
+
 .agent-scheduling-view-frame {
   display: block;
   width: 100%;
@@ -1696,6 +1732,10 @@ onBeforeUnmount(() => {
 }
 
 .agent-scheduling-view-frame--modal-only {
+  background: transparent;
+}
+
+.agent-scheduling-view-frame--exception-report {
   background: transparent;
 }
 
@@ -1906,16 +1946,6 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 720px) {
-  .agent-conversation-toolbar {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .agent-conversation-actions,
-  .agent-conversation-role-actions {
-    width: 100%;
-  }
-
   .agent-conversation-warehouse-notices__item {
     flex-direction: column;
   }

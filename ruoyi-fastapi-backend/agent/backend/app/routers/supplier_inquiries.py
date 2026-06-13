@@ -27,8 +27,6 @@ class SupplierInquiryReplyBody(BaseModel):
 
     supplierId: int | None = None
     accepted: bool
-    deliveryDate: str | None = None
-    deliveryDays: int | None = None
     finalConfirmedPrice: float | None = None
     remark: str | None = None
 
@@ -64,8 +62,6 @@ async def reply_supplier_inquiry(
         raise HTTPException(status_code=404, detail="询单不存在")
     if row.status in {"accepted", "rejected"}:
         raise HTTPException(status_code=409, detail="询单已回复")
-    if body.accepted and not body.deliveryDate and not body.deliveryDays:
-        raise HTTPException(status_code=400, detail="接单时必须提供交货日期或工期天数")
     payload = row.payload if isinstance(row.payload, dict) else {}
     requires_price = payload.get("requiresPrice") is not False
     inherited_price = payload.get("finalConfirmedPrice") or payload.get("suggestedPrice")
@@ -74,6 +70,14 @@ async def reply_supplier_inquiry(
         raise HTTPException(status_code=400, detail="询价单未带价格，接单时必须提供最终价格")
     if body.accepted and final_confirmed_price is None and not requires_price:
         final_confirmed_price = _float_or_none(inherited_price)
+    current_supplier = payload.get("currentSupplier") if isinstance(payload.get("currentSupplier"), dict) else {}
+    delivery_date = _first_non_empty(
+        payload,
+        "deliveryDate",
+        "delivery_date",
+        "deliveryDueAt",
+        "expectedDate",
+    ) or _first_non_empty(current_supplier, "deliveryDate", "delivery_date", "expectedDate")
 
     reply = _clean(
         {
@@ -81,8 +85,7 @@ async def reply_supplier_inquiry(
             "supplierId": body.supplierId or row.supplier_id,
             "supplierName": row.supplier_name,
             "accepted": body.accepted,
-            "deliveryDate": body.deliveryDate,
-            "deliveryDays": body.deliveryDays,
+            "deliveryDate": delivery_date,
             "finalConfirmedPrice": final_confirmed_price,
             "remark": body.remark,
             "inquiryId": str(row.id),
@@ -100,6 +103,14 @@ async def reply_supplier_inquiry(
 
 def _clean(payload: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in payload.items() if value not in (None, "")}
+
+
+def _first_non_empty(payload: dict[str, Any], *keys: str) -> Any:
+    for key in keys:
+        value = payload.get(key)
+        if value not in (None, ""):
+            return value
+    return None
 
 
 def _float_or_none(value: Any) -> float | None:

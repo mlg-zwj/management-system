@@ -57,8 +57,6 @@ class DebugAwardBody(BaseModel):
 class DebugSupplierQuoteBody(BaseModel):
     supplierExternalId: int = 920210
     supplierCode: str | None = None
-    deliveryDate: str | None = "2026-06-25"
-    deliveryDays: int | None = None
     finalConfirmedPrice: float | None = 1280.0
     linePrices: list[dict[str, Any]] = Field(default_factory=list)
     remark: str | None = "debug 接口提交的供应商报价"
@@ -67,8 +65,6 @@ class DebugSupplierQuoteBody(BaseModel):
 class DebugSupplierAcceptBody(BaseModel):
     supplierExternalId: int = 920210
     supplierCode: str | None = None
-    deliveryDate: str | None = "2026-06-28"
-    deliveryDays: int | None = None
     remark: str | None = "debug 接口确认接单"
 
 
@@ -203,8 +199,6 @@ async def submit_debug_supplier_quote(
     reply = _clean_reply(
         {
             "accepted": True,
-            "deliveryDate": body.deliveryDate,
-            "deliveryDays": body.deliveryDays,
             "finalConfirmedPrice": body.finalConfirmedPrice,
             "linePrices": body.linePrices,
             "remark": body.remark,
@@ -235,8 +229,6 @@ async def accept_debug_supplier_order(
     reply = _clean_reply(
         {
             "accepted": True,
-            "deliveryDate": body.deliveryDate,
-            "deliveryDays": body.deliveryDays,
             "remark": body.remark,
         }
     )

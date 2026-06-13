@@ -12,12 +12,30 @@ class PurchaseDecisionSubmitGroupModel(BaseModel):
     group_no: str = Field(description='Split group no')
 
 
+class PurchaseDecisionAutoRouteResultModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    group_id: int = Field(description='Split group ID')
+    group_no: str | None = Field(default=None, description='Split group no')
+    strategy: str = Field(description='Auto route strategy')
+    status: str = Field(description='Auto route status')
+    message: str | None = Field(default=None, description='Auto route message')
+    dispatch_ids: list[int] = Field(default_factory=list, description='Created dispatch IDs')
+    dispatch_id: int | None = Field(default=None, description='Created dispatch ID')
+    order_id: int | None = Field(default=None, description='Created or reused purchase order ID')
+    order_no: str | None = Field(default=None, description='Created or reused purchase order no')
+
+
 class PurchaseDecisionSplitSubmitResultModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
     request_id: int = Field(description='Purchase request ID')
     group_count: int = Field(default=0, description='Created group count')
     groups: list[PurchaseDecisionSubmitGroupModel] = Field(default_factory=list, description='Created groups')
+    auto_route_results: list[PurchaseDecisionAutoRouteResultModel] = Field(
+        default_factory=list,
+        description='Auto route results after split confirmation',
+    )
 
 
 class PurchaseDecisionRowModel(BaseModel):

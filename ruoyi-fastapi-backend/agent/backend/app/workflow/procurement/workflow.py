@@ -572,7 +572,6 @@ def confirm_decisions_and_create_orders(state: ProcurementWorkflowState) -> dict
         payload = {
             "supplierId": supplier_id,
             "deliveryDate": supplier_response.get("deliveryDate")
-            or _delivery_date_from_days(supplier_response.get("deliveryDays"))
             or state.get("delivery_date")
             or _expected_datetime(state),
             "pricingMode": state.get("pricing_mode", "manual"),
@@ -964,7 +963,6 @@ def _supplier_candidates(detail: dict[str, Any]) -> list[dict[str, Any]]:
                         "unitPrice",
                     ),
                     "deliveryDate": _first_value(item, "deliveryDate", "expectedDate"),
-                    "deliveryDays": _first_value(item, "deliveryDays", "leadTimeDays"),
                     "raw": item,
                 }
             )
@@ -1124,7 +1122,7 @@ def detect_supplier_quote_file_has_price(state: ProcurementWorkflowState) -> dic
         "priceStatus": parsed.price_status,
         "detailCount": len(parsed.details),
         "reason": (
-            "采购单模板已检测到价格，后续只需供应商确认是否接单和交期。"
+            "采购单模板已检测到价格，后续只需供应商核对订单交期并确认是否接单。"
             if parsed.has_price
             else "采购单模板未检测到价格，后续需要供应商补充报价。"
         ),
@@ -1149,12 +1147,12 @@ def _supplier_inquiry_message(
     )
     detail_count = len(_group_detail_rows(detail))
     if requires_price:
-        action = f"请发送组内 {detail_count} 条明细，请供应商补充报价、确认是否接单和交期。"
+        action = f"请发送组内 {detail_count} 条明细，请供应商补充报价并确认是否接单，交期按订单要求执行。"
     else:
         price_text = f" {price:g}" if price is not None else ""
         action = (
             f"询价单已包含价格{price_text}，请发送组内 {detail_count} 条明细，"
-            "只需供应商确认是否接单和交期。"
+            "只需供应商核对订单交期并确认是否接单。"
         )
     return (
         f"采购申请 {request_no} 的分组 {group_name} 准备向供应商 "
@@ -1178,18 +1176,6 @@ def _expected_datetime(state: ProcurementWorkflowState) -> str:
     if expected:
         return str(expected)
     return datetime.now().replace(microsecond=0).isoformat()
-
-
-def _delivery_date_from_days(value: Any) -> str | None:
-    if value in (None, ""):
-        return None
-    try:
-        days = int(value)
-    except (TypeError, ValueError):
-        return None
-    if days < 0:
-        return None
-    return (date.today() + timedelta(days=days)).isoformat()
 
 
 def _find_supplier_id(detail: dict[str, Any]) -> int | None:

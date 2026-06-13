@@ -61,6 +61,12 @@ SUPPLIER_ACTION_SKILLS = frozenset(
     }
 )
 FOLLOWUP_ACTION_SKILL = _action("followup_status")
+BUYER_PROACTIVE_TOPICS = (
+    "buyer_task_created",
+    "supplier_quote_received",
+    "quote_deadline_reached",
+    "delivery_exception",
+)
 
 
 ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
@@ -155,12 +161,7 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
             "workbenchLayout": "buyer_task_board",
         },
         allowed_skills=frozenset({QUERY_SKILL}) | BUYER_ACTION_SKILLS,
-        proactive_topics=(
-            "buyer_task_created",
-            "supplier_quote_received",
-            "quote_deadline_reached",
-            "delivery_exception",
-        ),
+        proactive_topics=BUYER_PROACTIVE_TOPICS,
     ),
     AgentRoleProfile(
         key="purchase_manager",
@@ -174,23 +175,27 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
                 "entrust_purchase_manager",
             }
         ),
-        focus="处理采购审批、采购员分派、固定拆单分组地区确认、比价决策和采购异常升级。",
+        focus=(
+            "处理采购任务读取、固定拆单分组地区确认、询价发布、报价汇总、截单比价、"
+            "跟单异常、采购审批、采购员分派和采购异常升级。"
+        ),
         boundaries=(
             "审批和决策写入必须通过 ERP 接口。",
             "不替供应商或仓库确认交付结果。",
         ),
-        workbench_layout="approval_inbox",
+        workbench_layout="buyer_manager_board",
         capabilities={
             "designUpload": False,
             "approvalProfile": "purchase_manager",
-            "buyerTasks": False,
+            "buyerTasks": True,
             "warehouseQuery": False,
             "supplierOrders": False,
             "proactiveConversation": True,
-            "workbenchLayout": "approval_inbox",
+            "workbenchLayout": "buyer_manager_board",
         },
         allowed_skills=frozenset({QUERY_SKILL}) | BUYER_ACTION_SKILLS,
-        proactive_topics=(
+        proactive_topics=BUYER_PROACTIVE_TOPICS
+        + (
             "purchase_approval_todo",
             "buyer_assignment_needed",
             "supplier_decision_needed",
@@ -589,11 +594,15 @@ def build_agent_system_prompt(
             "回答时保持通用对话框体验，但要提醒权限边界；不要假装用户拥有其他角色的数据或操作权限。"
         )
 
-    capabilities = ", ".join(
-        key
-        for key, enabled in profile.capabilities.items()
-        if enabled is True
-    ) or "仅通用对话"
+    capability_labels: list[str] = []
+    for key, enabled in profile.capabilities.items():
+        if key == "workbenchLayout":
+            continue
+        if enabled is True:
+            capability_labels.append(key)
+        elif enabled not in (False, None, ""):
+            capability_labels.append(f"{key}={enabled}")
+    capabilities = ", ".join(capability_labels) or "仅通用对话"
     allowed_skills = ", ".join(sorted(profile.allowed_skills)) or "无工具"
     boundaries = "\n".join(f"- {item}" for item in profile.boundaries)
     return (

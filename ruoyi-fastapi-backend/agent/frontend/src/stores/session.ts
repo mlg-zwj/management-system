@@ -17,7 +17,8 @@ export type SessionSummary = {
   pinnedAt?: string | null;
   status?: string | null;
   roleResidentKey?: string | null;
-  conversationKind?: "chat" | "todo" | null;
+  conversationKind?: "chat" | "todo" | "supplier_order" | null;
+  hasUnread?: boolean | null;
 };
 
 export type PendingSessionLaunch = {
@@ -27,6 +28,7 @@ export type PendingSessionLaunch = {
 
 export type SessionStatusPatch = {
   status?: string | null;
+  hasUnread?: boolean | null;
 };
 
 type SessionState = {
@@ -38,7 +40,10 @@ type SessionState = {
     sessionId: string;
     title: string;
     roleResidentKey?: string | null;
-    conversationKind?: "chat" | "todo" | null;
+    conversationKind?: "chat" | "todo" | "supplier_order" | null;
+    hasUnread?: boolean | null;
+    updatedAt?: string | null;
+    activate?: boolean;
   }) => void;
   touchSession: (sessionId: string) => void;
   syncSessionStatus: (sessionId: string, patch: SessionStatusPatch) => void;
@@ -110,11 +115,12 @@ export const useSessionStore = create<SessionState>()(
             status: existing?.status ?? null,
             roleResidentKey: session.roleResidentKey ?? existing?.roleResidentKey ?? null,
             conversationKind: session.conversationKind ?? existing?.conversationKind ?? null,
-            updatedAt: new Date().toISOString(),
+            hasUnread: session.hasUnread ?? existing?.hasUnread ?? false,
+            updatedAt: session.updatedAt ?? new Date().toISOString(),
           };
           const retainedSessions = state.sessions.filter((item) => isSessionWithinRetention(item.updatedAt, settings));
           return {
-            sessionId: session.sessionId,
+            sessionId: session.activate === false ? state.sessionId : session.sessionId,
             sessions: settings.autoSaveSession
               ? [
                   nextSession,
@@ -143,12 +149,14 @@ export const useSessionStore = create<SessionState>()(
             if (session.sessionId !== sessionId) {
               return session;
             }
-            const nextStatus = patch.status ?? null;
-            if ((session.status ?? null) === nextStatus) {
+            const nextStatus = patch.status === undefined ? (session.status ?? null) : patch.status ?? null;
+            const nextHasUnread =
+              patch.hasUnread === undefined ? (session.hasUnread ?? false) : patch.hasUnread;
+            if ((session.status ?? null) === nextStatus && (session.hasUnread ?? false) === nextHasUnread) {
               return session;
             }
             changed = true;
-            return { ...session, status: nextStatus };
+            return { ...session, status: nextStatus, hasUnread: nextHasUnread };
           });
           return changed ? { sessions } : state;
         }),

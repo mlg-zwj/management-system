@@ -1,6 +1,6 @@
 # Agent 项目流程架构说明书
 
-最后更新：2026-06-11
+最后更新：2026-06-12
 
 本文是后续开发新功能时优先查看的长期说明。事件文档记录“某次为什么改”，本文记录“现在系统应该怎样工作”。每次涉及流程、角色、权限、事件、任务卡、状态机或 ERP 边界的改动，都应同步更新本文。
 
@@ -13,6 +13,19 @@ ERP 及 ERP 数据库是账号、组织、角色、供应商身份、采购主�
 Agent 的主要价值是把复杂的 ERP 操作流程放进对话框内，以更简洁、友好、按角色聚焦的形式让用户交互。AI 实际调用的是 ERP 现有接口，完成的是 ERP 现有流程；它可以识别意图、整理参数、解释结果和组织任务卡，但不应发明绕开 ERP 的新业务流程，也不应替代 ERP 对业务单据、权限和状态的权威判断。
 
 Agent 本地数据库只保存 Agent 协同层需要的运行数据，例如会话、事件、任务卡快照、供应商协同任务投影、outbox 和本地开发兼容数据。正式架构中，Agent 本地数据库不负责登录验证、账户生命周期管理、组织架构管理或 ERP 主业务数据归属判断。
+
+当前一句话架构口径：
+
+```text
+ERP 传入角色 key / token / handoff
+  -> Agent 前端路由加载对应角色工作台、长期对话或待办入口
+  -> Agent 后端按 ERP 身份解析 activeRole
+  -> role_profiles 裁剪 prompt、skills、前端能力和 action 枚举
+  -> 多套任务流投射任务卡、写会话事件、驱动供应商协同和 outbox
+  -> ERP 继续作为业务权限、单据状态和最终写入的权威系统
+```
+
+这里的“以 ERP 传入角色 key 为准”指入口和角色上下文以 ERP 菜单或宿主页传入的 `roleResident / aiRole / roleKey` 为主要选择来源；它不能单独作为权限凭证。正式权限仍必须结合 ERP token 或 handoff，经 ERP `/getInfo` 得到的 `roleKeys / partnerId / permissions / dept / site` 校验，并由 ERP 服务端对写操作做最终鉴权。
 
 当前主线是：
 
@@ -31,12 +44,15 @@ ERP 权威流程
 | 区域 | 路径 | 职责 |
 |---|---|---|
 | 后端入口 | `backend/app/main.py` | FastAPI 应用、路由注册、后台 worker |
+| ERP 身份和角色映射 | `backend/app/dependencies.py`、`backend/app/erp_identity.py` | 解析 ERP token/handoff、生成 `ErpUserContext`、映射可进入的角色工作台 |
+| 角色画像和 skills | `backend/app/agent/role_profiles.py`、`backend/app/agent/skills/registry.py` | 每个角色独立的 prompt、allowed skills、前端能力、主动话题和 action 枚举 |
 | 会话和事件 | `backend/app/services/session_state.py`、`backend/app/services/event_store.py` | 会话 state、常驻会话、SSE 事件日志 |
 | 采购订单状态 | `backend/app/services/procurement_orders.py` | 询价、报价、ERP award、接单、超时、outbox |
 | 采购员前置任务 | `backend/app/services/buyer_procurement_tasks.py` | 采购主管审批后的任务投射、固定拆单分组地区确认、发布询价 |
 | 外部入站 | `backend/app/routers/external_procurement.py`、`backend/app/routers/buyer_procurement_tasks.py` | ERP 推 Agent 的系统接口 |
 | 采购前端 | `frontend/src/components/SessionConversation.tsx`、`SupplierOrderSessionPanel.tsx` | 任务卡、报价卡、供应商订单卡 |
-| 前端 API | `frontend/src/lib/api.ts` | 前端调用后端的类型和方法 |
+| 前端角色入口和路由 | `frontend/src/app/chat/page.tsx`、`frontend/src/app/session/[id]/page.tsx` | 根据 ERP 传入角色 key 加载工作台、长期对话、待办和事件重放 |
+| 前端 API 和代理 | `frontend/src/lib/api.ts`、`frontend/src/app/api/procurement-agent/[...path]/route.ts` | 前端调用后端的类型方法、ERP token/handoff 透传和同域代理 |
 | 文档 | `docs/reference`、`docs/events` | 长期参考和事件记录 |
 
 ## 3. 角色与会话
@@ -46,6 +62,7 @@ ERP 权威流程
 ### 3.1 权限原则
 
 - ERP token 和 ERP 数据库中的 `roleKeys / partnerId / permissions / dept / site` 是正式联动中的身份和角色来源。
+- ERP 传入的 `roleResident / aiRole / roleKey` 是前端入口和 activeRole 选择依据，不能脱离 ERP token 或 handoff 单独作为权限凭证。
 - Agent 不作为正式账号中心，不维护生产账户、手机号、邮箱、部门和角色的权威状态。
 - Agent 本地角色只用于开发、调试和兼容历史页面；不能用来替代 ERP 登录态判断正式权限。
 - LLM 不决定权限，只能整理意图和参数。
@@ -105,6 +122,14 @@ Agent 不应整体搬进 `ruoyi-fastapi-backend` 作为普通后端模块。推�
 
 角色不拆成多套独立 Agent 页面。Agent 保持一个通用对话框和统一富消息渲染，角色差异体现在 ERP 边栏入口 query、待办工作台、长期会话角色上下文、任务卡、权限校验和 LLM system prompt 中。AI 回复必须按当前角色职责组织内容。
 
+完整路由加载链路是：
+
+1. ERP 菜单、宿主页或 iframe 传入 `embedded`、角色 key、角色标题，以及 token 或 handoff。
+2. Agent 前端 `/chat` 根据角色 key 展示对应角色工作台，读取 `/api/auth/erp-context` 获取当前 ERP 身份和可用角色。
+3. 用户进入待办时打开角色常驻会话；用户新建长期对话时创建个人 session，并写入 `roleContextKey`。
+4. `/session/{id}` 水合会话 state 和 `session_events`，必要时用路由角色 key 更新 `activeRole`。
+5. 后端 `AgentService` 按 activeRole 注入角色 prompt、裁剪 skills 和 action 枚举，再处理普通对话或任务流。
+
 ### 3.4 Agent 角色画像、activeRole 和工具隔离
 
 Agent 侧角色画像集中维护在 `backend/app/agent/role_profiles.py`。新增或扩展角色时，优先在这里声明：
@@ -122,6 +147,8 @@ Agent 侧角色画像集中维护在 `backend/app/agent/role_profiles.py`。新�
 LLM skill router 必须按 `activeRole` 裁剪 tools。采购 action 的单一工具也要按角色缩小 action 枚举，例如供应商只暴露 `supplier_reply / supplier_exception / followup_status`，采购人员只暴露询价、报价结果、award 和跟单相关 action。即使 LLM 或 fallback 误判跨角色 skill，AgentService 也必须在执行前按角色画像再次拦截。
 
 `activeRole` 只负责模板、工具白名单、前端功能显示和审计，不负责最终业务授权。采购写操作仍必须读取 ERP `/getInfo`，用 `roleKeys` 做本地软校验，并由 ERP 服务端按 token、角色、供应商绑定、部门/站点和单据归属做最终鉴权。
+
+因此当前不是“多套 Agent 实例”，而是一套前后端 Agent 运行时，按 ERP 入口和会话状态切换 activeRole。每个角色拥有独立的 prompt、skills 白名单、前端能力和任务卡入口；多套业务任务流共享同一套会话、事件、SSE、LLM、outbox 和 ERP 鉴权基础设施。
 
 系统主动发起角色内部对话时，也必须先落到角色模板。后端统一通过 `role_proactive_messages` 写入角色常驻会话，状态里包含 `activeRole / roleProfile / roleCapabilities / allowedSkills / proactiveTopics`，事件同时发 `message.assistant.created` 和 `workflow.role.proactive_message_created`。ERP 或后台任务可调用：
 
@@ -331,6 +358,7 @@ worker 负责：
 
 ## 11. 当前最新改动摘要
 
+- 2026-06-12：同步 Agent 架构口径，明确以 ERP 传入角色 key 驱动前端路由和 activeRole，以角色画像隔离 prompt/skills，并由多套任务流协调 ERP。
 - 2026-06-09：新增采购员拆单任务投影，ERP 可在采购主管审批后推送 `procurement-intake-tasks` 到采购员常驻会话。
 - 2026-06-09：新增采购员任务卡，可合并/按当前分组、选择供应商并发布询价。
 - 2026-06-09：ERP AI 管理菜单改为不同入口显式指定 `roleResident`，超级管理员可自由从 ERP 入口打开采购员、采购主管、设计主管等角色对话；Agent 不自动读取所有角色会话。

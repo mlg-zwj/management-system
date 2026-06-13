@@ -149,41 +149,53 @@ async def _notify_supplier_resident_sessions(
     for assignment in [item for item in assignments if isinstance(item, dict)]:
         if assignment.get("status") != "published":
             continue
+        residents: list[Any] = []
         supplier_auth_user_id = assignment.get("supplierAuthUserId")
-        if not supplier_auth_user_id:
+        if supplier_auth_user_id:
+            user = await session_state.ensure_auth_user_identity(UUID(str(supplier_auth_user_id)))
+            residents.append(await session_state.ensure_supplier_resident_session(user_id=user.id))
+        elif supplier_partner_id := _supplier_partner_id(assignment):
+            finder = getattr(session_state, "find_supplier_resident_sessions_by_partner_id", None)
+            if callable(finder):
+                residents.extend(await finder(supplier_partner_id))
+        if not residents:
             continue
-        user = await session_state.ensure_auth_user_identity(UUID(str(supplier_auth_user_id)))
-        resident = await session_state.ensure_supplier_resident_session(user_id=user.id)
-        state = dict(resident.state)
-        current_orders = [
-            item
-            for item in state.get("supplier_orders", [])
-            if isinstance(item, dict)
-        ]
-        assignment_id = str(assignment.get("id"))
-        next_orders = [item for item in current_orders if str(item.get("id")) != assignment_id]
-        next_orders.insert(0, assignment)
-        resident = await append_role_proactive_message(
-            session_state=session_state,
-            event_store=event_store,
-            snapshot=resident,
-            role_key="supplier",
-            topic=_supplier_assignment_topic(assignment),
-            content=_supplier_resident_message(assignment),
-            payload={"assignment": assignment},
-            state_patch={
-                "status": "supplier_resident_active",
-                "supplier_orders": next_orders[:50],
-            },
-        )
-        await event_store.publish(
-            StandardEvent(
-                type="workflow.supplier.order_received",
-                layer="agent",
-                session_id=str(resident.id),
+
+        seen_session_ids: set[str] = set()
+        for resident in residents:
+            if str(resident.id) in seen_session_ids:
+                continue
+            seen_session_ids.add(str(resident.id))
+            state = dict(resident.state)
+            current_orders = [
+                item
+                for item in state.get("supplier_orders", [])
+                if isinstance(item, dict)
+            ]
+            assignment_id = str(assignment.get("id"))
+            next_orders = [item for item in current_orders if str(item.get("id")) != assignment_id]
+            next_orders.insert(0, assignment)
+            resident = await append_role_proactive_message(
+                session_state=session_state,
+                event_store=event_store,
+                snapshot=resident,
+                role_key="supplier",
+                topic=_supplier_assignment_topic(assignment),
+                content=_supplier_resident_message(assignment),
                 payload={"assignment": assignment},
+                state_patch={
+                    "status": "supplier_resident_active",
+                    "supplier_orders": next_orders[:50],
+                },
             )
-        )
+            await event_store.publish(
+                StandardEvent(
+                    type="workflow.supplier.order_received",
+                    layer="agent",
+                    session_id=str(resident.id),
+                    payload={"assignment": assignment},
+                )
+            )
 
 
 def _supplier_assignment_topic(assignment: dict[str, Any]) -> str:
@@ -191,6 +203,23 @@ def _supplier_assignment_topic(assignment: dict[str, Any]) -> str:
     if payload.get("requiresPrice") is False:
         return "award_received"
     return "supplier_inquiry_received"
+
+
+def _supplier_partner_id(assignment: dict[str, Any]) -> int | None:
+    payload = assignment.get("payload") if isinstance(assignment.get("payload"), dict) else {}
+    supplier = payload.get("supplier") if isinstance(payload.get("supplier"), dict) else {}
+    for value in (
+        supplier.get("partnerId"),
+        supplier.get("externalSupplierId"),
+        assignment.get("partnerId"),
+        assignment.get("externalSupplierId"),
+    ):
+        try:
+            if value not in (None, ""):
+                return int(str(value))
+        except (TypeError, ValueError):
+            continue
+    return None
 
 
 def _supplier_resident_message(assignment: dict[str, Any]) -> str:
@@ -208,9 +237,9 @@ def _supplier_resident_message(assignment: dict[str, Any]) -> str:
         return (
             f"收到新的下单确认：{order_no}，共 {detail_count} 条明细"
             f"{candidate_text}{priority_text}。"
-            "请在下方订单卡确认是否接单，并填写预计交期。"
+            "请在下方订单卡核对订单交期后确认是否接单。"
         )
     return (
         f"收到新的询价：{order_no}，共 {detail_count} 条明细{candidate_text}。"
-        "请在下方订单卡提交报价和预计交期。"
+        "请在下方订单卡提交报价，交期按订单要求执行。"
     )

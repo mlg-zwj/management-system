@@ -196,8 +196,6 @@ export type SupplierResponseInput = {
   supplierId?: number | null;
   supplierName?: string | null;
   accepted: boolean;
-  deliveryDate?: string | null;
-  deliveryDays?: number | null;
   finalConfirmedPrice?: number | null;
   remark?: string | null;
 };
@@ -250,6 +248,7 @@ export type ProcurementPurchaseOrder = {
   businessStage?: string | null;
   status: string;
   payload: Record<string, unknown>;
+  erpProgress?: Record<string, unknown> | null;
   assignments?: ProcurementOrderAssignment[];
   quoteExpiresAt?: string | null;
   submittedAt?: string | null;
@@ -342,6 +341,11 @@ export type PublishBuyerInquiryResult = {
   erpSplit?: Record<string, unknown> | null;
 };
 
+export type BuyerProcurementTaskProjection = {
+  task: BuyerProcurementTask;
+  session: SessionResponse;
+};
+
 export type ErpContext = {
   scopeType: string;
   userId: string;
@@ -426,8 +430,6 @@ export type ProcurementSupplierInput = {
 
 export type SupplierOrderReplyInput = {
   accepted: boolean;
-  deliveryDate?: string | null;
-  deliveryDays?: number | null;
   finalConfirmedPrice?: number | null;
   linePrices?: SupplierOrderLinePriceInput[];
   remark?: string | null;
@@ -577,7 +579,16 @@ const AGENT_MESSAGE_TIMEOUT_MS = 120_000;
 
 function agentProxyPath(path: string): string {
   const proxyPath = path.startsWith("/api/") ? path.slice("/api".length) : path;
-  return `/api/procurement-agent${proxyPath}`;
+  return `${basePath()}/api/procurement-agent${proxyPath}`;
+}
+
+function basePath(): string {
+  const raw = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+  if (!raw.trim()) {
+    return "";
+  }
+  const normalized = raw.trim().replace(/\/+$/, "");
+  return normalized.startsWith("/") ? normalized : `/${normalized}`;
 }
 
 async function requestJson<T>(
@@ -947,6 +958,31 @@ type EmbeddedSchedulingOrdersResponse = {
   data?: { orders?: EmbeddedSchedulingOrder[] };
 };
 
+type EmbeddedSchedulingOrderPartsResponse =
+  | {
+      parts?: unknown[];
+      rows?: unknown[];
+      items?: unknown[];
+      data?:
+        | {
+            parts?: unknown[];
+            rows?: unknown[];
+            items?: unknown[];
+          }
+        | unknown[];
+    }
+  | unknown[];
+
+export type EmbeddedSchedulingOrderPartRow = {
+  sequence: number;
+  partNo: string;
+  partName: string;
+  moldNo: string;
+  quantity: string;
+  status: string;
+  operationCount: string;
+};
+
 type EmbeddedPreplanPreviewResponse = {
   session_id?: string | null;
   session?: {
@@ -1138,7 +1174,73 @@ function embeddedFaceDetail(record: Record<string, unknown>): string {
   return "-";
 }
 
-function embeddedPreplanTaskRow(task: unknown, order: string, index: number): EmbeddedPreplanDisplayRow | null {
+function embeddedResourceValue(record: Record<string, unknown> | null | undefined): string | null {
+  if (!record) {
+    return null;
+  }
+  return embeddedStringValue(record, [
+    "recommended_resource_id",
+    "recommendedResourceId",
+    "preview_resource",
+    "previewResource",
+    "planned_resource",
+    "plannedResource",
+    "assigned_resource",
+    "assignedResource",
+    "resource",
+    "resource_name",
+    "machine",
+    "machine_name",
+    "resource_id",
+  ]);
+}
+
+function embeddedAssignmentKey(record: Record<string, unknown>, index: number): string {
+  const direct = embeddedStringValue(record, [
+    "operation_key",
+    "operationKey",
+    "task_key",
+    "taskKey",
+    "key",
+    "id",
+    "reference",
+  ]);
+  if (direct) {
+    return direct.trim().toUpperCase();
+  }
+  return [
+    embeddedStringValue(record, ["sequence", "operation_sequence", "seq", "index"]) ?? String(index + 1),
+    embeddedStringValue(record, ["part_name", "part", "item", "item_id"]) ?? "",
+    embeddedStringValue(record, ["operation", "operation_name", "process", "name", "task_name"]) ?? "",
+    embeddedFaceDetail(record),
+  ]
+    .join("|")
+    .trim()
+    .toUpperCase();
+}
+
+function embeddedPreplanAssignmentForTask(
+  taskRecord: Record<string, unknown>,
+  index: number,
+  assignments: Record<string, unknown>[],
+): Record<string, unknown> | null {
+  if (!assignments.length) {
+    return null;
+  }
+  const taskKey = embeddedAssignmentKey(taskRecord, index);
+  return (
+    assignments.find((assignment, assignmentIndex) => embeddedAssignmentKey(assignment, assignmentIndex) === taskKey) ??
+    assignments[index] ??
+    null
+  );
+}
+
+function embeddedPreplanTaskRow(
+  task: unknown,
+  order: string,
+  index: number,
+  assignment: Record<string, unknown> | null = null,
+): EmbeddedPreplanDisplayRow | null {
   if (!task || typeof task !== "object" || Array.isArray(task)) {
     return null;
   }
@@ -1149,16 +1251,7 @@ function embeddedPreplanTaskRow(task: unknown, order: string, index: number): Em
   const rawOperation = String(
     embeddedRecordValue(record, ["operation", "operation_name", "process", "name", "task_name"]) ?? "-",
   );
-  const resource = String(
-    embeddedRecordValue(record, [
-      "recommended_resource_id",
-      "resource",
-      "resource_name",
-      "machine",
-      "machine_name",
-      "resource_id",
-    ]) ?? (record.is_outsourced ? "委外" : "-"),
-  );
+  const resource = embeddedResourceValue(record) ?? embeddedResourceValue(assignment) ?? (record.is_outsourced ? "委外" : "-");
   const isOutsourced = /委外|outsource/i.test(resource);
   return {
     sequence: embeddedRecordValue(record, ["sequence", "operation_sequence", "seq", "index"]) ?? index + 1,
@@ -1240,13 +1333,69 @@ function embeddedOutsourceRow(suggestion: unknown, index = 0): EmbeddedOutsource
   return {
     key: embeddedOutsourceKey(["suggestion", target, start, end, index]),
     target,
-    resource: embeddedStringValue(record, ["recommended_resource_id", "resource", "resource_id"]) ?? "-",
+    resource: embeddedResourceValue(record) ?? "-",
     window: start || end ? [start, end].filter(Boolean).join(" ~ ") : "-",
     gain: embeddedStringValue(record, ["gain_vs_internal_hours", "gain_hours"]) ?? "-",
     delayBefore: embeddedStringValue(record, ["delay_hours_before", "recommended_delay_hours"]) ?? "-",
-    delayAfter: embeddedStringValue(record, ["estimated_delay_hours_after_outsource", "delay_hours_after_internal"]) ?? "-",
+    delayAfter:
+      embeddedStringValue(record, [
+        "estimated_delay_hours_after_outsource",
+        "estimatedDelayHoursAfterOutsource",
+        "delay_hours_after_internal",
+        "delayHoursAfterInternal",
+      ]) ?? "-",
     reason: embeddedStringValue(record, ["reason", "summary", "outsource_reason"]) ?? "-",
   };
+}
+
+function embeddedListValue(record: Record<string, unknown> | null | undefined, keys: string[]): unknown[] {
+  if (!record) {
+    return [];
+  }
+  for (const key of keys) {
+    const value = record[key];
+    if (Array.isArray(value)) {
+      return value;
+    }
+  }
+  return [];
+}
+
+function embeddedOutsourceSuggestionList(
+  data: EmbeddedPreplanPreviewResponse,
+  riskSummary: Record<string, unknown>,
+  recommendation: Record<string, unknown>,
+): unknown[] {
+  const keys = [
+    "outsource_suggestions",
+    "outsourceSuggestions",
+    "outsourcing_suggestions",
+    "outsourcingSuggestions",
+    "suggestions",
+    "items",
+  ];
+  const suggestions = [
+    ...embeddedListValue(data as unknown as Record<string, unknown>, keys),
+    ...embeddedListValue(riskSummary, keys),
+    ...embeddedListValue(recommendation, keys),
+  ];
+  const seen = new Set<string>();
+  return suggestions.filter((suggestion, index) => {
+    if (!suggestion || typeof suggestion !== "object" || Array.isArray(suggestion)) {
+      return true;
+    }
+    const record = suggestion as Record<string, unknown>;
+    const key = embeddedOutsourceKey([
+      embeddedStringValue(record, ["target_type", "targetType"]) ?? "suggest",
+      embeddedStringValue(record, ["target_code", "targetCode", "target_name", "targetName"]) ?? index,
+      embeddedStringValue(record, ["delay_hours_before", "delayHoursBefore"]) ?? "",
+    ]);
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
 }
 
 function embeddedOutsourceRowFromTask(row: EmbeddedPreplanDisplayRow): EmbeddedOutsourceDisplayRow {
@@ -1322,6 +1471,61 @@ export async function listEmbeddedSchedulingOrders(): Promise<string[]> {
   return orders.map(embeddedOrderName).filter(Boolean);
 }
 
+function embeddedSchedulingOrderPartRows(response: EmbeddedSchedulingOrderPartsResponse): Record<string, unknown>[] {
+  if (Array.isArray(response)) {
+    return getRecordArray(response);
+  }
+  const root = getRecord(response) ?? {};
+  if (Array.isArray(root.data)) {
+    return getRecordArray(root.data);
+  }
+  const data = getRecord(root.data) ?? {};
+  return (
+    getRecordArray(root.parts).length
+      ? getRecordArray(root.parts)
+      : getRecordArray(root.rows).length
+        ? getRecordArray(root.rows)
+        : getRecordArray(root.items).length
+          ? getRecordArray(root.items)
+          : getRecordArray(data.parts).length
+            ? getRecordArray(data.parts)
+            : getRecordArray(data.rows).length
+              ? getRecordArray(data.rows)
+              : getRecordArray(data.items)
+  );
+}
+
+function embeddedSchedulingOrderPartRow(row: Record<string, unknown>, index: number): EmbeddedSchedulingOrderPartRow {
+  const operations = row.operations ?? row.operationList ?? row.operation_list ?? row.processes ?? row.processList;
+  const operationCount =
+    getNumberLike(row.operationCount ?? row.operation_count ?? row.processCount ?? row.process_count) ??
+    (Array.isArray(operations) ? operations.length : null);
+  return {
+    sequence: index + 1,
+    partNo:
+      getString(row.partNo ?? row.part_no ?? row.part ?? row.partCode ?? row.part_code ?? row.itemCode ?? row.item_code ?? row.code) ??
+      "-",
+    partName: getString(row.partName ?? row.part_name ?? row.name ?? row.description ?? row.partDesc ?? row.part_desc) ?? "-",
+    moldNo: getString(row.moldNo ?? row.mold_no ?? row.mold ?? row.moldCode ?? row.mold_code) ?? "-",
+    quantity: getString(row.quantity ?? row.qty ?? row.count ?? row.num) ?? "-",
+    status: getString(row.statusLabel ?? row.status_label ?? row.status ?? row.state) ?? "-",
+    operationCount: operationCount === null ? "-" : String(operationCount),
+  };
+}
+
+export async function listEmbeddedSchedulingOrderParts(order: string): Promise<EmbeddedSchedulingOrderPartRow[]> {
+  const orderNo = order.trim();
+  if (!orderNo) {
+    return [];
+  }
+  const response = await requestEmbeddedSchedulingJson<EmbeddedSchedulingOrderPartsResponse>(
+    `/scheduling/api/order-scheduling/parts/?order=${encodeURIComponent(orderNo)}`,
+    { method: "GET" },
+    { fetchErrorMessage: "加载内嵌排产工单零件失败。" },
+  );
+  return embeddedSchedulingOrderPartRows(response).map(embeddedSchedulingOrderPartRow);
+}
+
 type EmbeddedOutsourceSuppliersResponse = {
   rows?: unknown[];
   data?: { rows?: unknown[] };
@@ -1332,6 +1536,27 @@ export type ManagementMoldRow = {
   moldNo: string;
   moldName: string;
   projectNo: string;
+};
+
+export type ManagementWorkOrderRow = {
+  id?: number | null;
+  orderNo: string;
+  moldNo: string;
+  partNo: string;
+  partName: string;
+};
+
+export type ManagementPartRow = {
+  id?: number | null;
+  partNo: string;
+  partName: string;
+  moldNo: string;
+};
+
+export type ManagementEquipmentRow = {
+  id?: number | null;
+  equipmentCode: string;
+  equipmentName: string;
 };
 
 type ManagementMoldListResponse = {
@@ -1434,10 +1659,54 @@ function managementMoldRow(row: unknown): ManagementMoldRow | null {
   };
 }
 
-export async function listManagementMolds(input: { moldNo?: string; moldName?: string } = {}): Promise<ManagementMoldRow[]> {
+function responseRows(response: ManagementMoldListResponse) {
+  const dataRows = Array.isArray(response.data) ? response.data : response.data?.rows;
+  return response.rows ?? dataRows ?? [];
+}
+
+function managementWorkOrderRow(row: unknown): ManagementWorkOrderRow | null {
+  const record = getRecord(row);
+  if (!record) return null;
+  const orderNo = getString(record.orderNo ?? record.order_no ?? record.workOrderNo ?? record.work_order_no);
+  if (!orderNo) return null;
+  return {
+    id: getNumberLike(record.id ?? record.workOrderId ?? record.work_order_id),
+    orderNo,
+    moldNo: getString(record.moldNo ?? record.mold_no) ?? "",
+    partNo: getString(record.partNo ?? record.part_no ?? record.partId ?? record.part_id) ?? "",
+    partName: getString(record.partName ?? record.part_name) ?? "",
+  };
+}
+
+function managementPartRow(row: unknown): ManagementPartRow | null {
+  const record = getRecord(row);
+  if (!record) return null;
+  const partNo = getString(record.partNo ?? record.part_no ?? record.partCode ?? record.part_code);
+  if (!partNo) return null;
+  return {
+    id: getNumberLike(record.id ?? record.partId ?? record.part_id),
+    partNo,
+    partName: getString(record.partName ?? record.part_name ?? record.name) ?? "",
+    moldNo: getString(record.moldNo ?? record.mold_no) ?? "",
+  };
+}
+
+function managementEquipmentRow(row: unknown): ManagementEquipmentRow | null {
+  const record = getRecord(row);
+  if (!record) return null;
+  const equipmentCode = getString(record.equipmentCode ?? record.equipment_code ?? record.code ?? record.name);
+  if (!equipmentCode) return null;
+  return {
+    id: getNumberLike(record.id ?? record.equipmentId ?? record.equipment_id),
+    equipmentCode,
+    equipmentName: getString(record.equipmentName ?? record.equipment_name ?? record.description) ?? "",
+  };
+}
+
+export async function listManagementMolds(input: { moldNo?: string; moldName?: string; pageSize?: number } = {}): Promise<ManagementMoldRow[]> {
   const params = new URLSearchParams();
   params.set("pageNum", "1");
-  params.set("pageSize", "10");
+  params.set("pageSize", String(input.pageSize ?? 10));
   if (input.moldNo?.trim()) {
     params.set("moldNo", input.moldNo.trim());
   }
@@ -1449,9 +1718,48 @@ export async function listManagementMolds(input: { moldNo?: string; moldName?: s
     { method: "GET" },
     { fetchErrorMessage: "查询模具列表失败。" },
   );
-  const dataRows = Array.isArray(response.data) ? response.data : response.data?.rows;
-  const rows = response.rows ?? dataRows ?? [];
-  return rows.map((row) => managementMoldRow(row)).filter((row): row is ManagementMoldRow => Boolean(row));
+  return responseRows(response).map((row) => managementMoldRow(row)).filter((row): row is ManagementMoldRow => Boolean(row));
+}
+
+export async function listManagementWorkOrders(input: { pageSize?: number; orderNo?: string; moldNo?: string } = {}): Promise<ManagementWorkOrderRow[]> {
+  const params = new URLSearchParams();
+  params.set("pageNum", "1");
+  params.set("pageSize", String(input.pageSize ?? 80));
+  if (input.orderNo?.trim()) params.set("orderNo", input.orderNo.trim());
+  if (input.moldNo?.trim()) params.set("moldNo", input.moldNo.trim());
+  const response = await requestEmbeddedManagementJson<ManagementMoldListResponse>(
+    `/production/workOrder/list?${params.toString()}`,
+    { method: "GET" },
+    { fetchErrorMessage: "查询工单候选失败。" },
+  );
+  return responseRows(response).map((row) => managementWorkOrderRow(row)).filter((row): row is ManagementWorkOrderRow => Boolean(row));
+}
+
+export async function listManagementParts(input: { pageSize?: number; moldId?: number | null; moldNo?: string } = {}): Promise<ManagementPartRow[]> {
+  const params = new URLSearchParams();
+  params.set("pageNum", "1");
+  params.set("pageSize", String(input.pageSize ?? 80));
+  if (input.moldId) params.set("moldId", String(input.moldId));
+  if (input.moldNo?.trim()) params.set("moldNo", input.moldNo.trim());
+  const response = await requestEmbeddedManagementJson<ManagementMoldListResponse>(
+    `/system/part/list?${params.toString()}`,
+    { method: "GET" },
+    { fetchErrorMessage: "查询零件候选失败。" },
+  );
+  return responseRows(response).map((row) => managementPartRow(row)).filter((row): row is ManagementPartRow => Boolean(row));
+}
+
+export async function listManagementEquipment(input: { pageSize?: number } = {}): Promise<ManagementEquipmentRow[]> {
+  const params = new URLSearchParams();
+  params.set("pageNum", "1");
+  params.set("pageSize", String(input.pageSize ?? 80));
+  params.set("status", "1");
+  const response = await requestEmbeddedManagementJson<ManagementMoldListResponse>(
+    `/system/equipment/list?${params.toString()}`,
+    { method: "GET" },
+    { fetchErrorMessage: "查询设备资源候选失败。" },
+  );
+  return responseRows(response).map((row) => managementEquipmentRow(row)).filter((row): row is ManagementEquipmentRow => Boolean(row));
 }
 
 export async function launchManagementMoldOutsource(moldId: number): Promise<Record<string, unknown>> {
@@ -1459,6 +1767,17 @@ export async function launchManagementMoldOutsource(moldId: number): Promise<Rec
     `/system/mold/${encodeURIComponent(String(moldId))}/launch-mold-outsource`,
     { method: "POST" },
     { fetchErrorMessage: "发起整套模具委外失败。" },
+  );
+}
+
+export async function submitManagementProductionException(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return requestEmbeddedManagementJson<Record<string, unknown>>(
+    "/production/exception",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    { fetchErrorMessage: "异常上报失败。" },
   );
 }
 
@@ -1620,9 +1939,22 @@ export async function runEmbeddedPreplanPreview(input: {
         const sessionSummary =
           data.session?.summary && typeof data.session.summary === "object" ? data.session.summary : {};
         successCount += 1;
+        const machineAssignments = Array.isArray(data.machine_assignments)
+          ? data.machine_assignments.filter(
+              (assignment): assignment is Record<string, unknown> =>
+                Boolean(assignment && typeof assignment === "object" && !Array.isArray(assignment)),
+            )
+          : [];
         const taskRows = Array.isArray(data.tasks)
           ? data.tasks
-              .map((task, index) => embeddedPreplanTaskRow(task, order, index))
+              .map((task, index) => {
+                const taskRecord =
+                  task && typeof task === "object" && !Array.isArray(task) ? (task as Record<string, unknown>) : null;
+                const assignment = taskRecord
+                  ? embeddedPreplanAssignmentForTask(taskRecord, index, machineAssignments)
+                  : machineAssignments[index] ?? null;
+                return embeddedPreplanTaskRow(task, order, index, assignment);
+              })
               .filter((row): row is EmbeddedPreplanDisplayRow => Boolean(row))
           : [];
         taskRows.forEach((row) => {
@@ -1634,11 +1966,9 @@ export async function runEmbeddedPreplanPreview(input: {
         taskCount += taskRows.length;
         const taskOutsourceRows = taskRows.filter(embeddedIsOutsourcedRow).map(embeddedOutsourceRowFromTask);
         outsourceOperationCount += taskOutsourceRows.length;
-        const nextOutsourceRows = Array.isArray(data.outsource_suggestions)
-          ? data.outsource_suggestions
-              .map((suggestion, index) => embeddedOutsourceRow(suggestion, index))
-              .filter((row): row is EmbeddedOutsourceDisplayRow => Boolean(row))
-          : [];
+        const nextOutsourceRows = embeddedOutsourceSuggestionList(data, riskSummary, recommendation)
+          .map((suggestion, index) => embeddedOutsourceRow(suggestion, index))
+          .filter((row): row is EmbeddedOutsourceDisplayRow => Boolean(row));
         outsourceRows.push(...taskOutsourceRows, ...nextOutsourceRows);
         outsourceSuggestionCount += nextOutsourceRows.length;
         lastSessionId = data.session_id ?? data.session?.session_id ?? previewSessionId ?? lastSessionId;
@@ -1771,7 +2101,7 @@ export async function parseProcurementDesignUpload(
   formData.append("sheetType", sheetType);
   let response: Response;
   try {
-    response = await fetch(`/api/procurement-agent/sessions/${sessionId}/procurement/design-upload/parse`, {
+    response = await fetch(agentProxyPath(`/api/sessions/${sessionId}/procurement/design-upload/parse`), {
       method: "POST",
       headers: authHeaders(),
       body: formData,
@@ -1797,7 +2127,7 @@ export async function importProductionMoldZip(
 ): Promise<MoldZipImportTask> {
   const formData = new FormData();
   formData.append("file", file);
-  const response = await fetch(`/api/procurement-agent/sessions/${sessionId}/production/mold-zip/import`, {
+  const response = await fetch(agentProxyPath(`/api/sessions/${sessionId}/production/mold-zip/import`), {
     method: "POST",
     headers: authHeaders(),
     body: formData,
@@ -2119,6 +2449,23 @@ export async function publishBuyerProcurementTaskInquiry(
       timeoutMs: AGENT_MESSAGE_TIMEOUT_MS,
       proxy: true,
       fetchErrorMessage: "采购员发布询价请求失败，请刷新页面后重试。",
+    },
+  );
+}
+
+export async function refreshBuyerProcurementTaskSplitDetail(
+  taskId: string,
+): Promise<BuyerProcurementTaskProjection> {
+  return requestJson<BuyerProcurementTaskProjection>(
+    `/api/procurement/buyer-tasks/${taskId}/refresh-split-detail`,
+    {
+      method: "POST",
+      body: JSON.stringify({}),
+    },
+    {
+      timeoutMs: AGENT_MESSAGE_TIMEOUT_MS,
+      proxy: true,
+      fetchErrorMessage: "刷新 ERP 拆单分组失败，请刷新页面后重试。",
     },
   );
 }

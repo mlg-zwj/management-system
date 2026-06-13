@@ -7,6 +7,7 @@
 | 文档 | 说明 |
 |---|---|
 | [AI_AGENT_GUIDE.md](AI_AGENT_GUIDE.md) | AI 新会话文档向导、经验区入口和按任务选文档的方法 |
+| [DOCKER_DEPLOYMENT.md](DOCKER_DEPLOYMENT.md) | Agent 后端、前端、PostgreSQL、认证 PostgreSQL 和 Redis 的 Docker Compose 部署说明 |
 | [PROJECT_FLOW_ARCHITECTURE.md](PROJECT_FLOW_ARCHITECTURE.md) | 当前项目定位、流程架构、角色会话、采购状态机、事件重放和新功能开发规范 |
 | [ROLE_CAPABILITY_MATRIX.md](ROLE_CAPABILITY_MATRIX.md) | 各 ERP/Agent 角色当前开放、试运行、预留和暂停能力，以及错误展示 AI 润色边界 |
 

@@ -178,6 +178,130 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         build_payloads.assert_awaited_once()
         add_group_candidate.assert_awaited_once()
 
+    async def test_auto_route_confirmed_split_groups_dispatches_priced_group_to_acceptance(self):
+        db = SimpleNamespace()
+        with patch(
+            'module_admin.service.procurement_agent_action_service.ProcurementAgentActionService.award_supplier_acceptance',
+            AsyncMock(
+                return_value={
+                    'dispatchId': 701,
+                    'orderId': 300,
+                    'order': {'orders': [{'orderNo': 'PO202606120008'}]},
+                }
+            ),
+        ) as award_supplier_acceptance:
+            result = await PurchaseWorkbenchService._auto_route_confirmed_split_groups(
+                db,
+                groups=[
+                    {
+                        'process_type': 'direct_order',
+                        'supplier_id': 88,
+                        'delivery_date': '2026-06-15 00:00:00',
+                        'pricing_mode': 'hardware_price',
+                        'final_confirmed_price': 120,
+                    }
+                ],
+                persisted_groups=[{'id': 5, 'group_no': 'PG20260612005'}],
+                candidate_payloads_by_group_id={},
+                operator_id=1,
+                operator_name='tester',
+            )
+
+        self.assertEqual(result[0].strategy, 'direct_order')
+        self.assertEqual(result[0].status, 'routed')
+        self.assertEqual(result[0].dispatch_id, 701)
+        self.assertEqual(result[0].order_id, 300)
+        self.assertEqual(result[0].order_no, 'PO202606120008')
+        award_payload = award_supplier_acceptance.await_args.kwargs['payload']
+        self.assertEqual(award_payload['supplierId'], 88)
+        self.assertTrue(award_payload['createOrder'])
+
+    async def test_auto_route_confirmed_split_groups_dispatches_unpriced_group_to_quote(self):
+        db = SimpleNamespace()
+        with patch(
+            'module_admin.service.procurement_agent_action_service.ProcurementAgentActionService.dispatch_quote',
+            AsyncMock(
+                return_value={
+                    'dispatchIds': [801, 802],
+                    'routePreview': {'routeStatus': 'inquiry_required'},
+                }
+            ),
+        ) as dispatch_quote:
+            result = await PurchaseWorkbenchService._auto_route_confirmed_split_groups(
+                db,
+                groups=[
+                    {
+                        'process_type': 'inquiry_required',
+                        'delivery_date': None,
+                        'pricing_mode': None,
+                        'final_confirmed_price': None,
+                    }
+                ],
+                persisted_groups=[{'id': 6, 'group_no': 'PG20260612006'}],
+                candidate_payloads_by_group_id={
+                    6: [{'partner_id': 88}, {'partner_id': 89}],
+                },
+                operator_id=2,
+                operator_name='buyer',
+            )
+
+        self.assertEqual(result[0].strategy, 'inquiry')
+        self.assertEqual(result[0].status, 'routed')
+        self.assertEqual(result[0].dispatch_ids, [801, 802])
+        dispatch_payload = dispatch_quote.await_args.kwargs['payload']
+        self.assertEqual(dispatch_payload['supplierIds'], [88, 89])
+        self.assertTrue(dispatch_payload['autoAwardPriced'])
+
+    async def test_auto_route_confirmed_split_groups_marks_blocked_quote_route(self):
+        db = SimpleNamespace()
+        with patch(
+            'module_admin.service.procurement_agent_action_service.ProcurementAgentActionService.dispatch_quote',
+            AsyncMock(
+                return_value={
+                    'blocked': True,
+                    'routePreview': {'routeStatus': 'blocked'},
+                }
+            ),
+        ):
+            result = await PurchaseWorkbenchService._auto_route_confirmed_split_groups(
+                db,
+                groups=[{'process_type': 'inquiry_required'}],
+                persisted_groups=[{'id': 7, 'group_no': 'PG20260612007'}],
+                candidate_payloads_by_group_id={7: [{'partner_id': 88}]},
+                operator_id=2,
+                operator_name='buyer',
+            )
+
+        self.assertEqual(result[0].strategy, 'inquiry')
+        self.assertEqual(result[0].status, 'blocked')
+        self.assertEqual(result[0].message, 'ERP 路由预览阻断，需人工处理')
+        self.assertEqual(result[0].dispatch_ids, [])
+
+    async def test_auto_route_confirmed_split_groups_marks_manual_review_quote_route(self):
+        db = SimpleNamespace()
+        with patch(
+            'module_admin.service.procurement_agent_action_service.ProcurementAgentActionService.dispatch_quote',
+            AsyncMock(
+                return_value={
+                    'manualReview': True,
+                    'routePreview': {'routeStatus': 'manual_review'},
+                }
+            ),
+        ):
+            result = await PurchaseWorkbenchService._auto_route_confirmed_split_groups(
+                db,
+                groups=[{'process_type': 'inquiry_required'}],
+                persisted_groups=[{'id': 8, 'group_no': 'PG20260612008'}],
+                candidate_payloads_by_group_id={8: [{'partner_id': 88}]},
+                operator_id=2,
+                operator_name='buyer',
+            )
+
+        self.assertEqual(result[0].strategy, 'inquiry')
+        self.assertEqual(result[0].status, 'manual_review')
+        self.assertEqual(result[0].message, 'ERP 路由预览要求人工复核，未自动发布询价')
+        self.assertEqual(result[0].dispatch_ids, [])
+
     async def test_load_request_detail_rows_selects_material_mark_for_steel_weight_pricing(self):
         db = _CaptureExecuteDb()
 
@@ -1440,7 +1564,7 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         create_group.assert_not_awaited()
 
-    async def test_confirm_split_workbench_defers_group_supplier_candidates_to_decision_stage(self):
+    async def test_confirm_split_workbench_persists_group_supplier_candidates_before_auto_route(self):
         db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock(), execute=AsyncMock())
         detail_rows = [
             {
@@ -1485,8 +1609,9 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
             ) as add_group_candidate,
             patch(
                 'module_admin.service.purchase_workbench_service.PurchaseWorkbenchService._persist_group_supplier_candidates',
-                AsyncMock(),
+                AsyncMock(return_value={5: []}),
             ) as persist_group_candidates,
+            patch.object(PurchaseWorkbenchService, '_auto_route_confirmed_split_groups', AsyncMock(return_value=[])) as auto_route_groups,
         ):
             await PurchaseWorkbenchService.confirm_split_workbench_services(
                 db,
@@ -1498,7 +1623,8 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         delete_group_candidates.assert_not_awaited()
         add_group_candidate.assert_not_awaited()
-        persist_group_candidates.assert_not_awaited()
+        persist_group_candidates.assert_awaited_once()
+        auto_route_groups.assert_awaited_once()
 
     async def test_confirm_split_workbench_persists_groups_for_decision_flow(self):
         db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock(), execute=AsyncMock())
@@ -1799,6 +1925,7 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(side_effect=capture_create_group),
             ),
             patch.object(PurchaseWorkbenchService, '_persist_group_supplier_candidates', AsyncMock()) as persist_candidates,
+            patch.object(PurchaseWorkbenchService, '_auto_route_confirmed_split_groups', AsyncMock(return_value=[])) as auto_route_groups,
         ):
             await PurchaseWorkbenchService.confirm_split_workbench_services(
                 db,
@@ -1817,7 +1944,8 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 operator_name='tester',
             )
 
-        persist_candidates.assert_not_awaited()
+        persist_candidates.assert_awaited_once()
+        auto_route_groups.assert_awaited_once()
         group = captured_groups['groups'][0]
         self.assertEqual(group['receive_site_id'], 88)
         self.assertEqual(group['receive_site_name'], 'KS outsource')

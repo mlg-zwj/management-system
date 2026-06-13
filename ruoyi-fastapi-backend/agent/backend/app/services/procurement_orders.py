@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import hashlib
 import json
@@ -260,6 +261,7 @@ class ProcurementOrderService:
                         requires_price=requires_price,
                         deadline_at=deadline_at,
                         priority_index=index,
+                        delivery_date=_delivery_text_from_mapping(payload),
                     ),
                     published_at=published_at,
                     deadline_at=deadline_at,
@@ -336,6 +338,7 @@ class ProcurementOrderService:
                     requires_price=False,
                     deadline_at=deadline_at,
                     priority_index=index,
+                    delivery_date=_delivery_text_from_mapping(payload),
                 )
                 assignment_payload["awardPayload"] = payload
                 if assignment is None:
@@ -635,7 +638,12 @@ class ProcurementOrderService:
             assignment, order = row
             return order_supplier_payload(assignment, order)
 
-    async def list_purchase_orders(self) -> list[dict[str, Any]]:
+    async def list_purchase_orders(
+        self,
+        *,
+        erp_token: str | None = None,
+        settings: Settings | None = None,
+    ) -> list[dict[str, Any]]:
         async with self.session_factory() as session:
             result = await session.execute(
                 select(ProcurementPurchaseOrder).order_by(
@@ -652,7 +660,13 @@ class ProcurementOrderService:
                         order_supplier_payload(assignment, order) for assignment in assignments
                     ]
                 payloads.append(order_payload)
-            return [item for item in payloads if item is not None]
+        visible_payloads = [item for item in payloads if item is not None]
+        await _attach_erp_purchase_order_snapshots(
+            visible_payloads,
+            erp_token=erp_token,
+            settings=settings,
+        )
+        return visible_payloads
 
     async def submit_quotes_to_erp(
         self,
@@ -726,7 +740,11 @@ class ProcurementOrderService:
         if local_award_payload is not None:
             awarded = await self.award_external_procurement_order(purchase_order_id, local_award_payload)
             if awarded is not None and isinstance(awarded.get("order"), dict):
-                return awarded["order"]
+                awarded_order = dict(awarded["order"])
+                assignments = awarded.get("assignments")
+                if isinstance(assignments, list):
+                    awarded_order["assignments"] = assignments
+                return awarded_order
         return order_payload
 
     async def run_maintenance_tick(self, settings: Settings | None = None) -> dict[str, int]:
@@ -958,11 +976,18 @@ class ProcurementOrderService:
             order = await session.get(ProcurementPurchaseOrder, assignment.purchase_order_id)
             if order is None:
                 return None
-            _ensure_assignment_can_reply(order, assignment)
-            assignment.reply = reply
             now = datetime.now(UTC)
+            _ensure_assignment_can_reply(order, assignment)
+            reply = dict(reply)
             accepted = reply.get("accepted") is True
             requires_price = _assignment_requires_price(assignment)
+            if accepted:
+                reply = _supplier_reply_with_order_delivery(
+                    order=order,
+                    assignment=assignment,
+                    reply=reply,
+                )
+            assignment.reply = reply
             next_assignment: ProcurementOrderSupplier | None = None
             if accepted and requires_price and not _reply_has_price(reply):
                 raise ValueError("询价回复必须填写最终报价或明细报价。")
@@ -1346,6 +1371,7 @@ def _external_assignment_payload(
     requires_price: bool,
     deadline_at: datetime | None,
     priority_index: int,
+    delivery_date: str | None = None,
 ) -> dict[str, Any]:
     return {
         "purchaseOrderId": str(order.id),
@@ -1355,6 +1381,7 @@ def _external_assignment_payload(
         "requestNo": order.request_no,
         "orderType": order.order_type,
         "priceStatus": order.price_status,
+        "deliveryDate": delivery_date,
         "requiresPrice": requires_price,
         "inquiryMode": "quote_required" if requires_price else "acceptance_only",
         "businessStage": "quote" if requires_price else "purchase",
@@ -1370,9 +1397,9 @@ def _external_assignment_payload(
         },
         "details": details,
         "question": (
-            "请补充报价，并确认预计交期。"
+            "请补充报价，交期按订单要求执行。"
             if requires_price
-            else "你已被 ERP 选中，请确认是否正式接单，并填写预计交期。"
+            else "你已被 ERP 选中，请核对订单交期后确认是否正式接单。"
         ),
     }
 
@@ -1765,14 +1792,12 @@ def _quote_total_price(quote: dict[str, Any]) -> float | None:
 
 
 def _quote_delivery_date(quote: dict[str, Any], *, now: datetime) -> str | None:
+    del now
     delivery_text = _str_or_none(quote.get("deliveryDate") or quote.get("expectedDate"))
     if delivery_text:
         parsed = _date_or_none(delivery_text)
         return parsed.isoformat() if parsed is not None else None
-    delivery_days = _int_or_none(quote.get("deliveryDays"))
-    if delivery_days is None:
-        return None
-    return (now + timedelta(days=max(delivery_days, 0))).date().isoformat()
+    return None
 
 
 def _selected_supplier_payload(quote: dict[str, Any]) -> dict[str, Any]:
@@ -1872,9 +1897,6 @@ def _followup_task_from_acceptance(
     reply = _dict(assignment.reply)
     delivery_text = _str_or_none(reply.get("deliveryDate"))
     delivery_date = _date_or_none(delivery_text)
-    if delivery_date is None and _int_or_none(reply.get("deliveryDays")) is not None:
-        delivery_date = (now + timedelta(days=_int_or_none(reply.get("deliveryDays")) or 0)).date()
-        delivery_text = delivery_date.isoformat()
     if delivery_date is None:
         return None
     cadence = _followup_cadence_hours(delivery_date, now.date())
@@ -1953,6 +1975,63 @@ def _assignment_requires_price(assignment: ProcurementOrderSupplier) -> bool:
     return payload.get("requiresPrice") is not False
 
 
+DELIVERY_FIELD_KEYS = (
+    "deliveryDate",
+    "delivery_date",
+    "deliveryDueAt",
+    "delivery_due_at",
+    "expectedDate",
+    "expected_date",
+    "requiredDeliveryDate",
+    "required_delivery_date",
+    "deliveryDeadline",
+    "delivery_deadline",
+)
+
+
+def _delivery_text_from_mapping(source: Any) -> str | None:
+    payload = _dict(source)
+    for key in DELIVERY_FIELD_KEYS:
+        value = _str_or_none(payload.get(key))
+        if value:
+            return value
+    return None
+
+
+def _acceptance_delivery_text(
+    *,
+    order: ProcurementPurchaseOrder,
+    assignment: ProcurementOrderSupplier,
+) -> str | None:
+    assignment_payload = _dict(assignment.payload)
+    order_payload = _dict(order.payload)
+    return (
+        _delivery_text_from_mapping(assignment_payload)
+        or _delivery_text_from_mapping(assignment_payload.get("awardPayload"))
+        or _delivery_text_from_mapping(order_payload)
+        or _delivery_text_from_mapping(order_payload.get("awardPayload"))
+        or _delivery_text_from_mapping(order_payload.get("erpPayload"))
+        or _delivery_text_from_mapping(order_payload.get("payload"))
+        or _delivery_text_from_mapping(order_payload.get("acceptedSupplier"))
+    )
+
+
+def _supplier_reply_with_order_delivery(
+    *,
+    order: ProcurementPurchaseOrder,
+    assignment: ProcurementOrderSupplier,
+    reply: dict[str, Any],
+) -> dict[str, Any]:
+    normalized = dict(reply)
+    normalized.pop("deliveryDays", None)
+    delivery_date = _acceptance_delivery_text(order=order, assignment=assignment)
+    if delivery_date:
+        normalized["deliveryDate"] = delivery_date
+    else:
+        normalized.pop("deliveryDate", None)
+    return normalized
+
+
 def _reply_has_price(reply: dict[str, Any]) -> bool:
     if _float_or_none(reply.get("finalConfirmedPrice")) is not None:
         return True
@@ -1960,7 +2039,6 @@ def _reply_has_price(reply: dict[str, Any]) -> bool:
         _float_or_none(item.get("quotedPrice")) is not None
         for item in _list_dicts(reply.get("linePrices"))
     )
-
 
 def _external_payload_has_price(payload: dict[str, Any]) -> bool:
     price_status = str(payload.get("priceStatus") or payload.get("price_status") or "").strip().lower()
@@ -2001,7 +2079,6 @@ def _assignment_payload_with_quote(
         "finalConfirmedPrice": reply.get("finalConfirmedPrice"),
         "linePrices": _list_dicts(reply.get("linePrices")),
         "deliveryDate": reply.get("deliveryDate"),
-        "deliveryDays": reply.get("deliveryDays"),
         "remark": reply.get("remark"),
         "quotedAt": quoted_at.isoformat(),
     }
@@ -2061,7 +2138,6 @@ async def _apply_acceptance_to_order(
         "supplierCode": assignment.supplier_code,
         "supplierName": assignment.supplier_name,
         "deliveryDate": reply.get("deliveryDate"),
-        "deliveryDays": reply.get("deliveryDays"),
         "acceptedAt": now.isoformat(),
     }
     payload["backendReturn"] = {
@@ -2402,7 +2478,6 @@ def _quote_result_payload(
         "finalConfirmedPrice": reply.get("finalConfirmedPrice"),
         "linePrices": _list_dicts(reply.get("linePrices")),
         "deliveryDate": reply.get("deliveryDate"),
-        "deliveryDays": reply.get("deliveryDays"),
         "remark": reply.get("remark"),
         "quotedAt": now.isoformat(),
     }
@@ -2473,6 +2548,109 @@ def _list_dicts(value: Any) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         return []
     return [dict(item) for item in value if isinstance(item, dict)]
+
+
+async def _attach_erp_purchase_order_snapshots(
+    orders: list[dict[str, Any]],
+    *,
+    erp_token: str | None,
+    settings: Settings | None,
+) -> None:
+    runtime_settings = settings or get_settings()
+    base_url = (runtime_settings.procurement_base_url or "").strip()
+    token = (erp_token or "").strip()
+    if not orders or not base_url or not token:
+        return
+
+    client = ProcurementApiClient(
+        base_url,
+        token=token,
+        timeout=runtime_settings.procurement_callback_timeout_seconds,
+    )
+    for order_payload in orders:
+        request = _erp_order_snapshot_request(order_payload)
+        if request is None:
+            continue
+        try:
+            response = await asyncio.to_thread(client.query_procurement, request)
+        except (ProcurementApiError, ValueError, httpx.HTTPError):
+            continue
+        erp_order = _first_erp_order(response)
+        if erp_order:
+            _merge_erp_purchase_order_snapshot(order_payload, erp_order)
+
+
+def _erp_order_snapshot_request(order_payload: dict[str, Any]) -> dict[str, Any] | None:
+    payload = _dict(order_payload.get("payload"))
+    erp_payload = _dict(payload.get("erpPayload"))
+    filters: dict[str, Any] = {}
+    order_no = _str_or_none(
+        order_payload.get("orderNo")
+        or payload.get("orderNo")
+        or payload.get("externalOrderNo")
+        or erp_payload.get("orderNo")
+        or erp_payload.get("externalOrderNo")
+    )
+    if order_no:
+        filters["orderNo"] = order_no
+    else:
+        external_order_id = _int_or_none(
+            erp_payload.get("orderId")
+            or erp_payload.get("id")
+            or order_payload.get("externalOrderId")
+            or payload.get("externalOrderId")
+        )
+        if external_order_id is not None:
+            filters["orderId"] = external_order_id
+        else:
+            request_no = _str_or_none(
+                order_payload.get("requestNo")
+                or payload.get("requestNo")
+                or erp_payload.get("requestNo")
+            )
+            if request_no:
+                filters["keyword"] = request_no
+    if not filters:
+        return None
+    display = filters.get("orderNo") or filters.get("orderId") or filters.get("keyword")
+    return {
+        "intent": "order_detail",
+        "scope": "current_user",
+        "question": f"同步采购订单真实发货和入库进度：{display}",
+        "filters": filters,
+        "pageNum": 1,
+        "pageSize": 1,
+        "readOnly": True,
+    }
+
+
+def _first_erp_order(response: dict[str, Any]) -> dict[str, Any] | None:
+    sources = [response, _dict(response.get("data"))]
+    for source in sources:
+        direct = _dict(source.get("order") or source.get("purchaseOrder"))
+        if direct:
+            return direct
+        orders = _list_dicts(source.get("orders") or source.get("rows") or source.get("items"))
+        if orders:
+            return orders[0]
+    return None
+
+
+def _merge_erp_purchase_order_snapshot(
+    order_payload: dict[str, Any],
+    erp_order: dict[str, Any],
+) -> None:
+    payload = _dict(order_payload.get("payload"))
+    existing_erp_payload = _dict(payload.get("erpPayload"))
+    snapshot = dict(erp_order)
+    payload["erpPayload"] = {
+        **existing_erp_payload,
+        **snapshot,
+        "progressSnapshot": snapshot,
+    }
+    payload["erpProgress"] = snapshot
+    order_payload["payload"] = payload
+    order_payload["erpProgress"] = snapshot
 
 
 def supplier_payload(row: ProcurementSupplier) -> dict[str, Any]:
@@ -2648,9 +2826,9 @@ def _assignment_payload(
 ) -> dict[str, Any]:
     requires_price = not parsed.has_price
     question = (
-        "采购单已包含价格，请确认是否接单；如可接单，请回复预计交货日期或工期天数。"
+        "采购单已包含价格，请核对订单交期后确认是否接单。"
         if not requires_price
-        else "采购单未包含价格，请补充报价，并确认是否接单和预计交期。"
+        else "采购单未包含价格，请补充报价并确认是否接单，交期按订单要求执行。"
     )
     return {
         "purchaseOrderId": str(order_id),

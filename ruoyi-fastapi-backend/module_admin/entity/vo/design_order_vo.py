@@ -17,6 +17,9 @@ class DesignOrderModel(BaseModel):
     source_type: str | None = Field(default=None, description="Source type")
     source_label: str | None = Field(default=None, description="Source label")
     status_label: str | None = Field(default=None, description="Status label")
+    approval_status: str | None = Field(default=None, description="Approval status")
+    current_stage_code: str | None = Field(default=None, description="Current stage code")
+    can_design_approve: bool = Field(default=False, description="Whether design supervisor can confirm")
     purchase_order_count: int | None = Field(default=None, description="Purchase order count")
     total_amount: float | None = Field(default=None, description="Total amount")
     amount_display: str | None = Field(default=None, description="Display amount")
@@ -127,5 +130,6 @@ class DesignOrderPageQueryModel(BaseModel):
 
     keyword: str | None = Field(default=None, description="Keyword for order number or mold number")
     status: str | None = Field(default=None, description="Status filter")
+    design_todo_only: bool = Field(default=False, description="Only design supervisor pending approvals")
     page_num: int = Field(default=1, description="Page number")
     page_size: int = Field(default=20, description="Page size")

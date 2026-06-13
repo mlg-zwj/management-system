@@ -62,9 +62,9 @@
           <div class="kpi-foot">{{ item.foot }}</div>
         </div>
         <div class="kpi-side">
-          <span>{{ item.sideTop }}</span>
-          <strong>{{ item.sideValue }}</strong>
-          <span>{{ item.sideBottom }}</span>
+          <span class="kpi-side__label">{{ item.sideTop }}</span>
+          <strong class="kpi-side__value">{{ item.sideValue }}</strong>
+          <span class="kpi-side__detail" :title="item.sideBottom">{{ item.sideBottom }}</span>
         </div>
       </article>
     </section>
@@ -359,6 +359,8 @@ import { listPartCheckRecord } from '@/api/production/partCheck'
 import { listMaterialCheckRecord } from '@/api/warehouse/materialCheck'
 import { listSupplierPurchaseOrder } from '@/api/supplier/order'
 import { listSupplierDeliveryException } from '@/api/supplier/delivery'
+import { listPurchaseDeliveryPlan } from '@/api/purchase/deliveryPlan'
+import { getPurchaseWorkbenchSummary } from '@/api/purchase/workbench'
 import useUserStore from '@/store/modules/user'
 import useMessageStore from '@/store/modules/message'
 import usePermissionStore from '@/store/modules/permission'
@@ -389,6 +391,9 @@ const quickTreeRef = ref()
 const customQuickKeys = ref([])
 const messageRows = ref([])
 const workflowTodoRows = ref([])
+const purchaseWorkbenchSummary = ref({})
+const pendingSupplierOrderRows = ref([])
+const pendingDeliveryPlanRows = ref([])
 const workOrderOverview = ref({})
 const workbenchReminderItemAckVersion = ref(0)
 const workbenchActivityAckVersion = ref(0)
@@ -471,7 +476,7 @@ const workbenchReminderAckPending = new Set()
 const CUSTOM_QUICK_KEY = 'dashboard:customQuickKeys'
 const WORKBENCH_REMINDER_CLOSE_KEY = '__dashboardWorkbenchReminderClose'
 const WORKBENCH_REMINDER_ACK_KEY_PREFIX = 'dashboard:workbenchReminderAcknowledged'
-const WORKBENCH_REMINDER_ITEM_ACK_KEY_PREFIX = 'dashboard:workbenchReminderItemAcknowledged'
+const WORKBENCH_REMINDER_ITEM_ACK_KEY_PREFIX = 'dashboard:workbenchReminderItemViewed:v2'
 const WORKBENCH_REMINDER_ITEM_ACK_LIMIT = 500
 const WORKBENCH_ACTIVITY_ACK_KEY_PREFIX = 'dashboard:workbenchActivityAcknowledged'
 const WORKBENCH_ACTIVITY_ACK_LIMIT = 500
@@ -584,6 +589,8 @@ const showBusinessOverview = computed(() => (
   showQualityWorkbench.value ||
   showSupplierWorkbench.value
 ))
+const canViewPurchaseWorkbench = computed(() => hasPermission('purchase:workbench:list'))
+const canViewDeliveryPlan = computed(() => hasPermission('purchase:deliveryPlan:list'))
 const currentPeriodLabel = computed(() => periodOptions.find(item => item.value === periodType.value)?.label || '当前周期')
 
 const greeting = computed(() => {
@@ -986,9 +993,9 @@ const qualityKpiCards = computed(() => {
     },
     {
       key: 'quality-exception',
-      label: '质量异常',
+      label: '异常待处理',
       value: permissionAwareValue(canViewQualityException.value, exceptionCount),
-      foot: permissionAwareText(canViewQualityException.value, qualityExceptionRows.value, '暂无质量异常'),
+      foot: permissionAwareText(canViewQualityException.value, qualityExceptionRows.value, '暂无待处理异常'),
       sideTop: '未关闭',
       sideValue: canViewQualityException.value ? `${formatNumber(qualityUnclosedExceptionRows.value.length)} 条` : '-',
       sideBottom: canViewQualityException.value ? qualityExceptionPreview(qualityExceptionRows.value) : '缺少异常查看权限',
@@ -1213,7 +1220,7 @@ const quickEntries = computed(() => {
       tone: 'red',
       domain: 'quality',
       permissions: ['production:exception:list', 'entrust:exception:list', 'entrust:exception:our'],
-      route: { path: '/scheduling/planning/exception-center', query: { sourceType: 'quality' } }
+      route: { path: '/scheduling/planning/exception-center' }
     },
     {
       key: 'qualityInventory',
@@ -1354,6 +1361,21 @@ const latestOperationRows = computed(() => {
 const visibleActivityRows = computed(() => latestOperationRows.value.filter(item => (
   canViewOperationItem(item) && !isWorkbenchActivityAcknowledged(item)
 )))
+const purchaseWorkbenchTodoRows = computed(() => {
+  const summary = purchaseWorkbenchSummary.value || {}
+  const groups = [
+    { key: 'decisionItems', label: '待决策', type: 'warning', path: '/purchase/request' },
+    { key: 'splitItems', label: '待拆单', type: 'primary', path: '/purchase/split-workbench/index' },
+    { key: 'pricingItems', label: '待定价', type: 'warning', path: '/purchase/request' },
+    { key: 'arrivalItems', label: '待到货', type: 'primary', path: '/purchase/arrival-confirm/index' },
+    { key: 'exceptionItems', label: '异常', type: 'danger', path: '/purchase/supplierDeliveryException' },
+    { key: 'enhancementItems', label: '流程增强', type: 'warning', path: '/purchase/workbench' }
+  ]
+
+  return groups.flatMap(group =>
+    (summary[group.key] || []).map(item => normalizePurchaseWorkbenchTodo(item, group))
+  )
+})
 
 const allTodoRows = computed(() => {
   const workflowRows = workflowTodoRows.value.map(item => ({
@@ -1366,6 +1388,50 @@ const allTodoRows = computed(() => {
     label: '审批',
     type: 'warning',
     category: workflowTodoCategory(item)
+  }))
+
+  const supplierConfirmRows = pendingSupplierOrderRows.value.map(item => ({
+    id: `purchase-order-confirm-${fieldValue(item, 'id', 'orderId', 'order_id') || fieldValue(item, 'orderNo', 'order_no')}`,
+    source: 'purchase_order',
+    raw: item,
+    title: fieldValue(item, 'orderNo', 'order_no') || '采购订单待接单',
+    meta: compactText([
+      fieldValue(item, 'partnerName', 'partner_name') || '供应商待确认',
+      fieldValue(item, 'moldNo', 'mold_no'),
+      formatTodoDate(fieldValue(item, 'latestExpectedDate', 'latest_expected_date', 'expectedDate', 'expected_date'))
+    ]),
+    label: '待接单',
+    type: 'warning',
+    category: 'purchase',
+    route: {
+      path: '/purchase/order',
+      query: {
+        orderNo: fieldValue(item, 'orderNo', 'order_no') || '',
+        supplierConfirmStatus: 0
+      }
+    }
+  }))
+
+  const deliveryPlanRows = pendingDeliveryPlanRows.value.map(item => ({
+    id: `purchase-delivery-plan-${fieldValue(item, 'id', 'planId', 'plan_id') || fieldValue(item, 'planNo', 'plan_no')}`,
+    source: 'purchase_delivery_plan',
+    raw: item,
+    title: fieldValue(item, 'planNo', 'plan_no') || fieldValue(item, 'purchaseOrderNo', 'purchase_order_no') || '送货计划待发货',
+    meta: compactText([
+      fieldValue(item, 'supplierName', 'supplier_name') || '供应商',
+      fieldValue(item, 'materialName', 'material_name'),
+      formatQuantityLabel(fieldValue(item, 'plannedQuantity', 'planned_quantity'))
+    ]),
+    label: '待发货',
+    type: 'primary',
+    category: 'purchase',
+    route: {
+      path: '/purchase/deliveryPlan',
+      query: {
+        purchaseOrderNo: fieldValue(item, 'purchaseOrderNo', 'purchase_order_no') || '',
+        status: 'pending_ship'
+      }
+    }
   }))
 
   const workOrderRows = (workOrderOverview.value.todoItems || []).map(item => ({
@@ -1422,7 +1488,7 @@ const allTodoRows = computed(() => {
           id: `quality-exception-${item.id}`,
           source: 'quality_exception',
           raw: item,
-          title: item.title || '质量异常',
+          title: item.title || '异常待处理',
           meta: item.subtitle || item.description || '异常等待闭环',
           activityText: qualityExceptionActivityText(item),
           label: '异常',
@@ -1629,13 +1695,15 @@ function normalizeQualityExceptionRow(source = {}) {
   const partNo = source.partNo ?? source.part_no ?? source.partId ?? source.part_id ?? ''
   const type = source.type ?? ''
   const status = source.status ?? ''
+  const sourceType = source.sourceType ?? source.source_type ?? ''
   return {
     id: source.id ?? `${relatedDocNo}-${partNo}-${type}`,
-    title: relatedDocNo || partNo || moldNo || '质量异常',
+    title: relatedDocNo || partNo || moldNo || '异常待处理',
     subtitle: [moldNo, partNo, qualityExceptionTypeLabel(type), qualityExceptionStatusLabel(status)].filter(Boolean).join(' / '),
     moldNo,
     partNo,
     type,
+    sourceType,
     level: source.level ?? '',
     status,
     description: source.description ?? '',
@@ -1975,7 +2043,7 @@ function isQualityRepairException(item = {}) {
   return ['repair', 'remold', '返修', '修模', '改模', '整修'].some(keyword => text.includes(keyword))
 }
 
-function qualityExceptionPreview(rows = [], fallback = '质量异常等待闭环') {
+function qualityExceptionPreview(rows = [], fallback = '异常等待闭环') {
   const texts = rows
     .slice(0, 2)
     .map(item => item.title || item.partNo || item.moldNo)
@@ -2231,6 +2299,50 @@ function normalizeMessageRow(row = {}) {
 
 function formatTime(value) {
   return parseTime(value) || '-'
+}
+
+function fieldValue(source = {}, ...keys) {
+  for (const key of keys) {
+    const value = source?.[key]
+    if (value !== undefined && value !== null && value !== '') return value
+  }
+  return ''
+}
+
+function compactText(parts = []) {
+  return parts.filter(value => value !== undefined && value !== null && String(value).trim()).join(' · ') || '--'
+}
+
+function formatTodoDate(value) {
+  const text = parseTime(value, '{m}-{d}') || ''
+  return text ? `预计${text}` : ''
+}
+
+function formatQuantityLabel(value) {
+  const number = Number(value ?? 0)
+  if (!Number.isFinite(number) || number <= 0) return ''
+  return `计划${Number.isInteger(number) ? number : number.toFixed(3)}`
+}
+
+function normalizePurchaseWorkbenchTodo(source = {}, group = {}) {
+  const actionLabel = fieldValue(source, 'actionLabel', 'action_label')
+  return {
+    id: `purchase-workbench-${group.key}-${fieldValue(source, 'id', 'title')}`,
+    source: 'purchase_workbench',
+    raw: source,
+    title: fieldValue(source, 'title') || '采购待办',
+    meta: compactText([
+      fieldValue(source, 'subtitle'),
+      actionLabel ? `建议${actionLabel}` : ''
+    ]),
+    label: fieldValue(source, 'badge') || group.label || '待处理',
+    type: group.type || 'warning',
+    category: 'purchase',
+    route: {
+      path: fieldValue(source, 'path') || group.path || '/purchase/workbench',
+      query: source.query || {}
+    }
+  }
 }
 
 function businessTypeLabel(value) {
@@ -2679,7 +2791,6 @@ function markLocalWorkbenchReminderAcknowledged(signature, itemKeys = buildWorkb
   if (!signature) return
   const storageKey = workbenchReminderStorageKey()
   const sessionKey = workbenchReminderSessionKey(signature)
-  mergeLocalWorkbenchReminderItemKeys(itemKeys)
   try {
     if (storageKey) {
       window.localStorage.setItem(storageKey, JSON.stringify({
@@ -2701,7 +2812,6 @@ async function isWorkbenchReminderAcknowledged(signature) {
   try {
     const response = await getWorkbenchReminderAck(signature, itemKeys)
     const data = responseData(response)
-    mergeLocalWorkbenchReminderItemKeys(data?.itemKeys || data?.item_keys || [])
     const acknowledged = Boolean(data?.acknowledged)
     if (acknowledged) markLocalWorkbenchReminderAcknowledged(signature, itemKeys)
     return acknowledged
@@ -2972,7 +3082,7 @@ function processTodoSourceLabel(item = {}) {
   if (item.source === 'design_order') return '设计订单'
   if (item.source === 'quality_work_order') return '待质检工单'
   if (item.source === 'quality_inventory') return '库存质检'
-  if (item.source === 'quality_exception') return '质量异常'
+  if (item.source === 'quality_exception') return '异常待处理'
   if (item.raw?.todoType === 'repair_order') return '整修待办'
   return '工单事项'
 }
@@ -3089,7 +3199,7 @@ function openTodo(item) {
     return
   }
   if (item?.source === 'quality_exception') {
-    navigate({ path: '/scheduling/planning/exception-center', query: { sourceType: 'quality', exceptionId: item.raw?.id } })
+    navigate({ path: '/scheduling/planning/exception-center', query: { exceptionId: item.raw?.id } })
     return
   }
   if (['supplier_order_accept', 'supplier_order_delivery', 'supplier_process_confirm'].includes(item?.source)) {
@@ -3101,6 +3211,11 @@ function openTodo(item) {
     return
   }
   openTodoProcess(item)
+  if (item.route?.path) {
+    navigate(item.route)
+    return
+  }
+  navigate({ path: '/production/workOrder' })
 }
 
 function openTool(tool) {
@@ -3258,7 +3373,10 @@ async function loadWorkbench(options = {}) {
       qualityMaterialCheckResult,
       supplierPendingOrderResult,
       supplierAcceptedOrderResult,
-      supplierDeliveryExceptionResult
+      supplierDeliveryExceptionResult,
+      purchaseWorkbenchResult,
+      pendingSupplierOrderResult,
+      pendingDeliveryPlanResult
     ] = await Promise.allSettled([
       canViewTodo.value ? getMyTodoList({ pageNum: 1, pageSize: 50 }) : Promise.resolve(null),
       canViewMessage.value ? listMessage({ pageNum: 1, pageSize: 1, readStatus: 'unread' }) : Promise.resolve(null),
@@ -3312,7 +3430,7 @@ async function loadWorkbench(options = {}) {
         ? listPartInventory({ pageNum: 1, pageSize: 50, status: 'pending_quality' })
         : Promise.resolve(null),
       showQualityWorkbench.value && canViewQualityException.value
-        ? listProductionException({ sourceType: 'quality', activeOnly: 1, limit: 80 })
+        ? listProductionException({ activeOnly: 1, limit: 80 })
         : Promise.resolve(null),
       showQualityWorkbench.value && canViewPartCheck.value
         ? listPartCheckRecord({ pageNum: 1, pageSize: 20 })
@@ -3328,6 +3446,11 @@ async function loadWorkbench(options = {}) {
         : Promise.resolve(null),
       showSupplierWorkbench.value && canViewSupplierDeliveryException.value
         ? listSupplierDeliveryException({ pageNum: 1, pageSize: 20 })
+        : Promise.resolve(null),
+      canViewPurchaseWorkbench.value ? getPurchaseWorkbenchSummary() : Promise.resolve(null),
+      canViewPurchaseOrder.value ? listPurchaseOrder({ pageNum: 1, pageSize: 5, supplierConfirmStatus: 0, status: 0 }) : Promise.resolve(null),
+      canViewDeliveryPlan.value
+        ? listPurchaseDeliveryPlan({ pageNum: 1, pageSize: 5, page_num: 1, page_size: 5, status: 'pending_ship' })
         : Promise.resolve(null)
     ])
 
@@ -3362,10 +3485,30 @@ async function loadWorkbench(options = {}) {
     const workflowTodoCount = resolveTotal(todoRes)
     const unreadCount = resolveTotal(unreadRes)
     const unreadApprovalCount = resolveTotal(unreadApprovalRes)
+    const purchaseWorkbenchRes = purchaseWorkbenchResult.status === 'fulfilled' ? purchaseWorkbenchResult.value : null
+    const pendingSupplierOrderRes = pendingSupplierOrderResult.status === 'fulfilled' ? pendingSupplierOrderResult.value : null
+    const pendingDeliveryPlanRes = pendingDeliveryPlanResult.status === 'fulfilled' ? pendingDeliveryPlanResult.value : null
+
+    const purchaseSummary = responseData(purchaseWorkbenchRes)
+    const workOrderData = responseData(workOrderRes)
+    const purchaseWorkbenchTodoCount = [
+      'decisionItems',
+      'splitItems',
+      'pricingItems',
+      'arrivalItems',
+      'exceptionItems',
+      'enhancementItems'
+    ].reduce((count, key) => count + (Array.isArray(purchaseSummary[key]) ? purchaseSummary[key].length : 0), 0)
+    const purchaseOrderTodoCount = (pendingSupplierOrderRes?.rows || responseData(pendingSupplierOrderRes).rows || []).length
+    const deliveryPlanTodoCount = (pendingDeliveryPlanRes?.rows || responseData(pendingDeliveryPlanRes).rows || []).length
+    const workOrderTodoCount = Array.isArray(workOrderData.todoItems) ? workOrderData.todoItems.length : 0
 
     workflowTodoRows.value = todoRes?.rows || []
     messageRows.value = (latestMessageRes?.rows || []).map(normalizeMessageRow)
-    workOrderOverview.value = responseData(workOrderRes)
+    purchaseWorkbenchSummary.value = purchaseSummary
+    pendingSupplierOrderRows.value = pendingSupplierOrderRes?.rows || responseData(pendingSupplierOrderRes).rows || []
+    pendingDeliveryPlanRows.value = pendingDeliveryPlanRes?.rows || responseData(pendingDeliveryPlanRes).rows || []
+    workOrderOverview.value = workOrderData
     bomOverview.value = responseData(bomRes)
     purchaseFollowRows.value = (purchaseFollowRes?.rows || []).map(normalizePurchaseOrderRow)
     purchaseInboundRows.value = (purchaseInboundRes?.rows || []).map(normalizePurchaseOrderRow)
@@ -3422,7 +3565,7 @@ async function loadWorkbench(options = {}) {
       exception: resolveTotal(supplierDeliveryExceptionRes)
     }
     stats.value = {
-      todoCount: workflowTodoCount,
+      todoCount: workflowTodoCount + purchaseWorkbenchTodoCount + purchaseOrderTodoCount + deliveryPlanTodoCount + workOrderTodoCount,
       unreadCount,
       unreadApprovalCount
     }
@@ -4190,20 +4333,47 @@ onBeforeUnmount(() => {
 
 .kpi-side {
   display: grid;
-  gap: 7px;
+  grid-template-rows: auto auto minmax(28px, auto);
+  gap: 5px;
   justify-items: end;
-  flex: 0 0 92px;
+  align-content: center;
+  flex: 0 0 clamp(108px, 31%, 148px);
   min-width: 0;
-  padding-left: 16px;
+  max-width: 42%;
+  padding-left: 14px;
   border-left: 1px solid var(--wb-divider);
   color: var(--wb-kpi-side-text);
   font-size: 12px;
+  text-align: right;
 }
 
-.kpi-side strong {
+.kpi-side__label,
+.kpi-side__value,
+.kpi-side__detail {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.kpi-side__label,
+.kpi-side__value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kpi-side__value {
   color: var(--wb-kpi-side-value);
   font-size: 15px;
   line-height: 1;
+}
+
+.kpi-side__detail {
+  display: -webkit-box;
+  overflow: hidden;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .kpi-card--blue .kpi-value {

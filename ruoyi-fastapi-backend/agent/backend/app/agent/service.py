@@ -2335,24 +2335,19 @@ class AgentService:
         content: str,
         active_role_key: str | None,
     ) -> SkillRoutingDecision:
-        role_scoped = self._role_scoped_preflight_route(
-            content,
-            active_role_key=active_role_key,
-            reason="role_scoped_preflight",
-        )
-        if role_scoped.skill_name:
+        explicit_action = self._explicit_procurement_followup_action_route(content)
+        if explicit_action.skill_name:
             await self._publish(
                 "workflow.skill.routing.completed",
                 snapshot=snapshot,
                 trace_id=trace_id,
                 payload={
-                    "source": role_scoped.source,
-                    "skillName": role_scoped.skill_name,
-                    "query": role_scoped.query,
-                    "error": role_scoped.error,
+                    "source": explicit_action.source,
+                    "skillName": explicit_action.skill_name,
+                    "query": explicit_action.query,
                 },
             )
-            return role_scoped
+            return explicit_action
 
         if self.llm is None:
             return self._fallback_skill_route(content, reason="llm_not_configured")
@@ -2533,14 +2528,31 @@ class AgentService:
         workflow = snapshot.state.get("procurement_workflow")
         inquiry = workflow.get("supplierInquiry") if isinstance(workflow, dict) else None
         inquiry = inquiry if isinstance(inquiry, dict) else {}
+        requires_price = inquiry.get("requiresPrice") is not False
+        normalized = dict(response)
+        normalized.pop("deliveryDays", None)
+        inherited_delivery = self._supplier_prompt_delivery_date(inquiry)
+        if inherited_delivery not in (None, ""):
+            normalized["deliveryDate"] = inherited_delivery
+        else:
+            normalized.pop("deliveryDate", None)
+        response = normalized
         if (
             response.get("finalConfirmedPrice") in (None, "")
-            and inquiry.get("requiresPrice") is False
+            and not requires_price
         ):
             inherited_price = inquiry.get("finalConfirmedPrice") or inquiry.get("suggestedPrice")
             if inherited_price not in (None, ""):
                 return {**response, "finalConfirmedPrice": inherited_price}
         return response
+
+    def _supplier_prompt_delivery_date(self, inquiry: dict[str, Any]) -> Any:
+        current_supplier = inquiry.get("currentSupplier")
+        current_supplier = current_supplier if isinstance(current_supplier, dict) else {}
+        return (
+            self._first_non_empty(inquiry, "deliveryDate", "delivery_date", "deliveryDueAt", "expectedDate")
+            or self._first_non_empty(current_supplier, "deliveryDate", "delivery_date", "expectedDate")
+        )
 
     async def _resume_workflow_state(
         self,
@@ -2661,12 +2673,12 @@ class AgentService:
         if inquiry_payload.get("requiresPrice") is False:
             prompt_message = (
                 f"已向供应商 {supplier_name or '当前候选供应商'} 发起接单确认，"
-                "询价单已包含价格，等待供应商回复是否接单和交期。"
+                "询价单已包含价格，等待供应商确认是否接单。"
             )
         else:
             prompt_message = (
                 f"已向供应商 {supplier_name or '当前候选供应商'} 发起询价，"
-                "等待供应商回复报价、是否接单和交期。"
+                "等待供应商回复报价并确认是否接单，交期按订单要求执行。"
             )
         return await self._assistant_only(
             snapshot=await self.session_state.get_session(str(snapshot.id)),
@@ -3430,6 +3442,13 @@ class AgentService:
         }
         buyer_projection: dict[str, Any] | None = None
         if profile == PURCHASE_MANAGER_APPROVAL_PROFILE and action == "approve":
+            split_detail = await self._load_purchase_split_detail(
+                base_url=settings.procurement_base_url.strip(),
+                token=token,
+                request_id=request_id,
+            )
+            if isinstance(split_detail, dict):
+                success["splitDetail"] = split_detail
             buyer_projection = await self._project_purchase_approval_to_buyer_task(
                 approval=success,
                 trace_id=trace_id,
@@ -3537,6 +3556,21 @@ class AgentService:
         )
         return projection
 
+    async def _load_purchase_split_detail(
+        self,
+        *,
+        base_url: str,
+        token: str,
+        request_id: int | None,
+    ) -> dict[str, Any] | None:
+        if request_id is None or not base_url or not token:
+            return None
+        try:
+            client = ProcurementApiClient(base_url=base_url, token=token)
+            return await asyncio.to_thread(client.get_split_detail, request_id)
+        except Exception:
+            return None
+
     def _parse_and_check_design_import(
         self,
         *,
@@ -3565,11 +3599,21 @@ class AgentService:
         missing = self._list_any(parse_result.get("missingItems")) + self._list_any(ai_check_result.get("missingItems"))
         can_import = bool(parse_result.get("canImport") is True and not errors and not missing)
         parse_session_id = parse_result.get("sessionId") or parse_result.get("parseSessionId")
+        display_filename = self._design_import_display_filename(
+            {
+                "fileName": parse_result.get("fileName"),
+                "originalFilename": original_filename,
+            },
+            fallback=file_path.name,
+        )
         idempotency_key = self._stable_hash(
             {"sessionId": str(snapshot.id), "fileName": original_filename, "parseSessionId": parse_session_id}
         )
         return {
-            "fileName": parse_result.get("fileName") or original_filename or file_path.name,
+            "fileName": display_filename,
+            "displayFileName": display_filename,
+            "originalFilename": original_filename,
+            "erpFileName": parse_result.get("fileName"),
             "filePath": str(file_path),
             "parseSessionId": parse_session_id,
             "sheetType": parse_result.get("sheetType") or sheet_type,
@@ -3701,17 +3745,18 @@ class AgentService:
 
     def _design_import_message(self, state: dict[str, Any]) -> str:
         errors = self._list_any(state.get("errors"))
+        file_name = self._design_import_display_filename(state)
         if state.get("canImport"):
-            return f"设计文件 {state.get('fileName') or '-'} 已解析完成，可提交采购申请。"
+            return f"设计文件 {file_name} 已解析完成，可提交采购申请。"
         duplicate_request_no = self._duplicate_design_upload_request_no(errors)
         if duplicate_request_no:
             return (
-                f"设计文件 {state.get('fileName') or '-'} 检测到重复上传，"
+                f"设计文件 {file_name} 检测到重复上传，"
                 f"已存在采购申请：{duplicate_request_no}，请勿重复提交。"
             )
         error_text = "；".join(str(error) for error in errors[:3])
         suffix = f"：{error_text}" if error_text else ""
-        return f"设计文件 {state.get('fileName') or '-'} 已解析，但存在 {len(errors)} 个异常{suffix}。请修正后再上传。"
+        return f"设计文件 {file_name} 已解析，但存在 {len(errors)} 个异常{suffix}。请修正后再上传。"
 
     def _duplicate_design_upload_request_no(self, errors: list[Any]) -> str | None:
         for error in errors:
@@ -3731,7 +3776,7 @@ class AgentService:
         return {
             "id": f"design-import:{state.get('idempotencyKey') or self._stable_hash(state)}",
             "type": "procurement.design_import.parse",
-            "title": f"设计文件解析：{state.get('fileName') or '-'}",
+            "title": f"设计文件解析：{self._design_import_display_filename(state)}",
             "subtitle": "设计上传解析和 AI 校验",
             "badges": [str(state.get("importStatus") or "parsed")],
             "stats": [
@@ -3779,7 +3824,7 @@ class AgentService:
         return {
             "sessionId": current.get("parseSessionId") or parse_result.get("sessionId") or parse_result.get("parseSessionId"),
             "parseSessionId": current.get("parseSessionId"),
-            "fileName": current.get("fileName"),
+            "fileName": self._design_import_display_filename(current),
             "sheetType": current.get("sheetType"),
             "moldCode": parse_result.get("moldCode") or parse_result.get("mold_code"),
             "previewRows": self._list_dicts(current.get("previewRows")),
@@ -3813,6 +3858,25 @@ class AgentService:
             "specification": self._first_non_empty(row, "specification", "spec", "model") or "-",
             "quantity": self._first_non_empty(row, "quantity", "qty") or "-",
         }
+
+    def _design_import_display_filename(
+        self,
+        state: dict[str, Any],
+        *,
+        fallback: str = "-",
+    ) -> str:
+        value = (
+            self._first_non_empty(state, "displayFileName", "originalFilename", "original_filename")
+            or self._first_non_empty(state, "fileName", "file_name")
+            or fallback
+        )
+        return self._strip_generated_upload_prefix(str(value or fallback).strip()) or fallback
+
+    def _strip_generated_upload_prefix(self, file_name: str) -> str:
+        generated_prefix_pattern = (
+            r"^(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})_"
+        )
+        return re.sub(generated_prefix_pattern, "", file_name, flags=re.IGNORECASE)
 
     def _approval_profile_for_snapshot(self, snapshot: SessionSnapshot) -> str:
         active_profile = self._active_role_profile(snapshot)
@@ -3881,11 +3945,20 @@ class AgentService:
         return [row for row in rows if self._is_design_manager_todo_row(row)]
 
     def _is_design_manager_todo_row(self, row: dict[str, Any]) -> bool:
-        can_approve = row.get("canDesignApprove")
+        can_approve = self._bool_or_none(row.get("canDesignApprove", row.get("can_design_approve")))
         if can_approve is False:
             return False
         if can_approve is True:
             return True
+        approval_status = str(
+            row.get("approvalStatus")
+            or row.get("approval_status")
+            or ""
+        ).strip().lower()
+        if approval_status in {"design_pending", "pending_design"}:
+            return True
+        if approval_status in {"pending", "approved", "rejected", "cancelled", "design_approved"}:
+            return False
         status_text = " ".join(
             str(row.get(key) or "")
             for key in (
@@ -3899,19 +3972,6 @@ class AgentService:
                 "currentStatusLabel",
             )
         ).lower()
-        if any(
-            token in status_text
-            for token in (
-                "approval_confirm",
-                "design_pending",
-                "pending_design",
-                "审批确认",
-                "设计待审",
-                "待审批",
-                "待确认",
-            )
-        ):
-            return True
         if any(
             token in status_text
             for token in (
@@ -3929,7 +3989,17 @@ class AgentService:
             )
         ):
             return False
-        return True
+        return any(token in status_text for token in ("design_pending", "pending_design", "设计待审"))
+
+    def _bool_or_none(self, value: Any) -> bool | None:
+        if isinstance(value, bool):
+            return value
+        text = str(value or "").strip().lower()
+        if text in {"true", "1", "yes", "y"}:
+            return True
+        if text in {"false", "0", "no", "n"}:
+            return False
+        return None
 
     def _approval_total(self, payload: Any, rows: list[dict[str, Any]]) -> int:
         parsed = self._int_or_none(self._first_non_empty(payload, "total", "count")) if isinstance(payload, dict) else None
@@ -4148,7 +4218,7 @@ class AgentService:
         )
 
     def _approval_detail_rows(self, detail: dict[str, Any]) -> list[dict[str, Any]]:
-        for key in ("details", "items", "rows", "materialRows", "previewRows"):
+        for key in ("details", "items", "rows", "materialRows", "previewRows", "pendingDetails"):
             rows = self._list_dicts(detail.get(key))
             if rows:
                 return [self._approval_detail_row(row) for row in rows]
@@ -4224,8 +4294,18 @@ class AgentService:
             or self._first_non_empty(detail, "requestNo", "businessNo", "orderNo")
             or self._first_non_empty(result, "requestNo", "businessNo", "orderNo")
         )
-        details = self._approval_detail_rows(detail) or self._approval_detail_rows(result)
+        split_detail = approval.get("splitDetail") if isinstance(approval.get("splitDetail"), dict) else {}
+        details = (
+            self._approval_detail_rows(split_detail)
+            or self._approval_detail_rows(detail)
+            or self._approval_detail_rows(result)
+        )
         suppliers = self._first_list_dicts(detail, "suppliers", "candidateSuppliers", "supplierList") or self._first_list_dicts(result, "suppliers", "candidateSuppliers", "supplierList")
+        split_groups = (
+            self._first_list_dicts(split_detail, "splitGroups", "groups", "dispatchGroups")
+            or self._first_list_dicts(detail, "splitGroups", "groups", "dispatchGroups")
+            or self._first_list_dicts(result, "splitGroups", "groups", "dispatchGroups")
+        )
         return {
             "requestKey": str(self._first_non_empty(result, "requestKey", "businessKey") or f"purchase-approval:{request_id}"),
             "source": "agent_purchase_manager_approved",
@@ -4238,11 +4318,12 @@ class AgentService:
             "buyerErpUserId": self._first_non_empty(result, "buyerErpUserId", "buyerUserId"),
             "details": details,
             "suppliers": suppliers,
-            "splitGroups": self._first_list_dicts(detail, "splitGroups", "groups", "dispatchGroups") or self._first_list_dicts(result, "splitGroups", "groups", "dispatchGroups"),
+            "splitGroups": split_groups,
             "approvalResult": self._json_snapshot(
                 {key: value for key, value in approval.items() if key != "detail"}
             ),
             "purchaseApproval": self._json_snapshot(detail),
+            "splitDetail": self._json_snapshot(split_detail),
             "payload": self._json_snapshot(result),
         }
 
@@ -4648,6 +4729,10 @@ class AgentService:
         return SkillRoutingDecision(source="llm")
 
     def _fallback_skill_route(self, content: str, *, reason: str) -> SkillRoutingDecision:
+        explicit_action = self._explicit_procurement_followup_action_route(content)
+        if explicit_action.skill_name:
+            explicit_action.error = reason
+            return explicit_action
         warehouse_decision = self._fallback_warehouse_skill_route(content, reason=reason)
         if warehouse_decision.skill_name:
             return warehouse_decision
@@ -4697,6 +4782,43 @@ class AgentService:
         if not normalized:
             return False
         if normalized in PRODUCTION_PLANNER_SMALLTALK:
+            return False
+        if re.search(r"(可下达|下达|生成|创建).{0,8}(工单|生产工单)|(工单|生产工单).{0,8}(可下达|下达|生成|创建)", content):
+            return False
+        explicit_scheduling_markers = (
+            "待排产",
+            "已排产",
+            "未排产",
+            "排产工单",
+            "排产列表",
+            "查询排产",
+            "查看排产",
+            "排产状态",
+            "机台",
+            "设备",
+            "资源",
+            "甘特",
+            "排程",
+            "预排产",
+            "预排",
+            "排产方案",
+            "预案",
+            "进行排产",
+            "开始排产",
+            "安排排产",
+            "做排产",
+            "排一下",
+            "排产一下",
+            "委外建议",
+            "建议委外",
+            "候选供应商",
+            "委外供应商",
+            "工艺调整",
+            "路线调整",
+        )
+        if not any(keyword in content for keyword in explicit_scheduling_markers) and not any(
+            keyword in normalized for keyword in ("machine", "preplan", "route adjustment")
+        ):
             return False
         return self._fallback_has_scheduling_query_intent(content)
 
@@ -5283,13 +5405,37 @@ class AgentService:
                     break
             if len(keys) >= 6:
                 break
-        return [{"key": key, "label": key} for key in keys]
+        return [{"key": key, "label": self._scheduling_action_result_column_label(key)} for key in keys]
+
+    def _scheduling_action_result_column_label(self, key: str) -> str:
+        return {
+            "order": "工单号",
+            "orderNo": "工单号",
+            "workOrderNo": "工单号",
+            "success": "结果",
+            "message": "返回信息",
+            "created": "新增",
+            "updated": "更新",
+            "reused": "沿用",
+            "action": "动作",
+            "status": "状态",
+            "part": "零件",
+            "operation": "工序",
+            "operation_key": "工序标识",
+            "sequence": "序号",
+            "reference": "任务单号",
+            "resource": "设备",
+            "startdate": "计划开始",
+            "enddate": "计划结束",
+        }.get(key, key)
 
     def _scheduling_action_result_row(self, row: dict[str, Any]) -> dict[str, Any]:
         result: dict[str, Any] = {}
         for key, value in row.items():
             if isinstance(value, (dict, list)):
                 result[key] = json.dumps(value, ensure_ascii=False, default=str)
+            elif key == "success" and isinstance(value, bool):
+                result[key] = "成功" if value else "失败"
             elif value in (None, ""):
                 result[key] = "-"
             else:
@@ -5297,6 +5443,49 @@ class AgentService:
             if len(result) >= 6:
                 break
         return result or {"message": "-"}
+    def _explicit_procurement_followup_action_route(self, content: str) -> SkillRoutingDecision:
+        payload = self._extract_procurement_followup_payload(content)
+        if not payload:
+            return SkillRoutingDecision(source="explicit")
+        return SkillRoutingDecision(
+            skill_name="procurement_action.followup_status",
+            payload=payload,
+            source="explicit",
+        )
+
+    def _extract_procurement_followup_payload(self, content: str) -> dict[str, Any] | None:
+        marker = "采购跟单payload："
+        marker_index = content.find(marker)
+        if marker_index < 0:
+            return None
+        payload_start = marker_index + len(marker)
+        line = content[payload_start:].splitlines()[0].strip()
+        if not line:
+            return None
+        try:
+            parsed = json.loads(line)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(parsed, dict):
+            return None
+        action = str(parsed.get("action") or "").strip()
+        event_type = str(parsed.get("eventType") or parsed.get("event_type") or "").strip()
+        if action != "send_inquiry" and event_type != "followup_inquiry_sent":
+            return None
+        has_action_target = any(
+            str(parsed.get(key) or "").strip()
+            for key in (
+                "dispatchId",
+                "dispatch_id",
+                "taskId",
+                "task_id",
+                "orderSupplierId",
+                "order_supplier_id",
+            )
+        )
+        if not has_action_target:
+            return None
+        return parsed
 
     def _fallback_warehouse_skill_route(self, content: str, *, reason: str) -> SkillRoutingDecision:
         if self._is_warehouse_list_question(content):
@@ -5641,9 +5830,13 @@ class AgentService:
         suggested_price = payload.get("suggestedPrice")
         final_price = payload.get("finalConfirmedPrice") or suggested_price
         question = (
-            "询价单已包含价格，请确认是否接单；如可接单，请回复预计交货日期或工期天数。"
+            "询价单已包含价格，请核对订单交期后确认是否接单。"
             if not requires_price
-            else "请补充报价并确认是否接单；如可接单，请回复最终价格和预计交货日期或工期天数。"
+            else "请补充报价并确认是否接单，交期按订单要求执行。"
+        )
+        delivery_date = (
+            self._first_non_empty(payload, "deliveryDate", "delivery_date", "deliveryDueAt", "expectedDate")
+            or self._first_non_empty(supplier, "deliveryDate", "delivery_date", "expectedDate")
         )
         return {
             "inquiryId": inquiry_id,
@@ -5661,6 +5854,7 @@ class AgentService:
             or ("quote_required" if requires_price else "acceptance_only"),
             "suggestedPrice": suggested_price,
             "finalConfirmedPrice": final_price,
+            "deliveryDate": delivery_date,
             "priceDetection": payload.get("priceDetection"),
             "message": payload.get("message"),
         }
@@ -5687,9 +5881,7 @@ class AgentService:
         supplier_name = response.get("supplierName") or response.get("supplierId") or "当前供应商"
         if response.get("accepted") is True:
             delivery = response.get("deliveryDate")
-            if not delivery and response.get("deliveryDays") is not None:
-                delivery = f"{response.get('deliveryDays')} 天"
-            return f"{supplier_name} 已接单，预计交期：{delivery or '未返回'}。"
+            return f"{supplier_name} 已接单，订单交期：{delivery or '未返回'}。"
         return f"{supplier_name} 拒绝接单，系统将询问下一家供应商。"
 
     def _scheduling_query_context_patch(self, result: dict[str, Any]) -> dict[str, Any]:

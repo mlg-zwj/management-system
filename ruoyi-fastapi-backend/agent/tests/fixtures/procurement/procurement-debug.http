@@ -44,7 +44,6 @@ Content-Type: application/json
 
 {
   "supplierExternalId": 920210,
-  "deliveryDate": "2026-06-25",
   "finalConfirmedPrice": 1280,
   "remark": "debug 报价"
 }
@@ -69,6 +68,5 @@ Content-Type: application/json
 
 {
   "supplierExternalId": 920210,
-  "deliveryDate": "2026-06-28",
   "remark": "debug 接单"
 }

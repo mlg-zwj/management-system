@@ -37,7 +37,7 @@ let runtimeEmbeddedHost = "";
 let runtimeErpToken = "";
 let runtimeErpHandoff = "";
 
-const ROUTE_BASE_MARKERS = ["/chat", "/session", "/settings", "/login", "/register"];
+const ROUTE_BASE_MARKERS = ["/chat", "/session", "/todo", "/settings", "/login", "/register"];
 
 function safeBrowserStorage(kind: "localStorage" | "sessionStorage") {
   if (typeof window === "undefined") {
