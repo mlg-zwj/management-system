@@ -222,6 +222,28 @@ function Wait-Http {
     throw "$Name health check failed: $Url"
 }
 
+function Wait-HttpAny {
+    param(
+        [string]$Name,
+        [string[]]$Urls,
+        [int]$TimeoutSec = 60
+    )
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    do {
+        foreach ($url in $Urls) {
+            try {
+                Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 3 | Out-Null
+                Write-Host "$Name healthy: $url"
+                return
+            }
+            catch {
+            }
+        }
+        Start-Sleep -Seconds 2
+    } while ((Get-Date) -lt $deadline)
+    throw "$Name health check failed: $($Urls -join ', ')"
+}
+
 function Test-PortListening {
     param([int]$Port)
     $connection = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue |
@@ -321,40 +343,32 @@ function Start-CaiGouApp {
     }
 
     Ensure-AgentEnvFile
-    $python = Ensure-AgentPython
+    $compose = Join-Path $CaiGouRoot 'docker-compose.yml'
+    if (-not (Test-Path $compose)) {
+        throw "Agent docker-compose.yml not found: $compose"
+    }
+    foreach ($key in $caiGouEnv.Keys) {
+        [Environment]::SetEnvironmentVariable($key, [string]$caiGouEnv[$key], 'Process')
+    }
+    [Environment]::SetEnvironmentVariable('NEXT_PUBLIC_BASE_PATH', $AgentWebBasePath, 'Process')
+    [Environment]::SetEnvironmentVariable('AGENT_BACKEND_PORT', [string]$CaiGouBackendPort, 'Process')
+    [Environment]::SetEnvironmentVariable('AGENT_FRONTEND_PORT', [string]$CaiGouFrontendPort, 'Process')
 
     Invoke-CommandChecked `
-        -Name 'agent-alembic' `
-        -FilePath $python `
-        -ArgumentList @('-m', 'alembic', 'upgrade', 'head') `
+        -Name 'agent-compose-app' `
+        -FilePath 'docker' `
+        -ArgumentList @('compose', '--project-name', $CaiGouComposeProject, '-f', $compose, 'up', '-d', '--build', 'backend', 'frontend') `
         -WorkingDirectory $CaiGouRoot
 
-    if (-not (Test-PortListening -Port $CaiGouBackendPort)) {
-        Start-HiddenProcess `
-            -Name 'agent-backend' `
-            -FilePath $python `
-            -ArgumentList @('-m', 'uvicorn', 'backend.app.main:app', '--host', '0.0.0.0', '--port', [string]$CaiGouBackendPort) `
-            -WorkingDirectory $CaiGouRoot `
-            -Environment $caiGouEnv
-    }
     Wait-Http -Name 'Agent backend' -Url "$ProcurementAiBaseUrl/health" -TimeoutSec 60
 
-    $frontendDir = Join-Path $CaiGouRoot 'frontend'
-    $nextBin = Ensure-AgentFrontendDeps
-    $node = if (Test-Path 'D:\Nodejs\node.exe') { 'D:\Nodejs\node.exe' } else { 'node.exe' }
-    if (-not (Test-PortListening -Port $CaiGouFrontendPort)) {
-        Start-HiddenProcess `
-            -Name 'agent-frontend' `
-            -FilePath $node `
-            -ArgumentList @($nextBin, 'dev', '--hostname', '0.0.0.0', '--port', [string]$CaiGouFrontendPort) `
-            -WorkingDirectory $frontendDir `
-            -Environment @{
-                AGENT_BACKEND_BASE_URL = $ProcurementAiBaseUrl
-                NEXT_PUBLIC_API_PORT = [string]$CaiGouBackendPort
-                NEXT_PUBLIC_BASE_PATH = $AgentWebBasePath
-            }
-    }
-    Wait-Http -Name 'Agent frontend' -Url "http://127.0.0.1:$CaiGouFrontendPort$AgentWebBasePath/chat" -TimeoutSec 90
+    Wait-HttpAny `
+        -Name 'Agent frontend' `
+        -Urls @(
+            "http://127.0.0.1:$CaiGouFrontendPort$AgentWebBasePath/chat",
+            "http://127.0.0.1:$CaiGouFrontendPort/chat"
+        ) `
+        -TimeoutSec 90
 }
 
 $state = [pscustomobject]@{

@@ -16,7 +16,8 @@ COPY backend ./backend
 COPY scripts/docker/backend-entrypoint.sh /usr/local/bin/backend-entrypoint.sh
 
 RUN uv sync --frozen --no-dev
-RUN chmod +x /usr/local/bin/backend-entrypoint.sh
+RUN sed -i 's/\r$//' /usr/local/bin/backend-entrypoint.sh \
+    && chmod +x /usr/local/bin/backend-entrypoint.sh
 
 EXPOSE 8000
 ENTRYPOINT ["backend-entrypoint.sh"]
