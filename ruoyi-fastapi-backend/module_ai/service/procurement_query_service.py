@@ -137,6 +137,9 @@ class ProcurementQueryService:
         ).all()
         order_payloads = [cls._order_payload(order) for order in orders]
         await cls._attach_details(db, order_payloads)
+        await cls._attach_supplier_delivery_progress(db, order_payloads)
+        await cls._attach_delivery_rows(db, order_payloads)
+        await cls._attach_inbound_rows(db, order_payloads)
         return cls._result(
             query,
             current_user,
@@ -161,6 +164,7 @@ class ProcurementQueryService:
 
         order_payload = cls._order_payload(order)
         await cls._attach_details(db, [order_payload])
+        await cls._attach_supplier_delivery_progress(db, [order_payload], include_details=True)
         await cls._attach_delivery_rows(db, [order_payload])
         await cls._attach_inbound_rows(db, [order_payload])
         return cls._result(
@@ -415,6 +419,10 @@ class ProcurementQueryService:
                 .where(
                     PurchaseSupplierDelivery.purchase_order_id.in_(order_ids),
                     PurchaseSupplierDelivery.is_deleted == 0,
+                    or_(
+                        PurchaseSupplierDelivery.status.is_(None),
+                        PurchaseSupplierDelivery.status != 'cancelled',
+                    ),
                 )
                 .order_by(PurchaseSupplierDelivery.id.desc())
             )
@@ -513,6 +521,10 @@ class ProcurementQueryService:
                 .where(
                     PurchaseSupplierDelivery.purchase_order_id.in_(order_ids),
                     PurchaseSupplierDelivery.is_deleted == 0,
+                    or_(
+                        PurchaseSupplierDelivery.status.is_(None),
+                        PurchaseSupplierDelivery.status != 'cancelled',
+                    ),
                 )
                 .order_by(PurchaseSupplierDelivery.id.desc())
             )
@@ -802,16 +814,24 @@ class ProcurementQueryService:
     ) -> dict[str, Any]:
         quantity = cls._decimal_value(detail.quantity)
         return {
+            'id': cls._json_value(detail.id),
+            'orderDetailId': cls._json_value(detail.id),
+            'orderId': cls._json_value(detail.order_id),
+            'orderNo': cls._json_value(detail.order_no),
             'materialNo': cls._json_value(detail.material_no),
             'materialName': cls._json_value(detail.material_name),
+            'moldNo': cls._json_value(detail.mold_no),
+            'partId': cls._json_value(detail.part_id),
             'partName': cls._json_value(detail.part_name),
             'specification': cls._json_value(detail.specification),
             'unit': cls._json_value(detail.unit),
             'quantity': cls._json_value(quantity),
             'deliveredQuantity': cls._json_value(delivered_quantity),
+            'inboundQuantity': cls._json_value(detail.inbound_quantity),
             'remainingQuantity': cls._json_value(remaining_quantity),
             'unfinishedQuantity': cls._json_value(remaining_quantity),
             'deliveryStatus': cls._supplier_delivery_status(quantity, delivered_quantity),
+            'status': cls._json_value(detail.status),
         }
 
     @classmethod

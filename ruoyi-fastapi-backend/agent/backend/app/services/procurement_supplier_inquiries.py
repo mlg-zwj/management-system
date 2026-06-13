@@ -117,9 +117,9 @@ def supplier_inquiry_payload(row: ProcurementSupplierInquiry) -> dict[str, Any]:
     payload = row.payload if isinstance(row.payload, dict) else {}
     requires_price = payload.get("requiresPrice") is not False
     question = (
-        "询价单已包含价格，请确认是否接单；如可接单，请回复预计交货日期或工期天数。"
+        "询价单已包含价格，请核对订单交期后确认是否接单。"
         if not requires_price
-        else "请补充报价并确认是否接单；如可接单，请回复最终价格和预计交货日期或工期天数。"
+        else "请补充报价并确认是否接单，交期按订单要求执行。"
     )
     return {
         "inquiryId": str(row.id),

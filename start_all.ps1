@@ -5,6 +5,8 @@ param(
     [int]$CaiGouFrontendPort = 19081,
     [string]$CaiGouComposeProject = $(if ($env:AGENT_COMPOSE_PROJECT) { $env:AGENT_COMPOSE_PROJECT } elseif ($env:CAIGOU_COMPOSE_PROJECT) { $env:CAIGOU_COMPOSE_PROJECT } else { 'agent' }),
     [string]$LanHost = $(if ($env:LAN_HOST) { $env:LAN_HOST } else { '' }),
+    [string]$ProcurementAiAdminToken = $(if ($env:PROCUREMENT_AI_ADMIN_TOKEN) { $env:PROCUREMENT_AI_ADMIN_TOKEN } else { 'change-me' }),
+    [string]$ErpBackendBaseUrl = $(if ($env:PROCUREMENT_AI_CALLBACK_BASE_URL) { $env:PROCUREMENT_AI_CALLBACK_BASE_URL } else { 'http://127.0.0.1:9099' }),
     [switch]$SkipCaiGouApp
 )
 
@@ -73,10 +75,14 @@ function Save-ProcessRecord {
 function Start-BatScript {
     param(
         [string]$Name,
-        [string]$ScriptPath
+        [string]$ScriptPath,
+        [hashtable]$Environment = @{}
     )
     if (-not (Test-Path $ScriptPath)) {
         throw "$Name script not found: $ScriptPath"
+    }
+    foreach ($key in $Environment.Keys) {
+        [Environment]::SetEnvironmentVariable($key, [string]$Environment[$key], 'Process')
     }
     $process = Start-Process `
         -FilePath 'cmd.exe' `
@@ -297,7 +303,8 @@ function Start-CaiGouApp {
             -Name 'agent-backend' `
             -FilePath $python `
             -ArgumentList @('-m', 'uvicorn', 'backend.app.main:app', '--host', '0.0.0.0', '--port', [string]$CaiGouBackendPort) `
-            -WorkingDirectory $CaiGouRoot
+            -WorkingDirectory $CaiGouRoot `
+            -Environment $caiGouEnv
     }
     Wait-Http -Name 'Agent backend' -Url "$ProcurementAiBaseUrl/health" -TimeoutSec 60
 
@@ -330,6 +337,30 @@ $state = [pscustomobject]@{
 }
 $state | ConvertTo-Json | Set-Content -Path (Join-Path $RuntimeDir 'compose_state.json') -Encoding UTF8
 
+$caiGouEnv = @{
+    ADMIN_TOKEN = $ProcurementAiAdminToken
+    PROCUREMENT_TOKEN = $ProcurementAiAdminToken
+    PROCUREMENT_BASE_URL = $ErpBackendBaseUrl
+    PROCUREMENT_CALLBACK_QUOTE_PATH = '/api/agent/procurement/quote-results'
+    PROCUREMENT_CALLBACK_ACCEPTANCE_PATH = '/api/agent/procurement/order-acceptance'
+    PROCUREMENT_CALLBACK_EXCEPTION_PATH = '/api/agent/procurement/exceptions'
+    PROCUREMENT_CALLBACK_FOLLOWUP_PATH = '/api/agent/procurement/followups'
+    PROCUREMENT_AI_ADMIN_TOKEN = $ProcurementAiAdminToken
+    PROCUREMENT_AGENT_CALLBACK_TOKEN = $ProcurementAiAdminToken
+}
+
+$erpEnv = @{
+    PROCUREMENT_AI_BASE_URL = $ProcurementAiBaseUrl
+    PROCUREMENT_AI_ADMIN_TOKEN = $ProcurementAiAdminToken
+    PROCUREMENT_AGENT_CALLBACK_TOKEN = $ProcurementAiAdminToken
+    PROCUREMENT_AI_CALLBACK_BASE_URL = $ErpBackendBaseUrl
+}
+
+$erpFrontendEnv = @{
+    VITE_AGENT_WEB_URL = $ProcurementAiWebUrl
+    VITE_CAIGOU_WEB_URL = $ProcurementAiWebUrl
+}
+
 if (-not (Test-PortListening -Port 6379)) {
     Start-BatScript -Name 'management-redis' -ScriptPath (Join-Path $Root '0.redis_start.bat')
 }
@@ -340,14 +371,14 @@ Start-CaiGouInfra
 Wait-TcpPort -Name 'Agent Redis' -HostName '127.0.0.1' -Port 19379 -TimeoutSec 60
 Start-CaiGouApp
 if (-not (Test-PortListening -Port 9099)) {
-    Start-BatScript -Name 'management-backend' -ScriptPath (Join-Path $Root '1.backend_start.bat')
+    Start-BatScript -Name 'management-backend' -ScriptPath (Join-Path $Root '1.backend_start.bat') -Environment $erpEnv
 }
 else {
     Write-Host 'management-system backend already listening: 127.0.0.1:9099'
 }
 Wait-TcpPort -Name 'management-system backend' -HostName '127.0.0.1' -Port 9099 -TimeoutSec 90
 if (-not (Test-PortListening -Port 80)) {
-    Start-BatScript -Name 'management-frontend' -ScriptPath (Join-Path $Root '2.frontend_start.bat')
+    Start-BatScript -Name 'management-frontend' -ScriptPath (Join-Path $Root '2.frontend_start.bat') -Environment $erpFrontendEnv
 }
 else {
     Write-Host 'management-system frontend already listening: 127.0.0.1:80'

@@ -157,12 +157,14 @@ ROLE_RESIDENT_PROFILES: tuple[RoleResidentProfile, ...] = (
     ),
 )
 
+PAUSED_ROLE_RESIDENT_KEYS = frozenset({"warehouse_user"})
 ROLE_RESIDENT_PROFILE_BY_KEY = {profile.key: profile for profile in ROLE_RESIDENT_PROFILES}
 ROLE_RESIDENT_ALIASES = {
     "buyer": "purchase_user",
     "purchaser": "purchase_user",
     "design_approver": "design_manager",
     "warehouse": "warehouse_user",
+    "warehouse-user": "warehouse_user",
     "quality": "quality_user",
     "production_user": "production_planner",
     "outsource-manager": "outsource_manager",
@@ -171,6 +173,32 @@ ROLE_RESIDENT_ALIASES = {
     "production_outsource_manager": "outsource_manager",
     "entrust_outsource_manager": "outsource_manager",
 }
+
+
+def is_paused_role_resident_key(role_key: str) -> bool:
+    raw = str(role_key or "").strip().lower()
+    normalized = ROLE_RESIDENT_ALIASES.get(raw, raw)
+    return normalized in PAUSED_ROLE_RESIDENT_KEYS
+
+
+def _active_role_resident_profiles() -> tuple[RoleResidentProfile, ...]:
+    return tuple(
+        profile
+        for profile in ROLE_RESIDENT_PROFILES
+        if profile.key not in PAUSED_ROLE_RESIDENT_KEYS
+    )
+
+
+def _has_paused_role_resident_match(
+    *,
+    role_keys: set[str],
+    permissions: set[str],
+) -> bool:
+    return any(
+        profile.key in PAUSED_ROLE_RESIDENT_KEYS
+        and (profile.matches_role_keys(role_keys) or profile.matches_permissions(permissions))
+        for profile in ROLE_RESIDENT_PROFILES
+    )
 
 
 def normalize_string_set(value: Any) -> set[str]:
@@ -199,12 +227,17 @@ def primary_role_resident_key(
 ) -> str:
     role_key_set = normalize_string_set(role_keys)
     permission_set = normalize_string_set(permissions)
-    for profile in ROLE_RESIDENT_PROFILES:
+    for profile in _active_role_resident_profiles():
         if profile.matches_role_keys(role_key_set):
             return profile.key
-    for profile in ROLE_RESIDENT_PROFILES:
+    for profile in _active_role_resident_profiles():
         if profile.matches_permissions(permission_set):
             return profile.key
+    if _has_paused_role_resident_match(
+        role_keys=role_key_set,
+        permissions=permission_set,
+    ):
+        return ""
 
     # Compatibility for older ERP `/getInfo` responses that expose only scopeType.
     normalized_scope = str(scope_type or "").strip().lower()
@@ -232,7 +265,11 @@ def available_role_resident_payloads(
     )
     payloads: list[dict[str, Any]] = []
 
-    for profile in ROLE_RESIDENT_PROFILES:
+    has_paused_match = _has_paused_role_resident_match(
+        role_keys=role_key_set,
+        permissions=permission_set,
+    )
+    for profile in _active_role_resident_profiles():
         matched_role_keys = sorted(profile.role_keys & role_key_set)
         matched_permissions = sorted(
             permission
@@ -266,6 +303,8 @@ def available_role_resident_payloads(
 
     if payloads:
         return payloads
+    if has_paused_match:
+        return []
 
     normalized_scope = str(scope_type or "").strip().lower()
     if normalized_scope in {"buyer", "purchase", "procurement", "purchaser"}:

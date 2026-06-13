@@ -266,6 +266,65 @@ class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(close_losers.await_args.kwargs['selected_supplier_id'], 88)
         db.commit.assert_awaited_once()
 
+    async def test_award_supplier_acceptance_reuses_ordered_group_order(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        current_user = SimpleNamespace(
+            roles=['purchaser'],
+            user=SimpleNamespace(user_id=7, nick_name='采购员', user_name='buyer', admin=False, role=[]),
+        )
+        group = SimpleNamespace(
+            id=41,
+            group_status='ordered',
+            order_id=300,
+            supplier_id=88,
+            supplier_name='中标供应商',
+        )
+        dispatch = SimpleNamespace(id=702)
+
+        with (
+            patch.object(ProcurementAgentActionService, '_duplicate_result', AsyncMock(return_value=None)),
+            patch(
+                'module_admin.service.procurement_agent_action_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.procurement_agent_action_service.PurchaseDecisionService.confirm_group_decision_services',
+                AsyncMock(),
+            ) as confirm_decision,
+            patch(
+                'module_admin.service.procurement_agent_action_service.PurchaseDecisionService.create_purchase_order_from_group_services',
+                AsyncMock(),
+            ) as create_order,
+            patch.object(
+                ProcurementAgentActionService,
+                '_resolve_award_supplier',
+                AsyncMock(return_value={'supplierId': 88, 'supplierName': '中标供应商'}),
+            ),
+            patch.object(
+                ProcurementAgentActionService,
+                '_resolve_source',
+                AsyncMock(return_value={'sourceType': 'split_group', 'sourceId': 41, 'sourceNo': None}),
+            ),
+            patch.object(ProcurementAgentActionService, '_order_no', AsyncMock(return_value='PO-300')),
+            patch.object(ProcurementAgentActionService, '_upsert_dispatch', AsyncMock(return_value=dispatch)),
+            patch.object(ProcurementAgentActionService, '_add_message', AsyncMock()),
+            patch.object(
+                ProcurementAgentActionService,
+                '_close_loser_dispatches_after_award',
+                AsyncMock(return_value=0),
+            ),
+        ):
+            result = await ProcurementAgentActionService.award_supplier_acceptance(
+                db,
+                payload={'groupId': 41, 'supplierId': 88, 'createOrder': True},
+                current_user=current_user,
+            )
+
+        self.assertEqual(result['orderId'], 300)
+        confirm_decision.assert_not_awaited()
+        create_order.assert_not_awaited()
+        db.commit.assert_awaited_once()
+
     async def test_supplier_exception_creates_erp_delivery_exception_when_delivery_context_exists(self):
         db = SimpleNamespace(commit=AsyncMock())
         current_user = SimpleNamespace(

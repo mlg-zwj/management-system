@@ -48,7 +48,7 @@ def run_procurement_approval_query(
 ) -> dict[str, Any]:
     client = ProcurementApiClient(base_url, token=token)
     if query_type == "todo_list":
-        return client.list_design_orders(pageNum=page_num, pageSize=page_size)
+        return client.list_design_orders(pageNum=page_num, pageSize=page_size, designTodoOnly=True)
     if query_type == "request_detail":
         if request_id is None:
             raise ValueError("request_id is required for design order detail")

@@ -379,6 +379,12 @@ class PurchaseDecisionService:
         return snapshot
 
     @classmethod
+    async def _get_group_for_order_creation(cls, db: AsyncSession, group_id: int):
+        if isinstance(db, AsyncSession):
+            return await PurchaseRequestSplitGroupDao.get_group_by_id_for_update(db, group_id)
+        return await PurchaseRequestSplitGroupDao.get_group_by_id(db, group_id)
+
+    @classmethod
     def _snapshot_group_details(cls, details: list) -> list[dict]:
         snapshot_fields = (
             'request_detail_id',
@@ -1993,6 +1999,8 @@ class PurchaseDecisionService:
         if not group:
             raise ValueError(f'采购决策分组不存在: {group_id}')
         group_snapshot = cls._snapshot_group(group)
+        if group_snapshot.get('order_id') is not None or group_snapshot.get('order_no'):
+            raise ValueError('当前拆单组已生成采购订单，不能重复下单')
         normalized_status = cls._normalize_group_status(group_snapshot)
         if (
             normalized_status == PurchaseStatusRegistry.GROUP_STATUS_ORDERED

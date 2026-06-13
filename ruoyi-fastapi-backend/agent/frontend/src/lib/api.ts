@@ -196,8 +196,6 @@ export type SupplierResponseInput = {
   supplierId?: number | null;
   supplierName?: string | null;
   accepted: boolean;
-  deliveryDate?: string | null;
-  deliveryDays?: number | null;
   finalConfirmedPrice?: number | null;
   remark?: string | null;
 };
@@ -250,6 +248,7 @@ export type ProcurementPurchaseOrder = {
   businessStage?: string | null;
   status: string;
   payload: Record<string, unknown>;
+  erpProgress?: Record<string, unknown> | null;
   assignments?: ProcurementOrderAssignment[];
   quoteExpiresAt?: string | null;
   submittedAt?: string | null;
@@ -342,6 +341,11 @@ export type PublishBuyerInquiryResult = {
   erpSplit?: Record<string, unknown> | null;
 };
 
+export type BuyerProcurementTaskProjection = {
+  task: BuyerProcurementTask;
+  session: SessionResponse;
+};
+
 export type ErpContext = {
   scopeType: string;
   userId: string;
@@ -426,8 +430,6 @@ export type ProcurementSupplierInput = {
 
 export type SupplierOrderReplyInput = {
   accepted: boolean;
-  deliveryDate?: string | null;
-  deliveryDays?: number | null;
   finalConfirmedPrice?: number | null;
   linePrices?: SupplierOrderLinePriceInput[];
   remark?: string | null;
@@ -2234,6 +2236,23 @@ export async function publishBuyerProcurementTaskInquiry(
       timeoutMs: AGENT_MESSAGE_TIMEOUT_MS,
       proxy: true,
       fetchErrorMessage: "采购员发布询价请求失败，请刷新页面后重试。",
+    },
+  );
+}
+
+export async function refreshBuyerProcurementTaskSplitDetail(
+  taskId: string,
+): Promise<BuyerProcurementTaskProjection> {
+  return requestJson<BuyerProcurementTaskProjection>(
+    `/api/procurement/buyer-tasks/${taskId}/refresh-split-detail`,
+    {
+      method: "POST",
+      body: JSON.stringify({}),
+    },
+    {
+      timeoutMs: AGENT_MESSAGE_TIMEOUT_MS,
+      proxy: true,
+      fetchErrorMessage: "刷新 ERP 拆单分组失败，请刷新页面后重试。",
     },
   );
 }

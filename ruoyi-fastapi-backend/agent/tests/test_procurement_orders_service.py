@@ -247,6 +247,73 @@ def test_update_supplier_syncs_existing_unbound_assignments() -> None:
     assert assignment.payload["supplierAuthUserId"] == str(auth_user_id)
 
 
+def test_list_purchase_orders_attaches_erp_delivery_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    order = _order(
+        stage="purchase",
+        status="accepted",
+        payload={
+            "erpPayload": {"orderNo": "PO-1"},
+            "details": [{"materialName": "part-a", "quantity": 18}],
+        },
+    )
+    session = _FakeSession(execute_rows=[order])
+    captured_requests: list[dict[str, Any]] = []
+
+    async def fake_assignments_for_order(
+        _session: _FakeSession,
+        _order_id: UUID,
+    ) -> list[ProcurementOrderSupplier]:
+        return []
+
+    def fake_query_procurement(_client: Any, request: dict[str, Any]) -> dict[str, Any]:
+        captured_requests.append(request)
+        return {
+            "orders": [
+                {
+                    "id": 101,
+                    "orderId": 101,
+                    "orderNo": "PO-1",
+                    "totalQuantity": 18,
+                    "deliveredQuantity": 0,
+                    "remainingQuantity": 18,
+                    "deliveryStatus": "未发货",
+                    "details": [
+                        {
+                            "materialName": "part-a",
+                            "quantity": 18,
+                            "deliveredQuantity": 0,
+                            "deliveryStatus": "未发货",
+                        }
+                    ],
+                    "deliveryPlans": [],
+                    "inbounds": [],
+                }
+            ]
+        }
+
+    settings = Settings()
+    settings.procurement_base_url = "http://erp.example.test"
+    settings.procurement_callback_timeout_seconds = 1
+    monkeypatch.setattr(procurement_orders, "_assignments_for_order", fake_assignments_for_order)
+    monkeypatch.setattr(
+        procurement_orders.ProcurementApiClient,
+        "query_procurement",
+        fake_query_procurement,
+    )
+
+    service = ProcurementOrderService(session_factory=lambda: session)  # type: ignore[arg-type]
+    result = _run(service.list_purchase_orders(erp_token="erp-token", settings=settings))
+
+    assert captured_requests[0]["intent"] == "order_detail"
+    assert captured_requests[0]["filters"] == {"orderNo": "PO-1"}
+    assert result[0]["payload"]["erpProgress"]["deliveredQuantity"] == 0
+    assert result[0]["payload"]["erpPayload"]["deliveryStatus"] == "未发货"
+    assert result[0]["payload"]["erpPayload"]["remainingQuantity"] == 18
+    assert result[0]["erpProgress"]["inbounds"] == []
+
+
 def test_quote_reply_can_repeat_before_deadline_and_latest_wins() -> None:
     now = datetime.now(UTC)
     order = _order(
@@ -388,7 +455,10 @@ def test_submit_quotes_to_erp_can_direct_award_and_create_order(
         award_payloads.append(payload)
         order.business_stage = "purchase"
         order.status = "awaiting_supplier_acceptance"
-        return {"order": procurement_orders.purchase_order_payload(order)}
+        return {
+            "order": procurement_orders.purchase_order_payload(order),
+            "assignments": [procurement_orders.order_supplier_payload(assignment, order)],
+        }
 
     monkeypatch.setattr(procurement_orders, "_assignments_for_order", fake_assignments_for_order)
     monkeypatch.setattr(procurement_orders, "_call_erp_procurement_action", fake_call_action)
@@ -406,6 +476,7 @@ def test_submit_quotes_to_erp_can_direct_award_and_create_order(
 
     assert result is not None
     assert result["status"] == "awaiting_supplier_acceptance"
+    assert result["assignments"][0]["id"] == str(assignment.id)
     assert [item["path"] for item in calls] == [
         "/api/agent/procurement/actions/quote-results",
         "/api/agent/procurement/actions/award",
@@ -423,7 +494,7 @@ def test_supplier_quote_stays_collecting_until_buyer_or_deadline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     order = _order(
-        payload={"details": [{"name": "part-a", "quantity": 1}]},
+        payload={"details": [{"name": "part-a", "quantity": 1}], "deliveryDate": "2026-06-20"},
         quote_expires_at=datetime.now(UTC) + timedelta(hours=1),
     )
     assignment = _assignment(
@@ -453,6 +524,7 @@ def test_supplier_quote_stays_collecting_until_buyer_or_deadline(
                 "accepted": True,
                 "finalConfirmedPrice": 1280.5,
                 "linePrices": [{"detailIndex": 1, "quotedPrice": 1280.5}],
+                "deliveryDate": "2099-01-01",
                 "deliveryDays": 5,
             },
         )
@@ -466,6 +538,10 @@ def test_supplier_quote_stays_collecting_until_buyer_or_deadline(
     assert session.added == []
     assert order.payload["backendDecision"]["status"] == "pending_order_confirmation"
     assert order.payload["quoteResults"][0]["finalConfirmedPrice"] == 1280.5
+    assert order.payload["quoteResults"][0]["deliveryDate"] == "2026-06-20"
+    assert "deliveryDays" not in order.payload["quoteResults"][0]
+    assert assignment.reply["deliveryDate"] == "2026-06-20"
+    assert "deliveryDays" not in assignment.reply
 
 
 def test_due_quote_order_with_collected_quotes_auto_submits_to_erp(
@@ -569,8 +645,16 @@ def test_award_resets_quote_reply_for_formal_acceptance(
 def test_supplier_acceptance_callback_includes_request_no(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    order = _order(stage="purchase", status="awaiting_supplier_acceptance")
+    order = _order(
+        stage="purchase",
+        status="awaiting_supplier_acceptance",
+        payload={"deliveryDate": "2026-06-20"},
+    )
     assignment = _assignment(order, status="published", requires_price=False)
+    assignment.payload = {
+        **assignment.payload,
+        "deliveryDate": "2026-06-20",
+    }
     session = _FakeSession(
         get_map={
             (ProcurementOrderSupplier, assignment.id): assignment,
@@ -588,18 +672,21 @@ def test_supplier_acceptance_callback_includes_request_no(
         service.record_supplier_reply(
             order_supplier_id=assignment.id,
             auth_user_id=assignment.supplier_auth_user_id,
-            reply={"accepted": True, "deliveryDate": "2026-06-17"},
+            reply={"accepted": True, "deliveryDate": "2099-01-01", "deliveryDays": 99},
         )
     )
 
     assert result is not None
     assert order.status == "accepted"
     assert assignment.status == "accepted"
+    assert assignment.reply == {"accepted": True, "deliveryDate": "2026-06-20"}
     callback = next(item for item in session.added if isinstance(item, ExternalCallbackOutbox))
     assert callback.event_type == "supplier_order_accepted"
     assert callback.payload["orderNo"] == "PO-1"
     assert callback.payload["requestNo"] == "PR-1"
-    assert any(isinstance(item, ProcurementFollowupTask) for item in session.added)
+    assert callback.payload["reply"]["deliveryDate"] == "2026-06-20"
+    followup = next(item for item in session.added if isinstance(item, ProcurementFollowupTask))
+    assert followup.delivery_date == "2026-06-20"
 
 
 def test_rejection_publishes_next_supplier_and_queues_exception(

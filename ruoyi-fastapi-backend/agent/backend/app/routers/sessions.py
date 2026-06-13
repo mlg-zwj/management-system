@@ -400,6 +400,16 @@ async def get_role_queue_summary(
                 procurement_orders=procurement_orders,
             )
         )
+    elif normalized == "purchase_manager":
+        snapshot = await session_state.find_role_resident_session(normalized)
+        if snapshot is not None:
+            items.extend(_resident_state_queue_items(normalized, snapshot.state))
+        items.extend(
+            await _purchase_user_queue_items(
+                session_state=session_state,
+                procurement_orders=procurement_orders,
+            )
+        )
     elif normalized == "supplier":
         items.extend(
             await _supplier_queue_items(
@@ -481,7 +491,7 @@ def _role_resident_welcome(
             "会集中投射到这里。"
         )
     role_focus = {
-        "purchase_manager": "采购审批、采购员分派、拆单地区和异常升级",
+        "purchase_manager": "采购审批、采购任务、询价报价、截单比价、跟单异常和采购员分派",
         "design_user": "设计上传、采购明细识别和设计侧补充说明",
         "design_approver": "设计审批、明细确认和采购需求放行",
         "warehouse": "到货、入库、库存和收货异常",
@@ -573,15 +583,17 @@ def _resident_state_queue_items(role_key: str, state: dict[str, Any]) -> list[Ro
     if role_key == "purchase_manager":
         return _approval_queue_items(state.get("purchase_manager_approval"), "采购审批")
     if role_key == "design_manager":
-        return _approval_queue_items(state.get("design_order_transfer"), "设计审批")
+        return _approval_queue_items(state.get("design_order_transfer"), "设计审批", design_todo_only=True)
     return []
 
 
-def _approval_queue_items(value: Any, label: str) -> list[RoleQueueItem]:
+def _approval_queue_items(value: Any, label: str, *, design_todo_only: bool = False) -> list[RoleQueueItem]:
     state = value if isinstance(value, dict) else {}
     rows = _list_dict_records(state.get("rows"))
     items: list[RoleQueueItem] = []
     for row in rows:
+        if design_todo_only and not _is_design_approval_queue_row(row):
+            continue
         request_id = _first_non_empty_str(row, "requestId", "id", "businessId")
         request_no = _first_non_empty_str(row, "requestNo", "businessNo", "orderNo") or (
             f"审批 {request_id}" if request_id else "当前审批"
@@ -596,6 +608,25 @@ def _approval_queue_items(value: Any, label: str) -> list[RoleQueueItem]:
             )
         )
     return items
+
+
+def _is_design_approval_queue_row(row: dict[str, Any]) -> bool:
+    can_approve = _bool_or_none(row.get("canDesignApprove", row.get("can_design_approve")))
+    if can_approve is not None:
+        return can_approve
+    approval_status = str(row.get("approvalStatus") or row.get("approval_status") or "").strip().lower()
+    return approval_status in {"design_pending", "pending_design"}
+
+
+def _bool_or_none(value: Any) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    text = str(value or "").strip().lower()
+    if text in {"true", "1", "yes", "y"}:
+        return True
+    if text in {"false", "0", "no", "n"}:
+        return False
+    return None
 
 
 def _list_dict_records(value: Any) -> list[dict[str, Any]]:
@@ -619,8 +650,18 @@ def _first_non_empty_str(source: Any, *keys: str) -> str | None:
 
 
 def _is_visible_buyer_procurement_task(task: dict[str, Any]) -> bool:
-    label = _first_non_empty_str(task, "requestNo", "orderNo") or ""
-    return task.get("status") == "pending_split" and label.startswith("PR")
+    if task.get("status") != "pending_split":
+        return False
+    return bool(
+        _first_non_empty_str(
+            task,
+            "requestNo",
+            "orderNo",
+            "externalRequestId",
+            "externalOrderId",
+            "requestKey",
+        )
+    )
 
 
 def _is_actionable_buyer_quote_notification(notification: dict[str, Any]) -> bool:
@@ -1049,9 +1090,9 @@ def _supplier_resident_order_message(order_assignment: dict[str, Any]) -> str:
     if payload.get("requiresPrice") is False:
         return (
             f"收到新的下单确认：{order_no}，共 {detail_count} 条明细。"
-            "请在下方订单卡确认是否接单，并填写预计交期。"
+            "请在下方订单卡核对订单交期后确认是否接单。"
         )
     return (
         f"收到新的询价：{order_no}，共 {detail_count} 条明细。"
-        "请在下方订单卡提交报价和预计交期。"
+        "请在下方订单卡提交报价，交期按订单要求执行。"
     )

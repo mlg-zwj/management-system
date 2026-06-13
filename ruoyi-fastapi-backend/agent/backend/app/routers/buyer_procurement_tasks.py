@@ -114,6 +114,30 @@ async def create_external_procurement_intake_task(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.post("/{task_id}/refresh-split-detail")
+async def refresh_buyer_task_split_detail(
+    task_id: str,
+    service: Annotated[
+        BuyerProcurementTaskService,
+        Depends(get_buyer_procurement_task_service),
+    ],
+    current_user: Annotated[AuthUser | None, Depends(get_current_auth_user_optional)],
+    erp_user: Annotated[ErpUserContext | None, Depends(get_current_erp_user_optional)],
+) -> dict[str, Any]:
+    _require_buyer(current_user, erp_user)
+    try:
+        result = await service.refresh_split_detail(
+            task_id=task_id,
+            erp_token=erp_user.token if erp_user is not None else None,
+            settings=get_settings(),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail="采购员任务不存在。")
+    return result
+
+
 @router.post("/{task_id}/publish-inquiry")
 async def publish_buyer_task_inquiry(
     task_id: str,

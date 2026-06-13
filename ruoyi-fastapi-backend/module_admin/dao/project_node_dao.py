@@ -1,6 +1,6 @@
 from typing import Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -44,10 +44,7 @@ class ProjectNodeDao:
             .order_by(ProjectNode.sort_order.asc(), ProjectNode.id.asc())
         )
         if is_page:
-            count_query = select(func.count()).select_from(ProjectNode).where(*conditions)
-            total = (await db.execute(count_query)).scalar()
-            page_result = await PageUtil.paginate(db, query, query_object.page_num, query_object.page_size)
-            return PageModel(rows=page_result, total=total)
+            return await PageUtil.paginate(db, query, query_object.page_num, query_object.page_size, is_page=True)
         else:
             result = await db.execute(query)
             return [row.__dict__ for row in result.scalars().all()]
