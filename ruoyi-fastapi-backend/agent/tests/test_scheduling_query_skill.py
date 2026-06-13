@@ -540,6 +540,19 @@ def test_production_planner_preflight_routes_only_explicit_scheduling_queries() 
     assert greeting.skill_name is None
 
 
+def test_outsource_manager_preflight_routes_outsource_order_queries_before_scheduling() -> None:
+    service = object.__new__(AgentService)
+
+    decision = service._role_scoped_preflight_route(
+        "看看有哪些委外单",
+        active_role_key="outsource_manager",
+        reason="test",
+    )
+
+    assert decision.skill_name == "outsource_query"
+    assert decision.payload is None
+
+
 def test_agent_handles_scheduling_query_with_widget(monkeypatch: Any) -> None:
     snapshot = _planner_snapshot()
     event_bus = _FakeEventBus()

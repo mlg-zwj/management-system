@@ -29,6 +29,7 @@ export type UIAction = {
   title?: string | null;
   description?: string | null;
   actionType?: string | null;
+  prompt?: string | null;
   riskLevel?: string | null;
 };
 
@@ -118,6 +119,7 @@ type AiRichMessageProps = {
   interactionState?: InteractionState;
   autoOpenApprovalDialog?: boolean;
   beforeInteraction?: ReactNode;
+  onUiActionClick?: (action: UIAction) => void;
   onInteractionSubmit?: (submission: InteractionSubmission) => void;
 };
 
@@ -308,21 +310,63 @@ function hasMetricWarning(metrics: MessageMetrics | undefined) {
   return Boolean(metrics.errorClass || !isNormalFinishReason(metrics.finishReason));
 }
 
-function UIActionList({ actions }: { actions: UIAction[] }) {
+function UIActionList({
+  actions,
+  onActionClick,
+}: {
+  actions: UIAction[];
+  onActionClick?: (action: UIAction) => void;
+}) {
   if (actions.length === 0) {
     return null;
   }
+  const suggestedActions = actions.filter(
+    (action) => action.actionType === "chat.suggested_question.send" && Boolean(action.prompt),
+  );
+  const regularActions = actions.filter(
+    (action) => action.actionType !== "chat.suggested_question.send" || !action.prompt,
+  );
   return (
     <div className="ai-action-list">
-      {actions.map((action, index) => (
-        <div className="ai-action-chip" data-risk={action.riskLevel ?? "low"} key={action.id ?? index}>
-          <ListChecks size={15} />
-          <div>
-            <strong>{action.title ?? action.label ?? action.actionType ?? "待处理动作"}</strong>
-            {action.description ? <span>{action.description}</span> : null}
+      {regularActions.map((action, index) => {
+        const content = (
+          <>
+            <ListChecks size={15} />
+            <div>
+              <strong>{action.title ?? action.label ?? action.actionType ?? "待处理动作"}</strong>
+              {action.description ? <span>{action.description}</span> : null}
+            </div>
+          </>
+        );
+
+        return (
+          <div className="ai-action-chip" data-risk={action.riskLevel ?? "low"} key={action.id ?? index}>
+            {content}
+          </div>
+        );
+      })}
+      {suggestedActions.length ? (
+        <div className="ai-suggested-question-panel">
+          <div className="ai-suggested-question-title">
+            <ListChecks size={14} />
+            <span>下一步建议</span>
+          </div>
+          <div className="ai-suggested-question-list">
+            {suggestedActions.map((action, index) => (
+              <button
+                className="ai-suggested-question-chip"
+                data-risk={action.riskLevel ?? "low"}
+                key={action.id ?? index}
+                title={action.prompt ?? action.description ?? action.title ?? undefined}
+                type="button"
+                onClick={() => onActionClick?.(action)}
+              >
+                {action.title ?? action.label ?? action.prompt ?? "继续追问"}
+              </button>
+            ))}
           </div>
         </div>
-      ))}
+      ) : null}
     </div>
   );
 }
@@ -1014,6 +1058,7 @@ export function AiRichMessage({
   interactionState,
   autoOpenApprovalDialog,
   beforeInteraction,
+  onUiActionClick,
   onInteractionSubmit,
 }: AiRichMessageProps) {
   const approvalDetailWidget = widgets.find(isApprovalDetailWidget);
@@ -1055,7 +1100,7 @@ export function AiRichMessage({
       {showInteraction ? (
         <InteractionCard interaction={interaction} state={interactionState} onSubmit={onInteractionSubmit} />
       ) : null}
-      <UIActionList actions={uiActions} />
+      <UIActionList actions={uiActions} onActionClick={onUiActionClick} />
       {showMetricsPanel && metrics ? <MetricsPanel metrics={metrics} /> : null}
     </div>
   );

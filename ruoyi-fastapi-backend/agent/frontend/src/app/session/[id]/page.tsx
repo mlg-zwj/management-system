@@ -269,6 +269,20 @@ function readRoleResidentKey() {
     .toLowerCase();
 }
 
+function normalizedRoleKey(value: unknown) {
+  return typeof value === "string" ? value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "") : "";
+}
+
+function sessionBoundRoleKey(state: Record<string, unknown>) {
+  const activeRole = getRecord(state.activeRole);
+  return (
+    normalizedRoleKey(state.roleResidentKey) ||
+    normalizedRoleKey(state.roleContextKey) ||
+    normalizedRoleKey(state.agent_profile) ||
+    normalizedRoleKey(activeRole?.key)
+  );
+}
+
 const BUYER_WORKBENCH_ROLE_KEYS = new Set([
   "purchase_user",
   "buyer",
@@ -327,13 +341,11 @@ export default function SessionPage() {
       let session = await getSession(sessionId);
       if (routeRoleResidentKey) {
         const state = session.state;
-        const activeRole = getRecord(state.activeRole);
-        const currentRole =
-          (typeof activeRole?.key === "string" && activeRole.key.trim()) ||
-          (typeof state.roleContextKey === "string" && state.roleContextKey.trim()) ||
-          (typeof state.roleResidentKey === "string" && state.roleResidentKey.trim()) ||
-          "";
-        if (currentRole !== routeRoleResidentKey) {
+        const currentRole = sessionBoundRoleKey(state);
+        if (currentRole && currentRole !== routeRoleResidentKey) {
+          throw new Error("当前会话已绑定到其他角色，不能用新的角色入口继续复用。");
+        }
+        if (!currentRole) {
           session = await updateSessionActiveRole(session.session_id, {
             activeRoleKey: routeRoleResidentKey,
           });

@@ -1397,6 +1397,13 @@ function extractSchedulingOrderFromText(content: string): string | null {
   return match ? match[0].toUpperCase() : null;
 }
 
+function extractSchedulingPreplanSessionFromText(content: string): string | null {
+  const match = content.match(
+    /(?<![A-Za-z0-9_.-])(?:PP[A-Za-z0-9_.-]{4,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![A-Za-z0-9_.-])/i,
+  );
+  return match ? match[0] : null;
+}
+
 function extractSchedulingOrdersFromText(content: string): string[] {
   const matches = content.match(/(?<![A-Za-z0-9_.-])WO[A-Za-z0-9_.-]{4,}(?![A-Za-z0-9_.-])/gi) ?? [];
   return Array.from(new Set(matches.map((item) => item.toUpperCase())));
@@ -2471,6 +2478,7 @@ function normalizeUiActions(payload: Record<string, unknown>): UIAction[] {
     description: getString(action.description),
     actionType: getString(action.actionType) ?? getString(action.action_type),
     riskLevel: getString(action.riskLevel) ?? getString(action.risk_level),
+    prompt: getString(action.prompt ?? action.question ?? action.message ?? action.content),
   }));
 }
 
@@ -2487,6 +2495,194 @@ function normalizeMessageWidgets(payload: Record<string, unknown>): MessageWidge
       );
     })
     .map((widget) => widget as MessageWidget);
+}
+
+const SUGGESTED_QUESTION_ACTION = "chat.suggested_question.send";
+
+function suggestedQuestionAction(
+  title: string,
+  prompt: string,
+  riskLevel: string = "low",
+  description?: string,
+): UIAction {
+  const normalizedPrompt = prompt.trim();
+  return {
+    id: `suggested-question:${normalizedPrompt}`,
+    label: title,
+    title,
+    description: description ?? normalizedPrompt,
+    actionType: SUGGESTED_QUESTION_ACTION,
+    riskLevel,
+    prompt: normalizedPrompt,
+  };
+}
+
+function uiActionPrompt(action: UIAction): string {
+  return getString((action as UIAction & { prompt?: unknown }).prompt) ?? "";
+}
+
+function firstWidgetRowValue(widgets: MessageWidget[] | undefined, keys: string[]): string | null {
+  for (const widget of widgets ?? []) {
+    for (const section of widget.sections ?? []) {
+      for (const row of section.rows ?? []) {
+        for (const key of keys) {
+          const value = getString(row[key]);
+          if (value) {
+            return value;
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function firstWidgetStatValue(widgets: MessageWidget[] | undefined, labels: string[]): string | null {
+  const normalizedLabels = new Set(labels);
+  for (const widget of widgets ?? []) {
+    for (const stat of widget.stats ?? []) {
+      const label = getString(stat.label);
+      const value = getString(stat.value);
+      if (label && value && normalizedLabels.has(label)) {
+        return value;
+      }
+    }
+  }
+  return null;
+}
+
+function firstSchedulingOrderFromMessage(message: ChatMessage): string | null {
+  const textCandidates = [
+    message.content,
+    ...(message.widgets ?? []).flatMap((widget) => [widget.title ?? "", widget.subtitle ?? ""]),
+    firstWidgetStatValue(message.widgets, ["工单号", "工单"]),
+    firstWidgetRowValue(message.widgets, ["order", "orderNo", "workOrderNo", "reference"]),
+  ];
+  for (const candidate of textCandidates) {
+    const order = extractSchedulingOrderFromText(String(candidate ?? ""));
+    if (order) {
+      return order;
+    }
+  }
+  return null;
+}
+
+function firstSchedulingResourceFromMessage(message: ChatMessage): string | null {
+  return firstWidgetRowValue(message.widgets, ["resource", "machine", "machineName", "equipment"]) ?? null;
+}
+
+function firstSchedulingPreplanSessionFromMessage(message: ChatMessage): string | null {
+  const textCandidates = [
+    message.content,
+    ...(message.widgets ?? []).flatMap((widget) => [widget.title ?? "", widget.subtitle ?? ""]),
+    firstWidgetStatValue(message.widgets, ["会话", "预排产会话"]),
+  ];
+  for (const candidate of textCandidates) {
+    const sessionId = extractSchedulingPreplanSessionFromText(String(candidate ?? ""));
+    if (sessionId) {
+      return sessionId;
+    }
+  }
+  return null;
+}
+
+function messageWidgetTypes(message: ChatMessage): Set<string> {
+  return new Set((message.widgets ?? []).map((widget) => getString(widget.type) ?? "").filter(Boolean));
+}
+
+function messageHasWidgetType(message: ChatMessage, candidates: string[]): boolean {
+  const types = messageWidgetTypes(message);
+  return candidates.some((candidate) => types.has(candidate));
+}
+
+function schedulingSuggestedQuestionActions(message: ChatMessage): UIAction[] {
+  if (message.role !== "assistant") {
+    return [];
+  }
+  const actions: UIAction[] = [];
+  const order = firstSchedulingOrderFromMessage(message);
+  const resource = firstSchedulingResourceFromMessage(message);
+  const preplanSessionId = firstSchedulingPreplanSessionFromMessage(message);
+  const add = (title: string, prompt: string, riskLevel = "low") => {
+    actions.push(suggestedQuestionAction(title, prompt, riskLevel));
+  };
+
+  if (messageHasWidgetType(message, ["scheduling.list_orders"])) {
+    if (order) {
+      add("查看工单零件", `查看 ${order} 的零件`);
+      add("查看工序工时", `查看 ${order} 的工序工时`);
+      add("做正排预排产", `给 ${order} 做正排预排产`, "medium");
+      add("做倒排预排产", `给 ${order} 做倒排预排产`, "medium");
+    }
+  } else if (messageHasWidgetType(message, ["scheduling.order_parts", "scheduling.order.parts"])) {
+    if (order) {
+      add("查看工序工时", `查看 ${order} 的工序工时`);
+      add("做正排预排产", `给 ${order} 做正排预排产`, "medium");
+      add("做倒排预排产", `给 ${order} 做倒排预排产`, "medium");
+    }
+    add("查看机台排程", "查看机台排程");
+  } else if (messageHasWidgetType(message, ["scheduling.part_operations", "part.processing.status"])) {
+    if (resource) {
+      add("按设备看排程", `按设备 ${resource} 查看机台排程`);
+    } else {
+      add("查看机台排程", "查看机台排程");
+    }
+    if (order) {
+      add("做正排预排产", `给 ${order} 做正排预排产`, "medium");
+      add("做倒排预排产", `给 ${order} 做倒排预排产`, "medium");
+    }
+    add("查看甘特图", "查看甘特图");
+  } else if (messageHasWidgetType(message, ["scheduling.preplan.preview"])) {
+    if (preplanSessionId) {
+      add("查看委外建议", `查看预排产会话 ${preplanSessionId} 的委外建议`);
+      add("读取预排结果", `查看预排产会话 ${preplanSessionId} 的预排产结果`);
+    } else {
+      add("查看委外建议", "查看刚才预排产方案里的委外建议");
+    }
+    add("查看甘特图", "查看甘特图");
+    if (resource) {
+      add("按设备看排程", `按设备 ${resource} 查看机台排程`);
+    } else {
+      add("查看机台排程", "查看机台排程");
+    }
+  } else if (messageHasWidgetType(message, ["scheduling.outsource.suggestion"])) {
+    if (preplanSessionId) {
+      add("读取预排结果", `查看预排产会话 ${preplanSessionId} 的预排产结果`);
+    }
+    add("查看甘特图", "查看甘特图");
+    if (resource) {
+      add("按设备看排程", `按设备 ${resource} 查看机台排程`);
+    } else {
+      add("查看机台排程", "查看机台排程");
+    }
+  } else if (messageHasWidgetType(message, ["scheduling.machine_schedule"])) {
+    add("查看甘特图", "查看甘特图");
+    if (order) {
+      add("查看工序工时", `查看 ${order} 的工序工时`);
+    }
+    add("查看待排产工单", "看看现在有哪些工单待排产");
+  }
+
+  return actions;
+}
+
+function mergeUiActionsWithSuggestions(message: ChatMessage): UIAction[] | undefined {
+  const existing = message.uiActions ?? [];
+  const suggestions = schedulingSuggestedQuestionActions(message);
+  if (!existing.length && !suggestions.length) {
+    return undefined;
+  }
+  const seen = new Set<string>();
+  const merged: UIAction[] = [];
+  for (const action of [...existing, ...suggestions]) {
+    const key = `${action.actionType ?? ""}:${uiActionPrompt(action) || action.title || action.label || action.id || ""}`;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    merged.push(action);
+  }
+  return merged;
 }
 
 function normalizeInteraction(payload: Record<string, unknown>): InteractionRequest | undefined {
@@ -7421,10 +7617,16 @@ export function SessionConversation({
   const touchSession = useSessionStore((state) => state.touchSession);
   const setPendingLaunch = useSessionStore((state) => state.setPendingLaunch);
   const takePendingLaunch = useSessionStore((state) => state.takePendingLaunch);
-  const roleResidentKey = useMemo(
-    () => normalizeRoleResidentKey(sessionState?.roleResidentKey ?? sessionState?.roleResident),
-    [sessionState],
-  );
+  const roleResidentKey = useMemo(() => {
+    const activeRole = getRecord(sessionState?.activeRole);
+    return normalizeRoleResidentKey(
+      sessionState?.roleResidentKey ??
+        sessionState?.roleResident ??
+        sessionState?.roleContextKey ??
+        sessionState?.agent_profile ??
+        activeRole?.key,
+    );
+  }, [sessionState]);
   const routeRoleResidentKey = useMemo(() => {
     if (typeof window === "undefined") {
       return "";
@@ -7453,6 +7655,7 @@ export function SessionConversation({
   const designUploadEnabled = capability.designUpload;
   const moldZipUploadEnabled = capability.moldZipUpload === true;
   const workOrderGenerationEnabled = capability.workOrderGeneration === true;
+  const schedulingInlineToolsEnabled = effectiveRoleResidentKey === "production_planner";
   const moldZipImportRunning = Boolean(
     moldZipProgress?.taskId && !isMoldZipImportFinished(moldZipProgress.status),
   );
@@ -8713,11 +8916,11 @@ export function SessionConversation({
         return;
       }
     }
-    if (!attachments.length && moldWholeOutsourceIntent(cleanContent)) {
+    if (!attachments.length && schedulingInlineToolsEnabled && moldWholeOutsourceIntent(cleanContent)) {
       openMoldWholeOutsourceFromChat(cleanContent);
       return;
     }
-    if (!attachments.length && schedulingOutsourceModalIntent(cleanContent)) {
+    if (!attachments.length && schedulingInlineToolsEnabled && schedulingOutsourceModalIntent(cleanContent)) {
       openSchedulingOutsourceModalCard(cleanContent);
       return;
     }
@@ -8739,21 +8942,21 @@ export function SessionConversation({
         return;
       }
     }
-    if (!attachments.length && schedulingOrderPartsIntent(cleanContent)) {
+    if (!attachments.length && schedulingInlineToolsEnabled && schedulingOrderPartsIntent(cleanContent)) {
       showSchedulingOrderPartsFromChat(cleanContent);
       return;
     }
-    if (!attachments.length && partProcessingStatusIntent(cleanContent)) {
+    if (!attachments.length && schedulingInlineToolsEnabled && partProcessingStatusIntent(cleanContent)) {
       showPartProcessingStatusFromChat(cleanContent);
       return;
     }
-    const schedulingView = attachments.length ? null : schedulingViewIntent(cleanContent);
+    const schedulingView = attachments.length || !schedulingInlineToolsEnabled ? null : schedulingViewIntent(cleanContent);
     if (schedulingView) {
       appendLocalMessage("user", cleanContent);
       openSchedulingViewCard(schedulingView, cleanContent);
       return;
     }
-    if (!attachments.length && formalSchedulingIntent(cleanContent)) {
+    if (!attachments.length && schedulingInlineToolsEnabled && formalSchedulingIntent(cleanContent)) {
       appendLocalMessage("user", cleanContent);
       const orders = extractSchedulingOrdersFromText(cleanContent);
       if (batchSchedulingIntent(cleanContent)) {
@@ -8775,11 +8978,11 @@ export function SessionConversation({
       });
       return;
     }
-    if (!attachments.length && embeddedOutsourceSuggestionIntent(cleanContent)) {
+    if (!attachments.length && schedulingInlineToolsEnabled && embeddedOutsourceSuggestionIntent(cleanContent)) {
       showEmbeddedOutsourceSuggestionsFromChat(cleanContent);
       return;
     }
-    if (!attachments.length && embeddedPreplanIntent(cleanContent)) {
+    if (!attachments.length && schedulingInlineToolsEnabled && embeddedPreplanIntent(cleanContent)) {
       runEmbeddedPreplanFromChat(cleanContent);
       return;
     }
@@ -8800,6 +9003,20 @@ export function SessionConversation({
         );
       })
       .finally(() => setBusy(false));
+  }
+
+  function handleUiActionClick(action: UIAction) {
+    if (busy || uploadingFile || workflowSubmitting) {
+      return;
+    }
+    if (action.actionType !== SUGGESTED_QUESTION_ACTION) {
+      return;
+    }
+    const prompt = uiActionPrompt(action);
+    if (!prompt) {
+      return;
+    }
+    queuePreparedMessage(action.prompt || prompt);
   }
 
   function handlePendingLaunch(launch: PendingSessionLaunch) {
@@ -10883,8 +11100,9 @@ export function SessionConversation({
           reasoningContent={item.message.reasoningContent}
           role={item.message.role}
           streaming={item.message.streaming}
-          uiActions={item.message.uiActions}
+          uiActions={mergeUiActionsWithSuggestions(item.message)}
           widgets={item.message.widgets}
+          onUiActionClick={handleUiActionClick}
           onInteractionSubmit={handleInteractionSubmit}
         />
       );
@@ -10910,8 +11128,9 @@ export function SessionConversation({
               reasoningContent={item.message.reasoningContent}
               role={item.message.role}
               streaming={item.message.streaming}
-              uiActions={item.message.uiActions}
+              uiActions={mergeUiActionsWithSuggestions(item.message)}
               widgets={item.message.widgets}
+              onUiActionClick={handleUiActionClick}
               onInteractionSubmit={handleInteractionSubmit}
             />
           </div>
@@ -11017,8 +11236,9 @@ export function SessionConversation({
               reasoningContent={item.message.reasoningContent}
               role={item.message.role}
               streaming={item.message.streaming}
-              uiActions={item.message.uiActions}
+              uiActions={mergeUiActionsWithSuggestions(item.message)}
               widgets={item.message.widgets}
+              onUiActionClick={handleUiActionClick}
               onInteractionSubmit={handleInteractionSubmit}
             />
           ) : item.kind === "message" ? (
@@ -11046,8 +11266,9 @@ export function SessionConversation({
                       reasoningContent={item.message.reasoningContent}
                       role={item.message.role}
                       streaming={item.message.streaming}
-                      uiActions={item.message.uiActions}
+                      uiActions={mergeUiActionsWithSuggestions(item.message)}
                       widgets={item.message.widgets}
+                      onUiActionClick={handleUiActionClick}
                       onInteractionSubmit={handleInteractionSubmit}
                     />
                   );

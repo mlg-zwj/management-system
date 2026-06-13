@@ -178,6 +178,7 @@ cython_debug/
 
 !ruoyi-fastapi-frontend/src/config/*.json
 ruoyi-fastapi-backend/redis
+ruoyi-fastapi-backend/agent.rar
 
 # Merged Agent source/config files
 !ruoyi-fastapi-backend/agent/*.bat

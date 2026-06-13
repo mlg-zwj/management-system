@@ -2601,6 +2601,68 @@ html[data-theme="dark"] .settings-option-card:not([data-active="true"]) {
   padding: 9px;
 }
 
+button.ai-action-chip {
+  width: 100%;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+button.ai-action-chip:hover {
+  border-color: rgba(37, 99, 235, 0.35);
+  background: rgba(37, 99, 235, 0.06);
+}
+
+.ai-suggested-question-panel {
+  display: grid;
+  gap: 7px;
+  border-top: 1px dashed var(--line);
+  padding-top: 8px;
+}
+
+.ai-suggested-question-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--subtle);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.ai-suggested-question-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.ai-suggested-question-chip {
+  max-width: 220px;
+  overflow: hidden;
+  border: 1px solid rgba(37, 99, 235, 0.18);
+  border-radius: 999px;
+  background: rgba(37, 99, 235, 0.06);
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.25;
+  padding: 6px 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-suggested-question-chip:hover {
+  border-color: rgba(37, 99, 235, 0.45);
+  background: rgba(37, 99, 235, 0.1);
+}
+
+.ai-suggested-question-chip[data-risk="medium"] {
+  border-color: rgba(180, 117, 15, 0.34);
+  background: rgba(180, 117, 15, 0.08);
+}
+
 .ai-action-chip[data-risk="medium"],
 .ai-interaction-card[data-risk="medium"] {
   border-color: rgba(180, 117, 15, 0.35);
