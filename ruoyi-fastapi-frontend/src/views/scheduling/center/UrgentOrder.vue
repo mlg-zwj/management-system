@@ -196,42 +196,33 @@
       </a-form>
     </a-modal>
 
-    <div v-else class="modal-only-form-container" style="padding: 24px; background: #fff;">
-      <h2 style="margin-top: 0; margin-bottom: 24px; font-size: 16px; font-weight: 600;">新建紧急插单</h2>
-      <a-form :model="form" layout="vertical">
-        <a-row :gutter="16">
-          <a-col :span="12">
+    <div v-else class="modal-only-form-container">
+      <section class="urgent-chat-card">
+        <header class="urgent-chat-card__head">
+          <div>
+            <h2>确认紧急插单</h2>
+            <p>已按当前上下文预填信息，可直接修改字段，确认后提交排产插单。</p>
+          </div>
+          <a-button type="text" size="small" @click="closeModalOnly">关闭</a-button>
+        </header>
+
+        <a-form :model="form" layout="vertical" class="urgent-chat-form">
+          <div class="urgent-chat-grid">
             <a-form-item label="项目号">
               <a-input v-model:value="form.project_code" placeholder="M250XXX" />
             </a-form-item>
-          </a-col>
-          <a-col :span="12">
             <a-form-item label="模具号">
               <a-input v-model:value="form.mold_code" placeholder="M250XXX.P1" />
             </a-form-item>
-          </a-col>
-        </a-row>
-
-        <a-row :gutter="16">
-          <a-col :span="12">
             <a-form-item label="零件/物料" required>
               <a-input v-model:value="form.item" placeholder="零件名称" />
             </a-form-item>
-          </a-col>
-          <a-col :span="12">
             <a-form-item label="数量" required>
               <a-input-number v-model:value="form.quantity" :min="1" style="width: 100%" />
             </a-form-item>
-          </a-col>
-        </a-row>
-
-        <a-row :gutter="16">
-          <a-col :span="12">
             <a-form-item label="交付日期" required>
               <a-date-picker v-model:value="form.due" style="width: 100%" />
             </a-form-item>
-          </a-col>
-          <a-col :span="12">
             <a-form-item label="优先级">
               <a-select v-model:value="form.priority">
                 <a-select-option :value="1">P1 - 最高</a-select-option>
@@ -239,11 +230,6 @@
                 <a-select-option :value="3">P3 - 中</a-select-option>
               </a-select>
             </a-form-item>
-          </a-col>
-        </a-row>
-
-        <a-row :gutter="16">
-          <a-col :span="12">
             <a-form-item label="零件类型">
               <a-select v-model:value="form.part_type" @change="handlePartTypeChange">
                 <a-select-option v-for="option in partTypeOptions" :key="option.value" :value="option.value">
@@ -251,74 +237,60 @@
                 </a-select-option>
               </a-select>
             </a-form-item>
-          </a-col>
-        </a-row>
-
-        <a-row :gutter="16">
-          <a-col :span="12">
             <a-form-item label="钢料">
               <a-input v-model:value="form.steel_material" placeholder="如 S136 / 718H" />
             </a-form-item>
-          </a-col>
-          <a-col :span="12">
             <a-form-item label="分类">
               <a-input v-model:value="form.classification" placeholder="如 镶件 / 模仁 / 滑块" />
             </a-form-item>
-          </a-col>
-        </a-row>
-
-        <a-row :gutter="16">
-          <a-col :span="24">
-            <a-form-item label="尺寸">
-              <div class="dimension-editor">
-                <a-input-number v-model:value="form.dimension_x" :min="0" :precision="3" style="width: 33%" placeholder="X" />
-                <a-input-number v-model:value="form.dimension_y" :min="0" :precision="3" style="width: 33%" placeholder="Y" />
-                <a-input-number v-model:value="form.dimension_z" :min="0" :precision="3" style="width: 33%" placeholder="Z" />
-              </div>
-            </a-form-item>
-          </a-col>
-        </a-row>
-
-        <a-form-item label="插单工序" required>
-          <div class="process-route-tip">切换零件类型会重置默认工序模板，可手动勾选或修改工时。</div>
-          <div class="process-route-toolbar">
-            <a-space>
-              <a-button size="small" @click="resetProcessRouteToTemplate">重置模板</a-button>
-              <a-button size="small" type="primary" ghost @click="addProcessRow()">新增工序</a-button>
-            </a-space>
           </div>
-          <div class="process-route-list">
-            <div v-for="(item, index) in form.process_route" :key="item.uid || `${item.type}-${index}`" class="process-route-card">
-              <div class="process-route-header">
-                <span class="process-route-index">#{{ index + 1 }}</span>
-                <a-space>
-                  <a-button size="small" @click="moveProcessRow(index, -1)" :disabled="index === 0">上移</a-button>
-                  <a-button size="small" @click="moveProcessRow(index, 1)" :disabled="index === (form.process_route || []).length - 1">下移</a-button>
-                  <a-button size="small" danger @click="removeProcessRow(index)">删除</a-button>
-                </a-space>
-              </div>
-              <div class="process-route-grid">
-                <a-select v-model:value="item.type" :options="processOptions">
-                  <template #option="{ label }">
-                    {{ label }}
-                  </template>
-                </a-select>
-                <a-input-number v-model:value="item.hours" :min="0.1" :step="0.1" :precision="2" placeholder="工时" />
-                <a-input v-model:value="item.operation_name" placeholder="工序名称，如 精铣A面 / 精铣B面" />
-                <a-input v-model:value="item.face_name" placeholder="面位，可填 A面 / B面" />
+
+          <a-form-item label="尺寸">
+            <div class="dimension-editor dimension-editor--chat">
+              <a-input-number v-model:value="form.dimension_x" :min="0" :precision="3" placeholder="X" />
+              <a-input-number v-model:value="form.dimension_y" :min="0" :precision="3" placeholder="Y" />
+              <a-input-number v-model:value="form.dimension_z" :min="0" :precision="3" placeholder="Z" />
+            </div>
+          </a-form-item>
+
+          <a-form-item label="插单工序" required>
+            <div class="urgent-process-head">
+              <span>切换零件类型会重置默认工序模板，可手动调整工时。</span>
+              <a-space>
+                <a-button size="small" @click="resetProcessRouteToTemplate">重置模板</a-button>
+                <a-button size="small" type="primary" ghost @click="addProcessRow()">新增工序</a-button>
+              </a-space>
+            </div>
+            <div class="process-route-list process-route-list--chat">
+              <div v-for="(item, index) in form.process_route" :key="item.uid || `${item.type}-${index}`" class="process-route-card process-route-card--chat">
+                <div class="process-route-header">
+                  <span class="process-route-index">#{{ index + 1 }}</span>
+                  <a-space>
+                    <a-button size="small" @click="moveProcessRow(index, -1)" :disabled="index === 0">上移</a-button>
+                    <a-button size="small" @click="moveProcessRow(index, 1)" :disabled="index === (form.process_route || []).length - 1">下移</a-button>
+                    <a-button size="small" danger @click="removeProcessRow(index)">删除</a-button>
+                  </a-space>
+                </div>
+                <div class="process-route-grid">
+                  <a-select v-model:value="item.type" :options="processOptions" />
+                  <a-input-number v-model:value="item.hours" :min="0.1" :step="0.1" :precision="2" placeholder="工时" />
+                  <a-input v-model:value="item.operation_name" placeholder="工序名称，如 精铣A面" />
+                  <a-input v-model:value="item.face_name" placeholder="面位，如 A面" />
+                </div>
               </div>
             </div>
-          </div>
-        </a-form-item>
+          </a-form-item>
 
-        <a-form-item label="插单原因" required>
-          <a-textarea v-model:value="form.reason" :rows="2" />
-        </a-form-item>
-      </a-form>
-      <div style="text-align: right; margin-top: 24px; border-top: 1px solid #f0f0f0; padding-top: 16px;">
-        <a-button @click="closeModalOnly" style="margin-right: 8px">取消</a-button>
-        <a-button type="primary" :loading="saving" @click="handleAdd">确定</a-button>
-      </div>
+          <a-form-item label="插单原因" required>
+            <a-textarea v-model:value="form.reason" :rows="3" placeholder="说明为什么需要插单" />
+          </a-form-item>
+        </a-form>
+
+        <footer class="urgent-chat-card__footer">
+          <a-button @click="closeModalOnly">取消</a-button>
+          <a-button type="primary" :loading="saving" @click="handleAdd">提交紧急插单</a-button>
+        </footer>
+      </section>
     </div>
 
     <a-modal v-model:open="impactVisible" title="插单影响评估" width="640px" :footer="null">
@@ -416,6 +388,9 @@ const { markSchedulingVersion, ingestSchedulingLink } = useSchedulingAutoRefresh
 })
 
 onMounted(() => {
+  if (!isModalOnly.value) {
+    loadData()
+  }
   if (route.query.modal === 'urgent-order') {
     showAddModal()
   }
@@ -535,8 +510,6 @@ async function loadData() {
     console.warn('加载插单列表失败', error)
   }
 }
-
-loadData()
 
 const avgImpact = computed(() => {
   const evaluated = urgentOrders.value.filter((order) => order.impact_orders != null)
@@ -903,7 +876,133 @@ function closeModalOnly() {
   gap: 12px;
 }
 
+.modal-only-form-container {
+  min-height: 100%;
+  padding: 12px;
+  background: transparent;
+  box-sizing: border-box;
+}
+
+.urgent-chat-card {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 28px);
+  overflow: hidden;
+  border: 1px solid #d7e2ef;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 18px 42px rgba(20, 42, 72, 0.12);
+}
+
+.urgent-chat-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px 10px;
+  border-bottom: 1px solid #edf1f5;
+  background: #fff;
+}
+
+.urgent-chat-card__head h2 {
+  margin: 0;
+  color: #102033;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.urgent-chat-card__head p {
+  margin: 4px 0 0;
+  color: #607189;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.urgent-chat-form {
+  flex: 1;
+  min-height: 0;
+  padding: 12px 16px 4px;
+  overflow: auto;
+  background: #fff;
+}
+
+.urgent-chat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+}
+
+.urgent-chat-form :deep(.ant-form-item) {
+  margin-bottom: 10px;
+}
+
+.urgent-chat-form :deep(.ant-form-item-label) {
+  padding-bottom: 3px;
+}
+
+.urgent-chat-form :deep(.ant-form-item-label > label) {
+  height: auto;
+  color: #66758a;
+  font-size: 12px;
+}
+
+.urgent-chat-form :deep(.ant-input),
+.urgent-chat-form :deep(.ant-input-number),
+.urgent-chat-form :deep(.ant-picker),
+.urgent-chat-form :deep(.ant-select-selector) {
+  min-height: 31px;
+  border-color: #d8e1ec !important;
+  border-radius: 7px !important;
+  background: #fff !important;
+}
+
+.dimension-editor--chat > * {
+  flex: 1;
+  width: auto !important;
+}
+
+.urgent-process-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  color: #7a8798;
+  font-size: 12px;
+}
+
+.process-route-list--chat {
+  gap: 8px;
+}
+
+.process-route-card--chat {
+  border-color: #d9e4ef;
+  border-radius: 8px;
+  background: #fff;
+  padding: 10px;
+}
+
+.urgent-chat-card__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 10px 16px 14px;
+  border-top: 1px solid #edf1f5;
+  background: #fff;
+}
+
+.urgent-chat-card__footer :deep(.ant-btn-primary) {
+  border-color: #2f6f64;
+  background: #2f6f64;
+  box-shadow: none;
+}
+
 @media (max-width: 768px) {
+  .urgent-chat-grid {
+    grid-template-columns: 1fr;
+  }
+
   .process-route-grid {
     grid-template-columns: 1fr;
   }

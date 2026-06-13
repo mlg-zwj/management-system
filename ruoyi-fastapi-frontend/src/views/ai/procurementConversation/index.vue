@@ -78,9 +78,132 @@
             'agent-scheduling-view-frame',
             { 'agent-scheduling-view-frame--modal-only': schedulingViewDialog.modalOnly },
             { 'agent-scheduling-view-frame--exception-report': schedulingViewDialog.variant === 'exception_report' },
+            { 'agent-scheduling-view-frame--loading': schedulingViewDialog.loading },
           ]"
           :title="schedulingViewDialog.title"
+          @load="handleSchedulingViewFrameLoad"
         />
+        <div v-if="schedulingViewDialog.loading" class="agent-scheduling-view-loading">
+          <span class="agent-scheduling-view-loading__dot"></span>
+          <span>正在打开{{ schedulingViewDialog.title || "排产窗口" }}</span>
+        </div>
+      </el-dialog>
+      <el-dialog
+        v-model="agentUrgentOrderDialog.visible"
+        width="860px"
+        append-to-body
+        destroy-on-close
+        class="agent-urgent-order-dialog"
+        :close-on-click-modal="true"
+      >
+        <template #header>
+          <div class="agent-urgent-order__header">
+            <strong>确认紧急插单</strong>
+            <span>已按当前上下文预填信息，可直接修改字段，确认后提交排产插单。</span>
+          </div>
+        </template>
+        <el-form
+          :model="agentUrgentOrderDialog.form"
+          label-position="top"
+          class="agent-urgent-order"
+        >
+          <div class="agent-urgent-order__grid">
+            <el-form-item label="项目号">
+              <el-input v-model="agentUrgentOrderDialog.form.project_code" placeholder="M250XXX" />
+            </el-form-item>
+            <el-form-item label="模具号">
+              <el-input v-model="agentUrgentOrderDialog.form.mold_code" placeholder="M250XXX.P1" />
+            </el-form-item>
+            <el-form-item label="零件/物料" required>
+              <el-input v-model="agentUrgentOrderDialog.form.item" placeholder="零件名称" />
+            </el-form-item>
+            <el-form-item label="数量" required>
+              <el-input-number v-model="agentUrgentOrderDialog.form.quantity" :min="1" controls-position="right" />
+            </el-form-item>
+            <el-form-item label="交付日期" required>
+              <el-date-picker
+                v-model="agentUrgentOrderDialog.form.due"
+                type="date"
+                value-format="YYYY-MM-DD"
+                placeholder="选择日期"
+              />
+            </el-form-item>
+            <el-form-item label="优先级">
+              <el-select v-model="agentUrgentOrderDialog.form.priority">
+                <el-option :value="1" label="P1 - 最高" />
+                <el-option :value="2" label="P2 - 高" />
+                <el-option :value="3" label="P3 - 中" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="零件类型">
+              <el-select v-model="agentUrgentOrderDialog.form.part_type" @change="handleAgentUrgentPartTypeChange">
+                <el-option
+                  v-for="option in urgentPartTypeOptions"
+                  :key="option.value"
+                  :value="option.value"
+                  :label="option.label"
+                />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="钢料">
+              <el-input v-model="agentUrgentOrderDialog.form.steel_material" placeholder="如 S136 / 718H" />
+            </el-form-item>
+            <el-form-item label="分类">
+              <el-input v-model="agentUrgentOrderDialog.form.classification" placeholder="如 镶件 / 模仁 / 滑块" />
+            </el-form-item>
+          </div>
+          <el-form-item label="尺寸">
+            <div class="agent-urgent-order__dimension">
+              <el-input-number v-model="agentUrgentOrderDialog.form.dimension_x" :min="0" :precision="3" placeholder="X" controls-position="right" />
+              <el-input-number v-model="agentUrgentOrderDialog.form.dimension_y" :min="0" :precision="3" placeholder="Y" controls-position="right" />
+              <el-input-number v-model="agentUrgentOrderDialog.form.dimension_z" :min="0" :precision="3" placeholder="Z" controls-position="right" />
+            </div>
+          </el-form-item>
+          <el-form-item label="插单工序" required>
+            <div class="agent-urgent-order__process-head">
+              <span>切换零件类型会重置默认工序模板，可手动调整工时。</span>
+              <div>
+                <el-button size="small" @click="resetAgentUrgentProcessRoute">重置模板</el-button>
+                <el-button size="small" type="primary" plain @click="addAgentUrgentProcessRow">新增工序</el-button>
+              </div>
+            </div>
+            <div class="agent-urgent-order__process-list">
+              <div
+                v-for="(item, index) in agentUrgentOrderDialog.form.process_route"
+                :key="item.uid"
+                class="agent-urgent-order__process-row"
+              >
+                <span class="agent-urgent-order__process-index">#{{ index + 1 }}</span>
+                <el-select v-model="item.type" filterable>
+                  <el-option
+                    v-for="option in urgentProcessOptions"
+                    :key="option.value"
+                    :value="option.value"
+                    :label="option.label"
+                  />
+                </el-select>
+                <el-input-number v-model="item.hours" :min="0.1" :step="0.1" :precision="2" controls-position="right" />
+                <el-input v-model="item.operation_name" placeholder="工序名称" />
+                <el-input v-model="item.face_name" placeholder="面位" />
+                <el-button size="small" text type="danger" @click="removeAgentUrgentProcessRow(index)">删除</el-button>
+              </div>
+            </div>
+          </el-form-item>
+          <el-form-item label="插单原因" required>
+            <el-input
+              v-model="agentUrgentOrderDialog.form.reason"
+              type="textarea"
+              :rows="3"
+              placeholder="说明为什么需要插单"
+            />
+          </el-form-item>
+        </el-form>
+        <template #footer>
+          <el-button @click="agentUrgentOrderDialog.visible = false">取消</el-button>
+          <el-button type="primary" :loading="agentUrgentOrderDialog.saving" @click="submitAgentUrgentOrder">
+            提交紧急插单
+          </el-button>
+        </template>
       </el-dialog>
       <el-dialog
         v-model="agentOutsourceDialog.visible"
@@ -231,6 +354,7 @@ import { useRoute, useRouter } from "vue-router";
 import { createProcurementConversationHandoff } from "@/api/ai/procurementConversation";
 import schedulingHttp from "@/api/scheduling";
 import { createOutsourceBatch, fetchOutsourceBatchCandidates } from "@/api/scheduling/dashboard";
+import { scheduleUrgentOrder } from "@/api/scheduling/urgentOrder";
 import { listMessage, markMessageRead } from "@/api/system/message";
 import { getToken } from "@/utils/auth";
 import request from "@/utils/request";
@@ -263,6 +387,7 @@ const schedulingViewDialog = ref({
   modalOnly: false,
   variant: "",
   width: "",
+  loading: false,
 });
 const agentOutsourceTreeRef = ref(null);
 const agentOutsourceDialog = ref({
@@ -277,6 +402,100 @@ const agentOutsourceDialog = ref({
   remark: "",
   processType: "",
   processOptions: [],
+});
+const urgentProcessOptions = [
+  { value: "S", label: "S / CNC开粗" },
+  { value: "SS", label: "SS / CNC精铣" },
+  { value: "M", label: "M / 大水磨" },
+  { value: "JM", label: "JM / 精磨" },
+  { value: "CM", label: "CM / 粗磨" },
+  { value: "YM", label: "YM / 小磨床" },
+  { value: "WZ", label: "WZ / 中丝" },
+  { value: "WE", label: "WE / 慢丝" },
+  { value: "EDM", label: "EDM / 放电加工" },
+  { value: "Z", label: "Z / 钻床" },
+  { value: "DG", label: "DG / 攻牙" },
+  { value: "PTR", label: "PTR / 普通热处理" },
+  { value: "ZKR", label: "ZKR / 真空热处理" },
+];
+const urgentProcessTemplates = {
+  default: [
+    { type: "S", hours: 3 },
+    { type: "SS", hours: 5 },
+    { type: "M", hours: 1.5 },
+  ],
+  template: [
+    { type: "S", hours: 4 },
+    { type: "M", hours: 2 },
+    { type: "SS", hours: 6 },
+    { type: "Z", hours: 0.5 },
+    { type: "DG", hours: 0.3 },
+  ],
+  standard: [
+    { type: "S", hours: 2 },
+    { type: "PTR", hours: 48 },
+    { type: "JM", hours: 1.5 },
+  ],
+  formed: [
+    { type: "S", hours: 3 },
+    { type: "SS", hours: 8 },
+    { type: "EDM", hours: 5 },
+    { type: "YM", hours: 1.5 },
+  ],
+  sliding: [
+    { type: "S", hours: 3 },
+    { type: "SS", hours: 5 },
+    { type: "WZ", hours: 6 },
+    { type: "M", hours: 1.5 },
+  ],
+};
+const urgentPartTypeOptions = [
+  { value: "default", label: "默认" },
+  { value: "template", label: "模板" },
+  { value: "standard", label: "标准件" },
+  { value: "formed", label: "成型件" },
+  { value: "sliding", label: "滑动件" },
+];
+let urgentProcessRowSeed = 0;
+
+function createUrgentProcessRow(item = {}) {
+  urgentProcessRowSeed += 1;
+  return {
+    uid: `urgent-process-${urgentProcessRowSeed}`,
+    type: String(item.type || "S").trim().toUpperCase(),
+    hours: Number(item.hours || 1),
+    operation_name: String(item.operation_name || "").trim(),
+    face_name: String(item.face_name || "").trim(),
+  };
+}
+
+function buildUrgentProcessRoute(partType = "default") {
+  return (urgentProcessTemplates[partType] || urgentProcessTemplates.default).map(createUrgentProcessRow);
+}
+
+function createAgentUrgentOrderForm(query = {}) {
+  return {
+    project_code: String(query.project || "").trim(),
+    mold_code: String(query.mold || "").trim(),
+    item: String(query.part || "").trim(),
+    quantity: 1,
+    due: "",
+    priority: 2,
+    reason: "",
+    steel_material: "",
+    classification: "",
+    dimension_x: null,
+    dimension_y: null,
+    dimension_z: null,
+    part_type: "default",
+    process_route: buildUrgentProcessRoute("default"),
+  };
+}
+
+const agentUrgentOrderDialog = ref({
+  visible: false,
+  saving: false,
+  form: createAgentUrgentOrderForm(),
 });
 const agentOutsourceTreeProps = {
   label: "title",
@@ -664,6 +883,7 @@ const schedulingViewRoutes = {
   exception_report: {
     title: "异常上报",
     path: "/abnormal/report/index",
+  },
   urgent_order: {
     title: "紧急插单",
     path: "/scheduling-embed/urgent-order",
@@ -1376,6 +1596,93 @@ async function confirmAgentOutsourceBatch() {
   }
 }
 
+function openAgentUrgentOrderDialog(query = {}) {
+  agentUrgentOrderDialog.value.form = createAgentUrgentOrderForm(query);
+  agentUrgentOrderDialog.value.saving = false;
+  agentUrgentOrderDialog.value.visible = true;
+}
+
+function handleAgentUrgentPartTypeChange(value) {
+  agentUrgentOrderDialog.value.form.part_type = value;
+  agentUrgentOrderDialog.value.form.process_route = buildUrgentProcessRoute(value);
+}
+
+function resetAgentUrgentProcessRoute() {
+  const partType = agentUrgentOrderDialog.value.form.part_type || "default";
+  agentUrgentOrderDialog.value.form.process_route = buildUrgentProcessRoute(partType);
+}
+
+function addAgentUrgentProcessRow() {
+  agentUrgentOrderDialog.value.form.process_route = [
+    ...(agentUrgentOrderDialog.value.form.process_route || []),
+    createUrgentProcessRow({ type: "S", hours: 1 }),
+  ];
+}
+
+function removeAgentUrgentProcessRow(index) {
+  const rows = [...(agentUrgentOrderDialog.value.form.process_route || [])];
+  if (index < 0 || index >= rows.length) {
+    return;
+  }
+  rows.splice(index, 1);
+  agentUrgentOrderDialog.value.form.process_route = rows;
+}
+
+function buildAgentUrgentSubmittedProcessRoute(routeRows = []) {
+  return routeRows.map((item, index) => ({
+    type: String(item.type || "").trim().toUpperCase(),
+    hours: Number(item.hours || 0),
+    operation_name: String(item.operation_name || "").trim() || undefined,
+    face_name: String(item.face_name || "").trim() || undefined,
+    sequence: (index + 1) * 10,
+  }));
+}
+
+async function submitAgentUrgentOrder() {
+  const form = agentUrgentOrderDialog.value.form;
+  if (!form.item || !form.quantity || !form.due || !form.reason) {
+    ElMessage.warning("请填写零件/物料、数量、交付日期和插单原因");
+    return;
+  }
+  if (!(form.process_route || []).length) {
+    ElMessage.warning("请至少选择一道工序");
+    return;
+  }
+  if ((form.process_route || []).some((item) => !item.type || Number(item.hours || 0) <= 0)) {
+    ElMessage.warning("所选工序工时必须大于 0");
+    return;
+  }
+  agentUrgentOrderDialog.value.saving = true;
+  try {
+    const { data } = await scheduleUrgentOrder({
+      project_code: form.project_code,
+      mold_code: form.mold_code || form.project_code,
+      item: form.item,
+      quantity: form.quantity,
+      due: form.due,
+      priority: form.priority,
+      reason: form.reason,
+      steel_material: form.steel_material,
+      classification: form.classification,
+      dimension_x: form.dimension_x,
+      dimension_y: form.dimension_y,
+      dimension_z: form.dimension_z,
+      part_type: form.part_type,
+      process_route: buildAgentUrgentSubmittedProcessRoute(form.process_route),
+    });
+    if (!data?.success) {
+      ElMessage.error(`创建失败: ${data?.error || ""}`);
+      return;
+    }
+    ElMessage.success(`插单已创建并排产: ${data.message || ""}`);
+    agentUrgentOrderDialog.value.visible = false;
+  } catch (error) {
+    ElMessage.error(`创建失败: ${error?.response?.data?.error || error.message || "未知错误"}`);
+  } finally {
+    agentUrgentOrderDialog.value.saving = false;
+  }
+}
+
 function openAgentSchedulingView(payload) {
   const view = String(payload.view || "");
   const routeConfig = schedulingViewRoutes[view];
@@ -1388,8 +1695,11 @@ function openAgentSchedulingView(payload) {
     return;
   }
   query.fromAgent = "1";
+  if (view === "urgent_order") {
+    openAgentUrgentOrderDialog(query);
+    return;
+  }
   if (view === "gantt" || view === "machine_schedule") {
-  if (view !== "outsource_batch" && view !== "urgent_order") {
     query.readOnly = "1";
   }
   if (view === "exception_report") {
@@ -1399,10 +1709,6 @@ function openAgentSchedulingView(payload) {
   }
   if (view === "outsource_batch") {
     query.modal = "outsource-batch";
-    query.modal_only = "1";
-  }
-  if (view === "urgent_order") {
-    query.modal = "urgent-order";
     query.modal_only = "1";
   }
   if (view === "machine_schedule") {
@@ -1426,11 +1732,15 @@ function openAgentSchedulingView(payload) {
     visible: true,
     title: String(payload.title || routeConfig.title),
     url: new URL(resolved.href, window.location.origin).toString(),
-    modalOnly: view === "outsource_batch" || view === "exception_report",
     variant: view,
     width: view === "exception_report" ? "1260px" : "",
-    modalOnly: view === "outsource_batch" || view === "urgent_order",
+    modalOnly: view === "outsource_batch" || view === "exception_report" || view === "urgent_order",
+    loading: true,
   };
+}
+
+function handleSchedulingViewFrameLoad() {
+  schedulingViewDialog.value.loading = false;
 }
 
 function openStandalone() {
@@ -1697,6 +2007,7 @@ onBeforeUnmount(() => {
 :global(.agent-scheduling-view-dialog--modal-only .el-dialog__body) {
   height: 680px;
   background: transparent;
+  position: relative;
 }
 
 :global(.agent-scheduling-view-dialog--modal-only .el-dialog__header) {
@@ -1730,6 +2041,7 @@ onBeforeUnmount(() => {
   height: 100%;
   border: 0;
   background: #fff;
+  transition: opacity 0.12s ease;
 }
 
 .agent-scheduling-view-frame--modal-only {
@@ -1740,8 +2052,152 @@ onBeforeUnmount(() => {
   background: transparent;
 }
 
+.agent-scheduling-view-frame--loading {
+  opacity: 0;
+}
+
+.agent-scheduling-view-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border-radius: 12px;
+  background: #fff;
+  color: #506277;
+  font-size: 13px;
+}
+
+.agent-scheduling-view-loading__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #2f6f64;
+  box-shadow: 14px 0 0 rgba(47, 111, 100, 0.5), 28px 0 0 rgba(47, 111, 100, 0.25);
+  animation: scheduling-view-loading 0.9s ease-in-out infinite alternate;
+}
+
+@keyframes scheduling-view-loading {
+  from {
+    opacity: 0.45;
+    transform: translateX(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(3px);
+  }
+}
+
 :global(.agent-outsource-dialog .el-dialog__body) {
   padding-top: 8px;
+}
+
+:global(.agent-urgent-order-dialog) {
+  border-radius: 10px;
+}
+
+:global(.agent-urgent-order-dialog .el-dialog__header) {
+  padding: 14px 16px 10px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+  margin: 0;
+}
+
+:global(.agent-urgent-order-dialog .el-dialog__body) {
+  max-height: 68vh;
+  padding: 12px 16px 4px;
+  overflow: auto;
+  background: #fff;
+}
+
+:global(.agent-urgent-order-dialog .el-dialog__footer) {
+  padding: 10px 16px 14px;
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+
+.agent-urgent-order__header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.agent-urgent-order__header strong {
+  color: var(--el-text-color-primary);
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.agent-urgent-order__header span {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.agent-urgent-order {
+  background: #fff;
+}
+
+.agent-urgent-order__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 14px;
+}
+
+.agent-urgent-order :deep(.el-form-item) {
+  margin-bottom: 10px;
+}
+
+.agent-urgent-order :deep(.el-form-item__label) {
+  margin-bottom: 4px;
+  color: var(--el-text-color-regular);
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.agent-urgent-order :deep(.el-input-number),
+.agent-urgent-order :deep(.el-date-editor),
+.agent-urgent-order :deep(.el-select) {
+  width: 100%;
+}
+
+.agent-urgent-order__dimension {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+}
+
+.agent-urgent-order__process-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.agent-urgent-order__process-list {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+}
+
+.agent-urgent-order__process-row {
+  display: grid;
+  grid-template-columns: 34px minmax(120px, 1.1fr) 120px minmax(130px, 1fr) minmax(110px, 0.8fr) 48px;
+  gap: 8px;
+  align-items: center;
+  padding: 8px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.agent-urgent-order__process-index {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
 }
 
 .agent-outsource {
@@ -1947,6 +2403,12 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 720px) {
+  .agent-urgent-order__grid,
+  .agent-urgent-order__dimension,
+  .agent-urgent-order__process-row {
+    grid-template-columns: 1fr;
+  }
+
   .agent-conversation-warehouse-notices__item {
     flex-direction: column;
   }

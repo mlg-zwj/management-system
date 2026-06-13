@@ -9641,17 +9641,26 @@ export function SessionConversation({
             fromAgent: "1",
             readOnly: "1",
           }
+        : view === "gantt"
+          ? {
+              ...schedulingContext,
+              fromAgent: "1",
+              readOnly: "1",
+            }
         : {
             ...schedulingContext,
             fromAgent: "1",
-            readOnly: "1",
           };
+    const message =
+      view === "urgent_order"
+        ? "将在当前页面打开紧急插单弹窗，请在弹窗内确认后再提交。"
+        : "将在当前页面打开只读查看窗口，不会提交排产调整。";
     const interaction: InteractionRequest = {
       id: `scheduling-view-open-${view}-${Date.now()}`,
       type: "form",
       actionType: "scheduling.view.open",
-      title: `查看${title}`,
-      message: "将在当前页面打开只读查看窗口，不会提交排产调整。",
+      title: `${view === "urgent_order" ? "打开" : "查看"}${title}`,
+      message,
       riskLevel: "low",
       submitLabel,
       values: {
@@ -9660,12 +9669,23 @@ export function SessionConversation({
         query,
       },
     };
-    appendLocalAssistantMessage(`可以，点击下方按钮即可在弹窗中查看${title}。`, "排产查看", undefined, interaction);
+    appendLocalAssistantMessage(
+      `可以，点击下方按钮即可在弹窗中${view === "urgent_order" ? "打开" : "查看"}${title}。`,
+      "排产查看",
+      undefined,
+      interaction,
+    );
   }
 
   function openSchedulingViewDialog(values: Record<string, unknown>) {
     const view = getString(values.view);
-    if (view !== "gantt" && view !== "machine_schedule" && view !== "outsource_batch" && view !== "exception_report") {
+    if (
+      view !== "gantt" &&
+      view !== "machine_schedule" &&
+      view !== "outsource_batch" &&
+      view !== "exception_report" &&
+      view !== "urgent_order"
+    ) {
       appendLocalAssistantMessage("暂不支持这个排产视图。", "排产查看");
       return;
     }
@@ -9677,7 +9697,9 @@ export function SessionConversation({
           ? "机台排程"
           : view === "exception_report"
             ? "异常上报"
-            : "批次委外");
+            : view === "urgent_order"
+              ? "紧急插单"
+              : "批次委外");
     const query = getRecord(values.query) ?? {};
     if (typeof window !== "undefined" && window.parent && window.parent !== window) {
       window.parent.postMessage(
