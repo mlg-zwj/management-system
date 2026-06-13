@@ -20,6 +20,7 @@ import {
   type SupplierShipmentDetailInput,
   type SupplierShipmentOption,
   type SupplierOrderLinePriceInput,
+  type SupplierOrderReplyInput,
 } from "@/lib/api";
 
 type DetailRow = Record<string, unknown>;
@@ -126,6 +127,41 @@ function orderNo(order: ProcurementOrderAssignment) {
   return text(order.payload.orderNo ?? order.order?.orderNo, "未返回单号");
 }
 
+const ORDER_DELIVERY_KEYS = [
+  "deliveryDate",
+  "delivery_date",
+  "deliveryDueAt",
+  "delivery_due_at",
+  "expectedDate",
+  "expected_date",
+  "requiredDeliveryDate",
+  "required_delivery_date",
+] as const;
+
+function firstDeliveryValue(record: Record<string, unknown>) {
+  for (const key of ORDER_DELIVERY_KEYS) {
+    const value = record[key];
+    if (!isEmpty(value)) {
+      return value;
+    }
+  }
+  return null;
+}
+
+function orderDeliveryDate(order: ProcurementOrderAssignment) {
+  const orderPayload = isRecord(order.order?.payload) ? order.order.payload : {};
+  const assignmentAwardPayload = isRecord(order.payload.awardPayload) ? order.payload.awardPayload : {};
+  const orderAwardPayload = isRecord(orderPayload.awardPayload) ? orderPayload.awardPayload : {};
+  const erpPayload = isRecord(orderPayload.erpPayload) ? orderPayload.erpPayload : {};
+  return (
+    firstDeliveryValue(order.payload) ??
+    firstDeliveryValue(assignmentAwardPayload) ??
+    firstDeliveryValue(orderPayload) ??
+    firstDeliveryValue(orderAwardPayload) ??
+    firstDeliveryValue(erpPayload)
+  );
+}
+
 function orderStatusLabel(status: string) {
   if (status === "published") {
     return "待确认";
@@ -180,8 +216,8 @@ function orderTaskTitle(requiresPrice: boolean) {
 function orderTaskHint(order: ProcurementOrderAssignment, requiresPrice: boolean) {
   if (order.status === "published") {
     return requiresPrice
-      ? "请核对料单明细，填写报价和预计交期后提交。"
-      : "ERP 已选中当前供应商，请核对料单明细后确认是否接单。";
+      ? "请核对料单明细，填写报价后提交；交期按订单要求执行。"
+      : "ERP 已选中当前供应商，请核对料单明细和订单交期后确认是否接单。";
   }
   if (order.status === "quoted") {
     return "报价已保存，采购员可提前截单比价；未主动截单时会在询价截止后统一提交。";
@@ -229,6 +265,8 @@ function orderInfoRows(
   const orderPayload = isRecord(order.order?.payload) ? order.order.payload : {};
   const sourceFile = isRecord(orderPayload.sourceFile) ? orderPayload.sourceFile : {};
   const candidateSuppliers = candidateSuppliersFrom(order);
+  const requiresPrice = order.payload.requiresPrice !== false;
+  const deliveryDate = orderDeliveryDate(order);
   const rows: Array<{ label: string; value: unknown; icon: typeof ClipboardList; accent?: boolean }> = [
     { label: "当前供应商", value: `${order.supplierCode} / ${order.supplierName}`, icon: Truck },
     { label: "来源申请", value: order.payload.requestNo ?? order.order?.requestNo, icon: FileText },
@@ -243,6 +281,12 @@ function orderInfoRows(
       value: formatDateTime(order.deadlineAt ?? orderPayload.quoteExpiresAt),
       icon: Clock,
       accent: order.status === "published",
+    },
+    {
+      label: requiresPrice ? "要求交期" : "订单交期",
+      value: formatDateTime(deliveryDate) ?? deliveryDate,
+      icon: Clock,
+      accent: !requiresPrice,
     },
     { label: "明细数", value: `${detailCount} 条`, icon: ClipboardList },
     {
@@ -419,8 +463,6 @@ export function SupplierOrderSessionPanel({
 }) {
   const [order, setOrder] = useState(assignment);
   const [linePrices, setLinePrices] = useState<string[]>([]);
-  const [deliveryDate, setDeliveryDate] = useState("");
-  const [deliveryDays, setDeliveryDays] = useState("");
   const [finalPrice, setFinalPrice] = useState("");
   const [remark, setRemark] = useState("");
   const [exceptionReason, setExceptionReason] = useState("");
@@ -473,12 +515,6 @@ export function SupplierOrderSessionPanel({
     const rows = detailsFrom(assignment);
     setOrder(assignment);
     setLinePrices(existingLinePrices(assignment, rows));
-    setDeliveryDate(text(assignment.reply?.deliveryDate, ""));
-    setDeliveryDays(
-      assignment.reply?.deliveryDays === null || assignment.reply?.deliveryDays === undefined
-        ? ""
-        : String(assignment.reply.deliveryDays),
-    );
     setFinalPrice(
       assignment.reply?.finalConfirmedPrice === null ||
         assignment.reply?.finalConfirmedPrice === undefined
@@ -558,10 +594,6 @@ export function SupplierOrderSessionPanel({
       setNotice("当前订单状态不允许重复提交回复。");
       return;
     }
-    if (accepted && !deliveryDate.trim() && !deliveryDays.trim()) {
-      setNotice(requiresPrice ? "提交报价时必须填写交货日期或工期天数。" : "接单时必须填写交货日期或工期天数。");
-      return;
-    }
     const finalPriceValue = numberOrNull(finalPrice) ?? (lineTotal > 0 ? lineTotal : null);
     if (accepted && requiresPrice && finalPriceValue === null) {
       setNotice("该订单未带价格，请填写最终报价。");
@@ -570,14 +602,17 @@ export function SupplierOrderSessionPanel({
     setSubmitting(true);
     setNotice("");
     try {
-      const updated = await replySupplierOrder(order.id, {
+      const replyPayload: SupplierOrderReplyInput = {
         accepted,
-        deliveryDate: deliveryDate.trim() || null,
-        deliveryDays: numberOrNull(deliveryDays),
-        finalConfirmedPrice: finalPriceValue,
-        linePrices: linePricePayload,
         remark: remark.trim() || null,
-      });
+        ...(requiresPrice
+          ? {
+              finalConfirmedPrice: finalPriceValue,
+              linePrices: linePricePayload,
+            }
+          : {}),
+      };
+      const updated = await replySupplierOrder(order.id, replyPayload);
       setOrder(updated);
       setNotice(
         accepted
@@ -793,24 +828,16 @@ export function SupplierOrderSessionPanel({
           <div className="supplier-section-header">
             <div>
               <h3>{requiresPrice ? "报价回复" : "接单回复"}</h3>
-              <span>{requiresPrice ? "报价保存后继续等待其他供应商；采购截单或询价到期后统一比价。" : "接单后系统会把确认结果回传 ERP。"}</span>
+              <span>{requiresPrice ? "报价保存后继续等待其他供应商；采购截单或询价到期后统一比价。" : "接单后系统会把确认结果回传 ERP，并沿用订单交期。"}</span>
             </div>
           </div>
-          <div className="workflow-inline-fields">
-            <input
-              placeholder="交货日期，如 2026-06-10"
-              disabled={!canReply}
-              value={deliveryDate}
-              onChange={(event) => setDeliveryDate(event.target.value)}
-            />
-            <input
-              inputMode="numeric"
-              placeholder="工期天数"
-              disabled={!canReply}
-              value={deliveryDays}
-              onChange={(event) => setDeliveryDays(event.target.value)}
-            />
-            {requiresPrice ? (
+          {requiresPrice ? (
+            <>
+              <div className="workflow-supplier-summary">
+                <strong>要求交期</strong>
+                <span>{formatDateTime(orderDeliveryDate(order)) ?? text(orderDeliveryDate(order), "ERP 未返回")}</span>
+              </div>
+              <div className="workflow-inline-fields single">
               <input
                 inputMode="decimal"
                 placeholder={lineTotal > 0 ? `最终报价，默认 ${lineTotal}` : "最终报价"}
@@ -818,8 +845,14 @@ export function SupplierOrderSessionPanel({
                 value={finalPrice}
                 onChange={(event) => setFinalPrice(event.target.value)}
               />
-            ) : null}
-          </div>
+              </div>
+            </>
+          ) : (
+            <div className="workflow-supplier-summary">
+              <strong>订单交期</strong>
+              <span>{formatDateTime(orderDeliveryDate(order)) ?? text(orderDeliveryDate(order), "ERP 未返回")}</span>
+            </div>
+          )}
           <input
             className="workflow-full-input"
             placeholder="备注"

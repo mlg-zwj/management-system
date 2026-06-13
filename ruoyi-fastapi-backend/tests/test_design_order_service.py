@@ -248,6 +248,47 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(result.rows[0]["statusLabel"], "拆单分组")
 
+    def test_serialize_design_order_row_exposes_design_todo_flags(self):
+        row = {
+            "id": 88,
+            "request_no": "PR20260611192011",
+            "status": 0,
+            "approval_status": "design_pending",
+            "mold_no": "M260013.P3",
+            "source_type": "steel",
+            "change_reason_type": None,
+            "change_reason_sub_type": None,
+            "detail_count": 2,
+            "idle_covered_count": 0,
+            "total_amount": 0,
+            "created_at": datetime(2026, 6, 11, 19, 20),
+            "split_group_count": 0,
+            "supplier_decision_done": False,
+            "purchase_order_count": 0,
+            "accepted_order_count": 0,
+            "delivery_count": 0,
+            "arrival_count": 0,
+            "inbound_count": 0,
+            "current_stage_code": "approval_confirm",
+            "stage_snapshot": {
+                "currentStageCode": "approval_confirm",
+                "nodes": [
+                    {"code": "upload_import", "label": "上传导入", "status": "completed", "completed": True},
+                    {"code": "approval_confirm", "label": "审批确认", "status": "current", "completed": False},
+                ],
+            },
+        }
+
+        result = DesignOrderService._serialize_design_order_row(row)
+        self.assertEqual(result["approvalStatus"], "design_pending")
+        self.assertEqual(result["currentStageCode"], "approval_confirm")
+        self.assertTrue(result["canDesignApprove"])
+
+        result_after_transfer = DesignOrderService._serialize_design_order_row(
+            {**row, "approval_status": "pending"}
+        )
+        self.assertFalse(result_after_transfer["canDesignApprove"])
+
     async def test_get_design_order_detail_services_uses_persisted_min_progress_over_live_max_progress(self):
         header_row = {
             "id": 18,

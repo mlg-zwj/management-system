@@ -20,9 +20,6 @@ import {
 } from "lucide-react";
 import {
   createSession,
-  ensureBuyerResidentSession,
-  ensureRoleResidentSession,
-  ensureSupplierResidentSession,
   getErpContext,
   importProductionMoldZip,
   listSupplierOrders,
@@ -31,7 +28,6 @@ import {
   type ErpContext,
   type ErpRoleResident,
   type ProcurementOrderAssignment,
-  type SessionResponse,
 } from "@/lib/api";
 import {
   EMBEDDED_HOST_EVENT,
@@ -99,6 +95,8 @@ function localRoleResident(
 }
 
 const DEFAULT_BUYER_ROLE_RESIDENT = localRoleResident("purchase_user", "采购人员", "采购人员常驻会话", true);
+const SUPPLIER_ROLE_RESIDENT = localRoleResident("supplier", "供应商", "供应商待办工作台", true);
+const PAUSED_ROLE_RESIDENT_KEYS = new Set(["warehouse", "warehouse_user", "warehouse-user"]);
 
 const LOCAL_ADMIN_ROLE_RESIDENTS: ErpRoleResident[] = [
   localRoleResident("purchase_user", "采购人员", "采购人员常驻会话", true),
@@ -107,7 +105,6 @@ const LOCAL_ADMIN_ROLE_RESIDENTS: ErpRoleResident[] = [
   localRoleResident("production_planner", "排产人员", "排产人员常驻会话"),
   localRoleResident("design_user", "设计人员", "设计人员常驻会话"),
   localRoleResident("design_manager", "设计主管", "设计主管常驻会话"),
-  localRoleResident("warehouse_user", "仓库人员", "仓库人员常驻会话"),
   localRoleResident("supplier", "供应商", "供应商常驻会话"),
   localRoleResident("processor", "加工方", "加工方常驻会话"),
   localRoleResident("quality_user", "品质人员", "品质人员常驻会话"),
@@ -196,8 +193,8 @@ function roleLongTermTitle(role: Pick<EntryRoleResident, "label" | "title"> | nu
   return `${role.label}长期对话`;
 }
 
-function isBuyerResidentKey(roleKey: string) {
-  return roleKey === "buyer" || roleKey === "purchase_user";
+function isPausedRoleResidentKey(roleKey: string) {
+  return PAUSED_ROLE_RESIDENT_KEYS.has(roleKey.trim().toLowerCase());
 }
 
 function readEntryRoleResident(): EntryRoleResident | null {
@@ -211,13 +208,16 @@ function readEntryRoleResident(): EntryRoleResident | null {
   if (!key) {
     return null;
   }
+  if (isPausedRoleResidentKey(key)) {
+    return null;
+  }
   const label = getQueryText(params.get("roleLabel") ?? params.get("label")) || roleResidentLabel(key);
   const title = getQueryText(params.get("roleTitle") ?? params.get("title")) || `${label}常驻会话`;
   return { key, label, title };
 }
 
-function roleResidentSessionPath(sessionId: string, role: Pick<ErpRoleResident, "key" | "label" | "title">) {
-  const path = withEmbeddedErpParams(`/session/${sessionId}`);
+function roleResidentTodoPath(role: Pick<ErpRoleResident, "key" | "label" | "title">, orderId?: string | null) {
+  const path = withEmbeddedErpParams("/todo");
   if (typeof window === "undefined") {
     return path;
   }
@@ -225,20 +225,9 @@ function roleResidentSessionPath(sessionId: string, role: Pick<ErpRoleResident, 
   url.searchParams.set("roleResident", role.key);
   url.searchParams.set("roleLabel", role.label);
   url.searchParams.set("roleTitle", role.title);
-  return `${url.pathname}${url.search}${url.hash}`;
-}
-
-function supplierResidentSessionPath(sessionId: string, orderId?: string | null) {
-  const path = roleResidentSessionPath(sessionId, {
-    key: "supplier",
-    label: "供应商",
-    title: "供应商常驻会话",
-  });
-  if (!orderId || typeof window === "undefined") {
-    return path;
+  if (orderId) {
+    url.searchParams.set("supplierOrderId", orderId);
   }
-  const url = new URL(path, window.location.origin);
-  url.searchParams.set("supplierOrderId", orderId);
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
@@ -297,13 +286,13 @@ function supplierOrderHomeSections(orders: ProcurementOrderAssignment[]) {
     {
       key: "quote",
       title: "询价报价",
-      hint: "需要填写报价和预计交期",
+      hint: "需要填写报价，交期按订单要求",
       orders: orders.filter(orderRequiresPrice),
     },
     {
       key: "acceptance",
       title: "接单确认",
-      hint: "ERP 已带价，只确认是否接单和交期",
+      hint: "ERP 已带价，只确认是否接单",
       orders: orders.filter((order) => !orderRequiresPrice(order)),
     },
   ].filter((section) => section.orders.length > 0);
@@ -428,6 +417,9 @@ export default function ChatPage() {
     if (!key) {
       return null;
     }
+    if (isPausedRoleResidentKey(key)) {
+      return null;
+    }
     const label = getQueryText(searchParams.get("roleLabel") ?? searchParams.get("label")) || roleResidentLabel(key);
     const title = getQueryText(searchParams.get("roleTitle") ?? searchParams.get("title")) || `${label}常驻会话`;
     return { key, label, title };
@@ -462,14 +454,16 @@ export default function ChatPage() {
     : roleLabel(user?.role);
   const isAdminActor = user?.role === "admin" || erpContext?.displayRole === "admin";
   const roleResidents = useMemo(
-    () =>
-      isErpEmbedded
+    () => {
+      const residents = isErpEmbedded
         ? erpContext?.availableRoleResidents ?? []
         : user?.role === "admin"
           ? LOCAL_ADMIN_ROLE_RESIDENTS
           : user?.role === "buyer"
             ? [DEFAULT_BUYER_ROLE_RESIDENT]
-            : [],
+            : [];
+      return residents.filter((role) => !isPausedRoleResidentKey(role.key));
+    },
     [erpContext?.availableRoleResidents, isErpEmbedded, user?.role],
   );
   const primaryRoleResident = useMemo(
@@ -478,6 +472,9 @@ export default function ChatPage() {
   );
   const requestedRoleResident = useMemo(() => {
     if (!requestedRoleKey) {
+      return null;
+    }
+    if (isPausedRoleResidentKey(requestedRoleKey)) {
       return null;
     }
     const matchedRole = roleResidents.find((role) => role.key === requestedRoleKey);
@@ -525,13 +522,11 @@ export default function ChatPage() {
   const [moldZipUploading, setMoldZipUploading] = useState(false);
   const [designSheetType, setDesignSheetType] = useState<DesignUploadSheetType>("hardware");
   const [supplierOrders, setSupplierOrders] = useState<ProcurementOrderAssignment[]>([]);
-  const [residentSession, setResidentSession] = useState<SessionResponse | null>(null);
   const [orderPickerOpen, setOrderPickerOpen] = useState(false);
   const [ordersLoading, setOrdersLoading] = useState(false);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const hasActionCredential = isErpEmbedded ? Boolean(erpToken || erpHandoff) : Boolean(user);
-  const todoLaunchRef = useRef("");
   const acceptedSupplierOrders = supplierOrders.filter((item) => item.status === "accepted");
   const supplierOrderSections = useMemo(
     () => supplierOrderHomeSections(supplierOrders),
@@ -809,117 +804,39 @@ export default function ChatPage() {
     if (!requireActionCredential()) {
       return;
     }
-    setBusy(true);
     setStatus("正在打开供应商待办工作台");
-    try {
-      const resident = residentSession ?? await ensureSupplierResidentSession();
-      setResidentSession(resident);
-      setSessionId(resident.session_id);
-      addSession({
-        sessionId: resident.session_id,
-        title: resident.title ?? "供应商常驻会话",
-        roleResidentKey: "supplier",
-        conversationKind: "todo",
-      });
-      router.push(supplierResidentSessionPath(resident.session_id, order?.id ?? null));
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : "供应商待办工作台打开失败。");
-    } finally {
-      setBusy(false);
-    }
+    router.push(roleResidentTodoPath(SUPPLIER_ROLE_RESIDENT, order?.id ?? null));
   }
 
   function openResidentSessionFromButton(order?: ProcurementOrderAssignment) {
     void openResidentSession(order);
   }
 
-  async function openPrimaryRoleResidentSession() {
-    if (!primaryRoleResident) {
-      setStatus("当前 ERP 身份没有可进入的角色待办工作台。");
-      return;
-    }
-    await openRoleResidentSession(primaryRoleResident.key, primaryRoleResident.label);
-  }
-
-  async function openRoleResidentSession(roleKey: string, label: string, replace = false) {
-    if (busy) {
-      return;
-    }
-    if (!requireActionCredential()) {
-      return;
-    }
-    setBusy(true);
-    setStatus(`正在打开${label}待办工作台`);
-    try {
-      const resident =
-        isBuyerResidentKey(roleKey)
-          ? await ensureBuyerResidentSession()
-          : await ensureRoleResidentSession(roleKey);
-      setSessionId(resident.session_id);
-      addSession({
-        sessionId: resident.session_id,
-        title: resident.title ?? `${label}待办工作台`,
-        roleResidentKey: roleKey,
-        conversationKind: "todo",
-      });
-      const nextPath = roleResidentSessionPath(resident.session_id, {
-        key: roleKey,
-        label,
-        title: resident.title ?? `${label}待办工作台`,
-      });
-      if (replace) {
-        router.replace(nextPath);
-      } else {
-        router.push(nextPath);
-      }
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : `${label}待办工作台读取失败。`);
-    } finally {
-      setBusy(false);
-    }
-  }
-
   useEffect(() => {
-    if (chatEntryMode !== "todo" || !shouldAutoOpenTodo || !ready || busy) {
+    if (chatEntryMode !== "todo" || !authReady) {
       return;
     }
     if (isErpEmbedded && !erpContext) {
       return;
     }
-    const launchRoleKey = isSupplier ? "supplier" : activeRoleResident?.key ?? "";
-    const launchKey = `${erpToken || erpHandoff || user?.id || "anonymous"}:${launchRoleKey}`;
-    if (!launchRoleKey || todoLaunchRef.current === launchKey) {
-      if (!launchRoleKey && isAdminActor) {
-        setStatus("请选择一个角色待办工作台进入。");
-      }
+    const targetRole = isSupplier ? SUPPLIER_ROLE_RESIDENT : activeRoleResident;
+    if (!targetRole) {
+      router.replace(withEmbeddedErpParams("/todo"));
       return;
     }
-    if (!hasActionCredential) {
-      setStatus("等待 ERP 登录身份；收到身份后再打开待办工作台。");
-      return;
-    }
-    todoLaunchRef.current = launchKey;
-    if (isSupplier) {
-      void openResidentSession();
-      return;
-    }
-    if (activeRoleResident) {
-      void openRoleResidentSession(activeRoleResident.key, activeRoleResident.label, true);
-    }
+    router.replace(roleResidentTodoPath({
+      key: targetRole.key,
+      label: targetRole.label,
+      title: `${targetRole.label}待办工作台`,
+    }));
   }, [
     activeRoleResident,
-    busy,
+    authReady,
     chatEntryMode,
     erpContext,
-    erpHandoff,
-    erpToken,
-    hasActionCredential,
-    isAdminActor,
     isErpEmbedded,
     isSupplier,
-    ready,
-    shouldAutoOpenTodo,
-    user?.id,
+    router,
   ]);
 
   function handleAttachClick() {
@@ -960,9 +877,7 @@ export default function ChatPage() {
   const roleEntryMode = chatEntryMode === "todo" ? "todo" : "new";
   const roleEntryResident = requestedRoleResident ?? activeRoleResident ?? primaryRoleResident;
   const roleEntryGuidance =
-    roleEntryMode === "todo"
-      ? `这里会集中展示${activeRoleResident?.label ?? "当前角色"}需要处理的任务。需要处理当前事项时，点击下方按钮进入待办工作台；没有待办时，可以回到新对话继续咨询。`
-      : designUploadEnabled
+    designUploadEnabled
         ? "你可以直接上传五金或钢料料单，也可以先输入设计说明、模号或采购需求。我会帮你整理明细，并在需要时引导你确认后提交 ERP。"
         : `你可以直接输入${activeRoleResident?.label ?? "当前角色"}相关问题，我会按当前角色职责整理查询、风险和下一步建议。`;
   const roleEntryComposerNeedsActionCredential = Boolean(designUploadEnabled && selectedFile);
@@ -1166,7 +1081,7 @@ export default function ChatPage() {
           <section
             className="role-entry-workbench"
             data-layout={activeRoleWorkbench.layout}
-            data-mode={roleEntryMode}
+            data-mode="new"
           >
             <div className="role-entry-guidance">
               <div className="role-entry-guidance-avatar">
@@ -1177,43 +1092,7 @@ export default function ChatPage() {
               </div>
             </div>
 
-            {roleEntryMode === "todo" ? (
-              <div className="role-entry-actions">
-                {isAdminActor && !requestedRoleResident ? (
-                  roleResidents.map((role) => {
-                    const capability = residentCapabilities(role);
-                    const workbench = roleWorkbenchForRole(role.key, capability, role.label);
-                    return (
-                      <button
-                        className="workflow-secondary-button"
-                        disabled={busy || !hasActionCredential}
-                        key={role.key}
-                        type="button"
-                        onClick={() => void openRoleResidentSession(role.key, role.label)}
-                      >
-                        {busy ? <Loader2 className="spin" size={16} /> : <ClipboardList size={16} />}
-                        <span>{workbench.primaryTaskLabel}</span>
-                      </button>
-                    );
-                  })
-                ) : (
-                  <button
-                    className="workflow-primary-button"
-                    disabled={busy || !roleEntryResident || !hasActionCredential}
-                    type="button"
-                    onClick={() =>
-                      roleEntryResident
-                        ? void openRoleResidentSession(roleEntryResident.key, roleEntryResident.label)
-                        : void openPrimaryRoleResidentSession()
-                    }
-                  >
-                    {busy ? <Loader2 className="spin" size={16} /> : <ClipboardList size={16} />}
-                    <span>{roleEntryResident ? activeRoleWorkbench.primaryTaskLabel : "暂无角色待办"}</span>
-                  </button>
-                )}
-              </div>
-            ) : (
-              <form
+            <form
                 className="gemini-composer role-entry-composer"
                 onSubmit={(event) => {
                   event.preventDefault();
@@ -1332,7 +1211,6 @@ export default function ChatPage() {
                   </div>
                 </div>
               </form>
-            )}
           </section>
         )}
         {status ? <div className="new-chat-status">{status}</div> : null}

@@ -29,6 +29,30 @@ YYYY-MM-DD-中文主题.md
 
 `docs/learning/` 是个人学习笔记目录，已加入 git 排除，不再作为正式项目文档维护。
 
+## 文档状态
+
+| 文档或目录 | 状态 | 使用方式 |
+|---|---|---|
+| [reference/AI_AGENT_GUIDE.md](reference/AI_AGENT_GUIDE.md) | 当前入口 | AI 新会话优先阅读，用于判断该读哪些文档。 |
+| [reference/PROJECT_FLOW_ARCHITECTURE.md](reference/PROJECT_FLOW_ARCHITECTURE.md) | 当前权威 | 当前项目定位、ERP/Agent 边界、流程状态机和新功能开发规范。 |
+| [reference/ROLE_CAPABILITY_MATRIX.md](reference/ROLE_CAPABILITY_MATRIX.md) | 当前权威 | 当前角色开放、试运行、暂停和预留能力，以这里为角色边界主依据。 |
+| [reference/api](reference/api) | 当前契约 | ERP 调 Agent、Agent 回调 ERP、query skill、action skill 和 debug 接口的长期契约。 |
+| [events](events/README.md) | 历史证据 | 说明某次为什么改、怎么改、验证过什么；不能替代当前代码和 reference。 |
+| [archive](archive/README.md) | 已归档 | 旧 README、旧接口和已废弃 demo，只能追溯背景。 |
+| `docs/learning/` | 个人学习笔记 | 不作为正式项目文档维护，不作为当前实现依据。 |
+
+## 遗留或仅参考文档
+
+以下内容容易误导后续 AI，需要按状态使用：
+
+| 文档 | 状态 | 说明 |
+|---|---|---|
+| [archive/2026-06-04-interface-doc-archive.md](archive/2026-06-04-interface-doc-archive.md) | 已废弃 | 临时 demo 接口文档，当前不再由 Agent 编排 ERP 上传、审批、拆单、决策和订单生成。 |
+| [archive/2026-06-04-platform1-readme-new-archive.md](archive/2026-06-04-platform1-readme-new-archive.md) | 已归档 | 旧版 README 草稿，不作为当前启动、部署或架构依据。 |
+| [events/2026-06-08/2026-06-08-供应商报价后自动提交方案撤回记录.md](events/2026-06-08/2026-06-08-供应商报价后自动提交方案撤回记录.md) | 已撤回方案 | 供应商提交报价后不再立即提交 ERP，比价由采购截单或到期统一触发。 |
+| [events/2026-06-04/2026-06-04-ai-conversation-interaction-merge-notes.md](events/2026-06-04/2026-06-04-ai-conversation-interaction-merge-notes.md) | 历史吸收记录 | 只用于理解从 ERP 旧 AI 对话吸收了哪些交互，不代表当前正式页面内容。 |
+| [events/2026-06-11/2026-06-11-仓库AI对话查询修改报告.md](events/2026-06-11/2026-06-11-仓库AI对话查询修改报告.md) | 历史修改记录 | 仓库角色当前在角色矩阵里仍属于暂停/预留边界，不能据此默认开放仓库工作台能力。 |
+
 ## 当前推荐阅读顺序
 
 1. [AI_AGENT_GUIDE.md](reference/AI_AGENT_GUIDE.md)：AI 新会话文档向导、经验区入口和按任务选文档的方法。

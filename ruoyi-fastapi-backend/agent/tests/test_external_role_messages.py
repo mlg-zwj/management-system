@@ -71,6 +71,14 @@ class _FakeSessionState:
         self.snapshots[snapshot.id] = snapshot
         return snapshot
 
+    async def find_supplier_resident_sessions_by_partner_id(self, partner_id: int) -> list[SessionSnapshot]:
+        return [
+            snapshot
+            for snapshot in self.snapshots.values()
+            if snapshot.state.get("sessionKind") == "supplier_resident"
+            and snapshot.state.get("erpPartnerId") == partner_id
+        ]
+
     async def patch_state(self, session_id: Any, patch: dict[str, Any]) -> SessionSnapshot:
         snapshot = self.snapshots[UUID(str(session_id))]
         updated = SessionSnapshot(
@@ -181,3 +189,48 @@ def test_procurement_supplier_notify_publishes_role_proactive_event() -> None:
     ]
     assert event_store.events[1].payload["topic"] == "award_received"
     assert event_store.events[1].payload["roleProfile"]["key"] == "supplier"
+
+
+def test_procurement_supplier_notify_falls_back_to_erp_partner_session() -> None:
+    session_state = _FakeSessionState()
+    event_store = _FakeEventStore()
+    supplier_user_id = uuid4()
+    resident = SessionSnapshot(
+        id=uuid4(),
+        user_id=supplier_user_id,
+        title="供应商常驻会话",
+        state={
+            "status": "supplier_resident_idle",
+            "sessionKind": "supplier_resident",
+            "roleResidentKey": "supplier",
+            "erpPartnerId": 9001,
+            "messages": [],
+        },
+    )
+    session_state.snapshots[resident.id] = resident
+
+    _run(
+        _notify_supplier_resident_sessions(
+            session_state=session_state,  # type: ignore[arg-type]
+            event_store=event_store,  # type: ignore[arg-type]
+            assignments=[
+                {
+                    "id": "assignment-partner",
+                    "status": "published",
+                    "payload": {
+                        "requiresPrice": False,
+                        "orderNo": "PO-PARTNER",
+                        "details": [{"line": 1}],
+                        "supplier": {
+                            "partnerId": 9001,
+                            "supplierName": "青岛韩跃金属制品有限公司",
+                        },
+                    },
+                }
+            ],
+        )
+    )
+
+    assert session_state.supplier_user_ids == []
+    assert session_state.patches[-1]["supplier_orders"][0]["id"] == "assignment-partner"
+    assert event_store.events[-1].type == "workflow.supplier.order_received"

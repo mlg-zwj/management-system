@@ -25,13 +25,17 @@ import {
   readLocalSettings,
   type LocalSettings,
 } from "@/lib/localSettings";
-import { ApiError, deleteSession as deleteBackendSession, getRoleQueueSummary } from "@/lib/api";
+import {
+  ApiError,
+  deleteSession as deleteBackendSession,
+  getRoleQueueSummary,
+} from "@/lib/api";
 import { withEmbeddedErpParams } from "@/lib/auth";
 import { t, term } from "@/lib/localization";
 import { isSessionWithinRetention } from "@/lib/settingsBehavior";
 import { useSessionStore } from "@/stores/session";
 
-type ChatEntry = "todo" | "new";
+type ChatEntry = "new";
 
 const roleParamKeys = ["roleResident", "aiRole", "roleKey", "roleLabel", "roleTitle"];
 const embeddedParamKeys = ["embedded", "handoff", "erpHandoff"];
@@ -183,6 +187,7 @@ export function AppSidebar() {
   const searchParams = useSearchParams();
   const sessions = useSessionStore((state) => state.sessions);
   const removeSession = useSessionStore((state) => state.removeSession);
+  const syncSessionStatus = useSessionStore((state) => state.syncSessionStatus);
   const toggleSessionPinned = useSessionStore((state) => state.toggleSessionPinned);
   const sessionActionsRef = useRef<HTMLDivElement | null>(null);
   const [collapsed, setCollapsed] = useState(false);
@@ -200,16 +205,21 @@ export function AppSidebar() {
     [searchParams],
   );
   const currentChatEntry = (searchParams.get("entry") ?? "").trim().toLowerCase();
+  const activeSessionId = activeSessionIdFromPath(pathname);
+  const activeSession = activeSessionId
+    ? sessions.find((session) => session.sessionId === activeSessionId)
+    : null;
+  const activeSessionIsTodo = activeSession ? isTodoSession(activeSession) : false;
   const queueRefreshKey = useMemo(
     () =>
       sessions
         .filter((session) => !roleResidentKey || session.roleResidentKey === roleResidentKey)
-        .map((session) => `${session.sessionId}:${session.updatedAt}:${session.status ?? ""}`)
+        .map((session) => `${session.sessionId}:${session.updatedAt}:${session.status ?? ""}:${session.hasUnread ? "1" : "0"}`)
         .join("|"),
     [roleResidentKey, sessions],
   );
   const visibleMenuItems = [
-    { entry: "todo" as const, href: chatEntryHref("todo"), label: "待办对话", icon: ClipboardList },
+    { entry: "todo" as const, href: todoHref(), label: "待办事项", icon: ClipboardList },
     { entry: "new" as const, href: chatEntryHref("new"), label: "新对话", icon: MessageSquarePlus },
   ];
 
@@ -219,7 +229,13 @@ export function AppSidebar() {
   }
 
   function chatEntryHref(entry: ChatEntry) {
-    return embeddedHref(`/chat?entry=${entry}`);
+    const url = new URL("/chat", "http://localhost");
+    url.searchParams.set("entry", entry);
+    return embeddedHref(`${url.pathname}${url.search}`);
+  }
+
+  function todoHref() {
+    return embeddedHref("/todo");
   }
 
   function closeSessionActions() {
@@ -373,8 +389,10 @@ export function AppSidebar() {
         {visibleMenuItems.map((item) => {
           const Icon = item.icon;
           const active =
-            pathname === "/chat" &&
-            (currentChatEntry === item.entry || (!currentChatEntry && item.entry === "new"));
+            item.entry === "todo"
+              ? pathname === "/todo" || (pathname === "/chat" && currentChatEntry === item.entry) || activeSessionIsTodo
+              : pathname === "/chat" &&
+                (currentChatEntry === item.entry || (!currentChatEntry && item.entry === "new"));
           return (
             <Link
               className="sidebar-link"
@@ -410,11 +428,12 @@ export function AppSidebar() {
                     const isConfirmingDelete = confirmDeleteSessionId === session.sessionId;
                     const isDeleting = deletingSessionId === session.sessionId;
                     const displayTitle = session.title || t(localSettings, "新对话");
+                    const hasUnread = Boolean(session.hasUnread && !isActive);
                     return (
                       <div
                         className="sidebar-session-item"
                         data-active={isActive}
-                        data-attention="false"
+                        data-attention={hasUnread ? "true" : "false"}
                         data-menu-open={isMenuOpen}
                         data-pinned={session.pinnedAt ? "true" : "false"}
                         key={session.sessionId}
@@ -423,13 +442,21 @@ export function AppSidebar() {
                           className="sidebar-session"
                           href={sessionHref(session, embeddedHref)}
                           title={displayTitle}
-                          onClick={closeSessionActions}
+                          onClick={() => {
+                            syncSessionStatus(session.sessionId, { hasUnread: false });
+                            closeSessionActions();
+                          }}
                         >
                           <span className="sidebar-session-title">
                             {session.pinnedAt ? <Pin size={14} /> : null}
                             <span>{displayTitle}</span>
                           </span>
                           <span className="sidebar-session-meta">
+                            {hasUnread ? (
+                              <span className="sidebar-session-indicator" data-kind="unread" aria-hidden="true">
+                                <i className="sidebar-session-indicator-dot" />
+                              </span>
+                            ) : null}
                             <span className="sidebar-session-time">
                               {formatRelativeTime(session.updatedAt, localSettings)}
                             </span>

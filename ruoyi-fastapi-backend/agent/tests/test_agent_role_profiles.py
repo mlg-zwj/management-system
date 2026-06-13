@@ -29,6 +29,19 @@ def test_role_profile_payload_exposes_capabilities_and_template_metadata() -> No
     assert payload["templateVersion"] == "role-profile-v1"
 
 
+def test_purchase_manager_profile_syncs_buyer_capabilities_with_extra_approval() -> None:
+    buyer_payload = role_profile_payload("purchase_user")
+    manager_payload = role_profile_payload("purchase_manager")
+
+    assert buyer_payload is not None
+    assert manager_payload is not None
+    assert manager_payload["capabilities"]["buyerTasks"] is True
+    assert manager_payload["capabilities"]["approvalProfile"] == "purchase_manager"
+    assert set(buyer_payload["allowedSkills"]).issubset(set(manager_payload["allowedSkills"]))
+    assert set(buyer_payload["proactiveTopics"]).issubset(set(manager_payload["proactiveTopics"]))
+    assert manager_payload["workbenchLayout"] == "buyer_manager_board"
+
+
 def test_aliases_resolve_to_canonical_role_profile() -> None:
     assert role_profile_for_key("buyer").key == "purchase_user"  # type: ignore[union-attr]
     assert role_profile_for_key("design_approver").key == "design_manager"  # type: ignore[union-attr]
@@ -126,6 +139,7 @@ def test_role_prompt_includes_active_role_and_allowed_skills() -> None:
     )
 
     assert "当前 activeRole：purchase_manager" in prompt
+    assert "前端能力：approvalProfile=purchase_manager, buyerTasks, proactiveConversation" in prompt
     assert "procurement_action.dispatch_quote" in prompt
     assert "一次回复只扮演这一个角色" in prompt
 
