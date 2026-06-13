@@ -664,6 +664,9 @@ const schedulingViewRoutes = {
   exception_report: {
     title: "异常上报",
     path: "/abnormal/report/index",
+  urgent_order: {
+    title: "紧急插单",
+    path: "/scheduling-embed/urgent-order",
   },
 };
 const roleActionList = computed(() => roleActionProfiles[roleResidentQuery.value.roleResident] || []);
@@ -1386,6 +1389,7 @@ function openAgentSchedulingView(payload) {
   }
   query.fromAgent = "1";
   if (view === "gantt" || view === "machine_schedule") {
+  if (view !== "outsource_batch" && view !== "urgent_order") {
     query.readOnly = "1";
   }
   if (view === "exception_report") {
@@ -1395,6 +1399,10 @@ function openAgentSchedulingView(payload) {
   }
   if (view === "outsource_batch") {
     query.modal = "outsource-batch";
+    query.modal_only = "1";
+  }
+  if (view === "urgent_order") {
+    query.modal = "urgent-order";
     query.modal_only = "1";
   }
   if (view === "machine_schedule") {
@@ -1421,6 +1429,7 @@ function openAgentSchedulingView(payload) {
     modalOnly: view === "outsource_batch" || view === "exception_report",
     variant: view,
     width: view === "exception_report" ? "1260px" : "",
+    modalOnly: view === "outsource_batch" || view === "urgent_order",
   };
 }
 

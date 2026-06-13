@@ -7,10 +7,16 @@
 - 用户询问待排产、已排产、延期、生产中等排产订单列表。
 - 用户询问某个工单下有哪些零件。
 - 用户询问某个工单或零件的工序、工时、工艺路线。
+- 用户要求给某个工单或零件生成预排产方案。
+- 用户说“这个工单进行排产”“开始排产”“安排排产”时，按生成预排产方案处理，后续仍需人工确认才可正式写入。
+- 用户要求查看刚才或指定会话的预排产结果。
 - 用户询问某台设备、机台、资源的排程。
 - 用户要求给指定工单生成预排产方案。
 - 用户要求默认全部工单生成预排产方案。
 - 用户要求查看指定预排产会话的结果。
+- 用户要求查看预排产方案里的委外建议。
+- 用户要求查询某道工序的委外候选供应商。
+- 用户要求预览工艺调整或路线调整影响。
 
 不要调用的场景：
 
@@ -95,12 +101,73 @@
 }
 ```
 
+```json
+{
+  "name": "scheduling_query",
+  "arguments": {
+    "query": "WO202606120004 这个工单进行排产",
+    "intent": "preplan_preview",
+    "filters": {
+      "order": "WO202606120004"
+    }
+  }
+}
+```
+
+```json
+{
+  "name": "scheduling_query",
+  "arguments": {
+    "query": "查看刚才预排产方案里的委外建议",
+    "intent": "outsource_suggestions",
+    "filters": {
+      "preplanSessionId": "PP-20260611-001"
+    }
+  }
+}
+```
+
+```json
+{
+  "name": "scheduling_query",
+  "arguments": {
+    "query": "查看热处理委外候选供应商",
+    "intent": "outsource_suppliers",
+    "filters": {
+      "order": "WO202606110001",
+      "part": "M250238-P4-UB-07",
+      "operation": "热处理"
+    }
+  }
+}
+```
+
+```json
+{
+  "name": "scheduling_query",
+  "arguments": {
+    "query": "预览 WO202606110001 的热处理工艺调整到 HT-02",
+    "intent": "route_adjustment_preview",
+    "filters": {
+      "order": "WO202606110001",
+      "part": "M250238-P4-UB-07",
+      "operation": "热处理",
+      "targetResource": "HT-02"
+    }
+  }
+}
+```
+
 字段说明：
 
-- `intent`: 只能是 `list_orders`、`order_parts`、`part_operations`、`machine_schedule`、`preplan_preview`、`preplan_result`。
+- `intent`: 只能是 `list_orders`、`order_parts`、`part_operations`、`machine_schedule`、`preplan_preview`、`preplan_result`、`outsource_suggestions`、`outsource_suppliers`、`route_adjustment_preview`。
 - `filters.order`: 工单号，例如 `WO202606110001`。
 - `filters.part`: 零件号或排产系统返回的零件 `name`。
+- `filters.preplanSessionId`: 预排产会话 ID，用于读取指定预排产结果。
 - `filters.machine`: 设备/机台/资源名称。
-- `filters.preplanSessionId`: 预排产会话号。
+- `filters.operation`: 工序名称，用于查询委外候选供应商。
+- `filters.targetResource`: 工艺调整目标设备/资源。
 
 `preplan_preview` 会在排产系统生成预排产会话，属于低风险预排产动作；不允许正式排产、委外下达、重排、退回、取消、工艺调整应用或甘特落库。
+`outsource_suggestions` 和 `outsource_suppliers` 只展示建议和候选，不执行委外写入。
+`route_adjustment_preview` 只做影响预览；应用调整必须通过后端高风险确认卡 `scheduling.route_adjustment.apply`。

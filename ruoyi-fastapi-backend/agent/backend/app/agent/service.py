@@ -46,6 +46,7 @@ from backend.app.agent.skills import (
     run_procurement_approval_query,
     run_procurement_action_skill,
     run_procurement_query_skill,
+    run_scheduling_action_skill,
     run_purchase_approval_action,
     run_purchase_approval_query,
     run_scheduling_query_skill,
@@ -322,6 +323,10 @@ SCHEDULING_QUERY_KEYWORDS = (
     "机台",
     "设备",
     "甘特",
+    "工艺调整",
+    "路线调整",
+    "委外建议",
+    "委外供应商",
     "产能",
     "生产计划",
     "APS",
@@ -331,12 +336,9 @@ SCHEDULING_QUERY_KEYWORDS = (
 SCHEDULING_WRITE_KEYWORDS = (
     "正式排产",
     "批量排产",
-    "委外",
-    "外协",
     "下达",
     "落库",
     "formal schedule",
-    "outsource",
 )
 SCHEDULING_TEXT_CONFIRM_KEYWORDS = (
     "确认",
@@ -348,7 +350,7 @@ SCHEDULING_TEXT_CONFIRM_KEYWORDS = (
     "approved",
 )
 SCHEDULING_ORDER_CODE_RE = re.compile(
-    r"(?<![A-Za-z0-9_.-])WO[A-Za-z0-9_.-]{4,}(?![A-Za-z0-9_.-])",
+    r"(?<![A-Za-z0-9_.-])(?:WO[A-Za-z0-9_.-]{4,}|\d{4,}-[A-Za-z]\d+)(?![A-Za-z0-9_.-])",
     re.I,
 )
 SCHEDULING_PREPLAN_SESSION_RE = re.compile(
@@ -535,6 +537,7 @@ class AgentService:
                     "intent": intent,
                     "filters": self._scheduling_filters_from_text(clean_content, context=context),
                 },
+                bearer_token=bearer_token,
             )
         if active_role_key == "production_planner":
             return await self._assistant_only(
@@ -621,6 +624,7 @@ class AgentService:
                 snapshot=snapshot,
                 trace_id=trace_id,
                 content=clean_content,
+                bearer_token=bearer_token,
                 routed_query=skill_decision.query,
                 routed_payload=skill_decision.payload or {},
             )
@@ -1159,12 +1163,18 @@ class AgentService:
         snapshot: SessionSnapshot,
         trace_id: str,
         content: str,
+        bearer_token: str | None,
         routed_query: str | None = None,
         routed_payload: dict[str, Any] | None = None,
     ) -> AgentMessageResponse:
         structured_payload = routed_payload if isinstance(routed_payload, dict) else {}
         structured_filters = structured_payload.get("filters")
         structured_filters = structured_filters if isinstance(structured_filters, dict) else {}
+        structured_filters = self._scheduling_filters_from_state(
+            snapshot,
+            intent=str(structured_payload.get("intent") or ""),
+            filters=structured_filters,
+        )
         query = (routed_query or "").strip()
         intent = str(structured_payload.get("intent") or "") or self._infer_scheduling_query_intent(content)
         context = self._scheduling_context(snapshot)
@@ -1222,16 +1232,18 @@ class AgentService:
             trace_id=trace_id,
             payload={"query": query, "payload": structured_payload},
         )
+        workflow_token = self._procurement_token(bearer_token, settings.scheduling_api_token)
         result = await asyncio.to_thread(
             run_scheduling_query_skill,
             base_url=settings.scheduling_base_url.strip(),
-            token=settings.scheduling_api_token.strip(),
+            token=workflow_token,
             question=content,
             query=query,
             intent=intent or None,
             filters=structured_filters,
-            timeout=(
-                settings.scheduling_write_timeout_seconds
+            timeout=settings.scheduling_timeout_seconds,
+            write_timeout=(
+                getattr(settings, "scheduling_write_timeout_seconds", settings.scheduling_timeout_seconds)
                 if intent == "preplan_preview"
                 else settings.scheduling_timeout_seconds
             ),
@@ -1309,6 +1321,320 @@ class AgentService:
                 content=str(payload.get("query") or "生成预排产方案"),
                 routed_query=str(payload.get("query") or ""),
                 routed_payload={"intent": "preplan_preview", "filters": filters},
+                bearer_token=None,
+            )
+        if action_type == "scheduling.outsource.select":
+            selected = str(
+                payload.get("selectedValue")
+                or payload.get("requestId")
+                or payload.get("value")
+                or payload.get("selection")
+                or ""
+            ).strip()
+            preplan = snapshot.state.get("scheduling_preplan")
+            preplan = preplan if isinstance(preplan, dict) else {}
+            if selected == "view_suppliers":
+                filters = {
+                    key: value
+                    for key, value in {
+                        "order": payload.get("order") or preplan.get("order"),
+                        "part": payload.get("part") or preplan.get("part"),
+                        "operation": payload.get("operation"),
+                        "resource": payload.get("resource") or payload.get("machine"),
+                    }.items()
+                    if value not in (None, "")
+                }
+                if not filters.get("operation"):
+                    return await self._assistant_only(
+                        snapshot=snapshot,
+                        trace_id=trace_id,
+                        decision="scheduling.outsource.suppliers.missing_operation",
+                        assistant_message="要查询委外候选供应商，请先指定工序名称，例如“热处理”。",
+                        status=str(snapshot.state.get("status") or "created"),
+                    )
+                return await self._query_scheduling_status(
+                    snapshot=snapshot,
+                    trace_id=trace_id,
+                    content=str(payload.get("query") or "查看委外候选供应商"),
+                    bearer_token=None,
+                    routed_query=str(payload.get("query") or ""),
+                    routed_payload={"intent": "outsource_suppliers", "filters": filters},
+                )
+            if selected == "ignore":
+                return await self._assistant_only(
+                    snapshot=snapshot,
+                    trace_id=trace_id,
+                    decision="scheduling.outsource.ignore",
+                    assistant_message="已记录为暂不委外。阶段三不会执行委外写入，后续仍可重新查看委外建议。",
+                    status=str(snapshot.state.get("status") or "created"),
+                )
+            if selected == "accept":
+                preplan = snapshot.state.get("scheduling_preplan")
+                preplan = preplan if isinstance(preplan, dict) else {}
+                order = str(payload.get("order") or preplan.get("order") or "").strip()
+                part = str(payload.get("part") or preplan.get("part") or "").strip()
+                operation = str(payload.get("operation") or "").strip()
+                supplier = str(
+                    payload.get("supplier")
+                    or payload.get("supplierName")
+                    or payload.get("supplier_name")
+                    or ""
+                ).strip()
+                reason = str(payload.get("reason") or "").strip()
+                if not operation or not supplier:
+                    return await self._assistant_only(
+                        snapshot=snapshot,
+                        trace_id=trace_id,
+                        decision="scheduling.outsource.confirmation_missing_scope",
+                        assistant_message="要进入委外写入确认，还需要明确工序和供应商。请先选择候选供应商，或直接说明要委外的工序和供应商。",
+                        status=str(snapshot.state.get("status") or "created"),
+                    )
+                idempotency_key = (
+                    str(payload.get("idempotencyKey") or payload.get("idempotency_key") or "").strip()
+                    or f"scheduling:outsource:{self._stable_hash({'order': order, 'part': part, 'operation': operation, 'supplier': supplier})}"
+                )
+                return await self._assistant_only(
+                    snapshot=snapshot,
+                    trace_id=trace_id,
+                    decision="scheduling.outsource.confirmation_required",
+                    assistant_message="委外写入会更新排产系统。请确认工序、供应商和原因无误后再提交。",
+                    status=str(snapshot.state.get("status") or "created"),
+                    interaction={
+                        "id": f"scheduling-outsource-confirm:{idempotency_key}",
+                        "type": "approval",
+                        "title": "确认工序委外",
+                        "message": f"确认后将把 {order or '-'} / {part or '-'} 的 {operation} 委外给 {supplier}。",
+                        "actionType": "scheduling.outsource.confirm",
+                        "riskLevel": "high",
+                        "submitLabel": "确认委外",
+                        "values": {
+                            "order": order,
+                            "part": part,
+                            "operation": operation,
+                            "supplier": supplier,
+                            "reason": reason,
+                            "confirmed": True,
+                            "idempotencyKey": idempotency_key,
+                        },
+                    },
+                )
+            return await self._assistant_only(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                decision="scheduling.outsource.select.unknown",
+                assistant_message="没有识别这一步委外选择，请重新选择“接受建议 / 暂不委外 / 查看候选供应商”。",
+                status=str(snapshot.state.get("status") or "created"),
+            )
+        if action_type == "scheduling.formal_schedule.confirm":
+            settings = get_settings()
+            action_payload = {
+                key: value
+                for key, value in {
+                    "order": payload.get("order"),
+                    "part": payload.get("part"),
+                    "preplanSessionId": payload.get("preplanSessionId") or payload.get("preplan_session_id"),
+                    "confirmed": payload.get("confirmed"),
+                    "idempotencyKey": payload.get("idempotencyKey") or payload.get("idempotency_key"),
+                    "actionType": action_type,
+                }.items()
+                if value not in (None, "")
+            }
+            result = await asyncio.to_thread(
+                run_scheduling_action_skill,
+                base_url=settings.scheduling_base_url.strip(),
+                token=settings.scheduling_api_token.strip(),
+                action="formal_schedule_part",
+                payload=action_payload,
+                timeout=getattr(
+                    settings,
+                    "scheduling_write_timeout_seconds",
+                    settings.scheduling_timeout_seconds,
+                ),
+            )
+            await self._publish(
+                "workflow.scheduling.action.completed",
+                snapshot=snapshot,
+                trace_id=trace_id,
+                payload=result,
+            )
+            widgets = self._scheduling_action_widgets(result)
+            return await self._assistant_only(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                decision=f"scheduling.action.{result.get('action') or 'formal_schedule_part'}",
+                assistant_message=self._scheduling_action_message(result, structured=bool(widgets)),
+                status=str(snapshot.state.get("status") or "created"),
+                widgets=widgets,
+            )
+        if action_type == "scheduling.batch_schedule.confirm":
+            settings = get_settings()
+            action_payload = {
+                key: value
+                for key, value in {
+                    "orders": payload.get("orders"),
+                    "parts": payload.get("parts"),
+                    "preplanSessionId": payload.get("preplanSessionId") or payload.get("preplan_session_id"),
+                    "confirmed": payload.get("confirmed"),
+                    "idempotencyKey": payload.get("idempotencyKey") or payload.get("idempotency_key"),
+                    "actionType": action_type,
+                }.items()
+                if value not in (None, "")
+            }
+            result = await asyncio.to_thread(
+                run_scheduling_action_skill,
+                base_url=settings.scheduling_base_url.strip(),
+                token=settings.scheduling_api_token.strip(),
+                action="formal_schedule_batch",
+                payload=action_payload,
+                timeout=getattr(
+                    settings,
+                    "scheduling_write_timeout_seconds",
+                    settings.scheduling_timeout_seconds,
+                ),
+            )
+            await self._publish(
+                "workflow.scheduling.action.completed",
+                snapshot=snapshot,
+                trace_id=trace_id,
+                payload=result,
+            )
+            widgets = self._scheduling_action_widgets(result)
+            return await self._assistant_only(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                decision=f"scheduling.action.{result.get('action') or 'formal_schedule_batch'}",
+                assistant_message=self._scheduling_action_message(result, structured=bool(widgets)),
+                status=str(snapshot.state.get("status") or "created"),
+                widgets=widgets,
+            )
+        if action_type == "scheduling.outsource.confirm":
+            settings = get_settings()
+            action_payload = {
+                key: value
+                for key, value in {
+                    "order": payload.get("order"),
+                    "part": payload.get("part"),
+                    "operation": payload.get("operation"),
+                    "supplier": payload.get("supplier") or payload.get("supplierName") or payload.get("supplier_name"),
+                    "reason": payload.get("reason"),
+                    "preplanSessionId": payload.get("preplanSessionId") or payload.get("preplan_session_id"),
+                    "confirmed": payload.get("confirmed"),
+                    "idempotencyKey": payload.get("idempotencyKey") or payload.get("idempotency_key"),
+                    "actionType": action_type,
+                }.items()
+                if value not in (None, "")
+            }
+            result = await asyncio.to_thread(
+                run_scheduling_action_skill,
+                base_url=settings.scheduling_base_url.strip(),
+                token=settings.scheduling_api_token.strip(),
+                action="outsource_operation",
+                payload=action_payload,
+                timeout=getattr(
+                    settings,
+                    "scheduling_write_timeout_seconds",
+                    settings.scheduling_timeout_seconds,
+                ),
+            )
+            await self._publish(
+                "workflow.scheduling.action.completed",
+                snapshot=snapshot,
+                trace_id=trace_id,
+                payload=result,
+            )
+            widgets = self._scheduling_action_widgets(result)
+            return await self._assistant_only(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                decision=f"scheduling.action.{result.get('action') or 'outsource_operation'}",
+                assistant_message=self._scheduling_action_message(result, structured=bool(widgets)),
+                status=str(snapshot.state.get("status") or "created"),
+                widgets=widgets,
+            )
+        if action_type == "scheduling.route_adjustment.apply":
+            settings = get_settings()
+            action_payload = {
+                key: value
+                for key, value in {
+                    "order": payload.get("order"),
+                    "part": payload.get("part"),
+                    "operation": payload.get("operation"),
+                    "targetResource": payload.get("targetResource") or payload.get("target_resource"),
+                    "reason": payload.get("reason"),
+                    "confirmed": payload.get("confirmed"),
+                    "idempotencyKey": payload.get("idempotencyKey") or payload.get("idempotency_key"),
+                    "actionType": action_type,
+                }.items()
+                if value not in (None, "")
+            }
+            result = await asyncio.to_thread(
+                run_scheduling_action_skill,
+                base_url=settings.scheduling_base_url.strip(),
+                token=settings.scheduling_api_token.strip(),
+                action="apply_route_adjustment",
+                payload=action_payload,
+                timeout=getattr(
+                    settings,
+                    "scheduling_write_timeout_seconds",
+                    settings.scheduling_timeout_seconds,
+                ),
+            )
+            await self._publish(
+                "workflow.scheduling.action.completed",
+                snapshot=snapshot,
+                trace_id=trace_id,
+                payload=result,
+            )
+            widgets = self._scheduling_action_widgets(result)
+            return await self._assistant_only(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                decision=f"scheduling.action.{result.get('action') or 'apply_route_adjustment'}",
+                assistant_message=self._scheduling_action_message(result, structured=bool(widgets)),
+                status=str(snapshot.state.get("status") or "created"),
+                widgets=widgets,
+            )
+        if action_type == "scheduling.gantt.move.confirm":
+            settings = get_settings()
+            action_payload = {
+                key: value
+                for key, value in {
+                    "ganttItemId": payload.get("ganttItemId") or payload.get("gantt_item_id"),
+                    "targetStart": payload.get("targetStart") or payload.get("target_start"),
+                    "targetEnd": payload.get("targetEnd") or payload.get("target_end"),
+                    "resource": payload.get("resource") or payload.get("machine"),
+                    "confirmed": payload.get("confirmed"),
+                    "idempotencyKey": payload.get("idempotencyKey") or payload.get("idempotency_key"),
+                    "actionType": action_type,
+                }.items()
+                if value not in (None, "")
+            }
+            result = await asyncio.to_thread(
+                run_scheduling_action_skill,
+                base_url=settings.scheduling_base_url.strip(),
+                token=settings.scheduling_api_token.strip(),
+                action="move_gantt_item",
+                payload=action_payload,
+                timeout=getattr(
+                    settings,
+                    "scheduling_write_timeout_seconds",
+                    settings.scheduling_timeout_seconds,
+                ),
+            )
+            await self._publish(
+                "workflow.scheduling.action.completed",
+                snapshot=snapshot,
+                trace_id=trace_id,
+                payload=result,
+            )
+            widgets = self._scheduling_action_widgets(result)
+            return await self._assistant_only(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                decision=f"scheduling.action.{result.get('action') or 'move_gantt_item'}",
+                assistant_message=self._scheduling_action_message(result, structured=bool(widgets)),
+                status=str(snapshot.state.get("status") or "created"),
+                widgets=widgets,
             )
         if action_type != "scheduling.preplan.select":
             return await self._assistant_only(
@@ -1343,6 +1669,34 @@ class AgentService:
                 assistant_message=message,
                 status=str(snapshot.state.get("status") or "created"),
                 widgets=widgets,
+                interaction=(
+                    {
+                        "id": f"scheduling-outsource-select:{self._stable_hash(preplan)}",
+                        "type": "select",
+                        "title": "选择委外建议处理方式",
+                        "message": "阶段三只记录人工选择意向，不自动执行委外写入。",
+                        "actionType": "scheduling.outsource.select",
+                        "riskLevel": "medium",
+                        "options": [
+                            {"label": "接受建议，进入确认", "value": "accept"},
+                            {"label": "暂不委外", "value": "ignore"},
+                            {"label": "查看候选供应商", "value": "view_suppliers"},
+                        ],
+                        "defaultValue": "view_suppliers",
+                        "values": {
+                            key: value
+                            for key, value in {
+                                "order": preplan.get("order"),
+                                "part": preplan.get("part"),
+                                "preplanSessionId": preplan.get("sessionId"),
+                            }.items()
+                            if value not in (None, "")
+                        },
+                        "submitLabel": "继续",
+                    }
+                    if suggestions
+                    else None
+                ),
             )
         if selected == "recalculate":
             return await self._assistant_only(
@@ -1643,8 +1997,6 @@ class AgentService:
                 if key
                 not in {
                     "confirmed",
-                    "idempotencyKey",
-                    "idempotency_key",
                     "actionType",
                     "autoSelectedOrders",
                     "autoSelectedPart",
@@ -1677,7 +2029,7 @@ class AgentService:
             },
         }
         await self.session_state.patch_state(str(snapshot.id), state_patch)
-        widgets = [self._scheduling_action_result_widget(result)]
+        widgets = self._scheduling_action_widgets(result) or [self._scheduling_action_result_widget(result)]
         return await self._assistant_only(
             snapshot=snapshot,
             trace_id=trace_id,
@@ -1687,6 +2039,36 @@ class AgentService:
             ui_actions=self._scheduling_action_ui_actions(result),
             widgets=widgets,
         )
+
+    def _scheduling_filters_from_state(
+        self,
+        snapshot: SessionSnapshot,
+        *,
+        intent: str,
+        filters: dict[str, Any],
+    ) -> dict[str, Any]:
+        next_filters = dict(filters)
+        if intent == "preplan_result" and not (
+            next_filters.get("preplanSessionId") or next_filters.get("session_id")
+        ):
+            preplan = snapshot.state.get("scheduling_preplan")
+            if isinstance(preplan, dict):
+                session_id = preplan.get("sessionId") or preplan.get("session_id")
+                if session_id:
+                    next_filters["preplanSessionId"] = str(session_id)
+        if intent == "outsource_suggestions" and not (
+            next_filters.get("preplanSessionId") or next_filters.get("session_id")
+        ):
+            preplan = snapshot.state.get("scheduling_preplan")
+            if isinstance(preplan, dict):
+                session_id = preplan.get("sessionId") or preplan.get("session_id")
+                if session_id:
+                    next_filters["preplanSessionId"] = str(session_id)
+        if intent == "preplan_preview" and not next_filters.get("order"):
+            context = snapshot.state.get("scheduling_context")
+            if isinstance(context, dict) and context.get("lastOrder"):
+                next_filters["order"] = context.get("lastOrder")
+        return next_filters
 
     async def _warehouse_query_response(
         self,
@@ -4494,7 +4876,15 @@ class AgentService:
             return False
         if re.search(r"(正式|APS|批量).{0,8}排[产程]|排[产程].{0,8}(正式|APS|批量)", content, re.I):
             return True
-        if re.search(r"(重排|重新排产|取消排产|退回排产|委外|外协|落库)", content, re.I):
+        if re.search(r"(重排|重新排产|取消排产|退回排产|落库)", content, re.I):
+            return True
+        if re.search(
+            r"(下达|确认|执行|提交|接受|选择|同意).{0,8}(委外|外协|outsource)"
+            r"|"
+            r"(委外|外协|outsource).{0,8}(下达|确认|执行|提交|接受|选择|同意)",
+            content,
+            re.I,
+        ):
             return True
         return any(keyword.lower() in normalized for keyword in SCHEDULING_WRITE_KEYWORDS)
 
@@ -4530,10 +4920,13 @@ class AgentService:
     ) -> dict[str, Any]:
         merged = dict(values)
         context = self._scheduling_context(snapshot)
+        preplan = snapshot.state.get("scheduling_preplan")
+        preplan = preplan if isinstance(preplan, dict) else {}
         defaults = {
-            "order": context.get("lastOrder"),
-            "part": context.get("lastPart"),
-            "mold": context.get("lastMold"),
+            "order": preplan.get("order") or context.get("lastOrder"),
+            "part": preplan.get("part") or context.get("lastPart"),
+            "mold": preplan.get("mold") or context.get("lastMold"),
+            "preplanSessionId": preplan.get("sessionId") or preplan.get("preplanSessionId"),
         }
         for key, value in defaults.items():
             if merged.get(key) in (None, "") and value not in (None, ""):
@@ -5084,17 +5477,44 @@ class AgentService:
 
     def _fallback_has_scheduling_query_intent(self, content: str) -> bool:
         normalized = content.lower()
-        return any(
-            keyword.lower() in normalized for keyword in SCHEDULING_QUERY_KEYWORDS
+        if any(keyword.lower() in normalized for keyword in SCHEDULING_QUERY_KEYWORDS):
+            return True
+        if SCHEDULING_ORDER_CODE_RE.search(content) or SCHEDULING_FULL_PART_CODE_RE.search(content) or SCHEDULING_MOLD_CODE_RE.search(content):
+            return True
+        if any(keyword in normalized for keyword in ("零件", "物料", "钢料", "工单", "清单")):
+            return True
+        return False
+
+    def _looks_like_scheduling_preplan_request(self, content: str) -> bool:
+        if any(keyword in content for keyword in ("正式排产", "批量排产", "重排", "退回", "取消排产")):
+            return False
+        if any(keyword in content for keyword in ("待排产", "已排产", "排产工单", "排产列表", "查询排产", "查看排产", "排产状态")):
+            return False
+        if any(keyword in content for keyword in ("进行排产", "开始排产", "安排排产", "做排产", "排一下", "排产一下")):
+            return True
+        return bool(
+            SCHEDULING_ORDER_CODE_RE.search(content)
+            and "排产" in content
+            and any(keyword in content for keyword in ("给", "帮", "这个工单", "该工单", "此工单", "这个订单", "该订单"))
         )
 
     def _infer_scheduling_query_intent(self, content: str) -> str:
         normalized = content.lower()
-        if any(keyword in content for keyword in ("预排产结果", "预排产会话", "刚才预排产", "预排结果")):
+        if any(keyword in content for keyword in ("工艺调整预览", "预览工艺调整", "工艺调整", "路线调整预览", "路线调整")):
+            return "route_adjustment_preview"
+        if "route adjustment" in normalized:
+            return "route_adjustment_preview"
+        if any(keyword in content for keyword in ("候选供应商", "可选供应商", "委外供应商", "供应商候选")):
+            return "outsource_suppliers"
+        if any(keyword in content for keyword in ("委外建议", "建议委外", "哪些工序建议委外", "委外判断")):
+            return "outsource_suggestions"
+        if any(keyword in content for keyword in ("预排产结果", "预排产会话", "刚才预排产", "预排结果", "预案结果", "查看预案")):
             return "preplan_result"
         if "preplan result" in normalized:
             return "preplan_result"
-        if any(keyword in content for keyword in ("预排产", "预排", "排产方案")) or "preplan" in normalized:
+        if any(keyword in content for keyword in ("预排产", "预排", "排产方案", "预案", "试排")) or "preplan" in normalized:
+            return "preplan_preview"
+        if self._looks_like_scheduling_preplan_request(content):
             return "preplan_preview"
         if any(keyword in content for keyword in ("机台", "设备", "资源", "甘特", "排程")) or "machine" in normalized:
             return "machine_schedule"
@@ -5436,11 +5856,17 @@ class AgentService:
             filters = request.get("filters") if isinstance(request.get("filters"), dict) else {}
             session = result.get("session") if isinstance(result.get("session"), dict) else {}
             rows = self._list_dicts(result.get("rows"))
+            if not rows:
+                rows = self._list_dicts(result.get("tasks"))
             outsource_suggestions = self._list_dicts(result.get("outsourceSuggestions"))
             session_id = (
                 result.get("preplanSessionId")
+                or result.get("sessionId")
                 or self._first_non_empty(session, "session_id", "sessionId", "session_code", "id")
             )
+            summary = result.get("summary") if isinstance(result.get("summary"), dict) else {}
+            if not summary and isinstance(result.get("riskSummary"), dict):
+                summary = result.get("riskSummary") or {}
             return {
                 "scheduling_context": {
                     **self._scheduling_context_from_result_filters(filters),
@@ -5455,9 +5881,9 @@ class AgentService:
                     or self._first_non_empty(session, "part", "item", "item_id", "part_code"),
                     "mold": filters.get("mold")
                     or self._first_non_empty(session, "mold", "mold_code"),
-                    "summary": result.get("summary") if isinstance(result.get("summary"), dict) else {},
-                    "tasks": rows[:20],
-                    "outsourceSuggestions": outsource_suggestions[:20],
+                    "summary": summary,
+                    "tasks": rows[:50],
+                    "outsourceSuggestions": outsource_suggestions[:50],
                     "updatedAt": datetime.now(UTC).isoformat(),
                 },
             }
@@ -5479,6 +5905,245 @@ class AgentService:
             }
         }
 
+    def _scheduling_action_message(self, result: dict[str, Any], *, structured: bool = False) -> str:
+        status = str(result.get("status") or "")
+        if status != "ok":
+            return str(result.get("message") or "排产写操作失败，未确认写入成功。")
+        action = str(result.get("action") or "")
+        result_payload = result.get("result") if isinstance(result.get("result"), dict) else {}
+        operation_count = (
+            result_payload.get("scheduled_operations")
+            or result_payload.get("scheduledOperations")
+            or result_payload.get("operation_count")
+            or result_payload.get("operationCount")
+        )
+        suffix = "，已在下方卡片展示。" if structured else "。"
+        if action == "formal_schedule_part":
+            order = result_payload.get("order") or result.get("request", {}).get("order")
+            part = result_payload.get("part") or result.get("request", {}).get("part")
+            count_text = f"，生成 {operation_count} 道工序安排" if operation_count not in (None, "") else ""
+            return f"已正式排产 {order or '-'} / {part or '-'}{count_text}{suffix}"
+        if action == "formal_schedule_batch":
+            scheduled_count = (
+                result_payload.get("scheduled_count")
+                or result_payload.get("scheduledCount")
+                or result_payload.get("success_count")
+                or result_payload.get("successCount")
+            )
+            count_text = f"，成功 {scheduled_count} 项" if scheduled_count not in (None, "") else ""
+            return f"批量正式排产已提交{count_text}{suffix}"
+        if action == "outsource_operation":
+            operation = result_payload.get("operation") or result.get("request", {}).get("operation")
+            supplier = result_payload.get("supplier") or result.get("request", {}).get("supplier")
+            return f"已提交工序委外：{operation or '-'} -> {supplier or '-'}{suffix}"
+        if action == "apply_route_adjustment":
+            operation = result_payload.get("operation") or result.get("request", {}).get("operation")
+            target = result_payload.get("targetResource") or result.get("request", {}).get("targetResource")
+            return f"已应用工艺调整：{operation or '-'} -> {target or '-'}{suffix}"
+        if action == "move_gantt_item":
+            item_id = result_payload.get("ganttItemId") or result.get("request", {}).get("ganttItemId")
+            target_start = result_payload.get("targetStart") or result.get("request", {}).get("targetStart")
+            return f"已提交甘特移动：{item_id or '-'} -> {target_start or '-'}{suffix}"
+        return f"排产写操作已提交{suffix}"
+
+    def _scheduling_action_widgets(self, result: dict[str, Any]) -> list[dict[str, Any]]:
+        if str(result.get("status") or "") != "ok":
+            return []
+        action = str(result.get("action") or "")
+        result_payload = result.get("result") if isinstance(result.get("result"), dict) else {}
+        if action == "formal_schedule_batch":
+            scheduled_count = (
+                result_payload.get("scheduled_count")
+                or result_payload.get("scheduledCount")
+                or result_payload.get("success_count")
+                or result_payload.get("successCount")
+                or 0
+            )
+            request_payload = result.get("request") if isinstance(result.get("request"), dict) else {}
+            orders = request_payload.get("orders") if isinstance(request_payload.get("orders"), list) else []
+            parts = request_payload.get("parts") if isinstance(request_payload.get("parts"), list) else []
+            rows = [
+                {"target": str(item), "type": "工单"}
+                for item in orders[:20]
+            ] + [
+                {"target": str(item), "type": "零件"}
+                for item in parts[:20]
+            ]
+            return [
+                {
+                    "id": f"scheduling-batch-result-{result.get('idempotencyKey') or self._stable_hash(result)}",
+                    "type": "scheduling.formal.result",
+                    "title": "批量正式排产结果",
+                    "subtitle": f"幂等键：{result.get('idempotencyKey') or '-'}",
+                    "badges": ["批量排产", "已确认"],
+                    "stats": [
+                        {"label": "成功项", "value": scheduled_count},
+                        {"label": "工单数", "value": len(orders)},
+                        {"label": "零件数", "value": len(parts)},
+                    ],
+                    "sections": [
+                        {
+                            "title": "批量范围",
+                            "columns": [
+                                {"key": "type", "label": "类型"},
+                                {"key": "target", "label": "对象"},
+                            ],
+                            "rows": rows,
+                            "total": len(rows),
+                            "unit": "项",
+                            "truncated": len(orders) + len(parts) > len(rows),
+                            "emptyText": "排产系统未返回批量范围明细",
+                        }
+                    ],
+                }
+            ]
+        if action == "outsource_operation":
+            request_payload = result.get("request") if isinstance(result.get("request"), dict) else {}
+            return [
+                {
+                    "id": f"scheduling-outsource-result-{result.get('idempotencyKey') or self._stable_hash(result)}",
+                    "type": "scheduling.outsource.result",
+                    "title": "委外写入结果",
+                    "subtitle": f"幂等键：{result.get('idempotencyKey') or '-'}",
+                    "badges": ["委外", "已确认"],
+                    "stats": [
+                        {"label": "工单", "value": result_payload.get("order") or request_payload.get("order") or "-"},
+                        {"label": "零件", "value": result_payload.get("part") or request_payload.get("part") or "-"},
+                        {"label": "供应商", "value": result_payload.get("supplier") or request_payload.get("supplier") or "-"},
+                    ],
+                    "sections": [
+                        {
+                            "title": "委外范围",
+                            "columns": [
+                                {"key": "operation", "label": "工序"},
+                                {"key": "supplier", "label": "供应商"},
+                                {"key": "reason", "label": "原因"},
+                            ],
+                            "rows": [
+                                {
+                                    "operation": result_payload.get("operation") or request_payload.get("operation") or "-",
+                                    "supplier": result_payload.get("supplier") or request_payload.get("supplier") or "-",
+                                    "reason": result_payload.get("reason") or request_payload.get("reason") or "-",
+                                }
+                            ],
+                            "total": 1,
+                            "unit": "项",
+                            "truncated": False,
+                            "emptyText": "排产系统未返回委外范围明细",
+                        }
+                    ],
+                }
+            ]
+        if action == "apply_route_adjustment":
+            request_payload = result.get("request") if isinstance(result.get("request"), dict) else {}
+            return [
+                {
+                    "id": f"scheduling-route-result-{result.get('idempotencyKey') or self._stable_hash(result)}",
+                    "type": "scheduling.route_adjustment.result",
+                    "title": "工艺调整应用结果",
+                    "subtitle": f"幂等键：{result.get('idempotencyKey') or '-'}",
+                    "badges": ["工艺调整", "已确认"],
+                    "stats": [
+                        {"label": "工序", "value": result_payload.get("operation") or request_payload.get("operation") or "-"},
+                        {"label": "目标资源", "value": result_payload.get("targetResource") or request_payload.get("targetResource") or "-"},
+                    ],
+                    "sections": [
+                        {
+                            "title": "调整范围",
+                            "columns": [
+                                {"key": "operation", "label": "工序"},
+                                {"key": "targetResource", "label": "目标资源"},
+                                {"key": "reason", "label": "原因"},
+                            ],
+                            "rows": [
+                                {
+                                    "operation": result_payload.get("operation") or request_payload.get("operation") or "-",
+                                    "targetResource": result_payload.get("targetResource") or request_payload.get("targetResource") or "-",
+                                    "reason": result_payload.get("reason") or request_payload.get("reason") or "-",
+                                }
+                            ],
+                            "total": 1,
+                            "unit": "项",
+                            "truncated": False,
+                            "emptyText": "排产系统未返回工艺调整明细",
+                        }
+                    ],
+                }
+            ]
+        if action == "move_gantt_item":
+            request_payload = result.get("request") if isinstance(result.get("request"), dict) else {}
+            return [
+                {
+                    "id": f"scheduling-gantt-result-{result.get('idempotencyKey') or self._stable_hash(result)}",
+                    "type": "scheduling.gantt.result",
+                    "title": "甘特移动结果",
+                    "subtitle": f"幂等键：{result.get('idempotencyKey') or '-'}",
+                    "badges": ["甘特", "已确认"],
+                    "stats": [
+                        {"label": "排程项", "value": result_payload.get("ganttItemId") or request_payload.get("ganttItemId") or "-"},
+                        {"label": "目标开始", "value": result_payload.get("targetStart") or request_payload.get("targetStart") or "-"},
+                    ],
+                    "sections": [
+                        {
+                            "title": "移动范围",
+                            "columns": [
+                                {"key": "ganttItemId", "label": "排程项"},
+                                {"key": "targetStart", "label": "目标开始"},
+                                {"key": "targetEnd", "label": "目标结束"},
+                            ],
+                            "rows": [
+                                {
+                                    "ganttItemId": result_payload.get("ganttItemId") or request_payload.get("ganttItemId") or "-",
+                                    "targetStart": result_payload.get("targetStart") or request_payload.get("targetStart") or "-",
+                                    "targetEnd": result_payload.get("targetEnd") or request_payload.get("targetEnd") or "-",
+                                }
+                            ],
+                            "total": 1,
+                            "unit": "项",
+                            "truncated": False,
+                            "emptyText": "排产系统未返回甘特移动明细",
+                        }
+                    ],
+                }
+            ]
+        if action != "formal_schedule_part":
+            return []
+        operation_count = (
+            result_payload.get("scheduled_operations")
+            or result_payload.get("scheduledOperations")
+            or result_payload.get("operation_count")
+            or result_payload.get("operationCount")
+            or 0
+        )
+        rows = self._list_dicts(
+            result_payload.get("operations") or result_payload.get("rows") or result.get("rows")
+        )
+        return [
+            {
+                "id": f"scheduling-formal-result-{result.get('idempotencyKey') or self._stable_hash(result)}",
+                "type": "scheduling.formal.result",
+                "title": "正式排产结果",
+                "subtitle": f"幂等键：{result.get('idempotencyKey') or '-'}",
+                "badges": ["正式排产", "已确认"],
+                "stats": [
+                    {"label": "工序数", "value": operation_count},
+                    {"label": "工单", "value": result_payload.get("order") or result.get("request", {}).get("order") or "-"},
+                    {"label": "零件", "value": result_payload.get("part") or result.get("request", {}).get("part") or "-"},
+                ],
+                "sections": [
+                    {
+                        "title": "排产明细",
+                        "columns": self._scheduling_query_columns("preplan_preview"),
+                        "rows": [self._scheduling_query_row("preplan_preview", row) for row in rows[:20]],
+                        "total": len(rows),
+                        "unit": "道",
+                        "truncated": len(rows) > 20,
+                        "emptyText": "排产系统未返回明细行",
+                    }
+                ],
+            }
+        ]
+
     def _scheduling_context_from_result_filters(self, filters: dict[str, Any]) -> dict[str, Any]:
         return {
             "lastOrder": filters.get("order") or "",
@@ -5488,11 +6153,102 @@ class AgentService:
             "pendingIntent": "",
         }
 
+    def _scheduling_preplan_summary_message(self, result: dict[str, Any]) -> str:
+        risk_summary = (
+            result.get("riskSummary") if isinstance(result.get("riskSummary"), dict) else {}
+        )
+        tasks = self._list_dicts(result.get("tasks"))
+        outsource_suggestions = self._list_dicts(result.get("outsourceSuggestions"))
+        estimated_completion = self._first_non_empty(
+            risk_summary,
+            "estimated_completion_time",
+            "estimatedCompletionTime",
+            "completion_time",
+        )
+        parts: list[str] = []
+        if tasks:
+            parts.append(f"共 {len(tasks)} 道工序")
+        if estimated_completion:
+            parts.append(f"预计完成 {estimated_completion}")
+        risk_level = str(risk_summary.get("risk_level") or "").strip()
+        if risk_level:
+            parts.append(f"风险等级 {risk_level}")
+        if outsource_suggestions:
+            parts.append(f"委外建议 {len(outsource_suggestions)} 条")
+        delayed_count = risk_summary.get("delayed_count")
+        if delayed_count not in (None, ""):
+            parts.append(f"延期项 {delayed_count}")
+        if parts:
+            return "，".join(parts) + "。"
+
+        summary = self._repair_common_mojibake(str(result.get("summary") or "").strip())
+        if summary and not self._looks_like_mojibake(summary):
+            return summary
+        return "预排产方案已生成。"
+
+    @staticmethod
+    def _repair_common_mojibake(value: str) -> str:
+        if not value:
+            return value
+        best = value
+        best_score = AgentService._mojibake_score(value)
+        for encoding in ("gbk", "gb18030"):
+            try:
+                candidate = value.encode(encoding).decode("utf-8")
+            except UnicodeError:
+                continue
+            score = AgentService._mojibake_score(candidate)
+            if score < best_score:
+                best = candidate
+                best_score = score
+        return best
+
+    @staticmethod
+    def _looks_like_mojibake(value: str) -> bool:
+        return AgentService._mojibake_score(value) >= 2
+
+    @staticmethod
+    def _mojibake_score(value: str) -> int:
+        markers = (
+            "路鸠",
+            "浣输",
+            "鲤规",
+            "锛",
+            "銆",
+            "鐨",
+            "璇",
+            "棰",
+            "勬",
+            "瀹",
+            "屾",
+            "垚",
+        )
+        return sum(value.count(marker) for marker in markers)
+
     def _scheduling_query_message(self, result: dict[str, Any], *, structured: bool = False) -> str:
         status = str(result.get("status") or "ok")
         if status not in {"ok", "partial"}:
             return str(result.get("message") or "排产查询失败。")
         intent = str(result.get("intent") or "list_orders")
+        if intent in {"preplan_preview", "preplan_result"}:
+            summary = self._scheduling_preplan_summary_message(result)
+            session_id = str(result.get("sessionId") or "").strip()
+            prefix = f"已生成预排产方案{f'（{session_id}）' if session_id else ''}"
+            if summary:
+                return f"{prefix}：{summary}"
+            return f"{prefix}，请在下方选择下一步。"
+        if intent == "outsource_suggestions":
+            suggestions = self._list_dicts(result.get("outsourceSuggestions") or result.get("rows"))
+            suffix = "，已在下方卡片展示。" if structured else "。"
+            if suggestions:
+                return f"查询到 {len(suggestions)} 条委外建议{suffix}"
+            return "这个预排产方案暂时没有返回委外建议。"
+        if intent == "outsource_suppliers":
+            rows = self._list_dicts(result.get("rows"))
+            suffix = "，已在下方卡片展示。" if structured else "。"
+            if rows:
+                return f"查询到 {len(rows)} 个候选委外供应商{suffix}"
+            return "没有查到符合条件的委外候选供应商。"
         rows = self._list_dicts(result.get("rows"))
         total = result.get("total")
         total_count = total if isinstance(total, int) else len(rows)
@@ -5531,7 +6287,11 @@ class AgentService:
             "list_orders": "排产工单",
             "order_parts": "订单零件",
             "part_operations": "工序",
+            "preplan_preview": "预排产方案",
+            "preplan_result": "预排产方案",
             "machine_schedule": "机台排程",
+            "outsource_suggestions": "委外建议",
+            "outsource_suppliers": "委外候选供应商",
         }.get(intent, "排产记录")
         suffix = "，已在下方卡片展示。" if structured else "。"
         return f"查询到 {total_count} 条{label}{suffix}"
@@ -5540,6 +6300,27 @@ class AgentService:
         if str(result.get("status") or "ok") not in {"ok", "partial"}:
             return []
         intent = str(result.get("intent") or "read")
+        if intent in {"outsource_suggestions", "outsource_suppliers"}:
+            total = result.get("total") if isinstance(result.get("total"), int) else len(self._list_dicts(result.get("rows")))
+            return [
+                {
+                    "id": f"scheduling-query-{intent}",
+                    "title": "读取委外建议",
+                    "description": f"查询类型：{intent}；结果 {total} 条。",
+                    "actionType": f"scheduling.query.{intent}",
+                    "riskLevel": "low",
+                }
+            ]
+        if intent in {"preplan_preview", "preplan_result"}:
+            return [
+                {
+                    "id": f"scheduling-preplan-{result.get('sessionId') or 'preview'}",
+                    "title": "读取预排产方案",
+                    "description": f"预排产会话：{result.get('sessionId') or '-'}。",
+                    "actionType": f"scheduling.query.{intent}",
+                    "riskLevel": "medium",
+                }
+            ]
         total = result.get("total") if isinstance(result.get("total"), int) else len(self._list_dicts(result.get("rows")))
         if intent == "preplan_preview":
             risk_level = "medium"
@@ -5563,7 +6344,36 @@ class AgentService:
     def _scheduling_query_interaction(self, result: dict[str, Any]) -> dict[str, Any] | None:
         if str(result.get("status") or "ok") not in {"ok", "partial"}:
             return None
-        if str(result.get("intent") or "") != "preplan_preview":
+        intent = str(result.get("intent") or "")
+        if intent == "outsource_suggestions":
+            suggestions = self._list_dicts(result.get("outsourceSuggestions") or result.get("rows"))
+            if not suggestions:
+                return None
+            request = result.get("request") if isinstance(result.get("request"), dict) else {}
+            filters = request.get("filters") if isinstance(request.get("filters"), dict) else {}
+            values = {
+                "order": filters.get("order"),
+                "part": filters.get("part"),
+                "preplanSessionId": result.get("sessionId") or result.get("preplanSessionId") or filters.get("preplanSessionId"),
+            }
+            values = {key: value for key, value in values.items() if value not in (None, "")}
+            return {
+                "id": f"scheduling-outsource-select:{self._stable_hash(values)}",
+                "type": "select",
+                "title": "选择委外建议处理方式",
+                "message": "阶段三只记录人工选择意向，不自动执行委外写入。",
+                "actionType": "scheduling.outsource.select",
+                "riskLevel": "medium",
+                "options": [
+                    {"label": "接受建议，进入确认", "value": "accept"},
+                    {"label": "暂不委外", "value": "ignore"},
+                    {"label": "查看候选供应商", "value": "view_suppliers"},
+                ],
+                "defaultValue": "view_suppliers",
+                "values": values,
+                "submitLabel": "继续",
+            }
+        if intent != "preplan_preview":
             return None
         session_id = str(result.get("preplanSessionId") or "").strip()
         request = result.get("request") if isinstance(result.get("request"), dict) else {}
@@ -5599,6 +6409,38 @@ class AgentService:
         if status not in {"ok", "partial"}:
             return []
         intent = str(result.get("intent") or "list_orders")
+        if intent in {"preplan_preview", "preplan_result"}:
+            return [self._scheduling_preplan_widget(result)]
+        if intent == "outsource_suggestions":
+            return [
+                self._scheduling_outsource_suggestion_widget(
+                    self._list_dicts(result.get("outsourceSuggestions") or result.get("rows"))
+                )
+            ]
+        if intent == "route_adjustment_preview":
+            rows = self._list_dicts(result.get("rows"))
+            display_rows = [self._scheduling_query_row(intent, row) for row in rows[:20]]
+            return [
+                {
+                    "id": f"scheduling-route-preview-{self._stable_hash(result)}",
+                    "type": "scheduling.route_adjustment_preview",
+                    "title": "工艺调整预览",
+                    "subtitle": "应用前预览，不写入排产系统",
+                    "badges": ["预览", "工艺调整"],
+                    "stats": [{"label": "影响项", "value": len(rows)}],
+                    "sections": [
+                        {
+                            "title": "影响明细",
+                            "columns": self._scheduling_query_columns(intent),
+                            "rows": display_rows,
+                            "total": len(rows),
+                            "unit": "项",
+                            "truncated": len(rows) > len(display_rows),
+                            "emptyText": "暂无工艺调整影响明细",
+                        }
+                    ],
+                }
+            ]
         rows = self._list_dicts(result.get("rows"))
         resources = result.get("resources") if isinstance(result.get("resources"), list) else []
         columns = self._scheduling_query_columns(intent)
@@ -5623,6 +6465,7 @@ class AgentService:
             "machine_schedule": "排程明细",
             "preplan_preview": "预排工序",
             "preplan_result": "预排工序",
+            "outsource_suppliers": "候选供应商",
         }.get(intent, "查询结果")
         if intent in {"preplan_preview", "preplan_result"}:
             return [self._scheduling_preplan_widget(result, display_rows, total_count)]
@@ -5744,6 +6587,203 @@ class AgentService:
             ],
         }
 
+    def _scheduling_query_interaction(self, result: dict[str, Any]) -> dict[str, Any] | None:
+        if str(result.get("status") or "ok") not in {"ok", "partial"}:
+            return None
+        intent = str(result.get("intent") or "")
+        if intent == "outsource_suggestions":
+            suggestions = self._list_dicts(result.get("outsourceSuggestions") or result.get("rows"))
+            if not suggestions:
+                return None
+            request = result.get("request") if isinstance(result.get("request"), dict) else {}
+            filters = request.get("filters") if isinstance(request.get("filters"), dict) else {}
+            values = {
+                "order": filters.get("order"),
+                "part": filters.get("part"),
+                "preplanSessionId": result.get("sessionId")
+                or result.get("preplanSessionId")
+                or filters.get("preplanSessionId"),
+            }
+            values = {key: value for key, value in values.items() if value not in (None, "")}
+            return {
+                "type": "select",
+                "title": "选择委外建议处理方式",
+                "message": "阶段三只记录人工选择意向，不自动执行委外写入。",
+                "actionType": "scheduling.outsource.select",
+                "riskLevel": "medium",
+                "options": [
+                    {"label": "接受建议，进入确认", "value": "accept"},
+                    {"label": "暂不委外", "value": "ignore"},
+                    {"label": "查看候选供应商", "value": "view_suppliers"},
+                ],
+                "values": values,
+            }
+        if intent == "route_adjustment_preview":
+            rows = self._list_dicts(result.get("rows"))
+            request = result.get("request") if isinstance(result.get("request"), dict) else {}
+            filters = request.get("filters") if isinstance(request.get("filters"), dict) else {}
+            first = rows[0] if rows else {}
+            values = {
+                "order": filters.get("order"),
+                "part": filters.get("part"),
+                "operation": filters.get("operation") or self._first_non_empty(first, "operation", "operation_name"),
+                "targetResource": filters.get("targetResource")
+                or filters.get("target_resource")
+                or self._first_non_empty(first, "after_resource", "targetResource", "target_resource"),
+                "confirmed": True,
+                "idempotencyKey": f"scheduling:route:{self._stable_hash({'filters': filters, 'rows': rows[:3]})}",
+            }
+            values = {key: value for key, value in values.items() if value not in (None, "")}
+            return {
+                "type": "approval",
+                "title": "确认应用工艺调整",
+                "message": "确认后会把预览中的工艺调整写入排产系统。",
+                "actionType": "scheduling.route_adjustment.apply",
+                "riskLevel": "high",
+                "submitLabel": "确认应用",
+                "values": values,
+            }
+        if intent not in {"preplan_preview", "preplan_result"}:
+            return None
+        session_id = str(result.get("sessionId") or "").strip()
+        request = result.get("request") if isinstance(result.get("request"), dict) else {}
+        filters = request.get("filters") if isinstance(request.get("filters"), dict) else {}
+        return {
+            "type": "select",
+            "title": "选择下一步排产动作",
+            "message": "已生成预排产方案，请选择下一步。",
+            "actionType": "scheduling.preplan.select",
+            "riskLevel": "medium",
+            "options": [
+                {"label": "按推荐方案正式排产", "value": "formal_schedule"},
+                {"label": "只查看委外建议", "value": "view_outsource"},
+                {"label": "调整参数后重算", "value": "recalculate"},
+            ],
+            "values": {
+                "order": filters.get("order") or "",
+                "part": filters.get("part") or "",
+                "preplanSessionId": session_id,
+            },
+        }
+
+    def _scheduling_preplan_widget(self, result: dict[str, Any]) -> dict[str, Any]:
+        tasks = self._list_dicts(result.get("tasks"))
+        risk_summary = result.get("riskSummary") if isinstance(result.get("riskSummary"), dict) else {}
+        outsource_suggestions = self._list_dicts(result.get("outsourceSuggestions"))
+        session_id = str(result.get("sessionId") or "").strip()
+        estimated_completion = self._first_non_empty(
+            risk_summary,
+            "estimated_completion_time",
+            "estimatedCompletionTime",
+            "completion_time",
+        )
+        return {
+            "id": f"scheduling-preplan-{session_id or 'preview'}",
+            "type": "scheduling.preplan.preview",
+            "title": "预排产方案",
+            "subtitle": f"预排产会话 {session_id or '-'}",
+            "badges": ["预排产", str(risk_summary.get("risk_level") or "风险未标记")],
+            "stats": [
+                {"label": "工序数", "value": len(tasks)},
+                {"label": "预计完成", "value": estimated_completion or "-"},
+                {"label": "委外建议", "value": len(outsource_suggestions)},
+                {"label": "延期项", "value": risk_summary.get("delayed_count", 0)},
+            ],
+            "sections": [
+                {
+                    "title": "工序安排",
+                    "columns": [
+                        {"key": "sequence", "label": "序号"},
+                        {"key": "operation", "label": "工序"},
+                        {"key": "resource", "label": "设备"},
+                        {"key": "start", "label": "开始"},
+                        {"key": "end", "label": "结束"},
+                    ],
+                    "rows": [self._scheduling_preplan_task_row(row) for row in tasks[:20]],
+                    "total": len(tasks),
+                    "unit": "道",
+                    "truncated": len(tasks) > 20,
+                    "emptyText": "暂无工序安排",
+                },
+                {
+                    "title": "风险摘要",
+                    "columns": [
+                        {"key": "risk", "label": "摘要"},
+                        {"key": "riskLevel", "label": "风险等级"},
+                        {"key": "estimatedCompletion", "label": "预计完成"},
+                        {"key": "delayedCount", "label": "延期项"},
+                        {"key": "unscheduledCount", "label": "未排项"},
+                    ],
+                    "rows": [self._scheduling_preplan_risk_row(risk_summary, estimated_completion)],
+                    "total": 1 if risk_summary else 0,
+                    "unit": "项",
+                    "truncated": False,
+                    "emptyText": "暂无风险摘要",
+                },
+                {
+                    "title": "委外建议",
+                    "columns": [
+                        {"key": "operation", "label": "工序"},
+                        {"key": "resource", "label": "设备/资源"},
+                        {"key": "reason", "label": "原因"},
+                        {"key": "impact", "label": "影响"},
+                        {"key": "suggestion", "label": "建议"},
+                    ],
+                    "rows": [
+                        self._scheduling_preplan_outsource_row(row)
+                        for row in outsource_suggestions[:20]
+                    ],
+                    "total": len(outsource_suggestions),
+                    "unit": "条",
+                    "truncated": len(outsource_suggestions) > 20,
+                    "emptyText": "暂无委外建议",
+                },
+            ],
+        }
+
+    def _scheduling_preplan_task_row(self, row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "sequence": self._first_non_empty(row, "sequence", "operation_sequence", "seq") or "-",
+            "operation": self._first_non_empty(row, "operation", "operation_name", "name", "type") or "-",
+            "resource": self._first_non_empty(row, "resource", "resource_id", "machine", "location_id") or "-",
+            "start": self._first_non_empty(row, "start", "startdate", "start_time") or "-",
+            "end": self._first_non_empty(row, "end", "enddate", "end_time") or "-",
+        }
+
+    def _scheduling_preplan_risk_row(
+        self,
+        risk_summary: dict[str, Any],
+        estimated_completion: Any,
+    ) -> dict[str, Any]:
+        return {
+            "risk": self._first_non_empty(
+                risk_summary,
+                "core_message",
+                "message",
+                "risk",
+                "summary",
+            )
+            or "-",
+            "riskLevel": self._first_non_empty(risk_summary, "risk_level", "riskLevel") or "-",
+            "estimatedCompletion": estimated_completion or "-",
+            "delayedCount": self._first_non_empty(risk_summary, "delayed_count", "delayedCount") or 0,
+            "unscheduledCount": self._first_non_empty(
+                risk_summary,
+                "unscheduled_count",
+                "unscheduledCount",
+            )
+            or 0,
+        }
+
+    def _scheduling_preplan_outsource_row(self, row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "operation": self._first_non_empty(row, "operation", "operation_name", "name", "process") or "-",
+            "resource": self._first_non_empty(row, "resource", "resource_id", "machine", "location_id") or "-",
+            "reason": self._first_non_empty(row, "reason", "cause", "message") or "-",
+            "impact": self._first_non_empty(row, "impact", "effect", "risk", "delay") or "-",
+            "suggestion": self._first_non_empty(row, "suggestion", "action", "proposal") or "-",
+        }
+
     def _scheduling_query_columns(self, intent: str) -> list[dict[str, str]]:
         if intent == "order_parts":
             return [
@@ -5755,9 +6795,9 @@ class AgentService:
             ]
         if intent == "part_operations":
             return [
+                {"key": "order", "label": "工单"},
                 {"key": "sequence", "label": "序号"},
                 {"key": "operation", "label": "工序"},
-                {"key": "type", "label": "类型"},
                 {"key": "hours", "label": "工时"},
                 {"key": "resource", "label": "设备"},
                 {"key": "status", "label": "状态"},
@@ -5770,6 +6810,22 @@ class AgentService:
                 {"key": "start", "label": "开始"},
                 {"key": "end", "label": "结束"},
                 {"key": "status", "label": "状态"},
+            ]
+        if intent == "outsource_suppliers":
+            return [
+                {"key": "supplier", "label": "供应商"},
+                {"key": "score", "label": "评分"},
+                {"key": "leadTime", "label": "交期"},
+                {"key": "capacity", "label": "产能"},
+                {"key": "status", "label": "状态"},
+            ]
+        if intent == "route_adjustment_preview":
+            return [
+                {"key": "operation", "label": "工序"},
+                {"key": "beforeResource", "label": "调整前"},
+                {"key": "afterResource", "label": "调整后"},
+                {"key": "impact", "label": "影响"},
+                {"key": "risk", "label": "风险"},
             ]
         if intent in {"preplan_preview", "preplan_result"}:
             return [
@@ -5796,11 +6852,12 @@ class AgentService:
                 "part": self._first_non_empty(row, "name", "part_code", "item_id") or "-",
                 "description": self._first_non_empty(row, "description") or "-",
                 "operations": self._first_non_empty(row, "operation_count") or 0,
-                "status": self._first_non_empty(row, "scheduling_status", "status") or "-",
+                "status": self._translate_status(self._first_non_empty(row, "scheduling_status", "status")),
                 "weight": self._first_non_empty(row, "weight") or "-",
             }
         if intent == "part_operations":
             return {
+                "order": self._first_non_empty(row, "order", "gongdan_id") or "-",
                 "sequence": self._first_non_empty(row, "sequence", "operation_sequence", "seq") or "-",
                 "operation": self._first_non_empty(row, "operation", "operation_name", "name") or "-",
                 "type": self._first_non_empty(row, "type", "operation_type") or "-",
@@ -5816,7 +6873,7 @@ class AgentService:
                 )
                 or "-",
                 "resource": self._first_non_empty(row, "resource", "machine", "resource_id") or "-",
-                "status": self._first_non_empty(row, "business_status", "status", "scheduling_status", "mo_status") or "-",
+                "status": self._translate_status(self._first_non_empty(row, "business_status", "status", "scheduling_status", "mo_status")),
             }
         if intent == "machine_schedule":
             return {
@@ -5825,7 +6882,23 @@ class AgentService:
                 "operation": self._first_non_empty(row, "operation", "operation_name", "process") or "-",
                 "start": self._first_non_empty(row, "start", "startdate", "start_time") or "-",
                 "end": self._first_non_empty(row, "end", "enddate", "end_time") or "-",
-                "status": self._first_non_empty(row, "status") or "-",
+                "status": self._translate_status(self._first_non_empty(row, "status")),
+            }
+        if intent == "outsource_suppliers":
+            return {
+                "supplier": self._first_non_empty(row, "supplier_name", "supplierName", "name") or "-",
+                "score": self._first_non_empty(row, "score", "rating") or "-",
+                "leadTime": self._first_non_empty(row, "lead_time_days", "leadTimeDays", "lead_time") or "-",
+                "capacity": self._first_non_empty(row, "capacity", "available_capacity") or "-",
+                "status": self._translate_status(self._first_non_empty(row, "status")),
+            }
+        if intent == "route_adjustment_preview":
+            return {
+                "operation": self._first_non_empty(row, "operation", "operation_name", "process") or "-",
+                "beforeResource": self._first_non_empty(row, "before_resource", "beforeResource", "resource") or "-",
+                "afterResource": self._first_non_empty(row, "after_resource", "afterResource", "targetResource") or "-",
+                "impact": self._first_non_empty(row, "impact", "effect", "message") or "-",
+                "risk": self._first_non_empty(row, "risk", "risk_level", "warning") or "-",
             }
         if intent in {"preplan_preview", "preplan_result"}:
             return {
@@ -5843,8 +6916,20 @@ class AgentService:
             "material": self._first_non_empty(row, "steel_material", "material", "item_id") or "-",
             "priority": self._first_non_empty(row, "priority") or "-",
             "due": self._first_non_empty(row, "due", "due_date") or "-",
-            "status": self._first_non_empty(row, "scheduling_status", "status") or "-",
+            "status": self._translate_status(self._first_non_empty(row, "scheduling_status", "status")),
         }
+
+    def _translate_status(self, status):
+        s = str(status).strip() if status else "-"
+        return {
+            "pending": "待排产",
+            "scheduled": "已排产",
+            "in_progress": "执行中",
+            "started": "执行中",
+            "completed": "已完成",
+            "outsource": "委外",
+            "outsourced": "已委外",
+        }.get(s, s)
 
     def _warehouse_query_message(self, result: dict[str, Any]) -> str:
         status = str(result.get("status") or "ok")

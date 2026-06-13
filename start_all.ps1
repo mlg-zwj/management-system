@@ -149,6 +149,26 @@ function Invoke-CommandChecked {
     }
 }
 
+function Test-CommandSucceeded {
+    param(
+        [string]$FilePath,
+        [string[]]$ArgumentList,
+        [string]$WorkingDirectory = $Root
+    )
+    $previousLocation = (Get-Location).Path
+    try {
+        Set-Location -LiteralPath $WorkingDirectory
+        & $FilePath @ArgumentList *> $null
+        return $LASTEXITCODE -eq 0
+    }
+    catch {
+        return $false
+    }
+    finally {
+        Set-Location -LiteralPath $previousLocation
+    }
+}
+
 function Test-TcpPort {
     param([string]$HostName, [int]$Port)
     $client = [System.Net.Sockets.TcpClient]::new()
@@ -240,6 +260,14 @@ function Ensure-AgentPython {
     $python = Join-Path $CaiGouRoot '.venv\Scripts\python.exe'
     if (Test-Path $python) {
         return $python
+    }
+    if (-not (Test-CommandSucceeded -FilePath 'python' -ArgumentList @('-m', 'uv', '--version') -WorkingDirectory $CaiGouRoot)) {
+        Write-Host 'Python uv module not found; running python -m pip install --upgrade uv...'
+        Invoke-CommandChecked `
+            -Name 'agent-install-uv' `
+            -FilePath 'python' `
+            -ArgumentList @('-m', 'pip', 'install', '--upgrade', 'uv') `
+            -WorkingDirectory $CaiGouRoot
     }
     Write-Host 'Agent .venv not found; running python -m uv sync --frozen...'
     Invoke-CommandChecked `

@@ -94,6 +94,21 @@ def _scheduling_action_module() -> Any:
             "/scheduling/api/machine-schedule/outsource/",
             {"operationId": "OP-1", "supplierId": "SUP-1", "reason": "capacity"},
         ),
+        (
+            "apply_route_adjustment",
+            "/scheduling/api/route-adjustment/apply/",
+            {
+                "order": "WO202606110001",
+                "part": "M250238-P4-UB-07",
+                "operationId": "OP-1",
+                "targetResource": "MC-02",
+            },
+        ),
+        (
+            "move_gantt_item",
+            "/scheduling/api/gantt/move/",
+            {"ganttItemId": "G-1", "targetStart": "2026-06-13T08:00:00+08:00"},
+        ),
     ],
 )
 def test_scheduling_client_write_methods_pass_idempotency_key(
@@ -135,7 +150,10 @@ def test_scheduling_client_write_methods_pass_idempotency_key(
         "method": "POST",
         "path": expected_path,
         "json": payload,
-        "headers": {"Idempotency-Key": "idem-phase4-001"},
+        "headers": {
+            "Idempotency-Key": "idem-phase4-001",
+            "x-idempotency-key": "idem-phase4-001",
+        },
     }
 
 
@@ -204,6 +222,26 @@ def test_scheduling_action_requires_confirmation_before_write(monkeypatch: Any) 
                 "reason": "capacity",
             },
             "schedule:outsource:OP-1:SUP-1",
+        ),
+        (
+            "apply_route_adjustment",
+            "apply_route_adjustment",
+            {
+                "order": "WO202606110001",
+                "part": "M250238-P4-UB-07",
+                "operationId": "OP-1",
+                "targetResource": "MC-02",
+            },
+            "schedule:route:OP-1:MC-02",
+        ),
+        (
+            "move_gantt_item",
+            "move_gantt_item",
+            {
+                "ganttItemId": "G-1",
+                "targetStart": "2026-06-13T08:00:00+08:00",
+            },
+            "schedule:gantt:G-1:20260613T080000",
         ),
     ],
 )
@@ -517,11 +555,10 @@ def test_agent_confirmed_formal_schedule_accepts_order_only(
 
     assert response.decision == "scheduling.action.formal_schedule_part"
     assert captured["action"] == "formal_schedule_part"
-    assert captured["payload"] == {
-        "order": "WO202606110001",
-        "action": "run",
-        "part": "M250238-P4-UB-07",
-    }
+    assert captured["payload"]["order"] == "WO202606110001"
+    assert captured["payload"]["action"] == "run"
+    assert captured["payload"]["part"] == "M250238-P4-UB-07"
+    assert captured["payload"]["idempotencyKey"] == "schedule:formal:WO202606110001"
     assert captured["idempotency_key"] == "schedule:formal:WO202606110001"
 
 
@@ -587,10 +624,13 @@ def test_agent_confirmed_batch_schedule_pending_scope_fetches_orders(
 
     assert response.decision == "scheduling.action.formal_schedule_batch"
     assert captured["action"] == "formal_schedule_batch"
-    assert captured["payload"] == {
-        "orders": ["WO202606120001", "WO202606120002", "WO202606120003"],
-        "action": "run",
-    }
+    assert captured["payload"]["orders"] == [
+        "WO202606120001",
+        "WO202606120002",
+        "WO202606120003",
+    ]
+    assert captured["payload"]["action"] == "run"
+    assert captured["payload"]["idempotencyKey"] == "schedule:batch:pending"
     assert captured["idempotency_key"] == "schedule:batch:pending"
 
 
@@ -688,11 +728,13 @@ def test_agent_scheduling_interaction_confirmed_returns_result_card(
     assert captured["action"] == "formal_schedule_part"
     assert captured["confirmed"] is True
     assert captured["idempotency_key"] == "schedule:formal:WO202606110001:M250238-P4-UB-07"
-    assert captured["payload"] == {
-        "order": "WO202606110001",
-        "part": "M250238-P4-UB-07",
-        "action": "run",
-    }
+    assert captured["payload"]["order"] == "WO202606110001"
+    assert captured["payload"]["part"] == "M250238-P4-UB-07"
+    assert captured["payload"]["action"] == "run"
+    assert (
+        captured["payload"]["idempotencyKey"]
+        == "schedule:formal:WO202606110001:M250238-P4-UB-07"
+    )
     assistant_events = [event for event in event_bus.events if event.type == "message.assistant.created"]
     message = assistant_events[-1].payload
     assert message["widgets"][0]["type"] == "scheduling.formal.result"

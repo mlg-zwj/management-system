@@ -214,14 +214,19 @@ SCHEDULING_QUERY_TOOL: dict[str, Any] = {
                         "list_orders",
                         "order_parts",
                         "part_operations",
-                        "machine_schedule",
                         "preplan_preview",
                         "preplan_result",
+                        "machine_schedule",
+                        "outsource_suggestions",
+                        "outsource_suppliers",
+                        "route_adjustment_preview",
                     ],
                     "description": (
                         "排产查询意图。泛查待排产工单用 list_orders；查工单零件用 order_parts；"
                         "查工序/工时/工艺路线用 part_operations；查设备/机台排程用 machine_schedule；"
-                        "生成预排产方案用 preplan_preview；读取预排产结果用 preplan_result。"
+                        "生成预排产方案用 preplan_preview；读取预排产结果用 preplan_result；"
+                        "查看预排产委外建议用 outsource_suggestions；查询委外候选供应商用 outsource_suppliers；"
+                        "工艺调整影响预览用 route_adjustment_preview。"
                     ),
                 },
                 "filters": {
@@ -230,8 +235,10 @@ SCHEDULING_QUERY_TOOL: dict[str, Any] = {
                     "properties": {
                         "order": {"type": "string", "description": "工单号，例如 WO202606110001。"},
                         "part": {"type": "string", "description": "零件号或排产系统零件 name。"},
+                        "preplanSessionId": {"type": "string", "description": "预排产会话 ID。"},
                         "machine": {"type": "string", "description": "设备、机台或资源名称。"},
-                        "preplanSessionId": {"type": "string", "description": "预排产会话号。"},
+                        "operation": {"type": "string", "description": "工序名称，用于查询委外候选供应商。"},
+                        "targetResource": {"type": "string", "description": "工艺调整目标设备/资源。"},
                         "keyword": {"type": "string", "description": "项目号、模具号、钢料或其他关键词。"},
                         "status": {"type": "string", "description": "排产状态，例如 pending、scheduled。"},
                     },

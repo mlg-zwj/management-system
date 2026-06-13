@@ -131,7 +131,13 @@ class DeepSeekLLM(LLMAdapter):
             try:
                 async for raw in self._stream_chat_completion(adjusted_request, model):
                     raw_events.append(raw)
-                    choice = raw["choices"][0]
+                    usage = raw.get("usage") or {}
+                    if isinstance(usage, dict) and usage:
+                        usage_payload = usage
+                    choices = raw.get("choices") or []
+                    if not choices:
+                        continue
+                    choice = choices[0]
                     delta = choice.get("delta") or {}
                     content_delta = delta.get("content")
                     if isinstance(content_delta, str) and content_delta:
@@ -140,9 +146,6 @@ class DeepSeekLLM(LLMAdapter):
                     delta_tool_calls = delta.get("tool_calls") or []
                     if isinstance(delta_tool_calls, list):
                         tool_calls.extend(delta_tool_calls)
-                    usage = raw.get("usage") or {}
-                    if isinstance(usage, dict) and usage:
-                        usage_payload = usage
                     if choice.get("finish_reason"):
                         finish_reason = str(choice["finish_reason"])
                 raw_output = "\n".join(
