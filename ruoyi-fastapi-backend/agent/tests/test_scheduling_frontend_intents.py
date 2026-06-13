@@ -87,3 +87,13 @@ def test_scheduling_suggested_question_shortcuts_cover_phase_one_topics() -> Non
 
     for phrase in ["待排产", "工单零件", "工序工时", "预排产", "委外建议", "甘特图", "机台排程"]:
         assert phrase in source
+
+
+def test_scheduling_list_orders_does_not_suggest_same_query_again() -> None:
+    source = BACKEND_SERVICE.read_text(encoding="utf-8")
+
+    list_orders_block = source.split('if intent == "list_orders":', 1)[1].split('elif intent == "order_parts":', 1)[0]
+
+    assert "看看现在有哪些工单待排产" not in list_orders_block
+    assert "查看工单零件" in list_orders_block
+    assert "查看工序工时" in list_orders_block

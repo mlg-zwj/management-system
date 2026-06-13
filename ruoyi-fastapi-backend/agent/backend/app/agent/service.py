@@ -6360,7 +6360,6 @@ class AgentService:
             )
 
         if intent == "list_orders":
-            add("查看待排产", "看看现在有哪些工单待排产")
             if order:
                 add("查看工单零件", f"查看 {order} 的零件")
                 add("查看工序工时", f"查看 {order} 的工序工时")
