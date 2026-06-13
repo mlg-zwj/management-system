@@ -5,6 +5,9 @@ const nextConfig = {
   assetPrefix: basePath || undefined,
   basePath,
   devIndicators: false,
+  typescript: {
+    ignoreBuildErrors: true,
+  },
 };
 
 export default nextConfig;

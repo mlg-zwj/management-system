@@ -114,6 +114,23 @@ http://127.0.0.1:19081/chat
 http://本机局域网IP:19081/chat
 ```
 
+## Docker 部署
+
+Agent 后端、前端、PostgreSQL、认证 PostgreSQL 和 Redis 可以直接用 Docker Compose 启动：
+
+```powershell
+Copy-Item .env.example .env
+docker compose --file docker-compose.yml up -d --build
+```
+
+启动后访问：
+
+```text
+http://127.0.0.1:19081/chat
+```
+
+后端容器启动时会自动执行 Alembic 迁移。详细环境变量、宿主机 ERP 访问方式、停止和清理命令见 [docs/reference/DOCKER_DEPLOYMENT.md](docs/reference/DOCKER_DEPLOYMENT.md)。
+
 ## 本地缓存清理
 
 项目内可再生缓存可以用根目录脚本清理：

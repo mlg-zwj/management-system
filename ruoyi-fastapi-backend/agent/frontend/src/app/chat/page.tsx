@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import {
   createSession,
+  ensureRoleResidentSession,
   getErpContext,
   importProductionMoldZip,
   listSupplierOrders,
@@ -214,6 +215,18 @@ function readEntryRoleResident(): EntryRoleResident | null {
   const label = getQueryText(params.get("roleLabel") ?? params.get("label")) || roleResidentLabel(key);
   const title = getQueryText(params.get("roleTitle") ?? params.get("title")) || `${label}常驻会话`;
   return { key, label, title };
+}
+
+function roleResidentSessionPath(sessionId: string, role: Pick<ErpRoleResident, "key" | "label" | "title">) {
+  const path = withEmbeddedErpParams(`/session/${sessionId}`);
+  if (typeof window === "undefined") {
+    return path;
+  }
+  const url = new URL(path, window.location.origin);
+  url.searchParams.set("roleResident", role.key);
+  url.searchParams.set("roleLabel", role.label);
+  url.searchParams.set("roleTitle", role.title);
+  return `${url.pathname}${url.search}${url.hash}`;
 }
 
 function roleResidentTodoPath(role: Pick<ErpRoleResident, "key" | "label" | "title">, orderId?: string | null) {

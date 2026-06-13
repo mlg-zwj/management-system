@@ -686,7 +686,7 @@ function resolveAgentBaseUrl(configuredUrl) {
   try {
     const url = new URL(rawUrl || fallbackUrl, fallbackUrl);
     const currentHost = getCurrentBrowserHost();
-    if (currentHost && isLoopbackHost(url.hostname)) {
+    if (currentHost && isLoopbackHost(url.hostname) && !isLoopbackHost(currentHost)) {
       url.hostname = currentHost;
     }
     return url.toString().replace(/\/$/, "");

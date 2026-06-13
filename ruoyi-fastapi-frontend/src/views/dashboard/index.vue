@@ -360,9 +360,7 @@ import { listMaterialCheckRecord } from '@/api/warehouse/materialCheck'
 import { listSupplierPurchaseOrder } from '@/api/supplier/order'
 import { listSupplierDeliveryException } from '@/api/supplier/delivery'
 import { listPurchaseDeliveryPlan } from '@/api/purchase/deliveryPlan'
-import { listPurchaseOrder } from '@/api/purchase/order'
 import { getPurchaseWorkbenchSummary } from '@/api/purchase/workbench'
-import { getWorkOrderBomOverview, getWorkOrderOverview } from '@/api/production/workOrder'
 import useUserStore from '@/store/modules/user'
 import useMessageStore from '@/store/modules/message'
 import usePermissionStore from '@/store/modules/permission'
@@ -592,7 +590,6 @@ const showBusinessOverview = computed(() => (
   showSupplierWorkbench.value
 ))
 const canViewPurchaseWorkbench = computed(() => hasPermission('purchase:workbench:list'))
-const canViewPurchaseOrder = computed(() => hasPermission('purchase:order:list'))
 const canViewDeliveryPlan = computed(() => hasPermission('purchase:deliveryPlan:list'))
 const currentPeriodLabel = computed(() => periodOptions.find(item => item.value === periodType.value)?.label || '当前周期')
 
@@ -3383,7 +3380,7 @@ async function loadWorkbench(options = {}) {
       qualityMaterialCheckResult,
       supplierPendingOrderResult,
       supplierAcceptedOrderResult,
-      supplierDeliveryExceptionResult
+      supplierDeliveryExceptionResult,
       purchaseWorkbenchResult,
       pendingSupplierOrderResult,
       pendingDeliveryPlanResult
@@ -3456,8 +3453,7 @@ async function loadWorkbench(options = {}) {
         : Promise.resolve(null),
       showSupplierWorkbench.value && canViewSupplierDeliveryException.value
         ? listSupplierDeliveryException({ pageNum: 1, pageSize: 20 })
-      canViewWorkOrder.value ? getWorkOrderOverview({ period_type: periodType.value }) : Promise.resolve(null),
-      canViewWorkOrder.value ? getWorkOrderBomOverview() : Promise.resolve(null),
+        : Promise.resolve(null),
       canViewPurchaseWorkbench.value ? getPurchaseWorkbenchSummary() : Promise.resolve(null),
       canViewPurchaseOrder.value ? listPurchaseOrder({ pageNum: 1, pageSize: 5, supplierConfirmStatus: 0, status: 0 }) : Promise.resolve(null),
       canViewDeliveryPlan.value
@@ -3576,7 +3572,7 @@ async function loadWorkbench(options = {}) {
       exception: resolveTotal(supplierDeliveryExceptionRes)
     }
     stats.value = {
-      todoCount: workflowTodoCount,
+      todoCount: workflowTodoCount + purchaseWorkbenchTodoCount + purchaseOrderTodoCount + deliveryPlanTodoCount + workOrderTodoCount,
       unreadCount,
       unreadApprovalCount
     }
@@ -3593,9 +3589,6 @@ async function loadWorkbench(options = {}) {
 
     if (showReminder) {
       await showWorkbenchTodoReminder()
-      todoCount: resolveTotal(todoRes) + purchaseWorkbenchTodoCount + purchaseOrderTodoCount + deliveryPlanTodoCount + workOrderTodoCount,
-      unreadCount: resolveTotal(unreadRes),
-      unreadApprovalCount: resolveTotal(unreadApprovalRes)
     }
   } finally {
     loading.value = false

@@ -438,6 +438,32 @@ function Ensure-EnvFile {
   }
 }
 
+function Ensure-UvAvailable {
+  & python -m uv --version >$null 2>&1
+  if ($LASTEXITCODE -eq 0) {
+    return
+  }
+
+  Write-Info "Python module 'uv' not found; installing uv with pip..."
+  & python -m pip --version >$null 2>&1
+  if ($LASTEXITCODE -ne 0) {
+    & python -m ensurepip --upgrade
+    if ($LASTEXITCODE -ne 0) {
+      throw "python -m ensurepip failed"
+    }
+  }
+
+  & python -m pip install --user uv
+  if ($LASTEXITCODE -ne 0) {
+    throw "python -m pip install --user uv failed"
+  }
+
+  & python -m uv --version >$null 2>&1
+  if ($LASTEXITCODE -ne 0) {
+    throw "uv installed but python -m uv is still unavailable"
+  }
+}
+
 function Ensure-PythonEnv {
   $pythonEnv = Get-ProjectSetting "PYTHON_ENV" ""
   if (-not [string]::IsNullOrWhiteSpace($pythonEnv)) {
@@ -451,6 +477,7 @@ function Ensure-PythonEnv {
 
   $python = Join-Path $ProjectDir ".venv\Scripts\python.exe"
   if (-not (Test-Path $python)) {
+    Ensure-UvAvailable
     Write-Info "Creating Python virtual environment with uv sync..."
     & python -m uv sync
     if ($LASTEXITCODE -ne 0) {

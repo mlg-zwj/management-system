@@ -74,6 +74,7 @@ import {
   type AttachmentRef,
   type BuyerQuoteNotification,
   type BuyerProcurementTask,
+  type BuyerReceiveSiteOption,
   type BuyerTaskAwardResult,
   type BuyerTaskRoutePreview,
   type DesignUploadSheetType,
@@ -96,6 +97,7 @@ import { withEmbeddedErpParams } from "@/lib/auth";
 import { localizeGeneratedMessage, t } from "@/lib/localization";
 import { useLocalSettings } from "@/lib/useLocalSettings";
 import type { LocalSettings } from "@/lib/localSettings";
+import { roleWorkbenchForRole } from "@/lib/roleProfiles";
 import { useSessionStore, type PendingSessionLaunch } from "@/stores/session";
 
 const DESIGN_UPLOAD_SHEET_TYPES: Array<{ value: DesignUploadSheetType; label: string }> = [
@@ -124,6 +126,33 @@ const BUYER_RECEIVE_SITES = [
 ] as const;
 
 type BuyerReceiveSiteValue = (typeof BUYER_RECEIVE_SITES)[number]["value"];
+
+type BuyerTaskReceiveSiteOption = BuyerReceiveSiteOption & {
+  value: string;
+  label: string;
+  aliases: string[];
+};
+
+const BUYER_RECEIVE_SITE_FALLBACKS: BuyerTaskReceiveSiteOption[] = [
+  {
+    value: "qingdao",
+    label: "青岛",
+    aliases: ["qingdao", "青岛", "qd"],
+    receiveSiteId: 1,
+    receiveSiteName: "青岛",
+    receiveSiteType: "factory",
+    receiveAddressSnapshot: "青岛",
+  },
+  {
+    value: "jiangsu",
+    label: "江苏",
+    aliases: ["jiangsu", "江苏", "js"],
+    receiveSiteId: 2,
+    receiveSiteName: "江苏",
+    receiveSiteType: "factory",
+    receiveAddressSnapshot: "江苏",
+  },
+];
 
 type ApprovalProfile = "design_manager" | "purchase_manager";
 
@@ -5821,6 +5850,8 @@ function PurchaseWorkbenchSplitTaskCard({
             (item.ruleLabel && item.ruleLabel !== "未同步规则类别" ? item.ruleLabel : item.label) ??
             `拆单分组 ${index + 1}`;
           const groupDetails = item.details;
+          const details = groupDetails;
+          const suppliers: unknown[] = [];
           const isExpanded = expandedGroupKeys[key] ?? false;
           return (
             <section className="purchase-workbench-split-group" data-active={key === activeGroupKey} key={`${key}:${index}`}>
@@ -5831,7 +5862,7 @@ function PurchaseWorkbenchSplitTaskCard({
                   type="button"
                   onClick={() => toggleGroupExpanded(key)}
                 >
-                  <strong>{label}</strong>
+                  <strong>{name}</strong>
                   <span>{details.length} 条明细</span>
                   <span>{suppliers.length > 0 ? `${suppliers.length} 家候选供应商` : "暂无候选供应商"}</span>
                   {isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
@@ -6566,8 +6597,56 @@ function fallbackSupplierCandidates(suppliers: ProcurementSupplier[]): Record<st
     .map(procurementSupplierCandidate);
 }
 
-function selectedReceiveSite(value: BuyerReceiveSiteValue) {
-  return BUYER_RECEIVE_SITES.find((site) => site.value === value) ?? BUYER_RECEIVE_SITES[0];
+function normalizeBuyerReceiveSiteOption(
+  option: BuyerReceiveSiteOption,
+  index: number,
+): BuyerTaskReceiveSiteOption | null {
+  const receiveSiteName = plainText(option.receiveSiteName, "").trim();
+  if (!receiveSiteName) {
+    return null;
+  }
+  const receiveSiteId = option.receiveSiteId ?? receiveSiteName;
+  const value = String(receiveSiteId ?? receiveSiteName ?? index);
+  const receiveSiteType = option.receiveSiteType ?? null;
+  const receiveAddressSnapshot = option.receiveAddressSnapshot?.trim() || receiveSiteName;
+  const siteCode = option.siteCode?.trim() || null;
+  const siteTypeLabel = option.siteTypeLabel?.trim() || null;
+  const aliases = [value, receiveSiteName, receiveAddressSnapshot, siteCode, receiveSiteType]
+    .filter((item): item is string => Boolean(item))
+    .map((item) => item.toLowerCase());
+  return {
+    receiveSiteId,
+    receiveSiteName,
+    receiveSiteType,
+    receiveAddressSnapshot,
+    siteCode,
+    siteTypeLabel,
+    value,
+    label: siteTypeLabel ? `${receiveSiteName} (${siteTypeLabel})` : receiveSiteName,
+    aliases,
+  };
+}
+
+function normalizeBuyerReceiveSiteOptions(options: BuyerReceiveSiteOption[]): BuyerTaskReceiveSiteOption[] {
+  const sites: BuyerTaskReceiveSiteOption[] = [];
+  const seen = new Set<string>();
+  for (const [index, option] of options.entries()) {
+    const site = normalizeBuyerReceiveSiteOption(option, index);
+    if (!site || seen.has(site.value)) {
+      continue;
+    }
+    seen.add(site.value);
+    sites.push(site);
+  }
+  return sites.length > 0 ? sites : BUYER_RECEIVE_SITE_FALLBACKS;
+}
+
+function selectedReceiveSite(value: string, receiveSites: BuyerTaskReceiveSiteOption[] = BUYER_RECEIVE_SITE_FALLBACKS) {
+  return (
+    receiveSites.find((site) => site.value === value) ??
+    receiveSites[0] ??
+    BUYER_RECEIVE_SITE_FALLBACKS[0]
+  );
 }
 
 function normalizeRegion(value: unknown) {
@@ -6659,6 +6738,51 @@ function initialGroupReceiveSites(
   );
 }
 
+function receiveSiteValueFromGroup(
+  group: Record<string, unknown>,
+  receiveSites: BuyerTaskReceiveSiteOption[],
+): string {
+  const receiveSiteId = group.receiveSiteId;
+  if (receiveSiteId !== undefined && receiveSiteId !== null && receiveSiteId !== "") {
+    const matchedById = receiveSites.find((site) => String(site.receiveSiteId) === String(receiveSiteId));
+    if (matchedById) {
+      return matchedById.value;
+    }
+  }
+  const source = normalizeRegion(
+    group.receiveSiteName ?? group.receiveAddressSnapshot ?? group.region ?? group.area,
+  );
+  if (source) {
+    const matched = receiveSites.find(
+      (site) =>
+        source.includes(site.value) ||
+        source.includes(site.receiveSiteName.toLowerCase()) ||
+        source.includes(site.label.toLowerCase()) ||
+        site.aliases.some((alias) => source.includes(alias)),
+    );
+    if (matched) {
+      return matched.value;
+    }
+  }
+  return receiveSites[0]?.value ?? BUYER_RECEIVE_SITE_FALLBACKS[0].value;
+}
+
+function splitGroupKey(group: Record<string, unknown>, index: number) {
+  return String(
+    group.groupKey ??
+      group.erpGroupKey ??
+      group.erpSplitGroupId ??
+      group.erpGroupId ??
+      group.groupNo ??
+      group.groupName ??
+      index,
+  );
+}
+
+function splitGroupName(group: Record<string, unknown>, index: number) {
+  return plainText(group.groupName ?? group.name ?? group.groupNo, `拆单分组 ${index + 1}`);
+}
+
 function taskGroupEffectiveDetails(group: Record<string, unknown>, allDetails: Record<string, unknown>[]) {
   const indexes = Array.isArray(group.detailIndexes)
     ? group.detailIndexes
@@ -6721,11 +6845,13 @@ function buildBuyerTaskPublishGroups(
 function BuyerProcurementTaskPanel({
   busy,
   fallbackSuppliers,
+  receiveSites,
   task,
   onPublish,
 }: {
   busy: boolean;
   fallbackSuppliers?: ProcurementSupplier[];
+  receiveSites?: BuyerTaskReceiveSiteOption[];
   task: BuyerProcurementTask;
   onPublish: (task: BuyerProcurementTask, groups: Record<string, unknown>[]) => void;
 }) {
@@ -6743,6 +6869,14 @@ function BuyerProcurementTaskPanel({
   const groupKeys = groups.map((group, index) => splitGroupKey(group, index)).join("|");
   const [expandedGroupKeys, setExpandedGroupKeys] = useState<Record<string, boolean>>(
     () => Object.fromEntries(groups.map((group, index) => [splitGroupKey(group, index), false])),
+  );
+  const receiveSiteOptions = receiveSites && receiveSites.length > 0 ? receiveSites : BUYER_RECEIVE_SITE_FALLBACKS;
+  const receiveSitesKey = receiveSiteOptions.map((site) => site.value).join("|");
+  const groupSelectionKey = groups
+    .map((group, index) => `${splitGroupKey(group, index)}:${plainText(group.receiveSiteName)}`)
+    .join("|");
+  const [groupReceiveSites, setGroupReceiveSites] = useState<Record<string, string>>(
+    () => initialGroupReceiveSites(groups, receiveSiteOptions),
   );
   const isPublished = task.status === "inquiry_published";
   const selectedSuppliers = suppliers.filter((supplier, index) =>
@@ -6768,7 +6902,7 @@ function BuyerProcurementTaskPanel({
       detailIndexes: Array.isArray(group.detailIndexes)
         ? group.detailIndexes
         : details.map((_, index) => index),
-      details: groupDetailsWithReceiveSite(group),
+      details: groupDetailsWithReceiveSite(group, receiveSiteOption),
       suppliers: selectedSuppliers,
       receiveSiteId: receiveSiteOption.receiveSiteId,
       receiveSiteName: receiveSiteOption.label,
@@ -6794,6 +6928,10 @@ function BuyerProcurementTaskPanel({
 
   function toggleGroupExpanded(groupKey: string) {
     setExpandedGroupKeys((current) => ({ ...current, [groupKey]: !(current[groupKey] ?? false) }));
+  }
+
+  function selectGroupReceiveSite(groupKey: string, site: string) {
+    setGroupReceiveSites((current) => ({ ...current, [groupKey]: site }));
   }
 
   function groupEffectiveDetails(group: Record<string, unknown>) {
@@ -6839,6 +6977,20 @@ function BuyerProcurementTaskPanel({
       return next;
     });
   }, [groupKeys, task.id]);
+
+  useEffect(() => {
+    setGroupReceiveSites((current) => {
+      const next: Record<string, string> = {};
+      for (const [index, group] of groups.entries()) {
+        const key = splitGroupKey(group, index);
+        const currentValue = current[key];
+        next[key] = currentValue && receiveSiteOptions.some((site) => site.value === currentValue)
+          ? currentValue
+          : receiveSiteValueFromGroup(group, receiveSiteOptions);
+      }
+      return next;
+    });
+  }, [groupSelectionKey, receiveSitesKey, task.id]);
 
   return (
     <section className="buyer-task-card">
@@ -7044,8 +7196,6 @@ export function SessionConversation({
   const [buyerReceiveSites, setBuyerReceiveSites] = useState<BuyerTaskReceiveSiteOption[]>(
     () => BUYER_RECEIVE_SITE_FALLBACKS,
   );
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const messageStreamRef = useRef<HTMLDivElement | null>(null);
   const refreshingBuyerTaskIdsRef = useRef<Set<string>>(new Set());
   // 组件只维护输入和上传等临时状态；持久化会话状态从状态存储和
   // 后端事件快照读取。
@@ -7068,7 +7218,23 @@ export function SessionConversation({
     return normalizeRoleResidentKey(params.get("roleResident") ?? params.get("aiRole") ?? params.get("roleKey"));
   }, [sessionId]);
   const effectiveRoleResidentKey = roleResidentKey || routeRoleResidentKey;
+  const effectiveSessionState = useMemo(
+    () => (supplierResidentState ? { ...(sessionState ?? {}), ...supplierResidentState } : sessionState),
+    [sessionState, supplierResidentState],
+  );
   const capability = useMemo(() => roleCapabilities(effectiveRoleResidentKey), [effectiveRoleResidentKey]);
+  const effectiveRoleLabel = useMemo(() => {
+    return (
+      getString(effectiveSessionState?.roleResidentLabel) ??
+      getString(effectiveSessionState?.roleContextLabel) ??
+      getString((getRecord(effectiveSessionState?.roleProfile) ?? {}).label) ??
+      null
+    );
+  }, [effectiveSessionState]);
+  const roleWorkbench = useMemo(
+    () => roleWorkbenchForRole(effectiveRoleResidentKey, capability as never, effectiveRoleLabel),
+    [capability, effectiveRoleLabel, effectiveRoleResidentKey],
+  );
   const designUploadEnabled = capability.designUpload;
   const moldZipUploadEnabled = capability.moldZipUpload === true;
   const workOrderGenerationEnabled = capability.workOrderGeneration === true;
@@ -7092,6 +7258,10 @@ export function SessionConversation({
   );
   const approvalBootstrapRef = useRef("");
   const approvalDetailOpenAfterSeqRef = useRef<number | null>(null);
+  const approvalInbox = useMemo(
+    () => currentApprovalInbox(effectiveSessionState, approvalProfile),
+    [approvalProfile, effectiveSessionState],
+  );
   function setPendingMoldOutsourcePromptValue(next: boolean) {
     pendingMoldOutsourcePromptRef.current = next;
     writeStoredMoldOutsourcePrompt(sessionId, next);
@@ -10504,7 +10674,6 @@ export function SessionConversation({
           </button>
         </div>
       </form>
-      )}
     </section>
   );
 }
