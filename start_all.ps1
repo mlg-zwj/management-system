@@ -24,27 +24,27 @@ function Resolve-LanHost {
         return $ConfiguredHost.Trim()
     }
 
-    $address = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+    $candidateAddresses = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
         Where-Object {
             $_.IPAddress -notlike '127.*' -and
             $_.IPAddress -notlike '169.254.*' -and
-            $_.IPAddress -notlike '172.1[6-9].*' -and
-            $_.IPAddress -notlike '172.2[0-9].*' -and
-            $_.IPAddress -notlike '172.3[0-1].*' -and
+            $_.IPAddress -notlike '198.18.*' -and
+            $_.IPAddress -notlike '198.19.*' -and
             $_.PrefixOrigin -ne 'WellKnown'
         } |
         Sort-Object InterfaceMetric |
-        Select-Object -First 1 -ExpandProperty IPAddress
+        Select-Object -ExpandProperty IPAddress
+
+    $address = $candidateAddresses |
+        Where-Object {
+            $_ -like '10.*' -or
+            $_ -like '192.168.*' -or
+            ($_ -like '172.*' -and $_ -match '^172\.(1[6-9]|2[0-9]|3[0-1])\.')
+        } |
+        Select-Object -First 1
 
     if ([string]::IsNullOrWhiteSpace($address)) {
-        $address = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-            Where-Object {
-                $_.IPAddress -notlike '127.*' -and
-                $_.IPAddress -notlike '169.254.*' -and
-                $_.PrefixOrigin -ne 'WellKnown'
-            } |
-            Sort-Object InterfaceMetric |
-            Select-Object -First 1 -ExpandProperty IPAddress
+        $address = $candidateAddresses | Select-Object -First 1
     }
 
     if ([string]::IsNullOrWhiteSpace($address)) {

@@ -697,6 +697,9 @@ function resolveAgentBaseUrl(configuredUrl) {
     if (currentHost && isLoopbackHost(url.hostname) && !isLoopbackHost(currentHost)) {
       url.hostname = currentHost;
     }
+    if (currentHost && isLoopbackHost(currentHost) && isLocalNetworkHost(url.hostname)) {
+      url.hostname = currentHost;
+    }
     return url.toString().replace(/\/$/, "");
   } catch (error) {
     return fallbackUrl.replace(/\/$/, "");
@@ -725,6 +728,18 @@ function getCurrentBrowserHost() {
 function isLoopbackHost(hostname) {
   const host = String(hostname || "").trim().toLowerCase();
   return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+}
+
+function isLocalNetworkHost(hostname) {
+  const host = String(hostname || "").trim().toLowerCase();
+  return (
+    isLoopbackHost(host) ||
+    host.startsWith("10.") ||
+    host.startsWith("192.168.") ||
+    /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(host) ||
+    host.startsWith("198.18.") ||
+    host.startsWith("198.19.")
+  );
 }
 
 function normalizeQueryText(value) {
