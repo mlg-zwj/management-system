@@ -578,6 +578,7 @@ async def test_publish_inquiry_removes_task_from_active_workbench() -> None:
                 "receiveAddressSnapshot": "青岛",
             }
         ],
+        "autoRoute": False,
     }
     assert procurement_orders.payloads[0]["externalOrderId"] == "501"
     assert procurement_orders.payloads[0]["categoryName"] == "钢料"

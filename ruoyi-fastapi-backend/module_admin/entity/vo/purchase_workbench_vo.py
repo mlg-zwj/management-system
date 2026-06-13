@@ -107,6 +107,7 @@ class PurchaseWorkbenchGroupAssignmentModel(BaseModel):
 class PurchaseWorkbenchSplitConfirmModel(BaseModel):
     requestId: int = Field(description='Purchase request id')
     assignments: list[PurchaseWorkbenchGroupAssignmentModel] = Field(default_factory=list)
+    autoRoute: bool = Field(default=True, description='Whether to auto route groups after split confirmation')
 
 
 class PurchaseWorkbenchSplitRowModel(BaseModel):

@@ -468,11 +468,11 @@ class BuyerProcurementTaskService:
         client = self._erp_client_factory(base_url, token, ERP_SPLIT_TIMEOUT_SECONDS)
         split_detail: dict[str, Any] | None = None
         assignments: list[dict[str, Any]] = []
-        confirm_payload: dict[str, Any] = {"requestId": request_id, "assignments": assignments}
+        confirm_payload: dict[str, Any] = {"requestId": request_id, "assignments": assignments, "autoRoute": False}
         try:
             split_detail = await asyncio.to_thread(client.get_split_detail, request_id)
             assignments = _erp_split_assignments(split_detail, groups)
-            confirm_payload = {"requestId": request_id, "assignments": assignments}
+            confirm_payload = {"requestId": request_id, "assignments": assignments, "autoRoute": False}
             split_result = await asyncio.to_thread(client.confirm_split, confirm_payload)
         except ProcurementApiError as exc:
             if _is_no_split_detail_error(exc.message):
@@ -586,7 +586,7 @@ class BuyerProcurementTaskService:
         return {
             "requestId": recovered_request_id,
             "detail": split_detail,
-            "payload": {"requestId": recovered_request_id, "assignments": assignments},
+            "payload": {"requestId": recovered_request_id, "assignments": assignments, "autoRoute": False},
             "result": split_result,
             "summary": _erp_split_summary(
                 request_id=recovered_request_id,
