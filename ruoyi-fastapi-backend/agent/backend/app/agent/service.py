@@ -1367,7 +1367,7 @@ class AgentService:
                     snapshot=snapshot,
                     trace_id=trace_id,
                     decision="scheduling.outsource.ignore",
-                    assistant_message="已记录为暂不委外。阶段三不会执行委外写入，后续仍可重新查看委外建议。",
+                    assistant_message="已记录为暂不委外。阶段4委外仍需人工确认，后续可重新查看委外建议。",
                     status=str(snapshot.state.get("status") or "created"),
                 )
             if selected == "accept":
@@ -1382,6 +1382,14 @@ class AgentService:
                     or payload.get("supplier_name")
                     or ""
                 ).strip()
+                supplier_id = str(
+                    payload.get("supplierId")
+                    or payload.get("supplier_id")
+                    or payload.get("processorId")
+                    or payload.get("processor_id")
+                    or ""
+                ).strip()
+                operation_id = str(payload.get("operationId") or payload.get("operation_id") or "").strip()
                 reason = str(payload.get("reason") or "").strip()
                 if not operation or not supplier:
                     return await self._assistant_only(
@@ -1413,7 +1421,9 @@ class AgentService:
                             "order": order,
                             "part": part,
                             "operation": operation,
+                            **({"operationId": operation_id} if operation_id else {}),
                             "supplier": supplier,
+                            **({"supplierId": supplier_id} if supplier_id else {}),
                             "reason": reason,
                             "confirmed": True,
                             "idempotencyKey": idempotency_key,
@@ -1591,7 +1601,7 @@ class AgentService:
                         "id": f"scheduling-outsource-select:{self._stable_hash(preplan)}",
                         "type": "select",
                         "title": "选择委外建议处理方式",
-                        "message": "阶段三只记录人工选择意向，不自动执行委外写入。",
+                        "message": "阶段4先记录人工选择意向，确认前不会执行委外写入。",
                         "actionType": "scheduling.outsource.select",
                         "riskLevel": "medium",
                         "options": [
@@ -6428,13 +6438,20 @@ class AgentService:
                 add("批量排产确认", "进入当前预排产方案的批量正式排产确认", "high")
             if preplan_session_id:
                 add("查看委外建议", f"查看预排产会话 {preplan_session_id} 的委外建议")
+                add("发起工序委外", "发起工序委外", "high")
+                add("发起零件委外", "发起零件委外", "high")
                 if intent == "preplan_preview":
                     add("读取预排结果", f"查看预排产会话 {preplan_session_id} 的预排产结果")
             else:
                 add("查看委外建议", "查看刚才预排产方案里的委外建议")
+                add("发起工序委外", "发起工序委外", "high")
+                add("发起零件委外", "发起零件委外", "high")
             add("查看甘特图", "查看甘特图")
             add("查看机台排程", f"查看 {resource} 的机台排程" if resource else "查看机台排程")
         elif intent in {"outsource_suggestions", "outsource_suppliers"}:
+            add("发起工序委外", "发起工序委外", "high")
+            add("发起零件委外", "发起零件委外", "high")
+            add("发起整套委外", "发起模具整套委外", "high")
             if preplan_session_id:
                 add("读取预排结果", f"查看预排产会话 {preplan_session_id} 的预排产结果")
             add("查看甘特图", "查看甘特图")
@@ -6517,7 +6534,7 @@ class AgentService:
                 "id": f"scheduling-outsource-select:{self._stable_hash(values)}",
                 "type": "select",
                 "title": "选择委外建议处理方式",
-                "message": "阶段三只记录人工选择意向，不自动执行委外写入。",
+                "message": "阶段4先记录人工选择意向，确认前不会执行委外写入。",
                 "actionType": "scheduling.outsource.select",
                 "riskLevel": "medium",
                 "options": [
@@ -6764,7 +6781,7 @@ class AgentService:
             return {
                 "type": "select",
                 "title": "选择委外建议处理方式",
-                "message": "阶段三只记录人工选择意向，不自动执行委外写入。",
+                "message": "阶段4先记录人工选择意向，确认前不会执行委外写入。",
                 "actionType": "scheduling.outsource.select",
                 "riskLevel": "medium",
                 "options": [

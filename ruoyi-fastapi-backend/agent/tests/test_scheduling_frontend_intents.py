@@ -214,6 +214,55 @@ def test_stage3_scheduling_confirm_actions_are_guarded() -> None:
     assert '["view_outsource", "recalculate"].includes(selectedValue)' in frontend_source
 
 
+def test_stage4_outsource_guidance_and_modal_entries_are_present() -> None:
+    backend_source = BACKEND_SERVICE.read_text(encoding="utf-8")
+    frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    assert "function schedulingOutsourceScopeFromText" in frontend_source
+    assert "schedulingOutsourceModalIntent(cleanContent)" in frontend_source
+    assert "openSchedulingOutsourceModalCard(cleanContent)" in frontend_source
+    assert 'actionType: "scheduling.outsource_modal.open"' in frontend_source
+    assert "outsource_scope: scope" in frontend_source
+    assert "发起工序委外" in frontend_source
+    assert "发起零件委外" in frontend_source
+    assert "发起模具整套委外" in frontend_source
+
+    assert "moldWholeOutsourceIntent(cleanContent)" in frontend_source
+    assert 'actionType: "management.mold_outsource.confirm"' in frontend_source
+    assert "openMoldWholeOutsourceConfirmation(moldNo)" in frontend_source
+
+    next_question_block = backend_source.split("def _scheduling_next_question_ui_actions", 1)[1].split(
+        "def _scheduling_query_ui_actions",
+        1,
+    )[0]
+    assert "发起工序委外" in next_question_block
+    assert "发起零件委外" in next_question_block
+    assert "发起模具整套委外" in next_question_block
+    assert "阶段三" not in backend_source
+    assert "阶段三" not in frontend_source
+
+
+def test_stage4_outsource_confirmation_keeps_supplier_identity() -> None:
+    backend_source = BACKEND_SERVICE.read_text(encoding="utf-8")
+    frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    backend_select_block = backend_source.split('if selected == "accept":', 1)[1].split(
+        'decision="scheduling.outsource.confirmation_required"',
+        1,
+    )[0]
+    assert 'payload.get("supplierId")' in backend_select_block
+    assert 'payload.get("processorId")' in backend_select_block
+    assert '"supplierId": supplier_id' in backend_source
+
+    frontend_confirm_block = frontend_source.split("function openSchedulingWriteConfirmationCard", 1)[1].split(
+        "function maybeOpenSchedulingSelectionConfirmation",
+        1,
+    )[0]
+    assert "supplierName" in frontend_confirm_block
+    assert "supplierId" in frontend_confirm_block
+    assert "供应商" in frontend_confirm_block
+
+
 def test_embedded_preplan_formal_schedule_uses_full_part_code() -> None:
     backend_source = BACKEND_SERVICE.read_text(encoding="utf-8")
     frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
