@@ -82,6 +82,18 @@ def test_scheduling_suggested_questions_render_as_compact_guidance() -> None:
     assert "flex-wrap: wrap;" in style_source
 
 
+def test_embedded_preplan_operation_table_keeps_rows_single_line() -> None:
+    style_source = (AGENT_ROOT / "frontend" / "src" / "app" / "globals.css").read_text(encoding="utf-8")
+
+    table_block = style_source.split(".embedded-preplan-table {", 1)[1].split("}", 1)[0]
+    cell_block = style_source.split(".embedded-preplan-table th,", 1)[1].split("}", 1)[0]
+
+    assert "width: max-content;" in table_block
+    assert "min-width: 100%;" in table_block
+    assert "table-layout: auto;" in table_block
+    assert "white-space: nowrap;" in cell_block
+
+
 def test_scheduling_suggested_question_shortcuts_cover_phase_one_topics() -> None:
     source = BACKEND_SERVICE.read_text(encoding="utf-8")
 

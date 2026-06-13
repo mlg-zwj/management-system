@@ -6417,10 +6417,11 @@ html[data-theme="dark"] .embedded-preplan-table-wrap {
 }
 
 .embedded-preplan-table {
-  width: 100%;
-  min-width: 860px;
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
   font-size: 12px;
+  table-layout: auto;
 }
 
 .embedded-preplan-table th,
@@ -6428,7 +6429,8 @@ html[data-theme="dark"] .embedded-preplan-table-wrap {
   padding: 9px 10px;
   border-bottom: 1px solid var(--line, #e2e8f0);
   text-align: left;
-  vertical-align: top;
+  vertical-align: middle;
+  white-space: nowrap;
 }
 
 .embedded-preplan-table th {

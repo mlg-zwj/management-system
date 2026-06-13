@@ -213,6 +213,25 @@ def test_scheduling_operation_widget_row_uses_pending_status_and_duration_displa
     }
 
 
+def test_scheduling_operation_widget_row_keeps_order_from_query_result() -> None:
+    service = object.__new__(AgentService)
+
+    row = service._scheduling_query_row(
+        "part_operations",
+        {
+            "order": "WO202606130003",
+            "sequence": 1,
+            "operation": "CNC钻孔",
+            "duration_display": "0.44h",
+            "resource": "CNC07",
+            "business_status": "scheduled",
+        },
+    )
+
+    assert row["order"] == "WO202606130003"
+    assert row["operation"] == "CNC钻孔"
+
+
 def test_run_scheduling_query_skill_calls_orders_endpoint(monkeypatch: Any) -> None:
     captured: dict[str, Any] = {}
 
@@ -289,6 +308,7 @@ def test_part_operations_without_part_uses_order_parts(monkeypatch: Any) -> None
     assert captured["operations"] == [{"order": "WO202606110001", "part": "M250238-P4-UB-07", "item": "M250238-P4-UB-07"}]
     assert result["status"] == "ok"
     assert result["intent"] == "part_operations"
+    assert result["rows"][0]["order"] == "WO202606110001"
     assert result["rows"][0]["part"] == "M250238-P4-UB-07"
     assert result["rows"][0]["operation"] == "CNC"
 
@@ -317,6 +337,7 @@ def test_part_operations_for_urgent_order_uses_order_parts(monkeypatch: Any) -> 
     assert captured["parts"] == [{"order": "12321-D01"}]
     assert captured["operations"] == [{"order": "12321-D01", "part": "23132-12", "item": "23132-12"}]
     assert result["status"] == "ok"
+    assert result["rows"][0]["order"] == "12321-D01"
     assert result["rows"][0]["part"] == "23132-12"
     assert result["rows"][0]["operation"] == "CNC"
 
