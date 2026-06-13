@@ -6296,6 +6296,106 @@ class AgentService:
         suffix = "，已在下方卡片展示。" if structured else "。"
         return f"查询到 {total_count} 条{label}{suffix}"
 
+    def _scheduling_next_question_action(
+        self,
+        *,
+        title: str,
+        prompt: str,
+        risk_level: str = "low",
+    ) -> dict[str, Any]:
+        return {
+            "id": f"scheduling-next:{self._stable_hash({'title': title, 'prompt': prompt})}",
+            "title": title,
+            "description": prompt,
+            "actionType": "chat.suggested_question.send",
+            "riskLevel": risk_level,
+            "prompt": prompt,
+        }
+
+    def _scheduling_result_value(self, result: dict[str, Any], *keys: str) -> str:
+        request = result.get("request") if isinstance(result.get("request"), dict) else {}
+        filters = request.get("filters") if isinstance(request.get("filters"), dict) else {}
+        sources = [filters, result]
+        rows = self._list_dicts(result.get("rows"))
+        if not rows:
+            rows = self._list_dicts(result.get("operations"))
+        if not rows:
+            rows = self._list_dicts(result.get("outsourceSuggestions"))
+        if rows:
+            sources.append(rows[0])
+        for source in sources:
+            value = self._first_non_empty(source, *keys)
+            text = str(value or "").strip()
+            if text and text != "-":
+                return text
+        return ""
+
+    def _scheduling_next_question_ui_actions(self, result: dict[str, Any]) -> list[dict[str, Any]]:
+        if str(result.get("status") or "ok") not in {"ok", "partial"}:
+            return []
+        intent = str(result.get("intent") or "read")
+        order = self._scheduling_result_value(
+            result,
+            "order",
+            "orderNo",
+            "workOrderNo",
+            "gongdan_id",
+            "mo_ref",
+            "name",
+        )
+        resource = self._scheduling_result_value(result, "resource", "machine", "resource_id", "workcenter")
+        actions: list[dict[str, Any]] = []
+        seen: set[str] = set()
+
+        def add(title: str, prompt: str, risk_level: str = "low") -> None:
+            if not prompt or prompt in seen:
+                return
+            seen.add(prompt)
+            actions.append(
+                self._scheduling_next_question_action(
+                    title=title,
+                    prompt=prompt,
+                    risk_level=risk_level,
+                )
+            )
+
+        if intent == "list_orders":
+            add("查看待排产", "看看现在有哪些工单待排产")
+            if order:
+                add("查看工单零件", f"查看 {order} 的零件")
+                add("查看工序工时", f"查看 {order} 的工序工时")
+                add("正排预排产", f"给 {order} 做正排预排产", "medium")
+                add("倒排预排产", f"给 {order} 做倒排预排产", "medium")
+        elif intent == "order_parts":
+            if order:
+                add("查看工序工时", f"查看 {order} 的工序工时")
+                add("正排预排产", f"给 {order} 做正排预排产", "medium")
+                add("倒排预排产", f"给 {order} 做倒排预排产", "medium")
+            add("查看机台排程", f"查看 {resource} 的机台排程" if resource else "查看机台排程")
+        elif intent in {"part_operations", "part_processing_status"}:
+            add("查看机台排程", f"查看 {resource} 的机台排程" if resource else "查看机台排程")
+            if order:
+                add("正排预排产", f"给 {order} 做正排预排产", "medium")
+            add("查看甘特图", "查看甘特图")
+        elif intent in {"preplan_preview", "preplan_result"}:
+            add("查看委外建议", "查看刚才预排产方案里的委外建议")
+            add("查看甘特图", "查看甘特图")
+            add("查看机台排程", f"查看 {resource} 的机台排程" if resource else "查看机台排程")
+        elif intent in {"outsource_suggestions", "outsource_suppliers"}:
+            add("查看甘特图", "查看甘特图")
+            add("查看机台排程", f"查看 {resource} 的机台排程" if resource else "查看机台排程")
+            if order:
+                add("查看工序工时", f"查看 {order} 的工序工时")
+        elif intent == "machine_schedule":
+            add("查看甘特图", "查看甘特图")
+            add("查看待排产", "看看现在有哪些工单待排产")
+            if order:
+                add("查看工序工时", f"查看 {order} 的工序工时")
+        else:
+            add("查看待排产", "看看现在有哪些工单待排产")
+
+        return actions[:4]
+
     def _scheduling_query_ui_actions(self, result: dict[str, Any]) -> list[dict[str, Any]]:
         if str(result.get("status") or "ok") not in {"ok", "partial"}:
             return []
@@ -6310,7 +6410,7 @@ class AgentService:
                     "actionType": f"scheduling.query.{intent}",
                     "riskLevel": "low",
                 }
-            ]
+            ] + self._scheduling_next_question_ui_actions(result)
         if intent in {"preplan_preview", "preplan_result"}:
             return [
                 {
@@ -6320,7 +6420,7 @@ class AgentService:
                     "actionType": f"scheduling.query.{intent}",
                     "riskLevel": "medium",
                 }
-            ]
+            ] + self._scheduling_next_question_ui_actions(result)
         total = result.get("total") if isinstance(result.get("total"), int) else len(self._list_dicts(result.get("rows")))
         if intent == "preplan_preview":
             risk_level = "medium"
@@ -6339,7 +6439,7 @@ class AgentService:
                 "actionType": f"scheduling.query.{intent}",
                 "riskLevel": risk_level,
             }
-        ]
+        ] + self._scheduling_next_question_ui_actions(result)
 
     def _scheduling_query_interaction(self, result: dict[str, Any]) -> dict[str, Any] | None:
         if str(result.get("status") or "ok") not in {"ok", "partial"}:
