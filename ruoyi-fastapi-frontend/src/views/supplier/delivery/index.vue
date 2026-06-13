@@ -39,17 +39,26 @@
       </el-table-column>
       <el-table-column label="状态" align="center" prop="status" width="110">
         <template #default="scope">
-          <el-tag v-if="scope.row.status === 'received'" type="success">收货完成</el-tag>
+          <el-tag v-if="scope.row.modifyConfirmStatus === 'pending'" type="warning">修改待确认</el-tag>
+          <el-tag v-else-if="scope.row.status === 'received'" type="success">收货完成</el-tag>
           <el-tag v-else-if="scope.row.status === 'partial_received'" type="warning">部分收货</el-tag>
           <el-tag v-else-if="scope.row.status === 'cancelled'" type="info">已取消</el-tag>
           <el-tag v-else type="primary">已发货</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" align="center" width="180">
+      <el-table-column label="操作" align="center" width="240">
         <template #default="scope">
           <el-button link type="primary" @click="openDetail(scope.row)">详情</el-button>
           <el-button
-            v-if="Number(scope.row.receivedQty || 0) <= 0 && Number(scope.row.returnQty || 0) <= 0 && scope.row.status !== 'cancelled'"
+            v-if="scope.row.modifyConfirmStatus === 'pending'"
+            link
+            type="warning"
+            @click="openModifyRequest(scope.row)"
+          >
+            确认修改
+          </el-button>
+          <el-button
+            v-if="scope.row.modifyConfirmStatus !== 'pending' && Number(scope.row.receivedQty || 0) <= 0 && Number(scope.row.returnQty || 0) <= 0 && scope.row.status !== 'cancelled'"
             link
             type="danger"
             @click="handleCancel(scope.row)"
@@ -57,7 +66,7 @@
             取消
           </el-button>
           <el-button
-            v-if="Number(scope.row.receivedQty || 0) <= 0 && Number(scope.row.returnQty || 0) <= 0"
+            v-if="scope.row.modifyConfirmStatus !== 'pending' && Number(scope.row.receivedQty || 0) <= 0 && Number(scope.row.returnQty || 0) <= 0"
             link
             type="danger"
             @click="handleDelete(scope.row)"
@@ -90,6 +99,26 @@
         <el-table-column label="已退回" prop="returnQty" width="100" />
         <el-table-column label="待收货" prop="pendingQty" width="100" />
       </el-table>
+      <div v-if="historyModifyRequestList.length" class="detail-section-title">发货单修改详情</div>
+      <div v-for="item in historyModifyRequestList" :key="item.id" class="modify-request-block">
+        <el-descriptions :column="3" border size="small">
+          <el-descriptions-item label="申请单号">{{ item.requestNo || "-" }}</el-descriptions-item>
+          <el-descriptions-item label="状态">
+            <el-tag :type="modifyStatusType(item.status)">{{ modifyStatusLabel(item.status) }}</el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="发起时间">{{ parseTime(item.requestedAt, "{y}-{m}-{d} {h}:{i}") || "-" }}</el-descriptions-item>
+          <el-descriptions-item label="修改原因" :span="3">{{ item.changeReason || "-" }}</el-descriptions-item>
+          <el-descriptions-item label="供应商备注" :span="3">{{ item.supplierRemark || "-" }}</el-descriptions-item>
+        </el-descriptions>
+        <el-table :data="buildModifyCompareRows(item)" border size="small" style="margin-top: 10px">
+          <el-table-column label="物料" prop="materialName" min-width="150" show-overflow-tooltip />
+          <el-table-column label="规格" prop="specification" min-width="140" show-overflow-tooltip />
+          <el-table-column label="原发货数量" prop="beforeQty" width="110" />
+          <el-table-column label="修改后数量" prop="afterQty" width="110" />
+          <el-table-column label="原备注" prop="beforeRemark" min-width="160" show-overflow-tooltip />
+          <el-table-column label="修改后备注" prop="afterRemark" min-width="160" show-overflow-tooltip />
+        </el-table>
+      </div>
       <div v-if="historyExceptionList.length" class="detail-section-title">退回/异常记录</div>
       <el-table v-if="historyExceptionList.length" :data="historyExceptionList" border style="margin-top: 12px">
         <el-table-column label="物料" prop="materialName" min-width="160" show-overflow-tooltip />
@@ -133,6 +162,33 @@
       <template #footer>
         <el-button type="primary" @click="submitEdit">确定</el-button>
         <el-button @click="editOpen = false">取消</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog title="发货单修改确认" v-model="modifyRequestOpen" width="980px" append-to-body>
+      <el-descriptions :column="2" border>
+        <el-descriptions-item label="申请单号">{{ modifyRequest.requestNo || "-" }}</el-descriptions-item>
+        <el-descriptions-item label="发货单号">{{ modifyRequest.deliveryNo || "-" }}</el-descriptions-item>
+        <el-descriptions-item label="修改原因" :span="2">{{ modifyRequest.changeReason || "-" }}</el-descriptions-item>
+        <el-descriptions-item label="发起人">{{ modifyRequest.requestedByName || "-" }}</el-descriptions-item>
+        <el-descriptions-item label="发起时间">{{ parseTime(modifyRequest.requestedAt, "{y}-{m}-{d} {h}:{i}") || "-" }}</el-descriptions-item>
+      </el-descriptions>
+      <el-table :data="modifyCompareRows" border style="margin-top: 16px">
+        <el-table-column label="明细ID" prop="id" width="90" />
+        <el-table-column label="原数量" prop="beforeQty" width="110" />
+        <el-table-column label="修改后数量" prop="afterQty" width="120" />
+        <el-table-column label="原备注" prop="beforeRemark" min-width="180" show-overflow-tooltip />
+        <el-table-column label="修改后备注" prop="afterRemark" min-width="180" show-overflow-tooltip />
+      </el-table>
+      <el-form label-width="90px" style="margin-top: 16px">
+        <el-form-item label="供应商备注">
+          <el-input v-model="modifyActionForm.supplierRemark" type="textarea" :rows="3" maxlength="500" show-word-limit />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button type="primary" :loading="modifyActionLoading" @click="submitModifyConfirm">确认修改</el-button>
+        <el-button type="danger" plain :loading="modifyActionLoading" @click="submitModifyReject">驳回修改</el-button>
+        <el-button @click="modifyRequestOpen = false">关闭</el-button>
       </template>
     </el-dialog>
 
@@ -212,11 +268,14 @@ import { parseTime } from "@/utils/ruoyi";
 import {
   addSupplierDelivery,
   cancelSupplierDelivery,
+  confirmSupplierDeliveryModifyRequest,
   deleteSupplierDelivery,
   getSupplierDelivery,
+  getSupplierDeliveryModifyRequest,
   listSupplierDelivery,
   listSupplierDeliveryAvailableDestinations,
   listSupplierDeliveryAvailableDetails,
+  rejectSupplierDeliveryModifyRequest,
   updateSupplierDelivery,
 } from "@/api/supplier/delivery";
 
@@ -232,8 +291,13 @@ const availableDestinationList = ref([]);
 const detailForm = ref({});
 const historyDetailList = ref([]);
 const historyExceptionList = ref([]);
+const historyModifyRequestList = ref([]);
 const editOpen = ref(false);
 const editDetailList = ref([]);
+const modifyRequestOpen = ref(false);
+const modifyRequest = ref({});
+const modifyActionForm = ref({ supplierRemark: undefined });
+const modifyActionLoading = ref(false);
 const queryParams = ref({ pageNum: 1, pageSize: 10, deliveryNo: undefined, status: undefined });
 const form = ref({});
 const selectedDestinationKey = ref("");
@@ -261,6 +325,65 @@ const filteredDetailList = computed(() => {
   }));
 });
 
+function normalizeModifyRequest(item = {}) {
+  return {
+    ...item,
+    id: item.id,
+    requestNo: item.requestNo ?? item.request_no,
+    deliveryNo: item.deliveryNo ?? item.delivery_no,
+    changeReason: item.changeReason ?? item.change_reason,
+    supplierRemark: item.supplierRemark ?? item.supplier_remark,
+    requestedByName: item.requestedByName ?? item.requested_by_name,
+    requestedAt: item.requestedAt ?? item.requested_at,
+    confirmedAt: item.confirmedAt ?? item.confirmed_at,
+    beforeData: item.beforeData ?? item.before_data,
+    afterData: item.afterData ?? item.after_data,
+    status: item.status,
+  };
+}
+
+function buildModifyCompareRows(request = {}) {
+  const beforeDetails = request.beforeData?.details || request.before_data?.details || [];
+  const afterDetails = request.afterData?.details || request.after_data?.details || [];
+  const beforeMap = new Map(beforeDetails.map(item => [Number(item.id), item]));
+  return afterDetails.map(item => {
+    const before = beforeMap.get(Number(item.id)) || {};
+    return {
+      id: item.id,
+      materialName: item.material_name ?? item.materialName ?? before.material_name ?? before.materialName ?? "-",
+      specification: item.specification ?? before.specification ?? "-",
+      beforeQty: before.delivery_qty ?? before.deliveryQty ?? "-",
+      afterQty: item.delivery_qty ?? item.deliveryQty ?? "-",
+      beforeRemark: before.remark || "-",
+      afterRemark: item.remark || "-",
+    };
+  });
+}
+
+const modifyCompareRows = computed(() => {
+  return buildModifyCompareRows(modifyRequest.value);
+});
+
+function modifyStatusLabel(status) {
+  const map = {
+    pending: "待确认",
+    confirmed: "已确认",
+    rejected: "已驳回",
+    closed: "已关闭",
+  };
+  return map[status] || status || "-";
+}
+
+function modifyStatusType(status) {
+  const map = {
+    pending: "warning",
+    confirmed: "success",
+    rejected: "danger",
+    closed: "info",
+  };
+  return map[status] || "info";
+}
+
 async function getList() {
   loading.value = true;
   try {
@@ -270,6 +393,8 @@ async function getList() {
       deliveryQty: toPieceQty(item.deliveryQty ?? item.delivery_qty),
       receivedQty: toPieceQty(item.receivedQty ?? item.received_qty),
       returnQty: toPieceQty(item.returnQty ?? item.return_qty),
+      modifyConfirmStatus: item.modifyConfirmStatus ?? item.modify_confirm_status,
+      pendingModifyRequestId: item.pendingModifyRequestId ?? item.pending_modify_request_id,
     }));
     total.value = response.total || 0;
   } finally {
@@ -374,7 +499,23 @@ async function openDetail(row) {
   detailForm.value = response.data || {};
   historyDetailList.value = (detailForm.value.detailList || detailForm.value.detail_list || []).map(item => normalizeDeliveryDetail(item));
   historyExceptionList.value = detailForm.value.exceptionList || detailForm.value.exception_list || [];
+  const modifyRequestList = detailForm.value.modifyRequestList || detailForm.value.modify_request_list || [];
+  const latestModifyRequest = detailForm.value.latestModifyRequest || detailForm.value.latest_modify_request;
+  historyModifyRequestList.value = (modifyRequestList.length ? modifyRequestList : latestModifyRequest ? [latestModifyRequest] : [])
+    .map(item => normalizeModifyRequest(item));
   detailOpen.value = true;
+}
+
+async function openModifyRequest(row) {
+  const requestId = row.pendingModifyRequestId ?? row.pending_modify_request_id;
+  if (!requestId) {
+    ElMessage.warning("未找到待确认的修改申请，请刷新后重试");
+    return;
+  }
+  const response = await getSupplierDeliveryModifyRequest(requestId);
+  modifyRequest.value = normalizeModifyRequest(response.data || {});
+  modifyActionForm.value = { supplierRemark: undefined };
+  modifyRequestOpen.value = true;
 }
 
 const destinationDisplay = computed(() => {
@@ -400,7 +541,8 @@ const canEditDetail = computed(() => {
   const receivedQty = Number(d.receivedQty || 0);
   const returnQty = Number(d.returnQty || 0);
   const status = d.status ?? '';
-  return receivedQty <= 0 && returnQty <= 0 && status !== 'cancelled';
+  const modifyStatus = d.modifyConfirmStatus ?? d.modify_confirm_status;
+  return modifyStatus !== 'pending' && receivedQty <= 0 && returnQty <= 0 && status !== 'cancelled';
 });
 
 function openEditFromDetail() {
@@ -431,6 +573,38 @@ async function submitEdit() {
   editOpen.value = false;
   detailOpen.value = false;
   getList();
+}
+
+async function submitModifyConfirm() {
+  if (!modifyRequest.value.id) return;
+  await ElMessageBox.confirm("确认后发货单将按修改后的内容生效，仓库可继续按该发货单入库。是否确认？", "提示", { type: "warning" });
+  modifyActionLoading.value = true;
+  try {
+    await confirmSupplierDeliveryModifyRequest(modifyRequest.value.id, {
+      supplierRemark: modifyActionForm.value.supplierRemark,
+    });
+    ElMessage.success("已确认发货单修改");
+    modifyRequestOpen.value = false;
+    getList();
+  } finally {
+    modifyActionLoading.value = false;
+  }
+}
+
+async function submitModifyReject() {
+  if (!modifyRequest.value.id) return;
+  await ElMessageBox.confirm("驳回后原发货单保持不变，仓库可按原发货单继续入库。是否驳回？", "提示", { type: "warning" });
+  modifyActionLoading.value = true;
+  try {
+    await rejectSupplierDeliveryModifyRequest(modifyRequest.value.id, {
+      supplierRemark: modifyActionForm.value.supplierRemark,
+    });
+    ElMessage.success("已驳回发货单修改");
+    modifyRequestOpen.value = false;
+    getList();
+  } finally {
+    modifyActionLoading.value = false;
+  }
 }
 
 async function handleAdd() {
@@ -535,5 +709,9 @@ watch(selectedDestinationKey, async (newValue, oldValue) => {
   margin-top: 16px;
   font-weight: 600;
   color: #303133;
+}
+
+.modify-request-block {
+  margin-top: 12px;
 }
 </style>

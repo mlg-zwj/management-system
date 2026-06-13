@@ -15,6 +15,29 @@ export function getSupplierDelivery(id) {
   })
 }
 
+export function getSupplierDeliveryModifyRequest(id) {
+  return request({
+    url: '/supplier/delivery/modify-request/' + id,
+    method: 'get'
+  })
+}
+
+export function confirmSupplierDeliveryModifyRequest(id, data) {
+  return request({
+    url: '/supplier/delivery/modify-request/' + id + '/confirm',
+    method: 'put',
+    data
+  })
+}
+
+export function rejectSupplierDeliveryModifyRequest(id, data) {
+  return request({
+    url: '/supplier/delivery/modify-request/' + id + '/reject',
+    method: 'put',
+    data
+  })
+}
+
 export function updateSupplierDelivery(id, data) {
   return request({
     url: '/supplier/delivery/' + id,

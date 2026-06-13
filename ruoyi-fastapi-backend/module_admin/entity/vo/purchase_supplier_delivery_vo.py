@@ -125,6 +125,9 @@ class PurchaseSupplierDeliveryModel(BaseModel):
     source_direct_delivery_id: int | None = Field(default=None, description='Source direct delivery ID')
     status: str | None = Field(default=None, description='shipping/partial_received/received/cancelled')
     arrival_status: str | None = Field(default=None, description='Arrival status')
+    modify_confirm_status: str | None = Field(default=None, description='Modify confirm status')
+    pending_modify_request_id: int | None = Field(default=None, description='Pending modify request ID')
+    pending_modify_summary: str | None = Field(default=None, description='Pending modify summary')
     remark: str | None = Field(default=None, description='Remark')
     created_at: datetime | None = Field(default=None, description='Created at')
     updated_at: datetime | None = Field(default=None, description='Updated at')
@@ -133,6 +136,8 @@ class PurchaseSupplierDeliveryModel(BaseModel):
     updated_by: int | None = Field(default=None, description='Updated by')
     detail_list: list[PurchaseSupplierDeliveryDetailModel] | None = Field(default=None, description='Detail list')
     exception_list: list['PurchaseSupplierDeliveryExceptionModel'] | None = Field(default=None, description='Exception list')
+    latest_modify_request: dict | None = Field(default=None, description='Latest delivery modify request')
+    modify_request_list: list[dict] | None = Field(default=None, description='Delivery modify request list')
 
 
 class PurchaseSupplierDeliveryExceptionModel(BaseModel):
@@ -208,6 +213,44 @@ class PurchaseSupplierDeliveryUpdateModel(BaseModel):
     detail_list: list[PurchaseSupplierDeliveryUpdateDetailModel] = Field(default_factory=list, description='Detail list')
 
 
+class PurchaseSupplierDeliveryModifyRequestModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, from_attributes=True, populate_by_name=True)
+
+    id: int | None = Field(default=None, description='Primary key')
+    request_no: str | None = Field(default=None, description='Request no')
+    delivery_id: int | None = Field(default=None, description='Delivery ID')
+    delivery_no: str | None = Field(default=None, description='Delivery no')
+    partner_id: int | None = Field(default=None, description='Supplier partner ID')
+    partner_name: str | None = Field(default=None, description='Supplier partner name')
+    before_payload: str | None = Field(default=None, description='Before payload JSON')
+    after_payload: str | None = Field(default=None, description='After payload JSON')
+    before_data: dict | None = Field(default=None, description='Before payload object')
+    after_data: dict | None = Field(default=None, description='After payload object')
+    change_reason: str | None = Field(default=None, description='Change reason')
+    status: str | None = Field(default=None, description='pending/confirmed/rejected/closed')
+    supplier_remark: str | None = Field(default=None, description='Supplier remark')
+    exception_id: int | None = Field(default=None, description='Related exception ID')
+    requested_by: int | None = Field(default=None, description='Requested by')
+    requested_by_name: str | None = Field(default=None, description='Requested by name')
+    requested_at: datetime | None = Field(default=None, description='Requested at')
+    confirmed_by: int | None = Field(default=None, description='Confirmed by')
+    confirmed_by_name: str | None = Field(default=None, description='Confirmed by name')
+    confirmed_at: datetime | None = Field(default=None, description='Confirmed at')
+    created_at: datetime | None = Field(default=None, description='Created at')
+    updated_at: datetime | None = Field(default=None, description='Updated at')
+    is_deleted: int | None = Field(default=None, description='Soft delete flag')
+
+
+class PurchaseSupplierDeliveryModifySubmitModel(PurchaseSupplierDeliveryUpdateModel):
+    change_reason: str = Field(description='Change reason')
+
+
+class PurchaseSupplierDeliveryModifyActionModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    supplier_remark: str | None = Field(default=None, description='Supplier remark')
+
+
 class PurchaseSupplierDeliveryExceptionQueryModel(PurchaseSupplierDeliveryExceptionModel):
     begin_time: str | None = Field(default=None, description='Begin time')
     end_time: str | None = Field(default=None, description='End time')
@@ -228,6 +271,8 @@ class PurchaseSupplierDeliveryExceptionActionModel(BaseModel):
 class PurchaseSupplierDeliveryQueryModel(PurchaseSupplierDeliveryModel):
     begin_time: str | None = Field(default=None, description='Begin time')
     end_time: str | None = Field(default=None, description='End time')
+    only_modifiable: bool | None = Field(default=None, description='Only modifiable deliveries')
+    exclude_pending_modify: bool | None = Field(default=None, description='Exclude pending modify deliveries')
 
 
 class PurchaseSupplierDeliveryPageQueryModel(PurchaseSupplierDeliveryQueryModel):
