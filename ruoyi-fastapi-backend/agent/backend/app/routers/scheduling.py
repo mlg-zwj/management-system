@@ -66,21 +66,22 @@ async def submit_scheduling_action(
         payload=payload,
         trace_id=request.headers.get("x-trace-id"),
     )
-    if action_type in SCHEDULING_WRITE_ACTION_TYPES:
-        values = payload.get("values") if isinstance(payload.get("values"), dict) else payload
-        await audit_log.write(
-            action="scheduling.action",
-            resource_type="agent_session",
-            actor_user_id=snapshot.user_id,
-            actor_ip=request.client.host if request.client else None,
-            resource_id=session_id,
-            metadata={
-                "decision": response.decision,
-                "actionType": action_type,
-                "confirmed": payload.get("confirmed"),
-                "idempotencyKey": values.get("idempotencyKey") or values.get("idempotency_key"),
-            },
-        )
+    values = payload.get("values") if isinstance(payload.get("values"), dict) else payload
+    await audit_log.write(
+        action="scheduling.action",
+        resource_type="agent_session",
+        actor_user_id=snapshot.user_id,
+        actor_ip=request.client.host if request.client else None,
+        resource_id=session_id,
+        metadata={
+            "decision": response.decision,
+            "actionType": action_type,
+            "confirmed": payload.get("confirmed"),
+            "idempotencyKey": values.get("idempotencyKey") or values.get("idempotency_key"),
+            "erpUserId": erp_user.user_id,
+            "erpRoleKeys": list(erp_user.role_keys),
+        },
+    )
     return response
 
 

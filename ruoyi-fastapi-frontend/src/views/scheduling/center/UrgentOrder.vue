@@ -1,6 +1,6 @@
-﻿<template>
-  <div class="urgent-order-page">
-    <a-card :bordered="false" class="toolbar-card">
+<template>
+  <div class="urgent-order-page" :style="isModalOnly ? { background: 'transparent', padding: 0, minHeight: 'auto' } : {}">
+    <a-card v-show="!isModalOnly" :bordered="false" class="toolbar-card">
       <div class="toolbar">
         <div class="toolbar-left">
           <h2 class="page-title">紧急插单管理</h2>
@@ -15,7 +15,7 @@
       </div>
     </a-card>
 
-    <a-row :gutter="12" style="margin-top: 12px">
+    <a-row v-show="!isModalOnly" :gutter="12" style="margin-top: 12px">
       <a-col :span="6">
         <a-card :bordered="false" class="stat-card">
           <a-statistic title="插单总数" :value="urgentOrders.length" :value-style="{ color: '#1677ff' }" />
@@ -38,7 +38,7 @@
       </a-col>
     </a-row>
 
-    <a-card :bordered="false" style="margin-top: 12px; border-radius: 10px">
+    <a-card v-show="!isModalOnly" :bordered="false" style="margin-top: 12px; border-radius: 10px">
       <a-table
         :columns="columns"
         :data-source="urgentOrders"
@@ -70,6 +70,7 @@
     </a-card>
 
     <a-modal
+      v-if="!isModalOnly"
       v-model:open="addVisible"
       title="新建紧急插单"
       @ok="handleAdd"
@@ -195,6 +196,131 @@
       </a-form>
     </a-modal>
 
+    <div v-else class="modal-only-form-container" style="padding: 24px; background: #fff;">
+      <h2 style="margin-top: 0; margin-bottom: 24px; font-size: 16px; font-weight: 600;">新建紧急插单</h2>
+      <a-form :model="form" layout="vertical">
+        <a-row :gutter="16">
+          <a-col :span="12">
+            <a-form-item label="项目号">
+              <a-input v-model:value="form.project_code" placeholder="M250XXX" />
+            </a-form-item>
+          </a-col>
+          <a-col :span="12">
+            <a-form-item label="模具号">
+              <a-input v-model:value="form.mold_code" placeholder="M250XXX.P1" />
+            </a-form-item>
+          </a-col>
+        </a-row>
+
+        <a-row :gutter="16">
+          <a-col :span="12">
+            <a-form-item label="零件/物料" required>
+              <a-input v-model:value="form.item" placeholder="零件名称" />
+            </a-form-item>
+          </a-col>
+          <a-col :span="12">
+            <a-form-item label="数量" required>
+              <a-input-number v-model:value="form.quantity" :min="1" style="width: 100%" />
+            </a-form-item>
+          </a-col>
+        </a-row>
+
+        <a-row :gutter="16">
+          <a-col :span="12">
+            <a-form-item label="交付日期" required>
+              <a-date-picker v-model:value="form.due" style="width: 100%" />
+            </a-form-item>
+          </a-col>
+          <a-col :span="12">
+            <a-form-item label="优先级">
+              <a-select v-model:value="form.priority">
+                <a-select-option :value="1">P1 - 最高</a-select-option>
+                <a-select-option :value="2">P2 - 高</a-select-option>
+                <a-select-option :value="3">P3 - 中</a-select-option>
+              </a-select>
+            </a-form-item>
+          </a-col>
+        </a-row>
+
+        <a-row :gutter="16">
+          <a-col :span="12">
+            <a-form-item label="零件类型">
+              <a-select v-model:value="form.part_type" @change="handlePartTypeChange">
+                <a-select-option v-for="option in partTypeOptions" :key="option.value" :value="option.value">
+                  {{ option.label }}
+                </a-select-option>
+              </a-select>
+            </a-form-item>
+          </a-col>
+        </a-row>
+
+        <a-row :gutter="16">
+          <a-col :span="12">
+            <a-form-item label="钢料">
+              <a-input v-model:value="form.steel_material" placeholder="如 S136 / 718H" />
+            </a-form-item>
+          </a-col>
+          <a-col :span="12">
+            <a-form-item label="分类">
+              <a-input v-model:value="form.classification" placeholder="如 镶件 / 模仁 / 滑块" />
+            </a-form-item>
+          </a-col>
+        </a-row>
+
+        <a-row :gutter="16">
+          <a-col :span="24">
+            <a-form-item label="尺寸">
+              <div class="dimension-editor">
+                <a-input-number v-model:value="form.dimension_x" :min="0" :precision="3" style="width: 33%" placeholder="X" />
+                <a-input-number v-model:value="form.dimension_y" :min="0" :precision="3" style="width: 33%" placeholder="Y" />
+                <a-input-number v-model:value="form.dimension_z" :min="0" :precision="3" style="width: 33%" placeholder="Z" />
+              </div>
+            </a-form-item>
+          </a-col>
+        </a-row>
+
+        <a-form-item label="插单工序" required>
+          <div class="process-route-tip">切换零件类型会重置默认工序模板，可手动勾选或修改工时。</div>
+          <div class="process-route-toolbar">
+            <a-space>
+              <a-button size="small" @click="resetProcessRouteToTemplate">重置模板</a-button>
+              <a-button size="small" type="primary" ghost @click="addProcessRow()">新增工序</a-button>
+            </a-space>
+          </div>
+          <div class="process-route-list">
+            <div v-for="(item, index) in form.process_route" :key="item.uid || `${item.type}-${index}`" class="process-route-card">
+              <div class="process-route-header">
+                <span class="process-route-index">#{{ index + 1 }}</span>
+                <a-space>
+                  <a-button size="small" @click="moveProcessRow(index, -1)" :disabled="index === 0">上移</a-button>
+                  <a-button size="small" @click="moveProcessRow(index, 1)" :disabled="index === (form.process_route || []).length - 1">下移</a-button>
+                  <a-button size="small" danger @click="removeProcessRow(index)">删除</a-button>
+                </a-space>
+              </div>
+              <div class="process-route-grid">
+                <a-select v-model:value="item.type" :options="processOptions">
+                  <template #option="{ label }">
+                    {{ label }}
+                  </template>
+                </a-select>
+                <a-input-number v-model:value="item.hours" :min="0.1" :step="0.1" :precision="2" placeholder="工时" />
+                <a-input v-model:value="item.operation_name" placeholder="工序名称，如 精铣A面 / 精铣B面" />
+                <a-input v-model:value="item.face_name" placeholder="面位，可填 A面 / B面" />
+              </div>
+            </div>
+          </div>
+        </a-form-item>
+
+        <a-form-item label="插单原因" required>
+          <a-textarea v-model:value="form.reason" :rows="2" />
+        </a-form-item>
+      </a-form>
+      <div style="text-align: right; margin-top: 24px; border-top: 1px solid #f0f0f0; padding-top: 16px;">
+        <a-button @click="closeModalOnly" style="margin-right: 8px">取消</a-button>
+        <a-button type="primary" :loading="saving" @click="handleAdd">确定</a-button>
+      </div>
+    </div>
+
     <a-modal v-model:open="impactVisible" title="插单影响评估" width="640px" :footer="null">
       <a-alert
         v-if="impactData"
@@ -262,7 +388,7 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { message } from 'ant-design-vue'
 import { PlusOutlined } from '@ant-design/icons-vue'
 import dayjs from 'dayjs'
@@ -280,11 +406,19 @@ const detailVisible = ref(false)
 const detailRecord = ref(null)
 let currentEvalRecord = null
 const route = useRoute()
+const isModalOnly = computed(() => route.query.modal_only === '1')
+
 const { markSchedulingVersion, ingestSchedulingLink } = useSchedulingAutoRefresh({
   moduleName: 'urgent-order',
   refresh: async () => {
     await loadData()
   },
+})
+
+onMounted(() => {
+  if (route.query.modal === 'urgent-order') {
+    showAddModal()
+  }
 })
 
 const partTypeOptions = [
@@ -563,6 +697,9 @@ async function handleAdd() {
       message.success(`插单已创建并排产: ${res.data.message}`)
       addVisible.value = false
       await loadData()
+      if (isModalOnly.value) {
+        closeModalOnly()
+      }
     } else {
       message.error(`创建失败: ${res.data.error || ''}`)
     }
@@ -657,6 +794,12 @@ async function handleSchedule(record) {
 function showDetail(record) {
   detailRecord.value = record
   detailVisible.value = true
+}
+
+function closeModalOnly() {
+  if (typeof window !== 'undefined' && window.parent && window.parent !== window) {
+    window.parent.postMessage({ type: 'agent.schedulingViewClose' }, '*')
+  }
 }
 </script>
 

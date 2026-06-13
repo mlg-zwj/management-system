@@ -35,6 +35,22 @@ SUPPORTED_ACTIONS = {
             ("supplier", "supplierId", "supplier_id", "processorId", "processor_id", "vendorId"),
         ),
     },
+    "apply_route_adjustment": {
+        "path": "/scheduling/api/route-adjustment/apply/",
+        "required_groups": (
+            ("order", "orderNo", "workOrderNo", "gongdan_id", "mo_ref"),
+            ("part", "item", "item_id", "partNo", "partName", "steelMaterial"),
+            ("operation", "operationId", "operation_id", "process", "taskId", "task_id"),
+            ("targetResource", "target_resource", "resource", "machine", "machine_id"),
+        ),
+    },
+    "move_gantt_item": {
+        "path": "/scheduling/api/gantt/move/",
+        "required_groups": (
+            ("ganttItemId", "gantt_item_id", "taskId", "task_id", "operationId", "operation_id"),
+            ("targetStart", "target_start", "start", "startTime", "start_time"),
+        ),
+    },
 }
 
 
@@ -259,7 +275,11 @@ def _dispatch_action(
         return client.run_order_action(clean_payload, idempotency_key=idempotency_key)
     if action == "formal_schedule_batch":
         return client.run_batch_action(clean_payload, idempotency_key=idempotency_key)
-    return client.outsource_operation(clean_payload, idempotency_key=idempotency_key)
+    if action == "outsource_operation":
+        return client.outsource_operation(clean_payload, idempotency_key=idempotency_key)
+    if action == "apply_route_adjustment":
+        return client.apply_route_adjustment(clean_payload, idempotency_key=idempotency_key)
+    return client.move_gantt_item(clean_payload, idempotency_key=idempotency_key)
 
 
 def _normalize_payload(action: str, payload: dict[str, Any]) -> dict[str, Any]:

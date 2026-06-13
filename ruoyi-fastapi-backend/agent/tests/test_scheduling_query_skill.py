@@ -107,6 +107,18 @@ def test_build_scheduling_preplan_preview_is_low_risk_write() -> None:
     assert payload["riskLevel"] == "medium"
 
 
+def test_build_scheduling_request_infers_schedule_action_as_preplan_preview() -> None:
+    payload = build_scheduling_query_request(
+        question="WO202606120004\n这个工单进行排产",
+        filters={},
+    )
+
+    assert payload["intent"] == "preplan_preview"
+    assert payload["filters"]["order"] == "WO202606120004"
+    assert payload["readOnly"] is False
+    assert payload["riskLevel"] == "medium"
+
+
 def test_scheduling_client_maps_operation_part_to_item(monkeypatch: Any) -> None:
     captured: dict[str, Any] = {}
 
@@ -269,6 +281,39 @@ def test_part_operations_without_part_uses_order_parts(monkeypatch: Any) -> None
     assert result["rows"][0]["operation"] == "CNC"
 
 
+def test_run_scheduling_query_skill_calls_operations_with_item_param(monkeypatch: Any) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_list_operations(self: SchedulingApiClient, **params: Any) -> dict[str, Any]:
+        captured["params"] = params
+        return {
+            "operations": [
+                {
+                    "operation": "CNC",
+                    "duration": 120,
+                }
+            ]
+        }
+
+    monkeypatch.setattr(SchedulingApiClient, "list_operations", fake_list_operations)
+
+    result = run_scheduling_query_skill(
+        base_url="http://schedule.local",
+        token="schedule-token",
+        question="查看 WO202606110001 的 UB-07 工序",
+        intent="part_operations",
+        filters={"order": "WO202606110001", "part": "M250238-P4-UB-07"},
+    )
+
+    assert captured["params"] == {
+        "order": "WO202606110001",
+        "part": "M250238-P4-UB-07",
+    }
+    assert result["status"] == "ok"
+    assert result["intent"] == "part_operations"
+    assert result["rows"][0]["operation"] == "CNC"
+
+
 def test_run_scheduling_preplan_preview_normalizes_result(monkeypatch: Any) -> None:
     captured: dict[str, Any] = {}
 
@@ -303,6 +348,52 @@ def test_run_scheduling_preplan_preview_normalizes_result(monkeypatch: Any) -> N
     assert result["preplanSessionId"] == "PP-20260611-001"
     assert result["rows"][0]["operation"] == "CNC"
     assert result["outsourceSuggestions"][0]["reason"] == "机台窗口不足"
+
+
+def test_run_scheduling_query_skill_previews_preplan_with_risk_summary(monkeypatch: Any) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_preview_preplan(self: SchedulingApiClient, payload: dict[str, Any]) -> dict[str, Any]:
+        captured["payload"] = payload
+        return {
+            "session_id": "PP-20260612-001",
+            "summary": "预排完成",
+            "risk_summary": {
+                "estimated_completion_time": "2026-06-13 18:00",
+                "risk_level": "medium",
+                "delayed_count": 1,
+            },
+            "tasks": [
+                {
+                    "sequence": 1,
+                    "operation": "CNC",
+                    "resource": "MC-01",
+                    "startdate": "2026-06-12 10:00",
+                    "enddate": "2026-06-12 12:00",
+                }
+            ],
+            "outsource_suggestions": [{"operation": "热处理"}],
+        }
+
+    monkeypatch.setattr(SchedulingApiClient, "preview_preplan", fake_preview_preplan)
+
+    result = run_scheduling_query_skill(
+        base_url="http://schedule.local",
+        token="schedule-token",
+        question="给 WO202606110001 做预排产",
+        intent="preplan_preview",
+        filters={"order": "WO202606110001", "part": "M250238-P4-UB-07"},
+    )
+
+    assert captured["payload"]["order"] == "WO202606110001"
+    assert captured["payload"]["scope_type"] == "part"
+    assert captured["payload"]["part"] == "M250238-P4-UB-07"
+    assert captured["payload"]["solver_mode"] == "enhanced"
+    assert result["status"] == "ok"
+    assert result["intent"] == "preplan_preview"
+    assert result["sessionId"] == "PP-20260612-001"
+    assert result["tasks"][0]["operation"] == "CNC"
+    assert result["riskSummary"]["risk_level"] == "medium"
 
 
 def test_run_scheduling_preplan_preview_defaults_to_all_orders(monkeypatch: Any) -> None:
@@ -479,7 +570,7 @@ def test_agent_handles_scheduling_query_with_widget(monkeypatch: Any) -> None:
 
     assert response.decision == "scheduling.query.list_orders"
     assert captured["base_url"] == "http://schedule.local"
-    assert captured["token"] == "schedule-token"
+    assert captured["token"] == "erp-token"
     assistant_events = [event for event in event_bus.events if event.type == "message.assistant.created"]
     assert assistant_events
     message = assistant_events[-1].payload
@@ -487,7 +578,7 @@ def test_agent_handles_scheduling_query_with_widget(monkeypatch: Any) -> None:
     assert message["uiActions"][0]["riskLevel"] == "low"
 
 
-def test_agent_handles_scheduling_preplan_with_widget_and_interaction(monkeypatch: Any) -> None:
+def test_agent_handles_preplan_preview_with_state_widget_and_interaction(monkeypatch: Any) -> None:
     snapshot = _planner_snapshot()
     event_bus = _FakeEventBus()
     service = AgentService(
@@ -495,8 +586,8 @@ def test_agent_handles_scheduling_preplan_with_widget_and_interaction(monkeypatc
         event_bus,
         llm=MockLLM(
             response=LLMResponse(
-                raw_output="{}",
-                parsed_text="{}",
+                raw_output='{"message":"ok"}',
+                parsed_text="ok",
                 tool_calls=[],
                 finish_reason="stop",
             )
@@ -517,13 +608,38 @@ def test_agent_handles_scheduling_preplan_with_widget_and_interaction(monkeypatc
         return {
             "status": "ok",
             "intent": "preplan_preview",
-            "request": {"filters": {"order": "WO202606110001"}},
-            "rows": [{"sequence": 1, "operation": "CNC", "resource": "CNC01"}],
-            "total": 1,
-            "session": {"session_id": "PP-20260611-001", "order": "WO202606110001"},
-            "preplanSessionId": "PP-20260611-001",
-            "summary": {"expected_finish": "2026-06-13 18:00"},
-            "outsourceSuggestions": [{"operation": "EDM", "reason": "机台窗口不足"}],
+            "request": {
+                "filters": {
+                    "order": "WO202606110001",
+                    "part": "M250238-P4-UB-07",
+                }
+            },
+            "sessionId": "PP-20260612-001",
+            "summary": "预计 2026-06-13 18:00 完成。",
+            "riskSummary": {
+                "estimated_completion_time": "2026-06-13 18:00",
+                "risk_level": "medium",
+                "delayed_count": 1,
+                "unscheduled_count": 0,
+                "core_message": "交期存在轻微风险",
+            },
+            "tasks": [
+                {
+                    "sequence": 1,
+                    "operation": "CNC",
+                    "resource": "MC-01",
+                    "startdate": "2026-06-12 10:00",
+                    "enddate": "2026-06-12 12:00",
+                }
+            ],
+            "outsourceSuggestions": [
+                {
+                    "operation": "热处理",
+                    "reason": "机台窗口不足",
+                    "impact": "预计节省 4 小时",
+                }
+            ],
+            "machineAssignments": [],
             "errors": [],
         }
 
@@ -536,23 +652,1036 @@ def test_agent_handles_scheduling_preplan_with_widget_and_interaction(monkeypatc
     response = _run(
         service.handle_message(
             session_id=str(snapshot.id),
-            content="给 WO202606110001 做预排产",
             bearer_token="erp-token",
+            content="给 WO202606110001 的 M250238-P4-UB-07 做预排产",
             actor_role="production_planner",
         )
     )
 
     assert response.decision == "scheduling.query.preplan_preview"
     assert captured["intent"] == "preplan_preview"
-    assert captured["timeout"] == 180.0
+    assert captured["write_timeout"] == 180.0
+    state = service.session_state.snapshot.state
+    assert state["scheduling_preplan"]["sessionId"] == "PP-20260612-001"
+    assert state["scheduling_preplan"]["order"] == "WO202606110001"
+    persisted_message = state["messages"][-1]
+    assert persisted_message["widgets"][0]["sections"][1]["title"] == "风险摘要"
+    assert persisted_message["interaction"]["actionType"] == "scheduling.preplan.select"
     assistant_events = [event for event in event_bus.events if event.type == "message.assistant.created"]
     message = assistant_events[-1].payload
     assert message["widgets"][0]["type"] == "scheduling.preplan.preview"
+    sections = message["widgets"][0]["sections"]
+    assert [section["title"] for section in sections] == ["工序安排", "风险摘要", "委外建议"]
+    assert sections[1]["rows"][0]["risk"] == "交期存在轻微风险"
+    assert sections[2]["rows"][0]["reason"] == "机台窗口不足"
     assert message["interaction"]["actionType"] == "scheduling.preplan.select"
-    assert service.session_state.snapshot.state["scheduling_preplan"]["sessionId"] == "PP-20260611-001"
+    assert message["interaction"]["riskLevel"] == "medium"
 
 
-def test_production_planner_explicit_scheduling_message_bypasses_llm_router(monkeypatch: Any) -> None:
+def test_agent_treats_schedule_this_order_as_preplan_preview(monkeypatch: Any) -> None:
+    snapshot = _planner_snapshot()
+    event_bus = _FakeEventBus()
+    service = AgentService(
+        _FakeSessionState(snapshot),
+        event_bus,
+        llm=MockLLM(
+            response=LLMResponse(
+                raw_output='{"message":"ok"}',
+                parsed_text="ok",
+                tool_calls=[],
+                finish_reason="stop",
+            )
+        ),
+    )
+    captured: dict[str, Any] = {}
+
+    def fake_settings() -> SimpleNamespace:
+        return SimpleNamespace(
+            scheduling_base_url="http://schedule.local",
+            scheduling_api_token="schedule-token",
+            scheduling_timeout_seconds=15.0,
+            scheduling_write_timeout_seconds=180.0,
+        )
+
+    def fake_run_scheduling_query_skill(**kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        return {
+            "status": "ok",
+            "intent": str(kwargs.get("intent") or ""),
+            "request": {"filters": dict(kwargs.get("filters") or {})},
+            "sessionId": "PP-20260612-004",
+            "summary": "预计 2026-06-12 18:00 完成。",
+            "riskSummary": {
+                "estimated_completion_time": "2026-06-12 18:00",
+                "risk_level": "medium",
+                "delayed_count": 0,
+                "unscheduled_count": 0,
+                "core_message": "可进入确认排产",
+            },
+            "tasks": [
+                {
+                    "sequence": 1,
+                    "operation": "CNC",
+                    "resource": "MC-01",
+                    "startdate": "2026-06-12 15:00",
+                    "enddate": "2026-06-12 16:00",
+                }
+            ],
+            "outsourceSuggestions": [],
+            "machineAssignments": [],
+            "errors": [],
+        }
+
+    monkeypatch.setattr("backend.app.agent.service.get_settings", fake_settings)
+    monkeypatch.setattr(
+        "backend.app.agent.service.run_scheduling_query_skill",
+        fake_run_scheduling_query_skill,
+    )
+
+    response = _run(
+        service.handle_message(
+            session_id=str(snapshot.id),
+            bearer_token="erp-token",
+            content="WO202606120004\n这个工单进行排产",
+            actor_role="production_planner",
+        )
+    )
+
+    assert response.decision == "scheduling.query.preplan_preview"
+    assert captured["intent"] == "preplan_preview"
+    assert captured["filters"]["order"] == "WO202606120004"
+    assert captured["write_timeout"] == 180.0
+    assistant_events = [event for event in event_bus.events if event.type == "message.assistant.created"]
+    assert assistant_events
+    message = assistant_events[-1].payload
+    assert message["widgets"][0]["type"] == "scheduling.preplan.preview"
+    assert message["interaction"]["actionType"] == "scheduling.preplan.select"
+
+
+def test_preplan_message_uses_structured_summary_when_returned_summary_is_mojibake() -> None:
+    snapshot = _planner_snapshot()
+    service = AgentService(
+        _FakeSessionState(snapshot),
+        _FakeEventBus(),
+        llm=MockLLM(
+            response=LLMResponse(
+                raw_output='{"message":"ok"}',
+                parsed_text="ok",
+                tool_calls=[],
+                finish_reason="stop",
+            )
+        ),
+    )
+
+    mojibake_summary = (
+        "\u8def\u9e3d\u6d63\u7eda\u56fe  \u9ca4\u89c4\u53e3\uff1a"
+        "\u9884\u6392\u5df2\u7ed9\u51fa\u5012\u6392\u65f6\u95f4\u8981\u6c42\uff0c"
+        "\u53ef\u7528\u4e8e\u50ac\u6599\u4e0e\u5230\u6599\u627f\u8bfa"
+    )
+
+    message = service._scheduling_query_message(
+        {
+            "status": "ok",
+            "intent": "preplan_preview",
+            "sessionId": "508",
+            "summary": mojibake_summary,
+            "riskSummary": {
+                "estimated_completion_time": "2026-06-11T20:18:37+08:00",
+                "risk_level": "medium",
+                "delayed_count": 0,
+            },
+            "tasks": [{"sequence": 1}, {"sequence": 2}],
+            "outsourceSuggestions": [],
+        }
+    )
+
+    assert "\u8def\u9e3d" not in message
+    assert "\u9ca4\u89c4\u53e3" not in message
+    assert "共 2 道工序" in message
+    assert "预计完成 2026-06-11T20:18:37+08:00" in message
+
+
+def test_agent_uses_saved_preplan_session_for_result_query(monkeypatch: Any) -> None:
+    snapshot = _planner_snapshot()
+    snapshot = SessionSnapshot(
+        id=snapshot.id,
+        user_id=snapshot.user_id,
+        title=snapshot.title,
+        state={
+            **snapshot.state,
+            "scheduling_preplan": {
+                "sessionId": "PP-20260612-001",
+                "order": "WO202606110001",
+                "part": "M250238-P4-UB-07",
+            },
+        },
+    )
+    service = AgentService(
+        _FakeSessionState(snapshot),
+        _FakeEventBus(),
+        llm=MockLLM(
+            response=LLMResponse(
+                raw_output='{"message":"ok"}',
+                parsed_text="ok",
+                tool_calls=[],
+                finish_reason="stop",
+            )
+        ),
+    )
+    captured: dict[str, Any] = {}
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.get_settings",
+        lambda: SimpleNamespace(
+            scheduling_base_url="http://schedule.local",
+            scheduling_api_token="",
+            scheduling_timeout_seconds=15.0,
+            scheduling_write_timeout_seconds=120.0,
+        ),
+    )
+
+    def fake_run_scheduling_query_skill(**kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        return {
+            "status": "ok",
+            "intent": "preplan_result",
+            "request": {"filters": kwargs["filters"]},
+            "sessionId": "PP-20260612-001",
+            "summary": "历史预排产方案。",
+            "riskSummary": {},
+            "tasks": [],
+            "outsourceSuggestions": [],
+            "machineAssignments": [],
+            "errors": [],
+        }
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.run_scheduling_query_skill",
+        fake_run_scheduling_query_skill,
+    )
+
+    response = _run(
+        service.handle_message(
+            session_id=str(snapshot.id),
+            content="查看刚才预排产结果",
+            actor_role="production_planner",
+        )
+    )
+
+    assert response.decision == "scheduling.query.preplan_result"
+    assert captured["filters"]["preplanSessionId"] == "PP-20260612-001"
+
+
+def test_agent_uses_saved_preplan_session_for_outsource_suggestions(monkeypatch: Any) -> None:
+    snapshot = _planner_snapshot()
+    snapshot = SessionSnapshot(
+        id=snapshot.id,
+        user_id=snapshot.user_id,
+        title=snapshot.title,
+        state={
+            **snapshot.state,
+            "scheduling_preplan": {
+                "sessionId": "PP-20260612-001",
+                "order": "WO202606110001",
+                "part": "M250238-P4-UB-07",
+                "outsourceSuggestions": [
+                    {
+                        "operation": "热处理",
+                        "resource": "HT-01",
+                        "reason": "机台窗口不足",
+                        "impact": "预计节省 4 小时",
+                    }
+                ],
+            },
+        },
+    )
+    service = AgentService(
+        _FakeSessionState(snapshot),
+        _FakeEventBus(),
+        llm=MockLLM(
+            response=LLMResponse(
+                raw_output='{"message":"ok"}',
+                parsed_text="ok",
+                tool_calls=[],
+                finish_reason="stop",
+            )
+        ),
+    )
+    captured: dict[str, Any] = {}
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.get_settings",
+        lambda: SimpleNamespace(
+            scheduling_base_url="http://schedule.local",
+            scheduling_api_token="",
+            scheduling_timeout_seconds=15.0,
+            scheduling_write_timeout_seconds=120.0,
+        ),
+    )
+
+    def fake_run_scheduling_query_skill(**kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        return {
+            "status": "ok",
+            "intent": "outsource_suggestions",
+            "request": {"filters": kwargs["filters"]},
+            "sessionId": "PP-20260612-001",
+            "outsourceSuggestions": [
+                {
+                    "operation": "热处理",
+                    "resource": "HT-01",
+                    "reason": "机台窗口不足",
+                    "impact": "预计节省 4 小时",
+                }
+            ],
+            "errors": [],
+        }
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.run_scheduling_query_skill",
+        fake_run_scheduling_query_skill,
+    )
+
+    response = _run(
+        service.handle_message(
+            session_id=str(snapshot.id),
+            content="查看这个预排产方案的委外建议",
+            actor_role="production_planner",
+        )
+    )
+
+    assert response.decision == "scheduling.query.outsource_suggestions"
+    assert captured["intent"] == "outsource_suggestions"
+    assert captured["filters"]["preplanSessionId"] == "PP-20260612-001"
+    message = service.session_state.snapshot.state["messages"][-1]
+    assert message["widgets"][0]["type"] == "scheduling.outsource.suggestion"
+    assert message["widgets"][0]["sections"][0]["rows"][0]["reason"] == "机台窗口不足"
+    assert message["interaction"]["actionType"] == "scheduling.outsource.select"
+
+
+def test_run_scheduling_query_skill_lists_outsource_suppliers(monkeypatch: Any) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_list_outsource_suppliers(self: SchedulingApiClient, **params: Any) -> dict[str, Any]:
+        captured["params"] = params
+        return {
+            "suppliers": [
+                {
+                    "supplier_id": 17,
+                    "supplier_name": "热处理A厂",
+                    "score": 92,
+                    "lead_time_days": 3,
+                }
+            ]
+        }
+
+    monkeypatch.setattr(SchedulingApiClient, "list_outsource_suppliers", fake_list_outsource_suppliers)
+
+    result = run_scheduling_query_skill(
+        base_url="http://schedule.local",
+        token="schedule-token",
+        question="查看热处理委外候选供应商",
+        intent="outsource_suppliers",
+        filters={"order": "WO202606110001", "part": "M250238-P4-UB-07", "operation": "热处理"},
+    )
+
+    assert captured["params"] == {
+        "order": "WO202606110001",
+        "part": "M250238-P4-UB-07",
+        "operation": "热处理",
+    }
+    assert result["status"] == "ok"
+    assert result["intent"] == "outsource_suppliers"
+    assert result["rows"][0]["supplier_name"] == "热处理A厂"
+
+
+def test_run_scheduling_query_skill_previews_route_adjustment(monkeypatch: Any) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_preview_route_adjustment(self: SchedulingApiClient, payload: dict[str, Any]) -> dict[str, Any]:
+        captured["payload"] = payload
+        return {
+            "preview": {
+                "operation": "热处理",
+                "before_resource": "HT-01",
+                "after_resource": "HT-02",
+                "impact": "预计提前 2 小时",
+            },
+            "rows": [
+                {
+                    "operation": "热处理",
+                    "before_resource": "HT-01",
+                    "after_resource": "HT-02",
+                    "impact": "预计提前 2 小时",
+                }
+            ],
+        }
+
+    monkeypatch.setattr(SchedulingApiClient, "preview_route_adjustment", fake_preview_route_adjustment)
+
+    result = run_scheduling_query_skill(
+        base_url="http://schedule.local",
+        token="schedule-token",
+        question="预览 WO202606110001 的热处理工艺调整到 HT-02",
+        intent="route_adjustment_preview",
+        filters={
+            "order": "WO202606110001",
+            "part": "M250238-P4-UB-07",
+            "operation": "热处理",
+            "targetResource": "HT-02",
+        },
+    )
+
+    assert captured["payload"]["order"] == "WO202606110001"
+    assert captured["payload"]["part"] == "M250238-P4-UB-07"
+    assert captured["payload"]["operation"] == "热处理"
+    assert captured["payload"]["targetResource"] == "HT-02"
+    assert result["status"] == "ok"
+    assert result["intent"] == "route_adjustment_preview"
+    assert result["rows"][0]["impact"] == "预计提前 2 小时"
+
+
+def test_agent_handles_route_adjustment_preview_with_apply_interaction(monkeypatch: Any) -> None:
+    snapshot = _planner_snapshot()
+    service = AgentService(
+        _FakeSessionState(snapshot),
+        _FakeEventBus(),
+        llm=MockLLM(
+            response=LLMResponse(
+                raw_output='{"message":"ok"}',
+                parsed_text="ok",
+                tool_calls=[],
+                finish_reason="stop",
+            )
+        ),
+    )
+    captured: dict[str, Any] = {}
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.get_settings",
+        lambda: SimpleNamespace(
+            scheduling_base_url="http://schedule.local",
+            scheduling_api_token="",
+            scheduling_timeout_seconds=15.0,
+            scheduling_write_timeout_seconds=120.0,
+        ),
+    )
+
+    def fake_run_scheduling_query_skill(**kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        return {
+            "status": "ok",
+            "intent": "route_adjustment_preview",
+            "request": {"filters": kwargs["filters"]},
+            "rows": [
+                {
+                    "operation": "热处理",
+                    "before_resource": "HT-01",
+                    "after_resource": "HT-02",
+                    "impact": "预计提前 2 小时",
+                }
+            ],
+            "total": 1,
+            "errors": [],
+        }
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.run_scheduling_query_skill",
+        fake_run_scheduling_query_skill,
+    )
+
+    response = _run(
+        service.handle_message(
+            session_id=str(snapshot.id),
+            content="预览 WO202606110001 的热处理工艺调整到 HT-02",
+            actor_role="production_planner",
+        )
+    )
+
+    assert response.decision == "scheduling.query.route_adjustment_preview"
+    assert captured["intent"] == "route_adjustment_preview"
+    message = service.session_state.snapshot.state["messages"][-1]
+    assert message["widgets"][0]["type"] == "scheduling.route_adjustment_preview"
+    assert message["interaction"]["actionType"] == "scheduling.route_adjustment.apply"
+    assert message["interaction"]["riskLevel"] == "high"
+
+
+def test_preplan_view_outsource_returns_selection_interaction() -> None:
+    snapshot = _planner_snapshot()
+    snapshot = SessionSnapshot(
+        id=snapshot.id,
+        user_id=snapshot.user_id,
+        title=snapshot.title,
+        state={
+            **snapshot.state,
+            "scheduling_preplan": {
+                "sessionId": "PP-20260612-001",
+                "order": "WO202606110001",
+                "part": "M250238-P4-UB-07",
+                "outsourceSuggestions": [
+                    {
+                        "operation": "热处理",
+                        "resource": "HT-01",
+                        "reason": "机台窗口不足",
+                        "impact": "预计节省 4 小时",
+                    }
+                ],
+            },
+        },
+    )
+    service = AgentService(
+        _FakeSessionState(snapshot),
+        _FakeEventBus(),
+        llm=MockLLM(
+            response=LLMResponse(
+                raw_output='{"message":"ok"}',
+                parsed_text="ok",
+                tool_calls=[],
+                finish_reason="stop",
+            )
+        ),
+    )
+
+    response = _run(
+        service.submit_scheduling_interaction(
+            snapshot=snapshot,
+            payload={
+                "actionType": "scheduling.preplan.select",
+                "selectedValue": "view_outsource",
+                "preplanSessionId": "PP-20260612-001",
+            },
+        )
+    )
+
+    assert response.decision == "scheduling.preplan.view_outsource"
+    message = service.session_state.snapshot.state["messages"][-1]
+    assert message["widgets"][0]["type"] == "scheduling.outsource.suggestion"
+    assert message["interaction"]["actionType"] == "scheduling.outsource.select"
+
+
+def test_outsource_select_view_suppliers_queries_candidates(monkeypatch: Any) -> None:
+    snapshot = _planner_snapshot()
+    service = AgentService(
+        _FakeSessionState(snapshot),
+        _FakeEventBus(),
+        llm=MockLLM(
+            response=LLMResponse(
+                raw_output='{"message":"ok"}',
+                parsed_text="ok",
+                tool_calls=[],
+                finish_reason="stop",
+            )
+        ),
+    )
+    captured: dict[str, Any] = {}
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.get_settings",
+        lambda: SimpleNamespace(
+            scheduling_base_url="http://schedule.local",
+            scheduling_api_token="",
+            scheduling_timeout_seconds=15.0,
+            scheduling_write_timeout_seconds=120.0,
+        ),
+    )
+
+    def fake_run_scheduling_query_skill(**kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        return {
+            "status": "ok",
+            "intent": "outsource_suppliers",
+            "request": {"filters": kwargs["filters"]},
+            "rows": [
+                {
+                    "supplier_name": "热处理A厂",
+                    "score": 92,
+                    "lead_time_days": 3,
+                }
+            ],
+            "total": 1,
+            "errors": [],
+        }
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.run_scheduling_query_skill",
+        fake_run_scheduling_query_skill,
+    )
+
+    response = _run(
+        service.submit_scheduling_interaction(
+            snapshot=snapshot,
+            payload={
+                "actionType": "scheduling.outsource.select",
+                "selectedValue": "view_suppliers",
+                "order": "WO202606110001",
+                "part": "M250238-P4-UB-07",
+                "operation": "热处理",
+            },
+        )
+    )
+
+    assert response.decision == "scheduling.query.outsource_suppliers"
+    assert captured["intent"] == "outsource_suppliers"
+    assert captured["filters"] == {
+        "order": "WO202606110001",
+        "part": "M250238-P4-UB-07",
+        "operation": "热处理",
+    }
+    message = service.session_state.snapshot.state["messages"][-1]
+    assert message["widgets"][0]["type"] == "scheduling.outsource_suppliers"
+
+
+def test_outsource_select_accept_returns_confirmation_when_scope_is_complete() -> None:
+    snapshot = _planner_snapshot()
+    service = AgentService(
+        _FakeSessionState(snapshot),
+        _FakeEventBus(),
+        llm=MockLLM(
+            response=LLMResponse(
+                raw_output='{"message":"ok"}',
+                parsed_text="ok",
+                tool_calls=[],
+                finish_reason="stop",
+            )
+        ),
+    )
+
+    response = _run(
+        service.submit_scheduling_interaction(
+            snapshot=snapshot,
+            payload={
+                "actionType": "scheduling.outsource.select",
+                "selectedValue": "accept",
+                "order": "WO202606110001",
+                "part": "M250238-P4-UB-07",
+                "operation": "热处理",
+                "supplier": "热处理A厂",
+                "reason": "机台窗口不足",
+            },
+        )
+    )
+
+    assert response.decision == "scheduling.outsource.confirmation_required"
+    message = service.session_state.snapshot.state["messages"][-1]
+    interaction = message["interaction"]
+    assert interaction["actionType"] == "scheduling.outsource.confirm"
+    assert interaction["riskLevel"] == "high"
+    assert interaction["values"]["confirmed"] is True
+    assert interaction["values"]["operation"] == "热处理"
+    assert interaction["values"]["supplier"] == "热处理A厂"
+    assert interaction["values"]["idempotencyKey"].startswith("scheduling:outsource:")
+
+
+def test_outsource_select_accept_requires_supplier_and_operation() -> None:
+    snapshot = _planner_snapshot()
+    service = AgentService(
+        _FakeSessionState(snapshot),
+        _FakeEventBus(),
+        llm=MockLLM(
+            response=LLMResponse(
+                raw_output='{"message":"ok"}',
+                parsed_text="ok",
+                tool_calls=[],
+                finish_reason="stop",
+            )
+        ),
+    )
+
+    response = _run(
+        service.submit_scheduling_interaction(
+            snapshot=snapshot,
+            payload={
+                "actionType": "scheduling.outsource.select",
+                "selectedValue": "accept",
+                "order": "WO202606110001",
+                "part": "M250238-P4-UB-07",
+            },
+        )
+    )
+
+    assert response.decision == "scheduling.outsource.confirmation_missing_scope"
+    message = service.session_state.snapshot.state["messages"][-1]
+    assert "工序" in message["content"]
+    assert "供应商" in message["content"]
+
+
+def test_preplan_formal_schedule_returns_high_risk_confirmation() -> None:
+    snapshot = _planner_snapshot()
+    snapshot = SessionSnapshot(
+        id=snapshot.id,
+        user_id=snapshot.user_id,
+        title=snapshot.title,
+        state={
+            **snapshot.state,
+            "scheduling_preplan": {
+                "sessionId": "PP-20260612-001",
+                "order": "WO202606110001",
+                "part": "M250238-P4-UB-07",
+            },
+        },
+    )
+    service = AgentService(
+        _FakeSessionState(snapshot),
+        _FakeEventBus(),
+        llm=MockLLM(
+            response=LLMResponse(
+                raw_output='{"message":"ok"}',
+                parsed_text="ok",
+                tool_calls=[],
+                finish_reason="stop",
+            )
+        ),
+    )
+
+    response = _run(
+        service.submit_scheduling_interaction(
+            snapshot=snapshot,
+            payload={
+                "actionType": "scheduling.preplan.select",
+                "selectedValue": "formal_schedule",
+            },
+        )
+    )
+
+    assert response.decision == "scheduling.action.confirmation_required"
+    message = service.session_state.snapshot.state["messages"][-1]
+    interaction = message["interaction"]
+    assert interaction["actionType"] == "scheduling.formal_schedule.confirm"
+    assert interaction["riskLevel"] == "high"
+    assert interaction["values"]["idempotencyKey"].startswith("scheduling:formal_schedule_part:")
+
+
+def test_formal_schedule_confirmation_calls_scheduling_action(monkeypatch: Any) -> None:
+    snapshot = _planner_snapshot()
+    service = AgentService(
+        _FakeSessionState(snapshot),
+        _FakeEventBus(),
+        llm=MockLLM(
+            response=LLMResponse(
+                raw_output='{"message":"ok"}',
+                parsed_text="ok",
+                tool_calls=[],
+                finish_reason="stop",
+            )
+        ),
+    )
+    captured: dict[str, Any] = {}
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.get_settings",
+        lambda: SimpleNamespace(
+            scheduling_base_url="http://schedule.local",
+            scheduling_api_token="schedule-token",
+            scheduling_timeout_seconds=15.0,
+            scheduling_write_timeout_seconds=120.0,
+        ),
+    )
+
+    def fake_run_scheduling_action_skill(**kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        return {
+            "status": "ok",
+            "action": "formal_schedule_part",
+            "idempotencyKey": kwargs["payload"]["idempotencyKey"],
+            "result": {
+                "order": kwargs["payload"]["order"],
+                "part": kwargs["payload"]["part"],
+                "scheduled_operations": 12,
+            },
+            "errors": [],
+        }
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.run_scheduling_action_skill",
+        fake_run_scheduling_action_skill,
+    )
+
+    response = _run(
+        service.submit_scheduling_interaction(
+            snapshot=snapshot,
+            payload={
+                "actionType": "scheduling.formal_schedule.confirm",
+                "order": "WO202606110001",
+                "part": "M250238-P4-UB-07",
+                "preplanSessionId": "PP-20260612-001",
+                "confirmed": True,
+                "idempotencyKey": "scheduling:formal:WO202606110001:M250238-P4-UB-07",
+            },
+        )
+    )
+
+    assert response.decision == "scheduling.action.formal_schedule_part"
+    assert captured["action"] == "formal_schedule_part"
+    assert captured["base_url"] == "http://schedule.local"
+    assert captured["token"] == "schedule-token"
+    assert captured["confirmed"] is True
+    message = service.session_state.snapshot.state["messages"][-1]
+    assert message["widgets"][0]["type"] == "scheduling.formal.result"
+
+
+def test_batch_schedule_confirmation_calls_scheduling_action(monkeypatch: Any) -> None:
+    snapshot = _planner_snapshot()
+    service = AgentService(
+        _FakeSessionState(snapshot),
+        _FakeEventBus(),
+        llm=MockLLM(
+            response=LLMResponse(
+                raw_output='{"message":"ok"}',
+                parsed_text="ok",
+                tool_calls=[],
+                finish_reason="stop",
+            )
+        ),
+    )
+    captured: dict[str, Any] = {}
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.get_settings",
+        lambda: SimpleNamespace(
+            scheduling_base_url="http://schedule.local",
+            scheduling_api_token="schedule-token",
+            scheduling_timeout_seconds=15.0,
+            scheduling_write_timeout_seconds=120.0,
+        ),
+    )
+
+    def fake_run_scheduling_action_skill(**kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        return {
+            "status": "ok",
+            "action": "formal_schedule_batch",
+            "idempotencyKey": kwargs["payload"]["idempotencyKey"],
+            "result": {"scheduled_count": 2},
+            "errors": [],
+        }
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.run_scheduling_action_skill",
+        fake_run_scheduling_action_skill,
+    )
+
+    response = _run(
+        service.submit_scheduling_interaction(
+            snapshot=snapshot,
+            payload={
+                "actionType": "scheduling.batch_schedule.confirm",
+                "orders": ["WO202606110001", "WO202606110002"],
+                "confirmed": True,
+                "idempotencyKey": "scheduling:batch:1",
+            },
+        )
+    )
+
+    assert response.decision == "scheduling.action.formal_schedule_batch"
+    assert captured["action"] == "formal_schedule_batch"
+    assert captured["payload"]["orders"] == ["WO202606110001", "WO202606110002"]
+    message = service.session_state.snapshot.state["messages"][-1]
+    assert message["widgets"][0]["type"] == "scheduling.formal.result"
+
+
+def test_outsource_confirmation_calls_scheduling_action(monkeypatch: Any) -> None:
+    snapshot = _planner_snapshot()
+    service = AgentService(
+        _FakeSessionState(snapshot),
+        _FakeEventBus(),
+        llm=MockLLM(
+            response=LLMResponse(
+                raw_output='{"message":"ok"}',
+                parsed_text="ok",
+                tool_calls=[],
+                finish_reason="stop",
+            )
+        ),
+    )
+    captured: dict[str, Any] = {}
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.get_settings",
+        lambda: SimpleNamespace(
+            scheduling_base_url="http://schedule.local",
+            scheduling_api_token="schedule-token",
+            scheduling_timeout_seconds=15.0,
+            scheduling_write_timeout_seconds=120.0,
+        ),
+    )
+
+    def fake_run_scheduling_action_skill(**kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        return {
+            "status": "ok",
+            "action": "outsource_operation",
+            "idempotencyKey": kwargs["payload"]["idempotencyKey"],
+            "result": {
+                "order": kwargs["payload"]["order"],
+                "part": kwargs["payload"]["part"],
+                "operation": kwargs["payload"]["operation"],
+                "supplier": kwargs["payload"]["supplier"],
+            },
+            "errors": [],
+        }
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.run_scheduling_action_skill",
+        fake_run_scheduling_action_skill,
+    )
+
+    response = _run(
+        service.submit_scheduling_interaction(
+            snapshot=snapshot,
+            payload={
+                "actionType": "scheduling.outsource.confirm",
+                "order": "WO202606110001",
+                "part": "M250238-P4-UB-07",
+                "operation": "热处理",
+                "supplier": "热处理A厂",
+                "confirmed": True,
+                "idempotencyKey": "scheduling:outsource:1",
+            },
+        )
+    )
+
+    assert response.decision == "scheduling.action.outsource_operation"
+    assert captured["action"] == "outsource_operation"
+    assert captured["payload"]["operation"] == "热处理"
+    assert captured["payload"]["supplier"] == "热处理A厂"
+    message = service.session_state.snapshot.state["messages"][-1]
+    assert message["widgets"][0]["type"] == "scheduling.outsource.result"
+
+
+def test_route_adjustment_apply_calls_scheduling_action(monkeypatch: Any) -> None:
+    snapshot = _planner_snapshot()
+    service = AgentService(
+        _FakeSessionState(snapshot),
+        _FakeEventBus(),
+        llm=MockLLM(
+            response=LLMResponse(
+                raw_output='{"message":"ok"}',
+                parsed_text="ok",
+                tool_calls=[],
+                finish_reason="stop",
+            )
+        ),
+    )
+    captured: dict[str, Any] = {}
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.get_settings",
+        lambda: SimpleNamespace(
+            scheduling_base_url="http://schedule.local",
+            scheduling_api_token="schedule-token",
+            scheduling_timeout_seconds=15.0,
+            scheduling_write_timeout_seconds=120.0,
+        ),
+    )
+
+    def fake_run_scheduling_action_skill(**kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        return {
+            "status": "ok",
+            "action": "apply_route_adjustment",
+            "idempotencyKey": kwargs["payload"]["idempotencyKey"],
+            "result": {
+                "operation": kwargs["payload"]["operation"],
+                "targetResource": kwargs["payload"]["targetResource"],
+                "applied": True,
+            },
+            "errors": [],
+        }
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.run_scheduling_action_skill",
+        fake_run_scheduling_action_skill,
+    )
+
+    response = _run(
+        service.submit_scheduling_interaction(
+            snapshot=snapshot,
+            payload={
+                "actionType": "scheduling.route_adjustment.apply",
+                "order": "WO202606110001",
+                "part": "M250238-P4-UB-07",
+                "operation": "热处理",
+                "targetResource": "HT-02",
+                "confirmed": True,
+                "idempotencyKey": "scheduling:route:1",
+            },
+        )
+    )
+
+    assert response.decision == "scheduling.action.apply_route_adjustment"
+    assert captured["action"] == "apply_route_adjustment"
+    assert captured["payload"]["targetResource"] == "HT-02"
+    message = service.session_state.snapshot.state["messages"][-1]
+    assert message["widgets"][0]["type"] == "scheduling.route_adjustment.result"
+
+
+def test_gantt_move_confirmation_calls_scheduling_action(monkeypatch: Any) -> None:
+    snapshot = _planner_snapshot()
+    service = AgentService(
+        _FakeSessionState(snapshot),
+        _FakeEventBus(),
+        llm=MockLLM(
+            response=LLMResponse(
+                raw_output='{"message":"ok"}',
+                parsed_text="ok",
+                tool_calls=[],
+                finish_reason="stop",
+            )
+        ),
+    )
+    captured: dict[str, Any] = {}
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.get_settings",
+        lambda: SimpleNamespace(
+            scheduling_base_url="http://schedule.local",
+            scheduling_api_token="schedule-token",
+            scheduling_timeout_seconds=15.0,
+            scheduling_write_timeout_seconds=120.0,
+        ),
+    )
+
+    def fake_run_scheduling_action_skill(**kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        return {
+            "status": "ok",
+            "action": "move_gantt_item",
+            "idempotencyKey": kwargs["payload"]["idempotencyKey"],
+            "result": {
+                "ganttItemId": kwargs["payload"]["ganttItemId"],
+                "targetStart": kwargs["payload"]["targetStart"],
+                "moved": True,
+            },
+            "errors": [],
+        }
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.run_scheduling_action_skill",
+        fake_run_scheduling_action_skill,
+    )
+
+    response = _run(
+        service.submit_scheduling_interaction(
+            snapshot=snapshot,
+            payload={
+                "actionType": "scheduling.gantt.move.confirm",
+                "ganttItemId": "G-1",
+                "targetStart": "2026-06-12 10:00",
+                "targetEnd": "2026-06-12 12:00",
+                "confirmed": True,
+                "idempotencyKey": "scheduling:gantt:1",
+            },
+        )
+    )
+
+    assert response.decision == "scheduling.action.move_gantt_item"
+    assert captured["action"] == "move_gantt_item"
+    assert captured["payload"]["ganttItemId"] == "G-1"
+    message = service.session_state.snapshot.state["messages"][-1]
+    assert message["widgets"][0]["type"] == "scheduling.gantt.result"
+
+
+def test_production_planner_message_bypasses_llm_router(monkeypatch: Any) -> None:
     snapshot = _planner_snapshot()
     service = AgentService(
         _FakeSessionState(snapshot),

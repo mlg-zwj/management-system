@@ -17,10 +17,17 @@ class SchedulingApiError(RuntimeError):
 
 
 class SchedulingApiClient:
-    def __init__(self, base_url: str, token: str | None = None, timeout: float = 60.0) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        token: str | None = None,
+        timeout: float = 60.0,
+        write_timeout: float | None = None,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.timeout = timeout
+        self.write_timeout = write_timeout or timeout
 
     def list_orders(self, **params: Any) -> dict[str, Any]:
         return self._request("GET", "/scheduling/api/order-scheduling/orders/", params=_clean(params))
@@ -29,16 +36,27 @@ class SchedulingApiClient:
         return self._request("GET", "/scheduling/api/order-scheduling/parts/", params=_clean(params))
 
     def list_operations(self, **params: Any) -> dict[str, Any]:
-        if params.get("part") and not params.get("item"):
-            params = {**params, "item": params.get("part")}
-            params.pop("part", None)
+        if params.get("part") not in (None, "") and params.get("item") in (None, ""):
+            params["item"] = params.pop("part")
         return self._request("GET", "/scheduling/api/order-scheduling/operations/", params=_clean(params))
 
     def list_machine_schedule(self, **params: Any) -> dict[str, Any]:
         return self._request("GET", "/scheduling/api/machine-schedule/", params=_clean(params))
 
+    def list_outsource_suppliers(self, **params: Any) -> dict[str, Any]:
+        return self._request(
+            "GET",
+            "/scheduling/api/machine-schedule/outsource-suppliers/",
+            params=_clean(params),
+        )
+
     def preview_preplan(self, payload: dict[str, Any]) -> dict[str, Any]:
-        return self._request("POST", "/scheduling/api/preplan/preview/", json=_clean(payload))
+        return self._request(
+            "POST",
+            "/scheduling/api/preplan/preview/",
+            json=_clean(payload),
+            timeout=self.write_timeout,
+        )
 
     def get_preplan_result(self, session_id: str) -> dict[str, Any]:
         return self._request(
@@ -56,7 +74,8 @@ class SchedulingApiClient:
             "POST",
             "/scheduling/api/order-scheduling/action/",
             json=_clean(payload),
-            idempotency_key=idempotency_key,
+            headers=_idempotency_headers(idempotency_key),
+            timeout=self.write_timeout,
         )
 
     def run_batch_action(
@@ -68,7 +87,8 @@ class SchedulingApiClient:
             "POST",
             "/scheduling/api/order-scheduling/batch-action/",
             json=_clean(payload),
-            idempotency_key=idempotency_key,
+            headers=_idempotency_headers(idempotency_key),
+            timeout=self.write_timeout,
         )
 
     def outsource_operation(
@@ -80,7 +100,42 @@ class SchedulingApiClient:
             "POST",
             "/scheduling/api/machine-schedule/outsource/",
             json=_clean(payload),
-            idempotency_key=idempotency_key,
+            headers=_idempotency_headers(idempotency_key),
+            timeout=self.write_timeout,
+        )
+
+    def preview_route_adjustment(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/scheduling/api/route-adjustment/preview/",
+            json=_clean(payload),
+            timeout=self.write_timeout,
+        )
+
+    def apply_route_adjustment(
+        self,
+        payload: dict[str, Any],
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/scheduling/api/route-adjustment/apply/",
+            json=_clean(payload),
+            headers=_idempotency_headers(idempotency_key),
+            timeout=self.write_timeout,
+        )
+
+    def move_gantt_item(
+        self,
+        payload: dict[str, Any],
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/scheduling/api/gantt/move/",
+            json=_clean(payload),
+            headers=_idempotency_headers(idempotency_key),
+            timeout=self.write_timeout,
         )
 
     def _request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
@@ -125,6 +180,13 @@ def _bearer_authorization(token: str) -> str:
     if scheme.lower() == "bearer" and value.strip():
         return f"Bearer {value.strip()}"
     return f"Bearer {token}"
+
+
+def _idempotency_headers(idempotency_key: str | None) -> dict[str, str]:
+    key = str(idempotency_key or "").strip()
+    if not key:
+        return {}
+    return {"Idempotency-Key": key, "x-idempotency-key": key}
 
 
 def _clean(values: dict[str, Any]) -> dict[str, Any]:

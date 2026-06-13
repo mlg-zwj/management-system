@@ -685,6 +685,10 @@ const schedulingViewRoutes = {
     title: "批次委外",
     path: "/scheduling-embed/dashboard",
   },
+  urgent_order: {
+    title: "紧急插单",
+    path: "/scheduling-embed/urgent-order",
+  },
 };
 const roleActionList = computed(() => roleActionProfiles[roleResidentQuery.value.roleResident] || []);
 const pageTitle = computed(() => roleResidentQuery.value.roleTitle || "采购 AI 会话");
@@ -1323,11 +1327,15 @@ function openAgentSchedulingView(payload) {
     return;
   }
   query.fromAgent = "1";
-  if (view !== "outsource_batch") {
+  if (view !== "outsource_batch" && view !== "urgent_order") {
     query.readOnly = "1";
   }
   if (view === "outsource_batch") {
     query.modal = "outsource-batch";
+    query.modal_only = "1";
+  }
+  if (view === "urgent_order") {
+    query.modal = "urgent-order";
     query.modal_only = "1";
   }
   if (view === "machine_schedule") {
@@ -1351,7 +1359,7 @@ function openAgentSchedulingView(payload) {
     visible: true,
     title: String(payload.title || routeConfig.title),
     url: new URL(resolved.href, window.location.origin).toString(),
-    modalOnly: view === "outsource_batch",
+    modalOnly: view === "outsource_batch" || view === "urgent_order",
   };
 }
 

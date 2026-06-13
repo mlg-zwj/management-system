@@ -859,9 +859,9 @@ function embeddedPreplanIntent(content: string) {
   return /(预排产|预排|试排|生成预案|生成预排|排产方案)/.test(text);
 }
 
-function schedulingViewIntent(content: string): "gantt" | "machine_schedule" | null {
+function schedulingViewIntent(content: string): "gantt" | "machine_schedule" | "urgent_order" | null {
   const text = content.trim();
-  if (!text || !/(查看|打开|看|弹窗|窗口|页面|图|计划|排程)/.test(text)) {
+  if (!text || !/(查看|打开|看|弹窗|窗口|页面|图|计划|排程|插单)/.test(text)) {
     return null;
   }
   if (/(甘特图|甘特计划|甘特)/.test(text)) {
@@ -869,6 +869,9 @@ function schedulingViewIntent(content: string): "gantt" | "machine_schedule" | n
   }
   if (/(机台排程|机台计划|设备排程|设备计划|机器排程|资源排程)/.test(text)) {
     return "machine_schedule";
+  }
+  if (/(紧急)?插单|急单/.test(text)) {
+    return "urgent_order";
   }
   return null;
 }
@@ -5154,9 +5157,9 @@ export function SessionConversation({
     );
   }
 
-  function openSchedulingViewCard(view: "gantt" | "machine_schedule", content: string) {
-    const title = view === "gantt" ? "甘特图" : "机台排程";
-    const submitLabel = view === "gantt" ? "打开甘特图" : "打开机台排程";
+  function openSchedulingViewCard(view: "gantt" | "machine_schedule" | "urgent_order", content: string) {
+    const title = view === "gantt" ? "甘特图" : view === "machine_schedule" ? "机台排程" : "紧急插单";
+    const submitLabel = view === "gantt" ? "打开甘特图" : view === "machine_schedule" ? "打开机台排程" : "打开紧急插单";
     const machine = view === "machine_schedule" ? extractSchedulingMachineFromText(content) : null;
     const query =
       view === "machine_schedule"
@@ -5190,11 +5193,11 @@ export function SessionConversation({
 
   function openSchedulingViewDialog(values: Record<string, unknown>) {
     const view = getString(values.view);
-    if (view !== "gantt" && view !== "machine_schedule" && view !== "outsource_batch") {
+    if (view !== "gantt" && view !== "machine_schedule" && view !== "outsource_batch" && view !== "urgent_order") {
       appendLocalAssistantMessage("暂不支持这个排产视图。", "排产查看");
       return;
     }
-    const title = getString(values.title) ?? (view === "gantt" ? "甘特图" : view === "machine_schedule" ? "机台排程" : "批次委外");
+    const title = getString(values.title) ?? (view === "gantt" ? "甘特图" : view === "machine_schedule" ? "机台排程" : view === "urgent_order" ? "紧急插单" : "批次委外");
     const query = getRecord(values.query) ?? {};
     if (typeof window !== "undefined" && window.parent && window.parent !== window) {
       window.parent.postMessage(
@@ -5689,7 +5692,7 @@ export function SessionConversation({
             ? submitProcurementApprovalAction(sessionId, values)
             : actionType === "scheduling.preplan.preview"
               ? runSchedulingPreplan(sessionId, values)
-              : actionType === "scheduling.preplan.select"
+              : actionType.startsWith("scheduling.")
                 ? submitSchedulingInteraction(sessionId, values)
                 : null;
     if (!request) {

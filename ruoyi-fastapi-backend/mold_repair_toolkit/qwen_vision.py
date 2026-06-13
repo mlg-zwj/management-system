@@ -3,9 +3,13 @@ import os
 import re
 from typing import Dict, List, Optional
 
-import dashscope
-
 from config.env import LLMConfig
+
+
+def _get_dashscope():
+    import dashscope
+
+    return dashscope
 
 
 def _resolve_api_key() -> str:
@@ -51,10 +55,10 @@ def _call_qwen(content: List[Dict], prompt: str) -> Dict:
     if not api_key:
         return {'success': False, 'text': '', 'error': '未配置 DASHSCOPE_API_KEY 或 LLM API Key'}
 
-    dashscope.api_key = api_key
-    messages_content = list(content) + [{'text': prompt}]
-
     try:
+        dashscope = _get_dashscope()
+        dashscope.api_key = api_key
+        messages_content = list(content) + [{'text': prompt}]
         response = dashscope.MultiModalConversation.call(
             model=os.getenv('QWEN_VL_MODEL', 'qwen-vl-max'),
             messages=[{'role': 'user', 'content': messages_content}],

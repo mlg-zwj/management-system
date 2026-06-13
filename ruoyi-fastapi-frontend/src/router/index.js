@@ -269,6 +269,13 @@ export const constantRoutes = [
     meta: { title: '排产工作台', noCache: true }
   },
   {
+    path: '/scheduling-embed/urgent-order',
+    component: () => import('@/views/scheduling/center/UrgentOrder.vue'),
+    name: 'SchedulingUrgentOrderEmbed',
+    hidden: true,
+    meta: { title: '紧急插单', noCache: true }
+  },
+  {
     path: '/scheduling',
     component: Layout,
     hidden: true,
