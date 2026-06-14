@@ -54,8 +54,8 @@
         </template>
       </el-table-column>
       <el-table-column label="订单金额" align="center" prop="totalAmount" width="120" />
-      <el-table-column label="预计到货" align="center" prop="expectedDate" width="120">
-        <template #default="scope"><span>{{ parseTime(scope.row.expectedDate, "{y}-{m}-{d}") }}</span></template>
+      <el-table-column label="交期时间" align="center" prop="expectedDate" width="120">
+        <template #default="scope"><span>{{ parseTime(orderExpectedDate(scope.row), "{y}-{m}-{d}") }}</span></template>
       </el-table-column>
       <el-table-column label="交期变化" align="center" width="150">
         <template #default="scope">
@@ -67,13 +67,10 @@
       </el-table-column>
       <el-table-column label="采购员" align="center" prop="buyerName" width="100" />
       <el-table-column label="联系方式" align="center" prop="buyerPhone" width="140" />
-      <el-table-column label="操作" align="center" width="290" class-name="small-padding fixed-width">
+      <el-table-column label="操作" align="center" width="240" class-name="small-padding fixed-width">
         <template #default="scope">
           <el-tooltip content="详情" placement="top">
             <el-button link type="primary" icon="View" @click="openDetail(scope.row)" v-hasPermi="['purchase:order:list']" />
-          </el-tooltip>
-          <el-tooltip content="供应商会话" placement="top">
-            <el-button link type="primary" icon="ChatDotRound" @click="openOrderConversation(scope.row)" />
           </el-tooltip>
           <el-tooltip v-if="canHandleRejectTransfer(scope.row)" content="处理拒单" placement="top">
             <el-button link type="danger" icon="Switch" @click="openRejectTransfer(scope.row)" v-hasPermi="['purchase:order:edit']" />
@@ -138,7 +135,7 @@
             <el-descriptions-item label="采购员">{{ detailForm.buyerName || "-" }}</el-descriptions-item>
             <el-descriptions-item label="联系方式">{{ detailForm.buyerPhone || "-" }}</el-descriptions-item>
             <el-descriptions-item label="下单日期">{{ parseTime(detailForm.orderDate, "{y}-{m}-{d}") || "-" }}</el-descriptions-item>
-            <el-descriptions-item label="预计到货">{{ parseTime(detailForm.expectedDate, "{y}-{m}-{d}") || "-" }}</el-descriptions-item>
+            <el-descriptions-item label="交期时间">{{ parseTime(orderExpectedDate(detailForm), "{y}-{m}-{d}") || "-" }}</el-descriptions-item>
             <el-descriptions-item label="订单金额">{{ detailForm.totalAmount ?? "-" }}</el-descriptions-item>
             <el-descriptions-item label="备注" :span="3">{{ detailForm.remark || "-" }}</el-descriptions-item>
           </el-descriptions>
@@ -169,7 +166,7 @@
             <el-table-column label="供应商预计完成" width="150">
               <template #default="scope">{{ parseTime(scope.row.supplierEstFinishTime, "{y}-{m}-{d}") || "-" }}</template>
             </el-table-column>
-            <el-table-column label="最新预计到货" width="150">
+            <el-table-column label="最新交期" width="150">
               <template #default="scope">{{ parseTime(scope.row.latestExpectedDate, "{y}-{m}-{d}") || "-" }}</template>
             </el-table-column>
             <el-table-column label="是否延期" width="100">
@@ -189,13 +186,6 @@
         </template>
       </el-skeleton>
     </el-dialog>
-    <ProcurementConversationDialog
-      v-model="conversationOpen"
-      mode="purchase"
-      title="采购订单供应商会话"
-      :resolve-payload="conversationResolvePayload"
-      :list-params="conversationListParams"
-    />
   </div>
 </template>
 
@@ -207,7 +197,6 @@ import { parseTime } from "@/utils/ruoyi";
 import { listProcureSupplier } from "@/api/master/procureSupplier";
 import { getPurchaseOrder, getPurchaseOrderDetailList, listPurchaseOrder } from "@/api/purchase/order";
 import { confirmRejectTransfer, getRejectTransferTask, listRejectTransferTask } from "@/api/purchase/rejectTransfer";
-import ProcurementConversationDialog from "@/components/ProcurementConversationDialog.vue";
 
 const { proxy } = getCurrentInstance();
 const route = useRoute();
@@ -225,9 +214,6 @@ const detailForm = ref({});
 const rejectTransferOpen = ref(false);
 const rejectTransferForm = ref({});
 const rejectTransferSubmit = ref({ supplierId: undefined, remark: undefined });
-const conversationOpen = ref(false);
-const conversationResolvePayload = ref(null);
-const conversationListParams = ref({});
 const queryParams = ref({
   pageNum: 1,
   pageSize: 10,
@@ -251,6 +237,10 @@ function quantityValue(source = {}, keys = [], fallback = 0) {
 
 function orderReceiveMode(row = {}) {
   return row.receiveMode ?? row.receive_mode;
+}
+
+function orderExpectedDate(row = {}) {
+  return row.expectedDate ?? row.expected_date ?? row.deliveryDate ?? row.delivery_date;
 }
 
 function orderFactoryDelivery(row = {}) {
@@ -381,22 +371,6 @@ function normalizeDetailForm(source = {}) {
 async function getPartnerOptions() {
   const response = await listProcureSupplier({ pageSize: 1000 });
   partnerOptions.value = response.rows || [];
-}
-
-function openOrderConversation(row = {}) {
-  const orderId = row.id ?? row.orderId ?? row.order_id;
-  const supplierId = row.partnerId ?? row.partner_id;
-  if (!orderId || !supplierId) {
-    ElMessage.warning("缺少采购订单或供应商信息");
-    return;
-  }
-  conversationResolvePayload.value = {
-    bizStage: "order",
-    orderId,
-    supplierId,
-  };
-  conversationListParams.value = { orderId };
-  conversationOpen.value = true;
 }
 
 async function getList() {

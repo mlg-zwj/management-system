@@ -1,6 +1,7 @@
 import sys
 import types
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -61,7 +62,9 @@ pydantic_validation_stub.Xss = _passthrough_validator
 sys.modules['pydantic_validation_decorator'] = pydantic_validation_stub
 
 from module_admin.entity.vo.purchase_supplier_delivery_vo import (
+    PurchaseSupplierDeliveryDetailModel,
     PurchaseSupplierDeliveryProcessModel,
+    PurchaseSupplierDeliveryModel,
     PurchaseSupplierDeliveryUpdateDetailModel,
     PurchaseSupplierDeliveryUpdateModel,
     SupplierOrderConfirmModel,
@@ -107,6 +110,76 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIn('destination_keys: set[str] = set()', content)
         self.assertIn('destination_keys.add(destination_key)', content)
         self.assertIn('同一张发货单只能包含同一个送货去向', content)
+
+    async def test_add_delivery_uses_order_expected_date_as_arrival_default(self):
+        db = types.SimpleNamespace(commit=AsyncMock())
+        order_expected_date = datetime(2026, 6, 17, 0, 0, 0)
+
+        async def fake_add_delivery(_db, delivery):
+            delivery.id = 31
+            delivery.delivery_no = 'PSD20260617001'
+            return delivery
+
+        with (
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryService._get_default_factory_destination',
+                AsyncMock(return_value={'receive_site_id': 1, 'receive_site_name': '本厂仓库', 'receive_site_type': 'factory'}),
+            ),
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryService.generate_delivery_no',
+                AsyncMock(return_value='PSD20260617001'),
+            ),
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseOrderDetailDao.get_purchase_order_detail_by_id',
+                AsyncMock(return_value=types.SimpleNamespace(id=501, order_id=200)),
+            ),
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryService._get_order_for_partner',
+                AsyncMock(
+                    return_value={
+                        'id': 200,
+                        'order_no': 'PO202606140001',
+                        'partner_id': 88,
+                        'partner_name': '供应商A',
+                        'status': 1,
+                        'supplier_confirm_status': 1,
+                        'expected_date': order_expected_date,
+                    }
+                ),
+            ),
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryService._fill_delivery_detail_snapshot',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryDao.add',
+                AsyncMock(side_effect=fake_add_delivery),
+            ),
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryDetailDao.add',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryService._create_warehouse_delivery_notice',
+                AsyncMock(),
+            ),
+        ):
+            result = await PurchaseSupplierDeliveryService.add_delivery_services(
+                db,
+                PurchaseSupplierDeliveryModel(
+                    receive_mode='company_warehouse',
+                    detail_list=[
+                        PurchaseSupplierDeliveryDetailModel(
+                            purchase_order_detail_id=501,
+                            delivery_qty=2,
+                        )
+                    ],
+                ),
+                partner_id=88,
+                user_id=9,
+            )
+
+        self.assertEqual(result.expected_arrival_time, order_expected_date)
 
     async def test_get_delivery_list_services_does_not_trigger_runtime_schema_patch(self):
         query = types.SimpleNamespace()

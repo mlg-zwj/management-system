@@ -230,11 +230,29 @@ export type BuyerTaskAwardResult = {
   erpAward?: Record<string, unknown> | null;
 };
 
+export type BuyerTaskRouteAction = {
+  groupId?: number | string | null;
+  groupNo?: string | null;
+  action?: string | null;
+  status?: string | null;
+  routeStatus?: string | null;
+  message?: string | null;
+  routePreview?: BuyerTaskRoutePreview | null;
+  projection?: {
+    orders?: ProcurementPurchaseOrder[];
+    assignments?: ProcurementOrderAssignment[];
+  } | null;
+  erpAction?: Record<string, unknown> | null;
+  decision?: Record<string, unknown> | null;
+  order?: Record<string, unknown> | null;
+};
+
 export type PublishBuyerInquiryResult = {
   task: BuyerProcurementTask;
   orders: ProcurementPurchaseOrder[];
   assignments: ProcurementOrderAssignment[];
   routePreviews?: BuyerTaskRoutePreview[];
+  routeActions?: BuyerTaskRouteAction[];
   awards?: BuyerTaskAwardResult[];
   erpSplit?: Record<string, unknown> | null;
 };
@@ -850,6 +868,16 @@ export async function listSupplierOrders(): Promise<ProcurementOrderAssignment[]
   return requestJson<ProcurementOrderAssignment[]>("/api/procurement/supplier-orders", {
     method: "GET",
   });
+}
+
+export async function ensureBuyerSupplierOrderSession(orderSupplierId: string): Promise<SessionResponse> {
+  return requestJson<SessionResponse>(
+    `/api/procurement/supplier-orders/${encodeURIComponent(orderSupplierId)}/buyer-session`,
+    {
+      method: "POST",
+      body: JSON.stringify({}),
+    },
+  );
 }
 
 export async function listProcurementPurchaseOrders(): Promise<ProcurementPurchaseOrder[]> {

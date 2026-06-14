@@ -148,29 +148,6 @@
               <el-table-column prop="totalScore" label="总分" width="100">
                 <template #default="{ row }">{{ formatScore(row.totalScore) }}</template>
               </el-table-column>
-              <el-table-column label="操作" width="230" fixed="right">
-                <template #default="{ row }">
-                  <div class="candidate-actions">
-                    <el-button link type="primary" @click="openCandidateConversation(row)">{{ hasCandidatePrice(row) ? "聊天" : "询价" }}</el-button>
-                    <el-button
-                      v-if="isHardwarePricingGroup(detail)"
-                      link
-                      type="warning"
-                      @click="openCandidateTestConversation(row, 'inquiry')"
-                    >
-                      询价测试
-                    </el-button>
-                    <el-button
-                      v-if="isHardwarePricingGroup(detail) || isSteelPricingGroup(detail)"
-                      link
-                      type="success"
-                      @click="openCandidateTestConversation(row, 'direct_order')"
-                    >
-                      下单测试
-                    </el-button>
-                  </div>
-                </template>
-              </el-table-column>
             </el-table>
             <el-empty v-if="!detail.candidates.length" description="暂无组级候选供应商" :image-size="72" />
           </section>
@@ -272,15 +249,6 @@
         <el-button type="primary" :loading="quoteSubmitting" @click="submitHardwareQuote">提交审批</el-button>
       </template>
     </el-dialog>
-    <ProcurementConversationDialog
-      v-model="conversationOpen"
-      mode="purchase"
-      title="采购供应商会话"
-      :hide-session-list="true"
-      :resolve-payload="conversationResolvePayload"
-      :context-form="conversationContextForm"
-      :list-params="conversationListParams"
-    />
   </div>
 </template>
 
@@ -299,7 +267,6 @@ import {
   submitHardwareQuoteApproval,
 } from "@/api/purchase/decision";
 import { listProcureSupplier } from "@/api/master/procureSupplier";
-import ProcurementConversationDialog from "@/components/ProcurementConversationDialog.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -317,10 +284,6 @@ const detail = ref(null);
 const form = ref(createEmptyForm());
 const supplierOptions = ref([]);
 const quoteForm = ref(createEmptyQuoteForm());
-const conversationOpen = ref(false);
-const conversationResolvePayload = ref(null);
-const conversationContextForm = ref(null);
-const conversationListParams = ref({});
 
 const detailExportColumns = [
   { label: "名称", key: "materialName", width: 22 },
@@ -796,57 +759,6 @@ async function submitHardwareQuote() {
   }
 }
 
-function openCandidateConversation(candidate = {}) {
-  openCandidateConversationByType(candidate, hasCandidatePrice(candidate) ? "direct_order" : "inquiry");
-}
-
-function openCandidateTestConversation(candidate = {}, type = "inquiry") {
-  openCandidateConversationByType(candidate, type === "direct_order" ? "direct_order" : "inquiry");
-}
-
-function openCandidateConversationByType(candidate = {}, type = "inquiry") {
-  if (!detail.value?.groupId || !candidate.partnerId) {
-    ElMessage.warning("缺少采购分组或供应商信息");
-    return;
-  }
-  const isDirectOrder = type === "direct_order";
-  conversationResolvePayload.value = {
-    bizStage: isDirectOrder ? "direct_order" : "decision",
-    groupId: detail.value.groupId,
-    supplierId: candidate.partnerId,
-  };
-  conversationContextForm.value = buildConversationContextForm(candidate, isDirectOrder);
-  conversationListParams.value = { groupId: detail.value.groupId, supplierId: candidate.partnerId };
-  conversationOpen.value = true;
-}
-
-function buildConversationContextForm(candidate = {}, hasPrice = false) {
-  const currentDetail = detail.value || {};
-  return {
-    type: hasPrice ? "direct_order" : "inquiry",
-    title: hasPrice ? "供应商接单确认通知" : "采购询价信息",
-    groupNo: currentDetail.groupNo || "",
-    orderNo: currentDetail.orderNo || "",
-    requestNo: currentDetail.requestNo || "",
-    bizType: currentDetail.bizType || "",
-    moldNo: currentDetail.moldNo || "",
-    supplierId: candidate.partnerId,
-    supplierName: candidate.partnerName || "",
-    deliveryDueAt: form.value.deliveryDate || currentDetail.deliveryDate || "",
-    remark: hasPrice ? "请确认是否接单，并反馈预计发货安排。" : "请按明细反馈单价、交期和报价有效期。",
-    items: (currentDetail.details || []).map((item, index) => ({
-      lineNo: String(index + 1),
-      materialNo: item.materialNo || "",
-      partName: item.materialName || item.partName || item.materialNo || `物料${index + 1}`,
-      spec: item.specification || item.materialMark || "",
-      quantity: item.groupQuantity || 1,
-      unit: "件",
-      unitPrice: hasPrice ? item.unitPrice : undefined,
-      totalPrice: hasPrice ? item.totalPrice : undefined,
-    })),
-  };
-}
-
 async function submitDecision() {
   if (!detail.value) {
     return;
@@ -984,17 +896,6 @@ onMounted(async () => {
 
 .decision-drawer__body {
   min-height: 100%;
-}
-
-.candidate-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-}
-
-.candidate-actions :deep(.el-button + .el-button) {
-  margin-left: 0;
 }
 
 .summary-grid {

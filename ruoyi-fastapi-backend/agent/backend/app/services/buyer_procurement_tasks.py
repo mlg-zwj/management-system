@@ -225,130 +225,50 @@ class BuyerProcurementTaskService:
         )
         if not inquiry_groups:
             raise ValueError("ERP 拆单成功，但未返回可发布询价的拆单分组。")
+        auto_route_results = _auto_route_results_from_split(erp_split)
         route_previews = await self._preview_erp_group_routes(
             groups=inquiry_groups,
             erp_token=erp_token,
             settings=runtime_settings,
         )
-        quote_groups = [
-            group
-            for group in inquiry_groups
-            if _group_should_publish_quote(group)
-        ]
-        direct_award_groups = [
-            group
-            for group in inquiry_groups
-            if _group_should_award_priced(group)
-        ]
+        route_actions = await self._route_confirmed_erp_groups(
+            task=task,
+            groups=inquiry_groups,
+            route_previews=route_previews,
+            erp_token=erp_token,
+            settings=runtime_settings,
+        )
 
         now = datetime.now(UTC).isoformat()
-        orders: list[dict[str, Any]] = []
-        all_assignments: list[dict[str, Any]] = []
-        awards: list[dict[str, Any]] = []
-        for index, group in enumerate(quote_groups, start=1):
-            details = _group_details(group, task)
-            suppliers = _publish_suppliers_for_group(group, task)
-            if not suppliers:
-                raise ValueError(f"分组 {group.get('groupName') or index} 缺少候选供应商，不能发布询价。")
-            split_group_id = _first_non_empty(group, "erpSplitGroupId", "erpGroupId")
-            split_group_no = _str_or_none(_first_non_empty(group, "erpSplitGroupNo", "groupNo"))
-            category_name = _str_or_none(
-                _first_non_empty(group, "categoryName", "category_name", "ruleCategory", "rule_category")
-            )
-            biz_type = _str_or_none(
-                _first_non_empty(group, "bizType", "biz_type", "materialCategory", "material_category")
-            )
-            order_no = (
-                f"{task.get('orderNo')}-{split_group_no}"
-                if split_group_no
-                else f"{task.get('orderNo')}-{index}"
-                if len(inquiry_groups) > 1
-                else task.get("orderNo")
-            )
-            order_payload = {
-                "requestKey": (
-                    f"{task.get('requestKey')}:erp-split:"
-                    f"{split_group_id or group.get('groupKey') or index}"
-                ),
-                "orderType": "quote",
-                "externalOrderId": _str_or_none(split_group_id) or task.get("externalOrderId"),
-                "externalOrderNo": task.get("orderNo"),
-                "orderNo": order_no,
-                "requestNo": task.get("requestNo"),
-                "priceStatus": "requires_quote",
-                "categoryName": category_name,
-                "bizType": biz_type,
-                "buyerUserId": str(resident.user_id),
-                "quoteTtlHours": _positive_int(
-                    group.get("quoteTtlHours") or payload.get("quoteTtlHours"),
-                    _positive_int(task.get("quoteTtlHours"), 24),
-                ),
-                "replyTimeoutMinutes": _positive_int(
-                    group.get("replyTimeoutMinutes") or payload.get("replyTimeoutMinutes"),
-                    _positive_int(task.get("replyTimeoutMinutes"), PRICED_REPLY_TIMEOUT_MINUTES),
-                ),
-                "details": details,
-                "suppliers": suppliers,
-                "payload": {
-                    "buyerTaskId": str(task_id),
-                    "actorUserId": str(actor_user_id),
-                    "groupKey": group.get("groupKey") or f"group-{index}",
-                    "groupName": group.get("groupName") or f"拆单分组 {index}",
-                    "categoryName": category_name,
-                    "bizType": biz_type,
-                    "erpSplitGroupId": split_group_id,
-                    "erpSplitGroupNo": split_group_no,
-                },
-                "erpPayload": {
-                    "buyerTask": task,
-                    "publishPayload": payload,
-                    "group": group,
-                    "erpSplit": erp_split.get("summary"),
-                    "routePreview": group.get("erpRoutePreview"),
-                },
-            }
-            result = await self._procurement_orders.create_external_procurement_order(order_payload)
-            orders.append(result.get("order") if isinstance(result.get("order"), dict) else result)
-            all_assignments.extend(_list_dicts(result.get("assignments")))
+        orders = [item for action in route_actions for item in _projection_orders(action)]
+        all_assignments = [
+            item
+            for action in route_actions
+            for item in _list_dicts(_dict(action.get("projection")).get("assignments"))
+        ]
+        awards = [
+            _award_summary_from_route_action(action)
+            for action in route_actions
+            if action.get("action") == "direct_award" and action.get("status") == "routed"
+        ]
 
-        for index, group in enumerate(direct_award_groups, start=1):
-            award = await self._award_priced_group(
-                task=task,
-                group=group,
-                group_index=index,
-                publish_payload=payload,
-                erp_split=erp_split,
-                actor_user_id=str(actor_user_id),
-                erp_token=erp_token,
-                settings=runtime_settings,
-                buyer_user_id=str(resident.user_id),
-            )
-            awards.append(award)
-            order = award.get("order")
-            if isinstance(order, dict):
-                orders.append(order)
-            all_assignments.extend(_list_dicts(award.get("assignments")))
-
-        completed_status = (
-            "inquiry_published"
-            if quote_groups
-            else "supplier_acceptance_published"
-            if awards
-            else "route_resolved"
-        )
+        completed_status = "route_resolved"
         completed_task = {
             **task,
             "status": completed_status,
             "publishedAt": now,
             "updatedAt": now,
             "publishResult": {
+                "erpAuthoritative": True,
                 "orders": orders,
                 "assignmentCount": len(all_assignments),
                 "erpSplit": erp_split.get("summary"),
+                "erpAutoRouteResults": auto_route_results,
                 "routePreviews": route_previews,
+                "routeActions": route_actions,
                 "awards": awards,
-                "quoteGroupCount": len(quote_groups),
-                "directAwardCount": len(awards),
+                "quoteGroupCount": _route_action_count(route_actions, action="dispatch_quote"),
+                "directAwardCount": _route_action_count(route_actions, action="direct_award"),
                 "pricedGroupCount": len(
                     [
                         item
@@ -378,73 +298,8 @@ class BuyerProcurementTaskService:
             "assignments": all_assignments,
             "erpSplit": erp_split.get("summary"),
             "routePreviews": route_previews,
+            "routeActions": route_actions,
             "awards": awards,
-        }
-
-    async def _award_priced_group(
-        self,
-        *,
-        task: dict[str, Any],
-        group: dict[str, Any],
-        group_index: int,
-        publish_payload: dict[str, Any],
-        erp_split: dict[str, Any],
-        actor_user_id: str,
-        erp_token: str | None,
-        settings: Settings,
-        buyer_user_id: str,
-    ) -> dict[str, Any]:
-        token = str(erp_token or "").strip()
-        if not token:
-            raise ValueError("缺少 ERP 登录 token，不能确认已有价分组并下单。请重新登录后再发布。")
-        base_url = str(settings.procurement_base_url or "").strip()
-        if not base_url:
-            raise ValueError("未配置 ERP 地址 PROCUREMENT_BASE_URL，不能确认已有价分组并下单。")
-
-        preview = _dict(group.get("erpRoutePreview"))
-        supplier = _supplier_from_priced_route(group, preview, fallback_index=group_index)
-        award_payload = _priced_group_award_payload(
-            task=task,
-            group=group,
-            preview=preview,
-            supplier=supplier,
-            actor_user_id=actor_user_id,
-        )
-        idempotency_key = _award_idempotency_key(task, award_payload)
-        client = self._erp_client_factory(base_url, token, ERP_SPLIT_TIMEOUT_SECONDS)
-        try:
-            erp_award = await asyncio.to_thread(
-                client.call_agent_procurement_endpoint,
-                "/api/agent/procurement/actions/award",
-                {**award_payload, "idempotencyKey": idempotency_key},
-                idempotency_key=idempotency_key,
-            )
-        except ProcurementApiError as exc:
-            raise ValueError(f"ERP 已有价分组下单失败：{exc.message}") from exc
-        except Exception as exc:
-            raise ValueError(f"ERP 已有价分组下单失败：{exc}") from exc
-
-        local_payload = _priced_group_local_order_payload(
-            task=task,
-            group=group,
-            preview=preview,
-            supplier=supplier,
-            award_payload=award_payload,
-            erp_award=erp_award,
-            publish_payload=publish_payload,
-            erp_split=erp_split,
-            buyer_user_id=buyer_user_id,
-        )
-        local_result = await self._procurement_orders.create_external_procurement_order(local_payload)
-        return {
-            "groupId": award_payload.get("groupId"),
-            "groupNo": award_payload.get("groupNo"),
-            "supplierId": award_payload.get("supplierId"),
-            "supplierName": award_payload.get("supplierName"),
-            "finalConfirmedPrice": award_payload.get("finalConfirmedPrice"),
-            "order": local_result.get("order") if isinstance(local_result.get("order"), dict) else None,
-            "assignments": _list_dicts(local_result.get("assignments")),
-            "erpAward": erp_award,
         }
 
     async def _confirm_erp_split(
@@ -472,6 +327,7 @@ class BuyerProcurementTaskService:
         try:
             split_detail = await asyncio.to_thread(client.get_split_detail, request_id)
             assignments = _erp_split_assignments(split_detail, groups)
+            # Agent 负责拆单后的流程编排，ERP 负责每一步权威落库与状态校验。
             confirm_payload = {"requestId": request_id, "assignments": assignments, "autoRoute": False}
             split_result = await asyncio.to_thread(client.confirm_split, confirm_payload)
         except ProcurementApiError as exc:
@@ -655,6 +511,251 @@ class BuyerProcurementTaskService:
             group["erpRoutePreview"] = preview_payload
             route_previews.append(preview_payload)
         return route_previews
+
+    async def _route_confirmed_erp_groups(
+        self,
+        *,
+        task: dict[str, Any],
+        groups: list[dict[str, Any]],
+        route_previews: list[dict[str, Any]],
+        erp_token: str | None,
+        settings: Settings,
+    ) -> list[dict[str, Any]]:
+        token = str(erp_token or "").strip()
+        base_url = str(settings.procurement_base_url or "").strip()
+        if not token or not base_url:
+            return []
+        client = self._erp_client_factory(base_url, token, ERP_SPLIT_TIMEOUT_SECONDS)
+        group_by_id = {
+            _int_or_none(_first_non_empty(group, "erpSplitGroupId", "erpGroupId")): group
+            for group in groups
+        }
+        route_actions: list[dict[str, Any]] = []
+        for preview in route_previews:
+            group_id = _int_or_none(_first_non_empty(preview, "groupId", "group_id"))
+            if group_id is None:
+                continue
+            group = group_by_id.get(group_id) or {}
+            status = _str_or_none(_first_non_empty(preview, "routeStatus", "route_status"))
+            if status == "direct_award":
+                route_actions.append(
+                    await self._confirm_order_for_route(
+                        client=client,
+                        task=task,
+                        group=group,
+                        preview=preview,
+                    )
+                )
+                continue
+            if status == "inquiry_required" or preview.get("shouldDispatchQuote") is True:
+                route_actions.append(
+                    await self._dispatch_quote_for_route(
+                        client=client,
+                        task=task,
+                        group=group,
+                        preview=preview,
+                    )
+                )
+                continue
+            route_actions.append(
+                {
+                    "groupId": group_id,
+                    "groupNo": _str_or_none(_first_non_empty(preview, "groupNo", "group_no")),
+                    "action": "manual_review" if status == "manual_review" else "blocked",
+                    "status": "blocked" if status in {"blocked", "manual_review"} else "skipped",
+                    "routeStatus": status,
+                    "message": _str_or_none(_first_non_empty(preview, "routeReason", "route_reason"))
+                    or "ERP 路由预览未要求自动写入。",
+                    "projection": {"orders": [], "assignments": []},
+                }
+            )
+        return route_actions
+
+    async def _dispatch_quote_for_route(
+        self,
+        *,
+        client: Any,
+        task: dict[str, Any],
+        group: dict[str, Any],
+        preview: dict[str, Any],
+    ) -> dict[str, Any]:
+        group_id = _int_or_none(_first_non_empty(preview, "groupId", "group_id"))
+        group_no = _str_or_none(_first_non_empty(preview, "groupNo", "group_no"))
+        supplier_ids = _supplier_ids_from_group(group)
+        supplier_refs = _supplier_refs_from_group(group)
+        if group_id is None or not supplier_refs:
+            return _route_action_error(
+                preview,
+                action="dispatch_quote",
+                message="自动询价缺少 ERP 拆单组或候选供应商。",
+            )
+        payload = {
+            "requestKey": f"agent-route:split:{group_id}:quote",
+            "groupId": group_id,
+            "groupNo": group_no,
+            "supplierIds": supplier_ids,
+            "suppliers": supplier_refs,
+            "sourceType": "split_group",
+            "sourceId": group_id,
+            "sourceNo": group_no,
+            "forceInquiry": True,
+            "autoAwardPriced": False,
+            "quoteTtlHours": _positive_int(group.get("quoteTtlHours"), 24),
+            "replyTimeoutMinutes": _positive_int(
+                group.get("replyTimeoutMinutes"),
+                _positive_int(task.get("replyTimeoutMinutes"), PRICED_REPLY_TIMEOUT_MINUTES),
+            ),
+        }
+        supplier_key = ",".join(str(item) for item in (supplier_ids or [_supplier_ref_key(item) for item in supplier_refs]))
+        idempotency_key = f"agent-route|quote|{group_id}|{supplier_key}"
+        try:
+            erp_result = await asyncio.to_thread(
+                client.call_agent_procurement_endpoint,
+                "/api/agent/procurement/actions/dispatch-quote",
+                payload,
+                idempotency_key=idempotency_key,
+            )
+            projection = await self._create_projection_for_route(
+                task=task,
+                group=group,
+                preview=preview,
+                order_type="quote",
+                erp_action=erp_result,
+            )
+        except Exception as exc:
+            return _route_action_error(preview, action="dispatch_quote", message=str(exc))
+        return {
+            "groupId": group_id,
+            "groupNo": group_no,
+            "action": "dispatch_quote",
+            "status": "routed",
+            "routePreview": preview,
+            "erpAction": erp_result,
+            "projection": projection,
+            "message": "ERP 已发布询价，Agent 已生成供应商报价待办投影。",
+        }
+
+    async def _confirm_order_for_route(
+        self,
+        *,
+        client: Any,
+        task: dict[str, Any],
+        group: dict[str, Any],
+        preview: dict[str, Any],
+    ) -> dict[str, Any]:
+        group_id = _int_or_none(_first_non_empty(preview, "groupId", "group_id"))
+        group_no = _str_or_none(_first_non_empty(preview, "groupNo", "group_no"))
+        decision_payload = _decision_payload_from_route(preview)
+        if group_id is None or decision_payload is None:
+            return _route_action_error(
+                preview,
+                action="direct_award",
+                message="直接下单缺少 ERP 拆单组、供应商、价格或交期。",
+            )
+        idempotency_key = f"agent-route|order|{group_id}|{decision_payload.get('supplierId')}"
+        try:
+            decision_result = await asyncio.to_thread(client.confirm_decision, group_id, decision_payload)
+            order_result = await asyncio.to_thread(client.create_order, group_id)
+            order_id = _first_order_id(order_result)
+            award_payload = {
+                **decision_payload,
+                "requestKey": f"agent-route:split:{group_id}:accept",
+                "groupId": group_id,
+                "groupNo": group_no,
+                "orderId": order_id,
+                "purchaseOrderId": order_id,
+                "createOrder": False,
+            }
+            award_result = await asyncio.to_thread(
+                client.call_agent_procurement_endpoint,
+                "/api/agent/procurement/actions/award",
+                award_payload,
+                idempotency_key=idempotency_key,
+            )
+            projection = await self._create_projection_for_route(
+                task=task,
+                group=group,
+                preview=preview,
+                order_type="purchase",
+                erp_action={**award_result, "order": order_result},
+            )
+        except Exception as exc:
+            return _route_action_error(preview, action="direct_award", message=str(exc))
+        return {
+            "groupId": group_id,
+            "groupNo": group_no,
+            "action": "direct_award",
+            "status": "routed",
+            "routePreview": preview,
+            "decision": decision_result,
+            "order": order_result,
+            "erpAction": award_result,
+            "projection": projection,
+            "message": "ERP 已确认决策、生成采购订单并派发供应商接单。",
+        }
+
+    async def _create_projection_for_route(
+        self,
+        *,
+        task: dict[str, Any],
+        group: dict[str, Any],
+        preview: dict[str, Any],
+        order_type: str,
+        erp_action: dict[str, Any],
+    ) -> dict[str, Any]:
+        group_id = _int_or_none(_first_non_empty(preview, "groupId", "group_id"))
+        group_no = _str_or_none(_first_non_empty(preview, "groupNo", "group_no"))
+        dispatch_ids = _route_dispatch_ids(erp_action)
+        order_id = _first_order_id(erp_action.get("order") if isinstance(erp_action.get("order"), dict) else erp_action)
+        order_no = _first_order_no(erp_action.get("order") if isinstance(erp_action.get("order"), dict) else erp_action)
+        actual_supplier = (
+            _actual_supplier_for_purchase_projection(
+                order_result=erp_action.get("order") if isinstance(erp_action.get("order"), dict) else {},
+                erp_action=erp_action,
+                preview=preview,
+            )
+            if order_type == "purchase"
+            else None
+        )
+        suppliers = _projection_suppliers_for_route(
+            group,
+            preview,
+            dispatch_ids,
+            actual_supplier=actual_supplier,
+        )
+        if not suppliers:
+            return {"orders": [], "assignments": []}
+        payload = {
+            "requestKey": (
+                f"erp-purchase-order:{order_id}:purchase"
+                if order_type == "purchase" and order_id is not None
+                else f"erp-quote-dispatch:{group_id}:{','.join(str(item) for item in dispatch_ids) or 'pending'}"
+            ),
+            "externalOrderId": str(order_id) if order_id is not None else str(group_id or ""),
+            "externalOrderNo": order_no or group_no,
+            "orderNo": order_no or group_no or _str_or_none(task.get("requestNo")) or _str_or_none(task.get("orderNo")),
+            "requestNo": _str_or_none(task.get("requestNo")) or _str_or_none(task.get("orderNo")),
+            "orderType": order_type,
+            "priceStatus": "priced" if order_type == "purchase" else "requires_quote",
+            "details": _list_dicts(group.get("details")) or _list_dicts(task.get("details")),
+            "suppliers": suppliers,
+            "deliveryDate": _route_delivery_date(
+                group=group,
+                preview=preview,
+                erp_action=erp_action,
+            ),
+            **(_actual_supplier_payload_fields(actual_supplier) if order_type == "purchase" else {}),
+            "groupId": group_id,
+            "groupNo": group_no,
+            "routePreview": preview,
+            "erpAction": erp_action,
+            "quoteTtlHours": _positive_int(group.get("quoteTtlHours"), 24),
+            "replyTimeoutMinutes": _positive_int(
+                group.get("replyTimeoutMinutes"),
+                _positive_int(task.get("replyTimeoutMinutes"), PRICED_REPLY_TIMEOUT_MINUTES),
+            ),
+        }
+        return await self._procurement_orders.create_external_procurement_order(payload)
 
     async def _resolve_buyer_user(self, payload: dict[str, Any], settings: Settings) -> User:
         buyer_erp_user_id = payload.get("buyerErpUserId") or payload.get("buyerUserId")
@@ -1059,6 +1160,34 @@ def _receive_sites_by_erp_group_key(
     return site_by_group_key
 
 
+def _requested_group_for_erp_group(
+    erp_group: dict[str, Any],
+    requested_groups: list[dict[str, Any]],
+    index: int,
+) -> dict[str, Any]:
+    group_key = _str_or_none(_first_non_empty(erp_group, "groupKey", "group_key"))
+    if group_key:
+        for group in requested_groups:
+            if _str_or_none(_first_non_empty(group, "groupKey", "group_key")) == group_key:
+                return group
+    return requested_groups[index - 1] if index - 1 < len(requested_groups) else {}
+
+
+def _suppliers_for_inquiry_group(
+    *,
+    task: dict[str, Any],
+    erp_group: dict[str, Any],
+    requested_group: dict[str, Any],
+    allow_task_fallback: bool,
+) -> list[dict[str, Any]]:
+    group_suppliers = _supplier_refs_from_group(erp_group) or _supplier_refs_from_group(requested_group)
+    if group_suppliers:
+        return group_suppliers
+    if not allow_task_fallback:
+        return []
+    return _list_dicts(task.get("candidateSuppliers")) or _list_dicts(task.get("suppliers"))
+
+
 def _inquiry_groups_from_erp_split(
     *,
     task: dict[str, Any],
@@ -1082,7 +1211,6 @@ def _inquiry_groups_from_erp_split(
         if _int_or_none(_first_non_empty(item, "requestDetailId", "detailId", "request_detail_id", "id"))
         is not None
     }
-    selected_suppliers = _list_dicts(task.get("candidateSuppliers")) or _selected_suppliers(requested_groups)
     site_by_group_key = _receive_sites_by_erp_group_key(erp_groups, requested_groups)
 
     groups: list[dict[str, Any]] = []
@@ -1105,6 +1233,13 @@ def _inquiry_groups_from_erp_split(
             used_detail_ids.add(detail_id)
         if not group_details:
             continue
+        requested_group = _requested_group_for_erp_group(erp_group, requested_groups, index)
+        group_suppliers = _suppliers_for_inquiry_group(
+            task=task,
+            erp_group=erp_group,
+            requested_group=requested_group,
+            allow_task_fallback=len(erp_groups) <= 1,
+        )
         result_group = result_groups[index - 1] if index - 1 < len(result_groups) else {}
         site = (
             _receive_site_from_group(group_details[0])
@@ -1128,7 +1263,7 @@ def _inquiry_groups_from_erp_split(
                 "categoryName": category_name,
                 "bizType": biz_type,
                 "details": group_details,
-                "suppliers": selected_suppliers,
+                "suppliers": group_suppliers,
                 "receiveSiteId": site.get("receiveSiteId") if site else None,
                 "receiveSiteName": site.get("receiveSiteName") if site else None,
                 "receiveSiteType": site.get("receiveSiteType") if site else None,
@@ -1490,15 +1625,6 @@ def _selected_suppliers(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return selected
 
 
-def _publish_suppliers_for_group(group: dict[str, Any], task: dict[str, Any]) -> list[dict[str, Any]]:
-    preview = _dict(group.get("erpRoutePreview"))
-    return (
-        _list_dicts(task.get("candidateSuppliers"))
-        or _first_list_dicts(preview, "suppliers", "candidateSuppliers", "supplierOptions")
-        or _list_dicts(group.get("suppliers"))
-    )
-
-
 def _supplier_ids_from_group(group: dict[str, Any]) -> list[int]:
     supplier_ids: list[int] = []
     seen: set[int] = set()
@@ -1517,6 +1643,66 @@ def _supplier_ids_from_group(group: dict[str, Any]) -> list[int]:
         seen.add(supplier_id)
         supplier_ids.append(supplier_id)
     return supplier_ids
+
+
+def _supplier_refs_from_group(group: dict[str, Any]) -> list[dict[str, Any]]:
+    source_suppliers = (
+        _list_dicts(group.get("suppliers"))
+        or _list_dicts(group.get("candidateSuppliers"))
+        or _list_dicts(group.get("selectedSuppliers"))
+    )
+    result: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for index, supplier in enumerate(source_suppliers, start=1):
+        # ERP 候选供应商可能只有 supplierCode，没有数字 ID，Agent 不能因此中断询价。
+        supplier_id = _int_or_none(
+            _first_non_empty(supplier, "supplierId", "externalSupplierId", "partnerId", "id")
+        )
+        supplier_code = _str_or_none(
+            _first_non_empty(supplier, "supplierCode", "supplier_code", "code")
+        )
+        supplier_name = _str_or_none(
+            _first_non_empty(supplier, "supplierName", "supplier_name", "name")
+        )
+        ref = {
+            **supplier,
+            "supplierId": supplier_id,
+            "externalSupplierId": _int_or_none(
+                _first_non_empty(supplier, "externalSupplierId", "supplierId", "partnerId", "id")
+            ),
+            "partnerId": _int_or_none(
+                _first_non_empty(supplier, "partnerId", "externalSupplierId", "supplierId", "id")
+            ),
+            "supplierCode": supplier_code,
+            "supplierName": supplier_name,
+            "priorityIndex": _positive_int(
+                supplier.get("priorityIndex")
+                or supplier.get("supplierPriorityIndex")
+                or supplier.get("rank"),
+                index,
+            ),
+        }
+        key = _supplier_ref_key(ref)
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(ref)
+    return result
+
+
+def _supplier_ref_key(supplier: dict[str, Any]) -> str:
+    return str(
+        _first_non_empty(
+            supplier,
+            "supplierId",
+            "externalSupplierId",
+            "partnerId",
+            "supplierCode",
+            "supplierName",
+            "priorityIndex",
+        )
+        or "supplier"
+    )
 
 
 def _normalize_route_preview(
@@ -1556,6 +1742,411 @@ def _normalize_route_preview(
     }
 
 
+def _auto_route_results_from_split(erp_split: dict[str, Any]) -> list[dict[str, Any]]:
+    split_result = _dict(erp_split.get("result"))
+    return _list_dicts(_first_non_empty(split_result, "autoRouteResults", "auto_route_results"))
+
+
+def _route_action_count(route_actions: list[dict[str, Any]], *, action: str) -> int:
+    return len(
+        [
+            item
+            for item in route_actions
+            if item.get("action") == action and item.get("status") == "routed"
+        ]
+    )
+
+
+def _projection_orders(action: dict[str, Any]) -> list[dict[str, Any]]:
+    projection = _dict(action.get("projection"))
+    orders = _list_dicts(projection.get("orders"))
+    if orders:
+        return orders
+    order = _dict(projection.get("order"))
+    return [order] if order else []
+
+
+def _route_action_error(
+    preview: dict[str, Any],
+    *,
+    action: str,
+    message: str,
+) -> dict[str, Any]:
+    return {
+        "groupId": _first_non_empty(preview, "groupId", "group_id"),
+        "groupNo": _str_or_none(_first_non_empty(preview, "groupNo", "group_no")),
+        "action": action,
+        "status": "failed",
+        "routeStatus": _str_or_none(_first_non_empty(preview, "routeStatus", "route_status")),
+        "message": message,
+        "projection": {"orders": [], "assignments": []},
+    }
+
+
+def _decision_payload_from_route(preview: dict[str, Any]) -> dict[str, Any] | None:
+    decision_payload = _dict(_first_non_empty(preview, "decisionPayload", "decision_payload"))
+    supplier_id = _int_or_none(
+        _first_non_empty(
+            decision_payload,
+            "supplierId",
+            "supplier_id",
+        )
+        or _first_non_empty(preview, "recommendedSupplierId", "recommended_supplier_id")
+    )
+    delivery_date = _first_non_empty(
+        decision_payload,
+        "deliveryDate",
+        "delivery_date",
+    ) or _first_non_empty(preview, "deliveryDate", "delivery_date")
+    final_price = _first_non_empty(
+        decision_payload,
+        "finalConfirmedPrice",
+        "final_confirmed_price",
+    ) or _first_non_empty(preview, "finalConfirmedPrice", "final_confirmed_price")
+    pricing_mode = _str_or_none(
+        _first_non_empty(decision_payload, "pricingMode", "pricing_mode")
+        or _first_non_empty(preview, "pricingMode", "pricing_mode")
+    )
+    if supplier_id is None or delivery_date in (None, "") or final_price in (None, "") or not pricing_mode:
+        return None
+    return {
+        "supplierId": supplier_id,
+        "supplierName": _str_or_none(
+            _first_non_empty(decision_payload, "supplierName", "supplier_name")
+            or _first_non_empty(preview, "recommendedSupplierName", "recommended_supplier_name")
+        ),
+        "deliveryDate": delivery_date,
+        "pricingMode": pricing_mode,
+        "suggestedPrice": _first_non_empty(
+            decision_payload,
+            "suggestedPrice",
+            "suggested_price",
+        )
+        or _first_non_empty(preview, "suggestedPrice", "suggested_price")
+        or final_price,
+        "finalConfirmedPrice": final_price,
+        "pricingRemark": _str_or_none(
+            _first_non_empty(decision_payload, "pricingRemark", "pricing_remark")
+        )
+        or "Agent 按 ERP 路由预览确认采购决策",
+    }
+
+
+def _first_order_id(payload: Any) -> int | None:
+    source = _dict(payload)
+    explicit = _int_or_none(
+        _first_non_empty(source, "orderId", "order_id", "purchaseOrderId", "purchase_order_id")
+    )
+    if explicit is not None:
+        return explicit
+    for row in _list_dicts(source.get("orders")):
+        parsed = _int_or_none(
+            _first_non_empty(row, "orderId", "order_id", "purchaseOrderId", "purchase_order_id")
+        )
+        if parsed is not None:
+            return parsed
+    return None
+
+
+def _first_order_no(payload: Any) -> str | None:
+    source = _dict(payload)
+    explicit = _str_or_none(
+        _first_non_empty(source, "orderNo", "order_no", "purchaseOrderNo", "purchase_order_no")
+    )
+    if explicit:
+        return explicit
+    for row in _list_dicts(source.get("orders")):
+        parsed = _str_or_none(
+            _first_non_empty(row, "orderNo", "order_no", "purchaseOrderNo", "purchase_order_no")
+        )
+        if parsed:
+            return parsed
+    return None
+
+
+def _route_dispatch_ids(erp_action: dict[str, Any]) -> list[int]:
+    ids = [
+        _int_or_none(value)
+        for value in (
+            _first_non_empty(erp_action, "dispatchId", "dispatch_id"),
+            _first_non_empty(erp_action, "orderSupplierId", "order_supplier_id"),
+        )
+    ]
+    ids.extend(_int_or_none(value) for value in erp_action.get("dispatchIds") or [])
+    return [item for item in ids if item is not None]
+
+
+def _projection_suppliers_for_route(
+    group: dict[str, Any],
+    preview: dict[str, Any],
+    dispatch_ids: list[int],
+    *,
+    actual_supplier: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    source_suppliers = (
+        _list_dicts(group.get("suppliers"))
+        or _list_dicts(group.get("candidateSuppliers"))
+        or _list_dicts(group.get("selectedSuppliers"))
+    )
+    if actual_supplier is not None:
+        filtered = [
+            supplier
+            for supplier in source_suppliers
+            if _supplier_matches_actual_projection(supplier, actual_supplier)
+        ]
+        source_suppliers = filtered[:1] or [actual_supplier]
+    recommended_supplier_id = _int_or_none(
+        _first_non_empty(preview, "recommendedSupplierId", "recommended_supplier_id")
+    )
+    if actual_supplier is None and recommended_supplier_id is not None:
+        filtered = [
+            supplier
+            for supplier in source_suppliers
+            if _int_or_none(
+                _first_non_empty(
+                    supplier,
+                    "externalSupplierId",
+                    "supplierId",
+                    "partnerId",
+                    "id",
+                )
+            )
+            == recommended_supplier_id
+        ]
+        source_suppliers = filtered or [
+            {
+                "externalSupplierId": recommended_supplier_id,
+                "supplierId": recommended_supplier_id,
+                "partnerId": recommended_supplier_id,
+                "supplierName": _str_or_none(
+                    _first_non_empty(preview, "recommendedSupplierName", "recommended_supplier_name")
+                )
+                or f"ERP供应商{recommended_supplier_id}",
+            }
+        ]
+    result: list[dict[str, Any]] = []
+    for index, supplier in enumerate(source_suppliers, start=1):
+        dispatch_id = dispatch_ids[index - 1] if index - 1 < len(dispatch_ids) else None
+        result.append(
+            {
+                **supplier,
+                "priorityIndex": _positive_int(
+                    supplier.get("priorityIndex")
+                    or supplier.get("supplierPriorityIndex")
+                    or supplier.get("rank"),
+                    index,
+                ),
+                "dispatchId": dispatch_id,
+                "erpDispatchId": dispatch_id,
+            }
+        )
+    return result
+
+
+def _actual_supplier_for_purchase_projection(
+    *,
+    order_result: dict[str, Any],
+    erp_action: dict[str, Any],
+    preview: dict[str, Any],
+) -> dict[str, Any] | None:
+    sources: list[dict[str, Any]] = []
+    sources.extend(_list_dicts(order_result.get("orders")))
+    sources.append(_dict(order_result.get("order")))
+    sources.extend(_list_dicts(erp_action.get("orders")))
+    nested_order = _dict(erp_action.get("order"))
+    sources.append(_dict(nested_order.get("order")))
+    sources.extend(_list_dicts(nested_order.get("orders")))
+    sources.extend([order_result, erp_action, _dict(erp_action.get("awardPayload")), _dict(preview.get("decisionPayload")), preview])
+    for source in sources:
+        supplier = _supplier_ref_from_source(source)
+        if supplier is not None:
+            return supplier
+    return None
+
+
+def _route_delivery_date(
+    *,
+    group: dict[str, Any],
+    preview: dict[str, Any],
+    erp_action: dict[str, Any],
+) -> str | None:
+    sources = [
+        _dict(erp_action.get("order")),
+        *_list_dicts(_dict(erp_action.get("order")).get("orders")),
+        erp_action,
+        _dict(erp_action.get("awardPayload")),
+        preview,
+        _dict(preview.get("decisionPayload")),
+        group,
+    ]
+    for source in sources:
+        value = _str_or_none(
+            _first_non_empty(
+                source,
+                "deliveryDate",
+                "delivery_date",
+                "expectedDate",
+                "expected_date",
+                "deliveryDueAt",
+                "delivery_due_at",
+                "requiredDeliveryDate",
+                "required_delivery_date",
+            )
+        )
+        if value:
+            return value
+    return None
+
+
+def _supplier_ref_from_source(source: dict[str, Any]) -> dict[str, Any] | None:
+    supplier_id = _int_or_none(
+        _first_non_empty(
+            source,
+            "partnerId",
+            "partner_id",
+            "supplierId",
+            "supplier_id",
+            "externalSupplierId",
+            "external_supplier_id",
+            "recommendedSupplierId",
+            "recommended_supplier_id",
+        )
+    )
+    supplier_code = _str_or_none(
+        _first_non_empty(source, "supplierCode", "supplier_code", "partnerCode", "partner_code")
+    )
+    supplier_name = _str_or_none(
+        _first_non_empty(
+            source,
+            "partnerName",
+            "partner_name",
+            "supplierName",
+            "supplier_name",
+            "recommendedSupplierName",
+            "recommended_supplier_name",
+        )
+    )
+    if supplier_id is None and not supplier_code and not supplier_name:
+        return None
+    return {
+        "supplierId": supplier_id,
+        "externalSupplierId": supplier_id,
+        "partnerId": supplier_id,
+        "supplierCode": supplier_code,
+        "supplierName": supplier_name or supplier_code or f"ERP供应商{supplier_id}",
+        "priorityIndex": 1,
+    }
+
+
+def _supplier_matches_actual_projection(
+    supplier: dict[str, Any],
+    actual_supplier: dict[str, Any],
+) -> bool:
+    actual_id = _int_or_none(
+        _first_non_empty(actual_supplier, "partnerId", "externalSupplierId", "supplierId", "id")
+    )
+    if actual_id is not None:
+        supplier_id = _int_or_none(
+            _first_non_empty(supplier, "partnerId", "externalSupplierId", "supplierId", "id")
+        )
+        if supplier_id == actual_id:
+            return True
+    actual_code = _str_or_none(_first_non_empty(actual_supplier, "supplierCode", "partnerCode"))
+    supplier_code = _str_or_none(_first_non_empty(supplier, "supplierCode", "partnerCode", "code"))
+    return bool(actual_code and supplier_code == actual_code)
+
+
+def _actual_supplier_payload_fields(actual_supplier: dict[str, Any] | None) -> dict[str, Any]:
+    if actual_supplier is None:
+        return {}
+    supplier_id = _first_non_empty(actual_supplier, "partnerId", "externalSupplierId", "supplierId")
+    return {
+        "partnerId": supplier_id,
+        "supplierId": supplier_id,
+        "externalSupplierId": supplier_id,
+        "partnerName": _str_or_none(_first_non_empty(actual_supplier, "supplierName", "partnerName")),
+        "supplierName": _str_or_none(_first_non_empty(actual_supplier, "supplierName", "partnerName")),
+        "supplierCode": _str_or_none(_first_non_empty(actual_supplier, "supplierCode", "partnerCode")),
+    }
+
+
+def _award_summary_from_route_action(action: dict[str, Any]) -> dict[str, Any]:
+    preview = _dict(action.get("routePreview")) or {}
+    projection = _dict(action.get("projection"))
+    orders = _projection_orders(action)
+    assignments = _list_dicts(projection.get("assignments"))
+    first_order = orders[0] if orders else {}
+    return {
+        "groupId": _first_non_empty(action, "groupId", "group_id"),
+        "groupNo": _str_or_none(_first_non_empty(action, "groupNo", "group_no")),
+        "supplierId": _first_non_empty(preview, "recommendedSupplierId", "recommended_supplier_id"),
+        "supplierName": _str_or_none(
+            _first_non_empty(preview, "recommendedSupplierName", "recommended_supplier_name")
+        ),
+        "finalConfirmedPrice": _first_non_empty(
+            preview,
+            "finalConfirmedPrice",
+            "final_confirmed_price",
+        ),
+        "order": first_order,
+        "assignments": assignments,
+        "erpAward": action.get("erpAction"),
+    }
+
+
+def _route_previews_from_erp_auto_route(erp_split: dict[str, Any]) -> list[dict[str, Any]]:
+    previews: list[dict[str, Any]] = []
+    for item in _auto_route_results_from_split(erp_split):
+        group_id = _int_or_none(_first_non_empty(item, "groupId", "group_id"))
+        if group_id is None:
+            continue
+        group_no = _str_or_none(_first_non_empty(item, "groupNo", "group_no"))
+        status = _str_or_none(_first_non_empty(item, "status"))
+        strategy = _str_or_none(_first_non_empty(item, "strategy"))
+        message = _str_or_none(_first_non_empty(item, "message"))
+        order_no = _str_or_none(_first_non_empty(item, "orderNo", "order_no"))
+        order_id = _first_non_empty(item, "orderId", "order_id")
+        if status == "routed" and (strategy == "direct_order" or order_id or order_no):
+            route_status = "already_ordered"
+            price_status = "priced"
+            should_dispatch_quote = False
+        elif status == "routed":
+            route_status = "inquiry_published"
+            price_status = "unpriced"
+            should_dispatch_quote = False
+        elif status == "manual_review":
+            route_status = "manual_review"
+            price_status = "unknown"
+            should_dispatch_quote = False
+        else:
+            route_status = "blocked"
+            price_status = "unknown"
+            should_dispatch_quote = False
+        previews.append(
+            {
+                **item,
+                "groupId": group_id,
+                "groupNo": group_no,
+                "routeStatus": route_status,
+                "priceStatus": price_status,
+                "routeReason": message,
+                "shouldDispatchQuote": should_dispatch_quote,
+            }
+        )
+    return previews
+
+
+def _erp_auto_route_count(auto_route_results: list[dict[str, Any]], *, strategy: str) -> int:
+    return len(
+        [
+            item
+            for item in auto_route_results
+            if _str_or_none(_first_non_empty(item, "strategy")) == strategy
+            and _str_or_none(_first_non_empty(item, "status")) == "routed"
+        ]
+    )
+
+
 def _already_ordered_route_preview(
     group: dict[str, Any],
     *,
@@ -1582,279 +2173,6 @@ def _group_already_ordered(group: dict[str, Any]) -> bool:
     order_no = _str_or_none(_first_non_empty(group, "orderNo", "order_no"))
     order_id = _first_non_empty(group, "orderId", "order_id")
     return group_status == "ordered" or bool(order_no or order_id)
-
-
-def _group_should_publish_quote(group: dict[str, Any]) -> bool:
-    if _group_already_ordered(group):
-        return False
-    preview = _dict(group.get("erpRoutePreview"))
-    if not preview:
-        return True
-    route_status = _str_or_none(_first_non_empty(preview, "routeStatus", "route_status"))
-    if route_status in {"blocked", "already_ordered"}:
-        return False
-    return _first_non_empty(preview, "shouldDispatchQuote", "should_dispatch_quote") is not False
-
-
-def _group_should_award_priced(group: dict[str, Any]) -> bool:
-    if _group_already_ordered(group):
-        return False
-    preview = _dict(group.get("erpRoutePreview"))
-    if not preview:
-        return False
-    route_status = _str_or_none(_first_non_empty(preview, "routeStatus", "route_status"))
-    price_status = _str_or_none(_first_non_empty(preview, "priceStatus", "price_status"))
-    return (
-        route_status == "direct_award"
-        and price_status == "priced"
-        and _first_non_empty(preview, "shouldDispatchQuote", "should_dispatch_quote") is False
-    )
-
-
-def _supplier_from_priced_route(
-    group: dict[str, Any],
-    preview: dict[str, Any],
-    *,
-    fallback_index: int,
-) -> dict[str, Any]:
-    decision_payload = _dict(preview.get("decisionPayload"))
-    supplier_id = _int_or_none(
-        _first_non_empty(decision_payload, "supplierId", "supplier_id")
-        or _first_non_empty(preview, "recommendedSupplierId", "recommended_supplier_id")
-    )
-    supplier_name = _str_or_none(
-        _first_non_empty(decision_payload, "supplierName", "supplier_name")
-        or _first_non_empty(preview, "recommendedSupplierName", "recommended_supplier_name")
-    )
-    matched: dict[str, Any] = {}
-    for supplier in _list_dicts(group.get("suppliers")):
-        current_id = _int_or_none(
-            _first_non_empty(
-                supplier,
-                "supplierId",
-                "externalSupplierId",
-                "partnerId",
-                "id",
-            )
-        )
-        current_name = _str_or_none(
-            _first_non_empty(supplier, "supplierName", "supplier_name", "name")
-        )
-        if (supplier_id is not None and current_id == supplier_id) or (
-            supplier_name and current_name == supplier_name
-        ):
-            matched = supplier
-            break
-
-    supplier = dict(matched)
-    if supplier_id is not None:
-        supplier["supplierId"] = supplier.get("supplierId") or supplier_id
-        supplier["externalSupplierId"] = supplier.get("externalSupplierId") or supplier_id
-        supplier["partnerId"] = supplier.get("partnerId") or supplier_id
-    if supplier_name:
-        supplier["supplierName"] = supplier_name
-    if not supplier.get("supplierCode"):
-        supplier["supplierCode"] = (
-            f"ERP-PARTNER-{supplier_id}" if supplier_id is not None else f"ERP-SUPPLIER-{fallback_index}"
-        )
-    supplier["priorityIndex"] = _positive_int(supplier.get("priorityIndex") or supplier.get("rank"), 1)
-    supplier["rank"] = supplier["priorityIndex"]
-    return supplier
-
-
-def _priced_group_award_payload(
-    *,
-    task: dict[str, Any],
-    group: dict[str, Any],
-    preview: dict[str, Any],
-    supplier: dict[str, Any],
-    actor_user_id: str,
-) -> dict[str, Any]:
-    decision_payload = _dict(preview.get("decisionPayload"))
-    group_id = _int_or_none(
-        _first_non_empty(preview, "groupId", "group_id")
-        or _first_non_empty(group, "erpSplitGroupId", "erpGroupId")
-    )
-    if group_id is None:
-        raise ValueError("ERP 已有价分组缺少 groupId，不能下单。")
-    group_no = _str_or_none(
-        _first_non_empty(preview, "groupNo", "group_no")
-        or _first_non_empty(group, "erpSplitGroupNo", "groupNo", "groupName")
-    )
-    supplier_id = _int_or_none(
-        _first_non_empty(decision_payload, "supplierId", "supplier_id")
-        or _first_non_empty(supplier, "supplierId", "externalSupplierId", "partnerId", "id")
-    )
-    if supplier_id is None:
-        raise ValueError(f"分组 {group_no or group_id} 缺少 ERP 供应商 ID，不能下单。")
-    supplier_name = _str_or_none(
-        _first_non_empty(decision_payload, "supplierName", "supplier_name")
-        or _first_non_empty(supplier, "supplierName", "supplier_name", "name")
-    )
-    delivery_date = (
-        _first_non_empty(decision_payload, "deliveryDate", "delivery_date")
-        or _first_non_empty(preview, "deliveryDate", "delivery_date")
-    )
-    if delivery_date in (None, ""):
-        raise ValueError(f"分组 {group_no or group_id} 缺少 ERP 推荐交期，不能下单。")
-    pricing_mode = _str_or_none(
-        _first_non_empty(decision_payload, "pricingMode", "pricing_mode")
-        or _first_non_empty(preview, "pricingMode", "pricing_mode")
-    ) or "system_price"
-    final_price = (
-        _first_non_empty(decision_payload, "finalConfirmedPrice", "final_confirmed_price")
-        or _first_non_empty(preview, "finalConfirmedPrice", "final_confirmed_price")
-    )
-    if final_price in (None, ""):
-        raise ValueError(f"分组 {group_no or group_id} 缺少 ERP 确认价格，不能下单。")
-    suggested_price = (
-        _first_non_empty(decision_payload, "suggestedPrice", "suggested_price")
-        or _first_non_empty(preview, "suggestedPrice", "suggested_price")
-        or final_price
-    )
-    supplier_code = _str_or_none(_first_non_empty(supplier, "supplierCode", "supplier_code"))
-    selected_supplier = {
-        **supplier,
-        "supplierId": supplier_id,
-        "externalSupplierId": supplier_id,
-        "partnerId": supplier_id,
-        "supplierCode": supplier_code,
-        "supplierName": supplier_name,
-        "priorityIndex": 1,
-        "rank": 1,
-    }
-    return _clean_none(
-        {
-            "requestKey": task.get("requestKey"),
-            "sourceType": "split_group",
-            "sourceId": group_id,
-            "sourceNo": group_no,
-            "groupId": group_id,
-            "splitGroupId": group_id,
-            "groupNo": group_no,
-            "requestNo": task.get("requestNo"),
-            "orderNo": task.get("orderNo"),
-            "supplierId": supplier_id,
-            "partnerId": supplier_id,
-            "supplierCode": supplier_code,
-            "supplierName": supplier_name,
-            "suppliers": [selected_supplier],
-            "selectedSuppliers": [selected_supplier],
-            "deliveryDate": delivery_date,
-            "pricingMode": pricing_mode,
-            "suggestedPrice": suggested_price,
-            "finalConfirmedPrice": final_price,
-            "totalPrice": final_price,
-            "pricingRemark": _str_or_none(
-                _first_non_empty(decision_payload, "pricingRemark", "pricing_remark")
-                or _first_non_empty(preview, "pricingRemark", "pricing_remark")
-            )
-            or "Agent 按 ERP 路由预览识别到拆单组已有完整价格，自动确认下单并转供应商接单。",
-            "createOrder": True,
-            "actorUserId": actor_user_id,
-            "skillName": "award_supplier_acceptance",
-        }
-    )
-
-
-def _priced_group_local_order_payload(
-    *,
-    task: dict[str, Any],
-    group: dict[str, Any],
-    preview: dict[str, Any],
-    supplier: dict[str, Any],
-    award_payload: dict[str, Any],
-    erp_award: dict[str, Any],
-    publish_payload: dict[str, Any],
-    erp_split: dict[str, Any],
-    buyer_user_id: str,
-) -> dict[str, Any]:
-    group_id = _int_or_none(award_payload.get("groupId"))
-    group_no = _str_or_none(award_payload.get("groupNo"))
-    category_name = _str_or_none(
-        _first_non_empty(group, "categoryName", "category_name", "ruleCategory", "rule_category")
-    )
-    biz_type = _str_or_none(
-        _first_non_empty(group, "bizType", "biz_type", "materialCategory", "material_category")
-    )
-    erp_order = _first_erp_award_order(erp_award)
-    erp_order_id = _first_non_empty(erp_order, "orderId", "order_id", "id") or erp_award.get("orderId")
-    erp_order_no = _str_or_none(
-        _first_non_empty(erp_order, "orderNo", "order_no")
-        or _first_non_empty(erp_award, "orderNo", "order_no")
-    )
-    fallback_order_no = (
-        f"{task.get('orderNo')}-{group_no}"
-        if group_no
-        else f"{task.get('orderNo')}-{group_id}"
-        if group_id is not None
-        else task.get("orderNo")
-    )
-    return {
-        "requestKey": f"{task.get('requestKey')}:erp-award:{group_id or group_no or uuid4()}",
-        "orderType": "purchase",
-        "externalOrderId": _str_or_none(erp_order_id) or _str_or_none(group_id) or task.get("externalOrderId"),
-        "externalOrderNo": group_no or task.get("orderNo"),
-        "orderNo": erp_order_no or fallback_order_no,
-        "requestNo": task.get("requestNo"),
-        "priceStatus": "priced",
-        "categoryName": category_name,
-        "bizType": biz_type,
-        "buyerUserId": buyer_user_id,
-        "replyTimeoutMinutes": _positive_int(
-            group.get("replyTimeoutMinutes") or publish_payload.get("replyTimeoutMinutes"),
-            _positive_int(task.get("replyTimeoutMinutes"), PRICED_REPLY_TIMEOUT_MINUTES),
-        ),
-        "details": _group_details(group, task),
-        "suppliers": [{**supplier, "priorityIndex": 1, "rank": 1}],
-        "payload": {
-            "buyerTaskId": task.get("id"),
-            "actorUserId": award_payload.get("actorUserId"),
-            "groupKey": group.get("groupKey"),
-            "groupName": group.get("groupName"),
-            "categoryName": category_name,
-            "bizType": biz_type,
-            "erpSplitGroupId": group_id,
-            "erpSplitGroupNo": group_no,
-            "requiresPrice": False,
-            "routePreview": preview,
-            "erpAward": erp_award,
-        },
-        "erpPayload": {
-            "buyerTask": task,
-            "publishPayload": publish_payload,
-            "group": group,
-            "erpSplit": erp_split.get("summary"),
-            "routePreview": preview,
-            "awardPayload": award_payload,
-            "erpAward": erp_award,
-        },
-    }
-
-
-def _award_idempotency_key(task: dict[str, Any], award_payload: dict[str, Any]) -> str:
-    return (
-        f"{task.get('requestKey')}:award:"
-        f"{award_payload.get('groupId')}:{award_payload.get('supplierId')}"
-    )
-
-
-def _first_erp_award_order(erp_award: dict[str, Any]) -> dict[str, Any]:
-    sources = [
-        erp_award,
-        _dict(erp_award.get("order")),
-        _dict(erp_award.get("orderResult")),
-        _dict(erp_award.get("order_result")),
-    ]
-    for source in sources:
-        orders = (
-            _list_dicts(source.get("orders"))
-            or _list_dicts(source.get("orderList"))
-            or _list_dicts(source.get("order_list"))
-        )
-        if orders:
-            return orders[0]
-    return {}
 
 
 def _clean_none(payload: dict[str, Any]) -> dict[str, Any]:

@@ -20,8 +20,8 @@
     <el-table v-loading="loading" :data="orderList">
       <el-table-column label="订单号" align="center" prop="orderNo" width="170" />
       <el-table-column label="模具号" align="center" prop="moldNo" width="140" show-overflow-tooltip />
-      <el-table-column label="预计到货" align="center" prop="expectedDate" width="120">
-        <template #default="scope">{{ parseTime(scope.row.expectedDate, "{y}-{m}-{d}") }}</template>
+      <el-table-column label="交期时间" align="center" prop="expectedDate" width="120">
+        <template #default="scope">{{ parseTime(orderExpectedDate(scope.row), "{y}-{m}-{d}") }}</template>
       </el-table-column>
       <el-table-column label="金额" align="center" prop="totalAmount" width="110" />
       <el-table-column label="已发" align="center" width="90">
@@ -38,11 +38,10 @@
         </template>
       </el-table-column>
       <el-table-column label="备注" align="center" prop="supplierConfirmRemark" min-width="160" show-overflow-tooltip />
-      <el-table-column label="操作" align="center" width="360" fixed="right">
+      <el-table-column label="操作" align="center" width="320" fixed="right">
         <template #default="scope">
           <el-button link type="primary" @click="openDetail(scope.row)">详情/进度</el-button>
           <el-button v-if="isAcceptedOrder(scope.row)" link type="success" @click="openShipmentFromOrder(scope.row)">发货</el-button>
-          <el-button link type="primary" @click="openOrderConversation(scope.row)">会话</el-button>
           <el-button v-if="Number(scope.row.supplierConfirmStatus ?? scope.row.supplier_confirm_status ?? 0) === 0" link type="success" @click="handleAccept(scope.row)">确认接单</el-button>
           <el-button v-if="Number(scope.row.supplierConfirmStatus ?? scope.row.supplier_confirm_status ?? 0) === 0" link type="danger" @click="handleReject(scope.row)">拒绝</el-button>
         </template>
@@ -61,7 +60,7 @@
       <el-descriptions :column="3" border>
         <el-descriptions-item label="订单号">{{ detailForm.orderNo }}</el-descriptions-item>
         <el-descriptions-item label="供应商">{{ detailForm.partnerName }}</el-descriptions-item>
-        <el-descriptions-item label="预计到货">{{ parseTime(detailForm.expectedDate, "{y}-{m}-{d}") }}</el-descriptions-item>
+        <el-descriptions-item label="交期时间">{{ parseTime(orderExpectedDate(detailForm), "{y}-{m}-{d}") }}</el-descriptions-item>
       </el-descriptions>
       <div class="order-detail-actions">
         <el-button
@@ -101,7 +100,7 @@
         <el-table-column label="预计完成" align="center" prop="supplierEstFinishTime" width="140">
           <template #default="scope">{{ parseTime(scope.row.supplierEstFinishTime, "{y}-{m}-{d}") }}</template>
         </el-table-column>
-        <el-table-column label="最新到货" align="center" prop="latestExpectedDate" width="140">
+        <el-table-column label="最新交期" align="center" prop="latestExpectedDate" width="140">
           <template #default="scope">{{ parseTime(scope.row.latestExpectedDate, "{y}-{m}-{d}") }}</template>
         </el-table-column>
         <el-table-column label="延期" align="center" prop="delayFlag" width="80">
@@ -180,7 +179,7 @@
         <el-form-item label="预计完成时间">
           <el-date-picker v-model="progressForm.supplierEstFinishTime" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
         </el-form-item>
-        <el-form-item label="最新到货时间">
+        <el-form-item label="最新交期时间">
           <el-date-picker v-model="progressForm.latestExpectedDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
         </el-form-item>
         <el-form-item label="延期原因">
@@ -195,13 +194,6 @@
         <el-button @click="progressOpen = false">取消</el-button>
       </template>
     </el-dialog>
-    <ProcurementConversationDialog
-      v-model="conversationOpen"
-      mode="supplier"
-      title="采购订单会话"
-      :resolve-payload="conversationResolvePayload"
-      :list-params="conversationListParams"
-    />
   </div>
 </template>
 
@@ -209,7 +201,6 @@
 import { computed, getCurrentInstance, nextTick, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { parseTime } from "@/utils/ruoyi";
-import ProcurementConversationDialog from "@/components/ProcurementConversationDialog.vue";
 import {
   addSupplierDelivery,
   listSupplierDeliveryAvailableDestinations,
@@ -243,9 +234,6 @@ const selectedDetailRows = ref([]);
 const selectedDestinationKey = ref("");
 const shipmentDestinationList = ref([]);
 const shipmentDetailList = ref([]);
-const conversationOpen = ref(false);
-const conversationResolvePayload = ref(null);
-const conversationListParams = ref({});
 const queryParams = ref({ pageNum: 1, pageSize: 10, orderNo: undefined, supplierConfirmStatus: undefined });
 
 const shipmentDestinationOptions = computed(() =>
@@ -262,10 +250,10 @@ const filteredShipmentDetailList = computed(() => {
   return shipmentDetailList.value.filter(item => buildDestinationKey(item) === selectedDestinationKey.value);
 });
 
-function createShipmentForm() {
+function createShipmentForm(expectedArrivalTime = "") {
   return {
     logisticsNo: "",
-    expectedArrivalTime: "",
+    expectedArrivalTime: expectedArrivalTime || "",
   };
 }
 
@@ -280,6 +268,10 @@ function formatNumber(value) {
 
 function isAcceptedOrder(row = {}) {
   return Number(row.supplierConfirmStatus ?? row.supplier_confirm_status ?? 0) === 1;
+}
+
+function orderExpectedDate(row = {}) {
+  return row.expectedDate ?? row.expected_date ?? row.deliveryDate ?? row.delivery_date;
 }
 
 function isDetailSelectable(row = {}) {
@@ -438,7 +430,7 @@ async function openShipmentFromSelectedDetails() {
 }
 
 async function openShipmentDialog(orderId, selectedIds = []) {
-  shipmentForm.value = createShipmentForm();
+  shipmentForm.value = createShipmentForm(orderExpectedDate(detailForm.value));
   selectedDestinationKey.value = "";
   shipmentDestinationList.value = [];
   shipmentDetailList.value = [];
@@ -447,20 +439,6 @@ async function openShipmentDialog(orderId, selectedIds = []) {
   if (!shipmentDetailList.value.length) {
     ElMessage.warning("当前所选明细没有剩余可发数量");
   }
-}
-
-function openOrderConversation(row = {}) {
-  const orderId = row.id ?? row.orderId ?? row.order_id;
-  if (!orderId) {
-    ElMessage.warning("缺少采购订单信息");
-    return;
-  }
-  conversationResolvePayload.value = {
-    bizStage: "order",
-    orderId,
-  };
-  conversationListParams.value = { orderId };
-  conversationOpen.value = true;
 }
 
 async function handleAccept(row) {

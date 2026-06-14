@@ -46,6 +46,7 @@ import {
   bootstrapProcurementApproval,
   confirmProcurementDesignImport,
   createSession,
+  ensureBuyerSupplierOrderSession,
   ensureRoleResidentSession,
   ensureSupplierResidentSession,
   listProcurementPurchaseOrders,
@@ -63,6 +64,7 @@ import {
   type BuyerProcurementTask,
   type BuyerReceiveSiteOption,
   type BuyerTaskAwardResult,
+  type BuyerTaskRouteAction,
   type BuyerTaskRoutePreview,
   type DesignUploadSheetType,
   type ProcurementOrderAssignment,
@@ -1463,6 +1465,55 @@ function getSupplierOrderSession(
   return typeof record.id === "string" && record.payload && typeof record.payload === "object"
     ? (record as ProcurementOrderAssignment)
     : null;
+}
+
+const SUPPLIER_ORDER_DELIVERY_KEYS = [
+  "deliveryDate",
+  "delivery_date",
+  "deliveryDueAt",
+  "delivery_due_at",
+  "expectedDate",
+  "expected_date",
+  "requiredDeliveryDate",
+  "required_delivery_date",
+] as const;
+
+function firstSupplierOrderDeliveryValue(record: Record<string, unknown> | null | undefined): string | null {
+  if (!record) {
+    return null;
+  }
+  for (const key of SUPPLIER_ORDER_DELIVERY_KEYS) {
+    const value = getString(record[key]);
+    if (value) {
+      return value;
+    }
+  }
+  return null;
+}
+
+function supplierOrderDeliveryDate(order: ProcurementOrderAssignment | null | undefined): string | null {
+  if (!order) {
+    return null;
+  }
+  const orderPayload = order.order?.payload && typeof order.order.payload === "object"
+    ? (order.order.payload as Record<string, unknown>)
+    : {};
+  const assignmentAwardPayload = order.payload.awardPayload && typeof order.payload.awardPayload === "object"
+    ? (order.payload.awardPayload as Record<string, unknown>)
+    : {};
+  const orderAwardPayload = orderPayload.awardPayload && typeof orderPayload.awardPayload === "object"
+    ? (orderPayload.awardPayload as Record<string, unknown>)
+    : {};
+  const erpPayload = orderPayload.erpPayload && typeof orderPayload.erpPayload === "object"
+    ? (orderPayload.erpPayload as Record<string, unknown>)
+    : {};
+  return (
+    firstSupplierOrderDeliveryValue(order.payload) ??
+    firstSupplierOrderDeliveryValue(assignmentAwardPayload) ??
+    firstSupplierOrderDeliveryValue(orderPayload) ??
+    firstSupplierOrderDeliveryValue(orderAwardPayload) ??
+    firstSupplierOrderDeliveryValue(erpPayload)
+  );
 }
 
 function getSupplierResidentOrderTimelineItems(
@@ -4268,12 +4319,21 @@ function awardResultSummary(award: BuyerTaskAwardResult) {
   return [group, supplier, price, orderNo ? `订单 ${orderNo}` : ""].filter(Boolean).join(" ");
 }
 
+function routeActionLabel(action: BuyerTaskRouteAction) {
+  return plainText(action.groupNo ?? action.groupId, "当前分组");
+}
+
+function routeActionSummary(action: BuyerTaskRouteAction) {
+  return [routeActionLabel(action), plainText(action.message, "")].filter(Boolean).join(" ");
+}
+
 function isQuotePublishOrder(order: ProcurementPurchaseOrder) {
   return order.businessStage !== "purchase" && order.payload?.requiresPrice !== false;
 }
 
 function buyerTaskPublishMessage(task: BuyerProcurementTask, result: PublishBuyerInquiryResult) {
   const routePreviews = Array.isArray(result.routePreviews) ? result.routePreviews : [];
+  const routeActions = Array.isArray(result.routeActions) ? result.routeActions : [];
   const awards = Array.isArray(result.awards) ? result.awards : [];
   const orderNos = result.orders
     .filter(isQuotePublishOrder)
@@ -4288,9 +4348,42 @@ function buyerTaskPublishMessage(task: BuyerProcurementTask, result: PublishBuye
   );
   const blockedRoutes = routePreviews.filter((route) => route.routeStatus === "blocked");
   const previewErrors = routePreviews.filter((route) => route.routeStatus === "preview_error");
+  const routedQuoteActions = routeActions.filter(
+    (action) => action.action === "dispatch_quote" && action.status === "routed",
+  );
+  const routedDirectActions = routeActions.filter(
+    (action) => action.action === "direct_award" && action.status === "routed",
+  );
+  const manualRouteActions = routeActions.filter(
+    (action) => action.action === "manual_review" && action.status !== "routed",
+  );
+  const blockedRouteActions = routeActions.filter(
+    (action) => action.action === "blocked" || action.status === "blocked",
+  );
+  const failedRouteActions = routeActions.filter((action) => action.status === "failed");
   const messages: string[] = [];
 
-  if (awards.length > 0) {
+  if (routeActions.length > 0) {
+    if (routedDirectActions.length > 0) {
+      messages.push(
+        `ERP 已生成采购订单并派发供应商接单：${routedDirectActions.map(routeActionLabel).join("、")}`,
+      );
+    }
+    if (routedQuoteActions.length > 0) {
+      messages.push(
+        `ERP 已发布询价，供应商报价待办已生成：${routedQuoteActions.map(routeActionLabel).join("、")}`,
+      );
+    }
+    if (manualRouteActions.length > 0) {
+      messages.push(`ERP 要求人工复核：${manualRouteActions.map(routeActionSummary).join("、")}`);
+    }
+    if (blockedRouteActions.length > 0) {
+      messages.push(`ERP 已阻断部分分组：${blockedRouteActions.map(routeActionSummary).join("、")}`);
+    }
+    if (failedRouteActions.length > 0) {
+      messages.push(`部分分组执行失败：${failedRouteActions.map(routeActionSummary).join("、")}`);
+    }
+  } else if (awards.length > 0) {
     messages.push(
       `ERP 已识别已有价格，已自动确认供应商并推送接单：${awards.map(awardResultSummary).join("、")}`,
     );
@@ -4330,6 +4423,7 @@ function buyerTaskPublishMessage(task: BuyerProcurementTask, result: PublishBuye
 
 function buyerTaskPublishStep(result: PublishBuyerInquiryResult) {
   const routePreviews = Array.isArray(result.routePreviews) ? result.routePreviews : [];
+  const routeActions = Array.isArray(result.routeActions) ? result.routeActions : [];
   const awards = Array.isArray(result.awards) ? result.awards : [];
   const quoteRoutes = routePreviews.filter((route) => route.shouldDispatchQuote === true);
   const pricedRoutes = routePreviews.filter(
@@ -4340,20 +4434,29 @@ function buyerTaskPublishStep(result: PublishBuyerInquiryResult) {
   );
   const blockedRoutes = routePreviews.filter((route) => route.routeStatus === "blocked");
   const previewErrors = routePreviews.filter((route) => route.routeStatus === "preview_error");
+  const routedQuoteActions = routeActions.filter(
+    (action) => action.action === "dispatch_quote" && action.status === "routed",
+  );
+  const routedDirectActions = routeActions.filter(
+    (action) => action.action === "direct_award" && action.status === "routed",
+  );
+  const blockedRouteActions = routeActions.filter(
+    (action) => action.status === "blocked" || action.status === "failed" || action.action === "manual_review",
+  );
   const quoteOrders = result.orders.filter(isQuotePublishOrder);
   const purchaseOrders = result.orders.filter((order) => order.businessStage === "purchase");
   const steps: string[] = [];
 
-  if (quoteRoutes.length > 0 || quoteOrders.length > 0 || previewErrors.length > 0) {
+  if (routedQuoteActions.length > 0 || quoteRoutes.length > 0 || quoteOrders.length > 0 || previewErrors.length > 0) {
     steps.push("自动询价/供应商报价");
   }
-  if (awards.length > 0 || purchaseOrders.length > 0) {
+  if (routedDirectActions.length > 0 || awards.length > 0 || purchaseOrders.length > 0) {
     steps.push("自动派单/供应商接单");
   }
   if (manualRoutes.length > 0 || pricedRoutes.length > 0) {
     steps.push("人工复核/确认供应商");
   }
-  if (blockedRoutes.length > 0) {
+  if (blockedRouteActions.length > 0 || blockedRoutes.length > 0) {
     steps.push("异常处理");
   }
   if (steps.length === 0 && result.task.status === "route_resolved") {
@@ -5222,7 +5325,7 @@ function PurchaseWorkbenchPanel({
                             const fixedGroupCount = relatedGroups.length;
                             const primaryAction = purchaseWorkbenchPrimaryAction(group);
                             const title = isPendingSplitGroup ? "拆单处理" : group.ruleLabel || group.label;
-                            const canShowPrimaryAction = !todoOnly || primaryAction === "split";
+                            const canShowPrimaryAction = !todoOnly || primaryAction !== "materials";
                             return (
                               <div className="purchase-workbench-group" key={group.id}>
                               <div className="purchase-workbench-group-main">
@@ -6191,6 +6294,14 @@ export function SessionConversation({
     ),
     [effectiveSessionState, events, routeSupplierOrderId],
   );
+  const supplierPromptDeliveryDate = useMemo(
+    () =>
+      supplierPrompt?.deliveryDate ??
+      supplierOrderDeliveryDate(supplierOrderSession) ??
+      supplierOrderTimelineItems.map((item) => supplierOrderDeliveryDate(item.order)).find(Boolean) ??
+      null,
+    [supplierOrderSession, supplierOrderTimelineItems, supplierPrompt],
+  );
   const buyerQuoteTimelineItems = useMemo(
     () =>
       getBuyerQuoteTimelineItems(effectiveSessionState, events).filter(
@@ -6353,6 +6464,19 @@ export function SessionConversation({
     const content = purchaseWorkbenchLaunchContent(group, action);
     setWorkflowSubmitting(true);
     try {
+      const followupOrderSupplierId = action === "followup" ? group.orderSupplierIds?.[0] : null;
+      if (followupOrderSupplierId) {
+        const session = await ensureBuyerSupplierOrderSession(followupOrderSupplierId);
+        addSession({
+          sessionId: session.session_id,
+          title: session.title ?? title,
+          roleResidentKey: (getString(session.state.roleResidentKey) ?? effectiveRoleResidentKey) || "purchase_user",
+          conversationKind: "supplier_order",
+        });
+        setPendingLaunch(session.session_id, { content });
+        router.push(withEmbeddedErpParams(`/session/${session.session_id}`));
+        return;
+      }
       const session = await createSession(
         title,
         effectiveRoleResidentKey
@@ -7040,7 +7164,7 @@ export function SessionConversation({
           </div>
           <div className="workflow-supplier-summary">
             <strong>{supplierPrompt.requiresPrice === false ? "订单交期" : "要求交期"}</strong>
-            <span>{supplierPrompt.deliveryDate ?? "ERP 未返回"}</span>
+            <span>{supplierPromptDeliveryDate ?? "ERP 未返回"}</span>
           </div>
           {supplierPrompt.requiresPrice === false ? (
             <div className="workflow-supplier-summary">

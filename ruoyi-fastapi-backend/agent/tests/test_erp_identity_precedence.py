@@ -9,11 +9,19 @@ from backend.app.services.session_state import SessionSnapshot
 
 
 class FakeSessionState:
-    def __init__(self, erp_user_id: str) -> None:
+    def __init__(
+        self,
+        erp_user_id: str,
+        *,
+        session_user_id=None,
+        session_state: dict | None = None,
+    ) -> None:
         self.erp_identity = SimpleNamespace(
             id=uuid5(NAMESPACE_URL, f"agent:erp-user:{erp_user_id}")
         )
         self.auth_identity = SimpleNamespace(id=uuid4())
+        self.session_user_id = session_user_id
+        self.session_state = session_state or {"status": "created"}
         self.called: list[str] = []
 
     async def ensure_erp_user_identity(self, erp_user_id: str, *, user_name: str = ""):
@@ -32,9 +40,9 @@ class FakeSessionState:
         self.called.append(f"session:{session_id}")
         return SessionSnapshot(
             id=uuid4(),
-            user_id=self.erp_identity.id,
+            user_id=self.session_user_id or self.erp_identity.id,
             title="ERP 会话",
-            state={"status": "created"},
+            state=self.session_state,
         )
 
 
@@ -86,5 +94,53 @@ def test_session_owner_check_prefers_erp_identity_when_both_tokens_exist() -> No
 
         assert snapshot.user_id == session_state.erp_identity.id
         assert session_state.called == ["session:session-1", "erp:920120:gys_qdkb"]
+
+    asyncio.run(run())
+
+
+def test_erp_supplier_can_open_own_supplier_resident_session() -> None:
+    async def run() -> None:
+        session_state = FakeSessionState(
+            "920120",
+            session_state={
+                "sessionKind": "supplier_resident",
+                "roleResidentKey": "supplier",
+                "erpPartnerId": 920208,
+            },
+        )
+
+        snapshot = await require_session_owner(
+            session_id="supplier-session",
+            session_state=session_state,
+            current_user=None,
+            erp_user=_erp_user(),
+        )
+
+        assert snapshot.user_id == session_state.erp_identity.id
+        assert session_state.called == ["session:supplier-session", "erp:920120:gys_qdkb"]
+
+    asyncio.run(run())
+
+
+def test_erp_supplier_can_open_partner_bound_supplier_resident_session() -> None:
+    async def run() -> None:
+        session_state = FakeSessionState(
+            "920120",
+            session_user_id=uuid4(),
+            session_state={
+                "sessionKind": "supplier_resident",
+                "roleResidentKey": "supplier",
+                "erpPartnerId": "920208",
+            },
+        )
+
+        snapshot = await require_session_owner(
+            session_id="supplier-session",
+            session_state=session_state,
+            current_user=None,
+            erp_user=_erp_user(),
+        )
+
+        assert snapshot.state["erpPartnerId"] == "920208"
 
     asyncio.run(run())

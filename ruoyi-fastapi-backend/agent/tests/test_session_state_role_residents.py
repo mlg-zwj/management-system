@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -337,7 +338,10 @@ def test_supplier_resident_sync_drops_orders_missing_from_active_list() -> None:
         state={
             "status": "supplier_resident_active",
             "supplier_orders": [{"id": "old-order", "status": "published"}],
-            "messages": [],
+            "messages": [
+                {"role": "assistant", "content": "历史说明"},
+                {"role": "assistant", "supplierOrderId": "old-order", "content": "旧订单消息"},
+            ],
         },
     )
     session_state = _FakeSessionStatePatch()
@@ -353,4 +357,35 @@ def test_supplier_resident_sync_drops_orders_missing_from_active_list() -> None:
 
     assert session_state.patch is not None
     assert updated.state["supplier_orders"] == []
+    assert updated.state["messages"] == [{"role": "assistant", "content": "历史说明"}]
     assert updated.state["status"] == "supplier_resident_idle"
+
+
+def test_supplier_resident_sync_persists_erp_partner_without_orders() -> None:
+    snapshot = SessionSnapshot(
+        id=uuid4(),
+        user_id=uuid4(),
+        title="供应商常驻会话",
+        state={
+            "status": "supplier_resident_idle",
+            "supplier_orders": [],
+            "messages": [],
+        },
+    )
+    session_state = _FakeSessionStatePatch()
+
+    updated = _run(
+        _sync_supplier_resident_orders(
+            session_state=session_state,  # type: ignore[arg-type]
+            snapshot=snapshot,
+            supplier_orders=[],
+            erp_user=SimpleNamespace(
+                partner_id_int=920207,
+                partner_name="青岛韩跃金属制品有限公司",
+            ),
+        )
+    )
+
+    assert session_state.patch is not None
+    assert updated.state["erpPartnerId"] == 920207
+    assert updated.state["erpPartnerName"] == "青岛韩跃金属制品有限公司"

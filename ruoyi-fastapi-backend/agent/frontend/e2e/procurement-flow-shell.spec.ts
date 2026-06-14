@@ -202,10 +202,49 @@ class ProcurementMockApi {
       if (url.pathname.endsWith("/publish-inquiry")) {
         this.buyerTaskPublishBodies.push(await this.readJson(request));
       }
+      const quoteOrder = {
+        id: "order-e2e",
+        orderNo: "PG-E2E-001",
+        status: "published",
+        businessStage: "quote",
+        payload: { requiresPrice: true },
+      };
+      const assignment = {
+        id: "supplier-assignment-e2e",
+        supplierName: "供应商A",
+        status: "pending",
+        payload: { dispatchId: 701, requiresPrice: true },
+      };
       this.json(response, {
-        task: { id: "buyer-task-e2e", status: "inquiry_published" },
-        orders: [{ id: "order-e2e", orderNo: "PO-E2E-001", status: "published", payload: {} }],
-        assignments: [{ id: "supplier-assignment-e2e", supplierName: "供应商A", status: "pending", payload: {} }],
+        task: { id: "buyer-task-e2e", status: "route_resolved" },
+        orders: [quoteOrder],
+        assignments: [assignment],
+        erpSplit: {
+          requestId: 362,
+          requestNo: "PR-E2E-PURCHASE",
+          groupCount: 1,
+          groups: [{ groupId: 501, groupNo: "PG-E2E-001" }],
+        },
+        routePreviews: [
+          {
+            groupId: 501,
+            groupNo: "PG-E2E-001",
+            routeStatus: "inquiry_required",
+            priceStatus: "unpriced",
+            shouldDispatchQuote: true,
+            routeReason: "候选供应商没有可用价格，需要先发起询价",
+          },
+        ],
+        routeActions: [
+          {
+            groupId: 501,
+            groupNo: "PG-E2E-001",
+            action: "dispatch_quote",
+            status: "routed",
+            message: "ERP 已发布询价，Agent 已生成供应商报价待办投影。",
+            projection: { orders: [quoteOrder], assignments: [assignment] },
+          },
+        ],
       });
       return;
     }

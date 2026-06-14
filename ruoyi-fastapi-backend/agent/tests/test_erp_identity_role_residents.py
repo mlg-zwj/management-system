@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 
 from backend.app.agent.skills.erp_context import normalize_erp_context
-from backend.app.dependencies import ErpUserContext
+from backend.app.dependencies import ErpUserContext, _erp_user_context_from_payload, _merge_erp_handoff_context
 from backend.app.erp_identity import available_role_resident_payloads, primary_role_resident_key
 from backend.app.routers.sessions import _active_role_state_patch, _can_open_role_resident
 from backend.app.services import SessionSnapshot
@@ -166,6 +166,29 @@ def test_supplier_partner_identity_has_no_shared_role_resident() -> None:
     )
 
     assert [item["key"] for item in payloads] == ["supplier"]
+
+
+def test_erp_handoff_fills_missing_supplier_partner_identity() -> None:
+    context = _merge_erp_handoff_context(
+        {
+            "userId": "8",
+            "userName": "supplier01",
+            "scopeType": "supplier",
+            "roleKeys": ["supplier"],
+        },
+        {
+            "userId": "8",
+            "scopeType": "supplier",
+            "partnerId": 920207,
+            "partnerName": "青岛韩跃金属制品有限公司",
+        },
+    )
+    erp_user = _erp_user_context_from_payload(context, token="erp-token")
+
+    assert erp_user.token == "erp-token"
+    assert erp_user.is_supplier is True
+    assert erp_user.partner_id_int == 920207
+    assert erp_user.partner_name == "青岛韩跃金属制品有限公司"
 
 
 def test_admin_can_open_supplier_role_resident_from_erp_menu() -> None:

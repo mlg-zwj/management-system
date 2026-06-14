@@ -797,10 +797,15 @@ async def _sync_supplier_resident_orders(
     ordered_ids = [str(item.get("id")) for item in supplier_orders if item.get("id")]
     next_orders = [merged_by_id[item_id] for item_id in ordered_ids if item_id in merged_by_id]
 
+    active_order_ids = {str(item.get("id")) for item in supplier_orders if item.get("id")}
     messages = [
         item
         for item in state.get("messages", [])
         if isinstance(item, dict)
+        and (
+            not item.get("supplierOrderId")
+            or str(item.get("supplierOrderId")) in active_order_ids
+        )
     ]
     existing_message_order_ids = {
         str(item.get("supplierOrderId"))
@@ -831,9 +836,7 @@ async def _sync_supplier_resident_orders(
         patch["erpPartnerId"] = erp_user.partner_id_int
         patch["erpPartnerName"] = erp_user.partner_name
 
-    if patch["supplier_orders"] == state.get("supplier_orders") and patch["messages"] == state.get(
-        "messages"
-    ):
+    if all(state.get(key) == value for key, value in patch.items()):
         return snapshot
     return await session_state.patch_state(snapshot.id, patch)
 

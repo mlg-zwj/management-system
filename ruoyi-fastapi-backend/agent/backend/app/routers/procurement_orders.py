@@ -241,6 +241,35 @@ async def list_supplier_orders(
     return await service.list_supplier_orders(auth_user_id=current_user.id)
 
 
+@router.post("/supplier-orders/{order_supplier_id}/buyer-session")
+async def ensure_buyer_supplier_order_session(
+    order_supplier_id: str,
+    service: Annotated[ProcurementOrderService, Depends(get_procurement_order_service)],
+    session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
+    current_user: Annotated[AuthUser | None, Depends(get_current_auth_user_optional)],
+    erp_user: Annotated[ErpUserContext | None, Depends(get_current_erp_user_optional)],
+) -> dict[str, Any]:
+    _require_procurement_actor(current_user, erp_user, "当前角色不能创建采购跟单会话。")
+    try:
+        assignment = await service.get_supplier_order_by_id(
+            order_supplier_id=order_supplier_id,
+            active_only=True,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="供应商任务 ID 格式不正确。") from exc
+    if assignment is None:
+        raise HTTPException(status_code=404, detail="未找到可跟单的供应商任务。")
+    try:
+        snapshot = await session_state.ensure_buyer_supplier_order_session(
+            user_id=_resident_user_id(current_user, erp_user),
+            assignment=assignment,
+            extra_state=role_state_payload("purchase_user"),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _session_response(snapshot)
+
+
 @router.post("/supplier-orders/mark-timeouts")
 async def mark_supplier_order_timeouts(
     body: SupplierTimeoutBody,
@@ -277,10 +306,34 @@ async def reply_supplier_order(
     current_user: Annotated[AuthUser | None, Depends(get_current_auth_user_optional)],
     erp_user: Annotated[ErpUserContext | None, Depends(get_current_erp_user_optional)],
 ) -> dict[str, Any]:
+    erp_action_result: dict[str, Any] | None = None
     if erp_user is not None:
         _require_erp_supplier(erp_user, "当前 ERP 角色不能回复供应商订单。")
         auth_user_id = None
         supplier_external_id = erp_user.partner_id_int
+        order = await service.get_supplier_order_for_supplier(
+            order_supplier_id=order_supplier_id,
+            supplier_external_id=supplier_external_id,
+            active_only=False,
+        )
+        if order is None:
+            raise HTTPException(status_code=404, detail="未找到可回复的供应商订单。")
+        payload = _clean(body.model_dump())
+        erp_reply_payload = _supplier_reply_erp_payload(order, payload)
+        try:
+            erp_action_result = await asyncio.to_thread(
+                _erp_supplier_client(erp_user.token).call_agent_procurement_endpoint,
+                "/api/agent/procurement/actions/supplier-reply",
+                erp_reply_payload,
+                idempotency_key=_supplier_reply_idempotency_key(order, erp_reply_payload),
+            )
+        except ProcurementApiError as exc:
+            raise HTTPException(
+                status_code=exc.status_code if exc.status_code in {400, 401, 403, 404} else 502,
+                detail=f"ERP 供应商回复失败：{exc.message}",
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     else:
         if current_user is None:
             raise HTTPException(status_code=401, detail="请先登录。")
@@ -299,6 +352,8 @@ async def reply_supplier_order(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if result is None:
         raise HTTPException(status_code=404, detail="未找到可回复的供应商订单。")
+    if erp_action_result is not None:
+        result["erpActionResult"] = erp_action_result
     await _sync_supplier_resident_order(
         session_state=session_state,
         auth_user_id=_resident_user_id(current_user, erp_user),
@@ -539,7 +594,7 @@ def _erp_supplier_client(token: str) -> ProcurementApiClient:
     settings = get_settings()
     base_url = settings.procurement_base_url.strip()
     if not base_url:
-        raise HTTPException(status_code=503, detail="尚未配置 ERP 地址，不能登记供应商发货。")
+        raise HTTPException(status_code=503, detail="尚未配置 ERP 地址，不能执行供应商采购动作。")
     return ProcurementApiClient(base_url, token=token, timeout=20.0)
 
 
@@ -838,6 +893,15 @@ def _resident_user_id(user: AuthUser | None, erp_user: ErpUserContext | None) ->
     if user is not None:
         return user.id
     raise HTTPException(status_code=401, detail="请先登录。")
+
+
+def _session_response(snapshot: Any) -> dict[str, Any]:
+    return {
+        "session_id": str(snapshot.id),
+        "user_id": str(snapshot.user_id),
+        "title": snapshot.title,
+        "state": dict(snapshot.state or {}),
+    }
 
 
 async def _sync_supplier_resident_order(
@@ -1512,6 +1576,49 @@ def _first_text(payload: dict[str, Any], keys: tuple[str, ...]) -> str | None:
         if value not in (None, ""):
             return str(value).strip()
     return None
+
+
+def _supplier_reply_erp_payload(order: dict[str, Any], reply: dict[str, Any]) -> dict[str, Any]:
+    assignment_payload = order.get("payload") if isinstance(order.get("payload"), dict) else {}
+    purchase_order = order.get("order") if isinstance(order.get("order"), dict) else {}
+    order_payload = purchase_order.get("payload") if isinstance(purchase_order.get("payload"), dict) else {}
+    dispatch_id = _int_or_none(
+        assignment_payload.get("dispatchId")
+        or assignment_payload.get("erpDispatchId")
+        or assignment_payload.get("orderSupplierId")
+        or order_payload.get("dispatchId")
+        or order_payload.get("erpDispatchId")
+    )
+    erp_order_id = _erp_order_id_from_supplier_order(order)
+    requires_price = assignment_payload.get("requiresPrice") is True
+    accepted = reply.get("accepted") is True
+    if requires_price:
+        reply_type = "quote_submit"
+    else:
+        reply_type = "accept_order" if accepted else "reject_order"
+    if dispatch_id is None and erp_order_id is None:
+        raise ValueError("供应商回复缺少 ERP dispatchId 或 purchaseOrderId，不能回写 ERP。")
+    return _clean(
+        {
+            "dispatchId": dispatch_id,
+            "orderSupplierId": dispatch_id,
+            "orderId": erp_order_id,
+            "purchaseOrderId": erp_order_id,
+            "replyType": reply_type,
+            "accepted": accepted,
+            "finalConfirmedPrice": reply.get("finalConfirmedPrice"),
+            "linePrices": reply.get("linePrices"),
+            "remark": reply.get("remark"),
+            "reply": reply,
+            "projectionOrderSupplierId": order.get("id"),
+            "requestKey": assignment_payload.get("requestKey") or purchase_order.get("requestKey"),
+        }
+    )
+
+
+def _supplier_reply_idempotency_key(order: dict[str, Any], payload: dict[str, Any]) -> str:
+    identity = payload.get("dispatchId") or payload.get("orderId") or order.get("id")
+    return f"supplier-reply:{identity}:{payload.get('replyType')}"
 
 
 def _is_reply_on_time(delivery_date: str | None, deadline_date: str | None) -> bool | None:
