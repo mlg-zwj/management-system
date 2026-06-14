@@ -23,6 +23,7 @@ from module_admin.entity.vo.message_center_vo import (
 )
 from module_admin.entity.vo.notice_vo import NoticeModel
 from module_admin.entity.vo.user_vo import CurrentUserModel
+from module_admin.service.notification_recipient_service import NotificationRecipientService
 
 
 class MessageCenterService:
@@ -253,10 +254,10 @@ class MessageCenterService:
         current_user: CurrentUserModel,
     ) -> PageModel[MessageCenterItemModel]:
         user_id = cls._get_current_user_id(current_user)
-        notices = [
-            item for item in await cls._get_active_notices(db)
-            if cls._is_notice_visible_to_user(item, user_id)
-        ]
+        notices = []
+        for item in await cls._get_active_notices(db):
+            if await cls._is_notice_visible_to_current_user(db, item, user_id, current_user):
+                notices.append(item)
         todo_tasks = await cls._get_user_pending_todo_tasks(db, user_id)
 
         notice_read_map = await NoticeReadDao.get_notice_read_map(
@@ -302,7 +303,7 @@ class MessageCenterService:
             notice = await NoticeDao.get_notice_detail_by_id(db, query_object.message_id)
             if not notice or getattr(notice, 'status', '0') != '0':
                 raise ServiceException(message='消息不存在')
-            if not cls._is_notice_visible_to_user(notice, user_id):
+            if not await cls._is_notice_visible_to_current_user(db, notice, user_id, current_user):
                 raise ServiceException(message='消息不存在')
             read_record = await NoticeReadDao.get_notice_read_detail(db, user_id, query_object.message_id)
             item = cls._build_notice_item(notice, read_record)
@@ -324,7 +325,7 @@ class MessageCenterService:
             notice = await NoticeDao.get_notice_detail_by_id(db, payload.message_id)
             if not notice or getattr(notice, 'status', '0') != '0':
                 raise ServiceException(message='消息不存在')
-            if not cls._is_notice_visible_to_user(notice, user_id):
+            if not await cls._is_notice_visible_to_current_user(db, notice, user_id, current_user):
                 raise ServiceException(message='消息不存在')
             await NoticeReadDao.mark_notice_read(db, user_id, payload.message_id)
         elif payload.message_source in cls.TODO_SOURCE_SET:
@@ -343,10 +344,10 @@ class MessageCenterService:
         current_user: CurrentUserModel,
     ) -> None:
         user_id = cls._get_current_user_id(current_user)
-        notices = [
-            item for item in await cls._get_active_notices(db)
-            if cls._is_notice_visible_to_user(item, user_id)
-        ]
+        notices = []
+        for item in await cls._get_active_notices(db):
+            if await cls._is_notice_visible_to_current_user(db, item, user_id, current_user):
+                notices.append(item)
         for notice in notices:
             if getattr(notice, 'notice_id', None) is not None:
                 await NoticeReadDao.mark_notice_read(db, user_id, int(notice.notice_id))
@@ -372,11 +373,12 @@ class MessageCenterService:
                 )
             )
         ).scalars().all()
-        visible_notice_ids = [
-            int(item.notice_id)
-            for item in notices
-            if getattr(item, 'notice_id', None) is not None and cls._is_notice_visible_to_user(item, user_id)
-        ]
+        visible_notice_ids = []
+        for item in notices:
+            if getattr(item, 'notice_id', None) is None:
+                continue
+            if await cls._is_notice_visible_to_current_user(db, item, user_id, current_user):
+                visible_notice_ids.append(int(item.notice_id))
         if not visible_notice_ids:
             raise ServiceException(message='未找到可删除的消息')
 
@@ -798,6 +800,56 @@ class MessageCenterService:
         return int(user_id) in {item for item in normalized_ids if item is not None}
 
     @classmethod
+    async def _is_notice_visible_to_current_user(
+        cls,
+        db: AsyncSession,
+        notice: SysNotice,
+        user_id: int,
+        current_user: CurrentUserModel,
+    ) -> bool:
+        metadata = cls._parse_message_meta(getattr(notice, 'remark', None))
+        if metadata.get('recipientUserIds'):
+            return cls._is_notice_visible_to_user(notice, user_id)
+
+        if metadata.get('bizType') != 'purchase_request':
+            return True
+        if cls._is_current_user_admin(current_user) or cls._current_user_has_any_role(
+            current_user,
+            NotificationRecipientService.PURCHASE_ROLE_KEYS,
+        ):
+            return True
+
+        business_id = cls._safe_int(metadata.get('bizId'))
+        if business_id is None:
+            return False
+        purchase_request = await PurchaseRequestDao.get_purchase_request_base_by_id(db, business_id)
+        applicant_id = cls._safe_int(cls._row_value(purchase_request, 'applicant_id'))
+        return applicant_id is not None and applicant_id == int(user_id)
+
+    @classmethod
+    def _is_current_user_admin(cls, current_user: CurrentUserModel) -> bool:
+        user = getattr(current_user, 'user', None)
+        return bool(getattr(user, 'admin', False) or getattr(user, 'user_id', None) == 1)
+
+    @classmethod
+    def _current_user_has_any_role(cls, current_user: CurrentUserModel, role_keys: set[str]) -> bool:
+        normalized_role_keys = {str(item or '').strip() for item in role_keys if str(item or '').strip()}
+        for role_key in getattr(current_user, 'roles', None) or []:
+            if str(role_key or '').strip() in normalized_role_keys:
+                return True
+        for role in getattr(getattr(current_user, 'user', None), 'role', None) or []:
+            role_key = cls._row_value(role, 'role_key') or cls._row_value(role, 'roleKey')
+            if str(role_key or '').strip() in normalized_role_keys:
+                return True
+        return False
+
+    @classmethod
+    def _row_value(cls, row, field_name: str):
+        if isinstance(row, dict):
+            return row.get(field_name)
+        return getattr(row, field_name, None)
+
+    @classmethod
     def _safe_int(cls, value) -> int | None:
         if value in (None, ''):
             return None
@@ -875,6 +927,8 @@ class MessageCenterService:
         explicit_route_path = metadata.get('routePath')
         if explicit_route_path:
             route_query = metadata.get('routeQuery') if isinstance(metadata.get('routeQuery'), dict) else None
+            if route_query and str(route_query.get('autoRun') or '') == '1':
+                return str(explicit_route_path), route_query, metadata.get('actionLabel') or '查看并排程'
             return str(explicit_route_path), route_query, metadata.get('actionLabel') or '查看详情'
         business_type = metadata.get('bizType')
         business_id = cls._safe_int(metadata.get('bizId'))

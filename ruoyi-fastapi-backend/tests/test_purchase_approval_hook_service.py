@@ -28,7 +28,10 @@ common_util_stub.bytes2human = lambda value: value
 sys.modules['utils.common_util'] = common_util_stub
 
 message_center_service_stub = types.ModuleType('module_admin.service.message_center_service')
-message_center_service_stub.MessageCenterService = types.SimpleNamespace(create_business_trace=AsyncMock())
+message_center_service_stub.MessageCenterService = types.SimpleNamespace(
+    create_business_trace=AsyncMock(),
+    create_targeted_business_notice=AsyncMock(),
+)
 sys.modules['module_admin.service.message_center_service'] = message_center_service_stub
 
 from module_admin.service.purchase_approval_hook_service import PurchaseApprovalHookService
@@ -43,6 +46,7 @@ class PurchaseApprovalHookServiceTestCase(unittest.IsolatedAsyncioTestCase):
             patch(
                 'module_admin.service.purchase_approval_hook_service.PurchaseRequestDao.get_purchase_request_base_by_id',
                 AsyncMock(return_value=request),
+                create=True,
             ),
             patch(
                 'module_admin.service.purchase_approval_hook_service.UnifiedProcurementFlowService.build_request_flow_fields',
@@ -57,11 +61,16 @@ class PurchaseApprovalHookServiceTestCase(unittest.IsolatedAsyncioTestCase):
             patch(
                 'module_admin.service.purchase_approval_hook_service.PurchaseRequestDao.edit_purchase_request_dao',
                 AsyncMock(),
+                create=True,
             ) as edit_request,
             patch(
-                'module_admin.service.purchase_approval_hook_service.MessageCenterService.create_business_trace',
-                AsyncMock(),
+                'module_admin.service.purchase_approval_hook_service.NotificationRecipientService.resolve_purchase_recipient_ids',
+                AsyncMock(return_value=[3, 7]),
             ),
+            patch(
+                'module_admin.service.purchase_approval_hook_service.MessageCenterService.create_targeted_business_notice',
+                AsyncMock(),
+            ) as create_notice,
         ):
             await PurchaseApprovalHookService.on_approved(db, 18, '通过', 7, '李主管')
 
@@ -70,6 +79,8 @@ class PurchaseApprovalHookServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(update_dict['current_stage_code'], 'split_group')
         self.assertEqual(update_dict['stage_snapshot']['currentStageCode'], 'split_group')
         self.assertFalse(update_dict['abnormal_flag'])
+        self.assertEqual(create_notice.await_args.kwargs['recipient_user_ids'], [3, 7])
+        self.assertEqual(create_notice.await_args.kwargs['business_type'], 'purchase_request')
 
     async def test_on_rejected_keeps_stage_pending_and_sets_rejected_status(self):
         db = SimpleNamespace()
@@ -79,21 +90,28 @@ class PurchaseApprovalHookServiceTestCase(unittest.IsolatedAsyncioTestCase):
             patch(
                 'module_admin.service.purchase_approval_hook_service.PurchaseRequestDao.get_purchase_request_base_by_id',
                 AsyncMock(return_value=request),
+                create=True,
             ),
             patch(
                 'module_admin.service.purchase_approval_hook_service.PurchaseRequestDao.edit_purchase_request_dao',
                 AsyncMock(),
+                create=True,
             ) as edit_request,
             patch(
-                'module_admin.service.purchase_approval_hook_service.MessageCenterService.create_business_trace',
-                AsyncMock(),
+                'module_admin.service.purchase_approval_hook_service.NotificationRecipientService.resolve_purchase_recipient_ids',
+                AsyncMock(return_value=[3, 7]),
             ),
+            patch(
+                'module_admin.service.purchase_approval_hook_service.MessageCenterService.create_targeted_business_notice',
+                AsyncMock(),
+            ) as create_notice,
         ):
             await PurchaseApprovalHookService.on_rejected(db, 18, '资料不全', 7, '李主管')
 
         update_dict = edit_request.await_args.args[1]
         self.assertEqual(update_dict['status'], 0)
         self.assertEqual(update_dict['approval_status'], 'rejected')
+        self.assertEqual(create_notice.await_args.kwargs['recipient_user_ids'], [3, 7])
         self.assertEqual(update_dict['approval_comment'], '资料不全')
 
 

@@ -3,11 +3,18 @@ import types
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from sqlalchemy.orm import DeclarativeBase
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 sys.argv = [sys.argv[0]]
+
+
+class _TestBase(DeclarativeBase):
+    pass
 
 
 def _stub_module(name: str, **attrs):
@@ -17,6 +24,14 @@ def _stub_module(name: str, **attrs):
     sys.modules[name] = module
 
 
+_stub_module('config.database', Base=_TestBase)
+_stub_module(
+    'utils.common_util',
+    CamelCaseUtil=types.SimpleNamespace(transform_result=lambda value: value),
+    SnakeCaseUtil=types.SimpleNamespace(transform_result=lambda value: value),
+    SqlalchemyUtil=types.SimpleNamespace(get_server_default_null=lambda *args, **kwargs: None),
+    bytes2human=lambda value: value,
+)
 _stub_module('module_admin.dao.message_read_dao', MessageReadDao=type('MessageReadDao', (), {}))
 _stub_module('module_admin.dao.material_inbound_dao', MaterialInboundDao=type('MaterialInboundDao', (), {}))
 _stub_module('module_admin.dao.notice_dao', NoticeDao=type('NoticeDao', (), {}))
@@ -121,6 +136,65 @@ class MessageCenterServiceTestCase(unittest.TestCase):
         self.assertEqual(item.route_query['part'], 'P1')
         self.assertEqual(item.route_query['autoRun'], '1')
         self.assertEqual(item.action_label, '查看并排程')
+
+
+class MessageCenterVisibilityTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_legacy_purchase_request_notice_hidden_from_scheduling_user(self):
+        notice = SimpleNamespace(remark='[MSG_META]{"bt":"purchase_request","bi":21,"bn":"PR21","mt":"approval"}')
+        current_user = SimpleNamespace(
+            roles=['scheduling_planner'],
+            user=SimpleNamespace(user_id=9, role=[], admin=False),
+        )
+
+        purchase_request_dao = MessageCenterService._is_notice_visible_to_current_user.__globals__['PurchaseRequestDao']
+        with patch.object(
+            purchase_request_dao,
+            'get_purchase_request_base_by_id',
+            AsyncMock(return_value={'applicant_id': 3}),
+            create=True,
+        ):
+            visible = await MessageCenterService._is_notice_visible_to_current_user(
+                object(),
+                notice,
+                9,
+                current_user,
+            )
+
+        self.assertFalse(visible)
+
+    async def test_legacy_purchase_request_notice_visible_to_applicant_or_purchase_role(self):
+        notice = SimpleNamespace(remark='[MSG_META]{"bt":"purchase_request","bi":21,"bn":"PR21","mt":"approval"}')
+        applicant_user = SimpleNamespace(
+            roles=['scheduling_planner'],
+            user=SimpleNamespace(user_id=3, role=[], admin=False),
+        )
+        purchase_user = SimpleNamespace(
+            roles=['purchase_user'],
+            user=SimpleNamespace(user_id=9, role=[], admin=False),
+        )
+
+        purchase_request_dao = MessageCenterService._is_notice_visible_to_current_user.__globals__['PurchaseRequestDao']
+        with patch.object(
+            purchase_request_dao,
+            'get_purchase_request_base_by_id',
+            AsyncMock(return_value={'applicant_id': 3}),
+            create=True,
+        ):
+            applicant_visible = await MessageCenterService._is_notice_visible_to_current_user(
+                object(),
+                notice,
+                3,
+                applicant_user,
+            )
+            purchase_visible = await MessageCenterService._is_notice_visible_to_current_user(
+                object(),
+                notice,
+                9,
+                purchase_user,
+            )
+
+        self.assertTrue(applicant_visible)
+        self.assertTrue(purchase_visible)
 
 
 if __name__ == '__main__':
