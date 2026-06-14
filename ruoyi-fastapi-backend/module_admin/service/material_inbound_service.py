@@ -19,15 +19,13 @@ from module_admin.dao.purchase_order_detail_dao import PurchaseOrderDetailDao
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
 from module_admin.dao.warehouse_dao import WarehouseDao
 from module_admin.entity.do.inbound_allocation_do import InboundAllocation
-from module_admin.entity.do.menu_do import SysMenu
 from module_admin.entity.do.material_batch_do import MaterialBatch
 from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.purchase_direct_delivery_do import PurchaseDirectDelivery
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
 from module_admin.entity.do.purchase_supplier_delivery_do import PurchaseSupplierDelivery
-from module_admin.entity.do.role_do import SysRole, SysRoleMenu
-from module_admin.entity.do.user_do import SysUser, SysUserRole
+from module_admin.entity.do.user_do import SysUser
 from module_admin.entity.vo.material_batch_vo import MaterialBatchModel
 from module_admin.entity.vo.material_inbound_vo import (
     MaterialInboundModel,
@@ -38,6 +36,7 @@ from module_admin.entity.vo.material_inbound_detail_vo import MaterialInboundDet
 from module_admin.entity.vo.part_inventory_vo import PartInventoryModel
 from module_admin.service.message_center_service import MessageCenterService
 from module_admin.service.material_service import MaterialService
+from module_admin.service.notification_recipient_service import NotificationRecipientService
 from module_admin.service.part_inventory_service import PartInventoryService
 from module_admin.service.schedule_trigger_event_service import ScheduleTriggerEventService
 from module_admin.service.purchase_request_service import PurchaseRequestService
@@ -216,34 +215,7 @@ class MaterialInboundService:
 
     @classmethod
     async def _load_purchase_notice_recipient_ids(cls, db: AsyncSession) -> list[int]:
-        role_keys = {
-            'purchase_user',
-            'purchase_staff',
-            'purchaser',
-            'purchase_manager',
-            'purchase_supervisor',
-            'admin',
-        }
-        rows = (
-            await db.execute(
-                select(SysUser.user_id)
-                .select_from(SysUser)
-                .outerjoin(SysUserRole, SysUserRole.user_id == SysUser.user_id)
-                .outerjoin(
-                    SysRole,
-                    (SysRole.role_id == SysUserRole.role_id)
-                    & (SysRole.status == '0')
-                    & (SysRole.del_flag == '0'),
-                )
-                .where(
-                    SysUser.del_flag == '0',
-                    SysUser.status == '0',
-                    (SysRole.role_key.in_(role_keys)) | (SysUser.user_id == 1),
-                )
-                .distinct()
-            )
-        ).scalars().all()
-        return sorted({int(user_id) for user_id in rows if user_id is not None})
+        return await NotificationRecipientService.resolve_purchase_recipient_ids(db)
 
     @staticmethod
     def _format_quantity(value) -> str:
@@ -648,35 +620,7 @@ class MaterialInboundService:
 
     @classmethod
     async def _load_scheduling_notice_recipients(cls, db: AsyncSession) -> list[int]:
-        planner_role_keys = {
-            'entrust_production_user',
-            'production_planner',
-            'planner',
-            'scheduling_planner',
-        }
-        rows = (
-            await db.execute(
-                select(SysUser.user_id)
-                .select_from(SysUser)
-                .join(SysUserRole, SysUserRole.user_id == SysUser.user_id)
-                .join(SysRole, SysRole.role_id == SysUserRole.role_id)
-                .outerjoin(SysRoleMenu, SysRoleMenu.role_id == SysRole.role_id)
-                .outerjoin(SysMenu, SysMenu.menu_id == SysRoleMenu.menu_id)
-                .where(
-                    SysUser.status == '0',
-                    SysUser.del_flag == '0',
-                    SysRole.status == '0',
-                    SysRole.del_flag == '0',
-                    or_(
-                        SysRole.role_key.in_(planner_role_keys),
-                        SysRole.role_name.like('%排产%'),
-                        SysMenu.perms == 'scheduling:order:list',
-                    ),
-                )
-                .distinct()
-            )
-        ).scalars().all()
-        return [int(item) for item in rows if item]
+        return await NotificationRecipientService.resolve_scheduling_recipient_ids(db)
 
     @classmethod
     async def _load_operator_name(cls, db: AsyncSession, operator_id: int | None) -> str:

@@ -48,7 +48,7 @@ class EventBus:
             event_layer=event.layer,
             trace_id=event.trace_id,
             error_code=event.error_code,
-            payload=event.payload,
+            payload_keys=sorted(event.payload.keys()),
         )
         for queue in subscribers:
             await queue.put(event)

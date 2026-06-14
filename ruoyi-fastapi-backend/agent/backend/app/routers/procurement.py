@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Any
 from uuid import uuid4
@@ -31,15 +32,26 @@ from backend.app.dependencies import (
 )
 from backend.app.events.schemas import StandardEvent
 from backend.app.services import EventStore, SessionSnapshot, SessionStateService
+from backend.app.services.cost_sheet_preview import parse_cost_sheet_preview
 from backend.app.workflow.procurement.client import ProcurementApiClient
 
 router = APIRouter(prefix="/api/sessions", tags=["procurement"])
+UTC = timezone.utc
 
 DESIGN_UPLOAD_ROLE_KEYS = {"designer", "design_user", "design_staff", "entrust_designer"}
 DESIGN_UPLOAD_PERMISSIONS = {"design:upload:parse", "design:upload:import"}
 DESIGN_APPROVAL_ROLE_KEYS = {"design_manager", "design_supervisor", "entrust_design_manager"}
-PURCHASE_APPROVAL_ROLE_KEYS = {"purchase_manager", "purchase_supervisor", "entrust_purchase_manager"}
-APPROVAL_PERMISSIONS = {"design:order:list", "design:order:approve", "purchase:approval:list", "purchase:approval:approve"}
+PURCHASE_APPROVAL_ROLE_KEYS = {
+    "purchase_manager",
+    "purchase_supervisor",
+    "entrust_purchase_manager",
+}
+APPROVAL_PERMISSIONS = {
+    "design:order:list",
+    "design:order:approve",
+    "purchase:approval:list",
+    "purchase:approval:approve",
+}
 PRODUCTION_PLANNER_ROLE_KEYS = {
     "production_planner",
     "production_user",
@@ -172,6 +184,80 @@ async def import_production_mold_zip(
     return result
 
 
+@router.post("/{session_id}/production/cost-sheet/preview")
+async def preview_production_cost_sheet(
+    session_id: str,
+    request: Request,
+    snapshot: Annotated[SessionSnapshot, Depends(require_session_owner)],
+    session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
+    event_store: Annotated[EventStore, Depends(get_event_store)],
+    erp_user: Annotated[ErpUserContext, Depends(get_current_erp_user)],
+    file: Annotated[UploadFile, File()],
+    sheet_scope: Annotated[str, Form(alias="sheetScope")] = "first",
+    preview_limit: Annotated[int, Form(alias="previewLimit")] = 200,
+) -> dict[str, Any]:
+    _require_production_cost_sheet_permission(
+        erp_user,
+        "production:workOrder:list",
+        "当前 ERP 用户没有排产核算清单预览权限。",
+    )
+    original_filename = _display_filename(file.filename or "cost_sheet.xlsx")
+    if not original_filename.lower().endswith((".xlsx", ".xls")):
+        raise HTTPException(status_code=400, detail="仅支持上传 .xlsx 或 .xls 文件。")
+
+    settings = get_settings()
+    session_workspace = Path(settings.workspace_root) / str(snapshot.id)
+    target_dir = session_workspace / "tmp" / "cost_sheet"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    safe_filename = _safe_filename(original_filename)
+    original_suffix = Path(original_filename).suffix.lower()
+    if original_suffix and not safe_filename.lower().endswith(original_suffix):
+        safe_filename = f"{safe_filename}{original_suffix}"
+    target = target_dir / f"{uuid4().hex}_{safe_filename}"
+    size_bytes = 0
+    with target.open("wb") as output:
+        while chunk := await file.read(1024 * 1024):
+            size_bytes += len(chunk)
+            if size_bytes > settings.max_upload_size_bytes:
+                output.close()
+                target.unlink(missing_ok=True)
+                raise HTTPException(status_code=413, detail="文件超过最大上传限制。")
+            output.write(chunk)
+
+    try:
+        relative_path = str(target.relative_to(session_workspace)).replace("\\", "/")
+        preview = await asyncio.to_thread(
+            parse_cost_sheet_preview,
+            target,
+            original_filename=original_filename,
+            stored_filename=target.name,
+            relative_path=relative_path,
+            content_type=file.content_type,
+            sheet_scope=sheet_scope,
+            preview_limit=preview_limit,
+        )
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    message = _cost_sheet_preview_message(preview)
+    message_payload = await _persist_cost_sheet_preview_state(
+        session_id=session_id,
+        session_state=session_state,
+        event_store=event_store,
+        snapshot=snapshot,
+        preview=preview,
+        assistant_message=message,
+        trace_id=request.headers.get("x-trace-id"),
+    )
+    return {
+        "ok": True,
+        "preview": preview,
+        "assistantMessage": message,
+        "messageId": message_payload.get("id"),
+        "message": message_payload,
+    }
+
+
 @router.get("/{session_id}/production/mold-zip/import-task/{task_id}")
 async def get_production_mold_zip_import_task(
     session_id: str,
@@ -280,7 +366,11 @@ async def confirm_design_import(
 ) -> AgentMessageResponse:
     del session_id
     if erp_user:
-        _require_erp_permission(erp_user, "design:upload:import", "当前 ERP 用户没有设计导入确认权限。")
+        _require_erp_permission(
+            erp_user,
+            "design:upload:import",
+            "当前 ERP 用户没有设计导入确认权限。",
+        )
     else:
         _require_capability(current_user, CAPABILITY_PROCUREMENT, "当前角色不能确认设计导入。")
     return await agent_service.confirm_procurement_design_import(
@@ -455,6 +545,92 @@ async def _persist_work_order_generation_state(
     )
 
 
+async def _persist_cost_sheet_preview_state(
+    *,
+    session_id: str,
+    session_state: SessionStateService,
+    event_store: EventStore,
+    snapshot: SessionSnapshot,
+    preview: dict[str, Any],
+    assistant_message: str,
+    trace_id: str | None = None,
+) -> dict[str, Any]:
+    state_patch = {
+        "production_cost_sheet_preview": preview,
+    }
+    current_messages = [
+        item for item in snapshot.state.get("messages", []) if isinstance(item, dict)
+    ]
+    message = {
+        "id": str(uuid4()),
+        "role": "assistant",
+        "content": assistant_message,
+        "created_at": datetime.now(UTC).isoformat(),
+        "costSheetPreviewId": preview.get("file", {}).get("storedFilename"),
+        "widgets": [
+            {
+                "type": "production_cost_sheet_preview",
+                "data": preview,
+            }
+        ],
+    }
+    await session_state.patch_state(
+        str(snapshot.id),
+        {
+            **state_patch,
+            "messages": [*current_messages, message][-200:],
+        },
+    )
+    await event_store.publish(
+        StandardEvent(
+            type="session.state.patched",
+            layer="api",
+            trace_id=trace_id,
+            session_id=session_id,
+            payload=state_patch,
+        )
+    )
+    await event_store.publish(
+        StandardEvent(
+            type="message.assistant.created",
+            layer="api",
+            trace_id=trace_id,
+            session_id=session_id,
+            payload=message,
+        )
+    )
+    return message
+
+
+def _cost_sheet_preview_message(preview: dict[str, Any]) -> str:
+    file_info = preview.get("file") if isinstance(preview.get("file"), dict) else {}
+    filename = file_info.get("originalFilename") or "核算清单"
+    sheet_count = preview.get("parsedSheetCount") or 0
+    row_count = sum(
+        int(sheet.get("rowCount") or 0)
+        for sheet in preview.get("sheets", [])
+        if isinstance(sheet, dict)
+    )
+    summary = preview.get("summary") if isinstance(preview.get("summary"), dict) else {}
+    totals = summary.get("totals") if isinstance(summary.get("totals"), dict) else {}
+    summary_parts = []
+    for field in (
+        "quantity",
+        "material_fee",
+        "heat_treatment_fee",
+        "processing_fee_total",
+        "total_amount",
+    ):
+        item = totals.get(field) if isinstance(totals.get(field), dict) else None
+        if item and item.get("count"):
+            summary_parts.append(f"{item.get('label')}: {item.get('sum')}")
+    summary_text = "；".join(summary_parts) if summary_parts else "暂未识别到可汇总的核算列"
+    return (
+        f"已读取排产核算清单《{filename}》，仅生成只读预览，未写入 ERP 数据。"
+        f"本次解析 {sheet_count} 个工作表、约 {row_count} 行；关键汇总：{summary_text}。"
+    )
+
+
 def _clean(payload: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in payload.items() if value not in (None, "")}
 
@@ -470,7 +646,7 @@ def _require_any_capability(user: AuthUser | None, capabilities: set[str], detai
 
 
 def _require_erp_permission(erp_user: ErpUserContext, permission: str, detail: str) -> None:
-    permissions = {str(item) for item in erp_user.raw.get("permissions", []) if item not in (None, "")}
+    permissions = _erp_permissions(erp_user)
     role_keys = set(erp_user.role_keys)
     if (
         erp_user.is_admin
@@ -482,7 +658,7 @@ def _require_erp_permission(erp_user: ErpUserContext, permission: str, detail: s
 
 
 def _require_mold_import_permission(erp_user: ErpUserContext, permission: str, detail: str) -> None:
-    permissions = {str(item) for item in erp_user.raw.get("permissions", []) if item not in (None, "")}
+    permissions = _erp_permissions(erp_user)
     role_keys = set(erp_user.role_keys)
     if erp_user.is_admin or permission in permissions or role_keys & PRODUCTION_PLANNER_ROLE_KEYS:
         return
@@ -494,7 +670,19 @@ def _require_production_work_order_permission(
     permission: str,
     detail: str,
 ) -> None:
-    permissions = {str(item) for item in erp_user.raw.get("permissions", []) if item not in (None, "")}
+    permissions = _erp_permissions(erp_user)
+    role_keys = set(erp_user.role_keys)
+    if erp_user.is_admin or permission in permissions or role_keys & PRODUCTION_PLANNER_ROLE_KEYS:
+        return
+    raise HTTPException(status_code=403, detail=detail)
+
+
+def _require_production_cost_sheet_permission(
+    erp_user: ErpUserContext,
+    permission: str,
+    detail: str,
+) -> None:
+    permissions = _erp_permissions(erp_user)
     role_keys = set(erp_user.role_keys)
     if erp_user.is_admin or permission in permissions or role_keys & PRODUCTION_PLANNER_ROLE_KEYS:
         return
@@ -502,7 +690,7 @@ def _require_production_work_order_permission(
 
 
 def _require_any_approval_permission(erp_user: ErpUserContext) -> None:
-    permissions = {str(item) for item in erp_user.raw.get("permissions", []) if item not in (None, "")}
+    permissions = _erp_permissions(erp_user)
     role_keys = set(erp_user.role_keys)
     if (
         erp_user.is_admin
@@ -512,6 +700,14 @@ def _require_any_approval_permission(erp_user: ErpUserContext) -> None:
     ):
         return
     raise HTTPException(status_code=403, detail="当前 ERP 用户没有主管审批权限。")
+
+
+def _erp_permissions(erp_user: ErpUserContext) -> set[str]:
+    return {
+        str(item)
+        for item in erp_user.raw.get("permissions", [])
+        if item not in (None, "")
+    }
 
 
 def _safe_filename(filename: str) -> str:

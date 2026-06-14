@@ -19,6 +19,8 @@ from module_admin.entity.vo.supplier_process_confirm_vo import (
     SupplierProcessConfirmPageQueryModel,
     SupplierProcessConfirmSubmitModel,
 )
+from module_admin.service.message_center_service import MessageCenterService
+from module_admin.service.notification_recipient_service import NotificationRecipientService
 
 
 class SupplierProcessConfirmService:
@@ -162,6 +164,7 @@ class SupplierProcessConfirmService:
             request_time=datetime.now(),
         )
         result = await SupplierProcessConfirmDao.add(db, confirm)
+        await cls._create_process_confirm_request_notice(db, result)
         await db.commit()
         return SupplierProcessConfirmModel.model_validate(result)
 
@@ -214,9 +217,104 @@ class SupplierProcessConfirmService:
                 'update_time': datetime.now(),
             },
         )
+        await cls._create_process_confirm_feedback_notice(db, confirm, processed_result, confirm_by_name)
         await db.commit()
         updated = await SupplierProcessConfirmDao.get_by_id(db, payload.confirm_id)
         return SupplierProcessConfirmModel.model_validate(updated)
+
+    @classmethod
+    async def _create_process_confirm_request_notice(
+        cls,
+        db: AsyncSession,
+        confirm: Any,
+    ) -> None:
+        supplier_id = getattr(confirm, 'supplier_id', None)
+        if getattr(confirm, 'source_type', None) == cls.SOURCE_OUTSOURCING_ORDER:
+            recipient_ids = await NotificationRecipientService.resolve_processor_partner_user_ids(db, supplier_id)
+            if not recipient_ids:
+                recipient_ids = await NotificationRecipientService.resolve_supplier_partner_user_ids(db, supplier_id)
+        else:
+            recipient_ids = await NotificationRecipientService.resolve_supplier_partner_user_ids(db, supplier_id)
+        if not recipient_ids:
+            return
+
+        confirm_no = getattr(confirm, 'confirm_no', None) or '-'
+        source_no = getattr(confirm, 'source_no', None) or '-'
+        supplier_name = getattr(confirm, 'supplier_name', None) or '供应商'
+        operation_label = cls._operation_type_label(getattr(confirm, 'operation_type', None))
+        await MessageCenterService.create_targeted_business_notice(
+            db,
+            title=f'加工状态确认待处理 {confirm_no}',
+            content=f'{supplier_name} 需确认来源单 {source_no} 的{operation_label}处理状态，请反馈是否已加工。',
+            module_name='供应商加工确认',
+            business_type='supplier_process_confirm',
+            business_id=int(getattr(confirm, 'id')),
+            business_no=confirm_no,
+            operator_name=getattr(confirm, 'request_by_name', None) or '系统',
+            operation_type='process_confirm_request',
+            operation_type_label='发起加工确认',
+            operation_status=cls.STATUS_PENDING,
+            operation_status_label='待供应商确认',
+            recipient_user_ids=recipient_ids,
+            message_type='business',
+            action_label='处理确认',
+            route_path='/supplier/processConfirm/index',
+            route_query={
+                'confirmId': str(getattr(confirm, 'id', '') or ''),
+                'confirmNo': confirm_no,
+                'autoOpen': '1',
+                'from': 'message',
+            },
+        )
+
+    @classmethod
+    async def _create_process_confirm_feedback_notice(
+        cls,
+        db: AsyncSession,
+        confirm: Any,
+        processed_result: str,
+        confirm_by_name: str | None,
+    ) -> None:
+        recipient_ids = NotificationRecipientService.normalize_user_ids([getattr(confirm, 'request_by', None)])
+        if not recipient_ids:
+            return
+
+        confirm_no = getattr(confirm, 'confirm_no', None) or '-'
+        source_no = getattr(confirm, 'source_no', None) or '-'
+        supplier_name = getattr(confirm, 'supplier_name', None) or '供应商'
+        result_label = cls._processed_result_label(processed_result)
+        await MessageCenterService.create_targeted_business_notice(
+            db,
+            title=f'加工状态确认已反馈 {confirm_no}',
+            content=f'{supplier_name} 已反馈来源单 {source_no} 的加工状态：{result_label}。',
+            module_name='供应商加工确认',
+            business_type='supplier_process_confirm',
+            business_id=int(getattr(confirm, 'id')),
+            business_no=confirm_no,
+            operator_name=confirm_by_name or supplier_name,
+            operation_type='process_confirm_feedback',
+            operation_type_label='供应商反馈',
+            operation_status=processed_result,
+            operation_status_label=result_label,
+            recipient_user_ids=recipient_ids,
+            message_type='business',
+            action_label='查看反馈',
+        )
+
+    @classmethod
+    def _operation_type_label(cls, operation_type: str | None) -> str:
+        return {
+            cls.OP_CANCEL: '撤单',
+            cls.OP_RETURN: '退单',
+            cls.OP_CHANGE_SUPPLIER: '换供应商',
+        }.get(cls._clean_text(operation_type), '加工确认')
+
+    @classmethod
+    def _processed_result_label(cls, processed_result: str | None) -> str:
+        return {
+            cls.RESULT_PROCESSED: '已加工',
+            cls.RESULT_NOT_PROCESSED: '未加工',
+        }.get(cls._clean_text(processed_result), '已反馈')
 
     @classmethod
     async def _assert_confirm_allows_operation(

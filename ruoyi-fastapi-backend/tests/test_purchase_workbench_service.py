@@ -170,6 +170,7 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         ):
             await PurchaseWorkbenchService._persist_group_supplier_candidates(
                 SimpleNamespace(execute=True),
+                request_id=78,
                 groups=groups,
                 persisted_groups=persisted_groups,
                 operator_id=1,
@@ -1625,6 +1626,81 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         add_group_candidate.assert_not_awaited()
         persist_group_candidates.assert_awaited_once()
         auto_route_groups.assert_awaited_once()
+
+    async def test_confirm_split_workbench_passes_request_id_to_group_supplier_candidate_builder(self):
+        db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock(), execute=AsyncMock())
+        detail_rows = [
+            {
+                'detail_id': 46,
+                'request_id': 451,
+                'request_no': 'PR451',
+                'quantity': 4,
+                'supplier_id': None,
+                'supplier_name': None,
+                'supplier_confirmed_flag': 0,
+                'mold_id': None,
+                'mold_no': 'M-451',
+                'receive_mode': 'company_warehouse',
+                'receive_site_id': 88,
+                'material_no': 'GL-451',
+                'material_name': 'Steel Plate',
+                'specification': '20x30',
+                'material_mark': 'P20',
+                'material_category': 'steel_plate',
+                'expected_date': None,
+            }
+        ]
+        captured_group = {}
+
+        async def build_payloads(_db, *, group, details, operator_id=None):
+            captured_group.update(group)
+            return [
+                {
+                    'request_id': int(group['request_id']),
+                    'split_group_id': int(group['id']),
+                    'partner_id': 920201,
+                    'partner_name': 'Supplier A',
+                }
+            ]
+
+        with (
+            patch.object(PurchaseWorkbenchService, '_load_request_detail_rows', AsyncMock(return_value=detail_rows)),
+            patch.object(PurchaseWorkbenchService, '_load_ordered_quantity_map', AsyncMock(return_value={})),
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseRequestSupplierCandidateDao.list_rules',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseRequestSplitGroupDao.create_group',
+                AsyncMock(return_value={'id': 6, 'group_no': 'PG20260512002'}),
+            ),
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseRequestSupplierCandidateDao.delete_group_candidates_by_split_group_id',
+                AsyncMock(),
+            ) as delete_group_candidates,
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseRequestSupplierCandidateDao.add_group_candidate',
+                AsyncMock(),
+            ) as add_group_candidate,
+            patch(
+                'module_admin.service.purchase_workbench_service.PurchaseGroupSupplierCandidateService.build_payloads',
+                AsyncMock(side_effect=build_payloads),
+            ) as build_group_candidates,
+            patch.object(PurchaseWorkbenchService, '_auto_route_confirmed_split_groups', AsyncMock(return_value=[])),
+        ):
+            await PurchaseWorkbenchService.confirm_split_workbench_services(
+                db,
+                request_id=451,
+                assignments=[],
+                operator_id=1,
+                operator_name='tester',
+            )
+
+        self.assertEqual(captured_group['request_id'], 451)
+        self.assertEqual(captured_group['id'], 6)
+        build_group_candidates.assert_awaited_once()
+        delete_group_candidates.assert_awaited_once_with(db, 6)
+        add_group_candidate.assert_awaited_once()
 
     async def test_confirm_split_workbench_persists_groups_for_decision_flow(self):
         db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock(), execute=AsyncMock())
