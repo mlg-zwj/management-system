@@ -20,7 +20,6 @@ import {
 } from "lucide-react";
 import {
   createSession,
-  ensureRoleResidentSession,
   getErpContext,
   importProductionMoldZip,
   listSupplierOrders,
@@ -799,16 +798,16 @@ export default function ChatPage() {
       const resident = await ensureRoleResidentSession(activeRoleResident.key);
       setSessionId(resident.session_id);
       addSession({
-        sessionId: resident.session_id,
-        title: resident.title ?? activeRoleResident.title,
+        sessionId: session.session_id,
+        title: createSessionTitle({ userInput: `上传模具 ZIP：${file.name}`, backendTitle: session.title }, settings),
         roleResidentKey: activeRoleResident.key,
-        conversationKind: "todo",
+        conversationKind: "chat",
       });
-      await importProductionMoldZip(resident.session_id, file);
-      router.push(roleResidentSessionPath(resident.session_id, {
+      await importProductionMoldZip(session.session_id, file);
+      router.push(roleResidentSessionPath(session.session_id, {
         key: activeRoleResident.key,
         label: activeRoleResident.label,
-        title: resident.title ?? activeRoleResident.title,
+        title: roleContextTitle ?? activeRoleResident.title,
       }));
     } catch (error) {
       setStatus(error instanceof Error ? error.message : `${productionUploadActionLabel(productionUploadType)}请求失败。`);

@@ -1125,6 +1125,14 @@ function schedulingOutsourceModalIntent(content: string) {
   return /(零件委外|工序委外|批次委外|排产.{0,8}委外|委外弹窗|打开.{0,8}委外|发起.{0,8}(零件|工序).{0,4}委外)/.test(text);
 }
 
+function schedulingRouteAdjustmentModalIntent(content: string) {
+  const text = content.trim();
+  if (!text) {
+    return false;
+  }
+  return /(工艺路线调整|工艺调整|路线调整|调整工艺路线|调整工艺)/.test(text);
+}
+
 function schedulingOutsourceScopeFromText(content: string): "operation" | "part" | undefined {
   const text = content.trim();
   if (/工序|工艺|operation/i.test(text)) {
@@ -1141,7 +1149,7 @@ function exceptionReportIntent(content: string) {
   if (!text) {
     return false;
   }
-  return /(异常上报|上报异常|报异常|登记异常|提交异常|新增异常)/.test(text);
+  return /(异常处理|处理异常|异常上报|上报异常|报异常|登记异常|提交异常|新增异常)/.test(text);
 }
 
 function inferExceptionType(content: string) {
@@ -3137,15 +3145,15 @@ function schedulingSuggestedQuestionActions(message: ChatMessage): UIAction[] {
   return actions;
 }
 
-function mergeUiActionsWithSuggestions(message: ChatMessage): UIAction[] | undefined {
+function mergeUiActionsWithSuggestions(message: ChatMessage, inheritedSuggestions: UIAction[] = []): UIAction[] | undefined {
   const existing = message.uiActions ?? [];
   const suggestions = schedulingSuggestedQuestionActions(message);
-  if (!existing.length && !suggestions.length) {
+  if (!existing.length && !suggestions.length && !inheritedSuggestions.length) {
     return undefined;
   }
   const seen = new Set<string>();
   const merged: UIAction[] = [];
-  for (const action of [...existing, ...suggestions]) {
+  for (const action of [...existing, ...suggestions, ...inheritedSuggestions]) {
     const key = `${action.actionType ?? ""}:${uiActionPrompt(action) || action.title || action.label || action.id || ""}`;
     if (seen.has(key)) {
       continue;
@@ -8264,6 +8272,26 @@ export function SessionConversation({
         : timelineItems,
     [timelineItems, todoOnly],
   );
+
+  const activeSuggestions = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const suggestions = schedulingSuggestedQuestionActions(messages[i]);
+      if (suggestions.length > 0) {
+        return suggestions;
+      }
+    }
+    return [];
+  }, [messages]);
+
+  const lastAssistantMessageId = useMemo(() => {
+    for (let i = visibleTimelineItems.length - 1; i >= 0; i--) {
+      const item = visibleTimelineItems[i];
+      if (item.kind === "message" && item.message.role === "assistant") {
+        return item.message.id;
+      }
+    }
+    return null;
+  }, [visibleTimelineItems]);
   const moldZipCardAnchorKey = useMemo(() => {
     if (!moldZipProgress || !isMoldZipImportFinished(moldZipProgress.status)) {
       return null;
@@ -8459,6 +8487,29 @@ export function SessionConversation({
     return new Intl.DateTimeFormat("zh-CN", options).format(date).replace(/\//g, "-");
   }
 
+  function formatPreplanFullMinute(value: string | null | undefined) {
+    const text = String(value ?? "").trim();
+    if (!text || text === "-") {
+      return "-";
+    }
+    const date = parsePreplanDateTime(text);
+    if (!date) {
+      const match = text.replace("T", " ").match(/^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})/);
+      return match ? `${match[1]} ${match[2]}` : text.replace("T", " ").replace(/([+-]\d{2}:?\d{2}|Z)$/i, "").trim();
+    }
+    return new Intl.DateTimeFormat("zh-CN", {
+      timeZone: "Asia/Shanghai",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    })
+      .format(date)
+      .replace(/\//g, "-");
+  }
+
   function formatPreplanTimeRange(start: string | null | undefined, end: string | null | undefined) {
     const startText = formatPreplanDateTime(start);
     const endText = formatPreplanDateTime(end);
@@ -8531,6 +8582,8 @@ export function SessionConversation({
     const outsourceDisplayRows = result.outsourceRows.slice(0, 10).map((row) => ({
       ...row,
       supplierSummary,
+      windowStart: formatPreplanFullMinute(row.windowStart),
+      windowEnd: formatPreplanFullMinute(row.windowEnd),
       window: row.window.includes("~")
         ? formatPreplanTimeRange(...(row.window.split("~").map((item) => item.trim()) as [string, string]))
         : formatPreplanDateTime(row.window),
@@ -8591,7 +8644,8 @@ export function SessionConversation({
           columns: [
             { key: "target", label: "目标" },
             { key: "resource", label: "设备/资源" },
-            { key: "window", label: "目标时间窗" },
+            { key: "windowStart", label: "开始时间" },
+            { key: "windowEnd", label: "结束时间" },
             { key: "supplierSummary", label: "候选供应商" },
             { key: "delayBefore", label: "委外前延期(h)" },
             { key: "delayAfter", label: "委外后延期(h)" },
@@ -9266,7 +9320,9 @@ export function SessionConversation({
     const designImportKey = designImportInteractionIdempotencyKey(interaction);
     const actionType = String(interaction.actionType ?? interaction.id ?? "").trim();
     const reusableOpenAction =
-      actionType === "scheduling.view.open" || actionType === "scheduling.outsource_modal.open";
+      actionType === "scheduling.view.open" ||
+      actionType === "scheduling.outsource_modal.open" ||
+      actionType === "scheduling.route_adjustment_modal.open";
     return {
       submitting: submittingInteractionKey === key,
       submitted:
@@ -9300,6 +9356,10 @@ export function SessionConversation({
     }
     if (!attachments.length && schedulingInlineToolsEnabled && schedulingOutsourceModalIntent(cleanContent)) {
       openSchedulingOutsourceModalCard(cleanContent);
+      return;
+    }
+    if (!attachments.length && schedulingInlineToolsEnabled && schedulingRouteAdjustmentModalIntent(cleanContent)) {
+      openSchedulingRouteAdjustmentModalCard(cleanContent);
       return;
     }
     if (!attachments.length && exceptionReportIntent(cleanContent)) {
@@ -10797,6 +10857,44 @@ export function SessionConversation({
     );
   }
 
+  function openSchedulingRouteAdjustmentModalCard(content: string) {
+    appendLocalMessage("user", content);
+    const order = extractSchedulingOrderFromText(content) ?? schedulingContext.order;
+    const mold = extractMoldNoFromText(content) ?? schedulingContext.mold;
+    const part = extractPartNoFromText(content, mold) ?? schedulingContext.part;
+    const query = {
+      ...schedulingContext,
+      modal: "route-adjustment",
+      ...(order ? { order, work_id: order } : {}),
+      ...(mold ? { mold, mold_no: mold } : {}),
+      ...(part ? { part, part_no: part } : {}),
+      fromAgent: "1",
+    };
+    const interaction: InteractionRequest = {
+      id: `scheduling-route-adjustment-open-${Date.now()}`,
+      type: "form",
+      actionType: "scheduling.route_adjustment_modal.open",
+      title: "打开工艺路线调整弹窗",
+      message: "将在当前页面打开排产工艺路线调整弹窗。请先选择需要修改工序的工单，再选择当前工序、目标工艺和调整原因。",
+      riskLevel: "medium",
+      submitLabel: "打开工艺路线调整",
+      values: {
+        view: "route_adjustment",
+        title: "工艺路线调整",
+        ...(order ? { order, workId: order, work_id: order } : {}),
+        ...(mold ? { mold } : {}),
+        ...(part ? { part } : {}),
+        query,
+      },
+    };
+    appendLocalAssistantMessage(
+      "可以，点击下方按钮会打开工艺路线调整弹窗；先选工单，再选择要调整的工序和目标工艺。",
+      "工艺路线调整",
+      undefined,
+      interaction,
+    );
+  }
+
   function openMoldWholeOutsourceConfirmation(moldNo: string) {
     const interaction: InteractionRequest = {
       id: `management-mold-outsource-${moldNo}-${Date.now()}`,
@@ -11131,15 +11229,17 @@ export function SessionConversation({
     const supplierCandidates = getRecordArray(values.supplierCandidates);
     const decision = String(values.decision ?? "accept");
     const selectedKey = String(values.outsourceKey ?? "");
-    const hasMultiSelection = Array.isArray(values.selectedOutsourceKeys);
-    const selectedKeys = hasMultiSelection
-      ? values.selectedOutsourceKeys.map((item) => String(item)).filter(Boolean)
+    const selectedOutsourceKeys = Array.isArray(values.selectedOutsourceKeys)
+      ? (values.selectedOutsourceKeys as unknown[])
+      : null;
+    const selectedKeys = selectedOutsourceKeys
+      ? selectedOutsourceKeys.map((item: unknown) => String(item)).filter(Boolean)
       : selectedKey
         ? [selectedKey]
         : [];
     const supplierId = String(values.supplierId ?? "");
     const selectedRows = outsourceRows.filter((row) => selectedKeys.includes(String(row.key ?? row.target ?? "")));
-    const effectiveSelectedRows = selectedRows.length ? selectedRows : hasMultiSelection ? [] : outsourceRows.slice(0, 1);
+    const effectiveSelectedRows = selectedRows.length ? selectedRows : selectedOutsourceKeys ? [] : outsourceRows.slice(0, 1);
     const selectedRow = effectiveSelectedRows[0] ?? {};
     const selectedSupplier = supplierCandidates.find((supplier) => String(supplier.id ?? "") === supplierId);
     const decisionText =
@@ -11168,13 +11268,16 @@ export function SessionConversation({
           columns: [
             { key: "target", label: "目标" },
             { key: "resource", label: "设备/资源" },
-            { key: "window", label: "目标时间窗" },
+            { key: "windowStart", label: "开始时间" },
+            { key: "windowEnd", label: "结束时间" },
             { key: "reason", label: "建议原因" },
             { key: "choiceReason", label: "人工原因" },
           ],
           rows: effectiveSelectedRows.map((row) => ({
             target: row.target ?? "-",
             resource: row.resource ?? "-",
+            windowStart: formatPreplanFullMinute(getString(row.windowStart) ?? getString(row.start)),
+            windowEnd: formatPreplanFullMinute(getString(row.windowEnd) ?? getString(row.end)),
             window: row.window ?? "-",
             reason: row.reason ?? "-",
             choiceReason: reason,
@@ -11374,6 +11477,10 @@ export function SessionConversation({
       openSchedulingViewDialog(values);
       return;
     }
+    if (actionType === "scheduling.route_adjustment_modal.open") {
+      openSchedulingViewDialog(values);
+      return;
+    }
     if (actionType === "management.exception_report.submit" || actionType === "management.exception_report.open") {
       void executeProductionExceptionReport(values, interactionKey);
       return;
@@ -11561,7 +11668,10 @@ export function SessionConversation({
           reasoningContent={item.message.reasoningContent}
           role={item.message.role}
           streaming={item.message.streaming}
-          uiActions={mergeUiActionsWithSuggestions(item.message)}
+          uiActions={mergeUiActionsWithSuggestions(
+            item.message,
+            item.message.id === lastAssistantMessageId ? activeSuggestions : []
+          )}
           widgets={item.message.widgets}
           onUiActionClick={handleUiActionClick}
           onInteractionSubmit={handleInteractionSubmit}
@@ -11589,7 +11699,10 @@ export function SessionConversation({
               reasoningContent={item.message.reasoningContent}
               role={item.message.role}
               streaming={item.message.streaming}
-              uiActions={mergeUiActionsWithSuggestions(item.message)}
+              uiActions={mergeUiActionsWithSuggestions(
+                item.message,
+                item.message.id === lastAssistantMessageId ? activeSuggestions : []
+              )}
               widgets={item.message.widgets}
               onUiActionClick={handleUiActionClick}
               onInteractionSubmit={handleInteractionSubmit}
@@ -11697,7 +11810,10 @@ export function SessionConversation({
               reasoningContent={item.message.reasoningContent}
               role={item.message.role}
               streaming={item.message.streaming}
-              uiActions={mergeUiActionsWithSuggestions(item.message)}
+              uiActions={mergeUiActionsWithSuggestions(
+                item.message,
+                item.message.id === lastAssistantMessageId ? activeSuggestions : []
+              )}
               widgets={item.message.widgets}
               onUiActionClick={handleUiActionClick}
               onInteractionSubmit={handleInteractionSubmit}
@@ -11732,7 +11848,10 @@ export function SessionConversation({
                       reasoningContent={item.message.reasoningContent}
                       role={item.message.role}
                       streaming={item.message.streaming}
-                      uiActions={mergeUiActionsWithSuggestions(item.message)}
+                      uiActions={mergeUiActionsWithSuggestions(
+                        item.message,
+                        item.message.id === lastAssistantMessageId ? activeSuggestions : []
+                      )}
                       widgets={withoutCostSheetPreviewWidgets(item.message.widgets)}
                       onUiActionClick={handleUiActionClick}
                       onInteractionSubmit={handleInteractionSubmit}
@@ -11766,6 +11885,9 @@ export function SessionConversation({
             />
           ),
         )}
+        {renderMoldZipProgressCard()}
+        {renderWorkOrderGenerationPanel()}
+        {renderGeneratedWorkOrderCard()}
 
         {receiveSiteGroups.length > 0 ? (
           <section className="workflow-action-panel">

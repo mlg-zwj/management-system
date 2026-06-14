@@ -1070,6 +1070,8 @@ export type EmbeddedOutsourceDisplayRow = {
   target: string;
   resource: string;
   window: string;
+  windowStart: string;
+  windowEnd: string;
   gain: string;
   delayBefore: string;
   delayAfter: string;
@@ -1378,6 +1380,8 @@ function embeddedOutsourceRow(suggestion: unknown, index = 0): EmbeddedOutsource
     target,
     resource: embeddedResourceValue(record) ?? "-",
     window: start || end ? [start, end].filter(Boolean).join(" ~ ") : "-",
+    windowStart: start ?? "-",
+    windowEnd: end ?? "-",
     gain: embeddedStringValue(record, ["gain_vs_internal_hours", "gain_hours"]) ?? "-",
     delayBefore: embeddedStringValue(record, ["delay_hours_before", "recommended_delay_hours"]) ?? "-",
     delayAfter:
@@ -1451,6 +1455,8 @@ function embeddedOutsourceRowFromTask(row: EmbeddedPreplanDisplayRow): EmbeddedO
     target,
     resource: row.resource || "委外",
     window: row.start || row.end ? [row.start, row.end].filter((item) => item && item !== "-").join(" ~ ") : "-",
+    windowStart: row.start || "-",
+    windowEnd: row.end || "-",
     gain: "-",
     delayBefore: row.delay,
     delayAfter: row.delay,
@@ -1503,7 +1509,6 @@ function embeddedSchedulingErrorMessage(body: string, status: number): string {
   }
   return message;
 }
-
 export async function listEmbeddedSchedulingOrders(): Promise<string[]> {
   const response = await requestEmbeddedSchedulingJson<EmbeddedSchedulingOrdersResponse>(
     "/scheduling/api/order-scheduling/orders/",

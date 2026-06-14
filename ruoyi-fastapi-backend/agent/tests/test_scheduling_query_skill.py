@@ -264,7 +264,7 @@ def test_run_scheduling_query_skill_calls_orders_endpoint(monkeypatch: Any) -> N
     assert captured["token"] == "schedule-token"
     assert captured["params"] == {
         "q": None,
-        "status": None,
+        "status": "unscheduled",
         "order": None,
         "project": None,
         "mold": None,
@@ -272,6 +272,63 @@ def test_run_scheduling_query_skill_calls_orders_endpoint(monkeypatch: Any) -> N
     assert result["status"] == "ok"
     assert result["intent"] == "list_orders"
     assert result["rows"][0]["name"] == "WO202606110001"
+
+
+def test_unscheduled_order_query_keeps_only_not_started_orders(monkeypatch: Any) -> None:
+    def fake_list_orders(self: SchedulingApiClient, **params: Any) -> dict[str, Any]:
+        return {
+            "orders": [
+                {"name": "WO-PENDING", "scheduling_status": "pending"},
+                {"name": "WO-DELAYED", "scheduling_status": "delayed"},
+                {"name": "WO-SCHEDULED", "scheduling_status": "scheduled"},
+                {"name": "WO-COMPLETED", "scheduling_status": "completed"},
+                {"name": "WO-DELAYED-LABEL", "status": 0, "scheduleStatusLabel": "已延期"},
+                {"name": "WO-SCHEDULED-LABEL", "status": 0, "schedule_status_label": "已排产"},
+                {"name": "WO-NOT-STARTED-LABEL", "statusLabel": "未开始"},
+            ],
+            "total": 7,
+        }
+
+    monkeypatch.setattr(SchedulingApiClient, "list_orders", fake_list_orders)
+
+    result = run_scheduling_query_skill(
+        base_url="http://schedule.local",
+        token="schedule-token",
+        question="查看未排产的工单",
+        intent="list_orders",
+    )
+
+    assert {row["name"] for row in result["rows"]} == {"WO-PENDING", "WO-NOT-STARTED-LABEL"}
+    assert result["total"] == 2
+
+
+def test_unscheduled_order_query_sorts_work_orders_by_number(monkeypatch: Any) -> None:
+    def fake_list_orders(self: SchedulingApiClient, **params: Any) -> dict[str, Any]:
+        return {
+            "orders": [
+                {"name": "WO202606130014", "scheduling_status": "pending"},
+                {"name": "WO202606130008", "scheduling_status": "pending"},
+                {"name": "WO202606130009", "scheduling_status": "pending"},
+                {"name": "WO202606130010", "scheduling_status": "pending"},
+            ],
+            "total": 4,
+        }
+
+    monkeypatch.setattr(SchedulingApiClient, "list_orders", fake_list_orders)
+
+    result = run_scheduling_query_skill(
+        base_url="http://schedule.local",
+        token="schedule-token",
+        question="查看未排产的工单",
+        intent="list_orders",
+    )
+
+    assert [row["name"] for row in result["rows"]] == [
+        "WO202606130008",
+        "WO202606130009",
+        "WO202606130010",
+        "WO202606130014",
+    ]
 
 
 def test_part_operations_without_part_uses_order_parts(monkeypatch: Any) -> None:
@@ -1106,13 +1163,33 @@ def test_run_scheduling_query_skill_previews_route_adjustment(monkeypatch: Any) 
         },
     )
 
-    assert captured["payload"]["order"] == "WO202606110001"
+    assert captured["payload"]["work_id"] == "WO202606110001"
     assert captured["payload"]["part"] == "M250238-P4-UB-07"
     assert captured["payload"]["operation"] == "热处理"
     assert captured["payload"]["targetResource"] == "HT-02"
     assert result["status"] == "ok"
     assert result["intent"] == "route_adjustment_preview"
     assert result["rows"][0]["impact"] == "预计提前 2 小时"
+
+
+def test_route_adjustment_preview_requires_work_id_before_api_call(monkeypatch: Any) -> None:
+    def fake_preview_route_adjustment(self: SchedulingApiClient, payload: dict[str, Any]) -> dict[str, Any]:
+        raise AssertionError("route adjustment preview without work_id must not call scheduling API")
+
+    monkeypatch.setattr(SchedulingApiClient, "preview_route_adjustment", fake_preview_route_adjustment)
+
+    result = run_scheduling_query_skill(
+        base_url="http://schedule.local",
+        token="schedule-token",
+        question="工艺路线调整",
+        intent="route_adjustment_preview",
+        filters={},
+    )
+
+    assert result["status"] == "invalid_request"
+    assert result["intent"] == "route_adjustment_preview"
+    assert "工单号" in result["message"]
+    assert "work_id is required" not in result["message"]
 
 
 def test_agent_handles_route_adjustment_preview_with_apply_interaction(monkeypatch: Any) -> None:
@@ -2081,3 +2158,225 @@ def test_scheduling_title_forces_scheduling_domain_without_role_param(monkeypatc
     assert response.decision == "scheduling.query.machine_schedule"
     assert captured["question"] == "查看机台排程"
     assert service.session_state.snapshot.state["roleContextKey"] == "production_planner"
+
+
+def test_build_scheduling_query_request_infers_risk_summary() -> None:
+    payload = build_scheduling_query_request(
+        question="今天排产风险有哪些，哪些设备负载最高？",
+        filters={},
+    )
+
+    assert payload["intent"] == "risk_summary"
+    assert payload["readOnly"] is True
+
+
+def test_run_scheduling_query_skill_fetches_risk_summary(monkeypatch: Any) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_get_monitor_data(self: SchedulingApiClient, **params: Any) -> dict[str, Any]:
+        captured["params"] = params
+        return {
+            "data": {
+                "summary": {"order_count": 12, "delayed_count": 2},
+                "risks": [{"title": "CNC04 负载高", "risk_level": "high"}],
+                "machine_loads": [{"resource": "CNC04", "load_rate": 0.96}],
+            }
+        }
+
+    monkeypatch.setattr(SchedulingApiClient, "get_monitor_data", fake_get_monitor_data)
+
+    result = run_scheduling_query_skill(
+        base_url="http://schedule.local",
+        token="schedule-token",
+        question="今天排产风险有哪些？",
+        intent="risk_summary",
+        filters={"date": "2026-06-13"},
+    )
+
+    assert captured["params"] == {"date": "2026-06-13"}
+    assert result["status"] == "ok"
+    assert result["intent"] == "risk_summary"
+    assert result["summary"]["delayed_count"] == 2
+    assert result["rows"][0]["title"] == "CNC04 负载高"
+    assert result["machineLoads"][0]["resource"] == "CNC04"
+
+
+def test_run_scheduling_query_skill_analyzes_urgent_impact(monkeypatch: Any) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_analyze_insertion_impact(self: SchedulingApiClient, payload: dict[str, Any]) -> dict[str, Any]:
+        captured["payload"] = payload
+        return {
+            "impact_orders": [
+                {"order": "WO202606120002", "delay_hours": 3, "resource": "CNC04", "risk_level": "high"}
+            ],
+            "recommended": False,
+            "risk_level": "high",
+        }
+
+    monkeypatch.setattr(SchedulingApiClient, "analyze_insertion_impact", fake_analyze_insertion_impact)
+
+    result = run_scheduling_query_skill(
+        base_url="http://schedule.local",
+        token="schedule-token",
+        question="评估 WO202606120001 插单影响",
+        intent="urgent_impact",
+        filters={"order": "WO202606120001"},
+    )
+
+    assert captured["payload"]["order"] == "WO202606120001"
+    assert result["status"] == "ok"
+    assert result["intent"] == "urgent_impact"
+    assert result["rows"][0]["order"] == "WO202606120002"
+    assert result["riskLevel"] == "high"
+
+
+def test_run_scheduling_query_skill_lists_exceptions(monkeypatch: Any) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_list_exceptions(self: SchedulingApiClient, **params: Any) -> dict[str, Any]:
+        captured["params"] = params
+        return {"data": {"exceptions": [{"machine": "CNC04", "level": "urgent", "status": "open"}], "total": 1}}
+
+    monkeypatch.setattr(SchedulingApiClient, "list_exceptions", fake_list_exceptions)
+
+    result = run_scheduling_query_skill(
+        base_url="http://schedule.local",
+        token="schedule-token",
+        question="CNC04 今天有什么异常？",
+        intent="exception_list",
+        filters={"machine": "CNC04", "date": "2026-06-13"},
+    )
+
+    assert captured["params"] == {"machine": "CNC04", "date": "2026-06-13"}
+    assert result["status"] == "ok"
+    assert result["intent"] == "exception_list"
+    assert result["rows"][0]["machine"] == "CNC04"
+
+
+def test_run_scheduling_query_skill_fetches_machine_status(monkeypatch: Any) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_get_machine_schedule_detail(self: SchedulingApiClient, **params: Any) -> dict[str, Any]:
+        captured["params"] = params
+        return {
+            "data": {
+                "machine": {"resource": "CNC04", "status": "running", "load_rate": 0.82},
+                "tasks": [{"order": "WO202606120001", "operation": "CNC", "status": "running"}],
+            }
+        }
+
+    monkeypatch.setattr(SchedulingApiClient, "get_machine_schedule_detail", fake_get_machine_schedule_detail)
+
+    result = run_scheduling_query_skill(
+        base_url="http://schedule.local",
+        token="schedule-token",
+        question="CNC04 现在在加工什么？",
+        intent="machine_status",
+        filters={"machine": "CNC04"},
+    )
+
+    assert captured["params"] == {"resource": "CNC04"}
+    assert result["status"] == "ok"
+    assert result["intent"] == "machine_status"
+    assert result["machine"]["status"] == "running"
+    assert result["rows"][0]["order"] == "WO202606120001"
+
+
+def test_run_scheduling_query_skill_summarizes_project_progress(monkeypatch: Any) -> None:
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    def fake_molds(self: SchedulingApiClient, **params: Any) -> dict[str, Any]:
+        calls.append(("molds", params))
+        return {"data": {"molds": [{"mold": "M250238-P4", "project": "M250238"}]}}
+
+    def fake_tasks(self: SchedulingApiClient, **params: Any) -> dict[str, Any]:
+        calls.append(("tasks", params))
+        return {"data": {"tasks": [{"part": "UB-08", "current_node": "CNC", "risk": "延期"}]}}
+
+    def fake_parts(self: SchedulingApiClient, **params: Any) -> dict[str, Any]:
+        calls.append(("parts", params))
+        return {"data": {"parts": [{"part": "UB-08", "status": "in_progress"}]}}
+
+    monkeypatch.setattr(SchedulingApiClient, "list_business_molds", fake_molds)
+    monkeypatch.setattr(SchedulingApiClient, "list_business_tasks", fake_tasks)
+    monkeypatch.setattr(SchedulingApiClient, "list_business_parts", fake_parts)
+
+    result = run_scheduling_query_skill(
+        base_url="http://schedule.local",
+        token="schedule-token",
+        question="M250238-P4 这套模具进度怎么样？",
+        intent="project_progress",
+        filters={"mold": "M250238-P4"},
+    )
+
+    assert calls == [
+        ("molds", {"project": None, "mold": "M250238-P4", "q": None}),
+        ("tasks", {"project": None, "mold": "M250238-P4", "q": None}),
+        ("parts", {"project": None, "mold": "M250238-P4", "q": None}),
+    ]
+    assert result["status"] == "ok"
+    assert result["intent"] == "project_progress"
+    assert result["rows"][0]["part"] == "UB-08"
+
+
+def test_agent_handles_urgent_impact_with_schedule_confirmation(monkeypatch: Any) -> None:
+    snapshot = _planner_snapshot()
+    service = AgentService(
+        _FakeSessionState(snapshot),
+        _FakeEventBus(),
+        llm=MockLLM(
+            response=LLMResponse(
+                raw_output='{"message":"ok"}',
+                parsed_text="ok",
+                tool_calls=[],
+                finish_reason="stop",
+            )
+        ),
+    )
+    captured: dict[str, Any] = {}
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.get_settings",
+        lambda: SimpleNamespace(
+            scheduling_base_url="http://schedule.local",
+            scheduling_api_token="",
+            scheduling_timeout_seconds=15.0,
+            scheduling_write_timeout_seconds=120.0,
+        ),
+    )
+
+    def fake_run_scheduling_query_skill(**kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        return {
+            "status": "ok",
+            "intent": "urgent_impact",
+            "request": {"filters": kwargs["filters"]},
+            "rows": [
+                {"order": "WO202606120002", "delayHours": 3, "resource": "CNC04", "risk": "high"}
+            ],
+            "riskLevel": "high",
+            "recommended": False,
+            "total": 1,
+            "errors": [],
+        }
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.run_scheduling_query_skill",
+        fake_run_scheduling_query_skill,
+    )
+
+    response = _run(
+        service.handle_message(
+            session_id=str(snapshot.id),
+            content="评估 WO202606120001 插单影响",
+            actor_role="production_planner",
+        )
+    )
+
+    assert response.decision == "scheduling.query.urgent_impact"
+    assert captured["intent"] == "urgent_impact"
+    message = service.session_state.snapshot.state["messages"][-1]
+    assert message["widgets"][0]["type"] == "scheduling.urgent.impact"
+    assert message["interaction"]["actionType"] == "scheduling.urgent.schedule.confirm"
+    assert message["interaction"]["riskLevel"] == "high"

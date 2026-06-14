@@ -43,6 +43,10 @@ SCHEDULING_ACTION_SKILLS = frozenset(
         _scheduling_action("formal_schedule_part"),
         _scheduling_action("formal_schedule_batch"),
         _scheduling_action("outsource_operation"),
+        _scheduling_action("apply_route_adjustment"),
+        _scheduling_action("move_gantt_item"),
+        _scheduling_action("create_exception"),
+        _scheduling_action("schedule_urgent_order"),
     }
 )
 BUYER_ACTION_SKILLS = frozenset(

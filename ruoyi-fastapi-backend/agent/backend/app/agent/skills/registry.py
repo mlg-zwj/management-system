@@ -217,6 +217,11 @@ SCHEDULING_QUERY_TOOL: dict[str, Any] = {
                         "preplan_preview",
                         "preplan_result",
                         "machine_schedule",
+                        "machine_status",
+                        "risk_summary",
+                        "exception_list",
+                        "urgent_impact",
+                        "project_progress",
                         "outsource_suggestions",
                         "outsource_suppliers",
                         "route_adjustment_preview",
@@ -224,6 +229,8 @@ SCHEDULING_QUERY_TOOL: dict[str, Any] = {
                     "description": (
                         "排产查询意图。泛查待排产工单用 list_orders；查工单零件用 order_parts；"
                         "查工序/工时/工艺路线用 part_operations；查设备/机台排程用 machine_schedule；"
+                        "查设备当前状态和当前任务用 machine_status；查运营风险、延期和负载用 risk_summary；"
+                        "查异常用 exception_list；评估紧急插单影响用 urgent_impact；查项目/模具进度用 project_progress；"
                         "生成预排产方案用 preplan_preview；读取预排产结果用 preplan_result；"
                         "查看预排产委外建议用 outsource_suggestions；查询委外候选供应商用 outsource_suppliers；"
                         "工艺调整影响预览用 route_adjustment_preview。"
@@ -239,6 +246,12 @@ SCHEDULING_QUERY_TOOL: dict[str, Any] = {
                         "machine": {"type": "string", "description": "设备、机台或资源名称。"},
                         "operation": {"type": "string", "description": "工序名称，用于查询委外候选供应商。"},
                         "targetResource": {"type": "string", "description": "工艺调整目标设备/资源。"},
+                        "project": {"type": "string", "description": "项目号。"},
+                        "date": {"type": "string", "description": "查询日期，YYYY-MM-DD。"},
+                        "dateFrom": {"type": "string", "description": "查询开始日期，YYYY-MM-DD。"},
+                        "dateTo": {"type": "string", "description": "查询结束日期，YYYY-MM-DD。"},
+                        "level": {"type": "string", "description": "异常等级或风险等级。"},
+                        "reason": {"type": "string", "description": "影响分析或确认动作的业务原因。"},
                         "keyword": {"type": "string", "description": "项目号、模具号、钢料或其他关键词。"},
                         "status": {"type": "string", "description": "排产状态，例如 pending、scheduled。"},
                     },
@@ -267,6 +280,10 @@ SCHEDULING_ACTION_TOOL: dict[str, Any] = {
                         "formal_schedule_part",
                         "formal_schedule_batch",
                         "outsource_operation",
+                        "apply_route_adjustment",
+                        "move_gantt_item",
+                        "create_exception",
+                        "schedule_urgent_order",
                     ],
                     "description": "Scheduling write action to execute after user confirmation.",
                 },

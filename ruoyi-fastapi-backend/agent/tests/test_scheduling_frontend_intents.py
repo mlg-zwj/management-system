@@ -182,7 +182,7 @@ def test_scheduling_preplan_widget_suggestions_are_merged_on_frontend() -> None:
         1,
     )[0]
     assert "const suggestions = schedulingSuggestedQuestionActions(message);" in merge_block
-    assert "for (const action of [...existing, ...suggestions])" in merge_block
+    assert "for (const action of [...existing, ...suggestions" in merge_block
     assert "seen.has(key)" in merge_block
 
 
@@ -240,6 +240,31 @@ def test_stage4_outsource_guidance_and_modal_entries_are_present() -> None:
     assert "发起模具整套委外" in next_question_block
     assert "阶段三" not in backend_source
     assert "阶段三" not in frontend_source
+
+
+def test_route_adjustment_text_opens_scheduling_modal() -> None:
+    frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    assert "function schedulingRouteAdjustmentModalIntent" in frontend_source
+    assert "schedulingRouteAdjustmentModalIntent(cleanContent)" in frontend_source
+    assert "openSchedulingRouteAdjustmentModalCard(cleanContent)" in frontend_source
+    assert 'actionType: "scheduling.route_adjustment_modal.open"' in frontend_source
+    assert 'view: "route_adjustment"' in frontend_source
+    assert 'modal: "route-adjustment"' in frontend_source
+    assert "工艺路线调整弹窗" in frontend_source
+
+
+def test_exception_handling_text_opens_exception_report_form() -> None:
+    frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    exception_block = frontend_source.split("function exceptionReportIntent", 1)[1].split(
+        "function inferExceptionType",
+        1,
+    )[0]
+    assert "异常处理" in exception_block
+    assert "处理异常" in exception_block
+    assert "exceptionReportIntent(cleanContent)" in frontend_source
+    assert "openExceptionReportCard(cleanContent)" in frontend_source
 
 
 def test_stage4_outsource_confirmation_keeps_supplier_identity() -> None:

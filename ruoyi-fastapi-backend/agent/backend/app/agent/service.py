@@ -323,6 +323,14 @@ SCHEDULING_QUERY_KEYWORDS = (
     "机台",
     "设备",
     "甘特",
+    "风险",
+    "延期",
+    "负载",
+    "异常",
+    "插单",
+    "急单",
+    "项目进度",
+    "模具进度",
     "工艺调整",
     "路线调整",
     "委外建议",
@@ -1288,6 +1296,8 @@ class AgentService:
             "scheduling.formal_schedule.confirm",
             "scheduling.batch_schedule.confirm",
             "scheduling.outsource.confirm",
+            "scheduling.urgent.schedule.confirm",
+            "scheduling.exception.create.confirm",
             "scheduling.route_adjustment.apply",
             "scheduling.gantt.move.confirm",
         }:
@@ -1739,7 +1749,10 @@ class AgentService:
         trace_id: str,
         content: str,
     ) -> AgentMessageResponse:
-        action = "outsource_operation" if self._scheduling_text_mentions_outsource(content) else "formal_schedule_part"
+        if self._scheduling_text_mentions_exception_action(content):
+            action = "create_exception"
+        else:
+            action = "outsource_operation" if self._scheduling_text_mentions_outsource(content) else "formal_schedule_part"
         action_type = self._scheduling_action_type_for_skill(action)
         values = self._scheduling_values_with_context(
             snapshot,
@@ -4831,6 +4844,8 @@ class AgentService:
         normalized = content.strip().lower()
         if not normalized:
             return False
+        if self._scheduling_text_mentions_exception_action(content):
+            return True
         if re.search(r"(正式|APS|批量).{0,8}排[产程]|排[产程].{0,8}(正式|APS|批量)", content, re.I):
             return True
         if re.search(r"(重排|重新排产|取消排产|退回排产|落库)", content, re.I):
@@ -4854,6 +4869,28 @@ class AgentService:
     def _scheduling_text_mentions_outsource(self, content: str) -> bool:
         normalized = content.lower()
         return any(keyword in normalized for keyword in ("委外", "外协", "outsource"))
+
+    def _scheduling_text_mentions_exception_action(self, content: str) -> bool:
+        normalized = content.strip().lower()
+        if not normalized:
+            return False
+        if any(keyword in normalized for keyword in ("查看", "查询", "列表", "详情", "有哪些", "多少", "list", "query")):
+            return False
+        return any(
+            keyword in normalized
+            for keyword in (
+                "异常处理",
+                "处理异常",
+                "异常上报",
+                "上报异常",
+                "报异常",
+                "登记异常",
+                "提交异常",
+                "新增异常",
+                "create exception",
+                "report exception",
+            )
+        )
 
     def _scheduling_action_values(self, payload: dict[str, Any]) -> dict[str, Any]:
         values: dict[str, Any] = {}
@@ -5110,13 +5147,32 @@ class AgentService:
             if not has_any("action", "operation", "scheduleAction"):
                 missing.append("action")
             return missing
+        if action == "create_exception":
+            if not has_any("machine", "resource", "machineId", "device"):
+                missing.append("machine")
+            return missing
+        if action == "schedule_urgent_order":
+            if not has_any("order", "orderNo", "workOrderNo"):
+                missing.append("order")
+            return missing
         if action == "move_gantt_item":
             if not has_any("ganttItemId", "gantt_item_id", "taskId", "task_id", "operationId", "operation_id"):
                 missing.append("ganttItemId/taskId/operationId")
             if not has_any("targetStart", "target_start", "start", "startTime", "start_time"):
                 missing.append("targetStart")
             return missing
-        if not has_any("order", "orderNo", "workOrderNo"):
+        order_scope_keys = ("order", "orderNo", "workOrderNo")
+        if action == "apply_route_adjustment":
+            order_scope_keys = (
+                "work_id",
+                "workId",
+                "order",
+                "orderNo",
+                "workOrderNo",
+                "gongdan_id",
+                "mo_ref",
+            )
+        if not has_any(*order_scope_keys):
             missing.append("order")
         if not has_any("part", "item", "item_id"):
             missing.append("part")
@@ -5159,6 +5215,9 @@ class AgentService:
                 "operationId",
                 "supplier",
                 "supplierId",
+                "machine",
+                "resource",
+                "reason",
                 "preplanSessionId",
                 "reference",
                 "referenceId",
@@ -5184,6 +5243,8 @@ class AgentService:
             "scheduling.formal_schedule.confirm": "formal_schedule_part",
             "scheduling.batch_schedule.confirm": "formal_schedule_batch",
             "scheduling.outsource.confirm": "outsource_operation",
+            "scheduling.urgent.schedule.confirm": "schedule_urgent_order",
+            "scheduling.exception.create.confirm": "create_exception",
             "scheduling.route_adjustment.apply": "apply_route_adjustment",
             "scheduling.gantt.move.confirm": "move_gantt_item",
         }.get(action_type, "")
@@ -5193,6 +5254,8 @@ class AgentService:
             "formal_schedule_part": "scheduling.formal_schedule.confirm",
             "formal_schedule_batch": "scheduling.batch_schedule.confirm",
             "outsource_operation": "scheduling.outsource.confirm",
+            "schedule_urgent_order": "scheduling.urgent.schedule.confirm",
+            "create_exception": "scheduling.exception.create.confirm",
             "apply_route_adjustment": "scheduling.route_adjustment.apply",
             "move_gantt_item": "scheduling.gantt.move.confirm",
         }.get(action, "scheduling.formal_schedule.confirm")
@@ -5202,6 +5265,8 @@ class AgentService:
             "formal_schedule_part": "正式排产",
             "formal_schedule_batch": "批量正式排产",
             "outsource_operation": "工序委外",
+            "schedule_urgent_order": "紧急插单",
+            "create_exception": "异常上报",
             "apply_route_adjustment": "工艺调整应用",
             "move_gantt_item": "甘特排程移动",
         }.get(action, action or "排产操作")
@@ -5219,6 +5284,8 @@ class AgentService:
         part = first_text("part", "partNo", "part_no", "item", "item_id")
         operation = first_text("operation", "operationId", "operation_id")
         supplier = first_text("supplier", "supplierId", "supplier_id")
+        machine = first_text("machine", "resource", "machineId", "device")
+        reason = first_text("reason", "exceptionReason")
         target_resource = first_text("targetResource", "target_resource", "resource", "machine")
         gantt_item = first_text("ganttItemId", "gantt_item_id", "taskId", "task_id", "operationId", "operation_id")
         target_start = first_text("targetStart", "target_start", "start", "startTime", "start_time")
@@ -5230,6 +5297,10 @@ class AgentService:
             scope_items.append(f"工序 {operation}")
         if supplier:
             scope_items.append(f"供应商 {supplier}")
+        if machine:
+            scope_items.append(f"设备 {machine}")
+        if reason:
+            scope_items.append(f"原因 {reason}")
         if target_resource:
             scope_items.append(f"目标资源 {target_resource}")
         if gantt_item:
@@ -5515,6 +5586,16 @@ class AgentService:
 
     def _infer_scheduling_query_intent(self, content: str) -> str:
         normalized = content.lower()
+        if any(keyword in content for keyword in ("风险", "延期", "负载最高", "运营情况", "优先处理")):
+            return "risk_summary"
+        if any(keyword in content for keyword in ("插单影响", "评估插单", "插单后", "紧急插单影响")):
+            return "urgent_impact"
+        if any(keyword in content for keyword in ("生产异常", "异常列表", "异常详情", "当前有哪些异常")):
+            return "exception_list"
+        if any(keyword in content for keyword in ("项目进度", "模具进度", "卡在哪里", "没加工完", "进度怎么样")):
+            return "project_progress"
+        if any(keyword in content for keyword in ("现在在加工", "当前任务", "设备状态", "空闲", "故障", "停机")):
+            return "machine_status"
         if any(keyword in content for keyword in ("工艺调整预览", "预览工艺调整", "工艺调整", "路线调整预览", "路线调整")):
             return "route_adjustment_preview"
         if "route adjustment" in normalized:
@@ -5970,6 +6051,10 @@ class AgentService:
                 or result_payload.get("success_count")
                 or result_payload.get("successCount")
             )
+            if scheduled_count in (None, ""):
+                rows = self._list_dicts(result.get("rows"))
+                total = result.get("total")
+                scheduled_count = total if isinstance(total, int) else len(rows) or None
             count_text = f"，成功 {scheduled_count} 项" if scheduled_count not in (None, "") else ""
             return f"批量正式排产已提交{count_text}{suffix}"
         if action == "outsource_operation":
@@ -5992,23 +6077,65 @@ class AgentService:
         action = str(result.get("action") or "")
         result_payload = result.get("result") if isinstance(result.get("result"), dict) else {}
         if action == "formal_schedule_batch":
+            result_rows = self._list_dicts(result.get("rows"))
+            result_total = result.get("total")
             scheduled_count = (
                 result_payload.get("scheduled_count")
                 or result_payload.get("scheduledCount")
                 or result_payload.get("success_count")
                 or result_payload.get("successCount")
-                or 0
             )
+            if scheduled_count in (None, ""):
+                scheduled_count = result_total if isinstance(result_total, int) else len(result_rows)
             request_payload = result.get("request") if isinstance(result.get("request"), dict) else {}
-            orders = request_payload.get("orders") if isinstance(request_payload.get("orders"), list) else []
-            parts = request_payload.get("parts") if isinstance(request_payload.get("parts"), list) else []
-            rows = [
-                {"target": str(item), "type": "工单"}
-                for item in orders[:20]
-            ] + [
-                {"target": str(item), "type": "零件"}
-                for item in parts[:20]
-            ]
+            orders_value = request_payload.get("orders")
+            parts_value = request_payload.get("parts")
+            orders = orders_value if isinstance(orders_value, list) else []
+            parts = parts_value if isinstance(parts_value, list) else []
+            order_count = (
+                len(orders)
+                if orders
+                else int(orders_value.get("count", 0))
+                if isinstance(orders_value, dict) and isinstance(orders_value.get("count"), int)
+                else len([row for row in result_rows if self._first_non_empty(row, "order", "orderNo", "workOrderNo")])
+            )
+            part_count = (
+                len(parts)
+                if parts
+                else int(parts_value.get("count", 0))
+                if isinstance(parts_value, dict) and isinstance(parts_value.get("count"), int)
+                else len([row for row in result_rows if self._first_non_empty(row, "part", "partNo", "item", "item_id")])
+            )
+            if result_rows:
+                rows = [
+                    {
+                        "target": str(
+                            self._first_non_empty(
+                                row,
+                                "target",
+                                "order",
+                                "orderNo",
+                                "workOrderNo",
+                                "part",
+                                "partNo",
+                                "item",
+                                "item_id",
+                            )
+                            or "-"
+                        ),
+                        "type": str(row.get("type") or ("工单" if self._first_non_empty(row, "order", "orderNo", "workOrderNo") else "零件")),
+                        **({"status": str(row.get("status"))} if row.get("status") not in (None, "") else {}),
+                    }
+                    for row in result_rows[:20]
+                ]
+            else:
+                rows = [
+                    {"target": str(item), "type": "工单"}
+                    for item in orders[:20]
+                ] + [
+                    {"target": str(item), "type": "零件"}
+                    for item in parts[:20]
+                ]
             return [
                 {
                     "id": f"scheduling-batch-result-{result.get('idempotencyKey') or self._stable_hash(result)}",
@@ -6018,8 +6145,8 @@ class AgentService:
                     "badges": ["批量排产", "已确认"],
                     "stats": [
                         {"label": "成功项", "value": scheduled_count},
-                        {"label": "工单数", "value": len(orders)},
-                        {"label": "零件数", "value": len(parts)},
+                        {"label": "工单数", "value": order_count},
+                        {"label": "零件数", "value": part_count},
                     ],
                     "sections": [
                         {
@@ -6031,7 +6158,7 @@ class AgentService:
                             "rows": rows,
                             "total": len(rows),
                             "unit": "项",
-                            "truncated": len(orders) + len(parts) > len(rows),
+                            "truncated": max(len(result_rows), len(orders) + len(parts)) > len(rows),
                             "emptyText": "排产系统未返回批量范围明细",
                         }
                     ],
@@ -6070,6 +6197,86 @@ class AgentService:
                             "unit": "项",
                             "truncated": False,
                             "emptyText": "排产系统未返回委外范围明细",
+                        }
+                    ],
+                }
+            ]
+        if action == "schedule_urgent_order":
+            request_payload = result.get("request") if isinstance(result.get("request"), dict) else {}
+            rows = self._list_dicts(result_payload.get("rows") or result.get("rows"))
+            if not rows:
+                rows = [request_payload]
+            return [
+                {
+                    "id": f"scheduling-urgent-result-{result.get('idempotencyKey') or self._stable_hash(result)}",
+                    "type": "scheduling.urgent.result",
+                    "title": "紧急插单结果",
+                    "subtitle": f"幂等键：{result.get('idempotencyKey') or '-'}",
+                    "badges": ["紧急插单", "已确认"],
+                    "stats": [
+                        {"label": "工单", "value": result_payload.get("order") or request_payload.get("order") or "-"},
+                        {"label": "结果条数", "value": len(rows)},
+                    ],
+                    "sections": [
+                        {
+                            "title": "插单范围",
+                            "columns": [
+                                {"key": "order", "label": "工单"},
+                                {"key": "status", "label": "状态"},
+                                {"key": "message", "label": "结果"},
+                            ],
+                            "rows": [
+                                {
+                                    "order": self._first_non_empty(row, "order", "orderNo", "workOrderNo") or "-",
+                                    "status": self._translate_status(self._first_non_empty(row, "status")),
+                                    "message": self._first_non_empty(row, "message", "result", "reason") or "-",
+                                }
+                                for row in rows[:20]
+                            ],
+                            "total": len(rows),
+                            "unit": "项",
+                            "truncated": len(rows) > 20,
+                            "emptyText": "排产系统未返回插单明细",
+                        }
+                    ],
+                }
+            ]
+        if action == "create_exception":
+            request_payload = result.get("request") if isinstance(result.get("request"), dict) else {}
+            rows = self._list_dicts(result_payload.get("rows") or result.get("rows"))
+            if not rows:
+                rows = [request_payload]
+            return [
+                {
+                    "id": f"scheduling-exception-result-{result.get('idempotencyKey') or self._stable_hash(result)}",
+                    "type": "scheduling.exception.result",
+                    "title": "异常上报结果",
+                    "subtitle": f"幂等键：{result.get('idempotencyKey') or '-'}",
+                    "badges": ["异常上报", "已确认"],
+                    "stats": [
+                        {"label": "设备", "value": result_payload.get("machine") or request_payload.get("machine") or "-"},
+                        {"label": "结果条数", "value": len(rows)},
+                    ],
+                    "sections": [
+                        {
+                            "title": "异常范围",
+                            "columns": [
+                                {"key": "machine", "label": "设备"},
+                                {"key": "status", "label": "状态"},
+                                {"key": "reason", "label": "原因"},
+                            ],
+                            "rows": [
+                                {
+                                    "machine": self._first_non_empty(row, "machine", "resource", "device") or "-",
+                                    "status": self._translate_status(self._first_non_empty(row, "status")),
+                                    "reason": self._first_non_empty(row, "reason", "exceptionReason", "message") or "-",
+                                }
+                                for row in rows[:20]
+                            ],
+                            "total": len(rows),
+                            "unit": "项",
+                            "truncated": len(rows) > 20,
+                            "emptyText": "排产系统未返回异常明细",
                         }
                     ],
                 }
@@ -6546,6 +6753,28 @@ class AgentService:
                 "values": values,
                 "submitLabel": "继续",
             }
+        if intent == "urgent_impact":
+            request = result.get("request") if isinstance(result.get("request"), dict) else {}
+            filters = request.get("filters") if isinstance(request.get("filters"), dict) else {}
+            values = {
+                "order": filters.get("order"),
+                "reason": filters.get("reason") or "紧急插单影响分析后确认执行",
+                "confirmed": True,
+                "idempotencyKey": f"scheduling:urgent:{self._stable_hash({'filters': filters, 'rows': self._list_dicts(result.get('rows'))[:5]})}",
+            }
+            values = {key: value for key, value in values.items() if value not in (None, "")}
+            if not values.get("order"):
+                return None
+            return {
+                "id": f"scheduling-urgent-confirm:{values['idempotencyKey']}",
+                "type": "approval",
+                "title": "确认紧急插单",
+                "message": "确认后会按当前影响分析结果提交紧急插单；未确认前不会写入排产系统。",
+                "actionType": "scheduling.urgent.schedule.confirm",
+                "riskLevel": "high",
+                "values": values,
+                "submitLabel": "确认插单",
+            }
         if intent != "preplan_preview":
             return None
         session_id = str(result.get("preplanSessionId") or "").strip()
@@ -6630,12 +6859,22 @@ class AgentService:
             "order_parts": "订单零件",
             "part_operations": "工序工时",
             "machine_schedule": "机台排程",
+            "machine_status": "设备状态",
+            "risk_summary": "排产风险总结",
+            "exception_list": "生产异常",
+            "urgent_impact": "紧急插单影响",
+            "project_progress": "项目/模具进度",
         }.get(intent, "排产查询")
         section_title = {
             "list_orders": "工单列表",
             "order_parts": "零件清单",
             "part_operations": "工序明细",
             "machine_schedule": "排程明细",
+            "machine_status": "当前和后续任务",
+            "risk_summary": "风险明细",
+            "exception_list": "异常明细",
+            "urgent_impact": "受影响范围",
+            "project_progress": "进度明细",
             "preplan_preview": "预排工序",
             "preplan_result": "预排工序",
             "outsource_suppliers": "候选供应商",
@@ -6645,7 +6884,7 @@ class AgentService:
         return [
             {
                 "id": f"scheduling-{intent}",
-                "type": f"scheduling.{intent}",
+                "type": "scheduling.urgent.impact" if intent == "urgent_impact" else f"scheduling.{intent}",
                 "title": title,
                 "subtitle": "排产系统实时只读查询",
                 "badges": ["只读", "排产"],
@@ -6816,6 +7055,28 @@ class AgentService:
                 "submitLabel": "确认应用",
                 "values": values,
             }
+        if intent == "urgent_impact":
+            rows = self._list_dicts(result.get("rows"))
+            request = result.get("request") if isinstance(result.get("request"), dict) else {}
+            filters = request.get("filters") if isinstance(request.get("filters"), dict) else {}
+            values = {
+                "order": filters.get("order"),
+                "reason": filters.get("reason") or "紧急插单影响分析后确认执行",
+                "confirmed": True,
+                "idempotencyKey": f"scheduling:urgent:{self._stable_hash({'filters': filters, 'rows': rows[:5]})}",
+            }
+            values = {key: value for key, value in values.items() if value not in (None, "")}
+            if not values.get("order"):
+                return None
+            return {
+                "type": "approval",
+                "title": "确认紧急插单",
+                "message": "确认后会按当前影响分析结果提交紧急插单；未确认前不会写入排产系统。",
+                "actionType": "scheduling.urgent.schedule.confirm",
+                "riskLevel": "high",
+                "submitLabel": "确认插单",
+                "values": values,
+            }
         if intent not in {"preplan_preview", "preplan_result"}:
             return None
         session_id = str(result.get("sessionId") or "").strip()
@@ -6984,6 +7245,47 @@ class AgentService:
                 {"key": "end", "label": "结束"},
                 {"key": "status", "label": "状态"},
             ]
+        if intent == "machine_status":
+            return [
+                {"key": "resource", "label": "设备"},
+                {"key": "order", "label": "工单"},
+                {"key": "operation", "label": "当前/后续工序"},
+                {"key": "start", "label": "开始"},
+                {"key": "end", "label": "结束"},
+                {"key": "status", "label": "状态"},
+            ]
+        if intent == "risk_summary":
+            return [
+                {"key": "title", "label": "风险"},
+                {"key": "riskLevel", "label": "等级"},
+                {"key": "resource", "label": "设备"},
+                {"key": "order", "label": "工单"},
+                {"key": "impact", "label": "影响"},
+            ]
+        if intent == "exception_list":
+            return [
+                {"key": "machine", "label": "设备"},
+                {"key": "order", "label": "工单"},
+                {"key": "level", "label": "等级"},
+                {"key": "status", "label": "状态"},
+                {"key": "reason", "label": "原因"},
+            ]
+        if intent == "urgent_impact":
+            return [
+                {"key": "order", "label": "受影响工单"},
+                {"key": "delayHours", "label": "延期小时"},
+                {"key": "resource", "label": "设备"},
+                {"key": "risk", "label": "风险"},
+                {"key": "impact", "label": "影响"},
+            ]
+        if intent == "project_progress":
+            return [
+                {"key": "part", "label": "零件"},
+                {"key": "node", "label": "当前节点"},
+                {"key": "status", "label": "状态"},
+                {"key": "risk", "label": "风险/卡点"},
+                {"key": "due", "label": "计划完成"},
+            ]
         if intent == "outsource_suppliers":
             return [
                 {"key": "supplier", "label": "供应商"},
@@ -7056,6 +7358,47 @@ class AgentService:
                 "start": self._first_non_empty(row, "start", "startdate", "start_time") or "-",
                 "end": self._first_non_empty(row, "end", "enddate", "end_time") or "-",
                 "status": self._translate_status(self._first_non_empty(row, "status")),
+            }
+        if intent == "machine_status":
+            return {
+                "resource": self._first_non_empty(row, "resource", "machine", "resource_id") or "-",
+                "order": self._first_non_empty(row, "order", "order_name", "gongdan_id", "mo_ref") or "-",
+                "operation": self._first_non_empty(row, "operation", "operation_name", "process", "task") or "-",
+                "start": self._first_non_empty(row, "start", "startdate", "start_time") or "-",
+                "end": self._first_non_empty(row, "end", "enddate", "end_time") or "-",
+                "status": self._translate_status(self._first_non_empty(row, "status")),
+            }
+        if intent == "risk_summary":
+            return {
+                "title": self._first_non_empty(row, "title", "name", "risk", "message") or "-",
+                "riskLevel": self._first_non_empty(row, "risk_level", "riskLevel", "level") or "-",
+                "resource": self._first_non_empty(row, "resource", "machine", "workcenter") or "-",
+                "order": self._first_non_empty(row, "order", "orderNo", "workOrderNo", "gongdan_id") or "-",
+                "impact": self._first_non_empty(row, "impact", "effect", "delay", "summary") or "-",
+            }
+        if intent == "exception_list":
+            return {
+                "machine": self._first_non_empty(row, "machine", "resource", "device") or "-",
+                "order": self._first_non_empty(row, "order", "orderNo", "workOrderNo", "gongdan_id") or "-",
+                "level": self._first_non_empty(row, "level", "risk_level", "severity") or "-",
+                "status": self._translate_status(self._first_non_empty(row, "status")),
+                "reason": self._first_non_empty(row, "reason", "exceptionReason", "message", "description") or "-",
+            }
+        if intent == "urgent_impact":
+            return {
+                "order": self._first_non_empty(row, "order", "orderNo", "workOrderNo", "gongdan_id") or "-",
+                "delayHours": self._first_non_empty(row, "delay_hours", "delayHours", "delay") or "-",
+                "resource": self._first_non_empty(row, "resource", "machine", "workcenter") or "-",
+                "risk": self._first_non_empty(row, "risk", "risk_level", "riskLevel") or "-",
+                "impact": self._first_non_empty(row, "impact", "effect", "message") or "-",
+            }
+        if intent == "project_progress":
+            return {
+                "part": self._first_non_empty(row, "part", "partNo", "part_code", "name") or "-",
+                "node": self._first_non_empty(row, "current_node", "currentNode", "operation", "node") or "-",
+                "status": self._translate_status(self._first_non_empty(row, "status")),
+                "risk": self._first_non_empty(row, "risk", "blocker", "warning", "message") or "-",
+                "due": self._first_non_empty(row, "due", "due_date", "planned_end", "end") or "-",
             }
         if intent == "outsource_suppliers":
             return {
