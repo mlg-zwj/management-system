@@ -44,6 +44,10 @@ import {
 } from "@/components/AiRichMessage";
 import { SupplierOrderSessionPanel } from "@/components/SupplierOrderSessionPanel";
 import {
+  useAgentNotifications,
+  type AgentNotification,
+} from "@/lib/useAgentNotifications";
+import {
   sendMessage,
   bootstrapProcurementApproval,
   confirmProcurementDesignImport,
@@ -8471,6 +8475,53 @@ export function SessionConversation({
   ) {
     return appendLocalMessage("assistant", content, meta, widgets, interaction, uiActions);
   }
+
+  // ===== Agent 通知轮询：把加工商报价/接单/催单回复同步到对话窗口 =====
+  function notificationToUiActions(notification: AgentNotification): UIAction[] {
+    const rawActions = notification.payload?.uiActions;
+    if (Array.isArray(rawActions) && rawActions.length > 0) {
+      return rawActions.filter((a): a is UIAction => {
+        if (!a || typeof a !== "object") return false;
+        const obj = a as Record<string, unknown>;
+        return typeof obj.actionType === "string" && typeof obj.title === "string";
+      }) as UIAction[];
+    }
+    // 兜底：根据通知类型构造一个查看类按钮
+    const projectNo =
+      (notification.payload?.projectNo as string | undefined) ??
+      (notification.payload?.projectId as string | undefined) ??
+      "";
+    const prompt = projectNo ? `${projectNo} 查看报价` : "查看报价";
+    return [
+      {
+        id: `notify-${notification.id}`,
+        title: "查看报价",
+        description: notification.title,
+        actionType: "chat.suggested_question.send",
+        prompt,
+        riskLevel: "low",
+      },
+    ];
+  }
+
+  function handleAgentNotifications(notifications: AgentNotification[]) {
+    notifications.forEach((n) => {
+      const content = n.message || n.title || "收到一条新通知";
+      appendLocalAssistantMessage(
+        content,
+        "系统通知",
+        undefined,
+        undefined,
+        notificationToUiActions(n),
+      );
+    });
+  }
+
+  useAgentNotifications({
+    enabled: true,
+    pollIntervalMs: 10_000,
+    onNewNotifications: handleAgentNotifications,
+  });
 
   function parsePreplanDateTime(value: string | null | undefined): Date | null {
     const text = String(value ?? "").trim();

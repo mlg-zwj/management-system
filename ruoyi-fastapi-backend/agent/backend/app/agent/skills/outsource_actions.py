@@ -15,7 +15,7 @@ ORDER_NO_RE = re.compile(r'(?<![A-Za-z0-9_.-])EO-\d+[^\s，,。.?？]*(?![A-Za-z
 
 DECISION_KEYWORDS = ("决策", "确认项目", "做决策", "确认委外", "进入匹配", "开始匹配")
 INQUIRY_KEYWORDS = ("询价", "发询价", "邀请报价")
-AWARD_KEYWORDS = ("定标", "选标", "中标", "确认下单", "下单给", "授标", "授标给")
+AWARD_KEYWORDS = ("定标", "选标", "中标", "确认下单", "下单给", "授标", "授标给", "下单", "确认订单", "选定供应商", "选定加工商")
 MATERIAL_SHIP_KEYWORDS = ("发料", "原料发货", "发原料", "物料发出", "发物料")
 PRODUCT_RECEIPT_KEYWORDS = ("确认收货", "成品收货", "到货确认", "确认到货", "收成品")
 SUPPLIER_ID_RE = re.compile(r'(?:加工方|供应商)\s*#?\s*(\d+)', re.I)
@@ -33,7 +33,7 @@ def available_outsource_action_specs() -> list[dict[str, Any]]:
         },
         {
             "name": "award_order",
-            "description": "在加工商报价后定标/选标，生成委外工单。",
+            "description": "在加工商报价后定标/选标/下单，按项目号+加工商名称匹配报价并生成项目生产工单。",
         },
         {
             "name": "material_ship",

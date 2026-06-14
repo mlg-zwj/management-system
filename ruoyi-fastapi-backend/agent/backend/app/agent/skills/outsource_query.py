@@ -152,6 +152,7 @@ SUPPORTED_INTENTS = {
     "list_projects",
     "list_match_suppliers",
     "list_mold_outsource",
+    "list_project_quotations",
 }
 
 PROJECT_NO_RE = re.compile(r'(?<![A-Za-z0-9_.-])E\d{2}-\d{4}(?![A-Za-z0-9_.-])', re.I)
@@ -199,6 +200,20 @@ MATCH_KEYWORDS = (
     "匹配",
     "可询价",
     "询价对象",
+)
+
+QUOTATION_KEYWORDS = (
+    "报价",
+    "报价结果",
+    "报价情况",
+    "查看报价",
+    "报价单",
+    "询价结果",
+    "询价回复",
+    "报价多少",
+    "多少钱",
+    "定标",
+    "比价",
 )
 
 
@@ -315,7 +330,7 @@ def build_outsource_query_request(*, question: str, query: str | None = None) ->
         filters["batchNo"] = batch_code
     elif order_code:
         filters["orderNo"] = order_code
-    elif project_no and intent == "list_match_suppliers":
+    elif project_no and intent in ("list_match_suppliers", "list_project_quotations"):
         filters["projectNo"] = project_no
     elif mold_no:
         filters["moldNo"] = mold_no
@@ -383,7 +398,7 @@ def _should_use_keyword_filter(
     query: str | None,
     filters: dict[str, Any],
 ) -> bool:
-    if intent in {"list_pending_projects", "list_projects", "list_match_suppliers", "list_mold_outsource"}:
+    if intent in {"list_pending_projects", "list_projects", "list_match_suppliers", "list_mold_outsource", "list_project_quotations"}:
         return False
     if any(filters.get(key) for key in ("batchNo", "orderNo", "moldNo", "projectNo", "statusText", "activeOnly")):
         return False
@@ -442,6 +457,8 @@ def _normalize_response(request: dict[str, Any], response: dict[str, Any]) -> di
 
     projects = _first_list(response, "projects", "entrustProjects", "pendingProjects")
     suppliers = _first_list(response, "suppliers", "matchedSuppliers")
+    quotations = _first_list(response, "quotations")
+    inquiries = _first_list(response, "inquiries")
 
     if intent in {"batch_detail", "list_batches"}:
         batch = _first_dict(response, "batch")
@@ -465,6 +482,8 @@ def _normalize_response(request: dict[str, Any], response: dict[str, Any]) -> di
         "suppliers": suppliers,
         "batches": batches,
         "items": items,
+        "quotations": quotations,
+        "inquiries": inquiries,
         "errors": [],
     }
 
@@ -488,6 +507,8 @@ def _error_result(
         "projects": [],
         "batches": [],
         "items": [],
+        "quotations": [],
+        "inquiries": [],
         "errors": errors or [],
     }
 
@@ -534,11 +555,17 @@ def _infer_intent(text: str) -> str:
         return "order_detail"
     if _has_active_outsource_semantics(text):
         return "list_active_orders"
+    if any(keyword in normalized for keyword in QUOTATION_KEYWORDS):
+        return "list_project_quotations"
     if any(keyword in normalized for keyword in PROJECT_LIST_KEYWORDS):
         return "list_projects"
+    # Generic outsourcing object keywords (委外/工单/项目/订单) default to
+    # entrust_projects list — this is the primary data source for the user.
+    if any(keyword in normalized for keyword in OUTSOURCE_LIST_OBJECT_KEYWORDS):
+        return "list_projects"
     if any(keyword in normalized for keyword in LIST_KEYWORDS):
-        return "list_orders"
-    return "list_orders"
+        return "list_projects"
+    return "list_projects"
 
 
 def _has_active_outsource_semantics(text: str) -> bool:
@@ -679,6 +706,8 @@ def _display_query(request: dict[str, Any]) -> str:
         return "全部委外项目"
     if intent == "list_match_suppliers":
         return "候选加工商"
+    if intent == "list_project_quotations":
+        return "报价结果"
     if intent == "list_mold_outsource":
         filters = request.get("filters") if isinstance(request.get("filters"), dict) else {}
         mold_no = filters.get("moldNo")

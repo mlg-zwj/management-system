@@ -7820,6 +7820,10 @@ class AgentService:
                 facts.append(f"批次 {len(batches)} 个")
             if suppliers:
                 facts.append(f"候选加工商 {len(suppliers)} 家")
+            quotations = self._list_dicts(result.get("quotations"))
+            if quotations:
+                quoted = sum(1 for q in quotations if q.get("status") == "quoted")
+                facts.append(f"报价 {quoted}/{len(quotations)} 家")
             summary = "；".join(facts) if facts else f"记录 {total_count} 条"
             return f"已查到“{query}”相关委外数据：{summary}。详情已整理到下方委外卡片。"
 
@@ -7858,6 +7862,22 @@ class AgentService:
                 )
                 + "。"
             )
+        quotations = self._list_dicts(result.get("quotations"))
+        if quotations:
+            quoted_count = sum(1 for q in quotations if q.get("status") == "quoted")
+            pending_count = len(quotations) - quoted_count
+            lines.append(
+                f"报价情况：共 {len(quotations)} 家加工商，"
+                f"已报价 {quoted_count} 家，待回复 {pending_count} 家。"
+            )
+            for q in quotations[:8]:
+                supplier = self._first_non_empty(q, "supplierName", "supplier_name") or "未返回加工方"
+                price = self._first_non_empty(q, "unitPrice", "unit_price")
+                delivery = self._first_non_empty(q, "deliveryLabel", "delivery_label")
+                status_text = self._first_non_empty(q, "statusLabel", "status") or "未知"
+                price_str = f"单价 {price}" if price else "未报价"
+                delivery_str = f"；交期 {delivery}" if delivery else ""
+                lines.append(f"- {supplier}：{price_str}{delivery_str}；{status_text}。")
         return "\n".join(lines)
 
     def _outsource_followup_message(self, result: dict[str, Any], *, structured: bool = False) -> str:
@@ -8160,10 +8180,35 @@ class AgentService:
                     ],
                 )
             )
+        quotations = self._list_dicts(result.get("quotations"))
+        if quotations:
+            sections.append(
+                self._outsource_widget_section(
+                    "报价结果",
+                    quotations,
+                    [
+                        ("supplierName", "加工方"),
+                        ("unitPrice", "单价"),
+                        ("deliveryLabel", "交期"),
+                        ("leadTimeDays", "交期天数"),
+                        ("statusLabel", "状态"),
+                        ("note", "备注"),
+                    ],
+                )
+            )
         if not sections:
             return []
         total = result.get("total")
         total_count = total if isinstance(total, int) else sum(len(section["rows"]) for section in sections)
+        stats = [
+            {"label": "项目", "value": len(projects)},
+            {"label": "工单", "value": len(orders)},
+            {"label": "批次", "value": len(batches)},
+            {"label": "加工商", "value": len(suppliers)},
+        ]
+        if quotations:
+            quoted = sum(1 for q in quotations if q.get("status") == "quoted")
+            stats.append({"label": "已报价", "value": f"{quoted}/{len(quotations)}"})
         return [
             {
                 "id": f"outsource-query-{result.get('intent') or 'read'}",
@@ -8171,12 +8216,7 @@ class AgentService:
                 "title": str(result.get("query") or "委外查询"),
                 "subtitle": "ERP 实时只读查询",
                 "badges": ["只读", "委外主管"],
-                "stats": [
-                    {"label": "项目", "value": len(projects)},
-                    {"label": "工单", "value": len(orders)},
-                    {"label": "批次", "value": len(batches)},
-                    {"label": "加工商", "value": len(suppliers)},
-                ],
+                "stats": stats,
                 "sections": sections,
                 "total": total_count,
             }

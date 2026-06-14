@@ -786,7 +786,179 @@ class InquiryService:
             except Exception as e:
                 logger.warning(f'[报价通知] 推送给采购主管失败: {e}')
         await db.refresh(quote)
+        if inquiry:
+            try:
+                await InquiryService._notify_outsource_ai_quote_submitted(
+                    db,
+                    inquiry=inquiry,
+                    invitation=invitation,
+                    quote=quote,
+                    unit_price=data.unit_price,
+                )
+            except Exception as e:
+                logger.warning(f'[outsource-ai] 报价推送到委外 AI 失败: {e}')
+            # 同时在本地 entrust_agent_notifications 表写入通知，
+            # 供 Agent 前端轮询拉取并渲染到 AI 对话窗口
+            try:
+                await InquiryService._create_agent_notification_for_quote(
+                    db,
+                    inquiry=inquiry,
+                    invitation=invitation,
+                    quote=quote,
+                    unit_price=data.unit_price,
+                )
+            except Exception as e:
+                logger.warning(f'[outsource-ai] 写入 Agent 通知失败: {e}')
         return QuoteResponse.model_validate(quote)
+
+    @staticmethod
+    async def _notify_outsource_ai_quote_submitted(
+        db: AsyncSession,
+        *,
+        inquiry: EntrustOutsourceRequest,
+        invitation: EntrustInvitation,
+        quote: EntrustQuotation,
+        unit_price,
+    ) -> None:
+        from module_ai.service.outsource_ai_adapter import OutsourceAiAdapter
+
+        project = None
+        if inquiry.project_id:
+            project = (await db.execute(
+                select(EntrustProject).where(EntrustProject.id == inquiry.project_id)
+            )).scalar_one_or_none()
+        supplier = (await db.execute(
+            select(EntrustSupplier).where(EntrustSupplier.id == invitation.supplier_id)
+        )).scalar_one_or_none()
+        delivery_label = await InquiryService._format_delivery_date_label(db, inquiry)
+        payload = OutsourceAiAdapter.build_quote_notification_payload(
+            quotation_id=int(quote.id),
+            invitation_id=int(invitation.id),
+            inquiry_id=int(inquiry.id),
+            project_id=int(inquiry.project_id) if inquiry.project_id else None,
+            project_no=project.project_no if project else None,
+            project_name=project.name if project else None,
+            supplier_id=int(invitation.supplier_id),
+            supplier_name=supplier.name if supplier else None,
+            unit_price=unit_price if unit_price is not None else quote.unit_price,
+            delivery_label=delivery_label if delivery_label != '未设置' else None,
+            quoted_at=quote.submitted_at,
+        )
+        await OutsourceAiAdapter.notify_quote_submitted(payload)
+
+    @staticmethod
+    async def _create_agent_notification_for_quote(
+        db: AsyncSession,
+        *,
+        inquiry: EntrustOutsourceRequest,
+        invitation: EntrustInvitation,
+        quote: EntrustQuotation,
+        unit_price,
+    ) -> None:
+        """报价提交后，为询价创建者 + 所有采购主管写入 Agent 通知记录。
+
+        通知会被 Agent 前端轮询拉取并渲染到 AI 对话窗口，让采购人员看到
+        「XX 加工商已报价」系统消息 + 下一步快捷按钮。
+        """
+        from module_ai.service.agent_notification_service import AgentNotificationService
+        from module_admin.entity.do.user_do import SysUser, SysUserRole, SysRole
+
+        project = None
+        if inquiry.project_id:
+            project = (await db.execute(
+                select(EntrustProject).where(EntrustProject.id == inquiry.project_id)
+            )).scalar_one_or_none()
+        supplier = (await db.execute(
+            select(EntrustSupplier).where(EntrustSupplier.id == invitation.supplier_id)
+        )).scalar_one_or_none()
+        delivery_label = await InquiryService._format_delivery_date_label(db, inquiry)
+        supplier_name = supplier.name if supplier else f'加工商#{invitation.supplier_id}'
+        project_no = project.project_no if project else None
+        unit_price_label = f'¥{unit_price}' if unit_price is not None else '未填写'
+
+        # 拉取所有采购主管 user_id
+        manager_uids: list[int] = []
+        try:
+            rows = (await db.execute(
+                select(SysUser.user_id)
+                .join(SysUserRole, SysUser.user_id == SysUserRole.user_id)
+                .join(SysRole, SysUserRole.role_id == SysRole.role_id)
+                .where(
+                    SysRole.role_key == 'purchase_manager',
+                    SysUser.status == '0',
+                    SysUser.del_flag == '0',
+                )
+            )).scalars().all()
+            manager_uids = [int(u) for u in rows if u]
+        except Exception as e:
+            logger.warning(f'[agent-notify] 拉取采购主管失败: {e}')
+
+        # 目标用户：询价创建者 + 所有采购主管（去重）
+        creator_id = int(inquiry.created_by) if inquiry.created_by else 0
+        target_user_ids = sorted({uid for uid in ([creator_id] + manager_uids) if uid})
+        if not target_user_ids:
+            logger.warning(
+                f'[agent-notify] inquiry={inquiry.id} 无目标用户（无创建者、无采购主管），跳过'
+            )
+            return
+
+        # 统一 payload（含 uiActions，供 Agent 前端渲染快捷按钮）
+        prompt = f'{project_no} 查看报价' if project_no else '查看报价'
+        payload = {
+            'quotationId': int(quote.id),
+            'invitationId': int(invitation.id),
+            'inquiryId': int(inquiry.id),
+            'projectId': int(inquiry.project_id) if inquiry.project_id else None,
+            'projectNo': project_no,
+            'projectName': project.name if project else None,
+            'supplierId': int(invitation.supplier_id) if invitation.supplier_id else None,
+            'supplierName': supplier_name,
+            'unitPrice': float(unit_price) if unit_price is not None else None,
+            'deliveryDate': delivery_label if delivery_label != '未设置' else None,
+            'quotedAt': quote.submitted_at.isoformat() if quote.submitted_at else None,
+            'uiActions': [
+                {
+                    'id': f'view-quote-{quote.id}',
+                    'title': f'查看 {supplier_name} 报价',
+                    'description': '查看完整报价详情并定标',
+                    'actionType': 'chat.suggested_question.send',
+                    'prompt': prompt,
+                    'riskLevel': 'low',
+                },
+            ],
+        }
+        title = f'加工商 {supplier_name} 已提交报价'
+        message = (
+            f'项目 {project_no or "未关联"} 收到 {supplier_name} 的报价：'
+            f'单价 {unit_price_label}'
+            + (f'，交期 {delivery_label}' if delivery_label != '未设置' else '')
+            + '。点击下方按钮查看完整报价。'
+        )
+
+        for uid in target_user_ids:
+            try:
+                await AgentNotificationService.create_notification(
+                    db,
+                    target_user_id=uid,
+                    supplier_id=int(invitation.supplier_id) if invitation.supplier_id else None,
+                    supplier_name=supplier_name,
+                    notification_type='quotation_submitted',
+                    title=title,
+                    message=message,
+                    payload=payload,
+                )
+            except Exception as e:
+                logger.warning(f'[agent-notify] 写入 user={uid} 通知失败: {e}')
+
+        try:
+            await db.commit()
+        except Exception as e:
+            logger.warning(f'[agent-notify] 通知 commit 失败: {e}')
+
+        logger.info(
+            f'[agent-notify] 报价通知已写入 {len(target_user_ids)} 个用户 '
+            f'(inquiry={inquiry.id}, supplier={supplier_name})'
+        )
 
     @staticmethod
     async def decline_invitation(db: AsyncSession, invitation_id: int, data: QuoteDecline):

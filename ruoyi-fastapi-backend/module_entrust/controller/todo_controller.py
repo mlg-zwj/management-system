@@ -61,7 +61,7 @@ async def get_todo_list(
         page_num=page_num,
         page_size=page_size,
     )
-    return ResponseUtil.success(data=result['rows'], total=result['total'])
+    return ResponseUtil.success(rows=result['rows'], dict_content={'total': result['total']})
 
 
 @todo_controller.get(
