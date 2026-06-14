@@ -364,7 +364,6 @@ import request from "@/utils/request";
 const route = useRoute();
 const router = useRouter();
 const frameRef = ref(null);
-const reloadNonce = ref(Date.now());
 
 function resolveCaiGouBaseUrl() {
   const configuredUrl = String(import.meta.env.VITE_CAIGOU_WEB_URL || "").trim();
@@ -905,12 +904,8 @@ const showWarehouseNoticePanel = computed(() => roleResidentQuery.value.roleResi
 const agentUrl = computed(() => {
   const url = new URL(`${agentBaseUrl}/chat`);
   url.searchParams.set("embedded", "erp");
-  if (handoffTicket.value) {
-    url.searchParams.set("handoff", handoffTicket.value);
-  }
   appendRoleResidentQuery(url);
   appendSchedulingContextQuery(url);
-  url.searchParams.set("_reload", String(reloadNonce.value));
   return url.toString();
 });
 
