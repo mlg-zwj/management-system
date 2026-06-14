@@ -10474,7 +10474,8 @@ export function SessionConversation({
       view !== "machine_schedule" &&
       view !== "outsource_batch" &&
       view !== "exception_report" &&
-      view !== "urgent_order"
+      view !== "urgent_order" &&
+      view !== "route_adjustment"
     ) {
       appendLocalAssistantMessage("暂不支持这个排产视图。", "排产查看");
       return;
@@ -10489,7 +10490,9 @@ export function SessionConversation({
             ? "异常上报"
             : view === "urgent_order"
               ? "紧急插单"
-              : "批次委外");
+              : view === "route_adjustment"
+                ? "工艺路线调整"
+                : "批次委外");
     const query = getRecord(values.query) ?? {};
     if (typeof window !== "undefined" && window.parent && window.parent !== window) {
       window.parent.postMessage(
