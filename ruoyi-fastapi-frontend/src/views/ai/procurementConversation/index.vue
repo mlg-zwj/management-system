@@ -888,6 +888,10 @@ const schedulingViewRoutes = {
     title: "紧急插单",
     path: "/scheduling-embed/urgent-order",
   },
+  route_adjustment: {
+    title: "工艺路线调整",
+    path: "/scheduling-embed/route-adjustment",
+  },
 };
 const roleActionList = computed(() => roleActionProfiles[roleResidentQuery.value.roleResident] || []);
 const pageTitle = computed(() => roleResidentQuery.value.roleTitle || "采购 AI 会话");
@@ -1699,6 +1703,11 @@ function openAgentSchedulingView(payload) {
     openAgentUrgentOrderDialog(query);
     return;
   }
+  if (view === "route_adjustment") {
+    query.modal = query.modal || "route-adjustment";
+    query.modal_only = query.modal_only || "1";
+    query.autoOpen = query.autoOpen || "1";
+  }
   if (view === "gantt" || view === "machine_schedule") {
     query.readOnly = "1";
   }
@@ -1733,8 +1742,8 @@ function openAgentSchedulingView(payload) {
     title: String(payload.title || routeConfig.title),
     url: new URL(resolved.href, window.location.origin).toString(),
     variant: view,
-    width: view === "exception_report" ? "1260px" : "",
-    modalOnly: view === "outsource_batch" || view === "exception_report" || view === "urgent_order",
+    width: view === "route_adjustment" ? "1280px" : view === "exception_report" ? "1260px" : "",
+    modalOnly: view === "outsource_batch" || view === "exception_report" || view === "urgent_order" || view === "route_adjustment",
     loading: true,
   };
 }

@@ -324,6 +324,16 @@ def _normalize_payload(action: str, payload: dict[str, Any]) -> dict[str, Any]:
         if work_id:
             normalized["work_id"] = work_id
             normalized.setdefault("workId", work_id)
+        if "actions" not in normalized and (normalized.get("operation") or normalized.get("targetResource") or normalized.get("operationId")):
+            action_item: dict[str, Any] = {
+                "operation": normalized.get("operation") or normalized.get("operationId") or normalized.get("operation_id") or normalized.get("process"),
+                "targetResource": normalized.get("targetResource") or normalized.get("target_resource") or normalized.get("targetMachine"),
+            }
+            if normalized.get("part") or normalized.get("item"):
+                action_item["part"] = normalized.get("part") or normalized.get("item")
+            if normalized.get("resource") or normalized.get("machine"):
+                action_item["resource"] = normalized.get("resource") or normalized.get("machine")
+            normalized["actions"] = [action_item]
     return normalized
 
 

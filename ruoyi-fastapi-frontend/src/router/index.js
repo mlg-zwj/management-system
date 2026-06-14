@@ -276,6 +276,13 @@ export const constantRoutes = [
     meta: { title: '紧急插单', noCache: true }
   },
   {
+    path: '/scheduling-embed/route-adjustment',
+    component: () => import('@/views/scheduling/center/RouteAdjustment.vue'),
+    name: 'SchedulingRouteAdjustmentEmbed',
+    hidden: true,
+    meta: { title: '工艺路线调整', noCache: true }
+  },
+  {
     path: '/scheduling',
     component: Layout,
     hidden: true,

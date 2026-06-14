@@ -207,6 +207,14 @@ def _dispatch_query(client: SchedulingApiClient, request: dict[str, Any]) -> dic
                 "message": "请先补充工单号后再预览工艺路线调整。",
                 "status": "invalid_request",
             }
+        
+        if not payload.get("actions") and not payload.get("operation") and not payload.get("route"):
+            return {
+                "error": "actions is required",
+                "message": "请补充需要调整的具体工序（例如热处理）和目标资源（例如 HT-02）后再预览工艺路线调整。",
+                "status": "invalid_request",
+            }
+
         payload["work_id"] = work_id
         payload.setdefault("workId", work_id)
         return client.preview_route_adjustment(payload)
@@ -493,12 +501,24 @@ def _route_adjustment_payload(filters: dict[str, Any]) -> dict[str, Any]:
         "routeId",
         "route_id",
         "reason",
+        "actions",
     )
-    return {
+    payload = {
         key: filters.get(key)
         for key in allowed_keys
         if filters.get(key) not in (None, "")
     }
+    if "actions" not in payload and (payload.get("operation") or payload.get("targetResource")):
+        action_item: dict[str, Any] = {
+            "operation": payload.get("operation"),
+            "targetResource": payload.get("targetResource") or payload.get("target_resource") or payload.get("targetMachine"),
+        }
+        if payload.get("part"):
+            action_item["part"] = payload.get("part")
+        if payload.get("resource") or payload.get("machine"):
+            action_item["resource"] = payload.get("resource") or payload.get("machine")
+        payload["actions"] = [action_item]
+    return payload
 
 
 def _risk_summary_params(filters: dict[str, Any]) -> dict[str, Any]:

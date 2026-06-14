@@ -494,6 +494,7 @@ const historyRows = ref([])
 const preview = ref(null)
 const requestedWorkId = computed(() => normalizeQueryValue(route.query.work_id) || '')
 const requestedOrderId = computed(() => normalizeQueryValue(route.query.order) || '')
+const isAgentModalOnly = computed(() => normalizeQueryValue(route.query.fromAgent) === '1' && normalizeQueryValue(route.query.modal_only) === '1')
 const effectiveListQuery = computed(() => query.value || '')
 
 const pagination = reactive({
@@ -1025,7 +1026,11 @@ async function loadWorkOrders({ keepSelection = true } = {}) {
       hasRequested
         ? requestedWorkId.value
         : exactQueryMatch?.work_id ||
-          (keepSelection && hasSelected ? selectedWorkId.value : workOrders.value[0]?.work_id || '')
+          (keepSelection && hasSelected
+            ? selectedWorkId.value
+            : isAgentModalOnly.value
+              ? ''
+              : workOrders.value[0]?.work_id || '')
 
     if (nextWorkId && nextWorkId !== selectedWorkId.value) {
       await selectWorkOrder(nextWorkId, { syncRoute: false })
