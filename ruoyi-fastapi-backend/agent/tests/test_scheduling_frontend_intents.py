@@ -242,6 +242,19 @@ def test_stage4_outsource_guidance_and_modal_entries_are_present() -> None:
     assert "阶段三" not in frontend_source
 
 
+def test_exception_handling_text_opens_exception_report_form() -> None:
+    frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    exception_block = frontend_source.split("function exceptionReportIntent", 1)[1].split(
+        "function inferExceptionType",
+        1,
+    )[0]
+    assert "异常处理" in exception_block
+    assert "处理异常" in exception_block
+    assert "exceptionReportIntent(cleanContent)" in frontend_source
+    assert "openExceptionReportCard(cleanContent)" in frontend_source
+
+
 def test_stage4_outsource_confirmation_keeps_supplier_identity() -> None:
     backend_source = BACKEND_SERVICE.read_text(encoding="utf-8")
     frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")

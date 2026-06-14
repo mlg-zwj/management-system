@@ -1124,7 +1124,7 @@ function exceptionReportIntent(content: string) {
   if (!text) {
     return false;
   }
-  return /(异常上报|上报异常|报异常|登记异常|提交异常|新增异常)/.test(text);
+  return /(异常处理|处理异常|异常上报|上报异常|报异常|登记异常|提交异常|新增异常)/.test(text);
 }
 
 function inferExceptionType(content: string) {
@@ -7999,6 +7999,29 @@ export function SessionConversation({
     return new Intl.DateTimeFormat("zh-CN", options).format(date).replace(/\//g, "-");
   }
 
+  function formatPreplanFullMinute(value: string | null | undefined) {
+    const text = String(value ?? "").trim();
+    if (!text || text === "-") {
+      return "-";
+    }
+    const date = parsePreplanDateTime(text);
+    if (!date) {
+      const match = text.replace("T", " ").match(/^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})/);
+      return match ? `${match[1]} ${match[2]}` : text.replace("T", " ").replace(/([+-]\d{2}:?\d{2}|Z)$/i, "").trim();
+    }
+    return new Intl.DateTimeFormat("zh-CN", {
+      timeZone: "Asia/Shanghai",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    })
+      .format(date)
+      .replace(/\//g, "-");
+  }
+
   function formatPreplanTimeRange(start: string | null | undefined, end: string | null | undefined) {
     const startText = formatPreplanDateTime(start);
     const endText = formatPreplanDateTime(end);
@@ -8071,6 +8094,8 @@ export function SessionConversation({
     const outsourceDisplayRows = result.outsourceRows.slice(0, 10).map((row) => ({
       ...row,
       supplierSummary,
+      windowStart: formatPreplanFullMinute(row.windowStart),
+      windowEnd: formatPreplanFullMinute(row.windowEnd),
       window: row.window.includes("~")
         ? formatPreplanTimeRange(...(row.window.split("~").map((item) => item.trim()) as [string, string]))
         : formatPreplanDateTime(row.window),
@@ -8131,7 +8156,8 @@ export function SessionConversation({
           columns: [
             { key: "target", label: "目标" },
             { key: "resource", label: "设备/资源" },
-            { key: "window", label: "目标时间窗" },
+            { key: "windowStart", label: "开始时间" },
+            { key: "windowEnd", label: "结束时间" },
             { key: "supplierSummary", label: "候选供应商" },
             { key: "delayBefore", label: "委外前延期(h)" },
             { key: "delayAfter", label: "委外后延期(h)" },
@@ -10678,13 +10704,16 @@ export function SessionConversation({
           columns: [
             { key: "target", label: "目标" },
             { key: "resource", label: "设备/资源" },
-            { key: "window", label: "目标时间窗" },
+            { key: "windowStart", label: "开始时间" },
+            { key: "windowEnd", label: "结束时间" },
             { key: "reason", label: "建议原因" },
             { key: "choiceReason", label: "人工原因" },
           ],
           rows: effectiveSelectedRows.map((row) => ({
             target: row.target ?? "-",
             resource: row.resource ?? "-",
+            windowStart: formatPreplanFullMinute(getString(row.windowStart) ?? getString(row.start)),
+            windowEnd: formatPreplanFullMinute(getString(row.windowEnd) ?? getString(row.end)),
             window: row.window ?? "-",
             reason: row.reason ?? "-",
             choiceReason: reason,

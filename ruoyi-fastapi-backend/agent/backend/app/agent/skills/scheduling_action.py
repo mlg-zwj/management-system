@@ -310,6 +310,20 @@ def _normalize_payload(action: str, payload: dict[str, Any]) -> dict[str, Any]:
         )
     if action in {"formal_schedule_part", "formal_schedule_batch"} and "action" not in normalized:
         normalized["action"] = normalized.get("scheduleAction") or normalized.get("operation") or "run"
+    if action == "apply_route_adjustment":
+        work_id = str(
+            normalized.get("work_id")
+            or normalized.get("workId")
+            or normalized.get("order")
+            or normalized.get("orderNo")
+            or normalized.get("workOrderNo")
+            or normalized.get("gongdan_id")
+            or normalized.get("mo_ref")
+            or ""
+        ).strip()
+        if work_id:
+            normalized["work_id"] = work_id
+            normalized.setdefault("workId", work_id)
     return normalized
 
 

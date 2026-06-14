@@ -1163,13 +1163,33 @@ def test_run_scheduling_query_skill_previews_route_adjustment(monkeypatch: Any) 
         },
     )
 
-    assert captured["payload"]["order"] == "WO202606110001"
+    assert captured["payload"]["work_id"] == "WO202606110001"
     assert captured["payload"]["part"] == "M250238-P4-UB-07"
     assert captured["payload"]["operation"] == "热处理"
     assert captured["payload"]["targetResource"] == "HT-02"
     assert result["status"] == "ok"
     assert result["intent"] == "route_adjustment_preview"
     assert result["rows"][0]["impact"] == "预计提前 2 小时"
+
+
+def test_route_adjustment_preview_requires_work_id_before_api_call(monkeypatch: Any) -> None:
+    def fake_preview_route_adjustment(self: SchedulingApiClient, payload: dict[str, Any]) -> dict[str, Any]:
+        raise AssertionError("route adjustment preview without work_id must not call scheduling API")
+
+    monkeypatch.setattr(SchedulingApiClient, "preview_route_adjustment", fake_preview_route_adjustment)
+
+    result = run_scheduling_query_skill(
+        base_url="http://schedule.local",
+        token="schedule-token",
+        question="工艺路线调整",
+        intent="route_adjustment_preview",
+        filters={},
+    )
+
+    assert result["status"] == "invalid_request"
+    assert result["intent"] == "route_adjustment_preview"
+    assert "工单号" in result["message"]
+    assert "work_id is required" not in result["message"]
 
 
 def test_agent_handles_route_adjustment_preview_with_apply_interaction(monkeypatch: Any) -> None:

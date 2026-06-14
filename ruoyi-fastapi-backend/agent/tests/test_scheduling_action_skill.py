@@ -309,11 +309,15 @@ def test_scheduling_action_confirmed_dispatches_to_write_client(
         payload={**payload, "confirmed": True, "idempotencyKey": idempotency_key},
     )
 
+    expected_payload = dict(payload)
+    if action == "apply_route_adjustment":
+        expected_payload["work_id"] = "WO202606110001"
+        expected_payload["workId"] = "WO202606110001"
     assert captured == [
         {
             "base_url": "http://schedule.local",
             "token": "schedule-token",
-            "payload": payload,
+            "payload": expected_payload,
             "idempotency_key": idempotency_key,
         }
     ]
@@ -465,6 +469,58 @@ def test_agent_scheduling_interaction_unconfirmed_returns_confirmation_card(
     pending = service.session_state.snapshot.state["scheduling_pending_confirmation"]
     assert pending["action"] == "formal_schedule_part"
     assert pending["idempotencyKey"] == "schedule:formal:WO202606110001:M250238-P4-UB-07"
+
+
+def test_route_adjustment_action_normalizes_order_to_work_id(monkeypatch: Any) -> None:
+    module = _scheduling_action_module()
+    captured: dict[str, Any] = {}
+
+    def fake_apply_route_adjustment(
+        self: SchedulingApiClient,
+        payload: dict[str, Any],
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        captured["payload"] = payload
+        captured["idempotency_key"] = idempotency_key
+        return {"status": "ok", "rows": [{"applied": True}]}
+
+    monkeypatch.setattr(SchedulingApiClient, "apply_route_adjustment", fake_apply_route_adjustment)
+
+    result = module.run_scheduling_action_skill(
+        action="apply_route_adjustment",
+        base_url="http://schedule.local",
+        token="schedule-token",
+        confirmed=True,
+        idempotency_key="schedule:route:WO202606110001:OP-1:HT-02",
+        payload={
+            "order": "WO202606110001",
+            "part": "M250238-P4-UB-07",
+            "operationId": "OP-1",
+            "targetResource": "HT-02",
+        },
+    )
+
+    assert result["status"] == "ok"
+    assert captured["payload"]["work_id"] == "WO202606110001"
+    assert captured["payload"]["operationId"] == "OP-1"
+    assert captured["payload"]["targetResource"] == "HT-02"
+
+
+def test_route_adjustment_scope_accepts_work_id_alias() -> None:
+    snapshot = _planner_snapshot()
+    service = AgentService(_FakeSessionState(snapshot), _FakeEventBus())
+
+    missing = service._scheduling_missing_action_scope(
+        "apply_route_adjustment",
+        {
+            "work_id": "WO202606110001",
+            "part": "M250238-P4-UB-07",
+            "operation": "热处理",
+            "targetResource": "HT-02",
+        },
+    )
+
+    assert missing == []
 
 
 def test_agent_direct_formal_schedule_text_returns_confirmation_card_without_preplan(
@@ -661,6 +717,65 @@ def test_agent_confirmed_batch_schedule_pending_scope_fetches_orders(
     assert captured["payload"]["action"] == "run"
     assert captured["payload"]["idempotencyKey"] == "schedule:batch:pending"
     assert captured["idempotency_key"] == "schedule:batch:pending"
+
+
+def test_agent_batch_schedule_widget_uses_normalized_rows_and_summary(monkeypatch: Any) -> None:
+    snapshot = _planner_snapshot()
+    event_bus = _FakeEventBus()
+    service = AgentService(_FakeSessionState(snapshot), event_bus)
+
+    monkeypatch.setattr(
+        "backend.app.agent.service.get_settings",
+        lambda: SimpleNamespace(
+            scheduling_base_url="http://schedule.local",
+            scheduling_api_token="schedule-token",
+            scheduling_timeout_seconds=15.0,
+            scheduling_write_timeout_seconds=180.0,
+        ),
+    )
+
+    def fake_action(**kwargs: Any) -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "action": "formal_schedule_batch",
+            "idempotencyKey": kwargs["payload"]["idempotencyKey"],
+            "request": {"orders": {"count": 2, "hash": "orders-hash"}},
+            "rows": [
+                {"order": "WO202606120001", "status": "scheduled"},
+                {"order": "WO202606120002", "status": "scheduled"},
+            ],
+            "total": 2,
+            "raw": {"status": "ok"},
+            "errors": [],
+        }
+
+    monkeypatch.setattr("backend.app.agent.service.run_scheduling_action_skill", fake_action, raising=False)
+
+    response = _run(
+        service.submit_scheduling_interaction(
+            snapshot=snapshot,
+            trace_id="trace-batch-widget-normalized",
+            payload={
+                "actionType": "scheduling.batch_schedule.confirm",
+                "confirmed": True,
+                "values": {
+                    "orders": ["WO202606120001", "WO202606120002"],
+                    "action": "run",
+                    "idempotencyKey": "schedule:batch:normalized",
+                },
+            },
+        )
+    )
+
+    assert response.decision == "scheduling.action.formal_schedule_batch"
+    assistant_events = [event for event in event_bus.events if event.type == "message.assistant.created"]
+    widget = assistant_events[-1].payload["widgets"][0]
+    assert widget["stats"][0]["value"] == 2
+    assert widget["stats"][1]["value"] == 2
+    assert widget["sections"][0]["rows"] == [
+        {"target": "WO202606120001", "type": "工单", "status": "scheduled"},
+        {"target": "WO202606120002", "type": "工单", "status": "scheduled"},
+    ]
 
 
 def test_agent_preplan_selection_can_start_formal_schedule_confirmation(
@@ -875,3 +990,27 @@ def test_agent_exception_interaction_confirmed_dispatches_action(monkeypatch: An
     assert captured["idempotency_key"] == "schedule:exception:CNC04:20260613"
     assistant_events = [event for event in event_bus.events if event.type == "message.assistant.created"]
     assert assistant_events[-1].payload["widgets"][0]["type"] == "scheduling.exception.result"
+
+
+def test_production_planner_exception_handling_text_does_not_query_orders(monkeypatch: Any) -> None:
+    snapshot = _planner_snapshot()
+    event_bus = _FakeEventBus()
+    service = AgentService(_FakeSessionState(snapshot), event_bus)
+
+    def fake_query(**kwargs: Any) -> dict[str, Any]:
+        raise AssertionError("异常处理 should not fall back to order query")
+
+    monkeypatch.setattr("backend.app.agent.service.run_scheduling_query_skill", fake_query, raising=False)
+
+    response = _run(
+        service.handle_message(
+            session_id=str(snapshot.id),
+            content="异常处理",
+            trace_id="trace-exception-text",
+            actor_role="production_planner",
+        )
+    )
+
+    assert response.decision == "scheduling.action.create_exception.missing_scope"
+    assistant_events = [event for event in event_bus.events if event.type == "message.assistant.created"]
+    assert "machine" in assistant_events[-1].payload["content"]

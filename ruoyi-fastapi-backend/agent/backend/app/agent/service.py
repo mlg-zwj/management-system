@@ -1749,7 +1749,10 @@ class AgentService:
         trace_id: str,
         content: str,
     ) -> AgentMessageResponse:
-        action = "outsource_operation" if self._scheduling_text_mentions_outsource(content) else "formal_schedule_part"
+        if self._scheduling_text_mentions_exception_action(content):
+            action = "create_exception"
+        else:
+            action = "outsource_operation" if self._scheduling_text_mentions_outsource(content) else "formal_schedule_part"
         action_type = self._scheduling_action_type_for_skill(action)
         values = self._scheduling_values_with_context(
             snapshot,
@@ -4841,6 +4844,8 @@ class AgentService:
         normalized = content.strip().lower()
         if not normalized:
             return False
+        if self._scheduling_text_mentions_exception_action(content):
+            return True
         if re.search(r"(正式|APS|批量).{0,8}排[产程]|排[产程].{0,8}(正式|APS|批量)", content, re.I):
             return True
         if re.search(r"(重排|重新排产|取消排产|退回排产|落库)", content, re.I):
@@ -4864,6 +4869,28 @@ class AgentService:
     def _scheduling_text_mentions_outsource(self, content: str) -> bool:
         normalized = content.lower()
         return any(keyword in normalized for keyword in ("委外", "外协", "outsource"))
+
+    def _scheduling_text_mentions_exception_action(self, content: str) -> bool:
+        normalized = content.strip().lower()
+        if not normalized:
+            return False
+        if any(keyword in normalized for keyword in ("查看", "查询", "列表", "详情", "有哪些", "多少", "list", "query")):
+            return False
+        return any(
+            keyword in normalized
+            for keyword in (
+                "异常处理",
+                "处理异常",
+                "异常上报",
+                "上报异常",
+                "报异常",
+                "登记异常",
+                "提交异常",
+                "新增异常",
+                "create exception",
+                "report exception",
+            )
+        )
 
     def _scheduling_action_values(self, payload: dict[str, Any]) -> dict[str, Any]:
         values: dict[str, Any] = {}
@@ -5134,7 +5161,18 @@ class AgentService:
             if not has_any("targetStart", "target_start", "start", "startTime", "start_time"):
                 missing.append("targetStart")
             return missing
-        if not has_any("order", "orderNo", "workOrderNo"):
+        order_scope_keys = ("order", "orderNo", "workOrderNo")
+        if action == "apply_route_adjustment":
+            order_scope_keys = (
+                "work_id",
+                "workId",
+                "order",
+                "orderNo",
+                "workOrderNo",
+                "gongdan_id",
+                "mo_ref",
+            )
+        if not has_any(*order_scope_keys):
             missing.append("order")
         if not has_any("part", "item", "item_id"):
             missing.append("part")
@@ -6013,6 +6051,10 @@ class AgentService:
                 or result_payload.get("success_count")
                 or result_payload.get("successCount")
             )
+            if scheduled_count in (None, ""):
+                rows = self._list_dicts(result.get("rows"))
+                total = result.get("total")
+                scheduled_count = total if isinstance(total, int) else len(rows) or None
             count_text = f"，成功 {scheduled_count} 项" if scheduled_count not in (None, "") else ""
             return f"批量正式排产已提交{count_text}{suffix}"
         if action == "outsource_operation":
@@ -6035,23 +6077,65 @@ class AgentService:
         action = str(result.get("action") or "")
         result_payload = result.get("result") if isinstance(result.get("result"), dict) else {}
         if action == "formal_schedule_batch":
+            result_rows = self._list_dicts(result.get("rows"))
+            result_total = result.get("total")
             scheduled_count = (
                 result_payload.get("scheduled_count")
                 or result_payload.get("scheduledCount")
                 or result_payload.get("success_count")
                 or result_payload.get("successCount")
-                or 0
             )
+            if scheduled_count in (None, ""):
+                scheduled_count = result_total if isinstance(result_total, int) else len(result_rows)
             request_payload = result.get("request") if isinstance(result.get("request"), dict) else {}
-            orders = request_payload.get("orders") if isinstance(request_payload.get("orders"), list) else []
-            parts = request_payload.get("parts") if isinstance(request_payload.get("parts"), list) else []
-            rows = [
-                {"target": str(item), "type": "工单"}
-                for item in orders[:20]
-            ] + [
-                {"target": str(item), "type": "零件"}
-                for item in parts[:20]
-            ]
+            orders_value = request_payload.get("orders")
+            parts_value = request_payload.get("parts")
+            orders = orders_value if isinstance(orders_value, list) else []
+            parts = parts_value if isinstance(parts_value, list) else []
+            order_count = (
+                len(orders)
+                if orders
+                else int(orders_value.get("count", 0))
+                if isinstance(orders_value, dict) and isinstance(orders_value.get("count"), int)
+                else len([row for row in result_rows if self._first_non_empty(row, "order", "orderNo", "workOrderNo")])
+            )
+            part_count = (
+                len(parts)
+                if parts
+                else int(parts_value.get("count", 0))
+                if isinstance(parts_value, dict) and isinstance(parts_value.get("count"), int)
+                else len([row for row in result_rows if self._first_non_empty(row, "part", "partNo", "item", "item_id")])
+            )
+            if result_rows:
+                rows = [
+                    {
+                        "target": str(
+                            self._first_non_empty(
+                                row,
+                                "target",
+                                "order",
+                                "orderNo",
+                                "workOrderNo",
+                                "part",
+                                "partNo",
+                                "item",
+                                "item_id",
+                            )
+                            or "-"
+                        ),
+                        "type": str(row.get("type") or ("工单" if self._first_non_empty(row, "order", "orderNo", "workOrderNo") else "零件")),
+                        **({"status": str(row.get("status"))} if row.get("status") not in (None, "") else {}),
+                    }
+                    for row in result_rows[:20]
+                ]
+            else:
+                rows = [
+                    {"target": str(item), "type": "工单"}
+                    for item in orders[:20]
+                ] + [
+                    {"target": str(item), "type": "零件"}
+                    for item in parts[:20]
+                ]
             return [
                 {
                     "id": f"scheduling-batch-result-{result.get('idempotencyKey') or self._stable_hash(result)}",
@@ -6061,8 +6145,8 @@ class AgentService:
                     "badges": ["批量排产", "已确认"],
                     "stats": [
                         {"label": "成功项", "value": scheduled_count},
-                        {"label": "工单数", "value": len(orders)},
-                        {"label": "零件数", "value": len(parts)},
+                        {"label": "工单数", "value": order_count},
+                        {"label": "零件数", "value": part_count},
                     ],
                     "sections": [
                         {
@@ -6074,7 +6158,7 @@ class AgentService:
                             "rows": rows,
                             "total": len(rows),
                             "unit": "项",
-                            "truncated": len(orders) + len(parts) > len(rows),
+                            "truncated": max(len(result_rows), len(orders) + len(parts)) > len(rows),
                             "emptyText": "排产系统未返回批量范围明细",
                         }
                     ],

@@ -192,9 +192,24 @@ def _dispatch_query(client: SchedulingApiClient, request: dict[str, Any]) -> dic
             **{key: value for key, value in supplier_params.items() if value not in (None, "")}
         )
     if intent == "route_adjustment_preview":
-        return client.preview_route_adjustment(
-            _route_adjustment_payload(filters)
-        )
+        payload = _route_adjustment_payload(filters)
+        work_id = str(
+            payload.get("work_id")
+            or payload.get("workId")
+            or payload.get("order")
+            or payload.get("orderNo")
+            or payload.get("workOrderNo")
+            or ""
+        ).strip()
+        if not work_id:
+            return {
+                "error": "work_id is required",
+                "message": "请先补充工单号后再预览工艺路线调整。",
+                "status": "invalid_request",
+            }
+        payload["work_id"] = work_id
+        payload.setdefault("workId", work_id)
+        return client.preview_route_adjustment(payload)
     if intent == "risk_summary":
         return client.get_monitor_data(**_risk_summary_params(filters))
     if intent == "urgent_impact":
@@ -270,6 +285,13 @@ def _list_operations_for_order_parts(client: SchedulingApiClient, order: Any) ->
 
 def _normalize_response(request: dict[str, Any], response: dict[str, Any]) -> dict[str, Any]:
     intent = str(request.get("intent") or "list_orders")
+    if _is_skill_error_response(response):
+        return _error_result(
+            request,
+            status=str(response.get("status") or "invalid_request"),
+            message=str(response.get("message") or response.get("error") or "排产查询请求参数不完整。"),
+            errors=[{"step": f"scheduling.{intent}", "error": str(response.get("error") or "")}],
+        )
     if intent in {"preplan_preview", "preplan_result"}:
         return _normalize_preplan_response(request, response)
     if intent == "outsource_suggestions":
@@ -453,7 +475,11 @@ def _preplan_preview_payload(filters: dict[str, Any]) -> dict[str, Any]:
 
 def _route_adjustment_payload(filters: dict[str, Any]) -> dict[str, Any]:
     allowed_keys = (
+        "work_id",
+        "workId",
         "order",
+        "orderNo",
+        "workOrderNo",
         "part",
         "mold",
         "operation",
