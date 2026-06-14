@@ -7834,11 +7834,11 @@ class AgentService:
         if orders:
             lines.append("委外工单：")
             for order in orders[:5]:
-                order_no = self._first_non_empty(order, "orderNo", "order_no") or "未返回委外单号"
+                project_no = self._first_non_empty(order, "projectNo", "project_no") or "未返回项目号"
                 part = self._first_non_empty(order, "partName", "partNo", "part_name") or "未返回零件"
                 supplier = self._first_non_empty(order, "supplierName", "supplier_name") or "未返回加工方"
                 status_text = self._first_non_empty(order, "statusLabel", "status") or "未返回状态"
-                lines.append(f"- {order_no}：{part}；加工方 {supplier}；状态 {status_text}。")
+                lines.append(f"- {project_no}：{part}；加工方 {supplier}；状态 {status_text}。")
         if batches:
             lines.append("委外批次：")
             for batch in batches[:5]:
@@ -7891,21 +7891,89 @@ class AgentService:
     def _outsource_action_ui_actions(self, result: dict[str, Any]) -> list[dict[str, Any]]:
         skill_name = str(result.get("skillName") or "outsource_action")
         status = str(result.get("status") or "")
-        risk_level = "medium" if status in {"ok", "partial"} else "high"
         project_no = str(result.get("projectNo") or "").strip()
-        return [
-            {
+        order_no = str(result.get("orderNo") or "").strip()
+
+        if status not in {"ok", "partial"}:
+            return [
+                {
+                    "id": f"outsource-action-{skill_name}",
+                    "title": f"执行{skill_name}失败",
+                    "description": str(result.get("message") or "操作未成功"),
+                    "actionType": f"outsource.action.{skill_name}",
+                    "riskLevel": "high",
+                }
+            ]
+
+        # 根据执行的动作推荐下一步快捷操作
+        actions: list[dict[str, Any]] = []
+        if skill_name == "submit_decision" and project_no:
+            actions.append({
+                "id": f"suggest-inquiry-{project_no}",
+                "title": f"发起询价 {project_no}",
+                "description": "项目已决策，可向加工商发送询价",
+                "actionType": "chat.suggested_question.send",
+                "prompt": f"{project_no} 询价加工商",
+                "riskLevel": "medium",
+            })
+        elif skill_name == "batch_inquiry" and project_no:
+            actions.append({
+                "id": f"suggest-check-quotes-{project_no}",
+                "title": f"查看 {project_no} 报价",
+                "description": "等待加工商回复报价",
+                "actionType": "chat.suggested_question.send",
+                "prompt": f"{project_no} 查看报价",
+                "riskLevel": "low",
+            })
+            actions.append({
+                "id": f"suggest-award-{project_no}",
+                "title": f"定标 {project_no}",
+                "description": "收到报价后可定标选标",
+                "actionType": "chat.suggested_question.send",
+                "prompt": f"{project_no} 定标",
+                "riskLevel": "medium",
+            })
+        elif skill_name == "award_order" and order_no:
+            actions.append({
+                "id": f"suggest-material-ship-{order_no}",
+                "title": f"发料 {order_no}",
+                "description": "工单已生成，可安排原料发货",
+                "actionType": "chat.suggested_question.send",
+                "prompt": f"{order_no} 发料",
+                "riskLevel": "medium",
+            })
+        elif skill_name == "material_ship" and order_no:
+            actions.append({
+                "id": f"suggest-progress-{order_no}",
+                "title": f"查看 {order_no} 进度",
+                "description": "原料已发出，可跟踪加工进度",
+                "actionType": "chat.suggested_question.send",
+                "prompt": f"{order_no} 进度怎么样",
+                "riskLevel": "low",
+            })
+        elif skill_name == "product_receipt" and order_no:
+            actions.append({
+                "id": f"suggest-check-order-{order_no}",
+                "title": f"查看 {order_no} 详情",
+                "description": "成品已收货",
+                "actionType": "chat.suggested_question.send",
+                "prompt": f"查 {order_no}",
+                "riskLevel": "low",
+            })
+
+        if not actions:
+            actions.append({
                 "id": f"outsource-action-{skill_name}",
-                "title": "调用 ERP 委外接口",
+                "title": f"{skill_name} 已完成",
                 "description": (
-                    f"动作：{skill_name}；状态：{status or 'unknown'}"
+                    f"动作：{skill_name}"
                     + (f"；项目：{project_no}" if project_no else "")
-                    + "。"
+                    + (f"；工单：{order_no}" if order_no else "")
                 ),
                 "actionType": f"outsource.action.{skill_name}",
-                "riskLevel": risk_level,
-            }
-        ]
+                "riskLevel": "low",
+            })
+        return actions
 
     def _outsource_query_ui_actions(self, result: dict[str, Any]) -> list[dict[str, Any]]:
         status = str(result.get("status") or "ok")
@@ -7918,8 +7986,103 @@ class AgentService:
         action_count = len(orders) + len(batches) + len(projects) + len(suppliers)
         if action_count == 0:
             return []
-        return [
-            {
+
+        actions: list[dict[str, Any]] = []
+        seen_keys: set[str] = set()
+
+        def _add_action(key: str, action: dict[str, Any]) -> None:
+            if key not in seen_keys and len(actions) < 6:
+                seen_keys.add(key)
+                actions.append(action)
+
+        # 根据项目状态推荐下一步
+        for project in projects:
+            project_no = str(
+                self._first_non_empty(project, "projectNo", "project_no") or ""
+            ).strip()
+            if not project_no:
+                continue
+            raw_status = str(self._first_non_empty(project, "status", "statusLabel") or "").strip()
+            label = str(self._first_non_empty(project, "statusLabel", "status") or "").strip()
+
+            if raw_status in ("pending_decision", "drafted") or label in ("待决策", "草稿"):
+                _add_action(
+                    f"decision-{project_no}",
+                    {
+                        "id": f"suggest-decision-{project_no}",
+                        "title": f"决策 {project_no}",
+                        "description": "项目待决策，点击发起决策",
+                        "actionType": "chat.suggested_question.send",
+                        "prompt": f"{project_no} 决策",
+                        "riskLevel": "medium",
+                    },
+                )
+            elif raw_status in ("confirmed", "已确认") or label == "已确认":
+                _add_action(
+                    f"inquiry-{project_no}",
+                    {
+                        "id": f"suggest-inquiry-{project_no}",
+                        "title": f"发起询价 {project_no}",
+                        "description": "项目已确认，可向加工商询价",
+                        "actionType": "chat.suggested_question.send",
+                        "prompt": f"{project_no} 询价加工商",
+                        "riskLevel": "medium",
+                    },
+                )
+                _add_action(
+                    f"check-quotes-{project_no}",
+                    {
+                        "id": f"suggest-check-quotes-{project_no}",
+                        "title": f"查看 {project_no} 报价",
+                        "description": "查看报价和定标进度",
+                        "actionType": "chat.suggested_question.send",
+                        "prompt": f"{project_no} 查看报价",
+                        "riskLevel": "low",
+                    },
+                )
+
+        # 根据工单状态推荐催办/跟踪
+        for order in orders:
+            order_no = str(
+                self._first_non_empty(order, "orderNo", "order_no") or ""
+            ).strip()
+            if not order_no:
+                continue
+            stage = str(self._first_non_empty(order, "stage") or "").strip()
+            raw_status = str(self._first_non_empty(order, "status", "statusLabel") or "").strip()
+
+            if stage in ("pending_accept",) or "待接单" in str(
+                self._first_non_empty(order, "statusLabel") or ""
+            ):
+                _add_action(
+                    f"urge-{order_no}",
+                    {
+                        "id": f"suggest-urge-{order_no}",
+                        "title": f"催办接单 {order_no}",
+                        "description": "工单待加工商接单",
+                        "actionType": "chat.suggested_question.send",
+                        "prompt": f"{order_no} 催一下",
+                        "riskLevel": "low",
+                    },
+                )
+            elif raw_status in ("open", "in_progress") or "进行中" in str(
+                self._first_non_empty(order, "statusLabel") or ""
+            ):
+                _add_action(
+                    f"progress-{order_no}",
+                    {
+                        "id": f"suggest-progress-{order_no}",
+                        "title": f"查看 {order_no} 进度",
+                        "description": "跟踪加工进度",
+                        "actionType": "chat.suggested_question.send",
+                        "prompt": f"{order_no} 进度怎么样",
+                        "riskLevel": "low",
+                    },
+                )
+
+        # 如果没有任何上下文按钮，返回汇总信息
+        if not actions:
+            actions.append({
                 "id": "outsource-query-read",
                 "title": "读取委外查询结果",
                 "description": (
@@ -7928,8 +8091,8 @@ class AgentService:
                 ),
                 "actionType": "outsource.query.read",
                 "riskLevel": "low",
-            }
-        ]
+            })
+        return actions
 
     def _outsource_query_widgets(self, result: dict[str, Any]) -> list[dict[str, Any]]:
         status = str(result.get("status") or "ok")
@@ -7947,8 +8110,8 @@ class AgentService:
                     projects,
                     [
                         ("projectNo", "项目号"),
-                        ("name", "项目名称"),
-                        ("moldNos", "模号"),
+                        ("moldNoList", "模号"),
+                        ("partNos", "零件编号"),
                         ("outsourceTypeLabel", "委外类型"),
                         ("statusLabel", "状态"),
                     ],
@@ -7960,7 +8123,6 @@ class AgentService:
                     "委外工单",
                     orders,
                     [
-                        ("orderNo", "委外单号"),
                         ("projectNo", "项目号"),
                         ("moldNo", "模号"),
                         ("partName", "零件"),

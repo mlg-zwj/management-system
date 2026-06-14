@@ -149,6 +149,7 @@ SUPPORTED_INTENTS = {
     "list_batches",
     "batch_detail",
     "list_pending_projects",
+    "list_projects",
     "list_match_suppliers",
     "list_mold_outsource",
 }
@@ -171,6 +172,24 @@ PENDING_KEYWORDS = (
     "尚未发外",
     "没有发出",
     "未完成委外",
+)
+
+PROJECT_LIST_KEYWORDS = (
+    "有多少项目",
+    "多少项目",
+    "几个项目",
+    "项目有多少",
+    "项目列表",
+    "全部项目",
+    "所有项目",
+    "项目都",
+    "有哪些项目",
+    "哪些项目",
+    "有多少委外",
+    "多少委外",
+    "几个委外",
+    "有哪些委外",
+    "哪些委外",
 )
 
 MATCH_KEYWORDS = (
@@ -364,7 +383,7 @@ def _should_use_keyword_filter(
     query: str | None,
     filters: dict[str, Any],
 ) -> bool:
-    if intent in {"list_pending_projects", "list_match_suppliers", "list_mold_outsource"}:
+    if intent in {"list_pending_projects", "list_projects", "list_match_suppliers", "list_mold_outsource"}:
         return False
     if any(filters.get(key) for key in ("batchNo", "orderNo", "moldNo", "projectNo", "statusText", "activeOnly")):
         return False
@@ -515,6 +534,8 @@ def _infer_intent(text: str) -> str:
         return "order_detail"
     if _has_active_outsource_semantics(text):
         return "list_active_orders"
+    if any(keyword in normalized for keyword in PROJECT_LIST_KEYWORDS):
+        return "list_projects"
     if any(keyword in normalized for keyword in LIST_KEYWORDS):
         return "list_orders"
     return "list_orders"
@@ -654,6 +675,8 @@ def _display_query(request: dict[str, Any]) -> str:
             return str(value)
     if intent == "list_pending_projects":
         return "尚未发出的委外项目/工单"
+    if intent == "list_projects":
+        return "全部委外项目"
     if intent == "list_match_suppliers":
         return "候选加工商"
     if intent == "list_mold_outsource":

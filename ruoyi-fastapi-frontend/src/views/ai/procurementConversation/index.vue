@@ -51,6 +51,41 @@
           </div>
         </div>
       </section>
+      <section v-if="agentNotificationList.length" class="caigou-agent-notifications">
+        <div class="caigou-agent-notifications__head">
+          <div>
+            <strong>委外待办通知</strong>
+            <span>来自加工商回复</span>
+          </div>
+          <el-button link type="primary" @click="dismissAllNotifications">全部清除</el-button>
+        </div>
+        <div class="caigou-agent-notifications__list">
+          <div
+            v-for="notif in agentNotificationList"
+            :key="notif.id"
+            class="caigou-agent-notifications__item"
+          >
+            <div class="caigou-agent-notifications__content">
+              <div class="caigou-agent-notifications__title">
+                <span>{{ notif.title }}</span>
+                <el-tag size="small" type="success" effect="plain">{{ notif.supplierName || '' }}</el-tag>
+              </div>
+              <p>{{ notif.message || '' }}</p>
+            </div>
+            <div v-if="notif.payload?.uiActions?.length" class="caigou-agent-notifications__actions">
+              <el-button
+                v-for="(action, idx) in notif.payload.uiActions"
+                :key="idx"
+                size="small"
+                :type="action.riskLevel === 'medium' ? 'warning' : 'primary'"
+                @click="handleNotificationAction(notif, action)"
+              >
+                {{ action.title || action.label || '操作' }}
+              </el-button>
+            </div>
+          </div>
+        </div>
+      </section>
       <iframe
         ref="frameRef"
         :src="agentUrl"
@@ -1953,7 +1988,91 @@ onBeforeUnmount(() => {
   window.removeEventListener("message", handleAgentSchedulingRequest);
   stopHandoffTimer();
   stopWarehouseNoticeTimer();
+  stopAgentNotificationTimer();
 });
+
+// ---- Agent notification polling ----
+const agentNotificationList = ref([]);
+const agentNotificationSinceId = ref(0);
+let agentNotificationTimer = null;
+
+async function loadAgentNotifications() {
+  try {
+    const res = await request({
+      url: "/api/ai/agent-notification/list",
+      method: "get",
+      params: { since_id: agentNotificationSinceId.value, limit: 10 },
+    });
+    if (res.code === 200 && Array.isArray(res.data) && res.data.length) {
+      agentNotificationList.value = [...agentNotificationList.value, ...res.data].slice(-20);
+      agentNotificationSinceId.value = res.data[res.data.length - 1].id;
+    }
+  } catch (e) {
+    // 静默失败，不打断用户
+  }
+}
+
+function startAgentNotificationTimer() {
+  stopAgentNotificationTimer();
+  loadAgentNotifications();
+  agentNotificationTimer = window.setInterval(() => {
+    loadAgentNotifications();
+  }, 10000);
+}
+
+function stopAgentNotificationTimer() {
+  if (agentNotificationTimer) {
+    window.clearInterval(agentNotificationTimer);
+    agentNotificationTimer = null;
+  }
+}
+
+function dismissAllNotifications() {
+  agentNotificationList.value = [];
+  request({
+    url: "/api/ai/agent-notification/read-all",
+    method: "post",
+  }).catch(() => {});
+}
+
+async function handleNotificationAction(notif, action) {
+  // 标记已读
+  request({
+    url: `/api/ai/agent-notification/${notif.id}/read`,
+    method: "post",
+  }).catch(() => {});
+  // 从列表中移除
+  agentNotificationList.value = agentNotificationList.value.filter((n) => n.id !== notif.id);
+  // 发送 prompt 到 agent iframe
+  if (action.actionType === "chat.suggested_question.send" && action.prompt) {
+    const targetWindow = frameRef.value?.contentWindow;
+    if (targetWindow) {
+      targetWindow.postMessage(
+        { type: "agent.sendPrompt", prompt: action.prompt },
+        caiGouOrigin.value,
+      );
+    }
+  }
+}
+
+// 只有采购人员/采购主管/委外主管角色才轮询通知
+const shouldPollNotifications = computed(() => {
+  const role = roleResidentQuery.value.roleResident;
+  return ["purchase_user", "purchase_manager", "outsource_manager"].includes(role);
+});
+
+watch(
+  shouldPollNotifications,
+  (enabled) => {
+    if (enabled) {
+      startAgentNotificationTimer();
+    } else {
+      stopAgentNotificationTimer();
+      agentNotificationList.value = [];
+    }
+  },
+  { immediate: true },
+);
 </script>
 
 <style scoped>
@@ -2445,5 +2564,78 @@ onBeforeUnmount(() => {
     width: 100%;
     justify-content: flex-start;
   }
+}
+
+/* Agent notification panel */
+.caigou-agent-notifications {
+  padding: 12px 16px;
+  background: #f0f9ff;
+  border-bottom: 1px solid #d0e8ff;
+}
+
+.caigou-agent-notifications__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.caigou-agent-notifications__head strong {
+  font-size: 14px;
+  color: #303133;
+}
+
+.caigou-agent-notifications__head span {
+  font-size: 12px;
+  color: #909399;
+  margin-left: 8px;
+}
+
+.caigou-agent-notifications__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.caigou-agent-notifications__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  background: #fff;
+  border-radius: 6px;
+  border: 1px solid #e1f0ff;
+}
+
+.caigou-agent-notifications__content {
+  flex: 1;
+  min-width: 0;
+}
+
+.caigou-agent-notifications__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.caigou-agent-notifications__title span {
+  font-weight: 600;
+  font-size: 13px;
+  color: #303133;
+}
+
+.caigou-agent-notifications__content p {
+  margin: 0;
+  font-size: 12px;
+  color: #606266;
+  line-height: 1.4;
+}
+
+.caigou-agent-notifications__actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
 }
 </style>

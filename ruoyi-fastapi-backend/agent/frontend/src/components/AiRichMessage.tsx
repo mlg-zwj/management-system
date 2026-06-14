@@ -384,6 +384,51 @@ function displayCellValue(value: unknown, key?: string) {
   return JSON.stringify(value);
 }
 
+function MultiValueCell({ items }: { items: string[] }) {
+  const [open, setOpen] = useState(false);
+  if (items.length <= 1) {
+    return <>{items[0] ?? "-"}</>;
+  }
+  return (
+    <div className="ai-multi-value-cell">
+      <button
+        type="button"
+        className={"ai-multi-value-trigger" + (open ? " is-open" : "")}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <span className="ai-multi-value-first">{items[0]}</span>
+        <span className="ai-multi-value-badge">+{items.length - 1}</span>
+        <ChevronDown size={12} className="ai-multi-value-chevron" />
+      </button>
+      {open ? (
+        <div className="ai-multi-value-dropdown" role="list">
+          {items.map((item, index) => (
+            <div key={index} className="ai-multi-value-item" role="listitem">
+              {item}
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function TableCellValue({ value, keyName }: { value: unknown; keyName?: string }) {
+  if (Array.isArray(value)) {
+    const items = value
+      .map((v) => (v === null || v === undefined ? "" : String(v).trim()))
+      .filter((v) => v !== "");
+    if (items.length === 0) {
+      return <>-</>;
+    }
+    if (items.length === 1) {
+      return <>{items[0]}</>;
+    }
+    return <MultiValueCell items={items} />;
+  }
+  return <>{displayCellValue(value, keyName)}</>;
+}
+
 function columnKey(column: MessageWidgetColumn, index: number) {
   return column.key ?? column.prop ?? `column_${index}`;
 }
@@ -475,7 +520,7 @@ function DataWidgetSection({ section }: { section: MessageWidgetSection }) {
                     const key = columnKey(column, columnIndex);
                     return (
                       <td data-column-key={key} key={key}>
-                        {displayCellValue(row[key], key)}
+                        <TableCellValue value={row[key]} keyName={key} />
                       </td>
                     );
                   })}

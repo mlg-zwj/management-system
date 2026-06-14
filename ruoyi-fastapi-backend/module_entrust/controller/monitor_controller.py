@@ -43,7 +43,7 @@ async def get_project_monitor(
         order_list = [{'order_id': o.id, 'order_no': o.order_no, 'stage': o.stage, 'status': o.status} for o in orders]
 
         flow_status = 'created'
-        if p.status == 'drafted':
+        if p.status == 'pending_decision':
             flow_status = 'created'
         elif inquiries:
             has_sent = any(i.status in ('sent', 'quoted') for i in inquiries)

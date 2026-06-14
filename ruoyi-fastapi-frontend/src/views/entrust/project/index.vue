@@ -17,7 +17,6 @@
             </el-form-item>
             <el-form-item label="状态" prop="status">
                <el-select v-model="queryParams.status" placeholder="全部" clearable style="width: 140px">
-                  <el-option label="草稿" value="drafted" />
                   <el-option label="待决策" value="pending_decision" />
                   <el-option label="已确认" value="confirmed" />
                   <el-option label="进行中" value="in_progress" />
@@ -59,8 +58,7 @@
             </el-table-column>
             <el-table-column label="状态" align="center" prop="status" width="100">
                <template #default="scope">
-                  <el-tag v-if="scope.row.status === 'drafted'" type="info">草稿</el-tag>
-                  <el-tag v-else-if="scope.row.status === 'pending_decision'" type="warning">待决策</el-tag>
+                  <el-tag v-if="scope.row.status === 'pending_decision' || scope.row.status === 'drafted'" type="warning">待决策</el-tag>
                   <el-tag v-else-if="scope.row.status === 'confirmed'" type="success">已确认</el-tag>
                   <el-tag v-else-if="scope.row.status === 'in_progress'">进行中</el-tag>
                   <el-tag v-else-if="scope.row.status === 'completed'" type="success">已完成</el-tag>
@@ -81,8 +79,8 @@
             <el-table-column label="操作" align="center" width="200" class-name="small-padding fixed-width">
                <template #default="scope">
                   <el-button link type="primary" icon="View" @click="openDetail(scope.row)">详情</el-button>
-                  <el-button v-if="scope.row.status === 'drafted' || scope.row.status === 'pending_decision'" link type="success" icon="Position" @click="handleSubmit(scope.row)">决策</el-button>
-                  <el-button v-if="scope.row.status === 'drafted' || scope.row.status === 'pending_decision' || isAdmin" link type="danger" icon="Delete" @click="handleDelete(scope.row)">删除</el-button>
+                  <el-button v-if="scope.row.status === 'pending_decision' || scope.row.status === 'drafted'" link type="success" icon="Position" @click="handleSubmit(scope.row)">决策</el-button>
+                  <el-button v-if="scope.row.status === 'pending_decision' || scope.row.status === 'drafted' || isAdmin" link type="danger" icon="Delete" @click="handleDelete(scope.row)">删除</el-button>
                </template>
             </el-table-column>
          </el-table>
@@ -100,8 +98,7 @@
             <el-descriptions-item label="项目编号">{{ currentProject.project_no }}</el-descriptions-item>
             <el-descriptions-item label="项目名称">{{ currentProject.name }}</el-descriptions-item>
             <el-descriptions-item label="状态">
-               <el-tag v-if="currentProject.status === 'drafted'" type="info">草稿</el-tag>
-               <el-tag v-else-if="currentProject.status === 'pending_decision'" type="warning">待决策</el-tag>
+               <el-tag v-if="currentProject.status === 'pending_decision' || currentProject.status === 'drafted'" type="warning">待决策</el-tag>
                <el-tag v-else-if="currentProject.status === 'confirmed'" type="success">已确认</el-tag>
                <el-tag v-else-if="currentProject.status === 'in_progress'">进行中</el-tag>
                <el-tag v-else-if="currentProject.status === 'completed'" type="success">已完成</el-tag>
@@ -226,8 +223,8 @@
 
             <!-- 候选加工商 Tab -->
             <el-tab-pane label="候选加工商" name="match">
-               <div v-if="currentProject.status === 'drafted'" style="text-align:center;padding:40px;color:#999">
-                  项目尚未确认，请先在列表页点击"确认"按钮
+               <div v-if="currentProject.status === 'pending_decision' || currentProject.status === 'drafted'" style="text-align:center;padding:40px;color:#999">
+                  项目尚未决策，请先在列表页点击"决策"按钮
                </div>
                <div v-else>
                   <el-button v-if="noPriceSuppliers.length > 0" type="warning" plain icon="Promotion" @click="openBatchInquiry" class="mb8">批量询价（{{ noPriceSuppliers.length }}个无价格加工方）</el-button>
@@ -714,6 +711,8 @@ function handleSubmit(row) {
    }).then(() => {
       proxy.$modal.msgSuccess("项目已确认，拆图与匹配进行中");
       getList();
+      row.status = 'confirmed';
+      openDetail(row, 'match');
    }).catch(() => {});
 }
 
@@ -1035,15 +1034,15 @@ function loadMatchResult() {
    });
 }
 
-function openDetail(row) {
+function openDetail(row, tab = 'parts') {
    currentProject.value = row;
    detailVisible.value = true;
-   activeTab.value = 'parts';
+   activeTab.value = tab;
    loadProjectDetail(row.id);
    loadParts();
    loadProcessMethods();
    listMold(row.id).then(res => { moldList.value = res.data || []; });
-   if (row.status !== 'drafted') {
+   if (row.status !== 'pending_decision' && row.status !== 'drafted') {
       loadMatchResult();
    }
 }

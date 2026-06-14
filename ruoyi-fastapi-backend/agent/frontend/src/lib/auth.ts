@@ -32,6 +32,8 @@ export const ERP_HANDOFF_KEY = "agent-erp-handoff";
 export const EMBEDDED_HOST_KEY = "agent-embedded-host";
 export const EMBEDDED_HOST_EVENT = "agent-embedded-host-change";
 export const ERP_EMBEDDED_HOST = "erp";
+export const PENDING_PROMPT_KEY = "agent-pending-prompt";
+export const PENDING_PROMPT_EVENT = "agent-pending-prompt-change";
 
 let runtimeEmbeddedHost = "";
 let runtimeErpToken = "";
@@ -188,6 +190,21 @@ export function writeErpHandoff(handoff: string) {
   window.dispatchEvent(new CustomEvent(ERP_TOKEN_EVENT));
 }
 
+export function consumePendingPrompt(): string {
+  if (typeof window === "undefined") {
+    return "";
+  }
+  try {
+    const prompt = sessionStorage.getItem(PENDING_PROMPT_KEY) || "";
+    if (prompt) {
+      sessionStorage.removeItem(PENDING_PROMPT_KEY);
+    }
+    return prompt;
+  } catch {
+    return "";
+  }
+}
+
 export function markErpEmbedded() {
   if (typeof window === "undefined") {
     return;
@@ -297,6 +314,16 @@ export function useAuthSession() {
       }
       if (payload.type === "agent.erpToken" && typeof payload.token === "string") {
         writeErpToken(payload.token);
+      }
+      if (payload.type === "agent.sendPrompt" && typeof (payload as { prompt?: unknown }).prompt === "string") {
+        const prompt = String((payload as { prompt: string }).prompt).trim();
+        if (prompt) {
+          try {
+            sessionStorage.setItem(PENDING_PROMPT_KEY, prompt);
+          } catch {
+          }
+          window.dispatchEvent(new CustomEvent(PENDING_PROMPT_EVENT, { detail: prompt }));
+        }
       }
     }
 

@@ -532,7 +532,7 @@ class UploadService:
             project_no=project_no,
             name=batch.title or batch.batch_no,
             customer='',
-            status='drafted',
+            status='pending_decision',
             drawing_status='splitting',
             created_by=user_id,
             outsource_type=batch.outsource_type or 'part',

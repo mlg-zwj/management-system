@@ -419,7 +419,7 @@ class ProjectService:
             unit_price=data.unit_price,
             quantity=data.quantity,
             description=data.description,
-            status='drafted',
+            status='pending_decision',
             created_by=user_id,
         )
         db.add(project)

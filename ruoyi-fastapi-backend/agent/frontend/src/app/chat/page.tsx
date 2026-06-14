@@ -34,6 +34,8 @@ import {
   EMBEDDED_HOST_EVENT,
   ERP_EMBEDDED_HOST,
   ERP_TOKEN_EVENT,
+  PENDING_PROMPT_EVENT,
+  consumePendingPrompt,
   readEmbeddedHost,
   useAuthSession,
   withEmbeddedErpParams,
@@ -612,6 +614,29 @@ export default function ChatPage() {
       cancelled = true;
     };
   }, [erpHandoff, erpToken, isErpEmbedded]);
+
+  const autoSubmitPromptRef = useRef(false);
+  useEffect(() => {
+    function handlePendingPrompt() {
+      const prompt = consumePendingPrompt();
+      if (prompt) {
+        setTitle(prompt);
+        autoSubmitPromptRef.current = true;
+      }
+    }
+    handlePendingPrompt();
+    window.addEventListener(PENDING_PROMPT_EVENT, handlePendingPrompt);
+    return () => {
+      window.removeEventListener(PENDING_PROMPT_EVENT, handlePendingPrompt);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (autoSubmitPromptRef.current && title && !busy && hasActionCredential) {
+      autoSubmitPromptRef.current = false;
+      void startChatSession();
+    }
+  }, [title, busy, hasActionCredential]);
 
   async function loadSupplierOrders() {
     if (!hasActionCredential) {
