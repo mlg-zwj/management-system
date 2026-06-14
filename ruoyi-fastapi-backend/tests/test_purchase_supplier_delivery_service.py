@@ -108,6 +108,67 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIn('destination_keys.add(destination_key)', content)
         self.assertIn('同一张发货单只能包含同一个送货去向', content)
 
+    async def test_create_warehouse_delivery_notice_uses_targeted_recipients(self):
+        delivery = types.SimpleNamespace(
+            id=31,
+            delivery_no='PSD202606130001',
+            purchase_order_no='PO202606130001',
+            partner_name='Supplier A',
+            delivery_qty=6,
+            expected_arrival_time=None,
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryService._resolve_delivery_notice_recipient_ids',
+                AsyncMock(return_value=[2, 7]),
+            ),
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.MessageCenterService.create_targeted_business_notice',
+                AsyncMock(),
+            ) as create_notice,
+        ):
+            await PurchaseSupplierDeliveryService._create_warehouse_delivery_notice(object(), delivery)
+
+        create_notice.assert_awaited_once()
+        kwargs = create_notice.await_args.kwargs
+        self.assertEqual(kwargs['business_type'], 'purchase_supplier_delivery')
+        self.assertEqual(kwargs['recipient_user_ids'], [2, 7])
+        self.assertEqual(kwargs['route_path'], '/purchase/arrival-confirm/index')
+        self.assertEqual(kwargs['route_query']['deliveryId'], '31')
+        self.assertEqual(kwargs['action_label'], '确认到货')
+
+    async def test_resolve_delivery_notice_recipients_includes_buyer_and_processor(self):
+        delivery = types.SimpleNamespace(
+            purchase_order_id=100,
+            receive_mode=PurchaseSupplierDeliveryService.DIRECT_TO_OUTSOURCE,
+            receiver_partner_id=88,
+            detail_list=[types.SimpleNamespace(purchase_order_id=101)],
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.PurchaseOrderDao.get_purchase_order_by_id',
+                AsyncMock(side_effect=[{'buyer_id': 5}, {'buyer_id': 6}]),
+            ),
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.NotificationRecipientService.resolve_warehouse_recipient_ids',
+                AsyncMock(return_value=[1, 5, 8]),
+            ) as resolve_warehouse,
+            patch(
+                'module_admin.service.purchase_supplier_delivery_service.NotificationRecipientService.resolve_processor_partner_user_ids',
+                AsyncMock(return_value=[9]),
+            ) as resolve_processor,
+        ):
+            recipient_ids = await PurchaseSupplierDeliveryService._resolve_delivery_notice_recipient_ids(
+                object(),
+                delivery,
+            )
+
+        self.assertEqual(recipient_ids, [1, 5, 8, 9])
+        self.assertEqual(resolve_warehouse.await_args.kwargs['extra_user_ids'], [5, 6])
+        resolve_processor.assert_awaited_once()
+
     async def test_get_delivery_list_services_does_not_trigger_runtime_schema_patch(self):
         query = types.SimpleNamespace()
 

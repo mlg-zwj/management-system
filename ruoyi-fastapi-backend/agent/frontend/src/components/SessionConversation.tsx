@@ -66,6 +66,7 @@ import {
   listBuyerTaskReceiveSites,
   openProcurementApprovalDetail,
   parseProcurementDesignUpload,
+  previewProductionCostSheet,
   persistLocalSessionMessage,
   publishBuyerProcurementTaskInquiry,
   runSchedulingPreplan,
@@ -99,6 +100,7 @@ import {
   type ProductionWorkOrderCandidate,
   type ProductionWorkOrderCandidateQuery,
   type ProductionWorkOrderGenerateResult,
+  type ProductionCostSheetPreview as ProductionCostSheetPreviewResponse,
   type PublishBuyerInquiryResult,
   type ReceiveSiteAssignment,
   type StandardEvent,
@@ -115,6 +117,13 @@ const DESIGN_UPLOAD_SHEET_TYPES: Array<{ value: DesignUploadSheetType; label: st
   { value: "hardware", label: "五金" },
   { value: "steel", label: "钢料" },
   { value: "mold_repair", label: "修模改模" },
+];
+
+type ProductionUploadType = "mold_zip" | "cost_sheet";
+
+const PRODUCTION_UPLOAD_TYPES: Array<{ value: ProductionUploadType; label: string }> = [
+  { value: "mold_zip", label: "模具 ZIP" },
+  { value: "cost_sheet", label: "核算清单" },
 ];
 
 const BUYER_RECEIVE_SITES = [
@@ -239,6 +248,14 @@ function designUploadAccept(value: DesignUploadSheetType) {
 
 function designUploadSheetTypeForFile(file: File | null, fallback: DesignUploadSheetType) {
   return file?.name.toLowerCase().endsWith(".dxf") ? "mold_repair" : fallback;
+}
+
+function productionUploadActionLabel(value: ProductionUploadType) {
+  return value === "cost_sheet" ? "上传核算清单" : "上传模具 ZIP";
+}
+
+function productionUploadAccept(value: ProductionUploadType) {
+  return value === "cost_sheet" ? ".xlsx,.xls" : ".zip,application/zip,application/x-zip-compressed";
 }
 
 function normalizeRoleResidentKey(value: unknown) {
@@ -1901,6 +1918,32 @@ type DesignUploadTechRequirements = {
   toleranceRows: Array<Record<string, unknown>>;
 };
 
+type CostSheetPreviewColumn = {
+  key: string;
+  label: string;
+  index: number;
+};
+
+type CostSheetPreviewSheet = {
+  name: string;
+  rowCount: number;
+  columnCount: number;
+  columns: CostSheetPreviewColumn[];
+  rows: Array<Record<string, unknown>>;
+};
+
+type CostSheetPreview = {
+  id: string;
+  fileName: string;
+  sheets: CostSheetPreviewSheet[];
+  summary: unknown;
+};
+
+const COST_SHEET_CARD_ROW_LIMIT = 5;
+const COST_SHEET_CARD_COLUMN_LIMIT = 6;
+const COST_SHEET_MODAL_ROW_LIMIT = 300;
+const COST_SHEET_MODAL_COLUMN_LIMIT = 80;
+
 const DESIGN_UPLOAD_ROW_HIDDEN_COLUMNS = new Set([
   "tech_requirements",
   "techRequirements",
@@ -2244,6 +2287,236 @@ function designUploadPreviewForMessage(
   return key ? previews.get(key) ?? null : null;
 }
 
+function costSheetDisplayFileName(fileName: string | null | undefined) {
+  return stripGeneratedUploadPrefix(fileName?.trim() || "核算清单") || "核算清单";
+}
+
+function costSheetSourceRecord(response: ProductionCostSheetPreviewResponse): Record<string, unknown> {
+  const root = getRecord(response) ?? {};
+  const preview = getRecord(root.preview);
+  if (preview) {
+    return preview;
+  }
+  const data = getRecord(root.data);
+  return data ? { ...root, ...data } : root;
+}
+
+function normalizeCostSheetColumn(value: unknown, index: number): CostSheetPreviewColumn {
+  const record = getRecord(value);
+  if (!record) {
+    const key = typeof value === "string" && value.trim() ? value.trim() : `column_${index + 1}`;
+    return { key, label: key, index };
+  }
+  const key =
+    firstCompactText([record], ["key", "field", "prop", "name", "id"]) ??
+    `column_${index + 1}`;
+  const label =
+    firstCompactText([record], ["label", "title", "header", "name", "key", "field", "prop"]) ??
+    key;
+  return { key, label, index };
+}
+
+function inferCostSheetColumns(rows: unknown[]): CostSheetPreviewColumn[] {
+  const keys: string[] = [];
+  const seen = new Set<string>();
+  let arrayColumnCount = 0;
+  rows.slice(0, 20).forEach((row) => {
+    if (Array.isArray(row)) {
+      arrayColumnCount = Math.max(arrayColumnCount, row.length);
+      return;
+    }
+    const record = getRecord(row);
+    if (!record) {
+      return;
+    }
+    Object.keys(record).forEach((key) => {
+      if (!seen.has(key)) {
+        seen.add(key);
+        keys.push(key);
+      }
+    });
+  });
+  if (keys.length > 0) {
+    return keys.map((key, index) => ({ key, label: key, index }));
+  }
+  return Array.from({ length: arrayColumnCount }, (_, index) => ({
+    key: `column_${index + 1}`,
+    label: `列 ${index + 1}`,
+    index,
+  }));
+}
+
+function normalizeCostSheetRows(rows: unknown[], columns: CostSheetPreviewColumn[]) {
+  return rows.flatMap((row) => {
+    const record = getRecord(row);
+    if (record) {
+      const values = getRecord(record.values);
+      if (values) {
+        const normalized: Record<string, unknown> = {};
+        columns.forEach((column) => {
+          normalized[column.key] =
+            values[column.key] ??
+            values[column.label] ??
+            values[`列${column.index + 1}`] ??
+            values[`column_${column.index + 1}`];
+        });
+        return [normalized];
+      }
+      return [record];
+    }
+    if (Array.isArray(row)) {
+      const next: Record<string, unknown> = {};
+      row.forEach((value, index) => {
+        next[columns[index]?.key ?? `column_${index + 1}`] = value;
+      });
+      return [next];
+    }
+    if (row === null || row === undefined) {
+      return [];
+    }
+    return [{ value: row }];
+  });
+}
+
+function normalizeCostSheetSheet(value: unknown, index: number): CostSheetPreviewSheet {
+  const sheet = getRecord(value) ?? {};
+  const rawRows =
+    (Array.isArray(sheet.rows) ? sheet.rows : null) ??
+    (Array.isArray(sheet.previewRows) ? sheet.previewRows : null) ??
+    (Array.isArray(sheet.preview_rows) ? sheet.preview_rows : null) ??
+    [];
+  const rawColumns = Array.isArray(sheet.columns) ? sheet.columns : [];
+  const columns = rawColumns.length > 0
+    ? rawColumns.map(normalizeCostSheetColumn)
+    : inferCostSheetColumns(rawRows);
+  const rows = normalizeCostSheetRows(rawRows, columns);
+  const rowCount =
+    getNumberLike(sheet.rowCount ?? sheet.row_count ?? sheet.totalRows ?? sheet.total_rows) ??
+    rows.length;
+  const columnCount =
+    getNumberLike(sheet.columnCount ?? sheet.column_count ?? sheet.totalColumns ?? sheet.total_columns) ??
+    columns.length;
+  return {
+    name: firstCompactText([sheet], ["name", "sheetName", "sheet_name", "title"]) ?? `Sheet ${index + 1}`,
+    rowCount,
+    columnCount,
+    columns,
+    rows,
+  };
+}
+
+function normalizeCostSheetPreview(
+  response: ProductionCostSheetPreviewResponse,
+  fallbackFileName: string,
+  id: string,
+): CostSheetPreview {
+  const source = costSheetSourceRecord(response);
+  const fileInfo = getRecord(source.file) ?? {};
+  const sheetsValue = Array.isArray(source.sheets) ? source.sheets : [];
+  const fallbackSheet =
+    sheetsValue.length === 0 && (Array.isArray(source.rows) || Array.isArray(source.previewRows) || Array.isArray(source.preview_rows))
+      ? [source]
+      : [];
+  const sheets = (sheetsValue.length > 0 ? sheetsValue : fallbackSheet).map(normalizeCostSheetSheet);
+  return {
+    id,
+    fileName: costSheetDisplayFileName(
+      firstCompactText([source, fileInfo], ["fileName", "file_name", "originalFilename", "original_filename"]) ??
+        fallbackFileName,
+    ),
+    sheets,
+    summary: source.summary,
+  };
+}
+
+function costSheetPreviewDataFromWidget(widget: MessageWidget): ProductionCostSheetPreviewResponse | null {
+  const record = getRecord(widget);
+  if (!record || getString(record.type) !== "production_cost_sheet_preview") {
+    return null;
+  }
+  return (getRecord(record.data) ?? record) as ProductionCostSheetPreviewResponse;
+}
+
+function costSheetPreviewForMessage(
+  message: ChatMessage,
+  previewsByMessageId: Record<string, CostSheetPreview>,
+): CostSheetPreview | null {
+  const preview = previewsByMessageId[message.id];
+  if (preview) {
+    return preview;
+  }
+  const widgetPreview = (message.widgets ?? [])
+    .map(costSheetPreviewDataFromWidget)
+    .find((item): item is ProductionCostSheetPreviewResponse => item !== null);
+  return widgetPreview ? normalizeCostSheetPreview(widgetPreview, "核算清单", message.id) : null;
+}
+
+function withoutCostSheetPreviewWidgets(widgets: MessageWidget[] | undefined): MessageWidget[] | undefined {
+  if (!widgets) {
+    return undefined;
+  }
+  return widgets.filter((widget) => costSheetPreviewDataFromWidget(widget) === null);
+}
+
+function costSheetCellValue(value: unknown) {
+  if (value === null || value === undefined || value === "") {
+    return "-";
+  }
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  return compactDisplayText(value) ?? JSON.stringify(value);
+}
+
+function isCostSheetHiddenColumn(column: CostSheetPreviewColumn) {
+  const label = `${column.label} ${column.key}`.trim();
+  return label.includes("异常");
+}
+
+function costSheetVisibleColumns(columns: CostSheetPreviewColumn[]) {
+  return columns.filter((column) => !isCostSheetHiddenColumn(column));
+}
+
+function costSheetSummaryUnit(label: string) {
+  if (label.includes("数量") || label.includes("件数")) {
+    return "件";
+  }
+  if (label.includes("费") || label.includes("金额") || label.includes("总计") || label.includes("合计")) {
+    return "元";
+  }
+  return "";
+}
+
+function costSheetSummaryItems(summary: unknown): Array<{ label: string; value: string }> {
+  const record = getRecord(summary);
+  if (!record) {
+    const text = compactDisplayText(summary);
+    return text ? [{ label: "摘要", value: text }] : [];
+  }
+  const totals = getRecord(record.totals);
+  if (totals) {
+    return Object.entries(totals)
+      .map(([, value]) => {
+        const item = getRecord(value);
+        if (!item) {
+          return null;
+        }
+        const label = firstCompactText([item], ["label", "name", "title"]);
+        const sum = item.sum ?? item.value ?? item.amount;
+        const displayValue = costSheetCellValue(sum);
+        const unit = label ? costSheetSummaryUnit(label) : "";
+        return label && displayValue !== "-" ? { label, value: unit ? `${displayValue} ${unit}` : displayValue } : null;
+      })
+      .filter((item): item is { label: string; value: string } => item !== null)
+      .slice(0, 8);
+  }
+  return Object.entries(record)
+    .filter(([key]) => !["total", "totals"].includes(key.toLowerCase()))
+    .map(([key, value]) => ({ label: key, value: costSheetCellValue(value) }))
+    .filter((item) => item.value !== "-")
+    .slice(0, 4);
+}
+
 function DesignUploadTechRequirementsPanel({
   requirements,
 }: {
@@ -2386,6 +2659,183 @@ function DesignUploadFilePreview({ preview }: { preview: DesignUploadPreview }) 
         ) : null}
       </div>
     </details>
+  );
+}
+
+function CostSheetPreviewTable({
+  columns,
+  rows,
+  rowLimit,
+  columnLimit,
+}: {
+  columns: CostSheetPreviewColumn[];
+  rows: Array<Record<string, unknown>>;
+  rowLimit: number;
+  columnLimit: number;
+}) {
+  const visibleColumns = costSheetVisibleColumns(columns).slice(0, columnLimit);
+  const visibleRows = rows.slice(0, rowLimit);
+  if (visibleRows.length === 0 || visibleColumns.length === 0) {
+    return <span className="cost-sheet-preview-empty">暂未识别到可预览明细</span>;
+  }
+  return (
+    <>
+      <div className="cost-sheet-preview-table-wrap">
+        <table className="ai-data-table cost-sheet-preview-table">
+          <thead>
+            <tr>
+              {visibleColumns.map((column) => (
+                <th data-column-key={column.key} key={column.key}>
+                  {column.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {visibleRows.map((row, rowIndex) => (
+              <tr key={rowIndex}>
+                {visibleColumns.map((column) => (
+                  <td data-column-key={column.key} key={column.key}>
+                    {costSheetCellValue(row[column.key])}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <span className="cost-sheet-preview-more">
+        当前显示 {visibleRows.length}/{rows.length} 行，{visibleColumns.length}/{costSheetVisibleColumns(columns).length} 列
+      </span>
+    </>
+  );
+}
+
+function CostSheetPreviewCard({
+  preview,
+  onOpen,
+}: {
+  preview: CostSheetPreview;
+  onOpen: (preview: CostSheetPreview) => void;
+}) {
+  const firstSheet = preview.sheets[0];
+  const totalRows = preview.sheets.reduce((sum, sheet) => sum + sheet.rowCount, 0);
+  const totalColumns = preview.sheets.reduce((max, sheet) => Math.max(max, sheet.columnCount), 0);
+  const summary = [
+    `${preview.sheets.length || 0} 个 sheet`,
+    `${totalRows} 行`,
+    totalColumns > 0 ? `${totalColumns} 列` : "",
+    firstSheet?.name ?? "",
+  ].filter(Boolean).join(" · ");
+
+  return (
+    <section className="cost-sheet-preview-card">
+      <div className="cost-sheet-preview-card__header">
+        <span className="design-upload-preview-icon">
+          <ClipboardList size={16} />
+        </span>
+        <span className="design-upload-preview-title">
+          <strong>{preview.fileName}</strong>
+          <span>{summary || "核算清单预览"}</span>
+        </span>
+        <button className="cost-sheet-preview-open" type="button" onClick={() => onOpen(preview)}>
+          <Eye size={14} />
+          <span>打开大表</span>
+        </button>
+      </div>
+      {firstSheet ? (
+        <CostSheetPreviewTable
+          columns={firstSheet.columns}
+          columnLimit={COST_SHEET_CARD_COLUMN_LIMIT}
+          rowLimit={COST_SHEET_CARD_ROW_LIMIT}
+          rows={firstSheet.rows}
+        />
+      ) : (
+        <span className="cost-sheet-preview-empty">后端未返回可预览 sheet</span>
+      )}
+    </section>
+  );
+}
+
+function CostSheetPreviewModal({
+  preview,
+  onClose,
+}: {
+  preview: CostSheetPreview;
+  onClose: () => void;
+}) {
+  const [activeSheetIndex, setActiveSheetIndex] = useState(0);
+  useEffect(() => {
+    setActiveSheetIndex(0);
+  }, [preview.id]);
+  const activeSheet = preview.sheets[activeSheetIndex] ?? preview.sheets[0] ?? null;
+  const summaryItems = costSheetSummaryItems(preview.summary);
+
+  return (
+    <div className="cost-sheet-dialog-backdrop" role="presentation" onClick={onClose}>
+      <section
+        aria-modal="true"
+        className="cost-sheet-dialog"
+        role="dialog"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <header className="cost-sheet-dialog__header">
+          <div>
+            <span>只读预览</span>
+            <h2>{preview.fileName}</h2>
+          </div>
+          <button aria-label="关闭" type="button" onClick={onClose}>
+            <X size={18} />
+          </button>
+        </header>
+        {summaryItems.length > 0 ? (
+          <div className="cost-sheet-dialog__summary">
+            {summaryItems.map((item) => (
+              <div key={item.label}>
+                <span>{item.label}</span>
+                <strong>{item.value}</strong>
+              </div>
+            ))}
+          </div>
+        ) : null}
+        {preview.sheets.length > 1 ? (
+          <div className="cost-sheet-dialog__tabs" role="tablist" aria-label="核算清单 sheet">
+            {preview.sheets.map((sheet, index) => (
+              <button
+                aria-selected={index === activeSheetIndex}
+                data-active={index === activeSheetIndex}
+                key={`${sheet.name}:${index}`}
+                role="tab"
+                type="button"
+                onClick={() => setActiveSheetIndex(index)}
+              >
+                {sheet.name}
+              </button>
+            ))}
+          </div>
+        ) : null}
+        <div className="cost-sheet-dialog__body">
+          {activeSheet ? (
+            <section className="cost-sheet-dialog__sheet">
+              <div className="cost-sheet-dialog__sheet-heading">
+                <strong>{activeSheet.name}</strong>
+                <span>
+                  显示 {activeSheet.rows.length} 行 / 原表 {activeSheet.rowCount} 行，{activeSheet.columnCount} 列
+                </span>
+              </div>
+              <CostSheetPreviewTable
+                columns={activeSheet.columns}
+                columnLimit={COST_SHEET_MODAL_COLUMN_LIMIT}
+                rowLimit={COST_SHEET_MODAL_ROW_LIMIT}
+                rows={activeSheet.rows}
+              />
+            </section>
+          ) : (
+            <span className="cost-sheet-preview-empty">后端未返回可预览 sheet</span>
+          )}
+        </div>
+      </section>
+    </div>
   );
 }
 
@@ -7483,8 +7933,11 @@ export function SessionConversation({
   const [busy, setBusy] = useState(false);
   const [uploadingFile, setUploadingFile] = useState(false);
   const [designSheetType, setDesignSheetType] = useState<DesignUploadSheetType>("hardware");
+  const [productionUploadType, setProductionUploadType] = useState<ProductionUploadType>("mold_zip");
   const [pendingAttachments, setPendingAttachments] = useState<AttachmentRef[]>([]);
   const [localMessages, setLocalMessages] = useState<ChatMessage[]>([]);
+  const [costSheetPreviewsByMessageId, setCostSheetPreviewsByMessageId] = useState<Record<string, CostSheetPreview>>({});
+  const [selectedCostSheetPreview, setSelectedCostSheetPreview] = useState<CostSheetPreview | null>(null);
   const [workflowToast, setWorkflowToast] = useState<WorkflowToast | null>(null);
   const [receiveSiteForms, setReceiveSiteForms] = useState<Record<string, ReceiveSiteAssignment>>({});
   const [supplierForm, setSupplierForm] = useState<SupplierResponseInput | null>(null);
@@ -7910,10 +8363,17 @@ export function SessionConversation({
           "generated_work_order_count",
         )}:${workOrderNumbersFromResult(generatedWorkOrderCard.result).join(",")}`
       : "";
-    return `${messageKey}::${orderKey}::${buyerQuoteKey}::${buyerTaskKey}::${moldZipKey}::${workOrderKey}::${generatedWorkOrderKey}`;
+    const costSheetKey = Object.keys(costSheetPreviewsByMessageId)
+      .map((key) => {
+        const preview = costSheetPreviewsByMessageId[key];
+        return `${key}:${preview.fileName}:${preview.sheets.length}`;
+      })
+      .join("|");
+    return `${messageKey}::${orderKey}::${buyerQuoteKey}::${buyerTaskKey}::${moldZipKey}::${workOrderKey}::${generatedWorkOrderKey}::${costSheetKey}`;
   }, [
     buyerQuoteTimelineItems,
     buyerTaskTimelineItems,
+    costSheetPreviewsByMessageId,
     generatedWorkOrderCard,
     messages,
     moldZipProgress,
@@ -9621,6 +10081,26 @@ export function SessionConversation({
     scheduleMoldZipPoll(next);
   }
 
+  async function uploadProductionCostSheet(file: File) {
+    const normalizedName = file.name.toLowerCase();
+    if (!normalizedName.endsWith(".xlsx") && !normalizedName.endsWith(".xls")) {
+      appendLocalAssistantMessage("核算清单仅支持上传 .xlsx 或 .xls 文件。", "核算清单预览");
+      return;
+    }
+    const response = await previewProductionCostSheet(sessionId, file);
+    const responseRecord = getRecord(response) ?? {};
+    const messageRecord = getRecord(responseRecord.message);
+    const messageId = getString(responseRecord.messageId) ?? getString(messageRecord?.id) ?? "";
+    const preview = normalizeCostSheetPreview(response, file.name, messageId);
+    if (messageId) {
+      setCostSheetPreviewsByMessageId((current) => ({
+        ...current,
+        [messageId]: preview,
+      }));
+    }
+    touchSession(sessionId);
+  }
+
   async function uploadDesignSheet(file: File) {
     const uploadSheetType = designUploadSheetTypeForFile(file, designSheetType);
     try {
@@ -9669,18 +10149,30 @@ export function SessionConversation({
     }
     if (moldZipUploadEnabled) {
       setUploadingFile(true);
-      void uploadProductionMoldZip(file)
+      const currentProductionUploadType = productionUploadType;
+      const uploadTask =
+        currentProductionUploadType === "cost_sheet"
+          ? uploadProductionCostSheet(file)
+          : uploadProductionMoldZip(file);
+      void uploadTask
         .catch((error: unknown) => {
-          const message = error instanceof Error ? error.message : "模具 ZIP 导入请求失败。";
-          setMoldZipProgress(
-            normalizeMoldZipProgress(null, {
-              status: "failed",
-              currentStage: "failed",
-              zipFileName: file.name,
-              errorSummary: message,
-            }),
-          );
-          appendLocalAssistantMessage(message, "模具ZIP导入");
+          const message =
+            error instanceof Error
+              ? error.message
+              : currentProductionUploadType === "cost_sheet"
+                ? "核算清单预览请求失败。"
+                : "模具 ZIP 导入请求失败。";
+          if (currentProductionUploadType === "mold_zip") {
+            setMoldZipProgress(
+              normalizeMoldZipProgress(null, {
+                status: "failed",
+                currentStage: "failed",
+                zipFileName: file.name,
+                errorSummary: message,
+              }),
+            );
+          }
+          appendLocalAssistantMessage(message, currentProductionUploadType === "cost_sheet" ? "核算清单预览" : "模具ZIP导入");
         })
         .finally(() => setUploadingFile(false));
     }
@@ -11249,6 +11741,7 @@ export function SessionConversation({
               <div className="message-bubble" data-role={item.message.role}>
                 {(() => {
                   const designPreview = designUploadPreviewForMessage(item.message, designUploadPreviews);
+                  const costSheetPreview = costSheetPreviewForMessage(item.message, costSheetPreviewsByMessageId);
                   return (
                     <AiRichMessage
                       content={item.message.content}
@@ -11259,7 +11752,11 @@ export function SessionConversation({
                         (item.message.seq ?? 0) > approvalDetailOpenAfterSeqRef.current
                       }
                       beforeInteraction={
-                        designPreview ? <DesignUploadFilePreview preview={designPreview} /> : undefined
+                        designPreview ? (
+                          <DesignUploadFilePreview preview={designPreview} />
+                        ) : costSheetPreview ? (
+                          <CostSheetPreviewCard preview={costSheetPreview} onOpen={setSelectedCostSheetPreview} />
+                        ) : undefined
                       }
                       meta={item.message.meta}
                       metrics={item.message.metrics}
@@ -11267,7 +11764,7 @@ export function SessionConversation({
                       role={item.message.role}
                       streaming={item.message.streaming}
                       uiActions={mergeUiActionsWithSuggestions(item.message)}
-                      widgets={item.message.widgets}
+                      widgets={withoutCostSheetPreviewWidgets(item.message.widgets)}
                       onUiActionClick={handleUiActionClick}
                       onInteractionSubmit={handleInteractionSubmit}
                     />
@@ -11488,6 +11985,13 @@ export function SessionConversation({
         />
       ) : null}
 
+      {selectedCostSheetPreview ? (
+        <CostSheetPreviewModal
+          preview={selectedCostSheetPreview}
+          onClose={() => setSelectedCostSheetPreview(null)}
+        />
+      ) : null}
+
       {embeddedPreplanModal ? (
         <div className="embedded-preplan-dialog-backdrop" role="presentation" onClick={() => setEmbeddedPreplanModal(null)}>
           <section
@@ -11589,7 +12093,7 @@ export function SessionConversation({
             designUploadEnabled
               ? t(settings, "可上传五金/钢料料单或修模改模图纸，也可以输入设计侧补充说明...")
               : moldZipUploadEnabled
-                ? t(settings, "可上传模具 ZIP，导入进度会在会话卡片里实时更新，也可以输入排产侧问题...")
+                ? t(settings, "可上传模具 ZIP 或核算清单，导入/预览结果会在会话卡片里显示，也可以输入排产侧问题...")
               : t(settings, "输入消息，查询采购订单、明细或供应商协同状态...")
           }
           rows={2}
@@ -11637,22 +12141,38 @@ export function SessionConversation({
               </>
             ) : moldZipUploadEnabled ? (
               <>
+                <div className="design-sheet-type-toggle" role="radiogroup" aria-label="排产上传类型">
+                  {PRODUCTION_UPLOAD_TYPES.map((option) => (
+                    <button
+                      aria-checked={productionUploadType === option.value}
+                      className="design-sheet-type-button"
+                      data-active={productionUploadType === option.value}
+                      disabled={busy || uploadingFile || (option.value === "mold_zip" && moldZipImportRunning)}
+                      key={option.value}
+                      role="radio"
+                      type="button"
+                      onClick={() => setProductionUploadType(option.value)}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
                 <input
                   ref={fileInputRef}
                   hidden
                   type="file"
-                  accept=".zip,application/zip,application/x-zip-compressed"
+                  accept={productionUploadAccept(productionUploadType)}
                   onChange={handleFileChange}
                 />
                 <button
                   className="chat-icon-button"
-                  disabled={busy || uploadingFile || moldZipImportRunning}
+                  disabled={busy || uploadingFile || (productionUploadType === "mold_zip" && moldZipImportRunning)}
                   type="button"
-                  aria-label={t(settings, "上传模具 ZIP")}
-                  title={t(settings, "上传模具 ZIP")}
+                  aria-label={t(settings, productionUploadActionLabel(productionUploadType))}
+                  title={t(settings, productionUploadActionLabel(productionUploadType))}
                   onClick={handleAttachClick}
                 >
-                  {uploadingFile || moldZipImportRunning ? (
+                  {uploadingFile || (productionUploadType === "mold_zip" && moldZipImportRunning) ? (
                     <Loader2 className="spin" size={18} />
                   ) : (
                     <Paperclip size={18} />

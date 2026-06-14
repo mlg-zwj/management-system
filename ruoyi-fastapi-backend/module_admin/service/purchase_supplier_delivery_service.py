@@ -51,6 +51,7 @@ from module_admin.entity.vo.purchase_supplier_delivery_vo import (
 )
 from module_admin.service.purchase_delivery_plan_service import PurchaseDeliveryPlanService
 from module_admin.service.message_center_service import MessageCenterService
+from module_admin.service.notification_recipient_service import NotificationRecipientService
 from module_admin.service.purchase_request_service import PurchaseRequestService
 
 
@@ -1515,6 +1516,8 @@ class PurchaseSupplierDeliveryService:
                         )
                         .values(delivery_status='shipped')
                     )
+        setattr(db_delivery, 'detail_list', detail_list)
+        await cls._create_warehouse_delivery_notice(db, db_delivery)
         await db.commit()
         return db_delivery
 
@@ -1524,6 +1527,9 @@ class PurchaseSupplierDeliveryService:
         db: AsyncSession,
         delivery: PurchaseSupplierDelivery,
     ) -> None:
+        recipient_ids = await cls._resolve_delivery_notice_recipient_ids(db, delivery)
+        if not recipient_ids:
+            return
         delivery_qty = round(float(getattr(delivery, 'delivery_qty', 0) or 0), 3)
         order_no = getattr(delivery, 'purchase_order_no', None) or '-'
         delivery_no = getattr(delivery, 'delivery_no', None) or '-'
@@ -1535,7 +1541,7 @@ class PurchaseSupplierDeliveryService:
             f'{partner_name} 已提交采购订单 {order_no} 的发货单 {delivery_no}，'
             f'本次发货数量 {delivery_qty:g}，预计到货 {expected_text}。请仓库确认实际到货数量。'
         )
-        await MessageCenterService.create_business_trace(
+        await MessageCenterService.create_targeted_business_notice(
             db,
             title=title,
             content=content,
@@ -1548,8 +1554,55 @@ class PurchaseSupplierDeliveryService:
             operation_type_label='供应商发货',
             operation_status='shipping',
             operation_status_label='待到货确认',
+            recipient_user_ids=recipient_ids,
             message_type='business',
+            action_label='确认到货',
+            route_path='/purchase/arrival-confirm/index',
+            route_query={
+                'deliveryId': str(getattr(delivery, 'id', '') or ''),
+                'deliveryNo': delivery_no,
+                'autoOpen': '1',
+                'from': 'message',
+            },
         )
+
+    @classmethod
+    async def _resolve_delivery_notice_recipient_ids(
+        cls,
+        db: AsyncSession,
+        delivery: PurchaseSupplierDelivery,
+    ) -> list[int]:
+        extra_user_ids: list[int] = []
+        order_ids = {
+            int(order_id)
+            for order_id in [
+                getattr(delivery, 'purchase_order_id', None),
+                *[
+                    getattr(item, 'purchase_order_id', None)
+                    for item in getattr(delivery, 'detail_list', []) or []
+                ],
+            ]
+            if order_id not in (None, '')
+        }
+        for order_id in sorted(order_ids):
+            order = await PurchaseOrderDao.get_purchase_order_by_id(db, order_id)
+            buyer_id = order.get('buyer_id') if order else None
+            if buyer_id not in (None, ''):
+                extra_user_ids.append(int(buyer_id))
+
+        recipient_ids = set(
+            await NotificationRecipientService.resolve_warehouse_recipient_ids(
+                db,
+                extra_user_ids=extra_user_ids,
+            )
+        )
+        if cls._clean_text(getattr(delivery, 'receive_mode', None)) == cls.DIRECT_TO_OUTSOURCE:
+            processor_ids = await NotificationRecipientService.resolve_processor_partner_user_ids(
+                db,
+                getattr(delivery, 'receiver_partner_id', None),
+            )
+            recipient_ids.update(processor_ids)
+        return sorted(recipient_ids)
 
     @classmethod
     async def get_delivery_list_services(

@@ -1251,6 +1251,7 @@ class PurchaseWorkbenchService:
         cls,
         db: AsyncSession,
         *,
+        request_id: int,
         groups: list[dict],
         persisted_groups: list,
         operator_id: int | None,
@@ -1262,7 +1263,7 @@ class PurchaseWorkbenchService:
             return candidate_payloads_by_group_id
         for group, persisted_group in zip(groups, persisted_groups):
             group_id = int(persisted_group['id']) if isinstance(persisted_group, dict) else int(persisted_group.id)
-            group_for_builder = {**group, 'id': group_id}
+            group_for_builder = {**group, 'id': group_id, 'request_id': int(request_id)}
             await PurchaseRequestSupplierCandidateDao.delete_group_candidates_by_split_group_id(db, group_id)
             payloads = await PurchaseGroupSupplierCandidateService.build_payloads(
                 db,
@@ -2362,6 +2363,7 @@ class PurchaseWorkbenchService:
             )
         candidate_payloads_by_group_id = await cls._persist_group_supplier_candidates(
             db,
+            request_id=request_id,
             groups=final_groups,
             persisted_groups=persisted_groups,
             operator_id=operator_id,

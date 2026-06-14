@@ -101,6 +101,49 @@ export type MoldZipImportTask = {
   [key: string]: unknown;
 };
 
+export type ProductionCostSheetPreviewColumn =
+  | string
+  | {
+      key?: string | null;
+      field?: string | null;
+      prop?: string | null;
+      name?: string | null;
+      label?: string | null;
+      title?: string | null;
+      header?: string | null;
+      [key: string]: unknown;
+    };
+
+export type ProductionCostSheetPreviewSheet = {
+  name?: string | null;
+  sheetName?: string | null;
+  sheet_name?: string | null;
+  rowCount?: number | string | null;
+  row_count?: number | string | null;
+  totalRows?: number | string | null;
+  total_rows?: number | string | null;
+  columnCount?: number | string | null;
+  column_count?: number | string | null;
+  totalColumns?: number | string | null;
+  total_columns?: number | string | null;
+  columns?: ProductionCostSheetPreviewColumn[] | null;
+  rows?: unknown[] | null;
+  previewRows?: unknown[] | null;
+  preview_rows?: unknown[] | null;
+  [key: string]: unknown;
+};
+
+export type ProductionCostSheetPreview = {
+  fileName?: string | null;
+  file_name?: string | null;
+  originalFilename?: string | null;
+  original_filename?: string | null;
+  sheets?: ProductionCostSheetPreviewSheet[] | null;
+  summary?: unknown;
+  data?: unknown;
+  [key: string]: unknown;
+};
+
 export type ProductionWorkOrderCandidateQuery = {
   moldNo?: string | null;
   partNo?: string | null;
@@ -2141,6 +2184,45 @@ export async function importProductionMoldZip(
     throw new Error(await responseErrorMessage(response));
   }
   return (await response.json()) as MoldZipImportTask;
+}
+
+export async function previewProductionCostSheet(
+  sessionId: string,
+  file: File,
+): Promise<ProductionCostSheetPreview> {
+  const formData = new FormData();
+  formData.append("file", file);
+  const response = await fetch(agentProxyPath(`/api/sessions/${sessionId}/production/cost-sheet/preview`), {
+    method: "POST",
+    headers: authHeaders(),
+    body: formData,
+  });
+  if (!response.ok) {
+    const body = await response.text();
+    let message = body || `HTTP ${response.status}`;
+    try {
+      const parsed = JSON.parse(body) as { detail?: unknown; message?: unknown; msg?: unknown };
+      message = String(parsed.detail ?? parsed.message ?? parsed.msg ?? message);
+    } catch {
+      // Keep the original backend response when it is not JSON.
+    }
+    throw new Error(`核算清单预览接口返回 ${response.status}：${message}`);
+  }
+  const payload = (await response.json()) as ({
+    assistantMessage?: unknown;
+    message?: unknown;
+    messageId?: unknown;
+    preview?: ProductionCostSheetPreview;
+  } & ProductionCostSheetPreview);
+  if (payload.preview && typeof payload.preview === "object") {
+    return {
+      ...payload.preview,
+      assistantMessage: payload.assistantMessage,
+      message: payload.message,
+      messageId: payload.messageId,
+    };
+  }
+  return payload as ProductionCostSheetPreview;
 }
 
 export async function getProductionMoldZipImportTask(
