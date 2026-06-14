@@ -69,6 +69,7 @@
           'agent-scheduling-view-dialog',
           { 'agent-scheduling-view-dialog--modal-only': schedulingViewDialog.modalOnly },
           { 'agent-scheduling-view-dialog--exception-report': schedulingViewDialog.variant === 'exception_report' },
+          { 'agent-scheduling-view-dialog--route-adjustment': schedulingViewDialog.variant === 'route_adjustment' },
         ]"
       >
         <iframe
@@ -78,6 +79,7 @@
             'agent-scheduling-view-frame',
             { 'agent-scheduling-view-frame--modal-only': schedulingViewDialog.modalOnly },
             { 'agent-scheduling-view-frame--exception-report': schedulingViewDialog.variant === 'exception_report' },
+            { 'agent-scheduling-view-frame--route-adjustment': schedulingViewDialog.variant === 'route_adjustment' },
             { 'agent-scheduling-view-frame--loading': schedulingViewDialog.loading },
           ]"
           :title="schedulingViewDialog.title"
@@ -1742,7 +1744,7 @@ function openAgentSchedulingView(payload) {
     title: String(payload.title || routeConfig.title),
     url: new URL(resolved.href, window.location.origin).toString(),
     variant: view,
-    width: view === "route_adjustment" ? "1280px" : view === "exception_report" ? "1260px" : "",
+    width: view === "route_adjustment" ? "min(1440px, 96vw)" : view === "exception_report" ? "1260px" : "",
     modalOnly: view === "outsource_batch" || view === "exception_report" || view === "urgent_order" || view === "route_adjustment",
     loading: true,
   };
@@ -2044,6 +2046,24 @@ onBeforeUnmount(() => {
   background: transparent;
 }
 
+:global(.agent-scheduling-view-dialog--route-adjustment) {
+  margin: 2vh auto 0 !important;
+  overflow: hidden;
+  border-radius: 14px !important;
+  background: #fff !important;
+  box-shadow: 0 22px 56px rgba(15, 23, 42, 0.22) !important;
+}
+
+:global(.agent-scheduling-view-dialog--route-adjustment .el-dialog__header) {
+  display: none !important;
+}
+
+:global(.agent-scheduling-view-dialog--route-adjustment .el-dialog__body) {
+  height: min(900px, 94vh);
+  padding: 0;
+  background: #fff;
+}
+
 .agent-scheduling-view-frame {
   display: block;
   width: 100%;
@@ -2059,6 +2079,10 @@ onBeforeUnmount(() => {
 
 .agent-scheduling-view-frame--exception-report {
   background: transparent;
+}
+
+.agent-scheduling-view-frame--route-adjustment {
+  background: #fff;
 }
 
 .agent-scheduling-view-frame--loading {
