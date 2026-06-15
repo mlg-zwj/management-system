@@ -10,6 +10,8 @@ import httpx
 
 from backend.app.workflow.procurement.client import ProcurementApiClient, ProcurementApiError
 
+from backend.app.agent.skills.outsource_query import _extract_mold_no
+
 PROJECT_NO_RE = re.compile(r'(?<![A-Za-z0-9_.-])E\d{2}-\d{4}(?![A-Za-z0-9_.-])', re.I)
 ORDER_NO_RE = re.compile(r'(?<![A-Za-z0-9_.-])EO-\d+[^\s，,。.?？]*(?![A-Za-z0-9_.-])', re.I)
 
@@ -51,7 +53,9 @@ def infer_outsource_actions(question: str) -> list[str]:
     actions: list[str] = []
     has_project = bool(PROJECT_NO_RE.search(normalized))
     has_order = bool(ORDER_NO_RE.search(normalized))
-    if has_project or has_order:
+    has_mold = bool(_extract_mold_no(normalized))
+    has_scope = has_project or has_order or has_mold
+    if has_scope:
         if any(keyword in normalized for keyword in AWARD_KEYWORDS):
             actions.append("award_order")
         if any(keyword in normalized for keyword in MATERIAL_SHIP_KEYWORDS):
@@ -61,7 +65,7 @@ def infer_outsource_actions(question: str) -> list[str]:
     if any(keyword in normalized for keyword in DECISION_KEYWORDS):
         actions.append("submit_decision")
     if any(keyword in normalized for keyword in INQUIRY_KEYWORDS) or (
-        has_project and any(keyword in normalized for keyword in ("加工商", "加工方"))
+        has_scope and any(keyword in normalized for keyword in ("加工商", "加工方"))
     ):
         actions.append("batch_inquiry")
     return actions
@@ -72,6 +76,10 @@ def looks_like_outsource_write_action(question: str) -> bool:
     if not normalized:
         return False
     if infer_outsource_actions(normalized):
+        return True
+    if _extract_mold_no(normalized) and any(
+        keyword in normalized for keyword in (*MATERIAL_SHIP_KEYWORDS, *PRODUCT_RECEIPT_KEYWORDS)
+    ):
         return True
     if ORDER_NO_RE.search(normalized) and any(
         keyword in normalized for keyword in (*MATERIAL_SHIP_KEYWORDS, *PRODUCT_RECEIPT_KEYWORDS)
@@ -106,6 +114,11 @@ def build_outsource_action_payload(
     }
     if project_no:
         request["projectNo"] = project_no
+    mold_no = str(data.get("moldNo") or data.get("mold_no") or "").strip()
+    if not mold_no:
+        mold_no = _extract_mold_no(question) or ""
+    if mold_no:
+        request["moldNo"] = mold_no
     order_no = str(data.get("orderNo") or data.get("order_no") or "").strip()
     if not order_no:
         order_match = ORDER_NO_RE.search(question)
@@ -152,6 +165,16 @@ def build_outsource_action_payload(
             request["trackingNo"] = tracking
         if remark:
             request["remark"] = remark
+    if action == "report_exception":
+        description = str(data.get("description") or data.get("remark") or "").strip()
+        if description:
+            request["description"] = description
+        exception_type = str(data.get("exceptionType") or data.get("exception_type") or "").strip()
+        if exception_type:
+            request["exceptionType"] = exception_type
+        severity = str(data.get("severity") or "").strip()
+        if severity:
+            request["severity"] = severity
     return request
 
 

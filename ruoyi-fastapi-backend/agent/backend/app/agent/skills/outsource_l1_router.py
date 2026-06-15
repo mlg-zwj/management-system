@@ -15,8 +15,26 @@ from backend.app.agent.skills.outsource_actions import (
     looks_like_outsource_write_action,
 )
 from backend.app.agent.skills.outsource_query import (
+    _extract_mold_no,
     BATCH_CODE_RE,
+    PROJECT_LIST_KEYWORDS,
     is_outsource_broad_list_request,
+)
+
+REPEAT_QUERY_KEYWORDS = (
+    "再查",
+    "重新查",
+    "重查",
+    "再查询",
+    "再查一次",
+    "全部展示",
+    "展示全部",
+    "全部列出",
+    "列出来",
+    "展开列表",
+    "再看看",
+    "显示全部",
+    "全部显示",
 )
 
 OutsourceL1Category = Literal["query", "action", "exception", "followup", "chat"]
@@ -94,6 +112,18 @@ QUERY_HINT_KEYWORDS = (
     "状态",
 )
 
+EXCEPTION_LIST_RE = re.compile(
+    r"(?:异常|问题).*(?:有哪些|多少|几条|列表|记录|历史)"
+    r"|(?:有哪些|查|看|列表|记录|历史).*(?:异常|问题)",
+    re.I,
+)
+
+EXCEPTION_REPORT_RE = re.compile(
+    r"(?:上报|登记|反馈|报告|提交).*(?:异常|问题)"
+    r"|(?:异常|问题).*(?:上报|登记|反馈|报告)",
+    re.I,
+)
+
 
 @dataclass(frozen=True, slots=True)
 class OutsourceL1Route:
@@ -102,6 +132,15 @@ class OutsourceL1Route:
     query: str | None = None
     payload: dict | None = None
     source: str = "outsource_l1"
+
+
+def is_outsource_query_repeat_request(question: str) -> bool:
+    """Short follow-ups like「再查一次」「全部展示」that should reuse the last outsource query."""
+
+    normalized = question.strip()
+    if not normalized:
+        return False
+    return any(keyword in normalized for keyword in REPEAT_QUERY_KEYWORDS)
 
 
 def classify_outsource_l1(question: str) -> OutsourceL1Category:
@@ -192,25 +231,34 @@ def outsource_l1_exception_message(question: str) -> str:
             "完整异常登记与处置流程将在后续版本开放，也可到 ERP「委外管理」处理。"
         )
     return (
-        "已识别为委外异常类问题。请补充项目号（如 E26-0001）或工单号，"
+        "已识别为委外异常类问题。请补充项目号（如 E26-0001）或模具号（如 M250238），"
         "我可以先帮你查进度/状态；完整异常处置流程将在后续版本开放。"
     )
 
 
 def _looks_like_action(text: str) -> bool:
+    if _looks_like_supplier_lookup_query(text):
+        return False
     if looks_like_outsource_write_action(text):
         return True
-    if not PROJECT_NO_RE.search(text) and not ORDER_NO_RE.search(text):
+    if not PROJECT_NO_RE.search(text) and not ORDER_NO_RE.search(text) and not _extract_mold_no(text):
         return False
     return any(keyword in text for keyword in (*DECISION_KEYWORDS, *INQUIRY_KEYWORDS))
 
 
 def _looks_like_exception(text: str) -> bool:
+    if EXCEPTION_LIST_RE.search(text) or EXCEPTION_REPORT_RE.search(text):
+        return True
     if not any(keyword in text for keyword in EXCEPTION_KEYWORDS):
         return False
+    # 「查进度/看工单」等普通查询含「查/看/哪些」但无异常语义，不走 exception
     if any(keyword in text for keyword in ("查", "看", "哪些", "列表")):
         return False
     return True
+
+
+def _looks_like_exception_list_query(text: str) -> bool:
+    return bool(EXCEPTION_LIST_RE.search(text))
 
 
 def _looks_like_followup(text: str) -> bool:
@@ -220,6 +268,16 @@ def _looks_like_followup(text: str) -> bool:
 
 
 def _looks_like_query(text: str, lower: str) -> bool:
+    if _looks_like_exception_list_query(text):
+        return False
+    if _looks_like_supplier_lookup_query(text):
+        return True
+    if is_outsource_query_repeat_request(text):
+        return True
+    if any(keyword in text for keyword in PROJECT_LIST_KEYWORDS):
+        return True
+    if _extract_mold_no(text):
+        return True
     if is_outsource_broad_list_request(text):
         return True
     if BATCH_CODE_RE.search(text) or PROJECT_NO_RE.search(text):
@@ -230,6 +288,14 @@ def _looks_like_query(text: str, lower: str) -> bool:
     if "委外" in lower and any(keyword in lower for keyword in QUERY_HINT_KEYWORDS):
         return True
     return False
+
+
+def _looks_like_supplier_lookup_query(text: str) -> bool:
+    if any(keyword in text for keyword in INQUIRY_KEYWORDS):
+        return False
+    has_lookup = any(keyword in text for keyword in ("有哪些", "哪些", "查看", "查询", "列表", "多少", "几个"))
+    has_supplier = any(keyword in text for keyword in ("加工商", "加工方", "供应商"))
+    return has_lookup and has_supplier
 
 
 def _looks_like_chat(text: str, lower: str) -> bool:

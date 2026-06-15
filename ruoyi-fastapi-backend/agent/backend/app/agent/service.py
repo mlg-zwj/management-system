@@ -58,7 +58,10 @@ from backend.app.agent.skills import (
     warehouse_list_result,
 )
 from backend.app.agent.skills.outsource_actions import extract_project_no
-from backend.app.agent.skills.outsource_l1_router import route_outsource_manager_message
+from backend.app.agent.skills.outsource_l1_router import (
+    is_outsource_query_repeat_request,
+    route_outsource_manager_message,
+)
 from backend.app.agent.skills.scheduling_action import run_scheduling_action_skill
 from backend.app.config.settings import get_settings
 from backend.app.core.tracing import new_trace_id
@@ -571,6 +574,20 @@ class AgentService:
                 extract_query=lambda: self._extract_outsource_query(clean_content),
                 extract_project_no=lambda: extract_project_no(clean_content),
             )
+            if l1_route.category == "chat" and self._should_rerun_outsource_query(snapshot, clean_content):
+                repeat_question = self._resolve_outsource_repeat_question(snapshot, clean_content)
+                skill_decision = SkillRoutingDecision(
+                    skill_name="outsource_query",
+                    query=self._extract_outsource_query(repeat_question),
+                    source="outsource_l1.repeat",
+                )
+                return await self._query_outsource_status(
+                    snapshot=snapshot,
+                    trace_id=trace_id,
+                    content=repeat_question,
+                    bearer_token=bearer_token,
+                    routed_query=skill_decision.query,
+                )
             if l1_route.category == "chat":
                 return await self._chat_with_llm(
                     snapshot=snapshot,
@@ -584,7 +601,7 @@ class AgentService:
                     decision="outsource.action.missing_intent",
                     assistant_message=(
                         "已识别为委外写操作，但未匹配到具体动作。"
-                        "请补充项目号（如 E26-0001）或工单号，并说明要执行："
+                        "请补充项目号（如 E26-0001）或模具号（如 M250238），并说明要执行："
                         "项目决策、询价加工商、定标选标、原料发料或成品收货。"
                     ),
                     status=str(snapshot.state.get("status") or "created"),
@@ -648,10 +665,13 @@ class AgentService:
                     assistant_message="当前会话没有委外主管查询权限，请从委外主管 AI 对话入口进入。",
                     status=str(snapshot.state.get("status") or "created"),
                 )
+            query_content = clean_content
+            if is_outsource_query_repeat_request(clean_content):
+                query_content = self._resolve_outsource_repeat_question(snapshot, clean_content)
             return await self._query_outsource_status(
                 snapshot=snapshot,
                 trace_id=trace_id,
-                content=clean_content,
+                content=query_content,
                 bearer_token=bearer_token,
                 routed_query=skill_decision.query,
             )
@@ -1227,6 +1247,15 @@ class AgentService:
             query=query,
             timeout=settings.llm_timeout_seconds,
         )
+        context_patch = self._outsource_query_context_patch(content, result)
+        if context_patch:
+            await self.session_state.patch_state(str(snapshot.id), context_patch)
+            snapshot = SessionSnapshot(
+                id=snapshot.id,
+                user_id=snapshot.user_id,
+                title=snapshot.title,
+                state={**snapshot.state, **context_patch},
+            )
         await self._publish(
             "workflow.outsource.query.completed",
             snapshot=snapshot,
@@ -2503,6 +2532,67 @@ class AgentService:
             "updatedAt": datetime.now(UTC).isoformat(),
         }
         return {"procurement_query_context": context}
+
+    def _outsource_query_context_patch(
+        self,
+        question: str,
+        result: dict[str, Any],
+    ) -> dict[str, Any]:
+        intent = str(result.get("intent") or "")
+        if intent not in {
+            "list_projects",
+            "list_pending_projects",
+            "list_active_orders",
+            "list_orders",
+            "list_mold_outsource",
+            "list_project_quotations",
+            "followup_progress",
+        }:
+            return {}
+        context = {
+            "question": question.strip(),
+            "intent": intent,
+            "query": str(result.get("query") or "").strip(),
+            "updatedAt": datetime.now(UTC).isoformat(),
+        }
+        orders = self._list_dicts(result.get("orders"))
+        projects = self._list_dicts(result.get("projects"))
+        if orders:
+            context["orderNo"] = self._first_non_empty(orders[0], "orderNo", "order_no")
+        if projects:
+            context["projectNo"] = self._first_non_empty(projects[0], "projectNo", "project_no")
+        return {"outsource_query_context": context}
+
+    def _should_rerun_outsource_query(self, snapshot: SessionSnapshot, content: str) -> bool:
+        if not is_outsource_query_repeat_request(content):
+            return False
+        if isinstance(snapshot.state.get("outsource_query_context"), dict):
+            return True
+        return self._last_user_outsource_query(snapshot) is not None
+
+    def _resolve_outsource_repeat_question(self, snapshot: SessionSnapshot, content: str) -> str:
+        context = snapshot.state.get("outsource_query_context")
+        if isinstance(context, dict):
+            saved_question = str(context.get("question") or "").strip()
+            if saved_question and not is_outsource_query_repeat_request(saved_question):
+                return saved_question
+        last_question = self._last_user_outsource_query(snapshot)
+        if last_question:
+            return last_question
+        return "查全部委外项目"
+
+    def _last_user_outsource_query(self, snapshot: SessionSnapshot) -> str | None:
+        from backend.app.agent.skills.outsource_l1_router import classify_outsource_l1
+
+        for message in reversed(self._conversation_history(snapshot)):
+            if message.get("role") != "user":
+                continue
+            text = str(message.get("content") or "").strip()
+            if not text or is_outsource_query_repeat_request(text):
+                continue
+            if classify_outsource_l1(text) == "query":
+                return text
+        return None
 
     async def _route_skill_with_llm(
         self,
@@ -7881,13 +7971,27 @@ class AgentService:
         return "\n".join(lines)
 
     def _outsource_followup_message(self, result: dict[str, Any], *, structured: bool = False) -> str:
-        message = self._outsource_query_message(result, structured=structured)
+        intent = str(result.get("intent") or "")
+        backend_message = str(result.get("message") or "").strip()
+        orders = self._list_dicts(result.get("orders"))
+        projects = self._list_dicts(result.get("projects"))
+
+        if intent == "followup_progress" and backend_message and (orders or projects or structured):
+            message = backend_message
+        else:
+            message = self._outsource_query_message(result, structured=structured)
+
         if result.get("sendReminder"):
             reminder_status = str(result.get("reminderStatus") or "")
             reminder_message = str(result.get("reminderMessage") or "").strip()
             if reminder_message:
                 prefix = "催办已发送。" if reminder_status == "ok" else "催办未发送。"
-                message = f"{message}\n{prefix}{reminder_message}"
+                if reminder_status == "ok" and message.startswith("没有查到"):
+                    message = f"{prefix}{reminder_message}"
+                elif message:
+                    message = f"{message}\n{prefix}{reminder_message}"
+                else:
+                    message = f"{prefix}{reminder_message}"
         return message
 
     def _outsource_exception_message(self, result: dict[str, Any], *, structured: bool = False) -> str:
@@ -7896,8 +8000,30 @@ class AgentService:
             message = str(result.get("message") or "").strip()
             if status == "ok":
                 return message or "委外异常已上报，请到 ERP 委外管理查看处理进度。"
-            return message or "委外异常上报未成功，请补充项目号/工单号后重试。"
-        return self._outsource_query_message(result, structured=structured)
+            return message or "委外异常上报未成功，请补充项目号/模具号后重试。"
+        status = str(result.get("status") or "ok")
+        backend_message = str(result.get("message") or "").strip()
+        if status not in {"ok", "partial"}:
+            return backend_message or "委外异常查询失败，请补充项目号或模具号后重试。"
+        exceptions = self._list_dicts(result.get("exceptions"))
+        if backend_message:
+            if structured and exceptions:
+                return backend_message
+            return backend_message
+        if not exceptions:
+            query = str(result.get("query") or "").strip() or "当前条件"
+            return f"没有查到「{query}」相关的委外异常记录。"
+        if structured:
+            return f"共找到 {len(exceptions)} 条委外异常记录，详情见下方卡片。"
+        lines = [f"共找到 {len(exceptions)} 条委外异常记录："]
+        for item in exceptions[:8]:
+            title = self._first_non_empty(item, "title", "description") or "未命名异常"
+            order_no = self._first_non_empty(item, "orderNo", "order_no") or ""
+            status_text = self._first_non_empty(item, "statusLabel", "status") or ""
+            prefix = f"{order_no}：" if order_no else ""
+            suffix = f"（{status_text}）" if status_text else ""
+            lines.append(f"- {prefix}{title}{suffix}")
+        return "\n".join(lines)
 
     def _outsource_action_message(self, result: dict[str, Any]) -> str:
         status = str(result.get("status") or "")
@@ -7906,7 +8032,7 @@ class AgentService:
         if status in {"ok", "partial"}:
             parts = [part for part in (message, follow_up) if part]
             return "\n".join(parts) if parts else "委外操作已提交。"
-        return message or "委外操作未成功，请检查项目号/工单号和动作意图后重试。"
+        return message or "委外操作未成功，请检查项目号/模具号和动作意图后重试。"
 
     def _outsource_action_ui_actions(self, result: dict[str, Any]) -> list[dict[str, Any]]:
         skill_name = str(result.get("skillName") or "outsource_action")
@@ -7954,12 +8080,19 @@ class AgentService:
                 "riskLevel": "medium",
             })
         elif skill_name == "award_order" and order_no:
+            order_id = result.get("orderId") or result.get("order_id")
+            ship_query: dict[str, Any] = {"from": "agent", "autoOpen": "1"}
+            if order_id:
+                ship_query["order_id"] = str(order_id)
+            else:
+                ship_query["orderNo"] = order_no
             actions.append({
                 "id": f"suggest-material-ship-{order_no}",
                 "title": f"发料 {order_no}",
                 "description": "工单已生成，可安排原料发货",
-                "actionType": "chat.suggested_question.send",
-                "prompt": f"{order_no} 发料",
+                "actionType": "erp.page.open",
+                "routePath": "/outsource/material-ship",
+                "routeQuery": ship_query,
                 "riskLevel": "medium",
             })
         elif skill_name == "material_ship" and order_no:
@@ -8003,6 +8136,7 @@ class AgentService:
         batches = self._list_dicts(result.get("batches"))
         projects = self._list_dicts(result.get("projects"))
         suppliers = self._list_dicts(result.get("suppliers"))
+        quotations = self._list_dicts(result.get("quotations"))
         action_count = len(orders) + len(batches) + len(projects) + len(suppliers)
         if action_count == 0:
             return []
@@ -8014,6 +8148,47 @@ class AgentService:
             if key not in seen_keys and len(actions) < 6:
                 seen_keys.add(key)
                 actions.append(action)
+
+        def _quoted_items_for_project(project_no: str) -> list[dict[str, Any]]:
+            return [
+                item
+                for item in quotations
+                if str(self._first_non_empty(item, "projectNo", "project_no") or "").strip() == project_no
+                and self._first_non_empty(item, "quotationId", "quotation_id")
+            ]
+
+        def _add_award_action(project_no: str) -> None:
+            quoted_items = _quoted_items_for_project(project_no)
+            if not quoted_items:
+                return
+            if len(quoted_items) == 1:
+                supplier_name = str(
+                    self._first_non_empty(quoted_items[0], "supplierName", "supplier_name") or ""
+                ).strip()
+                award_prompt = (
+                    f"{project_no} {supplier_name} 帮我下单"
+                    if supplier_name
+                    else f"{project_no} 定标"
+                )
+                award_desc = (
+                    f"向 {supplier_name} 定标下单"
+                    if supplier_name
+                    else "收到报价后可定标选标"
+                )
+            else:
+                award_prompt = f"{project_no} 定标"
+                award_desc = f"已有 {len(quoted_items)} 家报价，可选择定标"
+            _add_action(
+                f"award-{project_no}",
+                {
+                    "id": f"suggest-award-{project_no}",
+                    "title": f"定标 {project_no}",
+                    "description": award_desc,
+                    "actionType": "chat.suggested_question.send",
+                    "prompt": award_prompt,
+                    "riskLevel": "medium",
+                },
+            )
 
         # 根据项目状态推荐下一步
         for project in projects:
@@ -8060,6 +8235,18 @@ class AgentService:
                         "riskLevel": "low",
                     },
                 )
+                _add_award_action(project_no)
+
+        # 有报价但项目状态未命中上述分支时，仍推荐定标
+        for project_no in sorted(
+            {
+                str(self._first_non_empty(item, "projectNo", "project_no") or "").strip()
+                for item in quotations
+                if self._first_non_empty(item, "quotationId", "quotation_id")
+            }
+        ):
+            if project_no and f"award-{project_no}" not in seen_keys:
+                _add_award_action(project_no)
 
         # 根据工单状态推荐催办/跟踪
         for order in orders:
@@ -8196,6 +8383,22 @@ class AgentService:
                     ],
                 )
             )
+        exceptions = self._list_dicts(result.get("exceptions"))
+        if exceptions:
+            sections.append(
+                self._outsource_widget_section(
+                    "委外异常",
+                    exceptions,
+                    [
+                        ("orderNo", "工单号"),
+                        ("title", "标题"),
+                        ("exceptionTypeLabel", "类型"),
+                        ("statusLabel", "状态"),
+                        ("severityLabel", "严重程度"),
+                        ("createdAt", "创建时间"),
+                    ],
+                )
+            )
         if not sections:
             return []
         total = result.get("total")
@@ -8206,6 +8409,8 @@ class AgentService:
             {"label": "批次", "value": len(batches)},
             {"label": "加工商", "value": len(suppliers)},
         ]
+        if exceptions:
+            stats.append({"label": "异常", "value": len(exceptions)})
         if quotations:
             quoted = sum(1 for q in quotations if q.get("status") == "quoted")
             stats.append({"label": "已报价", "value": f"{quoted}/{len(quotations)}"})

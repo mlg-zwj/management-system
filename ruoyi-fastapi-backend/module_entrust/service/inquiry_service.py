@@ -738,6 +738,33 @@ class InquiryService:
                     },
                 )
 
+        if inquiry:
+            try:
+                from module_entrust.service.todo_service import SupplierTodoService
+
+                delivery_label = await InquiryService._format_delivery_date_label(db, inquiry)
+                notified = await SupplierTodoService.complete_inquiry_response_on_quote(
+                    db,
+                    inquiry_id=int(inquiry.id),
+                    supplier_id=int(supplier_id),
+                    response_data={
+                        'unit_price': data.unit_price,
+                        'quotation_id': int(quote.id),
+                        'delivery_date': delivery_label if delivery_label != '未设置' else None,
+                    },
+                )
+                if not notified:
+                    await InquiryService._create_agent_notification_for_quote(
+                        db,
+                        inquiry=inquiry,
+                        invitation=invitation,
+                        quote=quote,
+                        unit_price=data.unit_price,
+                        commit=False,
+                    )
+            except Exception as e:
+                logger.warning(f'[agent-notify] 报价待办完成/Agent 通知失败: {e}')
+
         await db.commit()
         if ws:
             from module_entrust.service.chat_notify_service import ChatNotifyService
@@ -784,6 +811,7 @@ class InquiryService:
                 for p in extra_payloads:
                     await ChatNotifyService.push_after_commit(p)
             except Exception as e:
+                await db.rollback()
                 logger.warning(f'[报价通知] 推送给采购主管失败: {e}')
         await db.refresh(quote)
         if inquiry:
@@ -797,18 +825,6 @@ class InquiryService:
                 )
             except Exception as e:
                 logger.warning(f'[outsource-ai] 报价推送到委外 AI 失败: {e}')
-            # 同时在本地 entrust_agent_notifications 表写入通知，
-            # 供 Agent 前端轮询拉取并渲染到 AI 对话窗口
-            try:
-                await InquiryService._create_agent_notification_for_quote(
-                    db,
-                    inquiry=inquiry,
-                    invitation=invitation,
-                    quote=quote,
-                    unit_price=data.unit_price,
-                )
-            except Exception as e:
-                logger.warning(f'[outsource-ai] 写入 Agent 通知失败: {e}')
         return QuoteResponse.model_validate(quote)
 
     @staticmethod
@@ -854,6 +870,7 @@ class InquiryService:
         invitation: EntrustInvitation,
         quote: EntrustQuotation,
         unit_price,
+        commit: bool = True,
     ) -> None:
         """报价提交后，为询价创建者 + 所有采购主管写入 Agent 通知记录。
 
@@ -878,6 +895,7 @@ class InquiryService:
 
         # 拉取所有采购主管 user_id
         manager_uids: list[int] = []
+        outsource_manager_uids: list[int] = []
         try:
             rows = (await db.execute(
                 select(SysUser.user_id)
@@ -890,12 +908,29 @@ class InquiryService:
                 )
             )).scalars().all()
             manager_uids = [int(u) for u in rows if u]
+            outsource_rows = (await db.execute(
+                select(SysUser.user_id)
+                .join(SysUserRole, SysUser.user_id == SysUserRole.user_id)
+                .join(SysRole, SysUserRole.role_id == SysRole.role_id)
+                .where(
+                    SysRole.role_key.in_([
+                        'outsource_manager',
+                        'outsource_supervisor',
+                        'production_outsource_manager',
+                    ]),
+                    SysUser.status == '0',
+                    SysUser.del_flag == '0',
+                )
+            )).scalars().all()
+            outsource_manager_uids = [int(u) for u in outsource_rows if u]
         except Exception as e:
-            logger.warning(f'[agent-notify] 拉取采购主管失败: {e}')
+            logger.warning(f'[agent-notify] 拉取采购/委外主管失败: {e}')
 
-        # 目标用户：询价创建者 + 所有采购主管（去重）
+        # 目标用户：询价创建者 + 采购主管 + 委外主管（去重）
         creator_id = int(inquiry.created_by) if inquiry.created_by else 0
-        target_user_ids = sorted({uid for uid in ([creator_id] + manager_uids) if uid})
+        target_user_ids = sorted({
+            uid for uid in ([creator_id] + manager_uids + outsource_manager_uids) if uid
+        })
         if not target_user_ids:
             logger.warning(
                 f'[agent-notify] inquiry={inquiry.id} 无目标用户（无创建者、无采购主管），跳过'
@@ -937,7 +972,7 @@ class InquiryService:
 
         for uid in target_user_ids:
             try:
-                await AgentNotificationService.create_notification(
+                notification = await AgentNotificationService.create_notification(
                     db,
                     target_user_id=uid,
                     supplier_id=int(invitation.supplier_id) if invitation.supplier_id else None,
@@ -947,13 +982,27 @@ class InquiryService:
                     message=message,
                     payload=payload,
                 )
+                if notification.id:
+                    enriched_actions = []
+                    for item in payload.get('uiActions') or []:
+                        if not isinstance(item, dict):
+                            continue
+                        enriched = dict(item)
+                        enriched['notificationId'] = int(notification.id)
+                        enriched['messageId'] = f'assistant:agent-notify:{notification.id}'
+                        enriched_actions.append(enriched)
+                    notification.payload = {**payload, 'uiActions': enriched_actions}
+                    await db.flush()
             except Exception as e:
                 logger.warning(f'[agent-notify] 写入 user={uid} 通知失败: {e}')
 
-        try:
-            await db.commit()
-        except Exception as e:
-            logger.warning(f'[agent-notify] 通知 commit 失败: {e}')
+        if commit:
+            try:
+                await db.commit()
+            except Exception as e:
+                logger.warning(f'[agent-notify] 通知 commit 失败: {e}')
+        else:
+            await db.flush()
 
         logger.info(
             f'[agent-notify] 报价通知已写入 {len(target_user_ids)} 个用户 '

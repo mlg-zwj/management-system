@@ -1594,6 +1594,21 @@ export type ManagementWorkOrderRow = {
   partName: string;
 };
 
+export type ManagementEntrustProjectRow = {
+  id?: number | null;
+  projectNo: string;
+  projectName: string;
+  moldNo: string;
+};
+
+export type ManagementEntrustOrderRow = {
+  id?: number | null;
+  orderNo: string;
+  projectNo: string;
+  supplierName: string;
+  moldNo: string;
+};
+
 export type ManagementPartRow = {
   id?: number | null;
   partNo: string;
@@ -1726,6 +1741,33 @@ function managementWorkOrderRow(row: unknown): ManagementWorkOrderRow | null {
   };
 }
 
+function managementEntrustProjectRow(row: unknown): ManagementEntrustProjectRow | null {
+  const record = getRecord(row);
+  if (!record) return null;
+  const projectNo = getString(record.projectNo ?? record.project_no);
+  if (!projectNo) return null;
+  return {
+    id: getNumberLike(record.id ?? record.projectId ?? record.project_id),
+    projectNo,
+    projectName: getString(record.name ?? record.projectName ?? record.project_name) ?? "",
+    moldNo: getString(record.moldNo ?? record.mold_no) ?? "",
+  };
+}
+
+function managementEntrustOrderRow(row: unknown): ManagementEntrustOrderRow | null {
+  const record = getRecord(row);
+  if (!record) return null;
+  const orderNo = getString(record.orderNo ?? record.order_no ?? record.outsourceOrderNo ?? record.outsource_order_no);
+  if (!orderNo) return null;
+  return {
+    id: getNumberLike(record.id ?? record.orderId ?? record.order_id),
+    orderNo,
+    projectNo: getString(record.projectNo ?? record.project_no) ?? "",
+    supplierName: getString(record.supplierName ?? record.supplier_name) ?? "",
+    moldNo: getString(record.moldNo ?? record.mold_no) ?? "",
+  };
+}
+
 function managementPartRow(row: unknown): ManagementPartRow | null {
   const record = getRecord(row);
   if (!record) return null;
@@ -1827,6 +1869,50 @@ export async function submitManagementProductionException(payload: Record<string
     },
     { fetchErrorMessage: "异常上报失败。" },
   );
+}
+
+export async function listEntrustProjects(input: {
+  pageSize?: number;
+  projectNo?: string;
+} = {}): Promise<ManagementEntrustProjectRow[]> {
+  const params = new URLSearchParams();
+  params.set("pageNum", "1");
+  params.set("pageSize", String(input.pageSize ?? 80));
+  if (input.projectNo?.trim()) {
+    params.set("projectNo", input.projectNo.trim());
+  }
+  const response = await requestEmbeddedManagementJson<ManagementMoldListResponse>(
+    `/entrust/project/list?${params.toString()}`,
+    { method: "GET" },
+    { fetchErrorMessage: "查询委外项目失败。" },
+  );
+  return responseRows(response)
+    .map((row) => managementEntrustProjectRow(row))
+    .filter((row): row is ManagementEntrustProjectRow => Boolean(row));
+}
+
+export async function listEntrustOrders(input: {
+  pageSize?: number;
+  orderNo?: string;
+  projectNo?: string;
+} = {}): Promise<ManagementEntrustOrderRow[]> {
+  const params = new URLSearchParams();
+  params.set("pageNum", "1");
+  params.set("pageSize", String(input.pageSize ?? 80));
+  if (input.orderNo?.trim()) {
+    params.set("orderNo", input.orderNo.trim());
+  }
+  if (input.projectNo?.trim()) {
+    params.set("projectNo", input.projectNo.trim());
+  }
+  const response = await requestEmbeddedManagementJson<ManagementMoldListResponse>(
+    `/entrust/inquiry/order/list?${params.toString()}`,
+    { method: "GET" },
+    { fetchErrorMessage: "查询委外工单失败。" },
+  );
+  return responseRows(response)
+    .map((row) => managementEntrustOrderRow(row))
+    .filter((row): row is ManagementEntrustOrderRow => Boolean(row));
 }
 
 export async function getPartProcessingStatus(input: {

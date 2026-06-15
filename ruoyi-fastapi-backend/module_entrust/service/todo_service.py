@@ -14,6 +14,9 @@ from module_entrust.entity.do.entrust_do import (
     EntrustAgentNotification,
     EntrustSupplier,
     EntrustFollowupTask,
+    EntrustProject,
+    EntrustOutsourceOrder,
+    EntrustMaterialShipment,
 )
 from module_entrust.entity.vo.supplier_todo_vo import (
     SupplierTodoCreateModel,
@@ -38,6 +41,92 @@ NOTIFICATION_TYPE_MAP = {
     'progress_report': ('progress_reported', '已上报进度'),
     'material_receipt_confirm': ('material_received', '已确认收料'),
 }
+
+ERP_PAGE_OPEN_ACTION = 'erp.page.open'
+CONVERSATION_FOCUS_ACTION = 'agent.conversation.focus'
+
+
+def _resolve_entrust_order_nav(
+    *,
+    ref_no: str = '',
+    order_id: int | None = None,
+) -> tuple[str, dict[str, Any]]:
+    query: dict[str, Any] = {'from': 'agent', 'autoOpen': '1'}
+    if order_id:
+        query['order_id'] = str(order_id)
+    elif ref_no:
+        query['orderNo'] = ref_no
+    return '/outsource/order', query
+
+
+def _resolve_material_ship_nav(
+    *,
+    ref_no: str = '',
+    order_id: int | None = None,
+) -> tuple[str, dict[str, Any]]:
+    query: dict[str, Any] = {'from': 'agent', 'autoOpen': '1'}
+    if order_id:
+        query['order_id'] = str(order_id)
+    elif ref_no:
+        query['orderNo'] = ref_no
+    return '/outsource/material-ship', query
+
+
+def _build_erp_page_open_action(
+    *,
+    action_id: str,
+    title: str,
+    route_path: str,
+    route_query: dict[str, Any] | None = None,
+    description: str | None = None,
+    risk_level: str = 'low',
+) -> dict[str, Any]:
+    action: dict[str, Any] = {
+        'id': action_id,
+        'title': title,
+        'actionType': ERP_PAGE_OPEN_ACTION,
+        'routePath': route_path,
+        'routeQuery': route_query or {'from': 'agent'},
+        'riskLevel': risk_level,
+    }
+    if description:
+        action['description'] = description
+    return action
+
+
+def _build_order_view_action(
+    *,
+    ref_no: str = '',
+    order_id: int | None = None,
+    notification_id: int | None = None,
+    prompt: str | None = None,
+) -> dict[str, Any] | None:
+    label = ref_no or (f'工单#{order_id}' if order_id else '')
+    if not label:
+        return None
+    route_path, route_query = _resolve_entrust_order_nav(ref_no=ref_no, order_id=order_id)
+    progress_prompt = prompt or (f'{label} 进度怎么样' if str(label).startswith('EO') else f'查看 {label}')
+    action = _build_erp_page_open_action(
+        action_id=f'view-order-{ref_no or order_id or notification_id}',
+        title=f'查看 {label}',
+        route_path=route_path,
+        route_query=route_query,
+        description=f'打开委外工单 {label}',
+    )
+    action['prompt'] = progress_prompt
+    if notification_id is not None:
+        action['notificationId'] = notification_id
+        action['messageId'] = f'assistant:agent-notify:{notification_id}'
+    return action
+
+
+def _extract_order_ref(payload: dict[str, Any], todo: EntrustSupplierTodo) -> tuple[str, int | None]:
+    order_no = str(payload.get('orderNo') or payload.get('order_no') or '').strip()
+    order_id = payload.get('orderId') or payload.get('order_id')
+    parsed_order_id = int(order_id) if order_id not in (None, '') else None
+    if parsed_order_id is None and todo.ref_type == 'order' and todo.ref_id:
+        parsed_order_id = int(todo.ref_id)
+    return order_no, parsed_order_id
 
 
 class SupplierTodoService:
@@ -142,6 +231,134 @@ class SupplierTodoService:
         return todos
 
     @staticmethod
+    async def create_material_receipt_todo_for_shipment(
+        db: AsyncSession,
+        *,
+        order: EntrustOutsourceOrder,
+        shipment: EntrustMaterialShipment,
+        created_by: int = 0,
+    ) -> EntrustSupplierTodo | None:
+        """原料/供料发货后，为加工商创建来料确认待办并推送 Agent 通知。"""
+        if not order or not order.supplier_id:
+            return None
+
+        existing = (
+            await db.execute(
+                select(EntrustSupplierTodo).where(
+                    EntrustSupplierTodo.supplier_id == order.supplier_id,
+                    EntrustSupplierTodo.todo_type == 'material_receipt_confirm',
+                    EntrustSupplierTodo.status == 'pending',
+                    EntrustSupplierTodo.ref_type == 'shipment',
+                    EntrustSupplierTodo.ref_id == shipment.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if existing:
+            return existing
+
+        project_no = ''
+        if order.project_id:
+            project = (
+                await db.execute(
+                    select(EntrustProject).where(EntrustProject.id == order.project_id)
+                )
+            ).scalar_one_or_none()
+            project_no = project.project_no if project else ''
+
+        description = f'工单 {order.order_no} 已发出原料 {shipment.shipment_no}，请确认收料'
+        if shipment.tracking_no:
+            logistics = shipment.logistics_company or ''
+            detail = f'{logistics} {shipment.tracking_no}'.strip()
+            if detail:
+                description += f'（物流 {detail}）'
+
+        todo = EntrustSupplierTodo(
+            supplier_id=int(order.supplier_id),
+            todo_type='material_receipt_confirm',
+            title=f'来料确认：{shipment.shipment_no}',
+            description=description,
+            ref_type='shipment',
+            ref_id=int(shipment.id),
+            status='pending',
+            payload={
+                'projectNo': project_no,
+                'orderNo': order.order_no,
+                'orderId': order.id,
+                'shipmentId': shipment.id,
+                'shipmentNo': shipment.shipment_no,
+            },
+            created_by=created_by or None,
+        )
+        db.add(todo)
+        await db.flush()
+        await _notify_processor_material_shipped(
+            db,
+            supplier_id=int(order.supplier_id),
+            order_no=str(order.order_no),
+            project_no=project_no,
+            order_id=int(order.id),
+            project_id=int(order.project_id) if order.project_id else 0,
+            shipment_id=int(shipment.id),
+            shipment_no=str(shipment.shipment_no),
+        )
+        return todo
+
+    @staticmethod
+    async def complete_material_receipt_todos_for_shipment(
+        db: AsyncSession,
+        *,
+        shipment_id: int,
+        supplier_id: int,
+    ) -> None:
+        """加工商确认收料后，自动完成对应来料确认待办。"""
+        todos = (
+            await db.execute(
+                select(EntrustSupplierTodo).where(
+                    EntrustSupplierTodo.supplier_id == supplier_id,
+                    EntrustSupplierTodo.todo_type == 'material_receipt_confirm',
+                    EntrustSupplierTodo.status == 'pending',
+                    EntrustSupplierTodo.ref_type == 'shipment',
+                    EntrustSupplierTodo.ref_id == shipment_id,
+                )
+            )
+        ).scalars().all()
+        for todo in todos:
+            todo.status = 'completed'
+            todo.completed_at = datetime.now()
+            await _create_completion_notification(db, todo)
+        if todos:
+            await db.flush()
+
+    @staticmethod
+    async def complete_inquiry_response_on_quote(
+        db: AsyncSession,
+        *,
+        inquiry_id: int,
+        supplier_id: int,
+        response_data: Optional[dict[str, Any]] = None,
+    ) -> bool:
+        """加工商提交报价后自动完成询价回复待办，并写入 Agent 通知（与接单模式一致）。"""
+        todos = (
+            await db.execute(
+                select(EntrustSupplierTodo).where(
+                    EntrustSupplierTodo.supplier_id == supplier_id,
+                    EntrustSupplierTodo.todo_type == 'inquiry_response',
+                    EntrustSupplierTodo.status == 'pending',
+                    EntrustSupplierTodo.ref_type == 'invitation',
+                    EntrustSupplierTodo.ref_id == inquiry_id,
+                )
+            )
+        ).scalars().all()
+        for todo in todos:
+            todo.status = 'completed'
+            todo.response_data = response_data
+            todo.completed_at = datetime.now()
+            await _create_completion_notification(db, todo)
+        if todos:
+            await db.flush()
+        return bool(todos)
+
+    @staticmethod
     async def complete_todo(
         db: AsyncSession,
         todo_id: int,
@@ -242,6 +459,57 @@ async def _resolve_target_user_id(db: AsyncSession, todo: EntrustSupplierTodo) -
     return todo.created_by
 
 
+async def _notify_processor_material_shipped(
+    db: AsyncSession,
+    *,
+    supplier_id: int,
+    order_no: str,
+    project_no: str,
+    order_id: int,
+    project_id: int,
+    shipment_id: int,
+    shipment_no: str,
+) -> None:
+    """原料发货后通知加工方账号：Agent 对话轮询通知。"""
+    from module_ai.service.agent_notification_service import AgentNotificationService
+    from module_entrust.service.chat_notify_service import ChatNotifyService
+
+    processor_user_id = await ChatNotifyService._supplier_login_user_id(db, supplier_id)
+    if not processor_user_id:
+        return
+
+    supplier_name = await _resolve_supplier_name(db, supplier_id)
+    prompt = f'{order_no} 确认收料' if order_no else '确认收料'
+    payload = {
+        'orderNo': order_no,
+        'orderId': order_id,
+        'projectNo': project_no,
+        'projectId': project_id,
+        'shipmentId': shipment_id,
+        'shipmentNo': shipment_no,
+        'uiActions': [
+            {
+                'id': f'confirm-material-{shipment_id}',
+                'title': f'确认收料 {shipment_no}',
+                'description': '前往原料收货页确认收料',
+                'actionType': 'chat.suggested_question.send',
+                'prompt': prompt,
+                'riskLevel': 'medium',
+            },
+        ],
+    }
+    await AgentNotificationService.create_notification(
+        db,
+        target_user_id=processor_user_id,
+        supplier_id=supplier_id,
+        supplier_name=supplier_name,
+        notification_type='material_shipment_pending',
+        title=f'来料待确认：{shipment_no}',
+        message=f'项目 {project_no or "—"} 工单 {order_no} 已发出原料 {shipment_no}，请确认收料。',
+        payload=payload,
+    )
+
+
 async def _create_completion_notification(
     db: AsyncSession,
     todo: EntrustSupplierTodo,
@@ -259,15 +527,39 @@ async def _create_completion_notification(
     # 构建下一步操作按钮 payload
     payload = todo.payload or {}
     ref_no = payload.get('projectNo') or payload.get('orderNo') or ''
-    ui_actions = _build_next_step_actions(todo.todo_type, ref_no)
+    order_no, order_id = _extract_order_ref(payload, todo)
+    ui_actions = _build_next_step_actions(
+        todo.todo_type,
+        ref_no,
+        order_no=order_no,
+        order_id=order_id,
+    )
 
     title = f'{supplier_name} {action_label}'
-    message_parts = [f'{TODO_TYPE_LABELS.get(todo.todo_type, todo.todo_type)}已完成']
-    if ref_no:
-        message_parts.append(f'关联：{ref_no}')
-    response_summary = _summarize_response(todo.response_data)
-    if response_summary:
-        message_parts.append(response_summary)
+    response = todo.response_data or {}
+    if todo.todo_type == 'inquiry_response':
+        unit_price = response.get('unit_price')
+        price_label = f'¥{unit_price}' if unit_price is not None else '待确认'
+        message_parts = [f'{supplier_name} 已提交报价，单价 {price_label}']
+        if ref_no:
+            message_parts.append(f'项目 {ref_no}')
+        delivery_date = response.get('delivery_date')
+        if delivery_date:
+            message_parts.append(f'交期 {delivery_date}')
+        if response.get('quotation_id'):
+            payload = {
+                **payload,
+                'quotationId': response.get('quotation_id'),
+                'unitPrice': unit_price,
+                'deliveryDate': delivery_date,
+            }
+    else:
+        message_parts = [f'{TODO_TYPE_LABELS.get(todo.todo_type, todo.todo_type)}已完成']
+        if ref_no:
+            message_parts.append(f'关联：{ref_no}')
+        response_summary = _summarize_response(todo.response_data)
+        if response_summary:
+            message_parts.append(response_summary)
 
     notification = EntrustAgentNotification(
         target_user_id=target_user_id,
@@ -297,7 +589,7 @@ async def _create_followup_notification(
 
     supplier_name = await _resolve_supplier_name(db, todo.supplier_id)
     payload = todo.payload or {}
-    order_no = payload.get('orderNo') or ''
+    order_no, order_id = _extract_order_ref(payload, todo)
 
     if affects_delivery:
         title = f'{supplier_name} 回复：影响交期'
@@ -312,14 +604,13 @@ async def _create_followup_notification(
             message += f'（{remark}）'
 
     ui_actions = []
-    if order_no:
-        ui_actions.append({
-            'id': f'check-order-{order_no}',
-            'title': f'查看 {order_no}',
-            'actionType': 'chat.suggested_question.send',
-            'prompt': f'{order_no} 进度怎么样',
-            'riskLevel': 'low',
-        })
+    view_action = _build_order_view_action(
+        ref_no=order_no,
+        order_id=order_id,
+        prompt=f'{order_no} 进度怎么样' if order_no else None,
+    )
+    if view_action:
+        ui_actions.append(view_action)
 
     notification = EntrustAgentNotification(
         target_user_id=target_user_id,
@@ -333,26 +624,61 @@ async def _create_followup_notification(
             'affectsDelivery': affects_delivery,
             'newDeliveryDate': new_delivery_date.isoformat() if new_delivery_date else None,
             'orderNo': order_no,
+            'orderId': order_id,
         },
         status='unread',
     )
     db.add(notification)
     await db.flush()
+    if notification.id and ui_actions:
+        enriched = []
+        for item in ui_actions:
+            if item.get('actionType') in {CONVERSATION_FOCUS_ACTION, ERP_PAGE_OPEN_ACTION}:
+                enriched.append(
+                    _build_order_view_action(
+                        ref_no=order_no,
+                        order_id=order_id,
+                        notification_id=int(notification.id),
+                        prompt=item.get('prompt'),
+                    )
+                )
+            else:
+                enriched.append(item)
+        notification.payload = {
+            **(notification.payload or {}),
+            'uiActions': enriched,
+        }
+        await db.flush()
 
 
-def _build_next_step_actions(todo_type: str, ref_no: str) -> list[dict[str, Any]]:
+def _build_next_step_actions(
+    todo_type: str,
+    ref_no: str,
+    *,
+    order_no: str = '',
+    order_id: int | None = None,
+) -> list[dict[str, Any]]:
     """根据待办类型构建下一步快捷操作"""
-    if not ref_no:
+    if not ref_no and not order_no and not order_id:
         return []
-    actions = []
+    actions: list[dict[str, Any]] = []
     if todo_type == 'inquiry_response':
         actions.append({
-            'id': f'check-quotes-{ref_no}',
-            'title': f'查看 {ref_no} 报价',
+            'id': f'view-quote-{ref_no}',
+            'title': f'查看 {ref_no} 报价' if ref_no else '查看报价',
             'actionType': 'chat.suggested_question.send',
-            'prompt': f'{ref_no} 查看报价',
+            'prompt': f'{ref_no} 查看报价' if ref_no else '查看报价',
             'riskLevel': 'low',
         })
+        actions.append(
+            _build_erp_page_open_action(
+                action_id=f'check-quotes-{ref_no}',
+                title=f'查看 {ref_no} 报价',
+                route_path='/outsource/inquiry',
+                route_query={'projectNo': ref_no, 'from': 'agent'},
+                description=f'打开项目 {ref_no} 的询价/报价页',
+            )
+        )
         actions.append({
             'id': f'award-{ref_no}',
             'title': f'定标 {ref_no}',
@@ -361,21 +687,27 @@ def _build_next_step_actions(todo_type: str, ref_no: str) -> list[dict[str, Any]
             'riskLevel': 'medium',
         })
     elif todo_type == 'order_accept':
-        actions.append({
-            'id': f'ship-material-{ref_no}',
-            'title': f'发料 {ref_no}',
-            'actionType': 'chat.suggested_question.send',
-            'prompt': f'{ref_no} 发料',
-            'riskLevel': 'medium',
-        })
+        view_action = _build_order_view_action(ref_no=order_no or ref_no, order_id=order_id)
+        if view_action:
+            actions.append(view_action)
+        ship_path, ship_query = _resolve_material_ship_nav(
+            ref_no=order_no or ref_no,
+            order_id=order_id,
+        )
+        actions.append(
+            _build_erp_page_open_action(
+                action_id=f'ship-material-{order_no or ref_no}',
+                title=f'发料 {order_no or ref_no}',
+                route_path=ship_path,
+                route_query=ship_query,
+                description='打开原料发货页',
+                risk_level='medium',
+            )
+        )
     elif todo_type == 'material_receipt_confirm':
-        actions.append({
-            'id': f'check-progress-{ref_no}',
-            'title': f'查看 {ref_no} 进度',
-            'actionType': 'chat.suggested_question.send',
-            'prompt': f'{ref_no} 进度怎么样',
-            'riskLevel': 'low',
-        })
+        view_action = _build_order_view_action(ref_no=order_no or ref_no, order_id=order_id)
+        if view_action:
+            actions.append(view_action)
     return actions
 
 

@@ -30,9 +30,11 @@ from module_entrust.service.inquiry_service import InquiryService
 from module_entrust.service.match_service import MatchService
 from module_entrust.service.order_fulfillment_service import OrderFulfillmentService
 from module_entrust.service.upload_service import UploadService
+from module_entrust.service.chat_notify_service import ChatNotifyService
 
 PROJECT_NO_RE = re.compile(r'(?<![A-Za-z0-9_.-])E\d{2}-\d{4}(?![A-Za-z0-9_.-])', re.I)
 ORDER_NO_RE = re.compile(r'(?<![A-Za-z0-9_.-])EO-\d+[^\s，,。.?？]*(?![A-Za-z0-9_.-])', re.I)
+MOLD_NO_RE = re.compile(r'(?<![A-Za-z0-9_.-])M\d{4,}[A-Za-z0-9_.-]*(?![A-Za-z0-9_.-])', re.I)
 EFFECTIVE_ORDER_STATUSES = ('open',)
 
 
@@ -71,6 +73,7 @@ class OutsourceActionService:
             project_no=request.project_no,
             project_id=request.project_id,
             question=request.question,
+            mold_no=request.mold_no,
         )
 
         if request.action in {'award_order', 'material_ship', 'product_receipt'}:
@@ -78,25 +81,25 @@ class OutsourceActionService:
                 return cls._result(
                     request,
                     status='missing_project',
-                    message='请在消息里带上委外项目编号，例如 E26-0001。',
+                    message='请在消息里带上委外项目编号（如 E26-0001）或模具号（如 M250238）。',
                 )
         elif request.action in {'followup_remind', 'report_exception'}:
-            order_no_hint = str(request.order_no or '').strip()
-            if not order_no_hint and request.question:
-                match = ORDER_NO_RE.search(request.question)
-                if match:
-                    order_no_hint = match.group(0)
-            if project is None and not order_no_hint and request.order_id is None:
+            if (
+                project is None
+                and request.order_id is None
+                and not cls._extract_order_no_hint(request)
+                and not cls._extract_mold_no(request.question, request.mold_no)
+            ):
                 return cls._result(
                     request,
                     status='missing_project',
-                    message='请在消息里带上委外项目编号（如 E26-0001）或工单号（如 EO-xxx）。',
+                    message='请在消息里带上委外项目编号（如 E26-0001）或模具号（如 M250238）。',
                 )
         elif project is None:
             return cls._result(
                 request,
                 status='missing_project',
-                message='请在消息里带上委外项目编号，例如 E26-0001。',
+                message='请在消息里带上委外项目编号（如 E26-0001）或模具号（如 M250238）。',
             )
 
         if request.action == 'submit_decision':
@@ -389,6 +392,15 @@ class OutsourceActionService:
                 )
             )
             await db.flush()
+            await cls._notify_processor_order_pending(
+                db,
+                supplier_id=int(winning_supplier_id),
+                order_no=str(order_no),
+                project_no=str(project.project_no),
+                order_id=int(order_id) if order_id else 0,
+                project_id=int(project.id),
+            )
+            await db.commit()
 
         return cls._result(
             request,
@@ -490,7 +502,7 @@ class OutsourceActionService:
             return cls._result(
                 request,
                 status='missing_order',
-                message='没有找到可确认收货的委外工单，请在消息里带上项目号或工单号。',
+                message='没有找到可确认收货的委外工单，请在消息里带上项目号或模具号。',
                 project=cls._project_summary(project) if project else None,
             )
 
@@ -604,7 +616,7 @@ class OutsourceActionService:
             return cls._result(
                 request,
                 status='missing_order',
-                message='未找到可催办的委外工单。请确认项目已发单并生成 EO 工单号。',
+                message='未找到可催办的委外工单。请确认项目已发单，并提供项目号或模具号。',
                 project=cls._project_summary(project) if project else None,
             )
         if str(order.status or '') != 'open':
@@ -853,11 +865,13 @@ class OutsourceActionService:
             if order is not None:
                 return order
 
-        order_no = str(request.order_no or '').strip()
-        if not order_no and request.question:
-            match = ORDER_NO_RE.search(request.question)
-            if match:
-                order_no = match.group(0)
+        mold_no = cls._extract_mold_no(request.question, request.mold_no)
+        if project is not None and mold_no:
+            order = await cls._resolve_order_for_project_mold(db, int(project.id), mold_no)
+            if order is not None:
+                return order
+
+        order_no = cls._extract_order_no_hint(request)
         if order_no:
             order = (
                 await db.execute(
@@ -879,6 +893,77 @@ class OutsourceActionService:
                 .order_by(EntrustOutsourceOrder.id.desc())
                 .limit(1)
             )
+        ).scalar_one_or_none()
+
+    @classmethod
+    async def _resolve_order_for_project_mold(
+        cls,
+        db: AsyncSession,
+        project_id: int,
+        mold_no: str,
+    ) -> EntrustOutsourceOrder | None:
+        mold_like = f'%{str(mold_no).strip()}%'
+        return (
+            await db.execute(
+                select(EntrustOutsourceOrder)
+                .join(EntrustOrderPart, EntrustOrderPart.order_id == EntrustOutsourceOrder.id)
+                .where(
+                    EntrustOutsourceOrder.project_id == project_id,
+                    EntrustOutsourceOrder.status.in_(EFFECTIVE_ORDER_STATUSES),
+                    EntrustOrderPart.mold_code.ilike(mold_like),
+                )
+                .order_by(EntrustOutsourceOrder.id.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+
+    @classmethod
+    def _extract_order_no_hint(cls, request: OutsourceAiActionRequestModel) -> str:
+        order_no = str(request.order_no or '').strip()
+        if not order_no and request.question:
+            match = ORDER_NO_RE.search(request.question)
+            if match:
+                order_no = match.group(0)
+        return order_no
+
+    @classmethod
+    def _extract_mold_no(cls, question: str | None, mold_no: str | None = None) -> str:
+        normalized = str(mold_no or '').strip()
+        if normalized:
+            return normalized.upper()
+        text = str(question or '').strip()
+        if not text:
+            return ''
+        for pattern in (
+            r'模号\s*[:：]?\s*(M\d{4,}[A-Za-z0-9_.-]*)',
+            r'模具号\s*[:：]?\s*(M\d{4,}[A-Za-z0-9_.-]*)',
+            r'模具\s*[:：]?\s*(M\d{4,}[A-Za-z0-9_.-]*)',
+        ):
+            match = re.search(pattern, text, re.I)
+            if match:
+                return match.group(1).upper()
+        match = MOLD_NO_RE.search(text)
+        return match.group(0).upper() if match else ''
+
+    @classmethod
+    async def _resolve_project_by_mold(
+        cls,
+        db: AsyncSession,
+        mold_no: str,
+    ) -> EntrustProject | None:
+        mold_like = f'%{str(mold_no).strip()}%'
+        mold = (
+            await db.execute(
+                select(EntrustMold)
+                .where(EntrustMold.name.ilike(mold_like))
+                .order_by(EntrustMold.id.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if mold is None or mold.project_id is None:
+            return None
+        return (
+            await db.execute(select(EntrustProject).where(EntrustProject.id == int(mold.project_id)))
         ).scalar_one_or_none()
 
     @classmethod
@@ -994,6 +1079,7 @@ class OutsourceActionService:
         project_no: str | None,
         project_id: int | None,
         question: str | None,
+        mold_no: str | None = None,
     ) -> EntrustProject | None:
         normalized_no = str(project_no or '').strip()
         if not normalized_no and question:
@@ -1016,6 +1102,10 @@ class OutsourceActionService:
             ).scalar_one_or_none()
             if project is not None:
                 return project
+
+        resolved_mold_no = cls._extract_mold_no(question, mold_no)
+        if resolved_mold_no:
+            return await cls._resolve_project_by_mold(db, resolved_mold_no)
         return None
 
     @classmethod
@@ -1091,6 +1181,56 @@ class OutsourceActionService:
             'statusLabel': cls.PROJECT_STATUS_LABELS.get(status, status),
             'drawingStatus': project.drawing_status,
         }
+
+    @classmethod
+    async def _notify_processor_order_pending(
+        cls,
+        db: AsyncSession,
+        *,
+        supplier_id: int,
+        order_no: str,
+        project_no: str,
+        order_id: int,
+        project_id: int,
+    ) -> None:
+        """定标后通知加工方账号：ERP 待办 + Agent 对话轮询通知。"""
+        from module_ai.service.agent_notification_service import AgentNotificationService
+
+        processor_user_id = await ChatNotifyService._supplier_login_user_id(db, supplier_id)
+        if not processor_user_id:
+            return
+
+        supplier = (
+            await db.execute(select(EntrustSupplier).where(EntrustSupplier.id == supplier_id))
+        ).scalar_one_or_none()
+        supplier_name = supplier.name if supplier else f'加工方#{supplier_id}'
+        prompt = f'{order_no} 确认接单' if order_no else '确认接单'
+        payload = {
+            'orderNo': order_no,
+            'orderId': order_id,
+            'projectNo': project_no,
+            'projectId': project_id,
+            'uiActions': [
+                {
+                    'id': f'accept-order-{order_id or order_no}',
+                    'title': f'确认接单 {order_no}' if order_no else '确认接单',
+                    'description': '查看工单详情并确认是否接单',
+                    'actionType': 'chat.suggested_question.send',
+                    'prompt': prompt,
+                    'riskLevel': 'medium',
+                },
+            ],
+        }
+        await AgentNotificationService.create_notification(
+            db,
+            target_user_id=processor_user_id,
+            supplier_id=supplier_id,
+            supplier_name=supplier_name,
+            notification_type='order_pending_accept',
+            title=f'新工单待接单：{order_no}',
+            message=f'项目 {project_no} 已定标给您（{supplier_name}），请在待办或对话中确认接单。',
+            payload=payload,
+        )
 
     @classmethod
     def _result(

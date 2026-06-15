@@ -161,7 +161,7 @@ const shipParts = computed(() => {
 })
 
 function loadOrders() {
-  listFulfillmentOrders().then(res => {
+  return listFulfillmentOrders().then(res => {
     orders.value = (res.data || []).filter(o => o.material_preparation !== 'supplier')
   })
 }
@@ -228,13 +228,33 @@ function submitShip() {
 }
 
 onMounted(() => {
-  loadOrders()
+  loadOrders().then(() => {
+    applyRouteQuery()
+  })
+})
+
+function applyRouteQuery() {
+  const orderNo = String(route.query.orderNo || route.query.order_no || '').trim()
+  if (orderNo) {
+    const matched = orders.value.find(o => String(o.order_no || '') === orderNo)
+    if (matched) {
+      orderId.value = matched.id
+      onOrderChange()
+      if (String(route.query.autoOpen || '') === '1') {
+        openShip()
+      }
+      return
+    }
+  }
   const oid = route.query.order_id
   if (oid) {
     orderId.value = Number(oid)
     onOrderChange()
+    if (String(route.query.autoOpen || '') === '1') {
+      openShip()
+    }
   }
-})
+}
 </script>
 
 <style scoped>

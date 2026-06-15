@@ -2293,6 +2293,13 @@ html[data-theme="dark"] .settings-option-card:not([data-active="true"]) {
   align-self: flex-start;
 }
 
+.message-row.is-conversation-focus {
+  border-radius: 14px;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.45);
+  background: rgba(59, 130, 246, 0.08);
+  transition: box-shadow 0.2s ease, background 0.2s ease;
+}
+
 .message-row[data-role="user"] {
   align-self: flex-end;
   flex-direction: row-reverse;

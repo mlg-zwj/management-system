@@ -230,7 +230,12 @@ function goInquiry(row) {
 }
 
 function goMaterialReceipt(row) {
-   router.push({ path: ENTRUST_MATERIAL_RECEIPT_PATH, query: { order_id: row.refId } })
+   const orderId = row.payload?.orderId || row.refId
+   const query = { order_id: orderId }
+   if (row.payload?.shipmentId) {
+      query.shipment_id = row.payload.shipmentId
+   }
+   router.push({ path: ENTRUST_MATERIAL_RECEIPT_PATH, query })
 }
 
 function goProgress(row) {

@@ -941,6 +941,11 @@ const agentUrl = computed(() => {
   url.searchParams.set("embedded", "erp");
   appendRoleResidentQuery(url);
   appendSchedulingContextQuery(url);
+  const token = getToken();
+  if (token) {
+    url.searchParams.set("erpToken", token);
+  }
+  url.searchParams.set("_reload", String(reloadNonce.value));
   return url.toString();
 });
 
@@ -1851,6 +1856,165 @@ function normalizeRouteQuery(value) {
   return typeof value === "object" ? { ...value } : {};
 }
 
+const ERP_PAGE_OPEN_ACTION = "erp.page.open";
+const SUGGESTED_QUESTION_ACTION = "chat.suggested_question.send";
+const MATERIAL_SHIP_KEYWORDS = /(发料|原料发货|原料发出|物料发出|发原料|发物料)/;
+const PRODUCT_RECEIPT_KEYWORDS = /(成品收货|确认收货|到货确认)/;
+const OUTSOURCE_IN_CHAT_KEYWORDS =
+  /(决策|询价|查看报价|定标|选标|催单|催办|催一下|跟进|上报异常|报异常|登记异常|匹配加工商|帮我下单|下单给|有哪些异常|异常列表|打开.*页|去.*菜单)/;
+
+function shouldExecuteOutsourcePromptInChat(prompt = "") {
+  return OUTSOURCE_IN_CHAT_KEYWORDS.test(String(prompt || "").trim());
+}
+
+function normalizeOutsourceRoutePath(routePath = "") {
+  const path = String(routePath || "").trim();
+  if (!path) {
+    return "";
+  }
+  return path.replace(/^\/entrust\//, "/outsource/");
+}
+
+function buildOutsourceNavigateFromPrompt(prompt = "", payload = {}) {
+  const text = String(prompt || "").trim();
+  if (shouldExecuteOutsourcePromptInChat(text)) {
+    return null;
+  }
+  const orderId = payload.orderId || payload.order_id;
+  const projectNo = payload.projectNo || payload.project_no;
+  const eoMatch = text.match(/\b(EO|SO)-\d{10}-\d{4}\b/i);
+  const projectMatch = text.match(/\bE\d{2}-\d{4}\b/i);
+  const query = { from: "agent", autoOpen: "1" };
+  if (orderId) {
+    query.order_id = String(orderId);
+  } else if (eoMatch) {
+    query.orderNo = eoMatch[0];
+  } else if (projectMatch) {
+    query.projectNo = projectMatch[0];
+  }
+  if (MATERIAL_SHIP_KEYWORDS.test(text)) {
+    return {
+      actionType: ERP_PAGE_OPEN_ACTION,
+      routePath: "/outsource/material-ship",
+      routeQuery: query,
+    };
+  }
+  if (PRODUCT_RECEIPT_KEYWORDS.test(text)) {
+    return {
+      actionType: ERP_PAGE_OPEN_ACTION,
+      routePath: "/outsource/product-receipt",
+      routeQuery: query,
+    };
+  }
+  if (eoMatch || orderId) {
+    return {
+      actionType: ERP_PAGE_OPEN_ACTION,
+      routePath: "/outsource/order",
+      routeQuery: query,
+    };
+  }
+  return null;
+}
+
+function buildErpNavigateLocation(action = {}) {
+  const routePath = normalizeOutsourceRoutePath(action.routePath || action.route_path);
+  if (!routePath) {
+    return null;
+  }
+  const routeQuery = normalizeRouteQuery(action.routeQuery || action.route_query);
+  return {
+    path: routePath,
+    query: {
+      ...routeQuery,
+      t: Date.now(),
+    },
+  };
+}
+
+async function navigateFromAgentAction(action) {
+  const location = buildErpNavigateLocation(action);
+  if (!location) {
+    return false;
+  }
+  await router.push(location);
+  return true;
+}
+
+function deriveErpNavigateFromSuggestedAction(action = {}, notif = {}) {
+  if (action.actionType !== SUGGESTED_QUESTION_ACTION) {
+    return null;
+  }
+  const prompt = String(action.prompt || action.title || "").trim();
+  return buildOutsourceNavigateFromPrompt(prompt, notif?.payload || {});
+}
+
+function deriveErpNavigateFromNotification(notif = {}, action = {}) {
+  if (action?.actionType === SUGGESTED_QUESTION_ACTION) {
+    return deriveErpNavigateFromSuggestedAction(action, notif);
+  }
+  const routePath = normalizeOutsourceRoutePath(action.routePath || action.route_path);
+  if (routePath) {
+    return {
+      actionType: ERP_PAGE_OPEN_ACTION,
+      routePath,
+      routeQuery: normalizeRouteQuery(action.routeQuery || action.route_query),
+    };
+  }
+  const payload = notif.payload || {};
+  const title = String(action.title || "").trim();
+  const prompt = String(action.prompt || "").trim();
+  if (MATERIAL_SHIP_KEYWORDS.test(title) || MATERIAL_SHIP_KEYWORDS.test(prompt)) {
+    const routeQuery = { from: "agent", autoOpen: "1" };
+    const orderNo = String(payload.orderNo || payload.order_no || "").trim();
+    const orderId = payload.orderId || payload.order_id;
+    if (orderId) {
+      routeQuery.order_id = String(orderId);
+    } else if (orderNo) {
+      routeQuery.orderNo = orderNo;
+    }
+    return {
+      actionType: ERP_PAGE_OPEN_ACTION,
+      routePath: "/outsource/material-ship",
+      routeQuery,
+    };
+  }
+  const orderNo = String(payload.orderNo || payload.order_no || "").trim();
+  const orderId = payload.orderId || payload.order_id;
+  if (orderNo || orderId) {
+    const routeQuery = { from: "agent", autoOpen: "1" };
+    if (orderNo) {
+      routeQuery.orderNo = orderNo;
+    }
+    if (orderId) {
+      routeQuery.order_id = String(orderId);
+    }
+    return {
+      actionType: ERP_PAGE_OPEN_ACTION,
+      routePath: "/outsource/order",
+      routeQuery,
+    };
+  }
+  return deriveErpNavigateFromSuggestedAction(action, notif);
+}
+
+function handleAgentFrameMessage(event) {
+  const allowedOrigins = new Set([window.location.origin, caiGouOrigin.value].filter(Boolean));
+  if (!allowedOrigins.has(event.origin)) {
+    return;
+  }
+  const data = event?.data;
+  if (!data || typeof data !== "object") {
+    return;
+  }
+  if (data.type === "agent.erpNavigate") {
+    void navigateFromAgentAction(data);
+  }
+}
+
+onMounted(() => {
+  window.addEventListener("message", handleAgentFrameMessage);
+});
+
 function isSupplierDeliveryNotice(notice) {
   return String(notice.businessType || "") === "purchase_supplier_delivery";
 }
@@ -1986,6 +2150,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener("message", handleAgentSchedulingRequest);
+  window.removeEventListener("message", handleAgentFrameMessage);
   stopHandoffTimer();
   stopWarehouseNoticeTimer();
   stopAgentNotificationTimer();
@@ -2001,12 +2166,22 @@ async function loadAgentNotifications() {
     const res = await request({
       url: "/api/ai/agent-notification/list",
       method: "get",
-      params: { since_id: agentNotificationSinceId.value, limit: 10 },
+      params: { since_id: agentNotificationSinceId.value, limit: 20 },
     });
-    if (res.code === 200 && Array.isArray(res.data) && res.data.length) {
-      agentNotificationList.value = [...agentNotificationList.value, ...res.data].slice(-20);
-      agentNotificationSinceId.value = res.data[res.data.length - 1].id;
+    if (res.code !== 200 || !Array.isArray(res.data) || !res.data.length) {
+      return;
     }
+    const knownIds = new Set(agentNotificationList.value.map((item) => item.id));
+    const fresh = res.data.filter((item) => item?.id && !knownIds.has(item.id));
+    if (!fresh.length) {
+      agentNotificationSinceId.value = Math.max(
+        agentNotificationSinceId.value,
+        res.data[res.data.length - 1].id,
+      );
+      return;
+    }
+    agentNotificationList.value = [...agentNotificationList.value, ...fresh].slice(-20);
+    agentNotificationSinceId.value = fresh[fresh.length - 1].id;
   } catch (e) {
     // 静默失败，不打断用户
   }
@@ -2043,32 +2218,52 @@ async function handleNotificationAction(notif, action) {
   }).catch(() => {});
   // 从列表中移除
   agentNotificationList.value = agentNotificationList.value.filter((n) => n.id !== notif.id);
-  // 发送 prompt 到 agent iframe
-  if (action.actionType === "chat.suggested_question.send" && action.prompt) {
-    const targetWindow = frameRef.value?.contentWindow;
-    if (targetWindow) {
-      targetWindow.postMessage(
-        { type: "agent.sendPrompt", prompt: action.prompt },
-        caiGouOrigin.value,
-      );
-    }
+
+  if (action?.actionType === ERP_PAGE_OPEN_ACTION) {
+    await navigateFromAgentAction(action);
+    return;
+  }
+
+  const derivedNavigate = deriveErpNavigateFromNotification(notif, action);
+  if (derivedNavigate) {
+    await navigateFromAgentAction(derivedNavigate);
+    return;
+  }
+
+  const targetWindow = frameRef.value?.contentWindow;
+  if (targetWindow) {
+    const { roleResident, roleLabel, roleTitle } = roleResidentQuery.value;
+    targetWindow.postMessage(
+      {
+        type: "agent.focusConversation",
+        notificationId: notif.id,
+        messageId: action?.messageId || `assistant:agent-notify:${notif.id}`,
+        prompt: action?.prompt || "",
+        roleKey: roleResident,
+        roleLabel,
+        roleTitle,
+      },
+      caiGouOrigin.value || window.location.origin,
+    );
   }
 }
 
 // 只有采购人员/采购主管/委外主管角色才轮询通知
 const shouldPollNotifications = computed(() => {
   const role = roleResidentQuery.value.roleResident;
-  return ["purchase_user", "purchase_manager", "outsource_manager"].includes(role);
+  return ["purchase_user", "purchase_manager", "outsource_manager", "processor"].includes(role);
 });
 
 watch(
   shouldPollNotifications,
   (enabled) => {
     if (enabled) {
+      agentNotificationSinceId.value = 0;
       startAgentNotificationTimer();
     } else {
       stopAgentNotificationTimer();
       agentNotificationList.value = [];
+      agentNotificationSinceId.value = 0;
     }
   },
   { immediate: true },

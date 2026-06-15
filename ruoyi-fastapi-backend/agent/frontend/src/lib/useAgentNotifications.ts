@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useRef } from "react";
 
-import { readErpToken } from "@/lib/auth";
+import { ERP_EMBEDDED_HOST, ERP_TOKEN_EVENT, readEmbeddedHost, readErpToken } from "@/lib/auth";
 
 /** 单条通知（对应 ERP 的 EntrustAgentNotification 序列化结构） */
 export type AgentNotification = {
@@ -28,16 +28,18 @@ export type AgentNotification = {
 };
 
 type UseAgentNotificationsOptions = {
-  /** 收到新通知时回调（已去重） */
-  onNewNotifications?: (notifications: AgentNotification[]) => void;
+  /** 收到新通知时回调；返回 false 表示未成功写入对话，下次轮询会重试 */
+  onNewNotifications?: (
+    notifications: AgentNotification[],
+  ) => void | boolean | Promise<void | boolean>;
   /** 轮询间隔（毫秒），默认 10s */
   pollIntervalMs?: number;
   /** 是否启用轮询，默认 true */
   enabled?: boolean;
 };
 
-/** sessionStorage key，记录已追加到对话的通知 id，跨刷新去重 */
-const PROCESSED_IDS_STORAGE_KEY = "agent-notification-processed-ids";
+/** 已成功写入对话的通知 id（持久化成功后才会记录） */
+const PROCESSED_IDS_STORAGE_KEY = "agent-notification-processed-ids-v2";
 const PROCESSED_IDS_LIMIT = 200;
 
 function readProcessedIds(): Set<number> {
@@ -65,32 +67,51 @@ function writeProcessedIds(ids: Set<number>): void {
   }
 }
 
+function normalizeAuthorization(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return "";
+  }
+  return /^Bearer\s+/i.test(trimmed) ? trimmed : `Bearer ${trimmed}`;
+}
+
 function nextProxyBase(): string {
   if (typeof window === "undefined") return "/api/procurement-agent";
   const basePath = (process.env.NEXT_PUBLIC_BASE_PATH ?? "").trim().replace(/\/+$/, "");
   return `${basePath}/api/procurement-agent`;
 }
 
-function buildUrl(sinceId: number, limit: number): string {
-  // nextProxyBase = "/api/procurement-agent"，后端代理 route.ts 的 backendPath() 会自动加 /api/ 前缀，
-  // 所以这里只接 "/ai/agent-notification/list"，最终 URL = /api/procurement-agent/ai/agent-notification/list
-  // [...path] 捕获 ['ai','agent-notification','list'] → backendPath 拼成 /api/ai/agent-notification/list
-  return `${nextProxyBase()}/ai/agent-notification/list?since_id=${sinceId}&limit=${limit}`;
-}
-
-function buildHeaders(): Record<string, string> {
-  const headers: Record<string, string> = { accept: "application/json" };
+function buildPollRequest(sinceId: number, limit: number): { url: string; headers: Record<string, string> } {
   const token = readErpToken();
-  if (token) {
-    headers["x-procurement-token"] = `Bearer ${token}`;
+  const headers: Record<string, string> = { accept: "application/json" };
+  const isErpEmbedded = readEmbeddedHost() === ERP_EMBEDDED_HOST;
+
+  if (isErpEmbedded) {
+    if (token) {
+      headers.authorization = normalizeAuthorization(token);
+    }
+    return {
+      url: `/dev-api/api/ai/agent-notification/list?since_id=${sinceId}&limit=${limit}`,
+      headers,
+    };
   }
-  return headers;
+
+  if (token) {
+    headers["x-procurement-token"] = normalizeAuthorization(token);
+  }
+  return {
+    url: `${nextProxyBase()}/ai/agent-notification/list?since_id=${sinceId}&limit=${limit}`,
+    headers,
+  };
 }
 
 /** 从 ERP ResponseUtil 包装的响应中提取通知列表 */
 function extractRows(payload: unknown): AgentNotification[] {
   if (!payload || typeof payload !== "object") return [];
   const root = payload as Record<string, unknown>;
+  if (typeof root.code === "number" && root.code !== 200) {
+    return [];
+  }
   // Ruoyi 常见包装：{ code, msg, data, rows } 或 { data: { rows: [...] } }
   const candidates: unknown[] = [
     root.rows,
@@ -98,7 +119,7 @@ function extractRows(payload: unknown): AgentNotification[] {
     root.data,
   ];
   for (const c of candidates) {
-    if (Array.isArray(c) && c.length > 0 && c.every((item) => item && typeof item === "object")) {
+    if (Array.isArray(c) && c.every((item) => item && typeof item === "object")) {
       return c as AgentNotification[];
     }
   }
@@ -137,10 +158,10 @@ export function useAgentNotifications(options: UseAgentNotificationsOptions = {}
     }
     let rows: AgentNotification[] = [];
     try {
-      const url = buildUrl(lastSinceIdRef.current, 20);
+      const { url, headers } = buildPollRequest(lastSinceIdRef.current, 20);
       const resp = await fetch(url, {
         method: "GET",
-        headers: buildHeaders(),
+        headers,
         cache: "no-store",
       });
       if (!resp.ok) {
@@ -152,6 +173,17 @@ export function useAgentNotifications(options: UseAgentNotificationsOptions = {}
         return;
       }
       const payload = (await resp.json()) as unknown;
+      if (payload && typeof payload === "object") {
+        const root = payload as Record<string, unknown>;
+        if (typeof root.code === "number" && root.code !== 200) {
+          if (typeof window !== "undefined") {
+            console.warn(
+              `[useAgentNotifications] poll business error code=${root.code} msg=${String(root.msg ?? "")}`,
+            );
+          }
+          return;
+        }
+      }
       rows = extractRows(payload);
       if (typeof window !== "undefined" && rows.length > 0) {
         console.info(
@@ -173,31 +205,46 @@ export function useAgentNotifications(options: UseAgentNotificationsOptions = {}
       .filter((r) => r && typeof r.id === "number" && !processedIdsRef.current.has(r.id))
       .sort((a, b) => a.id - b.id);
 
-    // 不论是否新，都更新 since_id 游标（避免重复拉取旧数据）
-    const maxId = rows.reduce((max, r) => Math.max(max, r.id), lastSinceIdRef.current);
-    lastSinceIdRef.current = maxId;
+    if (newOnes.length === 0) {
+      const maxSeenId = rows.reduce((max, r) => Math.max(max, r.id), lastSinceIdRef.current);
+      lastSinceIdRef.current = maxSeenId;
+      return;
+    }
 
-    if (newOnes.length === 0) return;
+    const cb = callbackRef.current;
+    const confirmed: AgentNotification[] = [];
+    for (const notification of newOnes) {
+      let ok = true;
+      if (cb) {
+        try {
+          const result = await cb([notification]);
+          ok = result !== false;
+        } catch (err) {
+          ok = false;
+          if (typeof window !== "undefined") {
+            console.warn("[useAgentNotifications] callback error:", err);
+          }
+        }
+      }
+      if (!ok) {
+        continue;
+      }
+      confirmed.push(notification);
+      processedIdsRef.current.add(notification.id);
+      lastSinceIdRef.current = Math.max(lastSinceIdRef.current, notification.id);
+    }
 
-    newOnes.forEach((n) => processedIdsRef.current.add(n.id));
+    if (confirmed.length === 0) {
+      return;
+    }
+
     writeProcessedIds(processedIdsRef.current);
 
     if (typeof window !== "undefined") {
       console.info(
-        `[useAgentNotifications] dispatching ${newOnes.length} new notifications`,
-        newOnes,
+        `[useAgentNotifications] confirmed ${confirmed.length} notifications`,
+        confirmed,
       );
-    }
-
-    const cb = callbackRef.current;
-    if (cb) {
-      try {
-        cb(newOnes);
-      } catch (err) {
-        if (typeof window !== "undefined") {
-          console.warn("[useAgentNotifications] callback error:", err);
-        }
-      }
     }
   }, []);
 
@@ -220,10 +267,17 @@ export function useAgentNotifications(options: UseAgentNotificationsOptions = {}
       });
     };
 
+    const triggerImmediatePoll = () => {
+      if (cancelled) return;
+      void pollOnce();
+    };
+
     tick();
+    window.addEventListener(ERP_TOKEN_EVENT, triggerImmediatePoll);
     return () => {
       cancelled = true;
       if (timer !== null) window.clearTimeout(timer);
+      window.removeEventListener(ERP_TOKEN_EVENT, triggerImmediatePoll);
     };
   }, [enabled, pollIntervalMs, pollOnce]);
 }

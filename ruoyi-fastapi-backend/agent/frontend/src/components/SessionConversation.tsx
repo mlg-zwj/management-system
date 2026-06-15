@@ -60,6 +60,8 @@ import {
   launchManagementMoldOutsource,
   listEmbeddedSchedulingOrderParts,
   listEmbeddedSchedulingOrders,
+  listEntrustOrders,
+  listEntrustProjects,
   listManagementEquipment,
   listManagementMolds,
   listManagementParts,
@@ -92,6 +94,8 @@ import {
   type DesignUploadSheetType,
   type EmbeddedSchedulingOrderPartRow,
   type EmbeddedPreplanRunResult,
+  type ManagementEntrustOrderRow,
+  type ManagementEntrustProjectRow,
   type ManagementEquipmentRow,
   type ManagementMoldRow,
   type ManagementPartRow,
@@ -228,9 +232,24 @@ const SCHEDULING_CONVERSATION_ROLE_KEYS = new Set([
   "entrust_production_user",
 ]);
 
+const OUTSOURCE_CONVERSATION_ROLE_KEYS = new Set([
+  "outsource_manager",
+  "outsource-manager",
+  "outsource_supervisor",
+  "outsource-supervisor",
+  "production_outsource_manager",
+  "production-outsource-manager",
+  "entrust_outsource_manager",
+]);
+
 function isSchedulingConversationRole(roleKey: string): boolean {
   const normalized = normalizeRoleResidentKey(roleKey);
   return normalized ? SCHEDULING_CONVERSATION_ROLE_KEYS.has(normalized) : false;
+}
+
+function isOutsourceConversationRole(roleKey: string): boolean {
+  const normalized = normalizeRoleResidentKey(roleKey);
+  return normalized ? OUTSOURCE_CONVERSATION_ROLE_KEYS.has(normalized) : false;
 }
 
 type ApprovalTodoRow = {
@@ -1254,6 +1273,83 @@ function buildExceptionReportQuery(content: string, context: ReturnType<typeof s
     needRepair: /返修|整修/.test(content) ? "1" : "0",
     needRemold: /修模|改模/.test(content) ? "1" : "0",
     description: content,
+  };
+}
+
+function extractOutsourceProjectNoFromText(content: string): string | null {
+  const match = content.match(/(?<![A-Za-z0-9_.-])E\d{2}-\d{4}(?![A-Za-z0-9_.-])/i);
+  return match ? match[0].toUpperCase() : null;
+}
+
+function extractOutsourceOrderNoFromText(content: string): string | null {
+  const match = content.match(/(?<![A-Za-z0-9_.-])EO-\d+[^\s，,。.?？]*(?![A-Za-z0-9_.-])/i);
+  return match ? match[0] : null;
+}
+
+function extractOutsourceSupplierFromText(content: string): string | null {
+  const labeled = content.match(/(?:加工商|供应商|加工方)\s*(?:为|是|:|：)?\s*([^\s，,。.?？]{2,40})/);
+  if (labeled?.[1]) {
+    return labeled[1].trim();
+  }
+  return null;
+}
+
+function inferOutsourceExceptionType(content: string) {
+  const text = content.trim();
+  if (/延期|延误|交期|迟|逾期|还没交|晚了/.test(text)) {
+    return "outsourcing_delay";
+  }
+  if (/质量|不合格|返工|报废|尺寸不良|加工不良|异常品/.test(text)) {
+    return "outsourcing_quality_issue";
+  }
+  if (/单据|资料|图纸|版本|缺件|错件|数量不符|发错/.test(text)) {
+    return "outsourcing_issue";
+  }
+  return "other_issue";
+}
+
+function outsourcePageContext(sessionState?: Record<string, unknown>) {
+  const context = getRecord(sessionState?.outsource_context) ?? getRecord(sessionState?.roleContext);
+  if (!context) {
+    return {};
+  }
+  return {
+    project: getString(context.projectNo ?? context.project_no ?? context.project),
+    order: getString(context.orderNo ?? context.order_no ?? context.order),
+    mold: getString(context.moldNo ?? context.mold_no ?? context.mold),
+    part: getString(context.partNo ?? context.part_no ?? context.part),
+    supplier: getString(context.supplierName ?? context.supplier_name ?? context.supplier),
+  };
+}
+
+function buildOutsourceExceptionReportQuery(
+  content: string,
+  context: ReturnType<typeof outsourcePageContext>,
+) {
+  const projectNo = extractOutsourceProjectNoFromText(content) ?? context.project ?? "";
+  const orderNo = extractOutsourceOrderNoFromText(content) ?? context.order ?? "";
+  const moldNo = extractMoldNoFromText(content) ?? context.mold ?? "";
+  const partNo = extractPartNoFromText(content, moldNo) ?? context.part ?? "";
+  const supplierName = extractOutsourceSupplierFromText(content) ?? context.supplier ?? "";
+  const affectedQty = extractExceptionAffectedQty(content);
+  const estHours = extractExceptionEstHours(content);
+  return {
+    sourceType: "outsourcing",
+    sourceModule: "委外订单",
+    relatedDocType: "outsourcing_order",
+    type: inferOutsourceExceptionType(content),
+    level: inferExceptionLevel(content),
+    handleType: "manual_followup",
+    ownerDept: "委外",
+    unit: "件",
+    ...(projectNo ? { projectNo } : {}),
+    ...(orderNo ? { relatedDocNo: orderNo } : {}),
+    ...(moldNo ? { moldNo } : {}),
+    ...(partNo ? { partNo, objectType: "part", objectNo: partNo } : {}),
+    ...(supplierName ? { affectedResource: supplierName } : {}),
+    ...(affectedQty ? { affectedQty } : {}),
+    ...(estHours ? { estHours } : {}),
+    description: content.trim() || "异常上报",
   };
 }
 
@@ -2971,6 +3067,20 @@ function normalizeUiActions(payload: Record<string, unknown>): UIAction[] {
     actionType: getString(action.actionType) ?? getString(action.action_type),
     riskLevel: getString(action.riskLevel) ?? getString(action.risk_level),
     prompt: getString(action.prompt ?? action.question ?? action.message ?? action.content),
+    routePath: getString(action.routePath) ?? getString(action.route_path),
+    routeQuery:
+      action.routeQuery && typeof action.routeQuery === "object"
+        ? (action.routeQuery as Record<string, unknown>)
+        : action.route_query && typeof action.route_query === "object"
+          ? (action.route_query as Record<string, unknown>)
+          : undefined,
+    messageId: getString(action.messageId) ?? getString(action.message_id),
+    notificationId:
+      typeof action.notificationId === "number"
+        ? action.notificationId
+        : typeof action.notification_id === "number"
+          ? action.notification_id
+          : undefined,
   }));
 }
 
@@ -2990,6 +3100,78 @@ function normalizeMessageWidgets(payload: Record<string, unknown>): MessageWidge
 }
 
 const SUGGESTED_QUESTION_ACTION = "chat.suggested_question.send";
+const ERP_PAGE_OPEN_ACTION = "erp.page.open";
+const CONVERSATION_FOCUS_ACTION = "agent.conversation.focus";
+const MATERIAL_SHIP_KEYWORDS = /(发料|原料发货|原料发出|物料发出|发原料|发物料)/;
+const PRODUCT_RECEIPT_KEYWORDS = /(成品收货|确认收货|到货确认)/;
+/** 委外 AI 对话内应直接发消息执行的意图，不应被推导成 ERP 页面跳转 */
+const OUTSOURCE_IN_CHAT_KEYWORDS =
+  /(决策|询价|查看报价|定标|选标|催单|催办|催一下|跟进|上报异常|报异常|登记异常|匹配加工商|帮我下单|下单给|有哪些异常|异常列表|打开.*页|去.*菜单)/;
+
+function shouldExecuteOutsourcePromptInChat(prompt = ""): boolean {
+  return OUTSOURCE_IN_CHAT_KEYWORDS.test(String(prompt || "").trim());
+}
+
+function normalizeOutsourceRoutePath(routePath = ""): string {
+  const path = String(routePath || "").trim();
+  if (!path) {
+    return "";
+  }
+  return path.replace(/^\/entrust\//, "/outsource/");
+}
+
+function buildOutsourceNavigateFromPrompt(
+  prompt = "",
+  payload: Record<string, unknown> = {},
+): UIAction | null {
+  const text = String(prompt || "").trim();
+  if (shouldExecuteOutsourcePromptInChat(text)) {
+    return null;
+  }
+  const orderId = payload.orderId ?? payload.order_id;
+  const projectNo = payload.projectNo ?? payload.project_no;
+  const eoMatch = text.match(/\b(EO|SO)-\d{10}-\d{4}\b/i);
+  const projectMatch = text.match(/\bE\d{2}-\d{4}\b/i);
+  const routeQuery: Record<string, string> = { from: "agent", autoOpen: "1" };
+  if (orderId != null && orderId !== "") {
+    routeQuery.order_id = String(orderId);
+  } else if (eoMatch) {
+    routeQuery.orderNo = eoMatch[0];
+  } else if (projectMatch) {
+    routeQuery.projectNo = projectMatch[0];
+  }
+  if (MATERIAL_SHIP_KEYWORDS.test(text)) {
+    return {
+      id: `navigate-material-ship-${routeQuery.order_id || routeQuery.orderNo || "unknown"}`,
+      title: "打开原料发货",
+      actionType: ERP_PAGE_OPEN_ACTION,
+      routePath: "/outsource/material-ship",
+      routeQuery,
+      riskLevel: "medium",
+    };
+  }
+  if (PRODUCT_RECEIPT_KEYWORDS.test(text)) {
+    return {
+      id: `navigate-product-receipt-${routeQuery.order_id || routeQuery.orderNo || "unknown"}`,
+      title: "打开成品收货",
+      actionType: ERP_PAGE_OPEN_ACTION,
+      routePath: "/outsource/product-receipt",
+      routeQuery,
+      riskLevel: "medium",
+    };
+  }
+  if (eoMatch || (orderId != null && orderId !== "")) {
+    return {
+      id: `navigate-order-${routeQuery.order_id || routeQuery.orderNo || "unknown"}`,
+      title: "打开委外工单",
+      actionType: ERP_PAGE_OPEN_ACTION,
+      routePath: "/outsource/order",
+      routeQuery,
+      riskLevel: "low",
+    };
+  }
+  return null;
+}
 
 function suggestedQuestionAction(
   title: string,
@@ -8015,10 +8197,12 @@ export function SessionConversation({
   const settings = useLocalSettings();
   const router = useRouter();
   const schedulingContext = useMemo(() => schedulingPageContext(sessionState), [sessionState]);
+  const outsourceContext = useMemo(() => outsourcePageContext(sessionState), [sessionState]);
   const addSession = useSessionStore((state) => state.addSession);
   const touchSession = useSessionStore((state) => state.touchSession);
   const setPendingLaunch = useSessionStore((state) => state.setPendingLaunch);
   const takePendingLaunch = useSessionStore((state) => state.takePendingLaunch);
+  const takePendingConversationFocus = useSessionStore((state) => state.takePendingConversationFocus);
   const roleResidentKey = useMemo(() => {
     const activeRole = getRecord(sessionState?.activeRole);
     return normalizeRoleResidentKey(
@@ -8056,6 +8240,7 @@ export function SessionConversation({
   );
   const designUploadEnabled = capability.designUpload;
   const moldZipUploadEnabled = capability.moldZipUpload === true;
+  const outsourceConversationEnabled = isOutsourceConversationRole(effectiveRoleResidentKey);
   const workOrderGenerationEnabled = capability.workOrderGeneration === true;
   const schedulingInlineToolsEnabled = isSchedulingConversationRole(effectiveRoleResidentKey);
   const moldZipImportRunning = Boolean(
@@ -8483,10 +8668,42 @@ export function SessionConversation({
       return rawActions.filter((a): a is UIAction => {
         if (!a || typeof a !== "object") return false;
         const obj = a as Record<string, unknown>;
+        if (obj.actionType === ERP_PAGE_OPEN_ACTION) {
+          return typeof obj.routePath === "string" && typeof obj.title === "string";
+        }
+        if (obj.actionType === CONVERSATION_FOCUS_ACTION) {
+          return typeof obj.title === "string";
+        }
         return typeof obj.actionType === "string" && typeof obj.title === "string";
       }) as UIAction[];
     }
     // 兜底：根据通知类型构造一个查看类按钮
+    const orderNo =
+      (notification.payload?.orderNo as string | undefined) ??
+      (notification.payload?.projectNo as string | undefined) ??
+      "";
+    const orderId = notification.payload?.orderId;
+    if (orderNo || orderId) {
+      const routeQuery = { from: "agent", autoOpen: "1" };
+      if (orderNo) {
+        routeQuery.orderNo = orderNo;
+      }
+      if (orderId) {
+        routeQuery.order_id = String(orderId);
+      }
+      return [
+        {
+          id: `notify-${notification.id}`,
+          title: orderNo ? `查看 ${orderNo}` : "查看工单",
+          description: notification.title,
+          actionType: ERP_PAGE_OPEN_ACTION,
+          routePath: "/outsource/order",
+          routeQuery,
+          prompt: orderNo ? `${orderNo} 进度怎么样` : undefined,
+          riskLevel: "low",
+        },
+      ];
+    }
     const projectNo =
       (notification.payload?.projectNo as string | undefined) ??
       (notification.payload?.projectId as string | undefined) ??
@@ -8497,24 +8714,126 @@ export function SessionConversation({
         id: `notify-${notification.id}`,
         title: "查看报价",
         description: notification.title,
-        actionType: "chat.suggested_question.send",
+        actionType: SUGGESTED_QUESTION_ACTION,
         prompt,
         riskLevel: "low",
       },
     ];
   }
 
-  function handleAgentNotifications(notifications: AgentNotification[]) {
-    notifications.forEach((n) => {
-      const content = n.message || n.title || "收到一条新通知";
-      appendLocalAssistantMessage(
-        content,
-        "系统通知",
-        undefined,
-        undefined,
-        notificationToUiActions(n),
-      );
+  function deriveErpNavigateFromSuggestedAction(action: UIAction): UIAction | null {
+    if (action.actionType !== SUGGESTED_QUESTION_ACTION) {
+      return null;
+    }
+    const prompt = uiActionPrompt(action) || getString(action.title) || "";
+    return buildOutsourceNavigateFromPrompt(prompt);
+  }
+
+  function requestErpNavigation(action: UIAction) {
+    if (typeof window === "undefined" || !window.parent || window.parent === window) {
+      return false;
+    }
+    const routePath = normalizeOutsourceRoutePath(getString(action.routePath) || "");
+    if (!routePath) {
+      return false;
+    }
+    const routeQuery =
+      action.routeQuery && typeof action.routeQuery === "object"
+        ? action.routeQuery
+        : {};
+    window.parent.postMessage(
+      {
+        type: "agent.erpNavigate",
+        routePath,
+        routeQuery,
+      },
+      window.location.origin,
+    );
+    return true;
+  }
+
+  function agentNotificationMessageId(notificationId: number) {
+    return `assistant:agent-notify:${notificationId}`;
+  }
+
+  function scrollToConversationMessage(messageId: string) {
+    const stream = messageStreamRef.current;
+    if (!stream || !messageId) {
+      return false;
+    }
+    const target = stream.querySelector(`[data-message-id="${messageId}"]`);
+    if (!(target instanceof HTMLElement)) {
+      return false;
+    }
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    target.classList.add("is-conversation-focus");
+    window.setTimeout(() => {
+      target.classList.remove("is-conversation-focus");
+    }, 2200);
+    return true;
+  }
+
+  function applyConversationFocus(messageId: string, prompt?: string) {
+    const focused = scrollToConversationMessage(messageId);
+    if (prompt && prompt.trim()) {
+      queuePreparedMessage(prompt.trim());
+    }
+    return focused;
+  }
+
+  async function persistAgentNotificationMessage(
+    notification: AgentNotification,
+    uiActions: UIAction[],
+  ): Promise<boolean> {
+    const messageId = agentNotificationMessageId(notification.id);
+    if (messagesRef.current.some((message) => message.id === messageId)) {
+      return true;
+    }
+    const content = notification.message || notification.title || "收到一条新通知";
+    const optimisticSeq = Math.max(localMessageSeqRef.current, latestEventSeq) + 1;
+    localMessageSeqRef.current = optimisticSeq;
+    const message: ChatMessage = {
+      id: messageId,
+      seq: optimisticSeq,
+      role: "assistant",
+      content,
+      meta: "系统通知",
+      uiActions: uiActions.length > 0 ? uiActions : undefined,
+    };
+    setLocalMessages((current) => {
+      if (current.some((item) => item.id === messageId)) {
+        return current;
+      }
+      return [...current, message];
     });
+    try {
+      const event = await persistLocalSessionMessage(sessionId, message);
+      localMessageSeqRef.current = Math.max(localMessageSeqRef.current, event.seq);
+      setLocalMessages((current) =>
+        current.map((item) => (item.id === messageId ? { ...item, seq: event.seq } : item)),
+      );
+      touchSession(sessionId);
+      return true;
+    } catch (error) {
+      if (typeof window !== "undefined") {
+        console.warn("[SessionConversation] persist agent notification failed:", error);
+      }
+      return false;
+    }
+  }
+
+  async function handleAgentNotifications(notifications: AgentNotification[]) {
+    let allOk = true;
+    for (const notification of notifications) {
+      const ok = await persistAgentNotificationMessage(
+        notification,
+        notificationToUiActions(notification),
+      );
+      if (!ok) {
+        allOk = false;
+      }
+    }
+    return allOk;
   }
 
   useAgentNotifications({
@@ -9422,7 +9741,7 @@ export function SessionConversation({
       readStoredMoldOutsourcePrompt(sessionId) ||
       hasRecentMoldOutsourcePrompt(messagesRef.current) ||
       (isBareMoldNoText(cleanContent) && hasRecentMoldWholeOutsourceContext(messagesRef.current));
-    if (!attachments.length && awaitingMoldOutsourcePrompt) {
+    if (!attachments.length && schedulingInlineToolsEnabled && awaitingMoldOutsourcePrompt) {
       const moldNo = extractMoldNoFromText(cleanContent);
       if (moldNo) {
         appendLocalMessage("user", cleanContent);
@@ -9443,13 +9762,13 @@ export function SessionConversation({
       openSchedulingRouteAdjustmentModalCard(cleanContent);
       return;
     }
-    if (!attachments.length && exceptionReportIntent(cleanContent)) {
+    if (!attachments.length && schedulingInlineToolsEnabled && exceptionReportIntent(cleanContent)) {
       void openExceptionReportCard(cleanContent);
       return;
     }
     const pendingPartProcessingPartNo =
       pendingPartProcessingPartNoRef.current ?? readStoredPartProcessingPrompt(sessionId);
-    if (!attachments.length && pendingPartProcessingPartNo) {
+    if (!attachments.length && schedulingInlineToolsEnabled && pendingPartProcessingPartNo) {
       const moldNo = extractMoldNoFromText(cleanContent);
       const partNo = extractPartNoFromText(cleanContent, moldNo) ?? pendingPartProcessingPartNo;
       if (moldNo && partNo) {
@@ -9528,6 +9847,38 @@ export function SessionConversation({
     if (busy || uploadingFile || workflowSubmitting) {
       return;
     }
+    if (action.actionType === CONVERSATION_FOCUS_ACTION) {
+      const messageId =
+        getString((action as UIAction & { messageId?: unknown }).messageId) ??
+        (typeof (action as UIAction & { notificationId?: unknown }).notificationId === "number"
+          ? agentNotificationMessageId((action as UIAction & { notificationId: number }).notificationId)
+          : "");
+      const prompt = uiActionPrompt(action);
+      if (messageId) {
+        applyConversationFocus(messageId, prompt);
+        return;
+      }
+      if (prompt) {
+        queuePreparedMessage(prompt);
+      }
+      return;
+    }
+    if (action.actionType === ERP_PAGE_OPEN_ACTION) {
+      if (!requestErpNavigation(action)) {
+        appendLocalAssistantMessage("当前不在 ERP 内嵌会话中，无法打开业务页面。", "系统通知");
+      }
+      return;
+    }
+    const derivedNavigate = deriveErpNavigateFromSuggestedAction(action);
+    if (derivedNavigate) {
+      if (!requestErpNavigation(derivedNavigate)) {
+        const prompt = uiActionPrompt(action);
+        if (prompt) {
+          queuePreparedMessage(prompt);
+        }
+      }
+      return;
+    }
     if (action.actionType !== SUGGESTED_QUESTION_ACTION) {
       return;
     }
@@ -9537,6 +9888,30 @@ export function SessionConversation({
     }
     queuePreparedMessage(action.prompt || prompt);
   }
+
+  useEffect(() => {
+    const pendingFocus = takePendingConversationFocus();
+    if (!pendingFocus?.messageId) {
+      return;
+    }
+    let attempts = 0;
+    let timer = 0;
+    const tryFocus = () => {
+      if (applyConversationFocus(pendingFocus.messageId, pendingFocus.prompt)) {
+        return;
+      }
+      attempts += 1;
+      if (attempts < 10) {
+        timer = window.setTimeout(tryFocus, 300);
+      }
+    };
+    timer = window.setTimeout(tryFocus, 150);
+    return () => {
+      if (timer) {
+        window.clearTimeout(timer);
+      }
+    };
+  }, [messagesScrollKey, sessionId, takePendingConversationFocus]);
 
   function handlePendingLaunch(launch: PendingSessionLaunch) {
     const content = launch.content.trim();
@@ -10613,6 +10988,31 @@ export function SessionConversation({
     ];
   }
 
+  function outsourceExceptionTypeOptions() {
+    return [
+      { label: "委外延期", value: "outsourcing_delay" },
+      { label: "委外质量异常", value: "outsourcing_quality_issue" },
+      { label: "委外单据异常", value: "outsourcing_issue" },
+      { label: "其他异常", value: "other_issue" },
+    ];
+  }
+
+  function outsourceHandleTypeOptions() {
+    return [
+      { label: "人工跟进", value: "manual_followup" },
+      { label: "自动排产", value: "auto_schedule" },
+      { label: "生产工单重排", value: "work_order_reschedule" },
+    ];
+  }
+
+  function outsourceSourceModuleOptions() {
+    return [
+      { label: "委外订单", value: "委外订单" },
+      { label: "委外供应商", value: "委外供应商" },
+      { label: "委外回厂", value: "委外回厂" },
+    ];
+  }
+
   function exceptionOptionLabel(
     options: Array<{ label: string; value: string }>,
     value: unknown,
@@ -10668,6 +11068,43 @@ export function SessionConversation({
           value: row.moldNo,
         })),
     );
+  }
+
+  function entrustProjectInteractionOptions(rows: ManagementEntrustProjectRow[]) {
+    return uniqueInteractionOptions(
+      rows
+        .filter((row) => row.projectNo)
+        .map((row) => ({
+          label: [row.projectNo, row.projectName].filter(Boolean).join(" / "),
+          value: row.projectNo,
+        })),
+    );
+  }
+
+  function entrustOrderInteractionOptions(rows: ManagementEntrustOrderRow[]) {
+    return uniqueInteractionOptions(
+      rows
+        .filter((row) => row.orderNo)
+        .map((row) => ({
+          label: [row.orderNo, row.supplierName, row.projectNo].filter(Boolean).join(" / "),
+          value: row.orderNo,
+        })),
+    );
+  }
+
+  function entrustOrderLinkedValues(rows: ManagementEntrustOrderRow[]) {
+    const linked: Record<string, Record<string, string>> = {};
+    rows.forEach((row) => {
+      if (!row.orderNo) {
+        return;
+      }
+      linked[row.orderNo] = {
+        ...(row.projectNo ? { projectNo: row.projectNo } : {}),
+        ...(row.moldNo ? { moldNo: row.moldNo } : {}),
+        ...(row.supplierName ? { affectedResource: row.supplierName } : {}),
+      };
+    });
+    return linked;
   }
 
   function partInteractionOptions(workOrderRows: ManagementWorkOrderRow[], fallbackPartRows: ManagementPartRow[]) {
@@ -10894,6 +11331,167 @@ export function SessionConversation({
       undefined,
       interaction,
     );
+  }
+
+  async function loadOutsourceExceptionReportOptions(query: Record<string, unknown>) {
+    const projectNo = getString(query.projectNo);
+    const orderNo = getString(query.relatedDocNo);
+    const moldNo = getString(query.moldNo);
+    const [projectResult, orderResult, moldResult] = await Promise.allSettled([
+      listEntrustProjects({ pageSize: 80, projectNo: projectNo ?? undefined }),
+      listEntrustOrders({
+        pageSize: 80,
+        projectNo: projectNo ?? undefined,
+        orderNo: orderNo ?? undefined,
+      }),
+      listManagementMolds({ pageSize: 80, moldNo: moldNo ?? undefined }),
+    ]);
+    const projects = projectResult.status === "fulfilled" ? projectResult.value : [];
+    const orders = orderResult.status === "fulfilled" ? orderResult.value : [];
+    const molds = moldResult.status === "fulfilled" ? moldResult.value : [];
+    const normalizedOrderNo = orderNo?.trim().toUpperCase();
+    const selectedOrder = normalizedOrderNo
+      ? orders.find((row) => row.orderNo.trim().toUpperCase() === normalizedOrderNo)
+      : undefined;
+    const normalizedMoldNo = (moldNo ?? selectedOrder?.moldNo)?.trim().toUpperCase();
+    const parts = await listManagementParts({
+      pageSize: 80,
+      moldNo: normalizedMoldNo ?? undefined,
+    }).catch(() => []);
+    return { projects, orders, molds, parts, selectedOrder };
+  }
+
+  async function openOutsourceExceptionReportCard(content: string) {
+    appendLocalMessage("user", content);
+    try {
+      const query = buildOutsourceExceptionReportQuery(content, outsourceContext);
+      const { projects, orders, molds, parts, selectedOrder } = await loadOutsourceExceptionReportOptions(query);
+      const normalizedOrderNo = getString(query.relatedDocNo)?.trim().toUpperCase();
+      const matchedOrder =
+        selectedOrder ??
+        (normalizedOrderNo
+          ? orders.find((row) => row.orderNo.trim().toUpperCase() === normalizedOrderNo)
+          : undefined);
+      const values = {
+        ...query,
+        projectNo: getString(query.projectNo) ?? matchedOrder?.projectNo ?? "",
+        relatedDocNo: getString(query.relatedDocNo) ?? matchedOrder?.orderNo ?? "",
+        moldNo: getString(query.moldNo) ?? matchedOrder?.moldNo ?? "",
+        partNo: getString(query.partNo) ?? "",
+        affectedQty: getString(query.affectedQty) ?? "",
+        unit: getString(query.unit) ?? "件",
+        estHours: getString(query.estHours) ?? "",
+        affectedResource:
+          getString(query.affectedResource) ?? matchedOrder?.supplierName ?? "",
+        ownerDept: getString(query.ownerDept) ?? "委外",
+      };
+      const projectOptions = entrustProjectInteractionOptions(projects);
+      const orderOptions = entrustOrderInteractionOptions(orders);
+      const moldOptions = moldInteractionOptions(molds);
+      const partOptions = partInteractionOptions([], parts);
+      const interaction: InteractionRequest = {
+        id: `management-outsource-exception-report-open-${Date.now()}`,
+        type: "form",
+        actionType: "management.exception_report.submit",
+        title: "确认委外异常上报",
+        message:
+          "已根据你的描述整理委外异常信息。可以在卡片里修改，确认无误后直接提交到委外异常管理。",
+        riskLevel: "medium",
+        submitLabel: "提交异常上报",
+        schema: [
+          {
+            name: "type",
+            label: "异常类型",
+            type: "select",
+            required: true,
+            options: outsourceExceptionTypeOptions(),
+          },
+          {
+            name: "level",
+            label: "严重程度",
+            type: "select",
+            required: true,
+            options: exceptionLevelOptions(),
+          },
+          {
+            name: "projectNo",
+            label: "项目号",
+            type: "select",
+            options: selectInteractionOptions(projectOptions, values.projectNo, "请选择项目"),
+          },
+          {
+            name: "relatedDocNo",
+            label: "委外单号",
+            type: "select",
+            options: selectInteractionOptions(orderOptions, values.relatedDocNo, "请选择委外单"),
+            linkedValues: entrustOrderLinkedValues(orders),
+          },
+          {
+            name: "moldNo",
+            label: "模具号",
+            type: "select",
+            options: selectInteractionOptions(moldOptions, values.moldNo, "请选择模具"),
+          },
+          {
+            name: "partNo",
+            label: "零件号",
+            type: "select",
+            options: selectInteractionOptions(partOptions, values.partNo, "请选择零件"),
+          },
+          {
+            name: "affectedQty",
+            label: "影响数量",
+            type: "text",
+            placeholder: "0",
+          },
+          {
+            name: "unit",
+            label: "单位",
+            type: "text",
+            placeholder: "件",
+          },
+          {
+            name: "affectedResource",
+            label: "影响范围",
+            type: "text",
+            placeholder: "加工商、工序或质量影响范围",
+          },
+          {
+            name: "handleType",
+            label: "处理方式",
+            type: "select",
+            options: outsourceHandleTypeOptions(),
+          },
+          {
+            name: "estHours",
+            label: "预估工时",
+            type: "text",
+            placeholder: "0",
+          },
+          {
+            name: "sourceModule",
+            label: "来源模块",
+            type: "select",
+            options: outsourceSourceModuleOptions(),
+          },
+          { name: "description", label: "异常描述", type: "textarea", required: true },
+        ],
+        values,
+      };
+      appendLocalAssistantMessage(
+        "可以，我已按你的描述预填委外异常上报表单。你可以直接修改字段，确认后提交即可。",
+        "委外异常上报",
+        undefined,
+        interaction,
+      );
+    } catch (error: unknown) {
+      appendLocalAssistantMessage(
+        error instanceof Error
+          ? `委外异常上报表单加载失败：${error.message}。请带上项目号（如 E26-0014）或模具号后重试，或到 ERP「委外管理 → 异常管理」手工上报。`
+          : "委外异常上报表单加载失败。请带上项目号（如 E26-0014）或模具号后重试。",
+        "委外异常上报",
+      );
+    }
   }
 
   function openSchedulingOutsourceModalCard(content: string) {
@@ -11168,9 +11766,61 @@ export function SessionConversation({
     return { payload, type, description, affectedResource, faultStartTime, faultEndTime, workId, moldNo, partNo };
   }
 
+  function buildOutsourceExceptionPayload(values: Record<string, unknown>) {
+    const merged = { ...values };
+    const type = getString(merged.type) ?? "other_issue";
+    const description = getString(merged.description);
+    const projectNo = getString(merged.projectNo);
+    const relatedDocNo = getString(merged.relatedDocNo);
+    const moldNo = getString(merged.moldNo);
+    const partNo = getString(merged.partNo);
+    const payload: Record<string, unknown> = {
+      sourceType: "outsourcing",
+      sourceModule: getString(merged.sourceModule) ?? "委外订单",
+      type,
+      level: getString(merged.level) ?? "normal",
+      handleType: getString(merged.handleType) ?? "manual_followup",
+      projectNo,
+      moldNo,
+      relatedDocType: getString(merged.relatedDocType) ?? "outsourcing_order",
+      relatedDocNo,
+      partId: partNo,
+      partNo,
+      objectType: partNo ? "part" : undefined,
+      objectNo: partNo ?? moldNo ?? relatedDocNo ?? projectNo,
+      affectedQty: exceptionNumberValue(merged.affectedQty),
+      unit: getString(merged.unit) ?? "件",
+      affectedResource: getString(merged.affectedResource),
+      ownerDept: getString(merged.ownerDept) ?? "委外",
+      ownerUser: getString(merged.ownerUser),
+      description,
+      estHours: exceptionNumberValue(merged.estHours),
+      needRepair: 0,
+      needRemold: 0,
+      needPlan: 0,
+    };
+    Object.keys(payload).forEach((key) => {
+      if (payload[key] === undefined || payload[key] === null || payload[key] === "") {
+        delete payload[key];
+      }
+    });
+    return { payload, type, description, projectNo, relatedDocNo, moldNo, partNo };
+  }
+
   async function executeProductionExceptionReport(values: Record<string, unknown>, interactionKey: string) {
-    const { payload, type, description, affectedResource, faultStartTime, faultEndTime, workId, moldNo, partNo } =
-      buildProductionExceptionPayload(values);
+    const isOutsourceReport = getString(values.sourceType) === "outsourcing";
+    const built = isOutsourceReport
+      ? buildOutsourceExceptionPayload(values)
+      : buildProductionExceptionPayload(values);
+    const { payload, type, description } = built;
+    const workId = "workId" in built ? built.workId : undefined;
+    const moldNo = built.moldNo;
+    const partNo = built.partNo;
+    const projectNo = "projectNo" in built ? built.projectNo : undefined;
+    const relatedDocNo = "relatedDocNo" in built ? built.relatedDocNo : undefined;
+    const affectedResource = "affectedResource" in built ? built.affectedResource : undefined;
+    const faultStartTime = "faultStartTime" in built ? built.faultStartTime : undefined;
+    const faultEndTime = "faultEndTime" in built ? built.faultEndTime : undefined;
     if (!type || !description) {
       appendLocalAssistantMessage("异常类型和异常描述不能为空，请补充后再提交。", "异常上报");
       return;
@@ -11191,18 +11841,35 @@ export function SessionConversation({
       const widget: MessageWidget = {
         id: `management-exception-report-result-${Date.now()}`,
         type: "management.exception_report.result",
-        title: "异常上报结果",
-        subtitle: "已提交到 management-system 异常上报",
-        badges: ["已提交", "异常上报"],
+        title: isOutsourceReport ? "委外异常上报结果" : "异常上报结果",
+        subtitle: isOutsourceReport
+          ? "已提交到 management-system 委外异常管理"
+          : "已提交到 management-system 异常上报",
+        badges: ["已提交", isOutsourceReport ? "委外异常" : "异常上报"],
         stats: [
-          { label: "异常类型", value: exceptionOptionLabel(exceptionTypeOptions(), payload.type) },
+          {
+            label: "异常类型",
+            value: exceptionOptionLabel(
+              isOutsourceReport ? outsourceExceptionTypeOptions() : exceptionTypeOptions(),
+              payload.type,
+            ),
+          },
           { label: "严重程度", value: exceptionOptionLabel(exceptionLevelOptions(), payload.level) },
-          { label: "工单号", value: workId || "-" },
+          ...(isOutsourceReport
+            ? [
+                { label: "项目号", value: projectNo || "-" },
+                { label: "委外单号", value: relatedDocNo || "-" },
+              ]
+            : [{ label: "工单号", value: workId || "-" }]),
           { label: "模具/零件", value: [moldNo, partNo].filter(Boolean).join(" / ") || "-" },
           ...(exceptionId ? [{ label: "异常编号", value: exceptionId }] : []),
         ],
       };
-      appendLocalAssistantMessage("异常已上报成功。", "异常上报", [widget]);
+      appendLocalAssistantMessage(
+        isOutsourceReport ? "委外异常已上报成功。" : "异常已上报成功。",
+        isOutsourceReport ? "委外异常上报" : "异常上报",
+        [widget],
+      );
       setSubmittedInteractionKeys((current) => new Set(current).add(interactionKey));
       touchSession(sessionId);
     } catch (error) {
@@ -11766,7 +12433,7 @@ export function SessionConversation({
 
     if (item.kind === "message") {
       return (
-        <article className="message-row" data-role={item.message.role}>
+        <article className="message-row" data-message-id={item.message.id} data-role={item.message.role}>
           <div className="message-avatar" data-role={item.message.role}>
             {item.message.role === "assistant" ? <Bot size={17} /> : <UserRound size={17} />}
           </div>
@@ -12267,7 +12934,9 @@ export function SessionConversation({
               ? t(settings, "可上传五金/钢料料单或修模改模图纸，也可以输入设计侧补充说明...")
               : moldZipUploadEnabled
                 ? t(settings, "可上传模具 ZIP 或核算清单，导入/预览结果会在会话卡片里显示，也可以输入排产侧问题...")
-              : t(settings, "输入消息，查询采购订单、明细或供应商协同状态...")
+                : outsourceConversationEnabled
+                  ? t(settings, "输入消息，查询委外项目、工单进度或加工商协同状态...")
+                  : t(settings, "输入消息，查询采购订单、明细或供应商协同状态...")
           }
           rows={2}
           value={draft}

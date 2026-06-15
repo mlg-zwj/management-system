@@ -239,6 +239,9 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
         boundaries=(
             "委外主管是内部管理视角，不替加工方接单、报价或上报进度。",
             "项目决策、询价发送和工单状态写入必须通过 ERP 接口二次鉴权。",
+            "禁止编造委外项目号（E26-xxxx）、工单号（EO-xxxx）、加工商或表格数据；"
+            "查询类问题必须走 ERP 委外只读接口，不得用示例或采购侧项目代替。",
+            "用户只需提供项目号（E26-xxxx）或模具号（Mxxxx）；不要要求用户提供委外工单号 EO-xxxx。",
         ),
         workbench_layout="outsource_management",
         capabilities={

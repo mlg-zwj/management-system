@@ -26,6 +26,13 @@ export type PendingSessionLaunch = {
   attachments?: AttachmentRef[];
 };
 
+export type PendingConversationFocus = {
+  messageId: string;
+  notificationId?: number;
+  prompt?: string;
+  roleKey?: string;
+};
+
 export type SessionStatusPatch = {
   status?: string | null;
   hasUnread?: boolean | null;
@@ -51,6 +58,8 @@ type SessionState = {
   toggleSessionPinned: (sessionId: string) => void;
   setPendingLaunch: (sessionId: string, launch: PendingSessionLaunch) => void;
   takePendingLaunch: (sessionId: string) => PendingSessionLaunch | null;
+  setPendingConversationFocus: (focus: PendingConversationFocus | null) => void;
+  takePendingConversationFocus: () => PendingConversationFocus | null;
   clearSessions: () => void;
   applyLocalSettings: (settings: LocalSettings) => void;
 };
@@ -96,8 +105,10 @@ export const useSessionStore = create<SessionState>()(
       sessionId: null,
       sessions: [],
       pendingLaunches: {},
+      pendingConversationFocus: null,
       setSessionId: (sessionId) => set({ sessionId }),
-      clearSessions: () => set({ sessionId: null, sessions: [], pendingLaunches: {} }),
+      clearSessions: () =>
+        set({ sessionId: null, sessions: [], pendingLaunches: {}, pendingConversationFocus: null }),
       applyLocalSettings: (settings) =>
         set((state) => ({
           sessionId: settings.restoreSession || settings.defaultTarget === "last" ? state.sessionId : null,
@@ -192,6 +203,15 @@ export const useSessionStore = create<SessionState>()(
           return { pendingLaunches };
         });
         return pendingLaunch;
+      },
+      setPendingConversationFocus: (focus) => set({ pendingConversationFocus: focus }),
+      takePendingConversationFocus: () => {
+        let pendingFocus: PendingConversationFocus | null = null;
+        set((state) => {
+          pendingFocus = state.pendingConversationFocus;
+          return pendingFocus ? { pendingConversationFocus: null } : state;
+        });
+        return pendingFocus;
       },
     }),
     {

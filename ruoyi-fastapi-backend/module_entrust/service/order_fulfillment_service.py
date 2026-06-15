@@ -479,6 +479,10 @@ class OrderFulfillmentService:
             event='material_ship',
             extra={'shipment_id': shipment.id, 'shipment_no': shipment.shipment_no},
         )
+        from module_entrust.service.todo_service import SupplierTodoService
+        await SupplierTodoService.create_material_receipt_todo_for_shipment(
+            db, order=order, shipment=shipment, created_by=user_id,
+        )
         await db.commit()
         await ChatNotifyService.push_after_commit(ws)
         await db.refresh(shipment)
@@ -605,6 +609,10 @@ class OrderFulfillmentService:
             content=f'【系统】加工方已确认原料收货，单号 {shipment.shipment_no}',
             event='material_receipt',
             extra={'shipment_id': shipment_id, 'shipment_no': shipment.shipment_no},
+        )
+        from module_entrust.service.todo_service import SupplierTodoService
+        await SupplierTodoService.complete_material_receipt_todos_for_shipment(
+            db, shipment_id=shipment_id, supplier_id=int(sup.id),
         )
         await db.commit()
         await ChatNotifyService.push_after_commit(ws)

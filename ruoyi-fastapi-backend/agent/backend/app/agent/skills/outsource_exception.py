@@ -13,6 +13,8 @@ from backend.app.agent.skills.outsource_actions import (
 )
 from backend.app.agent.skills.outsource_query import (
     _error_result,
+    _extract_mold_no,
+    _extract_project_no,
     _normalize_response,
 )
 from backend.app.workflow.procurement.client import ProcurementApiClient, ProcurementApiError
@@ -47,6 +49,9 @@ def looks_like_outsource_exception_list(question: str) -> bool:
 
 def build_exception_list_request(*, question: str, query: str | None = None) -> dict[str, Any]:
     filters: dict[str, Any] = {}
+    mold_no = _extract_mold_no(question) or _extract_mold_no(query or "")
+    if mold_no:
+        filters["moldNo"] = mold_no
     project_no = _extract_project_no(question) or _extract_project_no(query or "")
     order_no = _extract_order_no(question) or _extract_order_no(query or "")
     if project_no:

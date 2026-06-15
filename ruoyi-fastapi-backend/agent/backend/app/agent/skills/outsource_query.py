@@ -235,7 +235,7 @@ def run_outsource_query_skill(
         return _error_result(
             request,
             status="missing_order_no",
-            message="查询委外工单明细需要在消息里带上具体委外单号、模具号或项目号。",
+            message="查询委外工单明细需要在消息里带上项目号、模具号或委外单号。",
         )
     if request.get("intent") == "batch_detail" and not _has_batch_filter(request):
         return _error_result(
@@ -448,7 +448,15 @@ def _normalize_response(request: dict[str, Any], response: dict[str, Any]) -> di
     batches: list[dict[str, Any]] = []
     items: list[dict[str, Any]] = []
 
-    if intent in {"order_detail", "list_orders", "list_active_orders", "list_pending_projects", "list_mold_outsource"}:
+    if intent in {
+        "order_detail",
+        "list_orders",
+        "list_active_orders",
+        "list_pending_projects",
+        "list_mold_outsource",
+        "followup_progress",
+        "list_exceptions",
+    }:
         order = _first_dict(response, "order")
         if order:
             orders = [order]
@@ -456,6 +464,9 @@ def _normalize_response(request: dict[str, Any], response: dict[str, Any]) -> di
             orders = _first_list(response, "orders", "rows", "items", "records")
 
     projects = _first_list(response, "projects", "entrustProjects", "pendingProjects")
+    project = _first_dict(response, "project")
+    if project and not projects:
+        projects = [project]
     suppliers = _first_list(response, "suppliers", "matchedSuppliers")
     quotations = _first_list(response, "quotations")
     inquiries = _first_list(response, "inquiries")
@@ -470,9 +481,16 @@ def _normalize_response(request: dict[str, Any], response: dict[str, Any]) -> di
         if items and batches and "items" not in batches[0]:
             batches[0] = {**batches[0], "items": items}
 
-    return {
+    status = str(_first_value(response, "status") or "ok")
+    backend_message = _first_value(response, "message")
+    reminder_eligible = _first_value(response, "reminderEligible")
+    followup_summary = _first_dict(response, "followupSummary")
+    exceptions = _first_list(response, "exceptions")
+    recent_messages = _first_list(response, "recentMessages")
+
+    payload: dict[str, Any] = {
         "query": _display_query(request),
-        "status": "ok",
+        "status": status,
         "intent": intent,
         "request": request,
         "scope": scope,
@@ -486,6 +504,17 @@ def _normalize_response(request: dict[str, Any], response: dict[str, Any]) -> di
         "inquiries": inquiries,
         "errors": [],
     }
+    if backend_message not in (None, ""):
+        payload["message"] = backend_message
+    if reminder_eligible is not None:
+        payload["reminderEligible"] = reminder_eligible
+    if followup_summary:
+        payload["followupSummary"] = followup_summary
+    if exceptions:
+        payload["exceptions"] = exceptions
+    if recent_messages:
+        payload["recentMessages"] = recent_messages
+    return payload
 
 
 def _error_result(
@@ -589,6 +618,8 @@ def _extract_batch_code(text: str) -> str | None:
 
 def _extract_order_code(text: str) -> str | None:
     if BATCH_CODE_RE.search(text):
+        return None
+    if _extract_mold_no(text):
         return None
     match = ORDER_CODE_RE.search(text)
     if match:
@@ -720,6 +751,18 @@ def _display_query(request: dict[str, Any]) -> str:
         return "最近委外工单明细"
     if intent == "list_orders":
         return "全部委外工单"
+    if intent == "followup_progress":
+        for key in ("orderNo", "projectNo", "keyword", "moldNo"):
+            value = filters.get(key)
+            if value not in (None, ""):
+                return str(value)
+        return "委外进度"
+    if intent == "list_exceptions":
+        for key in ("orderNo", "projectNo", "keyword"):
+            value = filters.get(key)
+            if value not in (None, ""):
+                return str(value)
+        return "委外异常"
     return "全部委外工单"
 
 

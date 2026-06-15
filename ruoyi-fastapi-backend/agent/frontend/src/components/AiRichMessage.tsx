@@ -30,6 +30,10 @@ export type UIAction = {
   description?: string | null;
   actionType?: string | null;
   prompt?: string | null;
+  routePath?: string | null;
+  routeQuery?: Record<string, unknown> | null;
+  messageId?: string | null;
+  notificationId?: number | null;
   riskLevel?: string | null;
 };
 
@@ -338,8 +342,23 @@ function UIActionList({
             </div>
           </>
         );
+        const isSuggestedQuestion =
+          action.actionType === "chat.suggested_question.send" && Boolean(action.prompt);
+        const isErpNavigate =
+          action.actionType === "erp.page.open" && Boolean(action.routePath);
+        const isConversationFocus = action.actionType === "agent.conversation.focus";
 
-        return (
+        return isSuggestedQuestion || isErpNavigate || isConversationFocus ? (
+          <button
+            className="ai-action-chip"
+            data-risk={action.riskLevel ?? "low"}
+            key={action.id ?? index}
+            type="button"
+            onClick={() => onActionClick?.(action)}
+          >
+            {content}
+          </button>
+        ) : (
           <div className="ai-action-chip" data-risk={action.riskLevel ?? "low"} key={action.id ?? index}>
             {content}
           </div>

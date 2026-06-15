@@ -711,6 +711,20 @@ export const dynamicRoutes = [
     ]
   },
   {
+    path: '/entrust/order',
+    redirect: to => ({
+      path: '/outsource/order',
+      query: to.query,
+    }),
+  },
+  {
+    path: '/entrust/inquiry',
+    redirect: to => ({
+      path: '/outsource/inquiry',
+      query: to.query,
+    }),
+  },
+  {
     path: '/purchase/split-workbench',
     redirect: '/purchase/split-workbench/index',
     component: Layout,

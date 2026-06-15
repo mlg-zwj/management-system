@@ -14,6 +14,8 @@ from backend.app.agent.skills.outsource_actions import (
 )
 from backend.app.agent.skills.outsource_query import (
     _error_result,
+    _extract_mold_no,
+    _extract_project_no,
     _normalize_response,
 )
 from backend.app.workflow.procurement.client import ProcurementApiClient, ProcurementApiError
@@ -36,6 +38,9 @@ def looks_like_outsource_remind_request(question: str) -> bool:
 
 def build_followup_query_request(*, question: str, query: str | None = None) -> dict[str, Any]:
     filters: dict[str, Any] = {}
+    mold_no = _extract_mold_no(question) or _extract_mold_no(query or "")
+    if mold_no:
+        filters["moldNo"] = mold_no
     project_no = _extract_project_no(question) or _extract_project_no(query or "")
     order_no = _extract_order_no(question) or _extract_order_no(query or "")
     if project_no:
@@ -84,6 +89,12 @@ def run_outsource_followup_skill(
     if status not in {"ok"}:
         progress_result["reminderStatus"] = "skipped"
         progress_result["reminderMessage"] = "进度查询未成功，已跳过催办发送。"
+        return progress_result
+
+    reminder_eligible = progress_result.get("reminderEligible")
+    if reminder_eligible is False:
+        progress_result["reminderStatus"] = "skipped"
+        progress_result["reminderMessage"] = "当前没有可催办的进行中工单，已跳过催办发送。"
         return progress_result
 
     reminder_result = run_outsource_action_skill(
