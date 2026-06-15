@@ -3496,6 +3496,26 @@ function normalizeApprovalResultContent(content: string) {
   return content;
 }
 
+function isSendFailureMessage(message: ChatMessage) {
+  const meta = (message.meta ?? "").trim().toLowerCase();
+  return message.role === "assistant" && (meta === "发送失败" || meta === "send failed");
+}
+
+function removeStaleSendFailureMessages(messages: ChatMessage[]) {
+  let latestNonFailureSeq = -Infinity;
+  for (const message of messages) {
+    if (!isSendFailureMessage(message)) {
+      latestNonFailureSeq = Math.max(latestNonFailureSeq, message.seq ?? -Infinity);
+    }
+  }
+  return messages.filter((message) => {
+    if (!isSendFailureMessage(message)) {
+      return true;
+    }
+    return (message.seq ?? Infinity) >= latestNonFailureSeq;
+  });
+}
+
 function compactApprovalMessages(messages: ChatMessage[]) {
   const latestDetailIds = new Map<string, string>();
 
@@ -4070,6 +4090,7 @@ function formatDateTime(value: unknown) {
     return raw;
   }
   return new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -4095,6 +4116,7 @@ function formatDateOnly(value: unknown) {
     return text;
   }
   return new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -8550,7 +8572,7 @@ export function SessionConversation({
     const eventMessages = buildEventMessages(events, settings);
     const eventIds = new Set(eventMessages.map((message) => message.id));
     const pendingLocalMessages = localMessages.filter((message) => !eventIds.has(message.id));
-    return compactApprovalMessages([...eventMessages, ...pendingLocalMessages]);
+    return compactApprovalMessages(removeStaleSendFailureMessages([...eventMessages, ...pendingLocalMessages]));
   }, [events, localMessages, settings]);
   const messagesRef = useRef<ChatMessage[]>([]);
   useEffect(() => {
@@ -8914,6 +8936,65 @@ export function SessionConversation({
       queuePreparedMessage(prompt.trim());
     }
     return focused;
+  }
+
+  function currentRoleSessionPath(targetSessionId: string) {
+    const path = withEmbeddedErpParams(`/session/${targetSessionId}`);
+    if (typeof window === "undefined" || !effectiveRoleResidentKey) {
+      return path;
+    }
+    const url = new URL(path, window.location.origin);
+    url.searchParams.set("roleResident", effectiveRoleResidentKey);
+    if (effectiveRoleLabel) {
+      url.searchParams.set("roleLabel", effectiveRoleLabel);
+    }
+    const roleTitle =
+      getString(effectiveSessionState?.roleResidentTitle) ??
+      getString(effectiveSessionState?.roleContextTitle) ??
+      null;
+    if (roleTitle) {
+      url.searchParams.set("roleTitle", roleTitle);
+    }
+    return `${url.pathname}${url.search}${url.hash}`;
+  }
+
+  async function openTodoInputInChat(cleanContent: string, attachments: AttachmentRef[]) {
+    if (busy) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const session = await createSession(
+        cleanContent,
+        effectiveRoleResidentKey
+          ? {
+              roleContextKey: effectiveRoleResidentKey,
+              roleContextLabel: effectiveRoleLabel,
+              roleContextTitle:
+                getString(effectiveSessionState?.roleResidentTitle) ??
+                getString(effectiveSessionState?.roleContextTitle) ??
+                undefined,
+            }
+          : {},
+      );
+      addSession({
+        sessionId: session.session_id,
+        title: session.title ?? cleanContent,
+        roleResidentKey: effectiveRoleResidentKey || undefined,
+        conversationKind: "chat",
+        updatedAt: session.updatedAt ?? session.createdAt ?? new Date().toISOString(),
+      });
+      setPendingLaunch(session.session_id, { content: cleanContent, attachments });
+      setPendingAttachments([]);
+      router.push(currentRoleSessionPath(session.session_id));
+    } catch (error) {
+      appendLocalAssistantMessage(
+        error instanceof Error ? error.message : "普通会话创建失败。",
+        "会话创建",
+      );
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function persistAgentNotificationMessage(
@@ -9872,6 +9953,10 @@ export function SessionConversation({
       return;
     }
     dismissWorkOrderGenerationPanelForMessage(cleanContent);
+    if (todoOnly) {
+      void openTodoInputInChat(cleanContent, attachments);
+      return;
+    }
     const awaitingMoldOutsourcePrompt =
       pendingMoldOutsourcePromptRef.current ||
       readStoredMoldOutsourcePrompt(sessionId) ||
@@ -10199,6 +10284,9 @@ export function SessionConversation({
         null,
     });
     if (!restored.taskId && !restored.moldNo && !restored.zipFileName) {
+      return;
+    }
+    if (isMoldZipImportFinished(restored.status)) {
       return;
     }
     setMoldZipProgress((current) => {
@@ -10548,6 +10636,10 @@ export function SessionConversation({
       return;
     }
     setDraft("");
+    if (todoOnly) {
+      void openTodoInputInChat(content, pendingAttachments);
+      return;
+    }
     const pendingMoldNo = !pendingAttachments.length ? extractMoldNoFromText(content) : null;
     const shouldUsePendingMoldOutsource =
       Boolean(pendingMoldNo) &&
