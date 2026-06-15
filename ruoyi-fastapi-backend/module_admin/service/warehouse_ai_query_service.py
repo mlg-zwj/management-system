@@ -239,45 +239,51 @@ class WarehouseAiQueryService:
         }
 
     @classmethod
+    def _material_warehouse_mold_sources_sql(cls) -> str:
+        return """
+            WITH mold_sources AS (
+                SELECT TRIM(mold_no) AS mold_no
+                FROM material_batch
+                WHERE warehouse = :warehouse_name
+                  AND mold_no IS NOT NULL
+                  AND TRIM(mold_no) <> ''
+                  AND COALESCE(remaining_quantity, quantity, 0) > 0
+                  AND COALESCE(status, 'available') <> 'depleted'
+
+                UNION ALL
+
+                SELECT TRIM(COALESCE(mold.mold_no, part.mold_no, '')) AS mold_no
+                FROM material
+                LEFT JOIN mold
+                  ON material.mold_id = mold.id
+                 AND COALESCE(mold.is_deleted, 0) = 0
+                LEFT JOIN part
+                  ON material.part_id = part.id
+                 AND COALESCE(part.is_deleted, 0) = 0
+                WHERE COALESCE(material.is_deleted, 0) = 0
+                  AND COALESCE(material.stock_quantity, 0) > 0
+                  AND TRIM(COALESCE(mold.mold_no, part.mold_no, '')) <> ''
+
+                UNION ALL
+
+                SELECT TRIM(COALESCE(mold.mold_no, part.mold_no, '')) AS mold_no
+                FROM material_requirement
+                LEFT JOIN mold
+                  ON material_requirement.mold_id = mold.id
+                 AND COALESCE(mold.is_deleted, 0) = 0
+                LEFT JOIN part
+                  ON material_requirement.part_id = part.id
+                 AND COALESCE(part.is_deleted, 0) = 0
+                WHERE COALESCE(material_requirement.is_deleted, 0) = 0
+                  AND TRIM(COALESCE(mold.mold_no, part.mold_no, '')) <> ''
+            )
+        """
+
+    @classmethod
     def _mold_query_sql(cls, warehouse_name: str) -> str:
         if warehouse_name == "物料库":
-            return """
-                WITH mold_sources AS (
-                    SELECT TRIM(mold_no) AS mold_no
-                    FROM material_batch
-                    WHERE warehouse = :warehouse_name
-                      AND mold_no IS NOT NULL
-                      AND TRIM(mold_no) <> ''
-                      AND COALESCE(remaining_quantity, quantity, 0) > 0
-                      AND COALESCE(status, 'available') <> 'depleted'
-
-                    UNION ALL
-
-                    SELECT TRIM(COALESCE(mold.mold_no, part.mold_no, '')) AS mold_no
-                    FROM material
-                    LEFT JOIN mold
-                      ON material.mold_id = mold.id
-                     AND COALESCE(mold.is_deleted, 0) = 0
-                    LEFT JOIN part
-                      ON material.part_id = part.id
-                     AND COALESCE(part.is_deleted, 0) = 0
-                    WHERE COALESCE(material.is_deleted, 0) = 0
-                      AND COALESCE(material.stock_quantity, 0) > 0
-                      AND TRIM(COALESCE(mold.mold_no, part.mold_no, '')) <> ''
-
-                    UNION ALL
-
-                    SELECT TRIM(COALESCE(mold.mold_no, part.mold_no, '')) AS mold_no
-                    FROM material_requirement
-                    LEFT JOIN mold
-                      ON material_requirement.mold_id = mold.id
-                     AND COALESCE(mold.is_deleted, 0) = 0
-                    LEFT JOIN part
-                      ON material_requirement.part_id = part.id
-                     AND COALESCE(part.is_deleted, 0) = 0
-                    WHERE COALESCE(material_requirement.is_deleted, 0) = 0
-                      AND TRIM(COALESCE(mold.mold_no, part.mold_no, '')) <> ''
-                )
+            return f"""
+                {cls._material_warehouse_mold_sources_sql()}
                 SELECT mold_no, COUNT(1) AS count
                 FROM mold_sources
                 GROUP BY mold_no
@@ -311,13 +317,11 @@ class WarehouseAiQueryService:
     @classmethod
     def _mold_warehouse_count_sql(cls, warehouse_name: str) -> str:
         if warehouse_name == "物料库":
-            return """
+            return f"""
+                {cls._material_warehouse_mold_sources_sql()}
                 SELECT COUNT(1)
-                FROM material_batch
-                WHERE warehouse = :warehouse_name
-                  AND TRIM(COALESCE(mold_no, '')) = :mold_no
-                  AND COALESCE(remaining_quantity, quantity, 0) > 0
-                  AND COALESCE(status, 'available') <> 'depleted'
+                FROM mold_sources
+                WHERE mold_no = :mold_no
             """
         if warehouse_name in cls.PART_INVENTORY_TYPE:
             return """
@@ -545,7 +549,7 @@ class WarehouseAiQueryService:
                 "targetOperation": cls._clean_text(row.get("target_operation")),
             }
         return {
-            "materialCategory": cls._clean_text(row.get("material_category")),
+            "materialCategory": cls._material_category_label(row.get("material_category")),
             "materialName": cls._clean_text(row.get("material_name")),
             "materialMark": cls._clean_text(row.get("material_mark")),
             "specification": cls._scrap_specification(row),
@@ -818,7 +822,7 @@ class WarehouseAiQueryService:
             return "标准需求"
         if row.get("partId") not in (None, ""):
             return "独占料"
-        return "-"
+        return "共料板"
 
     @classmethod
     def _is_shared_follower_row(cls, row: dict[str, Any]) -> bool:
