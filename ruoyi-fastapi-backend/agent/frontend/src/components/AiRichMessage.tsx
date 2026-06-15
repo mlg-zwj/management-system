@@ -937,7 +937,7 @@ function InteractionCard({
     toInputValue(interaction.defaultValue ?? options[0]?.value ?? "approve"),
   );
   const [values, setValues] = useState<Record<string, unknown>>(() => {
-    const next: Record<string, unknown> = {};
+    const next: Record<string, unknown> = { ...initialValues };
     schema.forEach((field, index) => {
       const name = getFieldName(field, index);
       next[name] = initialValues[name] ?? "";

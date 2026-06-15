@@ -179,6 +179,48 @@ function getString(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
+function supplierOrderSessionFromEvent(event: StandardEvent) {
+  if (
+    event.type !== "workflow.buyer.supplier_order_session.updated" &&
+    event.type !== "workflow.supplier.order_followup_session.updated"
+  ) {
+    return null;
+  }
+  const payload = getRecord(event.payload);
+  const session = getRecord(payload?.session);
+  if (!session || typeof session.sessionId !== "string") {
+    return null;
+  }
+  return {
+    sessionId: session.sessionId,
+    title: getString(session.title) ?? "供应商订单跟单",
+    roleResidentKey:
+      getString(session.roleResidentKey) ??
+      (event.type === "workflow.supplier.order_followup_session.updated" ? "supplier" : "purchase_user"),
+    conversationKind: "supplier_order" as const,
+    hasUnread: session.hasUnread !== false,
+    updatedAt: getString(session.updatedAt),
+  };
+}
+
+function supplierOrderSessionsFromState(state: Record<string, unknown>) {
+  return getRecordList(state.supplier_order_sessions).flatMap((session) => {
+    if (typeof session.sessionId !== "string") {
+      return [];
+    }
+    return [
+      {
+        sessionId: session.sessionId,
+        title: getString(session.title) ?? "采购跟单",
+        roleResidentKey: getString(session.roleResidentKey) ?? "supplier",
+        conversationKind: "supplier_order" as const,
+        hasUnread: session.hasUnread !== false,
+        updatedAt: getString(session.updatedAt),
+      },
+    ];
+  });
+}
+
 function getBooleanLike(value: unknown): boolean | null {
   if (typeof value === "boolean") {
     return value;
@@ -386,6 +428,17 @@ function mergeSessionStateFromEvent(current: Record<string, unknown>, event: Sta
       buyer_supplier_reply_notifications: [
         notification,
         ...currentNotifications.filter((item) => item.id !== notification.id),
+      ],
+    };
+  }
+  const linkedSupplierSession = supplierOrderSessionFromEvent(event);
+  if (linkedSupplierSession) {
+    const currentSessions = getRecordList(current.supplier_order_sessions);
+    return {
+      ...current,
+      supplier_order_sessions: [
+        linkedSupplierSession,
+        ...currentSessions.filter((item) => item.sessionId !== linkedSupplierSession.sessionId),
       ],
     };
   }
@@ -767,6 +820,22 @@ export default function TodoPage() {
           activate: false,
           updatedAt: sessionSummaryUpdatedAt(resident),
         });
+        for (const linkedSession of supplierOrderSessionsFromState(resident.state)) {
+          addSession({
+            ...linkedSession,
+            activate: false,
+          });
+        }
+        for (const event of nextEvents) {
+          const linkedSession = supplierOrderSessionFromEvent(event);
+          if (!linkedSession) {
+            continue;
+          }
+          addSession({
+            ...linkedSession,
+            activate: false,
+          });
+        }
         setConnectionStatus("connecting");
       })
       .catch((error: unknown) => {
@@ -831,6 +900,13 @@ export default function TodoPage() {
         signal: abortController.signal,
         onOpen: () => setConnectionStatus("connected"),
         onEvent: (event) => {
+          const linkedSession = supplierOrderSessionFromEvent(event);
+          if (linkedSession) {
+            addSession({
+              ...linkedSession,
+              activate: false,
+            });
+          }
           setEvents((current) => {
             const nextEvents = normalizeSessionEvents(sessionId, [...current, event]);
             lastSeqRef.current = lastPositiveSeq(nextEvents);
@@ -863,6 +939,16 @@ export default function TodoPage() {
       return;
     }
     const snapshotEvents = await getEventSnapshot(sessionId);
+    for (const event of snapshotEvents) {
+      const linkedSession = supplierOrderSessionFromEvent(event);
+      if (!linkedSession) {
+        continue;
+      }
+      addSession({
+        ...linkedSession,
+        activate: false,
+      });
+    }
     setEvents((current) => {
       const nextEvents = normalizeSessionEvents(sessionId, [...current, ...snapshotEvents]);
       lastSeqRef.current = lastPositiveSeq(nextEvents);
@@ -875,7 +961,7 @@ export default function TodoPage() {
         current,
       ),
     );
-  }, [sessionId]);
+  }, [addSession, sessionId]);
 
   function openRole(role: EntryRoleResident) {
     router.push(roleTodoPath(role));
