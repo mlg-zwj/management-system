@@ -972,11 +972,11 @@ function resolveAgentBaseUrl(configuredUrl) {
 
 function buildDefaultAgentUrl() {
   if (typeof window === "undefined" || !window.location?.origin) {
-    return `http://127.0.0.1:${AGENT_DEFAULT_PORT}`;
+    return `http://127.0.0.1:${AGENT_DEFAULT_PORT}/ai/agent`;
   }
   const url = new URL(window.location.origin);
   url.port = AGENT_DEFAULT_PORT;
-  url.pathname = "";
+  url.pathname = "/ai/agent";
   url.search = "";
   url.hash = "";
   return url.toString();
