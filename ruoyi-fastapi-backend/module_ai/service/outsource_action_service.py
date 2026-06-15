@@ -255,17 +255,19 @@ class OutsourceActionService:
         invited_names: list[str] = []
         supplier_name_map = cls._supplier_name_map(match_result)
         user_id = current_user.user.user_id if current_user.user else 0
+        invitation_rows: list[tuple[int, EntrustInvitation]] = []
         for supplier_id in supplier_ids:
-            db.add(
-                EntrustInvitation(
-                    request_id=inquiry.id,
-                    supplier_id=supplier_id,
-                    status='sent',
-                    sent_at=now,
-                )
+            invitation = EntrustInvitation(
+                request_id=inquiry.id,
+                supplier_id=supplier_id,
+                status='sent',
+                sent_at=now,
             )
+            db.add(invitation)
+            invitation_rows.append((supplier_id, invitation))
             invited_names.append(supplier_name_map.get(supplier_id, f'加工方#{supplier_id}'))
-            # 创建加工商询价回复待办
+        await db.flush()
+        for supplier_id, invitation in invitation_rows:
             db.add(
                 EntrustSupplierTodo(
                     supplier_id=supplier_id,
@@ -279,6 +281,7 @@ class OutsourceActionService:
                     payload={
                         'projectNo': project.project_no,
                         'inquiryId': inquiry.id,
+                        'invitationId': invitation.id,
                         'inquiryTitle': inquiry_title,
                         'supplierName': supplier_name_map.get(supplier_id, f'加工方#{supplier_id}'),
                     },

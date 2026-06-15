@@ -18,6 +18,7 @@ from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
 from module_entrust.entity.do.entrust_do import (
     EntrustOutsourceRequest, EntrustInvitation, EntrustQuotation, EntrustQuotationHistory,
     EntrustOutsourceOrder, EntrustOrderPart, EntrustSupplier, EntrustProject, EntrustDrawing,
+    EntrustSupplierTodo,
 )
 from module_entrust.entity.vo.entrust_vo import (
     InquiryCreate, InquirySend, InquiryQuery, InquiryResponse,
@@ -511,6 +512,49 @@ class InquiryService:
             inquiry.status = 'sent'
         await db.flush()
 
+        if new_invitations:
+            from module_entrust.service.todo_service import SupplierTodoService
+
+            await SupplierTodoService.ensure_schema(db)
+            project = (
+                await db.execute(select(EntrustProject).where(EntrustProject.id == project_id))
+            ).scalar_one_or_none() if project_id else None
+            project_no = project.project_no if project else ''
+            inquiry_title = inquiry.title or f'询价 {project_no or inquiry_id}'
+            supplier_ids_for_todo = [sid for sid, _ in new_invitations]
+            supplier_rows = (
+                await db.execute(
+                    select(EntrustSupplier).where(EntrustSupplier.id.in_(supplier_ids_for_todo))
+                )
+            ).scalars().all()
+            supplier_name_map = {row.id: row.name for row in supplier_rows}
+            creator_id = int(inquiry.created_by or 0)
+            due_at = (
+                datetime.combine(inquiry.deadline, datetime.min.time())
+                if inquiry.deadline else None
+            )
+            for sid, inv in new_invitations:
+                db.add(
+                    EntrustSupplierTodo(
+                        supplier_id=sid,
+                        todo_type='inquiry_response',
+                        title=f'询价回复：{inquiry_title}',
+                        description=f'项目 {project_no or "—"} 询价，截止 {inquiry.deadline or "—"}',
+                        ref_type='invitation',
+                        ref_id=inquiry_id,
+                        status='pending',
+                        due_at=due_at,
+                        payload={
+                            'projectNo': project_no,
+                            'inquiryId': inquiry_id,
+                            'invitationId': inv.id,
+                            'inquiryTitle': inquiry_title,
+                            'supplierName': supplier_name_map.get(sid, f'加工方#{sid}'),
+                        },
+                        created_by=creator_id,
+                    )
+                )
+
         ws_list: list[dict | None] = []
         our_uid = inquiry.created_by
         if our_uid:
@@ -743,10 +787,20 @@ class InquiryService:
                 from module_entrust.service.todo_service import SupplierTodoService
 
                 delivery_label = await InquiryService._format_delivery_date_label(db, inquiry)
+                project_no = None
+                if inquiry.project_id:
+                    project = (
+                        await db.execute(
+                            select(EntrustProject).where(EntrustProject.id == inquiry.project_id)
+                        )
+                    ).scalar_one_or_none()
+                    project_no = project.project_no if project else None
                 notified = await SupplierTodoService.complete_inquiry_response_on_quote(
                     db,
                     inquiry_id=int(inquiry.id),
                     supplier_id=int(supplier_id),
+                    invitation_id=int(invitation.id),
+                    project_no=project_no,
                     response_data={
                         'unit_price': data.unit_price,
                         'quotation_id': int(quote.id),
@@ -1020,6 +1074,35 @@ class InquiryService:
         invitation.decline_remark = data.decline_remark
         invitation.quoted_at = datetime.now()
         await db.flush()
+        try:
+            from module_entrust.service.todo_service import SupplierTodoService
+
+            project_no = None
+            inquiry = (
+                await db.execute(
+                    select(EntrustOutsourceRequest).where(EntrustOutsourceRequest.id == invitation.request_id)
+                )
+            ).scalar_one_or_none()
+            if inquiry and inquiry.project_id:
+                project = (
+                    await db.execute(
+                        select(EntrustProject).where(EntrustProject.id == inquiry.project_id)
+                    )
+                ).scalar_one_or_none()
+                project_no = project.project_no if project else None
+            await SupplierTodoService.complete_inquiry_response_on_quote(
+                db,
+                inquiry_id=int(invitation.request_id),
+                supplier_id=int(invitation.supplier_id),
+                invitation_id=int(invitation.id),
+                project_no=project_no,
+                response_data={
+                    'declined': True,
+                    'decline_remark': data.decline_remark,
+                },
+            )
+        except Exception as e:
+            logger.warning(f'[todo] 拒绝询价待办自动完成失败: {e}')
         await db.commit()
         return True
 
@@ -1458,6 +1541,17 @@ class InquiryService:
             content=f'【系统】加工方已确认接单，工单 {order.order_no}',
             event='order_accepted',
         )
+        try:
+            from module_entrust.service.todo_service import SupplierTodoService
+
+            await SupplierTodoService.complete_order_accept_on_action(
+                db,
+                order_id=order_id,
+                supplier_id=int(supplier.id),
+                accepted=True,
+            )
+        except Exception as e:
+            logger.warning(f'[todo] 接单待办自动完成失败: {e}')
         await db.commit()
         await ChatNotifyService.push_after_commit(ws)
         await db.refresh(order)
@@ -1512,6 +1606,18 @@ class InquiryService:
             content=f'【系统】加工方拒绝接单，工单 {order.order_no}，原因：{reason_text}',
             event='order_rejected',
         )
+        try:
+            from module_entrust.service.todo_service import SupplierTodoService
+
+            await SupplierTodoService.complete_order_accept_on_action(
+                db,
+                order_id=order_id,
+                supplier_id=int(supplier.id),
+                accepted=False,
+                reason=reason,
+            )
+        except Exception as e:
+            logger.warning(f'[todo] 拒单待办自动完成失败: {e}')
         await db.commit()
         await ChatNotifyService.push_after_commit(ws)
         await db.refresh(order)

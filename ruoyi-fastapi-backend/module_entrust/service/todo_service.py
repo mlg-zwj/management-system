@@ -19,11 +19,15 @@ from module_entrust.entity.do.entrust_do import (
     EntrustProject,
     EntrustOutsourceOrder,
     EntrustMaterialShipment,
+    EntrustInvitation,
+    EntrustQuotation,
+    EntrustOutsourceRequest,
 )
 from module_entrust.entity.vo.supplier_todo_vo import (
     SupplierTodoCreateModel,
     SupplierTodoStatsModel,
 )
+from module_entrust.service.order_fulfillment_constants import ORDER_STATUS_REJECTED
 
 logger = logging.getLogger(__name__)
 
@@ -169,6 +173,7 @@ class SupplierTodoService:
     ) -> dict[str, Any]:
         """查询当前加工商的待办列表"""
         await SupplierTodoService.ensure_schema(db)
+        await SupplierTodoService.reconcile_open_todos(db, supplier_id)
         conditions = [EntrustSupplierTodo.supplier_id == supplier_id]
         if status == 'pending':
             conditions.append(EntrustSupplierTodo.status.in_(('pending', 'processing')))
@@ -202,6 +207,7 @@ class SupplierTodoService:
     async def get_todo_stats(db: AsyncSession, supplier_id: int) -> SupplierTodoStatsModel:
         """待办统计"""
         await SupplierTodoService.ensure_schema(db)
+        await SupplierTodoService.reconcile_open_todos(db, supplier_id)
         base = select(
             EntrustSupplierTodo.todo_type,
             EntrustSupplierTodo.status,
@@ -409,28 +415,86 @@ class SupplierTodoService:
         *,
         inquiry_id: int,
         supplier_id: int,
+        invitation_id: int | None = None,
+        project_no: str | None = None,
         response_data: Optional[dict[str, Any]] = None,
     ) -> bool:
         """加工商提交报价后自动完成询价回复待办，并写入 Agent 通知（与接单模式一致）。"""
-        todos = (
-            await db.execute(
-                select(EntrustSupplierTodo).where(
-                    EntrustSupplierTodo.supplier_id == supplier_id,
-                    EntrustSupplierTodo.todo_type == 'inquiry_response',
-                    EntrustSupplierTodo.status.in_(('pending', 'processing')),
-                    EntrustSupplierTodo.ref_type == 'invitation',
-                    EntrustSupplierTodo.ref_id == inquiry_id,
-                )
-            )
-        ).scalars().all()
+        todos = await _match_inquiry_response_todos(
+            db,
+            inquiry_id=inquiry_id,
+            supplier_id=supplier_id,
+            invitation_id=invitation_id,
+            project_no=project_no,
+        )
         for todo in todos:
             todo.status = 'completed'
             todo.response_data = response_data
             todo.completed_at = datetime.now()
-            await _create_completion_notification(db, todo)
         if todos:
             await db.flush()
+        for todo in todos:
+            try:
+                await _create_completion_notification(db, todo)
+            except Exception as exc:
+                logger.warning('[todo] 询价回复待办完成通知失败 todo_id=%s: %s', todo.id, exc)
         return bool(todos)
+
+    @staticmethod
+    async def complete_order_accept_on_action(
+        db: AsyncSession,
+        *,
+        order_id: int,
+        supplier_id: int,
+        accepted: bool,
+        reason: str | None = None,
+    ) -> bool:
+        """加工商接单/拒单后自动完成工单接单待办。"""
+        response_data: dict[str, Any] = {'accepted': accepted}
+        if reason:
+            response_data['reason'] = reason
+        todos = await _match_order_accept_todos(
+            db,
+            order_id=order_id,
+            supplier_id=supplier_id,
+        )
+        for todo in todos:
+            todo.status = 'completed'
+            todo.response_data = response_data
+            todo.completed_at = datetime.now()
+        if todos:
+            await db.flush()
+        for todo in todos:
+            try:
+                await _create_completion_notification(db, todo)
+            except Exception as exc:
+                logger.warning('[todo] 工单接单待办完成通知失败 todo_id=%s: %s', todo.id, exc)
+        return bool(todos)
+
+    @staticmethod
+    async def reconcile_open_todos(db: AsyncSession, supplier_id: int) -> int:
+        """将业务上已完成但仍显示待处理的待办静默修正为已完成（不重复发通知）。"""
+        rows = (
+            await db.execute(
+                select(EntrustSupplierTodo).where(
+                    EntrustSupplierTodo.supplier_id == supplier_id,
+                    EntrustSupplierTodo.status.in_(('pending', 'processing')),
+                )
+            )
+        ).scalars().all()
+        updated = 0
+        for todo in rows:
+            response_data = await _resolve_stale_todo_response(db, todo, supplier_id)
+            if response_data is None:
+                continue
+            todo.status = 'completed'
+            todo.response_data = response_data
+            todo.completed_at = datetime.now()
+            updated += 1
+        if updated:
+            await db.flush()
+            await db.commit()
+        return updated
 
     @staticmethod
     async def complete_todo(
@@ -441,6 +505,8 @@ class SupplierTodoService:
     ) -> EntrustSupplierTodo:
         """标记待办完成 + 创建采购通知"""
         todo = await _get_todo_for_supplier(db, todo_id, supplier_id)
+        if todo.status == 'completed':
+            return todo
         if todo.status not in {'pending', 'processing'}:
             raise ServiceException(f'待办当前状态为 {todo.status}，不可完成')
 
@@ -521,6 +587,221 @@ async def _get_todo_for_supplier(
     if todo.supplier_id != supplier_id:
         raise ServiceException('无权操作该待办')
     return todo
+
+
+def _todo_matches_inquiry_response(
+    todo: EntrustSupplierTodo,
+    *,
+    inquiry_id: int,
+    invitation_id: int | None,
+) -> bool:
+    payload = todo.payload if isinstance(todo.payload, dict) else {}
+    payload_inquiry_id = payload.get('inquiryId')
+    payload_invitation_id = payload.get('invitationId')
+
+    if todo.ref_type == 'invitation' and todo.ref_id in {inquiry_id, invitation_id}:
+        return True
+    if payload_inquiry_id == inquiry_id:
+        return True
+    if invitation_id is not None and payload_invitation_id == invitation_id:
+        return True
+    return False
+
+
+async def _match_inquiry_response_todos(
+    db: AsyncSession,
+    *,
+    inquiry_id: int,
+    supplier_id: int,
+    invitation_id: int | None = None,
+    project_no: str | None = None,
+) -> list[EntrustSupplierTodo]:
+    """匹配加工商询价回复待办，兼容 ref_id / payload 多种写法及重复询价场景。"""
+    rows = (
+        await db.execute(
+            select(EntrustSupplierTodo).where(
+                EntrustSupplierTodo.supplier_id == supplier_id,
+                EntrustSupplierTodo.todo_type == 'inquiry_response',
+                EntrustSupplierTodo.status.in_(('pending', 'processing')),
+            ).order_by(EntrustSupplierTodo.created_at.desc())
+        )
+    ).scalars().all()
+
+    matched = [
+        todo for todo in rows
+        if _todo_matches_inquiry_response(
+            todo,
+            inquiry_id=inquiry_id,
+            invitation_id=invitation_id,
+        )
+    ]
+    if matched:
+        return matched
+
+    project_no_norm = str(project_no or '').strip().upper()
+    if not project_no_norm:
+        return []
+
+    project_matches = [
+        todo for todo in rows
+        if str((todo.payload or {}).get('projectNo') or '').strip().upper() == project_no_norm
+    ]
+    if not project_matches:
+        return []
+    if len(project_matches) == 1:
+        return project_matches
+
+    inquiry_specific = [
+        todo for todo in project_matches
+        if (todo.payload or {}).get('inquiryId') == inquiry_id
+    ]
+    if len(inquiry_specific) == 1:
+        return inquiry_specific
+    return [project_matches[0]]
+
+
+def _todo_matches_order_accept(
+    todo: EntrustSupplierTodo,
+    *,
+    order_id: int,
+) -> bool:
+    payload = todo.payload if isinstance(todo.payload, dict) else {}
+    payload_order_id = payload.get('orderId')
+    if todo.ref_type == 'order' and todo.ref_id == order_id:
+        return True
+    if payload_order_id == order_id:
+        return True
+    return False
+
+
+async def _match_order_accept_todos(
+    db: AsyncSession,
+    *,
+    order_id: int,
+    supplier_id: int,
+) -> list[EntrustSupplierTodo]:
+    rows = (
+        await db.execute(
+            select(EntrustSupplierTodo).where(
+                EntrustSupplierTodo.supplier_id == supplier_id,
+                EntrustSupplierTodo.todo_type == 'order_accept',
+                EntrustSupplierTodo.status.in_(('pending', 'processing')),
+            ).order_by(EntrustSupplierTodo.created_at.desc())
+        )
+    ).scalars().all()
+    return [todo for todo in rows if _todo_matches_order_accept(todo, order_id=order_id)]
+
+
+async def _resolve_stale_todo_response(
+    db: AsyncSession,
+    todo: EntrustSupplierTodo,
+    supplier_id: int,
+) -> dict[str, Any] | None:
+    if todo.todo_type == 'inquiry_response':
+        return await _resolve_stale_inquiry_response(db, todo, supplier_id)
+    if todo.todo_type == 'order_accept':
+        return await _resolve_stale_order_accept(db, todo, supplier_id)
+    return None
+
+
+async def _resolve_stale_inquiry_response(
+    db: AsyncSession,
+    todo: EntrustSupplierTodo,
+    supplier_id: int,
+) -> dict[str, Any] | None:
+    payload = todo.payload if isinstance(todo.payload, dict) else {}
+    invitation_id = payload.get('invitationId')
+    inquiry_id = payload.get('inquiryId') or (
+        todo.ref_id if todo.ref_type == 'invitation' else None
+    )
+
+    invitation = None
+    if invitation_id:
+        invitation = (
+            await db.execute(
+                select(EntrustInvitation).where(
+                    EntrustInvitation.id == invitation_id,
+                    EntrustInvitation.supplier_id == supplier_id,
+                )
+            )
+        ).scalar_one_or_none()
+    elif inquiry_id:
+        invitation = (
+            await db.execute(
+                select(EntrustInvitation).where(
+                    EntrustInvitation.request_id == inquiry_id,
+                    EntrustInvitation.supplier_id == supplier_id,
+                    EntrustInvitation.status.in_(('quoted', 'declined')),
+                ).order_by(EntrustInvitation.quoted_at.desc().nullslast(), EntrustInvitation.id.desc())
+            )
+        ).scalar_one_or_none()
+
+    if invitation is None and payload.get('projectNo'):
+        project_no = str(payload.get('projectNo') or '').strip()
+        project = (
+            await db.execute(
+                select(EntrustProject).where(EntrustProject.project_no == project_no)
+            )
+        ).scalar_one_or_none()
+        if project:
+            invitation = (
+                await db.execute(
+                    select(EntrustInvitation)
+                    .join(EntrustOutsourceRequest, EntrustInvitation.request_id == EntrustOutsourceRequest.id)
+                    .where(
+                        EntrustOutsourceRequest.project_id == project.id,
+                        EntrustInvitation.supplier_id == supplier_id,
+                        EntrustInvitation.status.in_(('quoted', 'declined')),
+                    )
+                    .order_by(EntrustInvitation.quoted_at.desc().nullslast(), EntrustInvitation.id.desc())
+                )
+            ).scalar_one_or_none()
+
+    if invitation is None or invitation.status not in {'quoted', 'declined'}:
+        return None
+
+    if invitation.status == 'declined':
+        return {
+            'declined': True,
+            'decline_remark': invitation.decline_remark,
+        }
+
+    quote = (
+        await db.execute(
+            select(EntrustQuotation).where(EntrustQuotation.invitation_id == invitation.id)
+        )
+    ).scalar_one_or_none()
+    return {
+        'unit_price': float(quote.unit_price) if quote and quote.unit_price is not None else None,
+        'quotation_id': quote.id if quote else None,
+        'reconciled': True,
+    }
+
+
+async def _resolve_stale_order_accept(
+    db: AsyncSession,
+    todo: EntrustSupplierTodo,
+    supplier_id: int,
+) -> dict[str, Any] | None:
+    payload = todo.payload if isinstance(todo.payload, dict) else {}
+    order_id = payload.get('orderId') or (todo.ref_id if todo.ref_type == 'order' else None)
+    if not order_id:
+        return None
+    order = (
+        await db.execute(
+            select(EntrustOutsourceOrder).where(
+                EntrustOutsourceOrder.id == order_id,
+                EntrustOutsourceOrder.supplier_id == supplier_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if order is None:
+        return None
+    if order.status == ORDER_STATUS_REJECTED:
+        return {'accepted': False, 'reconciled': True}
+    if order.stage != 'pending_accept':
+        return {'accepted': True, 'reconciled': True}
+    return None
 
 
 async def _resolve_supplier_name(db: AsyncSession, supplier_id: int) -> str:
