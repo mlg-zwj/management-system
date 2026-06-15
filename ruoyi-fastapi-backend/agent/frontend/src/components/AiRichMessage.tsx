@@ -51,6 +51,7 @@ export type InteractionSchemaField = {
   required?: boolean | null;
   options?: InteractionOption[];
   dependsOn?: string | null;
+  dependsOnKeys?: string[] | null;
   optionGroups?: Record<string, InteractionOption[]>;
   linkedValues?: Record<string, Record<string, unknown>>;
 };
@@ -766,10 +767,25 @@ function InteractionCard({
     return next;
   });
 
+  function resolveFieldOptionGroupKey(field: InteractionSchemaField) {
+    const keys =
+      field.dependsOnKeys && field.dependsOnKeys.length > 0
+        ? field.dependsOnKeys
+        : field.dependsOn
+          ? [field.dependsOn]
+          : [];
+    for (const key of keys) {
+      const groupKey = toInputValue(values[key]);
+      if (groupKey && field.optionGroups?.[groupKey]) {
+        return groupKey;
+      }
+    }
+    return "";
+  }
+
   function fieldOptions(field: InteractionSchemaField) {
-    const dependsOn = field.dependsOn ?? "";
-    if (dependsOn && field.optionGroups) {
-      const groupKey = toInputValue(values[dependsOn]);
+    if (field.optionGroups) {
+      const groupKey = resolveFieldOptionGroupKey(field);
       return field.optionGroups[groupKey] ?? field.optionGroups[""] ?? field.options ?? [];
     }
     return field.options ?? [];

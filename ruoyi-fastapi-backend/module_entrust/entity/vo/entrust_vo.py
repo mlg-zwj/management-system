@@ -180,6 +180,7 @@ class ProjectQuery(PageQuery):
     status: Optional[str] = None
     outsource_type: Optional[str] = None
     mold_no: Optional[str] = None
+    project_no: Optional[str] = None
 
 
 class ProjectResponse(BaseModel):

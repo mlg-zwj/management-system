@@ -283,6 +283,22 @@ def test_outsource_exception_text_opens_outsource_exception_report_form() -> Non
     assert queue_block.index(outsource_entry) < queue_block.index(scheduling_entry)
 
 
+def test_outsource_exception_form_links_project_order_mold_part() -> None:
+    frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+    erp_source = (AGENT_ROOT.parent.parent / "ruoyi-fastapi-frontend" / "src" / "views" / "ai" / "procurementConversation" / "index.vue").read_text(encoding="utf-8")
+
+    assert "entrustProjectLinkedValues" in frontend_source
+    assert "entrustOrderOptionGroupsByProject" in frontend_source
+    assert "entrustMoldOptionGroups" in frontend_source
+    assert "entrustPartOptionGroups" in frontend_source
+    assert "dependsOnKeys" in frontend_source
+    assert 'dependsOnKeys: ["relatedDocNo", "projectNo"]' in frontend_source
+    assert "listEntrustProjectParts" in frontend_source
+    assert "/entrust/project/list" in erp_source
+    assert "/entrust/inquiry/order/list" in erp_source
+    assert "/entrust/project/" in erp_source
+
+
 def test_work_order_generation_panel_is_dismissed_for_unrelated_chat_input() -> None:
     frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
 

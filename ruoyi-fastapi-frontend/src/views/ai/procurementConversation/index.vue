@@ -1156,6 +1156,15 @@ function isAllowedManagementAgentRequest(path, method) {
   if (method === "GET" && url.pathname === "/part-status/processing") {
     return true;
   }
+  if (method === "GET" && url.pathname === "/entrust/project/list") {
+    return true;
+  }
+  if (method === "GET" && url.pathname === "/entrust/inquiry/order/list") {
+    return true;
+  }
+  if (method === "GET" && /^\/entrust\/project\/\d+\/parts$/.test(url.pathname)) {
+    return true;
+  }
   if (method === "POST" && url.pathname === "/production/exception") {
     return true;
   }

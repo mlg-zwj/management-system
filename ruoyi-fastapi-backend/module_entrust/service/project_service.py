@@ -314,6 +314,8 @@ class ProjectService:
                 return [], 0
 
         stmt = select(EntrustProject).where(EntrustProject.id > 0)
+        if getattr(query, 'project_no', None):
+            stmt = stmt.where(EntrustProject.project_no.ilike(f'%{query.project_no.strip()}%'))
         if query.name:
             stmt = stmt.where(EntrustProject.name.ilike(f'%{query.name}%'))
         if query.customer:
