@@ -7,7 +7,7 @@ from functools import lru_cache
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import Depends, Header, HTTPException
+from fastapi import Depends, Header, HTTPException, Request
 from redis.asyncio import Redis
 
 from backend.app.agent import AgentService
@@ -100,6 +100,7 @@ def _token_value(header: str | None) -> str | None:
 
 
 async def get_current_erp_user_optional(
+    request: Request,
     x_procurement_token: Annotated[str | None, Header(alias="x-procurement-token")] = None,
     x_erp_token: Annotated[str | None, Header(alias="x-erp-token")] = None,
     x_erp_authorization: Annotated[str | None, Header(alias="x-erp-authorization")] = None,
@@ -127,6 +128,12 @@ async def get_current_erp_user_optional(
         timeout=10.0,
     )
     if result.get("status") != "ok":
+        if result.get("status") == "connection_error":
+            request.state.erp_user_context_status = "connection_error"
+            request.state.erp_user_context_error = str(
+                result.get("message") or "连接 ERP 当前用户接口失败。"
+            )
+            return None
         raise HTTPException(
             status_code=401,
             detail=str(result.get("message") or "ERP 登录 token 无效或已过期。"),
@@ -229,6 +236,7 @@ async def get_effective_user(
 
 async def require_session_owner(
     session_id: str,
+    request: Request,
     session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
     current_user: Annotated[AuthUser | None, Depends(get_current_auth_user_optional)],
     erp_user: Annotated[ErpUserContext | None, Depends(get_current_erp_user_optional)],
@@ -274,9 +282,28 @@ async def require_session_owner(
                 current_auth_role=current_user.role,
             ):
                 return snapshot
+        elif await _request_matches_role_resident_fallback(request, role_resident_key):
+            return snapshot
     if snapshot.user_id != user.id:
         raise HTTPException(status_code=404, detail="SESSION_NOT_FOUND")
     return snapshot
+
+
+async def _request_matches_role_resident_fallback(request: Request, role_resident_key: str) -> bool:
+    if getattr(request.state, "erp_user_context_status", None) != "connection_error":
+        return False
+    if request.method.upper() not in {"POST", "PUT", "PATCH"}:
+        return False
+    try:
+        payload = await request.json()
+    except Exception:
+        return False
+    if not isinstance(payload, dict):
+        return False
+    active_role_key = str(
+        payload.get("activeRoleKey") or payload.get("active_role_key") or ""
+    ).strip().lower()
+    return bool(active_role_key) and active_role_key == role_resident_key
 
 
 def _role_resident_key_for_auth_user(user: AuthUser) -> str:

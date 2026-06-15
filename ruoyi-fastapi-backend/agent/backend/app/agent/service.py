@@ -409,6 +409,9 @@ WAREHOUSE_LIST_KEYWORDS = (
     "都有什么仓库",
     "当前仓库",
     "当前都有什么库",
+    "查看仓库",
+    "看仓库",
+    "查仓库",
 )
 WAREHOUSE_MOLD_LIST_KEYWORDS = ("模具号", "模号", "哪些模具", "哪些模号", "有哪些模具")
 WAREHOUSE_GENERIC_MOLD_LIST_KEYWORDS = ("有什么", "有哪些", "库存", "查库", "查询", "查看", "查一下", "看看")
@@ -5538,6 +5541,9 @@ class AgentService:
                 source="fallback",
                 error=reason,
             )
+        mold_no = self._extract_warehouse_mold_no(content)
+        if mold_no and self._is_bare_warehouse_mold_no(content, mold_no):
+            return SkillRoutingDecision(source="fallback", error=reason)
         outsource_route = route_outsource_manager_message(
             content,
             extract_query=lambda: self._extract_outsource_query(content),
@@ -6707,6 +6713,209 @@ class AgentService:
                 error=reason,
             )
         return SkillRoutingDecision(source="fallback", error=reason)
+
+    def _warehouse_context(self, snapshot: SessionSnapshot | None) -> dict[str, Any]:
+        if snapshot is None:
+            return {}
+        context = snapshot.state.get(WAREHOUSE_CONTEXT_STATE_KEY)
+        return context if isinstance(context, dict) else {}
+
+    def _warehouse_result_matches(self, result: dict[str, Any]) -> list[dict[str, Any]]:
+        rows = self._list_dicts(result.get("rows"))
+        warehouses = result.get("warehouses") if isinstance(result.get("warehouses"), list) else []
+        candidates: list[dict[str, Any]] = []
+        for item in warehouses:
+            if isinstance(item, dict):
+                candidates.append(item)
+            elif item not in (None, ""):
+                candidates.append({"warehouseName": str(item), "total": None})
+        if not candidates:
+            candidates = rows
+
+        normalized: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for item in candidates:
+            warehouse_name = str(item.get("warehouseName") or item.get("warehouse_name") or "").strip()
+            if not warehouse_name or warehouse_name in seen:
+                continue
+            seen.add(warehouse_name)
+            normalized.append(
+                {
+                    "warehouseName": warehouse_name,
+                    "total": item.get("total") if isinstance(item.get("total"), int) else item.get("count"),
+                }
+            )
+        return normalized
+
+    async def _patch_warehouse_query_context(
+        self,
+        snapshot: SessionSnapshot,
+        result: dict[str, Any],
+    ) -> SessionSnapshot:
+        status = str(result.get("status") or "ok")
+        if status not in {"ok", "partial"}:
+            return snapshot
+        intent = str(result.get("intent") or "")
+        if intent not in {"find_mold_warehouses", "list_molds", "list_parts", "list_warehouses"}:
+            return snapshot
+
+        previous = self._warehouse_context(snapshot)
+        warehouse_name = str(result.get("warehouseName") or previous.get("lastWarehouseName") or "").strip()
+        mold_no = str(result.get("moldNo") or previous.get("lastMoldNo") or "").strip()
+        matches = self._warehouse_result_matches(result)
+        next_context: dict[str, Any] = {
+            **previous,
+            "lastIntent": intent,
+            "updatedAt": datetime.now(UTC).isoformat(),
+        }
+        if warehouse_name:
+            next_context["lastWarehouseName"] = warehouse_name
+        if mold_no:
+            next_context["lastMoldNo"] = mold_no
+        if intent == "find_mold_warehouses":
+            next_context["matchedWarehouses"] = matches
+            if matches and mold_no:
+                next_context["pendingSelection"] = {
+                    "type": "warehouse_for_mold",
+                    "moldNo": mold_no,
+                }
+            else:
+                next_context.pop("pendingSelection", None)
+        elif intent == "list_parts":
+            next_context.pop("pendingSelection", None)
+            if warehouse_name:
+                next_context["matchedWarehouses"] = [
+                    {"warehouseName": warehouse_name, "total": result.get("total") or 0}
+                ]
+        elif intent == "list_molds":
+            next_context.pop("pendingSelection", None)
+
+        patched_snapshot = await self.session_state.patch_state(
+            str(snapshot.id),
+            {WAREHOUSE_CONTEXT_STATE_KEY: next_context},
+        )
+        if isinstance(patched_snapshot, SessionSnapshot):
+            return patched_snapshot
+        return SessionSnapshot(
+            id=snapshot.id,
+            user_id=snapshot.user_id,
+            title=snapshot.title,
+            state={**snapshot.state, WAREHOUSE_CONTEXT_STATE_KEY: next_context},
+        )
+
+    def _warehouse_decision_from_context(
+        self,
+        snapshot: SessionSnapshot,
+        content: str,
+        *,
+        fallback_skill_name: str | None,
+        fallback_payload: dict[str, Any],
+    ) -> SkillRoutingDecision:
+        context = self._warehouse_context(snapshot)
+        warehouse_name = self._normalize_warehouse_name(
+            fallback_payload.get("warehouseName") or fallback_payload.get("warehouse_name")
+        ) or self._extract_warehouse_name(content)
+        mold_no = str(fallback_payload.get("moldNo") or fallback_payload.get("mold_no") or "").strip()
+        mold_no = mold_no or self._extract_warehouse_mold_no(content)
+        pending = context.get("pendingSelection") if isinstance(context.get("pendingSelection"), dict) else {}
+        context_mold_no = str(pending.get("moldNo") or context.get("lastMoldNo") or "").strip()
+        context_warehouse = str(context.get("lastWarehouseName") or "").strip()
+        selected_warehouse = self._warehouse_from_context_selection(content, context)
+        location_query_requested = self._warehouse_location_query_requested(content)
+
+        if warehouse_name and (
+            self._warehouse_generic_mold_list_requested(
+                content,
+                warehouse_name=warehouse_name,
+                mold_no=mold_no,
+            )
+            or (
+                str(fallback_payload.get("intent") or "") == "list_parts"
+                and not mold_no
+                and warehouse_name != "闲置库"
+                and not self._warehouse_strict_part_detail_requested(content)
+            )
+        ):
+            return SkillRoutingDecision(
+                skill_name="warehouse_query",
+                query=warehouse_name,
+                payload={"intent": "list_molds", "warehouseName": warehouse_name, "moldNo": ""},
+                source="context",
+            )
+        if pending.get("type") == "warehouse_for_mold" and context_mold_no:
+            warehouse_name = selected_warehouse or warehouse_name
+            if warehouse_name:
+                return SkillRoutingDecision(
+                    skill_name="warehouse_query",
+                    query=" ".join(part for part in (warehouse_name, context_mold_no) if part),
+                    payload={"intent": "list_parts", "warehouseName": warehouse_name, "moldNo": context_mold_no},
+                    source="context",
+                )
+            if self._looks_like_warehouse_selection_attempt(content, context):
+                return SkillRoutingDecision(
+                    skill_name="warehouse_selection_invalid",
+                    payload={"moldNo": context_mold_no},
+                    source="context",
+                )
+        if not mold_no and self._mentions_previous_mold(content) and context_mold_no:
+            mold_no = context_mold_no
+            if (
+                not warehouse_name
+                and context_warehouse
+                and self._warehouse_part_detail_requested(content)
+                and not location_query_requested
+            ):
+                warehouse_name = context_warehouse
+        if not warehouse_name and self._mentions_previous_warehouse(content) and context_warehouse:
+            warehouse_name = context_warehouse
+            if self._warehouse_mold_list_requested(content):
+                return SkillRoutingDecision(
+                    skill_name="warehouse_query",
+                    query=warehouse_name,
+                    payload={"intent": "list_molds", "warehouseName": warehouse_name, "moldNo": ""},
+                    source="context",
+                )
+        if (
+            not warehouse_name
+            and mold_no
+            and context_warehouse
+            and not pending
+            and str(context.get("lastIntent") or "") == "list_molds"
+            and self._is_bare_warehouse_mold_no(content, mold_no)
+        ):
+            return SkillRoutingDecision(
+                skill_name="warehouse_query",
+                query=" ".join(part for part in (context_warehouse, mold_no) if part),
+                payload={"intent": "list_parts", "warehouseName": context_warehouse, "moldNo": mold_no},
+                source="context",
+            )
+        if warehouse_name and mold_no and (
+            str(fallback_payload.get("intent") or "") == "list_parts"
+            or self._warehouse_part_detail_requested(content)
+            or self._mentions_previous_mold(content)
+        ):
+            return SkillRoutingDecision(
+                skill_name="warehouse_query",
+                query=" ".join(part for part in (warehouse_name, mold_no) if part),
+                payload={"intent": "list_parts", "warehouseName": warehouse_name, "moldNo": mold_no},
+                source="context",
+            )
+        if mold_no and not warehouse_name and (
+            str(fallback_payload.get("intent") or "") == "find_mold_warehouses"
+            or location_query_requested
+            or self._warehouse_part_detail_requested(content)
+        ):
+            return SkillRoutingDecision(
+                skill_name="warehouse_query",
+                query=mold_no,
+                payload={"intent": "find_mold_warehouses", "warehouseName": "", "moldNo": mold_no},
+                source="context",
+            )
+        return SkillRoutingDecision(
+            skill_name=fallback_skill_name,
+            payload={**fallback_payload, "warehouseName": warehouse_name, "moldNo": mold_no},
+            source="context" if fallback_skill_name else "none",
+        )
 
     def _warehouse_from_context_selection(self, content: str, context: dict[str, Any]) -> str:
         explicit = self._extract_warehouse_name(content)
