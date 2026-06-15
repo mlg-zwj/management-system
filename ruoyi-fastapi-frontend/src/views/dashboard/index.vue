@@ -476,7 +476,7 @@ const workbenchReminderAckPending = new Set()
 const CUSTOM_QUICK_KEY = 'dashboard:customQuickKeys'
 const WORKBENCH_REMINDER_CLOSE_KEY = '__dashboardWorkbenchReminderClose'
 const WORKBENCH_REMINDER_ACK_KEY_PREFIX = 'dashboard:workbenchReminderAcknowledged'
-const WORKBENCH_REMINDER_ITEM_ACK_KEY_PREFIX = 'dashboard:workbenchReminderItemViewed:v2'
+const WORKBENCH_REMINDER_ITEM_ACK_KEY_PREFIX = 'dashboard:workbenchReminderItemViewed:v3'
 const WORKBENCH_REMINDER_ITEM_ACK_LIMIT = 500
 const WORKBENCH_ACTIVITY_ACK_KEY_PREFIX = 'dashboard:workbenchActivityAcknowledged'
 const WORKBENCH_ACTIVITY_ACK_LIMIT = 500
@@ -2861,11 +2861,7 @@ async function acknowledgeWorkbenchReminderItem(item) {
   const localItemKeys = mergeLocalWorkbenchReminderItemKeys([itemKey])
   closeActiveWorkbenchReminder({ acknowledge: false })
   try {
-    const response = await getWorkbenchReminderAck(itemKey, [itemKey])
-    const data = responseData(response)
-    const storedItemKeys = data?.itemKeys || data?.item_keys || []
-    const mergedItemKeys = mergeLocalWorkbenchReminderItemKeys([...storedItemKeys, ...localItemKeys, itemKey])
-    await acknowledgeWorkbenchReminderAck(itemKey, mergedItemKeys)
+    await acknowledgeWorkbenchReminderAck(itemKey, localItemKeys)
   } catch {}
 }
 

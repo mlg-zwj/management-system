@@ -33,7 +33,7 @@ class Part(Base):
     height = Column(Numeric(10, 2), nullable=True, comment='高度(mm)')
     quantity = Column(Integer, nullable=True, default=1, comment='数量')
     completed_quantity = Column(Integer, nullable=True, comment='已完成数量')
-    status = Column(String(20), nullable=True, comment='状态 pending/machining/completed')
+    status = Column(String(20), nullable=True, comment='状态 pending/machining/outsourcing/completed')
     import_status = Column(String(32), nullable=True, comment='导入状态')
     last_import_task_id = Column(String(64), nullable=True, comment='最近导入任务ID')
     last_import_error = Column(String(500), nullable=True, comment='最近导入错误')

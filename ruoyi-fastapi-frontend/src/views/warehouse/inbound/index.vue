@@ -425,12 +425,10 @@ const createEntryMode = ref("purchaseOrder");
 
 let materialInboundSocket = null;
 let materialInboundReconnectTimer = null;
-let materialInboundPopupChain = Promise.resolve();
+let materialInboundRefreshChain = Promise.resolve();
 let shouldReconnectMaterialInbound = true;
 let reconnectAttempt = 0;
 let materialInboundConnectTimeoutTimer = null;
-
-const realtimeDialogClass = "material-inbound-realtime-popup";
 
 const data = reactive({
   form: {},
@@ -1586,81 +1584,13 @@ async function getList() {
   }
 }
 
-function escapePopupHtml(value) {
-  return String(value ?? "-")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-function resolveRealtimeMessage(payload = {}) {
-  if (payload.message) {
-    return payload.message;
-  }
-  const actionLabel = payload.actionLabel || "变更";
-  const inboundNo = payload?.row?.inboundNo || "-";
-  return `入库单 ${inboundNo} 已发生${actionLabel}，请刷新当前列表。`;
-}
-
-function resolveMiddleWarehouseHint(payload = {}) {
-  const action = payload.action || "";
-  if (action === "confirmed") {
-    return "中间库箱提醒：这条入库单已确认入库，刷新后请继续关注后续流转。";
-  }
-  if (action === "deleted") {
-    return "中间库箱提醒：这条入库单已删除，刷新后请确认对应跟踪是否仍需处理。";
-  }
-  return "中间库箱提醒：刷新后请留意对应物料的中间库箱处理状态。";
-}
-
-function buildRealtimePopupHtml(payload = {}) {
-  const row = payload.row || {};
-  const metaList = [
-    ["入库单号", row.inboundNo],
-    ["采购单号", row.orderNo],
-    ["供应商", row.partnerName],
-    ["状态", row.statusLabel],
-    ["仓库", row.warehouse],
-    ["变更时间", payload.changedAt || row.changedAt]
-  ];
-  const metaHtml = metaList
-    .map(([label, value]) => {
-      return `
-        <div class="material-inbound-realtime-popup__meta-item">
-          <span class="material-inbound-realtime-popup__meta-label">${escapePopupHtml(label)}</span>
-          <strong class="material-inbound-realtime-popup__meta-value">${escapePopupHtml(value)}</strong>
-        </div>
-      `;
-    })
-    .join("");
-
-  return `
-    <div class="material-inbound-realtime-popup__content">
-      <p class="material-inbound-realtime-popup__message">${escapePopupHtml(resolveRealtimeMessage(payload))}</p>
-      <div class="material-inbound-realtime-popup__meta">${metaHtml}</div>
-      <p class="material-inbound-realtime-popup__hint">${escapePopupHtml(resolveMiddleWarehouseHint(payload))}</p>
-    </div>
-  `;
-}
-
-async function showRealtimePopup(payload = {}) {
-  const popupTitle = payload.title || "有一条物料入库提醒";
-  await ElMessageBox.alert(buildRealtimePopupHtml(payload), popupTitle, {
-    dangerouslyUseHTMLString: true,
-    confirmButtonText: "刷新列表",
-    customClass: realtimeDialogClass,
-    closeOnClickModal: true,
-    closeOnPressEscape: true
-  }).catch(() => {});
-  await getList();
-}
-
-function queueRealtimePopup(payload = {}) {
-  materialInboundPopupChain = materialInboundPopupChain
+function queueMaterialInboundRefresh() {
+  materialInboundRefreshChain = materialInboundRefreshChain
     .catch(() => {})
-    .then(() => showRealtimePopup(payload));
+    .then(() => getList())
+    .catch(error => {
+      console.warn("material inbound realtime refresh failed:", error);
+    });
 }
 
 function buildMaterialInboundWsCandidates() {
@@ -1741,7 +1671,7 @@ function handleMaterialInboundSocketMessage(event) {
     if (payload.event !== "material_inbound_changed") {
       return;
     }
-    queueRealtimePopup(payload.data || {});
+    queueMaterialInboundRefresh();
   } catch (error) {
     console.error("material inbound websocket parse failed:", error);
   }
@@ -2563,79 +2493,4 @@ watch(
   text-align: left;
 }
 
-:deep(.material-inbound-realtime-popup) {
-  width: min(640px, calc(100vw - 32px));
-  border-radius: 18px;
-}
-
-:deep(.material-inbound-realtime-popup .el-message-box__header) {
-  padding: 20px 20px 8px;
-}
-
-:deep(.material-inbound-realtime-popup .el-message-box__content) {
-  padding: 0 20px 8px;
-}
-
-:deep(.material-inbound-realtime-popup .el-message-box__message) {
-  width: 100%;
-}
-
-:deep(.material-inbound-realtime-popup .el-message-box__btns) {
-  padding: 0 20px 20px;
-}
-
-:deep(.material-inbound-realtime-popup__content) {
-  display: grid;
-  gap: 14px;
-}
-
-:deep(.material-inbound-realtime-popup__message) {
-  margin: 0;
-  font-size: 14px;
-  line-height: 1.75;
-  color: #1f2937;
-}
-
-:deep(.material-inbound-realtime-popup__meta) {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-:deep(.material-inbound-realtime-popup__meta-item) {
-  padding: 10px 12px;
-  border: 1px solid #e5eaf3;
-  border-radius: 12px;
-  background: #f8fbff;
-}
-
-:deep(.material-inbound-realtime-popup__meta-label) {
-  display: block;
-  margin-bottom: 4px;
-  font-size: 12px;
-  color: #64748b;
-}
-
-:deep(.material-inbound-realtime-popup__meta-value) {
-  display: block;
-  font-size: 14px;
-  color: #111827;
-  word-break: break-all;
-}
-
-:deep(.material-inbound-realtime-popup__hint) {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: #eff6ff;
-  color: #1d4ed8;
-  font-size: 13px;
-  line-height: 1.7;
-}
-
-@media (max-width: 640px) {
-  :deep(.material-inbound-realtime-popup__meta) {
-    grid-template-columns: 1fr;
-  }
-}
 </style>
