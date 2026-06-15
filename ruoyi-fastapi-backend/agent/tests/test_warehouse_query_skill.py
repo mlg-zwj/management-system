@@ -118,6 +118,15 @@ def test_warehouse_list_result_is_fixed_and_read_only() -> None:
     assert result["request"]["readOnly"] is True
 
 
+def test_agent_fallback_routes_view_warehouse_to_warehouse_list() -> None:
+    service = object.__new__(AgentService)
+
+    decision = service._fallback_skill_route("查看仓库", reason="test")
+
+    assert decision.skill_name == "warehouse_query"
+    assert decision.payload == {"intent": "list_warehouses", "warehouseName": "", "moldNo": ""}
+
+
 def test_build_warehouse_part_request_for_scrap_without_mold() -> None:
     payload = build_warehouse_query_request(
         question="闲置库有什么",

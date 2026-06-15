@@ -123,6 +123,7 @@ type AiRichMessageProps = {
   interactionState?: InteractionState;
   autoOpenApprovalDialog?: boolean;
   beforeInteraction?: ReactNode;
+  onUiActionClick?: (action: UIAction) => void;
   onInteractionSubmit?: (submission: InteractionSubmission) => void;
 };
 
@@ -313,10 +314,23 @@ function hasMetricWarning(metrics: MessageMetrics | undefined) {
   return Boolean(metrics.errorClass || !isNormalFinishReason(metrics.finishReason));
 }
 
-function UIActionList({ actions }: { actions: UIAction[] }) {
+function UIActionList({
+  actions,
+  onActionClick,
+}: {
+  actions: UIAction[];
+  onActionClick?: (action: UIAction) => void;
+}) {
   if (actions.length === 0) {
     return null;
   }
+  const suggestedActions = actions.filter(
+    (action) => action.actionType === "chat.suggested_question.send" && Boolean(action.prompt),
+  );
+  const regularActions = actions.filter(
+    (action) => !(action.actionType === "chat.suggested_question.send" && Boolean(action.prompt)),
+  );
+
   return (
     <div className="ai-action-list">
       {regularActions.map((action, index) => {
@@ -372,7 +386,7 @@ function UIActionList({ actions }: { actions: UIAction[] }) {
             ))}
           </div>
         </div>
-      ))}
+      ) : null}
     </div>
   );
 }
@@ -1257,6 +1271,7 @@ export function AiRichMessage({
   interactionState,
   autoOpenApprovalDialog,
   beforeInteraction,
+  onUiActionClick,
   onInteractionSubmit,
 }: AiRichMessageProps) {
   const approvalDetailWidget = widgets.find(isApprovalDetailWidget);
@@ -1298,7 +1313,7 @@ export function AiRichMessage({
       {showInteraction ? (
         <InteractionCard interaction={interaction} state={interactionState} onSubmit={onInteractionSubmit} />
       ) : null}
-      <UIActionList actions={uiActions} />
+      <UIActionList actions={uiActions} onActionClick={onUiActionClick} />
       {showMetricsPanel && metrics ? <MetricsPanel metrics={metrics} /> : null}
     </div>
   );
