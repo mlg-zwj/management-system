@@ -342,6 +342,33 @@ class EntrustOutsourceOrder(Base):
     outsource_type = Column(String(20), default='part', comment='委外类型：part-零件委外 operation-工序委外')
 
 
+class EntrustFollowupTask(Base):
+    """委外履约跟单任务（ERP 权威）"""
+
+    __tablename__ = 'entrust_followup_tasks'
+    __table_args__ = (
+        UniqueConstraint('order_id', 'followup_type', name='uk_entrust_followup_order_type'),
+        {'comment': '委外履约跟单任务'},
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True, comment='主键')
+    order_id = Column(Integer, nullable=False, comment='EO 委外工单 ID')
+    order_no = Column(String(64), nullable=False, comment='EO 委外单号')
+    supplier_id = Column(Integer, nullable=True, comment='加工方 ID')
+    project_id = Column(Integer, nullable=True, comment='项目 ID')
+    followup_type = Column(String(64), nullable=False, comment='跟单类型')
+    status = Column(String(32), nullable=False, default='pending', comment='状态')
+    due_at = Column(DateTime, nullable=True, comment='到期时间')
+    last_notified_at = Column(DateTime, nullable=True, comment='最近通知时间')
+    notify_count = Column(Integer, nullable=False, default=0, comment='通知次数')
+    message = Column(Text, nullable=True, comment='跟单说明')
+    created_by = Column(BigInteger, nullable=True, comment='创建人')
+    created_at = Column(DateTime, default=datetime.now, comment='创建时间')
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, comment='更新时间')
+    closed_at = Column(DateTime, nullable=True, comment='关闭时间')
+    remark = Column(Text, nullable=True, comment='备注')
+
+
 class EntrustOrderPart(Base):
     """工单零件行"""
     __tablename__ = 'entrust_order_parts'
