@@ -1559,9 +1559,35 @@ function extractSchedulingPreplanSessionFromText(content: string): string | null
   return match ? match[0] : null;
 }
 
+function expandSchedulingWorkOrderRange(startOrder: string, endOrder: string): string[] {
+  const startMatch = startOrder.toUpperCase().match(/^(WO.*?)(\d+)$/);
+  const endMatch = endOrder.toUpperCase().match(/^(WO.*?)(\d+)$/);
+  if (!startMatch || !endMatch || startMatch[1] !== endMatch[1]) {
+    return [startOrder.toUpperCase(), endOrder.toUpperCase()];
+  }
+  const startNumber = Number(startMatch[2]);
+  const endNumber = Number(endMatch[2]);
+  if (!Number.isSafeInteger(startNumber) || !Number.isSafeInteger(endNumber) || startNumber > endNumber) {
+    return [startOrder.toUpperCase(), endOrder.toUpperCase()];
+  }
+  const width = startMatch[2].length;
+  return Array.from({ length: endNumber - startNumber + 1 }, (_, index) => (
+    `${startMatch[1]}${String(startNumber + index).padStart(width, "0")}`
+  ));
+}
+
 function extractSchedulingOrdersFromText(content: string): string[] {
   const matches = content.match(/(?<![A-Za-z0-9_.-])WO[A-Za-z0-9_.-]{4,}(?![A-Za-z0-9_.-])/gi) ?? [];
-  return Array.from(new Set(matches.map((item) => item.toUpperCase())));
+  const rangeMatches = Array.from(
+    content.matchAll(
+      /(?<![A-Za-z0-9_.-])(WO[A-Za-z0-9_.-]*\d+)\s*(?:到|至|-|~|－|—)\s*(WO[A-Za-z0-9_.-]*\d+)(?![A-Za-z0-9_.-])/gi,
+    ),
+  );
+  const expandedOrders: string[] = [];
+  for (const match of rangeMatches) {
+    expandedOrders.push(...expandSchedulingWorkOrderRange(match[1], match[2]));
+  }
+  return Array.from(new Set([...expandedOrders, ...matches.map((item) => item.toUpperCase())]));
 }
 
 function extractSchedulingMachineFromText(content: string): string | null {
@@ -1683,6 +1709,26 @@ function formatGeneratedWorkOrderNumbers(result: ProductionWorkOrderGenerateResu
   return `工单编号为 ${orderNos[0]} 到 ${orderNos[orderNos.length - 1]}，共 ${orderNos.length} 张`;
 }
 
+function workOrderPreplanSuggestionActions(
+  query: ProductionWorkOrderCandidateQuery,
+  result?: ProductionWorkOrderGenerateResult | null,
+): UIAction[] {
+  const orderNos = Array.from(new Set(workOrderNumbersFromResult(result ?? null)));
+  const moldNo = getString(query.moldNo);
+  if (orderNos.length === 1) {
+    const prompt = `只对本次刚生成的工单 ${orderNos[0]} 做预排产`;
+    return [suggestedQuestionAction("做预排产", prompt, "medium", "仅预排本次刚生成的工单")];
+  }
+  if (orderNos.length > 1) {
+    const prompt = `只对本次刚生成的 ${orderNos.length} 张工单进行预排产，工单编号为 ${orderNos[0]} 到 ${orderNos[orderNos.length - 1]}`;
+    return [suggestedQuestionAction("批量预排产", prompt, "medium", "仅预排本次刚生成的工单")];
+  }
+  if (moldNo) {
+    return [suggestedQuestionAction("进入预排产", `给模具 ${moldNo} 的可下达工单做预排产`, "medium")];
+  }
+  return [suggestedQuestionAction("进入预排产", "只对本次刚生成的生产工单做预排产", "medium")];
+}
+
 function workOrderBlockCategory(row: WorkOrderCandidateRow) {
   const text = `${row.blockReason} ${row.ncProgramStatus} ${row.ncProgramStatusLabel} ${row.bomVersion}`.toLowerCase();
   if (/nc|程序|加工程序|刀路|program/.test(text)) {
@@ -1737,14 +1783,6 @@ function ProductionWorkOrderGenerationCard({
   const selectedSet = new Set(state.selectedPartIds);
   const selectableIds = state.candidates.filter((item) => item.selectable).map((item) => item.partId);
   const allSelected = selectableIds.length > 0 && selectableIds.every((partId) => selectedSet.has(partId));
-  const restoredResultOnly = Boolean(state.result) && !state.loading && state.candidates.length === 0;
-  const generatedCount = workOrderGenerateCount(state.result, "generatedWorkOrderCount", "generated_work_order_count");
-  const skippedCount = workOrderGenerateCount(state.result, "skippedPartCount", "skipped_part_count");
-  const partialCount = workOrderGenerateCount(
-    state.result,
-    "partialGeneratedPartCount",
-    "partial_generated_part_count",
-  );
   const queryText = [state.query.moldNo, state.query.partNo, state.query.partName].filter(Boolean).join(" / ");
   return (
     <section className="work-order-generation-card">
@@ -1759,50 +1797,46 @@ function ProductionWorkOrderGenerationCard({
         </button>
       </div>
 
-      {!restoredResultOnly ? (
-        <div className="work-order-generation-card__stats">
-          <div>
-            <span>候选零件</span>
-            <strong>{stats.total}</strong>
-          </div>
-          <div>
-            <span>可生成</span>
-            <strong>{stats.selectableCount}</strong>
-          </div>
-          <div>
-            <span>不可生成</span>
-            <strong data-danger={stats.blockedCount > 0}>{stats.blockedCount}</strong>
-          </div>
-          <div>
-            <span>已勾选</span>
-            <strong>{state.selectedPartIds.length}</strong>
-          </div>
+      <div className="work-order-generation-card__stats">
+        <div>
+          <span>候选零件</span>
+          <strong>{stats.total}</strong>
         </div>
-      ) : null}
+        <div>
+          <span>可生成</span>
+          <strong>{stats.selectableCount}</strong>
+        </div>
+        <div>
+          <span>不可生成</span>
+          <strong data-danger={stats.blockedCount > 0}>{stats.blockedCount}</strong>
+        </div>
+        <div>
+          <span>已勾选</span>
+          <strong>{state.selectedPartIds.length}</strong>
+        </div>
+      </div>
 
       {state.error ? <div className="work-order-generation-card__alert">{state.error}</div> : null}
       {!state.error && stats.blockedCount > 0 ? (
         <div className="work-order-generation-card__note">{formatWorkOrderReasonSummary(stats.reasonSummary)}</div>
       ) : null}
 
-      {!restoredResultOnly ? (
-        <div className="work-order-generation-card__toolbar">
-          <button disabled={state.loading || state.submitting || selectableIds.length === 0} type="button" onClick={onToggleAll}>
-            {allSelected ? "取消全选" : "全选可生成"}
-          </button>
-          <button
-            className="work-order-generation-card__primary"
-            disabled={state.loading || state.submitting || state.selectedPartIds.length === 0}
-            type="button"
-            onClick={onSubmit}
-          >
-            {state.submitting ? <Loader2 className="spin" size={14} /> : <Check size={14} />}
-            <span>批量生成工单</span>
-          </button>
-        </div>
-      ) : null}
+      <div className="work-order-generation-card__toolbar">
+        <button disabled={state.loading || state.submitting || selectableIds.length === 0} type="button" onClick={onToggleAll}>
+          {allSelected ? "取消全选" : "全选可生成"}
+        </button>
+        <button
+          className="work-order-generation-card__primary"
+          disabled={state.loading || state.submitting || state.selectedPartIds.length === 0}
+          type="button"
+          onClick={onSubmit}
+        >
+          {state.submitting ? <Loader2 className="spin" size={14} /> : <Check size={14} />}
+          <span>批量生成工单</span>
+        </button>
+      </div>
 
-      {!restoredResultOnly ? <div className="work-order-generation-card__table" aria-busy={state.loading}>
+      <div className="work-order-generation-card__table" aria-busy={state.loading}>
         <div className="work-order-generation-card__row" data-header="true">
           <span></span>
           <span>模具 / 零件</span>
@@ -1840,35 +1874,10 @@ function ProductionWorkOrderGenerationCard({
         ) : (
           <div className="work-order-generation-card__empty">未查询到可分析的零件数据</div>
         )}
-      </div> : null}
+      </div>
 
       {state.candidates.length > 80 ? (
         <div className="work-order-generation-card__note">当前卡片显示前 80 条，批量生成仍按已勾选项提交。</div>
-      ) : null}
-
-      {state.result ? (
-        <div className="work-order-generation-card__result">
-          <strong>
-            已生成 {generatedCount} 张工单
-            {partialCount > 0 ? `，部分齐套 ${partialCount} 个` : ""}
-            {skippedCount > 0 ? `，跳过 ${skippedCount} 个` : ""}
-          </strong>
-          {generatedDetailsOf(state.result).slice(0, 4).map((item, index) => {
-            const orderNo = getString(item.orderNo) ?? getString(item.order_no) ?? "新工单";
-            const moldNo = getString(item.moldNo) ?? getString(item.mold_no) ?? state.query.moldNo ?? "";
-            const partNo = getString(item.partNo) ?? getString(item.part_no) ?? "-";
-            return (
-              <span key={`generated-${index}`}>
-                {orderNo} · {moldNo ? `${moldNo} · ` : ""}{partNo}
-              </span>
-            );
-          })}
-          {skippedDetailsOf(state.result).slice(0, 4).map((item, index) => (
-            <span data-danger="true" key={`skipped-${index}`}>
-              {getString(item.partNo) ?? getString(item.part_no) ?? "-"}：{getString(item.reason) ?? "未生成"}
-            </span>
-          ))}
-        </div>
       ) : null}
     </section>
   );
@@ -9195,12 +9204,13 @@ export function SessionConversation({
     if (!cleanContent || busy) {
       return;
     }
-    const order = extractSchedulingOrderFromText(cleanContent);
+    const orders = extractSchedulingOrdersFromText(cleanContent);
+    const order = orders.length === 1 ? orders[0] : null;
     const scheduleMode = extractSchedulingModeFromText(cleanContent);
     appendLocalMessage("user", cleanContent);
     setBusy(true);
     void runEmbeddedPreplanPreview({
-      orders: order ? [order] : undefined,
+      orders: orders.length ? orders : undefined,
       scheduleMode,
       materialStatus: "unknown",
     })
@@ -10291,6 +10301,9 @@ export function SessionConversation({
       const anchorMessageId = appendLocalAssistantMessage(
         `已下达生产工单 ${generatedCount} 张，${formatGeneratedWorkOrderNumbers(result)}${skippedCount > 0 ? `；未下达 ${skippedCount} 个零件` : ""}。下方卡片可查看本次工单。`,
         "生产工单",
+        undefined,
+        undefined,
+        workOrderPreplanSuggestionActions(query, result),
       );
       setGeneratedWorkOrderCard({
         visible: true,
@@ -10350,20 +10363,36 @@ export function SessionConversation({
       return;
     }
     setWorkOrderGenerationPanel((current) => ({ ...current, submitting: true, error: null, result: null }));
+    const candidateQuery = workOrderGenerationPanel.query;
     void generateProductionWorkOrders(sessionId, {
       partIds,
       targets: partIds.map((partId) => ({ targetType: "part", partId })),
-      candidateQuery: workOrderGenerationPanel.query,
+      candidateQuery,
     })
       .then((result) => {
+        const generatedCount = workOrderGenerateCount(result, "generatedWorkOrderCount", "generated_work_order_count");
+        const skippedCount = workOrderGenerateCount(result, "skippedPartCount", "skipped_part_count");
+        const anchorMessageId = appendLocalAssistantMessage(
+          `已生成 ${generatedCount} 张工单，${formatGeneratedWorkOrderNumbers(result)}${skippedCount > 0 ? `；未生成 ${skippedCount} 个零件` : ""}。`,
+          "生产工单",
+          undefined,
+          undefined,
+          workOrderPreplanSuggestionActions(candidateQuery, result),
+        );
         setWorkOrderGenerationPanel((current) => ({
           ...current,
           submitting: false,
           selectedPartIds: [],
-          result,
+          result: null,
         }));
+        setGeneratedWorkOrderCard({
+          visible: true,
+          result,
+          query: candidateQuery,
+          anchorMessageId,
+        });
         touchSession(sessionId);
-        void listProductionWorkOrderCandidates(sessionId, workOrderGenerationPanel.query)
+        void listProductionWorkOrderCandidates(sessionId, candidateQuery)
           .then((rows) => {
             const normalizedRows = rows
               .map((item) => normalizeProductionWorkOrderCandidate(item))
@@ -12583,35 +12612,49 @@ export function SessionConversation({
                 {(() => {
                   const designPreview = designUploadPreviewForMessage(item.message, designUploadPreviews);
                   const costSheetPreview = costSheetPreviewForMessage(item.message, costSheetPreviewsByMessageId);
+                  const showWorkOrderGenerationPanel = item.key === workOrderGenerationAnchorKey;
+                  const showGeneratedWorkOrderCard = item.key === generatedWorkOrderAnchorKey;
                   return (
-                    <AiRichMessage
-                      content={item.message.content}
-                      interaction={item.message.interaction}
-                      interactionState={getInteractionState(item.message.interaction)}
-                      autoOpenApprovalDialog={
-                        approvalDetailOpenAfterSeqRef.current !== null &&
-                        (item.message.seq ?? 0) > approvalDetailOpenAfterSeqRef.current
-                      }
-                      beforeInteraction={
-                        designPreview ? (
-                          <DesignUploadFilePreview preview={designPreview} />
-                        ) : costSheetPreview ? (
-                          <CostSheetPreviewCard preview={costSheetPreview} onOpen={setSelectedCostSheetPreview} />
-                        ) : undefined
-                      }
-                      meta={item.message.meta}
-                      metrics={item.message.metrics}
-                      reasoningContent={item.message.reasoningContent}
-                      role={item.message.role}
-                      streaming={item.message.streaming}
-                      uiActions={mergeUiActionsWithSuggestions(
-                        item.message,
-                        item.message.id === lastAssistantMessageId ? activeSuggestions : []
-                      )}
-                      widgets={withoutCostSheetPreviewWidgets(item.message.widgets)}
-                      onUiActionClick={handleUiActionClick}
-                      onInteractionSubmit={handleInteractionSubmit}
-                    />
+                    <>
+                      <AiRichMessage
+                        content={item.message.content}
+                        interaction={item.message.interaction}
+                        interactionState={getInteractionState(item.message.interaction)}
+                        autoOpenApprovalDialog={
+                          approvalDetailOpenAfterSeqRef.current !== null &&
+                          (item.message.seq ?? 0) > approvalDetailOpenAfterSeqRef.current
+                        }
+                        beforeInteraction={
+                          designPreview ? (
+                            <DesignUploadFilePreview preview={designPreview} />
+                          ) : costSheetPreview ? (
+                            <CostSheetPreviewCard preview={costSheetPreview} onOpen={setSelectedCostSheetPreview} />
+                          ) : undefined
+                        }
+                        meta={item.message.meta}
+                        metrics={item.message.metrics}
+                        reasoningContent={item.message.reasoningContent}
+                        role={item.message.role}
+                        streaming={item.message.streaming}
+                        uiActions={mergeUiActionsWithSuggestions(
+                          item.message,
+                          item.message.id === lastAssistantMessageId ? activeSuggestions : []
+                        )}
+                        widgets={withoutCostSheetPreviewWidgets(item.message.widgets)}
+                        onUiActionClick={handleUiActionClick}
+                        onInteractionSubmit={handleInteractionSubmit}
+                      />
+                      {showWorkOrderGenerationPanel ? (
+                        <ProductionWorkOrderGenerationCard
+                          state={workOrderGenerationPanel}
+                          onRefresh={refreshProductionWorkOrderGenerationPanel}
+                          onSubmit={submitProductionWorkOrderGeneration}
+                          onToggle={toggleProductionWorkOrderCandidate}
+                          onToggleAll={toggleAllProductionWorkOrderCandidates}
+                        />
+                      ) : null}
+                      {showGeneratedWorkOrderCard ? <GeneratedWorkOrdersCard state={generatedWorkOrderCard} /> : null}
+                    </>
                   );
                 })()}
               </div>
@@ -12642,8 +12685,8 @@ export function SessionConversation({
           ),
         )}
         {renderMoldZipProgressCard()}
-        {renderWorkOrderGenerationPanel()}
-        {renderGeneratedWorkOrderCard()}
+        {!workOrderGenerationAnchorKey ? renderWorkOrderGenerationPanel() : null}
+        {!generatedWorkOrderAnchorKey ? renderGeneratedWorkOrderCard() : null}
 
         {receiveSiteGroups.length > 0 ? (
           <section className="workflow-action-panel">

@@ -369,6 +369,32 @@ def test_embedded_preplan_formal_schedule_uses_full_part_code() -> None:
     assert 'merged["part"] = self._scheduling_part_item' in backend_block
 
 
+def test_embedded_preplan_chat_uses_all_explicit_orders() -> None:
+    frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    preplan_block = frontend_source.split("function runEmbeddedPreplanFromChat", 1)[1].split(
+        "function partProcessingValue",
+        1,
+    )[0]
+
+    assert "const orders = extractSchedulingOrdersFromText(cleanContent)" in preplan_block
+    assert "orders: orders.length ? orders : undefined" in preplan_block
+    assert "orders: order ? [order] : undefined" not in preplan_block
+
+
+def test_embedded_preplan_chat_expands_work_order_ranges() -> None:
+    frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    extractor_block = frontend_source.split("function extractSchedulingOrdersFromText", 1)[1].split(
+        "function extractSchedulingMachineFromText",
+        1,
+    )[0]
+
+    assert "expandSchedulingWorkOrderRange" in frontend_source
+    assert "rangeMatches" in extractor_block
+    assert "expandedOrders.push(...expandSchedulingWorkOrderRange" in extractor_block
+
+
 def test_role_context_participates_in_frontend_session_isolation() -> None:
     source = SESSION_CONVERSATION.read_text(encoding="utf-8")
     role_block = source.split("const roleResidentKey = useMemo", 1)[1].split(
@@ -400,3 +426,44 @@ def test_scheduling_list_orders_does_not_suggest_same_query_again() -> None:
     assert "看看现在有哪些工单待排产" not in list_orders_block
     assert "查看工单零件" in list_orders_block
     assert "查看工序工时" in list_orders_block
+
+
+def test_work_order_generation_suggests_preplan_next_step() -> None:
+    source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    candidate_block = source.split("async function loadProductionWorkOrderCandidates", 1)[1].split(
+        "function openProductionWorkOrderGenerationPanel",
+        1,
+    )[0]
+    direct_block = source.split("async function directGenerateProductionWorkOrders", 1)[1].split(
+        "function refreshProductionWorkOrderGenerationPanel",
+        1,
+    )[0]
+    suggestion_helper = source.split("function workOrderPreplanSuggestionActions", 1)[1].split(
+        "function workOrderBlockCategory",
+        1,
+    )[0]
+    submit_block = source.split("function submitProductionWorkOrderGeneration", 1)[1].split(
+        "function handleSubmit",
+        1,
+    )[0]
+    generation_card_block = source.split("function ProductionWorkOrderGenerationCard", 1)[1].split(
+        "function GeneratedWorkOrdersCard",
+        1,
+    )[0]
+
+    assert "workOrderPreplanSuggestionActions(" in source
+    assert "workOrderPreplanSuggestionActions(query)" not in candidate_block
+    assert "workOrderPreplanSuggestionActions(query, result)" in direct_block
+    assert "const candidateQuery = workOrderGenerationPanel.query" in submit_block
+    assert "workOrderPreplanSuggestionActions(candidateQuery, result)" in submit_block
+    assert "setGeneratedWorkOrderCard({" in submit_block
+    assert "appendLocalAssistantMessage(" in submit_block
+    assert "suggestedQuestionAction(" in suggestion_helper
+    assert "做预排产" in suggestion_helper
+    assert "只对本次刚生成的工单" in suggestion_helper
+    assert "只对本次刚生成的 ${orderNos.length} 张工单进行预排产" in suggestion_helper
+    assert "工单编号为 ${orderNos[0]} 到 ${orderNos[orderNos.length - 1]}" in suggestion_helper
+    assert 'orderNos.join("、")' not in suggestion_helper
+    assert "仅预排本次刚生成的工单" in suggestion_helper
+    assert "state.result ?" not in generation_card_block
