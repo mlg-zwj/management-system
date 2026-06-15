@@ -2305,6 +2305,20 @@ html[data-theme="dark"] .settings-option-card:not([data-active="true"]) {
   flex-direction: row-reverse;
 }
 
+.message-row.workflow-message-row {
+  width: min(1080px, 100%);
+  max-width: 100%;
+}
+
+.message-bubble.workflow-message-bubble {
+  width: min(100%, 1040px);
+  border: 0;
+  background: transparent;
+  padding: 0;
+  box-shadow: none;
+  line-height: normal;
+}
+
 .message-row:has(.ai-data-widget) {
   width: min(980px, 94%);
   max-width: min(980px, 94%);
@@ -2377,12 +2391,14 @@ html[data-theme="dark"] .settings-option-card:not([data-active="true"]) {
   width: 100%;
 }
 
-.message-row:has(.ai-interaction-card[data-action-type="management.exception_report.submit"]) {
+.message-row:has(.ai-interaction-card[data-action-type="management.exception_report.submit"]),
+.message-row:has(.ai-interaction-card[data-action-type="procurement.supplier_exception.submit"]) {
   width: min(920px, calc(100% - 32px));
   max-width: min(920px, calc(100% - 32px));
 }
 
-.message-row:has(.ai-interaction-card[data-action-type="management.exception_report.submit"]) .message-bubble {
+.message-row:has(.ai-interaction-card[data-action-type="management.exception_report.submit"]) .message-bubble,
+.message-row:has(.ai-interaction-card[data-action-type="procurement.supplier_exception.submit"]) .message-bubble {
   width: 100%;
 }
 
@@ -3613,32 +3629,40 @@ button.ai-action-chip:hover {
   width: 100%;
 }
 
-.ai-interaction-card[data-action-type="management.exception_report.submit"] {
+.ai-interaction-card[data-action-type="management.exception_report.submit"],
+.ai-interaction-card[data-action-type="procurement.supplier_exception.submit"] {
   padding: 10px;
 }
 
-.ai-interaction-card[data-action-type="management.exception_report.submit"] .ai-interaction-form {
+.ai-interaction-card[data-action-type="management.exception_report.submit"] .ai-interaction-form,
+.ai-interaction-card[data-action-type="procurement.supplier_exception.submit"] .ai-interaction-form {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   column-gap: 12px;
   row-gap: 8px;
 }
 
-.ai-interaction-card[data-action-type="management.exception_report.submit"] .ai-interaction-form label:has(textarea) {
+.ai-interaction-card[data-action-type="management.exception_report.submit"] .ai-interaction-form label:has(textarea),
+.ai-interaction-card[data-action-type="procurement.supplier_exception.submit"] .ai-interaction-form label:has(textarea) {
   grid-column: 1 / -1;
 }
 
 .ai-interaction-card[data-action-type="management.exception_report.submit"] .ai-interaction-form input,
 .ai-interaction-card[data-action-type="management.exception_report.submit"] .ai-interaction-form select,
-.ai-interaction-card[data-action-type="management.exception_report.submit"] .ai-interaction-form textarea {
+.ai-interaction-card[data-action-type="management.exception_report.submit"] .ai-interaction-form textarea,
+.ai-interaction-card[data-action-type="procurement.supplier_exception.submit"] .ai-interaction-form input,
+.ai-interaction-card[data-action-type="procurement.supplier_exception.submit"] .ai-interaction-form select,
+.ai-interaction-card[data-action-type="procurement.supplier_exception.submit"] .ai-interaction-form textarea {
   padding: 7px 9px;
 }
 
-.ai-interaction-card[data-action-type="management.exception_report.submit"] .ai-interaction-form textarea {
+.ai-interaction-card[data-action-type="management.exception_report.submit"] .ai-interaction-form textarea,
+.ai-interaction-card[data-action-type="procurement.supplier_exception.submit"] .ai-interaction-form textarea {
   min-height: 54px;
 }
 
 @media (max-width: 760px) {
-  .ai-interaction-card[data-action-type="management.exception_report.submit"] .ai-interaction-form {
+  .ai-interaction-card[data-action-type="management.exception_report.submit"] .ai-interaction-form,
+  .ai-interaction-card[data-action-type="procurement.supplier_exception.submit"] .ai-interaction-form {
     grid-template-columns: 1fr;
   }
 }
@@ -5056,6 +5080,144 @@ button.ai-action-chip:hover {
   font: inherit;
 }
 
+.supplier-session-table input.supplier-shipment-checkbox {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  accent-color: var(--brand);
+}
+
+.supplier-session-table input.supplier-shipment-qty {
+  width: 84px;
+}
+
+.supplier-section-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.supplier-section-header div {
+  display: grid;
+  gap: 4px;
+}
+
+.supplier-section-header h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 16px;
+}
+
+.supplier-section-header span {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.supplier-shipment-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.supplier-shipment-toolbar strong {
+  color: var(--text);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.supplier-shipment-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 8px;
+  max-height: min(46vh, 460px);
+  overflow: auto;
+  padding-right: 2px;
+}
+
+.supplier-shipment-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 72px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 10px;
+}
+
+.supplier-shipment-card[data-selected="true"] {
+  border-color: rgba(43, 126, 93, 0.42);
+  background: rgba(43, 126, 93, 0.07);
+}
+
+.supplier-shipment-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.supplier-shipment-checkbox {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--brand);
+}
+
+.supplier-shipment-card-main {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.supplier-shipment-card-main strong {
+  color: var(--text);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.supplier-shipment-card-main span,
+.supplier-shipment-card-side span {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.supplier-shipment-card-side {
+  display: grid;
+  justify-items: end;
+  gap: 6px;
+}
+
+.supplier-shipment-card-side .supplier-shipment-qty {
+  width: 84px;
+  height: 32px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface-strong);
+  color: var(--text);
+  padding: 0 8px;
+  font: inherit;
+}
+
+.supplier-shipment-empty {
+  display: grid;
+  min-height: 82px;
+  place-items: center;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  background: var(--surface-muted);
+  font-size: 13px;
+}
+
 .supplier-state-note {
   display: grid;
   grid-template-columns: 34px minmax(0, 1fr);
@@ -5341,6 +5503,56 @@ button.ai-action-chip:hover {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.role-session-context {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  padding: 12px;
+}
+
+.role-session-context > div:first-child {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.role-session-context strong {
+  color: var(--text);
+  font-size: 15px;
+}
+
+.role-session-context span {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.role-workspace-features {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.role-workspace-features span {
+  border: 1px solid rgba(49, 93, 149, 0.22);
+  border-radius: 8px;
+  background: rgba(49, 93, 149, 0.08);
+  color: var(--blue);
+  padding: 5px 9px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 .role-session-action-button {
@@ -5643,6 +5855,86 @@ button.ai-action-chip:hover {
 .purchase-workbench-actions button:disabled {
   cursor: not-allowed;
   opacity: 0.62;
+}
+
+.purchase-workbench-supplier-progress {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.purchase-workbench-supplier-progress-toggle {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: rgba(49, 93, 149, 0.05);
+  color: var(--text);
+  padding: 10px 12px;
+  text-align: left;
+}
+
+.purchase-workbench-supplier-progress-toggle span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.purchase-workbench-order-supplier-status {
+  display: grid;
+  gap: 8px;
+  padding: 8px 0 0 26px;
+}
+
+.purchase-workbench-supplier-list {
+  display: grid;
+}
+
+.purchase-workbench-supplier-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 1.4fr) minmax(130px, 1fr) minmax(120px, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  padding: 10px 12px;
+}
+
+.purchase-workbench-supplier-row div {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.purchase-workbench-supplier-actions {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.purchase-workbench-supplier-row strong,
+.purchase-workbench-supplier-row span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.purchase-workbench-supplier-row span,
+.purchase-workbench-supplier-placeholder {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.purchase-workbench-supplier-placeholder {
+  text-align: center;
+}
+
+.purchase-workbench-order-delivery {
+  overflow-x: auto;
 }
 
 .purchase-workbench-detail-table-wrap {
@@ -6251,7 +6543,7 @@ button.ai-action-chip:hover {
 .buyer-quote-dialog-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 90;
+  z-index: 120;
   display: grid;
   place-items: center;
   background: rgba(27, 35, 46, 0.38);
@@ -7033,6 +7325,10 @@ html[data-theme="dark"] .embedded-preplan-table td {
     flex-direction: column;
   }
 
+  .supplier-shipment-card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .supplier-order-home-header,
   .buyer-resident-home,
   .supplier-order-title {
@@ -7704,10 +8000,6 @@ html[data-theme="dark"] .embedded-preplan-table td {
   max-width: 100%;
   margin-right: 0;
   margin-left: 0;
-}
-
-.chat-window.todo-only .role-session-context[data-layout="approval_inbox"] {
-  display: none;
 }
 
 .chat-window.todo-only .approval-current-header,

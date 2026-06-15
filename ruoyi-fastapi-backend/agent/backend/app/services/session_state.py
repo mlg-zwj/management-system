@@ -374,6 +374,7 @@ class SessionStateService:
             "requestNo": request_no,
             "supplierCode": supplier_code,
             "supplierName": supplier_name,
+            "supplier_order": assignment,
             "supplierOrder": assignment,
             **(extra_state or {}),
         }

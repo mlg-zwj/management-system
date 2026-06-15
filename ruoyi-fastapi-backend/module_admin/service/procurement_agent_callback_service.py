@@ -16,6 +16,8 @@ from module_admin.entity.do.purchase_supplier_ai_dispatch_do import (
     PurchaseSupplierAiDispatch,
     PurchaseSupplierAiMessage,
 )
+from module_admin.entity.vo.production_exception_vo import ProductionExceptionSaveModel
+from module_admin.service.production_exception_service import ProductionExceptionService
 from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
 from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
 
@@ -59,6 +61,7 @@ class ProcurementAgentCallbackService:
         cls._refresh_dispatch_from_callback(dispatch, payload, event_type=event_type, partner=partner, order=order, group=group, now=now)
 
         updates: list[str] = []
+        erp_exception_id: int | None = None
         if event_type in cls.QUOTE_EVENTS:
             updates.extend(await cls._apply_quote_results(db, payload, group=group, now=now))
         elif event_type in cls.ACCEPT_EVENTS:
@@ -70,6 +73,15 @@ class ProcurementAgentCallbackService:
             dispatch.closed_at = now
             dispatch.closed_reason = cls._summary(payload, event_type)
             updates.append('dispatch.followup_exception')
+            erp_exception_id = await cls._create_supplier_followup_exception(
+                db,
+                payload,
+                partner=partner,
+                order=order,
+                group=group,
+            )
+            if erp_exception_id is not None:
+                updates.append('production_exception.created')
         else:
             updates.append('message.recorded')
 
@@ -85,6 +97,7 @@ class ProcurementAgentCallbackService:
             'idempotencyKey': idempotency_key,
             'dispatchId': int(dispatch.id) if dispatch.id is not None else None,
             'messageId': int(message.id) if message.id is not None else None,
+            'erpExceptionId': erp_exception_id,
             'duplicate': False,
             'updated': updates,
         }
@@ -404,6 +417,88 @@ class ProcurementAgentCallbackService:
         return updates or ['exception.recorded_without_source']
 
     @classmethod
+    async def _create_supplier_followup_exception(
+        cls,
+        db: AsyncSession,
+        payload: dict[str, Any],
+        *,
+        partner: Partner | None,
+        order: PurchaseOrder | None,
+        group: PurchaseRequestSplitGroup | None,
+    ) -> int | None:
+        exception_payload = payload.get('exception') if isinstance(payload.get('exception'), dict) else {}
+
+        def pick(*keys: str) -> Any:
+            for source in (payload, exception_payload):
+                value = cls._value(source, *keys)
+                if value not in (None, ''):
+                    return value
+            return None
+
+        exception_type = cls._text(pick('exceptionType', 'exception_type', 'type')) or 'purchase_delay'
+        description = (
+            cls._text(pick('description', 'remark', 'reason', 'message'))
+            or cls._summary(payload, 'supplier_followup_exception')
+        )
+        order_no = (
+            cls._text(
+                pick(
+                    'orderNo',
+                    'order_no',
+                    'purchaseOrderNo',
+                    'purchase_order_no',
+                    'relatedDocNo',
+                    'related_doc_no',
+                )
+            )
+            or (order.order_no if order is not None else None)
+            or (group.order_no if group is not None else None)
+        )
+        part_no = cls._text(
+            pick('partNo', 'part_no', 'affectedMaterialNo', 'affected_material_no', 'materialNo', 'material_no')
+        )
+        supplier_name = cls._supplier_name(payload, partner)
+        affected_resource = cls._text(pick('affectedResource', 'affected_resource'))
+        if not affected_resource:
+            material_name = cls._text(
+                pick('affectedMaterial', 'affected_material', 'partName', 'part_name', 'materialName', 'material_name')
+            )
+            affected_resource = ' / '.join(item for item in (supplier_name, material_name or part_no) if item) or None
+
+        result = await ProductionExceptionService.add_production_exception_services(
+            db,
+            ProductionExceptionSaveModel(
+                type=exception_type,
+                level=cls._normalize_exception_level(pick('level', 'severity', 'riskLevel', 'risk_level')),
+                project_no=cls._text(pick('projectNo', 'project_no')),
+                mold_no=cls._text(pick('moldNo', 'mold_no')),
+                part_no=part_no,
+                affected_resource=affected_resource,
+                description=description,
+                est_hours=cls._number(pick('estHours', 'est_hours', 'estimatedHours', 'estimated_hours')),
+                handle_type='manual_followup',
+                source_type='purchase',
+                source_module='procurement_ai',
+                related_doc_type='purchase_order',
+                related_doc_no=order_no,
+                related_doc_id=int(order.id) if order is not None and order.id is not None else None,
+                related_doc_line_id=cls._as_int(
+                    pick('purchaseOrderDetailId', 'purchase_order_detail_id', 'orderDetailId', 'order_detail_id')
+                ),
+                affected_qty=cls._number(pick('affectedQty', 'affected_qty', 'quantity', 'qty')),
+                unit=cls._text(pick('unit', 'uom')),
+                object_type='supplier_order',
+                object_no=supplier_name or cls._supplier_code(payload, partner),
+                owner_dept=cls._text(pick('ownerDept', 'owner_dept')) or '采购',
+                owner_user=cls._text(pick('ownerUser', 'owner_user', 'supplierName', 'supplier_name')),
+                sub_status='采购处理',
+                attachments=cls._json_dumps(pick('attachments', 'files')),
+            ),
+            auto_commit=False,
+        )
+        return cls._as_int(result.get('id')) if isinstance(result, dict) else None
+
+    @classmethod
     async def _resolve_partner(cls, db: AsyncSession, payload: dict[str, Any]) -> Partner | None:
         partner_id = cls._as_int(cls._value(payload, 'partnerId', 'supplierId', 'externalSupplierId'))
         supplier_code = cls._text(cls._value(payload, 'supplierCode', 'supplier_code', 'partnerCode'))
@@ -514,9 +609,21 @@ class ProcurementAgentCallbackService:
 
     @classmethod
     def _build_idempotency_key(cls, event_type: str, payload: dict[str, Any]) -> str:
-        explicit = cls._text(cls._value(payload, 'eventId', 'event_id', 'messageId', 'externalMessageId'))
+        explicit = cls._text(
+            cls._value(
+                payload,
+                'eventId',
+                'event_id',
+                'messageId',
+                'externalMessageId',
+                'exceptionId',
+                'exception_id',
+            )
+        )
+        if not explicit and isinstance(payload.get('exception'), dict):
+            explicit = cls._text(cls._value(payload['exception'], 'id', 'exceptionId', 'exception_id'))
         if explicit:
-            return explicit
+            return f'{event_type}|{explicit}'
         parts = [
             event_type,
             cls._text(cls._value(payload, 'requestKey', 'request_key')),
@@ -603,6 +710,28 @@ class ProcurementAgentCallbackService:
             return float(value) if value not in (None, '') else None
         except (TypeError, ValueError):
             return None
+
+    @classmethod
+    def _normalize_exception_level(cls, value: Any) -> str:
+        normalized = (cls._text(value) or 'normal').lower()
+        return {
+            '一般': 'normal',
+            '普通': 'normal',
+            '正常': 'normal',
+            '重要': 'important',
+            '较重': 'important',
+            '紧急': 'urgent',
+            '严重': 'urgent',
+            '高': 'urgent',
+        }.get(normalized, normalized if normalized in {'urgent', 'important', 'normal'} else 'normal')
+
+    @staticmethod
+    def _json_dumps(value: Any) -> str | None:
+        if value in (None, ''):
+            return None
+        if isinstance(value, str):
+            return value
+        return json.dumps(value, ensure_ascii=False, default=str)
 
     @staticmethod
     def _parse_datetime(value: Any) -> datetime | None:
