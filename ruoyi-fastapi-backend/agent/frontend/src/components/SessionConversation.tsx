@@ -1161,7 +1161,7 @@ function moldWholeOutsourceIntent(content: string) {
 
 function schedulingOutsourceModalIntent(content: string) {
   const text = content.trim();
-  if (!text || moldWholeOutsourceIntent(text)) {
+  if (!text || moldWholeOutsourceIntent(text) || embeddedOutsourceSuggestionIntent(text)) {
     return false;
   }
   return /(零件委外|工序委外|批次委外|排产.{0,8}委外|委外弹窗|打开.{0,8}委外|发起.{0,8}(零件|工序).{0,4}委外)/.test(text);
@@ -9754,6 +9754,10 @@ export function SessionConversation({
       openMoldWholeOutsourceFromChat(cleanContent);
       return;
     }
+    if (!attachments.length && schedulingInlineToolsEnabled && embeddedOutsourceSuggestionIntent(cleanContent)) {
+      showEmbeddedOutsourceSuggestionsFromChat(cleanContent);
+      return;
+    }
     if (!attachments.length && schedulingInlineToolsEnabled && schedulingOutsourceModalIntent(cleanContent)) {
       openSchedulingOutsourceModalCard(cleanContent);
       return;
@@ -9818,10 +9822,6 @@ export function SessionConversation({
         action: "run",
         query: cleanContent,
       });
-      return;
-    }
-    if (!attachments.length && schedulingInlineToolsEnabled && embeddedOutsourceSuggestionIntent(cleanContent)) {
-      showEmbeddedOutsourceSuggestionsFromChat(cleanContent);
       return;
     }
     if (!attachments.length && schedulingInlineToolsEnabled && embeddedPreplanIntent(cleanContent)) {
