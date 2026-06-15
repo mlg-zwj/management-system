@@ -222,8 +222,8 @@ async def reject_project(
     if project.status not in ('pending_approval',):
         return ResponseUtil.failure(msg='当前状态不允许驳回')
 
-    # 驳回回草稿
-    project.status = 'drafted'
+    # 驳回到待决策
+    project.status = 'pending_decision'
     await query_db.flush()
     await query_db.commit()
     return ResponseUtil.success(data={

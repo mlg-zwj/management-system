@@ -1,5 +1,5 @@
 import { listMessage } from '@/api/system/message'
-import { getMyApplicationList, getMyTodoList } from '@/api/workflow'
+import { getMyTodoList } from '@/api/workflow'
 
 let _pollTimer = null
 
@@ -7,14 +7,12 @@ const useMessageStore = defineStore('message', {
   state: () => ({
     approvalUnread: 0,
     messageUnread: 0,
-    todoPending: 0,
-    applicationPending: 0
+    todoPending: 0
   }),
   getters: {
     managementTotal: state => (
       Math.max(0, Number(state.todoPending || 0)) +
-      Math.max(0, Number(state.messageUnread || 0)) +
-      Math.max(0, Number(state.applicationPending || 0))
+      Math.max(0, Number(state.messageUnread || 0))
     )
   },
   actions: {
@@ -27,30 +25,24 @@ const useMessageStore = defineStore('message', {
     setTodoPending(count) {
       this.todoPending = Math.max(0, Number(count || 0))
     },
-    setApplicationPending(count) {
-      this.applicationPending = Math.max(0, Number(count || 0))
-    },
     resetCounts() {
       this.approvalUnread = 0
       this.messageUnread = 0
       this.todoPending = 0
-      this.applicationPending = 0
     },
     applySettledTotal(result, setter) {
       if (result.status !== 'fulfilled') return
       setter(Number(result.value?.total || result.value?.rows?.length || 0))
     },
     async fetchManagementCounts() {
-      const [todoRes, messageRes, applicationRes, approvalRes] = await Promise.allSettled([
+      const [todoRes, messageRes, approvalRes] = await Promise.allSettled([
         getMyTodoList({ pageNum: 1, pageSize: 1 }),
         listMessage({ pageNum: 1, pageSize: 1, readStatus: 'unread' }),
-        getMyApplicationList({ pageNum: 1, pageSize: 1, status: 'pending' }),
         listMessage({ pageNum: 1, pageSize: 1, readStatus: 'unread', messageType: 'approval' })
       ])
 
       this.applySettledTotal(todoRes, count => this.setTodoPending(count))
       this.applySettledTotal(messageRes, count => this.setMessageUnread(count))
-      this.applySettledTotal(applicationRes, count => this.setApplicationPending(count))
       this.applySettledTotal(approvalRes, count => this.setApprovalUnread(count))
     },
     async fetchApprovalUnreadCount() {

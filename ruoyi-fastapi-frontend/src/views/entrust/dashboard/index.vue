@@ -36,7 +36,7 @@
                      <span class="list-item-title">{{ p.name }}</span>
                      <span class="list-item-sub">{{ p.customer }} · {{ p.created_at?.substring(0, 10) }}</span>
                   </div>
-                  <el-tag v-if="p.status === 'drafted'" type="info" size="small">草稿</el-tag>
+                  <el-tag v-if="p.status === 'pending_decision' || p.status === 'drafted'" type="warning" size="small">待决策</el-tag>
                   <el-tag v-else-if="p.status === 'pending_approval'" type="warning" size="small">待审批</el-tag>
                   <el-tag v-else-if="p.status === 'confirmed'" type="success" size="small">已审批</el-tag>
                   <el-tag v-else-if="p.status === 'in_progress'" size="small">进行中</el-tag>

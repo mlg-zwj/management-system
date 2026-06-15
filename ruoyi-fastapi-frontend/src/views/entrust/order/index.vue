@@ -328,6 +328,14 @@ function getList() {
 }
 
 function applyRouteQuery() {
+   const orderNo = String(route.query.orderNo || route.query.order_no || '').trim()
+   if (orderNo) {
+      const matched = orderList.value.find(o => String(o.order_no || '') === orderNo)
+      if (matched) {
+         openPreview(matched)
+         return
+      }
+   }
    const oid = route.query.order_id
    if (!oid) return
    const row = orderList.value.find(o => String(o.id) === String(oid))

@@ -70,41 +70,86 @@ OUTSOURCE_QUERY_TOOL: dict[str, Any] = {
     "function": {
         "name": "outsource_query",
         "description": (
-            "只读查询当前 ERP 登录用户可见的委外项目、委外工单、委外批次和加工商匹配结果。"
+            "只读查询当前 ERP 登录用户可见的委外工单、委外批次、委外项目及加工商匹配结果。"
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "query": {
                     "type": "string",
-                    "description": "兼容字段：具体委外单号、批次号、项目号、模号或加工商名称。",
+                    "description": (
+                        "具体委外单号、批次号、模具号、项目号或加工商名称；"
+                        "泛查委外工单/批次时传空字符串。"
+                    ),
                 },
-                "intent": {
+            },
+            "required": ["query"],
+        },
+    },
+}
+
+OUTSOURCE_ACTION_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "outsource_action",
+        "description": (
+            "执行委外项目决策、批量询价、定标下单、原料发料、成品收货确认等写操作。"
+            "必须带项目号（如 E26-0001）和明确动作意图；下单/定标场景需要加工商名称。"
+            "不需要工单号——工单号是定标后才生成的产物。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "skillName": {
                     "type": "string",
                     "enum": [
-                        "list_orders",
-                        "order_detail",
-                        "list_batches",
-                        "batch_detail",
-                        "list_pending_projects",
-                        "list_match_suppliers",
-                        "list_mold_outsource",
+                        "submit_decision",
+                        "batch_inquiry",
+                        "award_order",
+                        "material_ship",
+                        "product_receipt",
                     ],
-                    "description": "委外查询意图。泛查工单用 list_orders，查加工商匹配用 list_match_suppliers。",
+                    "description": "委外写动作名称。",
                 },
-                "filters": {
+                "payload": {
                     "type": "object",
-                    "description": "结构化查询条件；泛查询必须传空对象。",
-                    "properties": {
-                        "orderNo": {"type": "string", "description": "委外单号。"},
-                        "batchNo": {"type": "string", "description": "委外批次号。"},
-                        "projectNo": {"type": "string", "description": "委外项目号，例如 E26-0001。"},
-                        "moldNo": {"type": "string", "description": "模具号。"},
-                        "keyword": {"type": "string", "description": "加工商、零件或项目关键词。"},
-                        "statusText": {"type": "string", "description": "状态文字，例如待发单、已发外。"},
-                        "outsourceScope": {"type": "string", "description": "委外范围：part 或 operation。"},
-                    },
-                    "additionalProperties": False,
+                    "description": "业务参数，例如 projectNo、orderNo、supplierName、supplierIds。",
+                },
+            },
+            "required": ["skillName", "payload"],
+        },
+    },
+}
+
+OUTSOURCE_FOLLOWUP_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "outsource_followup",
+        "description": "查询委外工单进度，并在用户明确要求时向加工方发送催办提醒。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "项目号、工单号或模具号；泛查进度时可传空字符串。",
+                },
+            },
+            "required": ["query"],
+        },
+    },
+}
+
+OUTSOURCE_EXCEPTION_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "outsource_exception",
+        "description": "查询委外异常记录，或在用户明确要求时上报委外异常。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "项目号、工单号或模具号；泛查异常记录时可传空字符串。",
                 },
             },
             "required": ["query"],
@@ -282,6 +327,11 @@ SCHEDULING_QUERY_TOOL: dict[str, Any] = {
                         "preplan_preview",
                         "preplan_result",
                         "machine_schedule",
+                        "machine_status",
+                        "risk_summary",
+                        "exception_list",
+                        "urgent_impact",
+                        "project_progress",
                         "outsource_suggestions",
                         "outsource_suppliers",
                         "route_adjustment_preview",
@@ -289,6 +339,8 @@ SCHEDULING_QUERY_TOOL: dict[str, Any] = {
                     "description": (
                         "排产查询意图。泛查待排产工单用 list_orders；查工单零件用 order_parts；"
                         "查工序/工时/工艺路线用 part_operations；查设备/机台排程用 machine_schedule；"
+                        "查设备当前状态和当前任务用 machine_status；查运营风险、延期和负载用 risk_summary；"
+                        "查异常用 exception_list；评估紧急插单影响用 urgent_impact；查项目/模具进度用 project_progress；"
                         "生成预排产方案用 preplan_preview；读取预排产结果用 preplan_result；"
                         "查看预排产委外建议用 outsource_suggestions；查询委外候选供应商用 outsource_suppliers；"
                         "工艺调整影响预览用 route_adjustment_preview。"
@@ -304,6 +356,12 @@ SCHEDULING_QUERY_TOOL: dict[str, Any] = {
                         "machine": {"type": "string", "description": "设备、机台或资源名称。"},
                         "operation": {"type": "string", "description": "工序名称，用于查询委外候选供应商。"},
                         "targetResource": {"type": "string", "description": "工艺调整目标设备/资源。"},
+                        "project": {"type": "string", "description": "项目号。"},
+                        "date": {"type": "string", "description": "查询日期，YYYY-MM-DD。"},
+                        "dateFrom": {"type": "string", "description": "查询开始日期，YYYY-MM-DD。"},
+                        "dateTo": {"type": "string", "description": "查询结束日期，YYYY-MM-DD。"},
+                        "level": {"type": "string", "description": "异常等级或风险等级。"},
+                        "reason": {"type": "string", "description": "影响分析或确认动作的业务原因。"},
                         "keyword": {"type": "string", "description": "项目号、模具号、钢料或其他关键词。"},
                         "status": {"type": "string", "description": "排产状态，例如 pending、scheduled。"},
                     },
@@ -334,6 +392,8 @@ SCHEDULING_ACTION_TOOL: dict[str, Any] = {
                         "outsource_operation",
                         "apply_route_adjustment",
                         "move_gantt_item",
+                        "create_exception",
+                        "schedule_urgent_order",
                     ],
                     "description": "Scheduling write action to execute after user confirmation.",
                 },
@@ -353,6 +413,9 @@ SCHEDULING_ACTION_TOOL: dict[str, Any] = {
 SKILL_DOC_PATHS = (
     SKILLS_DIR / "procurement_query.md",
     SKILLS_DIR / "outsource_query.md",
+    SKILLS_DIR / "outsource_action.md",
+    SKILLS_DIR / "outsource_followup.md",
+    SKILLS_DIR / "outsource_exception.md",
     SKILLS_DIR / "procurement_action.md",
     SKILLS_DIR / "warehouse_query.md",
     SKILLS_DIR / "part_status_query.md",
@@ -363,6 +426,9 @@ SKILL_DOC_PATHS = (
 SKILL_DOC_PATH_BY_SKILL = {
     "procurement_query": SKILLS_DIR / "procurement_query.md",
     "outsource_query": SKILLS_DIR / "outsource_query.md",
+    "outsource_action": SKILLS_DIR / "outsource_action.md",
+    "outsource_followup": SKILLS_DIR / "outsource_followup.md",
+    "outsource_exception": SKILLS_DIR / "outsource_exception.md",
     "procurement_action": SKILLS_DIR / "procurement_action.md",
     "warehouse_query": SKILLS_DIR / "warehouse_query.md",
     "part_status_query": SKILLS_DIR / "part_status_query.md",
@@ -373,6 +439,9 @@ SKILL_DOC_PATH_BY_SKILL = {
 SKILL_TOOLS = (
     PROCUREMENT_QUERY_TOOL,
     OUTSOURCE_QUERY_TOOL,
+    OUTSOURCE_ACTION_TOOL,
+    OUTSOURCE_FOLLOWUP_TOOL,
+    OUTSOURCE_EXCEPTION_TOOL,
     PROCUREMENT_ACTION_TOOL,
     WAREHOUSE_QUERY_TOOL,
     PART_STATUS_QUERY_TOOL,
@@ -396,6 +465,7 @@ def _skill_router_system_prompt_for_profile(profile: Any) -> str:
     allowed_skills = getattr(profile, "allowed_skills", frozenset()) | ALWAYS_AVAILABLE_QUERY_SKILLS
     for skill_name in sorted(str(item) for item in allowed_skills):
         base_name = "procurement_action" if skill_name.startswith("procurement_action.") else skill_name
+        base_name = "outsource_action" if skill_name.startswith("outsource_action.") else base_name
         base_name = "scheduling_action" if skill_name.startswith("scheduling_action.") else base_name
         path = SKILL_DOC_PATH_BY_SKILL.get(base_name)
         if path is None or path in seen:

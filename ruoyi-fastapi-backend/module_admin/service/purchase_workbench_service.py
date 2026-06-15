@@ -1253,6 +1253,7 @@ class PurchaseWorkbenchService:
         cls,
         db: AsyncSession,
         *,
+        request_id: int,
         groups: list[dict],
         persisted_groups: list,
         operator_id: int | None,
@@ -2370,6 +2371,7 @@ class PurchaseWorkbenchService:
             )
         candidate_payloads_by_group_id = await cls._persist_group_supplier_candidates(
             db,
+            request_id=request_id,
             groups=final_groups,
             persisted_groups=persisted_groups,
             operator_id=operator_id,

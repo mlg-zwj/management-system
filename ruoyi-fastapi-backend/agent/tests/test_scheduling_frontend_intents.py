@@ -82,6 +82,18 @@ def test_scheduling_suggested_questions_render_as_compact_guidance() -> None:
     assert "flex-wrap: wrap;" in style_source
 
 
+def test_embedded_preplan_operation_table_keeps_rows_single_line() -> None:
+    style_source = (AGENT_ROOT / "frontend" / "src" / "app" / "globals.css").read_text(encoding="utf-8")
+
+    table_block = style_source.split(".embedded-preplan-table {", 1)[1].split("}", 1)[0]
+    cell_block = style_source.split(".embedded-preplan-table th,", 1)[1].split("}", 1)[0]
+
+    assert "width: max-content;" in table_block
+    assert "min-width: 100%;" in table_block
+    assert "table-layout: auto;" in table_block
+    assert "white-space: nowrap;" in cell_block
+
+
 def test_scheduling_suggested_question_shortcuts_cover_phase_one_topics() -> None:
     source = BACKEND_SERVICE.read_text(encoding="utf-8")
 
@@ -105,6 +117,8 @@ def test_scheduling_preplan_preview_and_result_suggest_safe_next_questions() -> 
     assert "preplan_session_id" in preplan_block
     assert "查看甘特图" in preplan_block
     assert "查看机台排程" in preplan_block
+    assert "正式排产确认" in preplan_block
+    assert '"high"' in preplan_block
     assert "if resource else" in preplan_block
     assert preplan_block.count("add(") >= 3
 
@@ -113,10 +127,10 @@ def test_scheduling_preplan_preview_and_result_suggest_safe_next_questions() -> 
         "scheduling.batch_schedule.confirm",
         "formal_schedule",
         "batch_schedule",
-        "正式排产",
         "确认正式",
         "执行正式",
         "直接执行",
+        "直接正式排产",
     ]:
         assert unsafe_phrase not in preplan_block
 
@@ -159,6 +173,8 @@ def test_scheduling_preplan_widget_suggestions_are_merged_on_frontend() -> None:
     assert "查看委外建议" in frontend_preplan_block
     assert "查看甘特图" in frontend_preplan_block
     assert "查看机台排程" in frontend_preplan_block
+    assert "正式排产确认" in frontend_preplan_block
+    assert '"high"' in frontend_preplan_block
     assert "if (resource)" in frontend_preplan_block
 
     merge_block = source.split("function mergeUiActionsWithSuggestions", 1)[1].split(
@@ -166,8 +182,191 @@ def test_scheduling_preplan_widget_suggestions_are_merged_on_frontend() -> None:
         1,
     )[0]
     assert "const suggestions = schedulingSuggestedQuestionActions(message);" in merge_block
-    assert "for (const action of [...existing, ...suggestions])" in merge_block
+    assert "for (const action of [...existing, ...suggestions" in merge_block
     assert "seen.has(key)" in merge_block
+
+
+def test_stage3_scheduling_confirm_actions_are_guarded() -> None:
+    backend_source = BACKEND_SERVICE.read_text(encoding="utf-8")
+    frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    action_set_block = backend_source.split("if action_type in {", 1)[1].split("}:", 1)[0]
+    assert '"scheduling.route_adjustment.apply"' in action_set_block
+    assert '"scheduling.gantt.move.confirm"' in action_set_block
+
+    action_map_block = backend_source.split("def _scheduling_action_for_action_type", 1)[1].split(
+        "def _scheduling_action_type_for_skill",
+        1,
+    )[0]
+    assert '"scheduling.route_adjustment.apply": "apply_route_adjustment"' in action_map_block
+    assert '"scheduling.gantt.move.confirm": "move_gantt_item"' in action_map_block
+
+    missing_scope_block = backend_source.split("def _scheduling_missing_action_scope", 1)[1].split(
+        "def _ensure_scheduling_idempotency_key",
+        1,
+    )[0]
+    assert 'if action == "move_gantt_item":' in missing_scope_block
+    assert 'elif action == "apply_route_adjustment":' in missing_scope_block
+    assert "targetResource" in missing_scope_block
+    assert "ganttItemId" in missing_scope_block
+
+    assert "正式排产需要通过确认卡二次确认" in frontend_source
+    assert '["view_outsource", "recalculate"].includes(selectedValue)' in frontend_source
+
+
+def test_stage4_outsource_guidance_and_modal_entries_are_present() -> None:
+    backend_source = BACKEND_SERVICE.read_text(encoding="utf-8")
+    frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    assert "function schedulingOutsourceScopeFromText" in frontend_source
+    assert "schedulingOutsourceModalIntent(cleanContent)" in frontend_source
+    assert "openSchedulingOutsourceModalCard(cleanContent)" in frontend_source
+    assert 'actionType: "scheduling.outsource_modal.open"' in frontend_source
+    assert "outsource_scope: scope" in frontend_source
+    assert "发起工序委外" in frontend_source
+    assert "发起零件委外" in frontend_source
+    assert "发起模具整套委外" in frontend_source
+
+    assert "moldWholeOutsourceIntent(cleanContent)" in frontend_source
+    assert 'actionType: "management.mold_outsource.confirm"' in frontend_source
+    assert "openMoldWholeOutsourceConfirmation(moldNo)" in frontend_source
+
+    next_question_block = backend_source.split("def _scheduling_next_question_ui_actions", 1)[1].split(
+        "def _scheduling_query_ui_actions",
+        1,
+    )[0]
+    assert "发起工序委外" in next_question_block
+    assert "发起零件委外" in next_question_block
+    assert "发起模具整套委外" in next_question_block
+    assert "阶段三" not in backend_source
+    assert "阶段三" not in frontend_source
+
+
+def test_outsource_suggestion_text_is_handled_before_outsource_modal() -> None:
+    frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    queue_block = frontend_source.split("function queuePreparedMessage", 1)[1].split(
+        "const pendingPartProcessingPartNo",
+        1,
+    )[0]
+
+    suggestion_entry = "schedulingInlineToolsEnabled && embeddedOutsourceSuggestionIntent(cleanContent)"
+    modal_entry = "schedulingInlineToolsEnabled && schedulingOutsourceModalIntent(cleanContent)"
+    assert suggestion_entry in queue_block
+    assert modal_entry in queue_block
+    assert "showEmbeddedOutsourceSuggestionsFromChat(cleanContent)" in queue_block
+    assert "openSchedulingOutsourceModalCard(cleanContent)" in queue_block
+    assert queue_block.index(suggestion_entry) < queue_block.index(modal_entry)
+
+
+def test_route_adjustment_text_opens_scheduling_modal() -> None:
+    frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    assert "function schedulingRouteAdjustmentModalIntent" in frontend_source
+    assert "schedulingRouteAdjustmentModalIntent(cleanContent)" in frontend_source
+    assert "openSchedulingRouteAdjustmentModalCard(cleanContent)" in frontend_source
+    assert 'actionType: "scheduling.route_adjustment_modal.open"' in frontend_source
+    assert 'view: "route_adjustment"' in frontend_source
+    assert 'modal: "route-adjustment"' in frontend_source
+    assert "工艺路线调整弹窗" in frontend_source
+
+
+def test_exception_handling_text_opens_exception_report_form() -> None:
+    frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    exception_block = frontend_source.split("function exceptionReportIntent", 1)[1].split(
+        "function inferExceptionType",
+        1,
+    )[0]
+    assert "异常处理" in exception_block
+    assert "处理异常" in exception_block
+    assert "exceptionReportIntent(cleanContent)" in frontend_source
+    assert "openExceptionReportCard(cleanContent)" in frontend_source
+
+
+def test_outsource_exception_text_opens_outsource_exception_report_form() -> None:
+    frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    queue_block = frontend_source.split("function queuePreparedMessage", 1)[1].split(
+        "const pendingPartProcessingPartNo",
+        1,
+    )[0]
+
+    outsource_entry = "outsourceConversationEnabled && exceptionReportIntent(cleanContent)"
+    scheduling_entry = "schedulingInlineToolsEnabled && exceptionReportIntent(cleanContent)"
+    assert outsource_entry in queue_block
+    assert "openOutsourceExceptionReportCard(cleanContent)" in queue_block
+    assert scheduling_entry in queue_block
+    assert queue_block.index(outsource_entry) < queue_block.index(scheduling_entry)
+
+
+def test_work_order_generation_panel_is_dismissed_for_unrelated_chat_input() -> None:
+    frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    assert "function dismissWorkOrderGenerationPanelForMessage" in frontend_source
+
+    dismiss_block = frontend_source.split("function dismissWorkOrderGenerationPanelForMessage", 1)[1].split(
+        "function queuePreparedMessage",
+        1,
+    )[0]
+    assert "workOrderGenerationPanel.visible" in dismiss_block
+    assert "workOrderGenerationIntent(content)" in dismiss_block
+    assert "setWorkOrderGenerationPanel(EMPTY_WORK_ORDER_GENERATION_PANEL)" in dismiss_block
+
+    queue_block = frontend_source.split("function queuePreparedMessage", 1)[1].split(
+        "function handleUiActionClick",
+        1,
+    )[0]
+    assert "dismissWorkOrderGenerationPanelForMessage(cleanContent)" in queue_block
+
+    submit_block = frontend_source.split("function handleSubmit", 1)[1].split(
+        "function handleAttachClick",
+        1,
+    )[0]
+    assert "dismissWorkOrderGenerationPanelForMessage(content)" in submit_block
+
+
+def test_stage4_outsource_confirmation_keeps_supplier_identity() -> None:
+    backend_source = BACKEND_SERVICE.read_text(encoding="utf-8")
+    frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    backend_select_block = backend_source.split('if selected == "accept":', 1)[1].split(
+        'decision="scheduling.outsource.confirmation_required"',
+        1,
+    )[0]
+    assert 'payload.get("supplierId")' in backend_select_block
+    assert 'payload.get("processorId")' in backend_select_block
+    assert '"supplierId": supplier_id' in backend_source
+
+    frontend_confirm_block = frontend_source.split("function openSchedulingWriteConfirmationCard", 1)[1].split(
+        "function maybeOpenSchedulingSelectionConfirmation",
+        1,
+    )[0]
+    assert "supplierName" in frontend_confirm_block
+    assert "supplierId" in frontend_confirm_block
+    assert "供应商" in frontend_confirm_block
+
+
+def test_embedded_preplan_formal_schedule_uses_full_part_code() -> None:
+    backend_source = BACKEND_SERVICE.read_text(encoding="utf-8")
+    frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    frontend_block = frontend_source.split("function openFormalScheduleFromEmbeddedPreplan", 1)[1].split(
+        "function openEmbeddedPreplanModal",
+        1,
+    )[0]
+    assert "function schedulingPartWithMold" in frontend_source
+    assert "matchingRow" in frontend_block
+    assert "schedulingPartWithMold(mold, getString(matchingRow?.part))" in frontend_block
+    assert "mold," in frontend_block
+
+    backend_block = backend_source.split("def _scheduling_values_with_context", 1)[1].split(
+        "async def _scheduling_enrich_formal_action_values",
+        1,
+    )[0]
+    assert 'preplan_rows = self._list_dicts(merged.get("preplanRows"))' in backend_block
+    assert 'self._first_non_empty(matching_row, "mold", "mold_code", "moldNo")' in backend_block
+    assert 'merged["part"] = self._scheduling_part_item' in backend_block
 
 
 def test_role_context_participates_in_frontend_session_isolation() -> None:
@@ -181,7 +380,8 @@ def test_role_context_participates_in_frontend_session_isolation() -> None:
     assert "sessionState?.roleContextKey" in role_block
     assert "sessionState?.agent_profile" in role_block
     assert "activeRole?.key" in role_block
-    assert 'const schedulingInlineToolsEnabled = effectiveRoleResidentKey === "production_planner";' in source
+    assert "function isSchedulingConversationRole" in source
+    assert "const schedulingInlineToolsEnabled = isSchedulingConversationRole(effectiveRoleResidentKey);" in source
     assert "schedulingInlineToolsEnabled && embeddedOutsourceSuggestionIntent(cleanContent)" in source
 
     session_page = (AGENT_ROOT / "frontend" / "src" / "app" / "session" / "[id]" / "page.tsx").read_text(

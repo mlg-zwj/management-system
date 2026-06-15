@@ -31,7 +31,7 @@ from module_admin.entity.do.part_do import Part
 from module_admin.entity.do.process_operation_do import ProcessOperation
 from module_admin.entity.do.process_operation_face_do import ProcessOperationFace
 from module_admin.entity.vo.operation_vo import OperationModel
-from module_admin.entity.vo.part_vo import DeletePartModel, PartModel, PartPageQueryModel
+from module_admin.entity.vo.part_vo import DeletePartModel, PartModel, PartOutsourceBatchLaunchModel, PartPageQueryModel
 from module_admin.entity.vo.process_operation_face_vo import ProcessOperationFaceModel
 from module_admin.entity.vo.process_operation_vo import ProcessOperationModel
 from module_admin.entity.vo.process_vo import ProcessModel
@@ -54,6 +54,7 @@ class PartService:
     NC_PROGRAM_STATUS_NOT_REQUIRED = 'not_required'
     NC_PROGRAM_STATUS_VERIFYING = 'verifying'
     NC_PROGRAM_STATUS_VERIFY_FAILED = 'verify_failed'
+    PART_STATUS_OUTSOURCING = 'outsourcing'
 
     NC_PROGRAM_STATUS_LABEL_MAP = {
         NC_PROGRAM_STATUS_UNKNOWN: '待校验',
@@ -198,6 +199,7 @@ class PartService:
         if not mold_no:
             raise ServiceException('当前零件未关联模具号，无法发起零件委外')
 
+        now = datetime.now()
         existing_project = (
             await db.execute(
                 select(EntrustProject)
@@ -216,10 +218,11 @@ class PartService:
             )
         ).scalars().first()
         if existing_project:
+            await cls._mark_part_outsourcing(db, part_id, current_user_id, now)
+            await db.commit()
             return cls._build_part_outsource_result(existing_project, created=False)
 
         project_no = await cls._generate_entrust_project_no(db)
-        now = datetime.now()
         project = EntrustProject(
             project_no=project_no,
             name=cls._build_part_outsource_project_name(part, mold_no),
@@ -261,8 +264,61 @@ class PartService:
                 created_at=now,
             )
         )
+        await cls._mark_part_outsourcing(db, part_id, current_user_id, now)
         await db.commit()
         return cls._build_part_outsource_result(project, created=True)
+
+    @classmethod
+    async def _mark_part_outsourcing(
+        cls, db: AsyncSession, part_id: int, current_user_id: int | None, now: datetime | None = None
+    ) -> None:
+        await db.execute(
+            update(Part)
+            .where(Part.id == part_id)
+            .values(
+                status=cls.PART_STATUS_OUTSOURCING,
+                updated_by=current_user_id,
+                updated_at=now or datetime.now(),
+            )
+        )
+
+    @classmethod
+    async def batch_launch_part_outsource_project_services(
+        cls, db: AsyncSession, request: PartOutsourceBatchLaunchModel, current_user_id: int
+    ) -> dict:
+        normalized_part_ids: list[int] = []
+        seen_part_ids: set[int] = set()
+        for raw_part_id in request.part_ids or []:
+            part_id = cls._parse_int(raw_part_id)
+            if part_id is None or part_id <= 0 or part_id in seen_part_ids:
+                continue
+            normalized_part_ids.append(part_id)
+            seen_part_ids.add(part_id)
+
+        if not normalized_part_ids:
+            raise ServiceException('请选择需要发送委外的零件')
+
+        results: list[dict[str, Any]] = []
+        failed: list[dict[str, Any]] = []
+        for part_id in normalized_part_ids:
+            try:
+                result = await cls.launch_part_outsource_project_services(db, part_id, current_user_id)
+                results.append({'partId': part_id, **result})
+            except Exception as exc:
+                await db.rollback()
+                failed.append({'partId': part_id, 'message': str(exc)})
+
+        created_count = sum(1 for item in results if item.get('created') is True)
+        existing_count = sum(1 for item in results if item.get('created') is False)
+        return {
+            'selectedCount': len(normalized_part_ids),
+            'successCount': len(results),
+            'createdCount': created_count,
+            'existingCount': existing_count,
+            'failedCount': len(failed),
+            'results': results,
+            'failed': failed,
+        }
 
     @classmethod
     async def resolve_part_process_code_route(cls, db: AsyncSession, part: Part) -> str | None:

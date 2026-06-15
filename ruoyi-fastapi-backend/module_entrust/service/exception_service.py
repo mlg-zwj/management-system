@@ -1,22 +1,110 @@
 """异常上报服务"""
+import logging
 from datetime import datetime
+
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
-from module_entrust.entity.do.entrust_do import EntrustException, EntrustOutsourceOrder, EntrustSupplier
+
+from module_entrust.entity.do.entrust_do import (
+    EntrustException,
+    EntrustOutsourceOrder,
+    EntrustProject,
+)
 from module_entrust.service.supplier_service import SupplierService
+
+logger = logging.getLogger(__name__)
+
+_QUALITY_MARKERS = ('质量', '不合格', '返工', '报废', '尺寸', '超差', '缺陷')
+_DOC_MARKERS = ('单据', '图纸', '资料', '数量', '漏发', '错发')
 
 
 class ExceptionService:
 
     @staticmethod
+    def _map_production_exception_type(
+        *,
+        entrust_type: str,
+        description: str | None,
+    ) -> str:
+        text = str(description or '')
+        if entrust_type == 'delay' or any(k in text for k in ('延期', '延误', '交期', '逾期', '迟')):
+            return 'outsourcing_delay'
+        if any(k in text for k in _QUALITY_MARKERS):
+            return 'outsourcing_quality_issue'
+        if any(k in text for k in _DOC_MARKERS):
+            return 'outsourcing_issue'
+        return 'other_issue'
+
+    @staticmethod
+    def _map_production_exception_level(severity: str | None) -> str:
+        normalized = str(severity or 'normal').strip().lower()
+        if normalized in {'urgent', 'critical', 'high', '紧急'}:
+            return 'urgent'
+        if normalized in {'important', 'medium', '重要'}:
+            return 'important'
+        return 'normal'
+
+    @staticmethod
+    async def _sync_to_exception_center(
+        db: AsyncSession,
+        *,
+        exc: EntrustException,
+        order: EntrustOutsourceOrder,
+        user_id: int,
+        severity: str | None = None,
+        source_module: str = '委外 AI 对话',
+    ) -> int | None:
+        """委外工单异常同步写入统一异常中心（异常管理菜单数据源）。"""
+        from module_admin.entity.vo.production_exception_vo import ProductionExceptionSaveModel
+        from module_admin.service.production_exception_service import ProductionExceptionService
+
+        project_no = None
+        if order.project_id:
+            project = await db.get(EntrustProject, int(order.project_id))
+            project_no = project.project_no if project else None
+
+        description = str(exc.description or exc.title or '异常上报').strip()
+        exception_type = ExceptionService._map_production_exception_type(
+            entrust_type=str(exc.exception_type or 'other'),
+            description=description,
+        )
+        object_no = exc.part_no or exc.mold_code or order.order_no
+        payload = ProductionExceptionSaveModel(
+            type=exception_type,
+            level=ExceptionService._map_production_exception_level(severity or exc.severity),
+            description=description,
+            source_type='outsourcing',
+            source_module=source_module,
+            related_doc_type='outsourcing_order',
+            related_doc_no=order.order_no,
+            related_doc_id=int(order.id),
+            project_no=project_no,
+            mold_no=exc.mold_code,
+            part_no=exc.part_no,
+            object_type='part' if exc.part_no else ('mold' if exc.mold_code else None),
+            object_no=object_no,
+            owner_dept='委外',
+            handle_type='manual_followup',
+        )
+        result = await ProductionExceptionService.add_production_exception_services(
+            db,
+            payload,
+            current_user_id=user_id,
+            auto_commit=False,
+        )
+        production_id = result.get('id') or result.get('exceptionId') or result.get('exception_id')
+        return int(production_id) if production_id else None
+
+    @staticmethod
     async def create_exception(db: AsyncSession, data: dict, user_id: int):
         """新建异常上报"""
+        severity = data.get('severity') or 'normal'
         exc = EntrustException(
             order_id=data['order_id'],
             mold_code=data.get('mold_code'),
             part_no=data.get('part_no'),
             exception_type='delay' if data.get('is_delay') == 'yes' else 'other',
-            severity='normal',
+            severity=severity,
             title=data.get('description', '')[:255] if data.get('description') else '异常上报',
             description=data.get('description'),
             stage=None,
@@ -40,6 +128,17 @@ class ExceptionService:
         )).scalar_one_or_none()
         ws = None
         if order:
+            try:
+                await ExceptionService._sync_to_exception_center(
+                    db,
+                    exc=exc,
+                    order=order,
+                    user_id=user_id,
+                    severity=severity,
+                    source_module=str(data.get('source_module') or '委外 AI 对话'),
+                )
+            except Exception as sync_err:
+                logger.warning('[exception-sync] 同步异常中心失败: %s', sync_err)
             from module_entrust.service.chat_notify_service import ChatNotifyService
             role = data.get('reporter_role', 'processor')
             actor_side = 'supplier' if role == 'processor' else 'our'
@@ -49,7 +148,7 @@ class ExceptionService:
                 actor_side=actor_side,
                 content=f'【系统】异常上报：{exc.title}',
                 event='exception_create',
-                extra={'exception_id': exc.id, 'severity': data.get('severity')},
+                extra={'exception_id': exc.id, 'severity': severity},
             )
         await db.commit()
         if ws:

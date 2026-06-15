@@ -74,7 +74,11 @@ export default defineConfig(({ mode, command }) => {
           target: env.VITE_FREPPLE_API_URL || 'http://127.0.0.1:8010',
           changeOrigin: false
         },
-        '/data': {
+        '/data/login': {
+          target: env.VITE_FREPPLE_API_URL || 'http://127.0.0.1:8010',
+          changeOrigin: false
+        },
+        '/data/logout': {
           target: env.VITE_FREPPLE_API_URL || 'http://127.0.0.1:8010',
           changeOrigin: false
         }

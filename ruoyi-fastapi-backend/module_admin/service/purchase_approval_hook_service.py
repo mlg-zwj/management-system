@@ -2,6 +2,7 @@ from datetime import datetime
 
 from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.service.message_center_service import MessageCenterService
+from module_admin.service.notification_recipient_service import NotificationRecipientService
 from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
 
 
@@ -58,7 +59,8 @@ class PurchaseApprovalHookService:
                 'abnormal_note': flow_fields['abnormal_note'],
             },
         )
-        await MessageCenterService.create_business_trace(
+        recipient_ids = await cls._resolve_approval_notice_recipient_ids(db, purchase_request)
+        await MessageCenterService.create_targeted_business_notice(
             db,
             title=f"采购申请审批通过-{cls._value(purchase_request, 'request_no')}",
             content=f"{operator_name} 审批通过了采购申请 {cls._value(purchase_request, 'request_no')}。",
@@ -71,7 +73,15 @@ class PurchaseApprovalHookService:
             operation_type_label='审批通过',
             operation_status='approved',
             operation_status_label='已通过',
+            recipient_user_ids=recipient_ids,
             message_type='approval',
+            action_label='查看审批',
+            route_path='/purchase/approval',
+            route_query={
+                'requestId': str(purchase_request_id),
+                'requestNo': str(cls._value(purchase_request, 'request_no') or ''),
+                'from': 'message',
+            },
         )
 
     @classmethod
@@ -120,7 +130,8 @@ class PurchaseApprovalHookService:
                 'abnormal_note': flow_fields['abnormal_note'],
             },
         )
-        await MessageCenterService.create_business_trace(
+        recipient_ids = await cls._resolve_approval_notice_recipient_ids(db, purchase_request)
+        await MessageCenterService.create_targeted_business_notice(
             db,
             title=f"采购申请审批驳回-{cls._value(purchase_request, 'request_no')}",
             content=f"{operator_name} 驳回了采购申请 {cls._value(purchase_request, 'request_no')}。",
@@ -133,5 +144,20 @@ class PurchaseApprovalHookService:
             operation_type_label='审批驳回',
             operation_status='rejected',
             operation_status_label='已驳回',
+            recipient_user_ids=recipient_ids,
             message_type='approval',
+            action_label='查看审批',
+            route_path='/purchase/approval',
+            route_query={
+                'requestId': str(purchase_request_id),
+                'requestNo': str(cls._value(purchase_request, 'request_no') or ''),
+                'from': 'message',
+            },
+        )
+
+    @classmethod
+    async def _resolve_approval_notice_recipient_ids(cls, db, purchase_request) -> list[int]:
+        return await NotificationRecipientService.resolve_purchase_recipient_ids(
+            db,
+            extra_user_ids=[cls._value(purchase_request, 'applicant_id')],
         )

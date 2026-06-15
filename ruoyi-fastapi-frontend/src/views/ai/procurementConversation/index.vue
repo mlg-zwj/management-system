@@ -51,6 +51,41 @@
           </div>
         </div>
       </section>
+      <section v-if="agentNotificationList.length" class="caigou-agent-notifications">
+        <div class="caigou-agent-notifications__head">
+          <div>
+            <strong>委外待办通知</strong>
+            <span>来自加工商回复</span>
+          </div>
+          <el-button link type="primary" @click="dismissAllNotifications">全部清除</el-button>
+        </div>
+        <div class="caigou-agent-notifications__list">
+          <div
+            v-for="notif in agentNotificationList"
+            :key="notif.id"
+            class="caigou-agent-notifications__item"
+          >
+            <div class="caigou-agent-notifications__content">
+              <div class="caigou-agent-notifications__title">
+                <span>{{ notif.title }}</span>
+                <el-tag size="small" type="success" effect="plain">{{ notif.supplierName || '' }}</el-tag>
+              </div>
+              <p>{{ notif.message || '' }}</p>
+            </div>
+            <div v-if="notif.payload?.uiActions?.length" class="caigou-agent-notifications__actions">
+              <el-button
+                v-for="(action, idx) in notif.payload.uiActions"
+                :key="idx"
+                size="small"
+                :type="action.riskLevel === 'medium' ? 'warning' : 'primary'"
+                @click="handleNotificationAction(notif, action)"
+              >
+                {{ action.title || action.label || '操作' }}
+              </el-button>
+            </div>
+          </div>
+        </div>
+      </section>
       <iframe
         ref="frameRef"
         :src="agentUrl"
@@ -69,6 +104,7 @@
           'agent-scheduling-view-dialog',
           { 'agent-scheduling-view-dialog--modal-only': schedulingViewDialog.modalOnly },
           { 'agent-scheduling-view-dialog--exception-report': schedulingViewDialog.variant === 'exception_report' },
+          { 'agent-scheduling-view-dialog--route-adjustment': schedulingViewDialog.variant === 'route_adjustment' },
         ]"
       >
         <iframe
@@ -78,6 +114,7 @@
             'agent-scheduling-view-frame',
             { 'agent-scheduling-view-frame--modal-only': schedulingViewDialog.modalOnly },
             { 'agent-scheduling-view-frame--exception-report': schedulingViewDialog.variant === 'exception_report' },
+            { 'agent-scheduling-view-frame--route-adjustment': schedulingViewDialog.variant === 'route_adjustment' },
             { 'agent-scheduling-view-frame--loading': schedulingViewDialog.loading },
           ]"
           :title="schedulingViewDialog.title"
@@ -362,7 +399,6 @@ import request from "@/utils/request";
 const route = useRoute();
 const router = useRouter();
 const frameRef = ref(null);
-const reloadNonce = ref(Date.now());
 
 function resolveCaiGouBaseUrl() {
   const configuredUrl = String(import.meta.env.VITE_CAIGOU_WEB_URL || "").trim();
@@ -904,6 +940,10 @@ const schedulingViewRoutes = {
     title: "紧急插单",
     path: "/scheduling-embed/urgent-order",
   },
+  route_adjustment: {
+    title: "工艺路线调整",
+    path: "/scheduling-embed/route-adjustment",
+  },
 };
 const roleActionList = computed(() => roleActionProfiles[roleResidentQuery.value.roleResident] || []);
 const pageTitle = computed(() => roleResidentQuery.value.roleTitle || "采购 AI 会话");
@@ -915,12 +955,12 @@ const showWarehouseNoticePanel = computed(() => roleResidentQuery.value.roleResi
 const agentUrl = computed(() => {
   const url = new URL(`${agentBaseUrl}/chat`);
   url.searchParams.set("embedded", "erp");
-  if (handoffTicket.value) {
-    url.searchParams.set("handoff", handoffTicket.value);
-  }
   appendRoleResidentQuery(url);
   appendSchedulingContextQuery(url);
-  url.searchParams.set("_reload", String(reloadNonce.value));
+  const token = getToken();
+  if (token) {
+    url.searchParams.set("erpToken", token);
+  }
   return url.toString();
 });
 
@@ -950,6 +990,8 @@ function buildDefaultAgentUrl() {
     return `http://127.0.0.1:${AGENT_DEFAULT_PORT}${AGENT_WEB_BASE_PATH}`;
   }
   const url = new URL(AGENT_WEB_BASE_PATH, window.location.origin);
+  url.pathname = "/ai/agent";
+
   url.search = "";
   url.hash = "";
   return url.toString();
@@ -1721,6 +1763,11 @@ function openAgentSchedulingView(payload) {
     openAgentUrgentOrderDialog(query);
     return;
   }
+  if (view === "route_adjustment") {
+    query.modal = query.modal || "route-adjustment";
+    query.modal_only = query.modal_only || "1";
+    query.autoOpen = query.autoOpen || "1";
+  }
   if (view === "gantt" || view === "machine_schedule") {
     query.readOnly = "1";
   }
@@ -1755,8 +1802,8 @@ function openAgentSchedulingView(payload) {
     title: String(payload.title || routeConfig.title),
     url: new URL(resolved.href, window.location.origin).toString(),
     variant: view,
-    width: view === "exception_report" ? "1260px" : "",
-    modalOnly: view === "outsource_batch" || view === "exception_report" || view === "urgent_order",
+    width: view === "route_adjustment" ? "min(1440px, 96vw)" : view === "exception_report" ? "1260px" : "",
+    modalOnly: view === "outsource_batch" || view === "exception_report" || view === "urgent_order" || view === "route_adjustment",
     loading: true,
   };
 }
@@ -1831,6 +1878,165 @@ function normalizeRouteQuery(value) {
   }
   return typeof value === "object" ? { ...value } : {};
 }
+
+const ERP_PAGE_OPEN_ACTION = "erp.page.open";
+const SUGGESTED_QUESTION_ACTION = "chat.suggested_question.send";
+const MATERIAL_SHIP_KEYWORDS = /(发料|原料发货|原料发出|物料发出|发原料|发物料)/;
+const PRODUCT_RECEIPT_KEYWORDS = /(成品收货|确认收货|到货确认)/;
+const OUTSOURCE_IN_CHAT_KEYWORDS =
+  /(决策|询价|查看报价|定标|选标|催单|催办|催一下|跟进|上报异常|报异常|登记异常|匹配加工商|帮我下单|下单给|有哪些异常|异常列表|打开.*页|去.*菜单)/;
+
+function shouldExecuteOutsourcePromptInChat(prompt = "") {
+  return OUTSOURCE_IN_CHAT_KEYWORDS.test(String(prompt || "").trim());
+}
+
+function normalizeOutsourceRoutePath(routePath = "") {
+  const path = String(routePath || "").trim();
+  if (!path) {
+    return "";
+  }
+  return path.replace(/^\/entrust\//, "/outsource/");
+}
+
+function buildOutsourceNavigateFromPrompt(prompt = "", payload = {}) {
+  const text = String(prompt || "").trim();
+  if (shouldExecuteOutsourcePromptInChat(text)) {
+    return null;
+  }
+  const orderId = payload.orderId || payload.order_id;
+  const projectNo = payload.projectNo || payload.project_no;
+  const eoMatch = text.match(/\b(EO|SO)-\d{10}-\d{4}\b/i);
+  const projectMatch = text.match(/\bE\d{2}-\d{4}\b/i);
+  const query = { from: "agent", autoOpen: "1" };
+  if (orderId) {
+    query.order_id = String(orderId);
+  } else if (eoMatch) {
+    query.orderNo = eoMatch[0];
+  } else if (projectMatch) {
+    query.projectNo = projectMatch[0];
+  }
+  if (MATERIAL_SHIP_KEYWORDS.test(text)) {
+    return {
+      actionType: ERP_PAGE_OPEN_ACTION,
+      routePath: "/outsource/material-ship",
+      routeQuery: query,
+    };
+  }
+  if (PRODUCT_RECEIPT_KEYWORDS.test(text)) {
+    return {
+      actionType: ERP_PAGE_OPEN_ACTION,
+      routePath: "/outsource/product-receipt",
+      routeQuery: query,
+    };
+  }
+  if (eoMatch || orderId) {
+    return {
+      actionType: ERP_PAGE_OPEN_ACTION,
+      routePath: "/outsource/order",
+      routeQuery: query,
+    };
+  }
+  return null;
+}
+
+function buildErpNavigateLocation(action = {}) {
+  const routePath = normalizeOutsourceRoutePath(action.routePath || action.route_path);
+  if (!routePath) {
+    return null;
+  }
+  const routeQuery = normalizeRouteQuery(action.routeQuery || action.route_query);
+  return {
+    path: routePath,
+    query: {
+      ...routeQuery,
+      t: Date.now(),
+    },
+  };
+}
+
+async function navigateFromAgentAction(action) {
+  const location = buildErpNavigateLocation(action);
+  if (!location) {
+    return false;
+  }
+  await router.push(location);
+  return true;
+}
+
+function deriveErpNavigateFromSuggestedAction(action = {}, notif = {}) {
+  if (action.actionType !== SUGGESTED_QUESTION_ACTION) {
+    return null;
+  }
+  const prompt = String(action.prompt || action.title || "").trim();
+  return buildOutsourceNavigateFromPrompt(prompt, notif?.payload || {});
+}
+
+function deriveErpNavigateFromNotification(notif = {}, action = {}) {
+  if (action?.actionType === SUGGESTED_QUESTION_ACTION) {
+    return deriveErpNavigateFromSuggestedAction(action, notif);
+  }
+  const routePath = normalizeOutsourceRoutePath(action.routePath || action.route_path);
+  if (routePath) {
+    return {
+      actionType: ERP_PAGE_OPEN_ACTION,
+      routePath,
+      routeQuery: normalizeRouteQuery(action.routeQuery || action.route_query),
+    };
+  }
+  const payload = notif.payload || {};
+  const title = String(action.title || "").trim();
+  const prompt = String(action.prompt || "").trim();
+  if (MATERIAL_SHIP_KEYWORDS.test(title) || MATERIAL_SHIP_KEYWORDS.test(prompt)) {
+    const routeQuery = { from: "agent", autoOpen: "1" };
+    const orderNo = String(payload.orderNo || payload.order_no || "").trim();
+    const orderId = payload.orderId || payload.order_id;
+    if (orderId) {
+      routeQuery.order_id = String(orderId);
+    } else if (orderNo) {
+      routeQuery.orderNo = orderNo;
+    }
+    return {
+      actionType: ERP_PAGE_OPEN_ACTION,
+      routePath: "/outsource/material-ship",
+      routeQuery,
+    };
+  }
+  const orderNo = String(payload.orderNo || payload.order_no || "").trim();
+  const orderId = payload.orderId || payload.order_id;
+  if (orderNo || orderId) {
+    const routeQuery = { from: "agent", autoOpen: "1" };
+    if (orderNo) {
+      routeQuery.orderNo = orderNo;
+    }
+    if (orderId) {
+      routeQuery.order_id = String(orderId);
+    }
+    return {
+      actionType: ERP_PAGE_OPEN_ACTION,
+      routePath: "/outsource/order",
+      routeQuery,
+    };
+  }
+  return deriveErpNavigateFromSuggestedAction(action, notif);
+}
+
+function handleAgentFrameMessage(event) {
+  const allowedOrigins = new Set([window.location.origin, caiGouOrigin.value].filter(Boolean));
+  if (!allowedOrigins.has(event.origin)) {
+    return;
+  }
+  const data = event?.data;
+  if (!data || typeof data !== "object") {
+    return;
+  }
+  if (data.type === "agent.erpNavigate") {
+    void navigateFromAgentAction(data);
+  }
+}
+
+onMounted(() => {
+  window.addEventListener("message", handleAgentFrameMessage);
+});
 
 function isSupplierDeliveryNotice(notice) {
   return String(notice.businessType || "") === "purchase_supplier_delivery";
@@ -1967,9 +2173,124 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener("message", handleAgentSchedulingRequest);
+  window.removeEventListener("message", handleAgentFrameMessage);
   stopHandoffTimer();
   stopWarehouseNoticeTimer();
+  stopAgentNotificationTimer();
 });
+
+// ---- Agent notification polling ----
+const agentNotificationList = ref([]);
+const agentNotificationSinceId = ref(0);
+let agentNotificationTimer = null;
+
+async function loadAgentNotifications() {
+  try {
+    const res = await request({
+      url: "/api/ai/agent-notification/list",
+      method: "get",
+      params: { since_id: agentNotificationSinceId.value, limit: 20 },
+    });
+    if (res.code !== 200 || !Array.isArray(res.data) || !res.data.length) {
+      return;
+    }
+    const knownIds = new Set(agentNotificationList.value.map((item) => item.id));
+    const fresh = res.data.filter((item) => item?.id && !knownIds.has(item.id));
+    if (!fresh.length) {
+      agentNotificationSinceId.value = Math.max(
+        agentNotificationSinceId.value,
+        res.data[res.data.length - 1].id,
+      );
+      return;
+    }
+    agentNotificationList.value = [...agentNotificationList.value, ...fresh].slice(-20);
+    agentNotificationSinceId.value = fresh[fresh.length - 1].id;
+  } catch (e) {
+    // 静默失败，不打断用户
+  }
+}
+
+function startAgentNotificationTimer() {
+  stopAgentNotificationTimer();
+  loadAgentNotifications();
+  agentNotificationTimer = window.setInterval(() => {
+    loadAgentNotifications();
+  }, 10000);
+}
+
+function stopAgentNotificationTimer() {
+  if (agentNotificationTimer) {
+    window.clearInterval(agentNotificationTimer);
+    agentNotificationTimer = null;
+  }
+}
+
+function dismissAllNotifications() {
+  agentNotificationList.value = [];
+  request({
+    url: "/api/ai/agent-notification/read-all",
+    method: "post",
+  }).catch(() => {});
+}
+
+async function handleNotificationAction(notif, action) {
+  // 标记已读
+  request({
+    url: `/api/ai/agent-notification/${notif.id}/read`,
+    method: "post",
+  }).catch(() => {});
+  // 从列表中移除
+  agentNotificationList.value = agentNotificationList.value.filter((n) => n.id !== notif.id);
+
+  if (action?.actionType === ERP_PAGE_OPEN_ACTION) {
+    await navigateFromAgentAction(action);
+    return;
+  }
+
+  const derivedNavigate = deriveErpNavigateFromNotification(notif, action);
+  if (derivedNavigate) {
+    await navigateFromAgentAction(derivedNavigate);
+    return;
+  }
+
+  const targetWindow = frameRef.value?.contentWindow;
+  if (targetWindow) {
+    const { roleResident, roleLabel, roleTitle } = roleResidentQuery.value;
+    targetWindow.postMessage(
+      {
+        type: "agent.focusConversation",
+        notificationId: notif.id,
+        messageId: action?.messageId || `assistant:agent-notify:${notif.id}`,
+        prompt: action?.prompt || "",
+        roleKey: roleResident,
+        roleLabel,
+        roleTitle,
+      },
+      caiGouOrigin.value || window.location.origin,
+    );
+  }
+}
+
+// 只有采购人员/采购主管/委外主管角色才轮询通知
+const shouldPollNotifications = computed(() => {
+  const role = roleResidentQuery.value.roleResident;
+  return ["purchase_user", "purchase_manager", "outsource_manager", "processor"].includes(role);
+});
+
+watch(
+  shouldPollNotifications,
+  (enabled) => {
+    if (enabled) {
+      agentNotificationSinceId.value = 0;
+      startAgentNotificationTimer();
+    } else {
+      stopAgentNotificationTimer();
+      agentNotificationList.value = [];
+      agentNotificationSinceId.value = 0;
+    }
+  },
+  { immediate: true },
+);
 </script>
 
 <style scoped>
@@ -2057,6 +2378,24 @@ onBeforeUnmount(() => {
   background: transparent;
 }
 
+:global(.agent-scheduling-view-dialog--route-adjustment) {
+  margin: 2vh auto 0 !important;
+  overflow: hidden;
+  border-radius: 14px !important;
+  background: #fff !important;
+  box-shadow: 0 22px 56px rgba(15, 23, 42, 0.22) !important;
+}
+
+:global(.agent-scheduling-view-dialog--route-adjustment .el-dialog__header) {
+  display: none !important;
+}
+
+:global(.agent-scheduling-view-dialog--route-adjustment .el-dialog__body) {
+  height: min(900px, 94vh);
+  padding: 0;
+  background: #fff;
+}
+
 .agent-scheduling-view-frame {
   display: block;
   width: 100%;
@@ -2072,6 +2411,10 @@ onBeforeUnmount(() => {
 
 .agent-scheduling-view-frame--exception-report {
   background: transparent;
+}
+
+.agent-scheduling-view-frame--route-adjustment {
+  background: #fff;
 }
 
 .agent-scheduling-view-frame--loading {
@@ -2439,5 +2782,78 @@ onBeforeUnmount(() => {
     width: 100%;
     justify-content: flex-start;
   }
+}
+
+/* Agent notification panel */
+.caigou-agent-notifications {
+  padding: 12px 16px;
+  background: #f0f9ff;
+  border-bottom: 1px solid #d0e8ff;
+}
+
+.caigou-agent-notifications__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.caigou-agent-notifications__head strong {
+  font-size: 14px;
+  color: #303133;
+}
+
+.caigou-agent-notifications__head span {
+  font-size: 12px;
+  color: #909399;
+  margin-left: 8px;
+}
+
+.caigou-agent-notifications__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.caigou-agent-notifications__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  background: #fff;
+  border-radius: 6px;
+  border: 1px solid #e1f0ff;
+}
+
+.caigou-agent-notifications__content {
+  flex: 1;
+  min-width: 0;
+}
+
+.caigou-agent-notifications__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.caigou-agent-notifications__title span {
+  font-weight: 600;
+  font-size: 13px;
+  color: #303133;
+}
+
+.caigou-agent-notifications__content p {
+  margin: 0;
+  font-size: 12px;
+  color: #606266;
+  line-height: 1.4;
+}
+
+.caigou-agent-notifications__actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
 }
 </style>

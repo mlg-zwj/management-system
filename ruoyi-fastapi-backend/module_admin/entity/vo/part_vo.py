@@ -34,7 +34,7 @@ class PartModel(BaseModel):
     height: Decimal | None = Field(default=None, description='高度(mm)')
     quantity: int | None = Field(default=None, description='需求数量')
     completed_quantity: int | None = Field(default=None, description='已完成数量')
-    status: str | None = Field(default=None, description='状态：pending/machining/completed')
+    status: str | None = Field(default=None, description='状态：pending/machining/outsourcing/completed')
     import_status: str | None = Field(default=None, description='导入状态')
     last_import_task_id: str | None = Field(default=None, description='最近导入任务ID')
     last_import_error: str | None = Field(default=None, description='最近导入错误')
@@ -77,6 +77,16 @@ class PartMoldExportModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
     mold_id: int = Field(description='模具 ID')
+
+
+class PartOutsourceBatchLaunchModel(BaseModel):
+    """
+    批量发起零件委外模型
+    """
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    part_ids: list[int] = Field(default_factory=list, description='需要发起委外的零件 ID 列表')
 
 
 class DeletePartModel(BaseModel):

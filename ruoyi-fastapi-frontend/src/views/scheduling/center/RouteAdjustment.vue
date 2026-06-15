@@ -1,5 +1,5 @@
 ﻿<template>
-  <div class="route-adjust-page">
+  <div class="route-adjust-page" :class="{ 'route-adjust-page--agent-modal': isAgentModalOnly }">
     <a-card :bordered="false" class="toolbar-card">
       <div class="toolbar">
         <div class="toolbar-left">
@@ -93,16 +93,17 @@
         </template>
       </a-card>
 
-      <a-spin :spinning="detailLoading || previewLoading || applyLoading" class="detail-spin">
-        <div class="detail-panel">
-          <a-empty
-            v-if="!selectedWorkId && !needsInit"
-            class="detail-empty"
-            description="请选择左侧工单查看并调整工艺路线"
-          />
+      <div class="detail-column">
+        <a-spin :spinning="detailLoading || previewLoading || applyLoading" class="detail-spin">
+          <div class="detail-panel">
+            <a-empty
+              v-if="!selectedWorkId && !needsInit"
+              class="detail-empty"
+              description="请选择左侧工单查看并调整工艺路线"
+            />
 
-          <template v-else-if="detail">
-            <a-card :bordered="false" class="summary-card">
+            <template v-else-if="detail">
+              <a-card :bordered="false" class="summary-card">
               <div class="summary-header">
                 <div>
                   <div class="summary-title">{{ detail.work_order?.work_id || selectedWorkId }}</div>
@@ -429,9 +430,10 @@
                 </template>
               </a-table>
             </a-card>
-          </template>
-        </div>
-      </a-spin>
+            </template>
+          </div>
+        </a-spin>
+      </div>
     </div>
   </div>
 </template>
@@ -494,6 +496,7 @@ const historyRows = ref([])
 const preview = ref(null)
 const requestedWorkId = computed(() => normalizeQueryValue(route.query.work_id) || '')
 const requestedOrderId = computed(() => normalizeQueryValue(route.query.order) || '')
+const isAgentModalOnly = computed(() => normalizeQueryValue(route.query.fromAgent) === '1' && normalizeQueryValue(route.query.modal_only) === '1')
 const effectiveListQuery = computed(() => query.value || '')
 
 const pagination = reactive({
@@ -1025,7 +1028,11 @@ async function loadWorkOrders({ keepSelection = true } = {}) {
       hasRequested
         ? requestedWorkId.value
         : exactQueryMatch?.work_id ||
-          (keepSelection && hasSelected ? selectedWorkId.value : workOrders.value[0]?.work_id || '')
+          (keepSelection && hasSelected
+            ? selectedWorkId.value
+            : isAgentModalOnly.value
+              ? ''
+              : workOrders.value[0]?.work_id || '')
 
     if (nextWorkId && nextWorkId !== selectedWorkId.value) {
       await selectWorkOrder(nextWorkId, { syncRoute: false })
@@ -1558,6 +1565,218 @@ watch(
 .cell-sub {
   color: #8c8c8c;
   font-size: 12px;
+}
+
+.route-adjust-page--agent-modal {
+  height: 100vh;
+  gap: 10px;
+  overflow: hidden;
+  padding: 12px;
+  background: #fff;
+
+  .toolbar-card,
+  .list-card,
+  .summary-card,
+  .steps-card,
+  .form-card,
+  .preview-card,
+  .history-card {
+    border-radius: 12px;
+    box-shadow: 0 14px 36px rgba(15, 23, 42, 0.12);
+  }
+
+  .toolbar-card {
+    flex: 0 0 auto;
+  }
+
+  .toolbar-card :deep(.ant-card-body) {
+    padding: 16px 18px;
+  }
+
+  .toolbar {
+    align-items: center;
+  }
+
+  .toolbar-left {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .toolbar-left > div {
+    min-width: 0;
+  }
+
+  .page-title {
+    font-size: 18px;
+  }
+
+  .page-subtitle {
+    display: none;
+  }
+
+  .toolbar-left :deep(.ant-space) {
+    display: none;
+  }
+
+  .toolbar-right {
+    flex: 0 0 auto;
+    justify-content: flex-end;
+  }
+
+  .toolbar-right :deep(.ant-input-search) {
+    width: 240px !important;
+  }
+
+  .content-grid {
+    flex: 1 1 auto;
+    height: 0;
+    grid-template-columns: 300px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    align-items: stretch;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .detail-column {
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    overflow-x: hidden;
+    overflow-y: auto;
+    border-radius: 12px;
+    background: #fff;
+    box-shadow: 0 14px 36px rgba(15, 23, 42, 0.12);
+  }
+
+  .detail-spin {
+    display: block;
+    min-height: 100%;
+    overflow: visible;
+    border-radius: 12px;
+    background: #fff;
+  }
+
+  .detail-spin :deep(.ant-spin-container) {
+    display: block;
+    min-height: 0;
+    height: auto;
+    overflow: visible;
+    background: #fff;
+  }
+
+  .list-card,
+  .detail-column,
+  .detail-spin,
+  .detail-spin :deep(.ant-spin-container),
+  .detail-panel {
+    min-height: 0;
+  }
+
+  .list-card,
+  .detail-column {
+    height: 100%;
+  }
+
+  .list-card {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .list-card :deep(.ant-card-head) {
+    flex: 0 0 auto;
+    min-height: 48px;
+  }
+
+  .list-card :deep(.ant-card-body) {
+    display: flex;
+    flex: 1 1 auto;
+    height: 0;
+    min-height: 0;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 12px;
+  }
+
+  .order-list {
+    flex: 1 1 auto;
+    height: 0;
+    min-height: 0;
+    max-height: none;
+    overflow-y: auto;
+  }
+
+  .list-pagination {
+    flex: 0 0 auto;
+    margin-top: 8px;
+    justify-content: flex-start;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  .list-pagination :deep(.ant-pagination) {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 0;
+  }
+
+  .list-pagination :deep(.ant-pagination-total-text) {
+    flex: 0 0 auto;
+    margin-inline-end: 4px;
+  }
+
+  .list-pagination :deep(.ant-pagination-prev),
+  .list-pagination :deep(.ant-pagination-next),
+  .list-pagination :deep(.ant-pagination-item) {
+    min-width: 22px;
+    margin-inline-end: 2px;
+  }
+
+  .list-pagination :deep(.ant-pagination-options) {
+    flex: 0 0 auto;
+    margin-inline-start: 4px;
+  }
+
+  .list-pagination :deep(.ant-select) {
+    width: 76px;
+  }
+
+  .order-item {
+    padding: 10px;
+    border-radius: 10px;
+  }
+
+  .detail-panel {
+    width: 100%;
+    height: auto;
+    min-height: 100%;
+    overflow: visible;
+    padding-right: 4px;
+    background: #fff;
+  }
+
+  .detail-empty {
+    min-height: 100%;
+    border: 1px solid #eef2f7;
+  }
+
+  .summary-card :deep(.ant-card-body),
+  .steps-card :deep(.ant-card-body),
+  .form-card :deep(.ant-card-body),
+  .preview-card :deep(.ant-card-body),
+  .history-card :deep(.ant-card-body) {
+    padding: 14px;
+  }
+
+  .summary-title {
+    font-size: 18px;
+  }
+
+  .editor-grid {
+    grid-template-columns: 320px minmax(0, 1fr);
+  }
 }
 
 @media (max-width: 1280px) {

@@ -22,26 +22,26 @@
       </el-form-item>
     </el-form>
 
-    <el-table v-loading="loading" :data="applicationList">
-      <el-table-column label="标题" prop="title" show-overflow-tooltip />
-      <el-table-column label="流程名称" prop="processName" width="150" />
-      <el-table-column label="业务类型" prop="businessType" width="120">
+    <el-table class="workflow-application-table" v-loading="loading" :data="applicationList" style="width: 100%">
+      <el-table-column label="标题" prop="displayTitle" min-width="240" show-overflow-tooltip />
+      <el-table-column label="流程名称" prop="processName" min-width="150" />
+      <el-table-column label="业务类型" prop="businessType" min-width="130">
         <template #default="scope">
           <dict-tag :options="business_type_options" :value="scope.row.businessType" />
         </template>
       </el-table-column>
-      <el-table-column label="业务单号" prop="businessNo" width="150" />
-      <el-table-column label="当前节点" prop="currentNodeName" width="120" />
-      <el-table-column label="状态" prop="status" width="100">
+      <el-table-column label="业务单号" prop="businessNo" min-width="170" />
+      <el-table-column label="当前节点" prop="currentNodeName" min-width="140" />
+      <el-table-column label="状态" prop="status" min-width="110">
         <template #default="scope">
           <el-tag :type="getStatusType(scope.row.status)">
             {{ getStatusLabel(scope.row.status) }}
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="发起时间" prop="startTime" width="180" />
-      <el-table-column label="结束时间" prop="endTime" width="180" />
-      <el-table-column label="操作" align="center" width="150">
+      <el-table-column label="发起时间" prop="startTimeText" min-width="170" />
+      <el-table-column label="结束时间" prop="endTimeText" min-width="170" />
+      <el-table-column label="操作" align="center" min-width="150">
         <template #default="scope">
           <el-button link type="primary" icon="View" @click="handleView(scope.row)">查看</el-button>
           <el-button link type="danger" icon="Close" @click="handleCancel(scope.row)" v-if="scope.row.status === 'pending'">撤销</el-button>
@@ -62,15 +62,15 @@
           </el-tag>
         </el-descriptions-item>
         <el-descriptions-item label="发起人">{{ instanceDetail.instance?.initiatorName }}</el-descriptions-item>
-        <el-descriptions-item label="发起时间">{{ instanceDetail.instance?.startTime }}</el-descriptions-item>
-        <el-descriptions-item label="结束时间" v-if="instanceDetail.instance?.endTime">{{ instanceDetail.instance?.endTime }}</el-descriptions-item>
+        <el-descriptions-item label="发起时间">{{ formatDateTimeMinute(instanceDetail.instance?.startTime) }}</el-descriptions-item>
+        <el-descriptions-item label="结束时间" v-if="instanceDetail.instance?.endTime">{{ formatDateTimeMinute(instanceDetail.instance?.endTime) }}</el-descriptions-item>
       </el-descriptions>
       <el-divider content-position="left">审批记录</el-divider>
       <el-timeline>
         <el-timeline-item
           v-for="record in instanceDetail.records"
           :key="record.id"
-          :timestamp="record.actionTime"
+          :timestamp="formatDateTimeMinute(record.actionTime)"
           placement="top"
         >
           <el-card>
@@ -88,6 +88,7 @@
 <script setup>
 import { getMyApplicationList, cancelProcess, getProcessInstanceDetail } from '@/api/workflow';
 import useMessageStore from '@/store/modules/message';
+import { parseTime } from '@/utils/ruoyi';
 
 const { proxy } = getCurrentInstance();
 const messageStore = useMessageStore();
@@ -114,22 +115,12 @@ const business_type_options = [
   { label: '设变申请', value: 'design_change' }
 ];
 
-async function refreshApplicationPendingCount() {
-  try {
-    const response = await getMyApplicationList({ pageNum: 1, pageSize: 1, status: 'pending' });
-    messageStore.setApplicationPending(response.total);
-  } catch (error) {
-    // Keep the current badge value if the count endpoint is temporarily unavailable.
-  }
-}
-
 async function getList() {
   loading.value = true;
   try {
     const response = await getMyApplicationList(queryParams.value);
-    applicationList.value = response.rows;
+    applicationList.value = (response.rows || []).map(formatApplicationRow);
     total.value = response.total;
-    await refreshApplicationPendingCount();
   } finally {
     loading.value = false;
   }
@@ -160,6 +151,36 @@ function handleCancel(row) {
     await messageStore.fetchManagementCounts();
     proxy.$modal.msgSuccess('撤销成功');
   }).catch(() => {});
+}
+
+function formatApplicationRow(row) {
+  return {
+    ...row,
+    displayTitle: formatApplicationTitle(row.title),
+    startTimeText: formatDateTimeMinute(row.startTime),
+    endTimeText: formatDateTimeMinute(row.endTime)
+  };
+}
+
+function formatApplicationTitle(title) {
+  const text = String(title || '').trim();
+  if (!text) return '-';
+
+  const titleMappings = [
+    { pattern: /^(.+?)\s+design upload purchase request$/i, suffix: '设计上传采购申请' },
+    { pattern: /^(.+?)\s+design change purchase request$/i, suffix: '设变采购申请' }
+  ];
+  for (const item of titleMappings) {
+    const match = text.match(item.pattern);
+    if (match) {
+      return `${match[1]} ${item.suffix}`;
+    }
+  }
+  return text;
+}
+
+function formatDateTimeMinute(value) {
+  return parseTime(value, '{y}-{m}-{d} {h}:{i}') || '-';
 }
 
 function getStatusType(status) {
@@ -195,3 +216,9 @@ function getActionLabel(action) {
 
 getList();
 </script>
+
+<style scoped>
+.workflow-application-table :deep(.el-table__cell) {
+  white-space: nowrap;
+}
+</style>

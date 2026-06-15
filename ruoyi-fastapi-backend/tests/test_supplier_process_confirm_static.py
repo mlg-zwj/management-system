@@ -57,6 +57,21 @@ class SupplierProcessConfirmStaticTestCase(unittest.TestCase):
         self.assertIn('PurchaseDirectDelivery.supplier_delivery_time.is_(None)', content)
         self.assertIn('委外撤单，采购直送改送本公司仓库', content)
 
+    def test_service_creates_targeted_process_confirm_notices(self):
+        content = (
+            BACKEND_ROOT
+            / 'module_admin'
+            / 'service'
+            / 'supplier_process_confirm_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('MessageCenterService.create_targeted_business_notice', content)
+        self.assertIn('NotificationRecipientService.resolve_supplier_partner_user_ids', content)
+        self.assertIn('NotificationRecipientService.resolve_processor_partner_user_ids', content)
+        self.assertIn('recipient_user_ids=recipient_ids', content)
+        self.assertIn("business_type='supplier_process_confirm'", content)
+        self.assertIn("route_path='/supplier/processConfirm/index'", content)
+
     def test_supplier_order_list_exposes_pending_cancel_confirm(self):
         content = (
             BACKEND_ROOT

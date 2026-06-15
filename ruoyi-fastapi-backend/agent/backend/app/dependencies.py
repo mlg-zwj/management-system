@@ -18,7 +18,7 @@ from backend.app.auth_db.session import auth_session_factory
 from backend.app.config.settings import get_settings
 from backend.app.db.session import async_session_factory
 from backend.app.erp_handoff import verify_erp_handoff
-from backend.app.erp_identity import primary_role_resident_key, role_resident_profile
+from backend.app.erp_identity import primary_role_resident_key, role_resident_profile, user_can_access_role_resident
 from backend.app.events import event_bus
 from backend.app.llm import DeepSeekLLM, LLMAdapter, LocalQwenLLM, MockLLM
 from backend.app.services import (
@@ -257,12 +257,22 @@ async def require_session_owner(
                 return snapshot
             if erp_user.is_supplier:
                 raise HTTPException(status_code=404, detail="SESSION_NOT_FOUND")
-            if role_resident_key == erp_user.role_resident_key:
+            if user_can_access_role_resident(
+                role_resident_key,
+                role_keys=erp_user.role_keys,
+                permissions=erp_user.permissions,
+                scope_type=erp_user.scope_type,
+                is_admin=False,
+                is_supplier=erp_user.is_supplier,
+            ):
                 return snapshot
         elif current_user is not None:
             if current_user.role == "admin":
                 return snapshot
-            if role_resident_key == _role_resident_key_for_auth_user(current_user):
+            if user_can_access_role_resident(
+                role_resident_key,
+                current_auth_role=current_user.role,
+            ):
                 return snapshot
     if snapshot.user_id != user.id:
         raise HTTPException(status_code=404, detail="SESSION_NOT_FOUND")

@@ -29,6 +29,11 @@ export type UIAction = {
   title?: string | null;
   description?: string | null;
   actionType?: string | null;
+  prompt?: string | null;
+  routePath?: string | null;
+  routeQuery?: Record<string, unknown> | null;
+  messageId?: string | null;
+  notificationId?: number | null;
   riskLevel?: string | null;
 };
 
@@ -314,12 +319,57 @@ function UIActionList({ actions }: { actions: UIAction[] }) {
   }
   return (
     <div className="ai-action-list">
-      {actions.map((action, index) => (
-        <div className="ai-action-chip" data-risk={action.riskLevel ?? "low"} key={action.id ?? index}>
-          <ListChecks size={15} />
-          <div>
-            <strong>{action.title ?? action.label ?? action.actionType ?? "待处理动作"}</strong>
-            {action.description ? <span>{action.description}</span> : null}
+      {regularActions.map((action, index) => {
+        const content = (
+          <>
+            <ListChecks size={15} />
+            <div>
+              <strong>{action.title ?? action.label ?? action.actionType ?? "待处理动作"}</strong>
+              {action.description ? <span>{action.description}</span> : null}
+            </div>
+          </>
+        );
+        const isSuggestedQuestion =
+          action.actionType === "chat.suggested_question.send" && Boolean(action.prompt);
+        const isErpNavigate =
+          action.actionType === "erp.page.open" && Boolean(action.routePath);
+        const isConversationFocus = action.actionType === "agent.conversation.focus";
+
+        return isSuggestedQuestion || isErpNavigate || isConversationFocus ? (
+          <button
+            className="ai-action-chip"
+            data-risk={action.riskLevel ?? "low"}
+            key={action.id ?? index}
+            type="button"
+            onClick={() => onActionClick?.(action)}
+          >
+            {content}
+          </button>
+        ) : (
+          <div className="ai-action-chip" data-risk={action.riskLevel ?? "low"} key={action.id ?? index}>
+            {content}
+          </div>
+        );
+      })}
+      {suggestedActions.length ? (
+        <div className="ai-suggested-question-panel">
+          <div className="ai-suggested-question-title">
+            <ListChecks size={14} />
+            <span>下一步建议</span>
+          </div>
+          <div className="ai-suggested-question-list">
+            {suggestedActions.map((action, index) => (
+              <button
+                className="ai-suggested-question-chip"
+                data-risk={action.riskLevel ?? "low"}
+                key={action.id ?? index}
+                title={action.prompt ?? action.description ?? action.title ?? undefined}
+                type="button"
+                onClick={() => onActionClick?.(action)}
+              >
+                {action.title ?? action.label ?? action.prompt ?? "继续追问"}
+              </button>
+            ))}
           </div>
         </div>
       ))}
@@ -338,6 +388,51 @@ function displayCellValue(value: unknown, key?: string) {
     return String(value);
   }
   return JSON.stringify(value);
+}
+
+function MultiValueCell({ items }: { items: string[] }) {
+  const [open, setOpen] = useState(false);
+  if (items.length <= 1) {
+    return <>{items[0] ?? "-"}</>;
+  }
+  return (
+    <div className="ai-multi-value-cell">
+      <button
+        type="button"
+        className={"ai-multi-value-trigger" + (open ? " is-open" : "")}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <span className="ai-multi-value-first">{items[0]}</span>
+        <span className="ai-multi-value-badge">+{items.length - 1}</span>
+        <ChevronDown size={12} className="ai-multi-value-chevron" />
+      </button>
+      {open ? (
+        <div className="ai-multi-value-dropdown" role="list">
+          {items.map((item, index) => (
+            <div key={index} className="ai-multi-value-item" role="listitem">
+              {item}
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function TableCellValue({ value, keyName }: { value: unknown; keyName?: string }) {
+  if (Array.isArray(value)) {
+    const items = value
+      .map((v) => (v === null || v === undefined ? "" : String(v).trim()))
+      .filter((v) => v !== "");
+    if (items.length === 0) {
+      return <>-</>;
+    }
+    if (items.length === 1) {
+      return <>{items[0]}</>;
+    }
+    return <MultiValueCell items={items} />;
+  }
+  return <>{displayCellValue(value, keyName)}</>;
 }
 
 function columnKey(column: MessageWidgetColumn, index: number) {
@@ -573,45 +668,18 @@ function DataWidgetSection({ section, widgetType }: { section: MessageWidgetSect
               </tr>
             </thead>
             <tbody>
-              {visibleRows.map(({ row, rowKey, depth, hasChildren }, rowIndex) => {
-                const isExpanded = expandedRowKeys.has(rowKey);
-                return (
-                  <tr
-                    data-tree-expanded={treeEnabled && hasChildren ? String(isExpanded) : undefined}
-                    data-tree-level={treeEnabled ? depth : undefined}
-                    key={treeEnabled ? rowKey : rowIndex}
-                  >
-                    {columns.map((column, columnIndex) => {
-                      const key = columnKey(column, columnIndex);
-                      if (treeEnabled && columnIndex === 0) {
-                        const label = treeRowLabel(row, columns);
-                        const title = isExpanded ? `收起 ${label}` : `展开 ${label}`;
-                        return (
-                          <td data-column-key={key} key={key}>
-                            <div className="ai-data-tree-cell" style={{ paddingLeft: `${depth * 18}px` }}>
-                              {hasChildren ? (
-                                <button
-                                  aria-label={title}
-                                  className="ai-data-tree-toggle"
-                                  title={title}
-                                  type="button"
-                                  onClick={() => toggleTreeRow(rowKey)}
-                                >
-                                  {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                                </button>
-                              ) : (
-                                <span aria-hidden="true" className="ai-data-tree-spacer" />
-                              )}
-                              <span className="ai-data-tree-value">{displayCellValue(row[key], key)}</span>
-                            </div>
-                          </td>
-                        );
-                      }
-                      return <td data-column-key={key} key={key}>{displayCellValue(row[key], key)}</td>;
-                    })}
-                  </tr>
-                );
-              })}
+              {rows.map((row, rowIndex) => (
+                <tr key={rowIndex}>
+                  {columns.map((column, columnIndex) => {
+                    const key = columnKey(column, columnIndex);
+                    return (
+                      <td data-column-key={key} key={key}>
+                        <TableCellValue value={row[key]} keyName={key} />
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>

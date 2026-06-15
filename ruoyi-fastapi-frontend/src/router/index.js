@@ -276,6 +276,13 @@ export const constantRoutes = [
     meta: { title: '紧急插单', noCache: true }
   },
   {
+    path: '/scheduling-embed/route-adjustment',
+    component: () => import('@/views/scheduling/center/RouteAdjustment.vue'),
+    name: 'SchedulingRouteAdjustmentEmbed',
+    hidden: true,
+    meta: { title: '工艺路线调整', noCache: true }
+  },
+  {
     path: '/scheduling',
     component: Layout,
     hidden: true,
@@ -375,6 +382,81 @@ export const constantRoutes = [
         component: () => import('@/views/scheduling/assets/ToolingCenter.vue'),
         name: 'SchedulingToolingFallback',
         meta: { title: '刀具中心', activeMenu: '/scheduling/resource/tooling' }
+      }
+    ]
+  },
+  {
+    path: '/supplier/order',
+    redirect: to => ({ path: '/supplier/order/index', query: to.query }),
+    component: Layout,
+    hidden: true,
+    permissions: ['supplier:purchaseOrder:list'],
+    children: [
+      {
+        path: 'index',
+        component: () => import('@/views/supplier/order/index.vue'),
+        name: 'SupplierOrder',
+        meta: { title: '供应商采购订单', activeMenu: '/supplier/order' }
+      }
+    ]
+  },
+  {
+    path: '/supplier/delivery',
+    redirect: to => ({ path: '/supplier/delivery/index', query: to.query }),
+    component: Layout,
+    hidden: true,
+    permissions: ['supplier:delivery:list'],
+    children: [
+      {
+        path: 'index',
+        component: () => import('@/views/supplier/delivery/index.vue'),
+        name: 'SupplierDelivery',
+        meta: { title: '供应商发货管理', activeMenu: '/supplier/delivery' }
+      }
+    ]
+  },
+  {
+    path: '/supplier/deliveryException',
+    redirect: to => ({ path: '/supplier/deliveryException/index', query: to.query }),
+    component: Layout,
+    hidden: true,
+    permissions: ['supplier:delivery:list'],
+    children: [
+      {
+        path: 'index',
+        component: () => import('@/views/supplier/deliveryException/index.vue'),
+        name: 'SupplierDeliveryException',
+        meta: { title: '供应商发货异常', activeMenu: '/supplier/deliveryException' }
+      }
+    ]
+  },
+  {
+    path: '/supplier/inbound',
+    redirect: to => ({ path: '/supplier/inbound/index', query: to.query }),
+    component: Layout,
+    hidden: true,
+    permissions: ['supplier:inbound:list'],
+    children: [
+      {
+        path: 'index',
+        component: () => import('@/views/supplier/inbound/index.vue'),
+        name: 'SupplierInbound',
+        meta: { title: '供应商入库记录', activeMenu: '/supplier/inbound' }
+      }
+    ]
+  },
+  {
+    path: '/supplier/processConfirm',
+    redirect: to => ({ path: '/supplier/processConfirm/index', query: to.query }),
+    component: Layout,
+    hidden: true,
+    permissions: ['supplier:processConfirm:list'],
+    children: [
+      {
+        path: 'index',
+        component: () => import('@/views/supplier/processConfirm/index.vue'),
+        name: 'SupplierProcessConfirm',
+        meta: { title: '供应商加工确认', activeMenu: '/supplier/processConfirm' }
       }
     ]
   }
@@ -627,6 +709,20 @@ export const dynamicRoutes = [
         meta: { title: '模具委外项目', activeMenu: '/entrust/project' }
       }
     ]
+  },
+  {
+    path: '/entrust/order',
+    redirect: to => ({
+      path: '/outsource/order',
+      query: to.query,
+    }),
+  },
+  {
+    path: '/entrust/inquiry',
+    redirect: to => ({
+      path: '/outsource/inquiry',
+      query: to.query,
+    }),
   },
   {
     path: '/purchase/split-workbench',

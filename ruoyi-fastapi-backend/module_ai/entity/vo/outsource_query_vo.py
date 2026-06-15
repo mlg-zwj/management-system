@@ -9,6 +9,7 @@ OutsourceAiQueryIntent = Literal[
     'list_batches',
     'batch_detail',
     'list_pending_projects',
+    'list_projects',
     'list_match_suppliers',
     'list_mold_outsource',
 ]

@@ -9,6 +9,8 @@
     </template>
 
     <div class="right-menu">
+      <todo-bell v-if="appStore.device !== 'mobile'" class="right-menu-item" />
+
       <template v-if="appStore.device !== 'mobile'">
         <header-search id="header-search" class="right-menu-item" />
 
@@ -59,6 +61,7 @@ import Hamburger from '@/components/Hamburger'
 import Screenfull from '@/components/Screenfull'
 import SizeSelect from '@/components/SizeSelect'
 import HeaderSearch from '@/components/HeaderSearch'
+import TodoBell from './TodoBell.vue'
 import RuoYiGit from '@/components/RuoYi/Git'
 import RuoYiDoc from '@/components/RuoYi/Doc'
 import useAppStore from '@/store/modules/app'
