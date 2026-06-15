@@ -118,6 +118,15 @@ def test_warehouse_list_result_is_fixed_and_read_only() -> None:
     assert result["request"]["readOnly"] is True
 
 
+def test_agent_fallback_routes_view_warehouse_to_warehouse_list() -> None:
+    service = object.__new__(AgentService)
+
+    decision = service._fallback_skill_route("查看仓库", reason="test")
+
+    assert decision.skill_name == "warehouse_query"
+    assert decision.payload == {"intent": "list_warehouses", "warehouseName": "", "moldNo": ""}
+
+
 def test_build_warehouse_part_request_for_scrap_without_mold() -> None:
     payload = build_warehouse_query_request(
         question="闲置库有什么",
@@ -196,11 +205,14 @@ def test_agent_fallback_routes_warehouse_mold_list() -> None:
 
     decision = service._fallback_skill_route("半成品库有哪些模具号", reason="test")
     material_decision = service._fallback_skill_route("物料库有什么", reason="test")
+    bare_material_decision = service._fallback_skill_route("物料库", reason="test")
 
     assert decision.skill_name == "warehouse_query"
     assert decision.payload == {"intent": "list_molds", "warehouseName": "半成品库", "moldNo": ""}
     assert material_decision.skill_name == "warehouse_query"
     assert material_decision.payload == {"intent": "list_molds", "warehouseName": "物料库", "moldNo": ""}
+    assert bare_material_decision.skill_name == "warehouse_query"
+    assert bare_material_decision.payload == {"intent": "list_molds", "warehouseName": "物料库", "moldNo": ""}
 
 
 def test_agent_fallback_routes_find_mold_warehouses_without_warehouse() -> None:
@@ -362,6 +374,93 @@ def test_material_warehouse_generic_query_lists_molds(monkeypatch: Any) -> None:
     assert response.decision == "warehouse.query.list_molds"
     assistant_payload = _assistant_payloads(event_bus)[-1]
     assert assistant_payload["widgets"][0]["sections"][0]["rows"][0]["moldNo"] == "M250238-P4"
+
+
+def test_disallowed_llm_scheduling_tool_falls_back_to_warehouse_query(monkeypatch: Any) -> None:
+    snapshot = _warehouse_snapshot()
+    event_bus = _FakeEventBus()
+    service = AgentService(
+        _FakeSessionState(snapshot),
+        event_bus,
+        llm=MockLLM(
+            response=LLMResponse(
+                raw_output="{}",
+                parsed_text=None,
+                tool_calls=[
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": "scheduling_query",
+                            "arguments": '{"intent":"list_orders","query":"物料库","filters":{}}',
+                        },
+                    }
+                ],
+                finish_reason="tool_calls",
+            )
+        ),
+    )
+    captured: dict[str, Any] = {}
+
+    def fake_run(**kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        return {
+            "status": "ok",
+            "intent": "list_molds",
+            "warehouseName": kwargs["warehouse_name"],
+            "moldNos": ["M250238-P4"],
+            "columns": [{"key": "moldNo", "label": "模具号"}],
+            "rows": [{"moldNo": "M250238-P4", "count": 54}],
+            "total": 1,
+        }
+
+    monkeypatch.setattr("backend.app.agent.service.run_warehouse_query_skill", fake_run)
+    response = _run(
+        service.handle_message(
+            session_id=str(snapshot.id),
+            content="物料库",
+            bearer_token="erp-token",
+            actor_role="warehouse_user",
+        )
+    )
+
+    assert captured["intent"] == "list_molds"
+    assert captured["warehouse_name"] == "物料库"
+    assert response.decision == "warehouse.query.list_molds"
+    assert response.decision != "permission.denied.scheduling_query"
+
+
+def test_warehouse_role_preflight_routes_bare_warehouse_before_llm() -> None:
+    service = object.__new__(AgentService)
+    snapshot = _warehouse_snapshot()
+
+    decision = service._role_scoped_preflight_route(
+        "半成品库",
+        active_role_key="warehouse_user",
+        reason="test",
+        snapshot=snapshot,
+    )
+
+    assert decision.skill_name == "warehouse_query"
+    assert decision.payload == {"intent": "list_molds", "warehouseName": "半成品库", "moldNo": ""}
+
+
+def test_warehouse_role_preflight_routes_bare_mold_before_llm() -> None:
+    service = object.__new__(AgentService)
+    snapshot = _warehouse_snapshot()
+
+    decision = service._role_scoped_preflight_route(
+        "M250250-P4",
+        active_role_key="warehouse_user",
+        reason="test",
+        snapshot=snapshot,
+    )
+
+    assert decision.skill_name == "warehouse_query"
+    assert decision.payload == {
+        "intent": "find_mold_warehouses",
+        "warehouseName": "",
+        "moldNo": "M250250-P4",
+    }
 
 
 def test_non_scrap_part_detail_query_requires_mold_no(monkeypatch: Any) -> None:

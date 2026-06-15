@@ -11,6 +11,11 @@
 - 用户说“这个工单进行排产”“开始排产”“安排排产”时，按生成预排产方案处理，后续仍需人工确认才可正式写入。
 - 用户要求查看刚才或指定会话的预排产结果。
 - 用户询问某台设备、机台、资源的排程。
+- 用户询问排产运营风险、延期工单、设备负载排名或今天优先处理项。
+- 用户询问设备当前状态、当前任务、空闲/故障/停机情况。
+- 用户查询生产异常列表或某设备/工单异常。
+- 用户要求评估紧急插单影响。
+- 用户查询项目或模具维度的排产进度和卡点。
 - 用户要求给指定工单生成预排产方案。
 - 用户要求默认全部工单生成预排产方案。
 - 用户要求查看指定预排产会话的结果。
@@ -158,9 +163,72 @@
 }
 ```
 
+```json
+{
+  "name": "scheduling_query",
+  "arguments": {
+    "query": "今天排产风险有哪些？",
+    "intent": "risk_summary",
+    "filters": {}
+  }
+}
+```
+
+```json
+{
+  "name": "scheduling_query",
+  "arguments": {
+    "query": "CNC04 现在在加工什么？",
+    "intent": "machine_status",
+    "filters": {
+      "machine": "CNC04"
+    }
+  }
+}
+```
+
+```json
+{
+  "name": "scheduling_query",
+  "arguments": {
+    "query": "CNC04 今天有什么异常？",
+    "intent": "exception_list",
+    "filters": {
+      "machine": "CNC04"
+    }
+  }
+}
+```
+
+```json
+{
+  "name": "scheduling_query",
+  "arguments": {
+    "query": "评估 WO202606120001 插单影响",
+    "intent": "urgent_impact",
+    "filters": {
+      "order": "WO202606120001"
+    }
+  }
+}
+```
+
+```json
+{
+  "name": "scheduling_query",
+  "arguments": {
+    "query": "M250238-P4 这套模具进度怎么样？",
+    "intent": "project_progress",
+    "filters": {
+      "mold": "M250238-P4"
+    }
+  }
+}
+```
+
 字段说明：
 
-- `intent`: 只能是 `list_orders`、`order_parts`、`part_operations`、`machine_schedule`、`preplan_preview`、`preplan_result`、`outsource_suggestions`、`outsource_suppliers`、`route_adjustment_preview`。
+- `intent`: 只能是 `list_orders`、`order_parts`、`part_operations`、`machine_schedule`、`machine_status`、`risk_summary`、`exception_list`、`urgent_impact`、`project_progress`、`preplan_preview`、`preplan_result`、`outsource_suggestions`、`outsource_suppliers`、`route_adjustment_preview`。
 - `filters.order`: 工单号，例如 `WO202606110001`。
 - `filters.part`: 零件号或排产系统返回的零件 `name`。
 - `filters.preplanSessionId`: 预排产会话 ID，用于读取指定预排产结果。
@@ -169,5 +237,7 @@
 - `filters.targetResource`: 工艺调整目标设备/资源。
 
 `preplan_preview` 会在排产系统生成预排产会话，属于低风险预排产动作；不允许正式排产、委外下达、重排、退回、取消、工艺调整应用或甘特落库。
+`risk_summary`、`machine_status`、`exception_list`、`urgent_impact`、`project_progress` 都是只读查询或影响分析，不直接写入。
+`urgent_impact` 返回影响分析后，执行紧急插单必须通过高风险确认卡 `scheduling.urgent.schedule.confirm`。
 `outsource_suggestions` 和 `outsource_suppliers` 只展示建议和候选，不执行委外写入。
 `route_adjustment_preview` 只做影响预览；应用调整必须通过后端高风险确认卡 `scheduling.route_adjustment.apply`。

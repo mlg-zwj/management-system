@@ -537,8 +537,8 @@ if EZDXF_AVAILABLE:
             self.classify_map = None
             self.common_factory_model_number = None
 
-            # Attached-order splitting only exports frames explicitly marked for supplier drawing orders.
-            self.required_keywords = ['附图订购']
+            # Split all frames; excluded_keywords still filters out internal/non-outsource frames.
+            self.required_keywords = []
             self.excluded_keywords = ['厂内标准件', '装配', '开料']
 
             # 块边界缓存：{block_name: local_bounds}

@@ -33,6 +33,7 @@ class SendMessageBody(BaseModel):
     """单条用户消息及可选上传附件的请求体。"""
 
     content: str = Field(min_length=1)
+    display_content: str | None = Field(default=None, alias="displayContent")
     attachments: list[AttachmentRef] = Field(default_factory=list)
     activeRoleKey: str | None = None
 
@@ -62,6 +63,7 @@ async def send_message(
     response = await agent_service.handle_message(
         session_id=session_id,
         content=body.content,
+        display_content=body.display_content,
         trace_id=request.headers.get("x-trace-id"),
         attachments=body.attachments,
         bearer_token=_procurement_token(

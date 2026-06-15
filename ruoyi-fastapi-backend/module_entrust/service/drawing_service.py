@@ -46,7 +46,6 @@ try:
     from module_entrust.utils.dxf_split import split_dxf_file_with_output, EZDXF_AVAILABLE
     import ezdxf
     CAD_AVAILABLE = EZDXF_AVAILABLE
-    logger.info('[图纸模块] 拆图引擎加载成功')
 except Exception as e:
     CAD_AVAILABLE = False
     EZDXF_AVAILABLE = False
@@ -392,10 +391,15 @@ async def _lookup_single(db: AsyncSession, mold_code: str, part_code: str, cad_r
     split_count = (await db.execute(
         select(func.count()).select_from(EntrustDrawing).where(
             EntrustDrawing.mold_code == mold_code,
-            EntrustDrawing.source_type == 'auto_split',
             EntrustDrawing.status == 'available',
         )
     )).scalar()
+
+    logger.info(
+        '[drawing lookup] mold=%s part=%s step1_row=%s missing_file=%s split_count=%s -> %s',
+        mold_code, part_code, row is not None, missing_existing_file, split_count,
+        'skip_split' if (split_count > 0 and not missing_existing_file) else 'will_split',
+    )
 
     if split_count > 0 and not missing_existing_file:
         # 已经拆过了，说明原图中确实没有这个零件
@@ -1203,10 +1207,15 @@ async def ensure_project_drawings(db: AsyncSession, project_id: int) -> dict:
         split_count = (await db.execute(
             select(func.count()).select_from(EntrustDrawing).where(
                 EntrustDrawing.mold_code == mold_code,
-                EntrustDrawing.source_type == 'auto_split',
                 EntrustDrawing.status == 'available',
             )
         )).scalar()
+
+        logger.info(
+            '[ensure_project_drawings] mold=%s split_count=%s part_nos=%s -> %s',
+            mold_code, split_count, part_nos,
+            'already_split' if split_count > 0 else 'will_split',
+        )
 
         if split_count > 0:
             # 已拆过，统计能匹配到几个零件
@@ -1245,7 +1254,6 @@ async def ensure_project_drawings(db: AsyncSession, project_id: int) -> dict:
             new_count = (await db.execute(
                 select(func.count()).select_from(EntrustDrawing).where(
                     EntrustDrawing.mold_code == mold_code,
-                    EntrustDrawing.source_type == 'auto_split',
                     EntrustDrawing.status == 'available',
                 )
             )).scalar()

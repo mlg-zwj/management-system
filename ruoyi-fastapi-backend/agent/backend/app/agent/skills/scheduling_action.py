@@ -51,6 +51,18 @@ SUPPORTED_ACTIONS = {
             ("targetStart", "target_start", "start", "startTime", "start_time"),
         ),
     },
+    "create_exception": {
+        "path": "/scheduling/api/exceptions/",
+        "required_groups": (
+            ("machine", "resource", "machineId", "device"),
+        ),
+    },
+    "schedule_urgent_order": {
+        "path": "/scheduling/api/urgent-order/schedule/",
+        "required_groups": (
+            ("order", "orderNo", "workOrderNo", "gongdan_id", "mo_ref"),
+        ),
+    },
 }
 
 
@@ -279,6 +291,10 @@ def _dispatch_action(
         return client.outsource_operation(clean_payload, idempotency_key=idempotency_key)
     if action == "apply_route_adjustment":
         return client.apply_route_adjustment(clean_payload, idempotency_key=idempotency_key)
+    if action == "create_exception":
+        return client.report_exception(clean_payload, idempotency_key=idempotency_key)
+    if action == "schedule_urgent_order":
+        return client.schedule_urgent_order(clean_payload, idempotency_key=idempotency_key)
     return client.move_gantt_item(clean_payload, idempotency_key=idempotency_key)
 
 
@@ -294,6 +310,30 @@ def _normalize_payload(action: str, payload: dict[str, Any]) -> dict[str, Any]:
         )
     if action in {"formal_schedule_part", "formal_schedule_batch"} and "action" not in normalized:
         normalized["action"] = normalized.get("scheduleAction") or normalized.get("operation") or "run"
+    if action == "apply_route_adjustment":
+        work_id = str(
+            normalized.get("work_id")
+            or normalized.get("workId")
+            or normalized.get("order")
+            or normalized.get("orderNo")
+            or normalized.get("workOrderNo")
+            or normalized.get("gongdan_id")
+            or normalized.get("mo_ref")
+            or ""
+        ).strip()
+        if work_id:
+            normalized["work_id"] = work_id
+            normalized.setdefault("workId", work_id)
+        if "actions" not in normalized and (normalized.get("operation") or normalized.get("targetResource") or normalized.get("operationId")):
+            action_item: dict[str, Any] = {
+                "operation": normalized.get("operation") or normalized.get("operationId") or normalized.get("operation_id") or normalized.get("process"),
+                "targetResource": normalized.get("targetResource") or normalized.get("target_resource") or normalized.get("targetMachine"),
+            }
+            if normalized.get("part") or normalized.get("item"):
+                action_item["part"] = normalized.get("part") or normalized.get("item")
+            if normalized.get("resource") or normalized.get("machine"):
+                action_item["resource"] = normalized.get("resource") or normalized.get("machine")
+            normalized["actions"] = [action_item]
     return normalized
 
 

@@ -88,6 +88,7 @@ function formatDateTime(value: unknown) {
     return raw;
   }
   return new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -98,7 +99,7 @@ function formatDateTime(value: unknown) {
 }
 
 function compactValue(label: string, value: unknown) {
-  if (["总价", "单价", "基础价", "长条费", "价格", "报价"].includes(label)) {
+  if (["总价", "单价", "小计", "基础价", "长条费", "价格", "报价", "重量"].includes(label)) {
     return formatNumber(value) ?? text(value);
   }
   if (label.includes("日期") || label.includes("时间") || label.includes("At")) {
@@ -303,7 +304,7 @@ function orderInfoRows(
 function detailDisplayRecord(detail: DetailRow, index: number) {
   const raw = isRecord(detail.raw) ? detail.raw : {};
   const record: Record<string, unknown> = {
-    序号: index + 1,
+    序号: detail.lineNo ?? detail.line_no ?? index + 1,
     ...raw,
   };
   const append = (label: string, value: unknown) => {
@@ -312,15 +313,21 @@ function detailDisplayRecord(detail: DetailRow, index: number) {
     }
   };
 
-  append("名称", detail.materialName ?? detail.partName);
-  append("零件", detail.partName);
+  const materialName = detail.materialName ?? detail.partName;
+  const partName = detail.partName;
+  append("物料号", detail.materialNo ?? detail.material_no);
+  append("物料名称", materialName);
+  if (partName !== materialName) {
+    append("零件", partName);
+  }
   append("规格/型号", detail.specification);
-  append("材质", detail.material);
-  append("数量", detail.quantity);
+  append("材质", detail.materialMark ?? detail.material);
+  append("订购数量", detail.orderQuantity ?? detail.order_quantity ?? detail.quantity);
   append("单位", detail.unit);
-  append("分组总重", detail.groupWeight);
-  append("单价", detail.unitPrice);
-  append("基础价", detail.basePrice);
+  append("重量", detail.splitWeight ?? detail.split_weight ?? detail.weight);
+  append("单价", detail.unitPrice ?? detail.unit_price ?? detail.steelBaseUnitPrice);
+  append("小计", detail.totalPrice ?? detail.total_price ?? detail.steelBaseAmount ?? detail.amount);
+  append("基础价", detail.basePrice ?? detail.base_price);
   append("长条费", detail.surcharge);
   append("价格", detail.price);
   append("收货点", detail.receiveSiteName);
@@ -332,15 +339,16 @@ function detailDisplayRecord(detail: DetailRow, index: number) {
 function detailColumns(records: Record<string, unknown>[]) {
   const priority = [
     "序号",
-    "名称",
+    "物料号",
+    "物料名称",
     "零件",
     "规格/型号",
     "材质",
-    "分组数量",
-    "数量",
+    "订购数量",
     "单位",
-    "分组总重",
+    "重量",
     "单价",
+    "小计",
     "基础价",
     "长条费",
     "价格",
@@ -361,11 +369,22 @@ function detailColumns(records: Record<string, unknown>[]) {
 }
 
 function detailTotals(rows: DetailRow[]) {
-  const quantity = rows.reduce((sum, item) => sum + (numberValue(item.quantity) ?? 0), 0);
-  const groupWeight = rows.reduce((sum, item) => sum + (numberValue(item.groupWeight) ?? 0), 0);
+  const quantity = rows.reduce(
+    (sum, item) => sum + (numberValue(item.orderQuantity ?? item.order_quantity ?? item.quantity) ?? 0),
+    0,
+  );
+  const weight = rows.reduce(
+    (sum, item) => sum + (numberValue(item.splitWeight ?? item.split_weight ?? item.weight) ?? 0),
+    0,
+  );
+  const amount = rows.reduce(
+    (sum, item) => sum + (numberValue(item.totalPrice ?? item.total_price ?? item.steelBaseAmount ?? item.amount) ?? 0),
+    0,
+  );
   return {
     quantity: quantity > 0 ? formatNumber(quantity) : null,
-    groupWeight: groupWeight > 0 ? formatNumber(groupWeight) : null,
+    weight: weight > 0 ? formatNumber(weight) : null,
+    amount: amount > 0 ? formatNumber(amount) : null,
   };
 }
 
@@ -774,7 +793,8 @@ export function SupplierOrderSessionPanel({
             <h3>料单明细</h3>
             <span>
               共 {rows.length} 条{totals.quantity ? `，数量 ${totals.quantity}` : ""}
-              {totals.groupWeight ? `，总重 ${totals.groupWeight}` : ""}
+              {totals.weight ? `，重量 ${totals.weight}` : ""}
+              {totals.amount ? `，小计合计 ${totals.amount}` : ""}
             </span>
           </div>
           <strong>{requiresPrice ? "逐项填价" : "核对后接单"}</strong>
@@ -793,7 +813,7 @@ export function SupplierOrderSessionPanel({
               <tbody>
                 {detailRecords.length > 0 ? (
                   detailRecords.map((detail, index) => (
-                    <tr key={`${text(detail["名称"] ?? detail["零件"], "row")}:${index}`}>
+                    <tr key={`${text(detail["物料名称"] ?? detail["零件"], "row")}:${index}`}>
                       {detailColumnKeys.map((key) => (
                         <td key={key}>{compactValue(key, detail[key])}</td>
                       ))}

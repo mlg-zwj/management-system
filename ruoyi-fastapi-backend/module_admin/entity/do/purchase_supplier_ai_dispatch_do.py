@@ -50,7 +50,7 @@ class PurchaseSupplierAiMessage(Base):
     id = Column(BigInteger, primary_key=True, autoincrement=True, nullable=False, comment='主键')
     dispatch_id = Column(BigInteger, nullable=False, comment='purchase_supplier_ai_dispatch.id')
     external_session_id = Column(String(100), nullable=True, comment='外部采购 AI 会话 ID')
-    external_message_id = Column(String(100), nullable=True, comment='外部消息 ID')
+    external_message_id = Column(String(500), nullable=True, comment='外部消息 ID')
     event_type = Column(String(50), nullable=True, comment='事件类型：message/status_change/callback/snapshot')
     role = Column(String(30), nullable=False, comment='角色：supplier/procurement/ai/system')
     content = Column(Text, nullable=True, comment='消息内容')

@@ -54,6 +54,9 @@
         <el-button type="warning" plain icon="Position" @click="handleLaunchDesignChange()" v-hasPermi="['system:designChange:add']">发起设变</el-button>
       </el-col>
       <el-col :span="1.5">
+        <el-button type="success" plain icon="Position" :disabled="multiple" @click="handleBatchLaunchPartOutsource" v-hasPermi="['system:part:edit']">发送委外</el-button>
+      </el-col>
+      <el-col :span="1.5">
         <el-button type="info" plain icon="Download" @click="handleOpenExport" v-hasPermi="['system:part:list']">按模具导出</el-button>
       </el-col>
       <right-toolbar v-model:showSearch="showSearch" @queryTable="getList" />
@@ -300,7 +303,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { addPart, delPart, exportPartByMold, getPart, importPartJson, launchPartOutsource, listPart, updatePart } from "@/api/system/part";
+import { addPart, batchLaunchPartOutsource, delPart, exportPartByMold, getPart, importPartJson, launchPartOutsource, listPart, updatePart } from "@/api/system/part";
 import { getMold, listMold } from "@/api/system/mold";
 import { listProcess } from "@/api/system/process";
 import { loadViewState, saveViewState } from "@/utils/viewStateCache";
@@ -342,6 +345,7 @@ const importFileList = ref([]);
 const PART_STATUS_META = {
   pending: { label: "待加工", tagType: "info" },
   machining: { label: "加工中", tagType: "warning" },
+  outsourcing: { label: "委外中", tagType: "success" },
   missing_program: { label: "缺NC程序", tagType: "danger" },
   completed: { label: "已完成", tagType: "success" },
 };
@@ -673,6 +677,51 @@ async function handleLaunchPartOutsource(row) {
       t: Date.now(),
     },
   });
+}
+
+async function handleBatchLaunchPartOutsource() {
+  const selectedRows = rows.value || [];
+  const selectedIds = selectedRows.map((item) => item.id).filter(Boolean);
+  if (!selectedIds.length) {
+    ElMessage.warning("请先勾选需要发送委外的零件");
+    return;
+  }
+  const previewParts = selectedRows
+    .slice(0, 5)
+    .map((item) => item.partNo || item.part_no || item.id)
+    .join("、");
+  const moreText = selectedRows.length > 5 ? `等 ${selectedRows.length} 个零件` : `${selectedRows.length} 个零件`;
+  await ElMessageBox.confirm(
+    `确认将已勾选的 ${moreText} 发送委外？${previewParts ? `\n${previewParts}` : ""}`,
+    "发送委外",
+    {
+      confirmButtonText: "确认",
+      cancelButtonText: "取消",
+      type: "warning",
+    }
+  );
+  const res = await batchLaunchPartOutsource({ partIds: selectedIds });
+  const data = dataOf(res);
+  const successCount = Number(data.successCount || 0);
+  const createdCount = Number(data.createdCount || 0);
+  const existingCount = Number(data.existingCount || 0);
+  const failedCount = Number(data.failedCount || 0);
+  if (failedCount > 0) {
+    ElMessage.warning(`发送委外完成：成功 ${successCount} 条（新建 ${createdCount}，已存在 ${existingCount}），失败 ${failedCount} 条`);
+  } else {
+    ElMessage.success(`发送委外成功：新建 ${createdCount} 条，已存在 ${existingCount} 条`);
+  }
+  if (successCount > 0) {
+    await router.push({
+      path: "/entrust/project",
+      query: {
+        outsource_type: "part",
+        t: Date.now(),
+      },
+    });
+  } else {
+    getList();
+  }
 }
 
 async function handleUpdate(row) {

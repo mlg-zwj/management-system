@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 PROCUREMENT_ACTION_PREFIX = "procurement_action."
+OUTSOURCE_ACTION_PREFIX = "outsource_action."
 SCHEDULING_ACTION_PREFIX = "scheduling_action."
 TEMPLATE_VERSION = "role-profile-v1"
 
@@ -29,6 +30,10 @@ def _action(name: str) -> str:
     return f"{PROCUREMENT_ACTION_PREFIX}{name}"
 
 
+def _outsource_action(name: str) -> str:
+    return f"{OUTSOURCE_ACTION_PREFIX}{name}"
+
+
 def _scheduling_action(name: str) -> str:
     return f"{SCHEDULING_ACTION_PREFIX}{name}"
 
@@ -37,6 +42,20 @@ QUERY_SKILL = "procurement_query"
 OUTSOURCE_QUERY_SKILL = "outsource_query"
 WAREHOUSE_QUERY_SKILL = "warehouse_query"
 PART_STATUS_QUERY_SKILL = "part_status_query"
+OUTSOURCE_FOLLOWUP_SKILL = "outsource_followup"
+OUTSOURCE_EXCEPTION_SKILL = "outsource_exception"
+OUTSOURCE_ACTION_SKILLS = frozenset(
+    {
+        _outsource_action("submit_decision"),
+        _outsource_action("batch_inquiry"),
+        _outsource_action("award_order"),
+        _outsource_action("material_ship"),
+        _outsource_action("product_receipt"),
+        _outsource_action("sequence"),
+    }
+)
+WAREHOUSE_MOLD_QUERY_SKILL = "warehouse_mold_query"
+WAREHOUSE_PART_QUERY_SKILL = "warehouse_part_query"
 SCHEDULING_QUERY_SKILL = "scheduling_query"
 ACCOUNT_PERMISSION_QUERY_SKILL = "account_permission_query"
 ALWAYS_AVAILABLE_QUERY_SKILLS = frozenset({ACCOUNT_PERMISSION_QUERY_SKILL})
@@ -48,6 +67,17 @@ SCHEDULING_ACTION_SKILLS = frozenset(
         _scheduling_action("outsource_operation"),
         _scheduling_action("apply_route_adjustment"),
         _scheduling_action("move_gantt_item"),
+        _scheduling_action("create_exception"),
+        _scheduling_action("schedule_urgent_order"),
+            }
+)
+ACCOUNT_PERMISSION_QUERY_SKILL = "account_permission_query"
+SUPERVISOR_QUERY_SKILLS = frozenset(
+    {
+        QUERY_SKILL,
+        WAREHOUSE_QUERY_SKILL,
+        PART_STATUS_QUERY_SKILL,
+        ACCOUNT_PERMISSION_QUERY_SKILL,
     }
 )
 BUYER_ACTION_SKILLS = frozenset(
@@ -127,11 +157,12 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
             "buyerTasks": False,
             "warehouseQuery": True,
             "partStatusQuery": True,
+            "accountPermissionQuery": True,
             "supplierOrders": False,
             "proactiveConversation": True,
             "workbenchLayout": "approval_inbox",
         },
-        allowed_skills=frozenset({QUERY_SKILL, PART_STATUS_QUERY_SKILL}) | WAREHOUSE_QUERY_SKILLS,
+        allowed_skills=SUPERVISOR_QUERY_SKILLS,
         proactive_topics=(
             "design_approval_todo",
             "design_approval_overdue",
@@ -199,11 +230,12 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
             "buyerTasks": True,
             "warehouseQuery": True,
             "partStatusQuery": True,
+            "accountPermissionQuery": True,
             "supplierOrders": False,
             "proactiveConversation": True,
             "workbenchLayout": "buyer_manager_board",
         },
-        allowed_skills=frozenset({QUERY_SKILL, PART_STATUS_QUERY_SKILL}) | WAREHOUSE_QUERY_SKILLS | BUYER_ACTION_SKILLS,
+        allowed_skills=SUPERVISOR_QUERY_SKILLS | BUYER_ACTION_SKILLS,
         proactive_topics=BUYER_PROACTIVE_TOPICS
         + (
             "purchase_approval_todo",
@@ -228,6 +260,9 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
         boundaries=(
             "委外主管是内部管理视角，不替加工方接单、报价或上报进度。",
             "项目决策、询价发送和工单状态写入必须通过 ERP 接口二次鉴权。",
+            "禁止编造委外项目号（E26-xxxx）、工单号（EO-xxxx）、加工商或表格数据；"
+            "查询类问题必须走 ERP 委外只读接口，不得用示例或采购侧项目代替。",
+            "用户只需提供项目号（E26-xxxx）或模具号（Mxxxx）；不要要求用户提供委外工单号 EO-xxxx。",
         ),
         workbench_layout="outsource_management",
         capabilities={
@@ -240,7 +275,14 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
             "proactiveConversation": True,
             "workbenchLayout": "outsource_management",
         },
-        allowed_skills=frozenset({OUTSOURCE_QUERY_SKILL, FOLLOWUP_ACTION_SKILL}),
+        allowed_skills=frozenset(
+            {
+                OUTSOURCE_QUERY_SKILL,
+                OUTSOURCE_FOLLOWUP_SKILL,
+                OUTSOURCE_EXCEPTION_SKILL,
+            }
+        )
+        | OUTSOURCE_ACTION_SKILLS,
         proactive_topics=(
             "outsource_project_decision_needed",
             "processor_inquiry_needed",
@@ -270,7 +312,7 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
             "proactiveConversation": True,
             "workbenchLayout": "warehouse_inventory",
         },
-        allowed_skills=WAREHOUSE_QUERY_SKILLS | frozenset({PART_STATUS_QUERY_SKILL, FOLLOWUP_ACTION_SKILL}),
+        allowed_skills=frozenset({WAREHOUSE_QUERY_SKILL, PART_STATUS_QUERY_SKILL, FOLLOWUP_ACTION_SKILL}),
         proactive_topics=("arrival_notice", "inbound_exception", "inventory_check_needed"),
     ),
     AgentRoleProfile(
@@ -497,6 +539,16 @@ def allowed_procurement_action_names(profile: AgentRoleProfile | None) -> set[st
     return names
 
 
+def allowed_outsource_action_names(profile: AgentRoleProfile | None) -> set[str]:
+    if profile is None:
+        return set()
+    names: set[str] = set()
+    for skill in profile.allowed_skills:
+        if skill.startswith(OUTSOURCE_ACTION_PREFIX):
+            names.add(skill.removeprefix(OUTSOURCE_ACTION_PREFIX))
+    return names
+
+
 def allowed_scheduling_action_names(profile: AgentRoleProfile | None) -> set[str]:
     if profile is None:
         return set()
@@ -512,7 +564,11 @@ def is_skill_allowed(profile: AgentRoleProfile | None, skill_name: str | None) -
         return True
     if skill_name.startswith(SCHEDULING_ACTION_PREFIX):
         return skill_name in profile.allowed_skills
-    return skill_name in profile.allowed_skills or skill_name in ALWAYS_AVAILABLE_QUERY_SKILLS
+    if skill_name.startswith(OUTSOURCE_ACTION_PREFIX):
+        return skill_name in profile.allowed_skills
+    if skill_name.startswith(PROCUREMENT_ACTION_PREFIX):
+        return skill_name in profile.allowed_skills
+    return skill_name in profile.allowed_skills
 
 
 def filtered_skill_tools(
@@ -523,6 +579,7 @@ def filtered_skill_tools(
         return [deepcopy(tool) for tool in tools]
     next_tools: list[dict[str, Any]] = []
     allowed_actions = allowed_procurement_action_names(profile)
+    allowed_outsource_actions = allowed_outsource_action_names(profile)
     allowed_scheduling_actions = allowed_scheduling_action_names(profile)
     for tool in tools:
         copied = deepcopy(tool)
@@ -545,6 +602,26 @@ def filtered_skill_tools(
             function["description"] = (
                 f"{function.get('description', '')} 当前 activeRole={profile.key}，"
                 f"只允许：{', '.join(sorted(allowed_actions))}。"
+            )
+            next_tools.append(copied)
+            continue
+        if name == "outsource_action":
+            if not allowed_outsource_actions:
+                continue
+            skill_property = (
+                function.get("parameters", {})
+                .get("properties", {})
+                .get("skillName", {})
+            )
+            enum_values = skill_property.get("enum")
+            if isinstance(enum_values, list):
+                filtered_enum = [value for value in enum_values if value in allowed_outsource_actions]
+                if not filtered_enum:
+                    continue
+                skill_property["enum"] = filtered_enum
+            function["description"] = (
+                f"{function.get('description', '')} 当前 activeRole={profile.key}，"
+                f"只允许：{', '.join(sorted(allowed_outsource_actions))}。"
             )
             next_tools.append(copied)
             continue
@@ -630,5 +707,7 @@ def build_agent_system_prompt(
         f"权限边界：\n{boundaries}\n"
         "回答时必须按当前 activeRole 组织信息；一次回复只扮演这一个角色。"
         "不要混合其他角色的视角，不要声称可以访问或操作未授权数据。"
+        "不要把内部 skills、数据域或可查询表描述成用户可见的“库”；"
+        "用户问“有哪些库/当前有哪些库”时，“库”默认指 ERP 仓库库存里的仓库。"
         "涉及写操作时，必须要求真实业务 ID，并说明最终以 ERP 鉴权和 ERP 状态为准。"
     )

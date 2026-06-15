@@ -28,9 +28,12 @@ class ProcurementMockApi {
   private server: http.Server | null = null;
   private nextSeq = 1;
   uploadBodies: string[] = [];
+  sessionBodies: Record<string, unknown>[] = [];
+  moldZipUploadSessionIds: string[] = [];
   messageBodies: Record<string, unknown>[] = [];
   approvalActions: Record<string, unknown>[] = [];
   buyerTaskPublishBodies: Record<string, unknown>[] = [];
+  purchaseOrders: Record<string, unknown>[] = [];
 
   setSession(session: SessionFixture) {
     this.sessions.set(session.session_id, session);
@@ -104,6 +107,7 @@ class ProcurementMockApi {
 
     if (request.method === "POST" && url.pathname === "/api/sessions") {
       const body = await this.readJson(request);
+      this.sessionBodies.push(body);
       const sessionId = "created-chat-e2e";
       const roleContextKey = typeof body.roleContextKey === "string" ? body.roleContextKey : "";
       const session = sessionFixture(sessionId, roleContextKey || "purchase_user", {
@@ -175,26 +179,106 @@ class ProcurementMockApi {
       return;
     }
 
+    if (request.method === "POST" && sessionId && url.pathname === `/api/sessions/${sessionId}/production/mold-zip/import`) {
+      await this.readBody(request);
+      this.moldZipUploadSessionIds.push(sessionId);
+      this.json(response, {
+        taskId: "mold-zip-task-e2e",
+        status: "pending",
+        currentStage: "pending",
+        zipFileName: "M250238-P4.zip",
+      });
+      return;
+    }
+
+    if (request.method === "GET" && sessionId && url.pathname === `/api/sessions/${sessionId}/production/work-orders/candidates`) {
+      this.json(response, {
+        data: [
+          {
+            partId: 101,
+            projectNo: "M250238",
+            moldId: 201,
+            moldNo: "M250238-P4",
+            partNo: "P4-001",
+            partName: "下模板",
+            partQuantity: 1,
+            remainingQuantity: 1,
+            processName: "CNC",
+            operationCount: 3,
+            bomVersion: "BOM-1",
+            bomCount: 8,
+            shortageItemCount: 0,
+            ncProgramStatus: "ready",
+            ncProgramStatusLabel: "已就绪",
+            selectable: true,
+            blockReason: "",
+            simulatedPlanQuantity: 1,
+          },
+          {
+            partId: 102,
+            projectNo: "M250238",
+            moldId: 201,
+            moldNo: "M250238-P4",
+            partNo: "P4-002",
+            partName: "上模板",
+            partQuantity: 1,
+            remainingQuantity: 1,
+            processName: "CNC",
+            operationCount: 2,
+            bomVersion: "BOM-1",
+            bomCount: 5,
+            shortageItemCount: 0,
+            ncProgramStatus: "ready",
+            ncProgramStatusLabel: "已就绪",
+            selectable: true,
+            blockReason: "",
+            simulatedPlanQuantity: 1,
+          },
+          {
+            partId: 103,
+            projectNo: "M250238",
+            moldId: 201,
+            moldNo: "M250238-P4",
+            partNo: "P4-003",
+            partName: "冲头",
+            partQuantity: 1,
+            remainingQuantity: 1,
+            processName: "磨床",
+            operationCount: 1,
+            bomVersion: "BOM-1",
+            bomCount: 2,
+            shortageItemCount: 0,
+            ncProgramStatus: "ready",
+            ncProgramStatusLabel: "已就绪",
+            selectable: true,
+            blockReason: "",
+            simulatedPlanQuantity: 1,
+          },
+        ],
+      });
+      return;
+    }
+
     if (request.method === "GET" && url.pathname === "/api/procurement/buyer-tasks/receive-sites") {
       this.json(response, [
-        {
-          receiveSiteId: 1,
-          receiveSiteName: "青岛",
-          receiveSiteType: "factory",
-          receiveAddressSnapshot: "青岛工厂",
-        },
         {
           receiveSiteId: 2,
           receiveSiteName: "江苏",
           receiveSiteType: "factory",
           receiveAddressSnapshot: "江苏工厂",
         },
+        {
+          receiveSiteId: 1,
+          receiveSiteName: "青岛",
+          receiveSiteType: "factory",
+          receiveAddressSnapshot: "青岛工厂",
+        },
       ]);
       return;
     }
 
     if (request.method === "GET" && url.pathname === "/api/procurement/purchase-orders") {
-      this.json(response, []);
+      this.json(response, this.purchaseOrders);
       return;
     }
 
@@ -202,10 +286,50 @@ class ProcurementMockApi {
       if (url.pathname.endsWith("/publish-inquiry")) {
         this.buyerTaskPublishBodies.push(await this.readJson(request));
       }
+      const quoteOrder = {
+        id: "order-e2e",
+        orderNo: "PG-E2E-001",
+        status: "published",
+        businessStage: "quote",
+        payload: { requiresPrice: true },
+      };
+      const assignment = {
+        id: "supplier-assignment-e2e",
+        supplierName: "供应商A",
+        status: "pending",
+        payload: { dispatchId: 701, requiresPrice: true },
+      };
       this.json(response, {
-        task: { id: "buyer-task-e2e", status: "inquiry_published" },
-        orders: [{ id: "order-e2e", orderNo: "PO-E2E-001", status: "published", payload: {} }],
-        assignments: [{ id: "supplier-assignment-e2e", supplierName: "供应商A", status: "pending", payload: {} }],
+        task: { id: "buyer-task-e2e", status: "route_resolved" },
+        orders: [quoteOrder],
+        assignments: [assignment],
+        erpSplit: {
+          requestId: 362,
+          requestNo: "PR-E2E-PURCHASE",
+          groupCount: 1,
+          groups: [{ groupId: 501, groupNo: "PG-E2E-001" }],
+        },
+        routePreviews: [
+          {
+            groupId: 501,
+            groupNo: "PG-E2E-001",
+            routeStatus: "inquiry_required",
+            priceStatus: "unpriced",
+            shouldDispatchQuote: true,
+            routeReason: "候选供应商没有可用价格，需要先发起询价",
+            candidateSuppliers: [{ supplierId: 101, supplierCode: "S001", supplierName: "供应商A" }],
+          },
+        ],
+        routeActions: [
+          {
+            groupId: 501,
+            groupNo: "PG-E2E-001",
+            action: "dispatch_quote",
+            status: "routed",
+            message: "ERP 已发布询价，Agent 已生成供应商报价待办投影。",
+            projection: { orders: [quoteOrder], assignments: [assignment] },
+          },
+        ],
       });
       return;
     }
@@ -518,11 +642,35 @@ test.describe("ERP 当前状态轻量审批壳", () => {
               { groupKey: "mold-base", groupName: "模架", detailIndexes: [0, 1] },
               { groupKey: "parts", groupName: "零件", detailIndexes: [2, 3] },
             ],
+            erpPayload: {
+              splitDetail: {
+                requestId: 361,
+                requestNo: "REQ-E2E-STAFF",
+                pendingDetails: [
+                  { requestDetailId: 11, requestId: 361, requestNo: "REQ-E2E-STAFF", materialNo: "DIE-01", materialName: "模架板", specification: "500L*400W*60T", moldNo: "M250245-P4", bizType: "hardware", priceStatus: "unpriced", priceStatusLabel: "待询价", processType: "inquiry_required", processTypeLabel: "询价", receiveMode: "company_warehouse", quantity: 1, orderedQuantity: 0, remainingQuantity: 1, weight: 0, unitPrice: null, totalAmount: 0 },
+                  { requestDetailId: 12, requestId: 361, requestNo: "REQ-E2E-STAFF", materialNo: "DIE-02", materialName: "模架板", specification: "500L*400W*60T", moldNo: "M250245-P4", bizType: "hardware", priceStatus: "unpriced", priceStatusLabel: "待询价", processType: "inquiry_required", processTypeLabel: "询价", receiveMode: "company_warehouse", quantity: 1, orderedQuantity: 0, remainingQuantity: 1, weight: 0, unitPrice: null, totalAmount: 0 },
+                  { requestDetailId: 13, requestId: 361, requestNo: "REQ-E2E-STAFF", materialNo: "PU-01", materialName: "冲头", specification: "80L*70W*50T", moldNo: "M250245-P4", bizType: "hardware", priceStatus: "unpriced", priceStatusLabel: "待询价", processType: "inquiry_required", processTypeLabel: "询价", receiveMode: "company_warehouse", quantity: 1, orderedQuantity: 0, remainingQuantity: 1, weight: 0, unitPrice: null, totalAmount: 0 },
+                  { requestDetailId: 14, requestId: 361, requestNo: "REQ-E2E-STAFF", materialNo: "PU-02", materialName: "冲头", specification: "80L*70W*50T", moldNo: "M250245-P4", bizType: "hardware", priceStatus: "unpriced", priceStatusLabel: "待询价", processType: "inquiry_required", processTypeLabel: "询价", receiveMode: "company_warehouse", quantity: 1, orderedQuantity: 0, remainingQuantity: 1, weight: 0, unitPrice: null, totalAmount: 0 },
+                ],
+                groups: [
+                  { groupKey: "mold-base", categoryName: "模架", splitStatus: "grouped", splitStatusLabel: "已分组", groupStatus: "pending", priceStatus: "unpriced", priceStatusLabel: "待询价", processType: "inquiry_required", processTypeLabel: "询价", actionType: "split", actionLabel: "拆单处理", receiveMode: "company_warehouse", receiveSiteId: 1, receiveSiteName: "青岛", receiveSiteType: "factory", receiveAddressSnapshot: "青岛工厂", detailCount: 2, totalQuantity: 2, totalAmount: 0, detailIds: [11, 12] },
+                  { groupKey: "parts", categoryName: "零件", splitStatus: "grouped", splitStatusLabel: "已分组", groupStatus: "pending", priceStatus: "unpriced", priceStatusLabel: "待询价", processType: "inquiry_required", processTypeLabel: "询价", actionType: "split", actionLabel: "拆单处理", receiveMode: "company_warehouse", receiveSiteId: 1, receiveSiteName: "青岛", receiveSiteType: "factory", receiveAddressSnapshot: "青岛工厂", detailCount: 2, totalQuantity: 2, totalAmount: 0, detailIds: [13, 14] },
+                ],
+              },
+            },
             candidateSuppliers: [{ supplierCode: "S002", supplierName: "供应商B" }],
             quoteTtlHours: 24,
             replyTimeoutMinutes: 60,
           },
         ],
+      }),
+    );
+    mockApi.setSession(
+      sessionFixture("production-planner-e2e", "production_planner", {
+        sessionKind: "chat",
+        roleContextKey: "production_planner",
+        roleContextLabel: "排产人员",
+        messages: [],
       }),
     );
     await mockApi.start();
@@ -550,8 +698,8 @@ test.describe("ERP 当前状态轻量审批壳", () => {
   test("设计人员只显示设计上传能力，并通过 Agent 代理上传料单类型", async ({ page }) => {
     await gotoRoleSession(page.goto.bind(page), "design-user-e2e", "design_user");
 
-    await expect(page.getByPlaceholder("可上传五金/钢料料单，也可以输入设计侧补充说明...")).toBeVisible();
-    await expect(page.getByRole("radiogroup", { name: "设计上传料单类型" })).toBeVisible();
+    await expect(page.getByPlaceholder("可上传五金/钢料料单或修模改模图纸，也可以输入设计侧补充说明...")).toBeVisible();
+    await expect(page.getByRole("radiogroup", { name: "设计上传类型" })).toBeVisible();
     await expect(page.getByRole("radio", { name: "五金" })).toHaveAttribute("aria-checked", "true");
     await expect(page.locator(".approval-current-panel")).toHaveCount(0);
 
@@ -570,6 +718,41 @@ test.describe("ERP 当前状态轻量审批壳", () => {
     await expect.poll(() => mockApi.uploadBodies.length).toBe(1);
     expect(mockApi.uploadBodies[0]).toContain('name="sheetType"');
     expect(mockApi.uploadBodies[0]).toContain("steel");
+  });
+
+  test("排产入口上传模具 ZIP 时创建本次新会话，不进入常驻历史对话", async ({ page }) => {
+    await page.goto("/chat?embedded=erp&token=e2e-token&roleResident=production_planner&roleLabel=排产人员&roleTitle=排产人员AI对话");
+
+    await expect(page.getByPlaceholder("可直接上传模具 ZIP，也可以输入排产问题...")).toBeVisible();
+
+    const chooserPromise = page.waitForEvent("filechooser");
+    await page.getByLabel("上传模具 ZIP").click();
+    const chooser = await chooserPromise;
+    await chooser.setFiles({
+      name: "M250238-P4.zip",
+      mimeType: "application/zip",
+      buffer: Buffer.from("e2e-mold-zip"),
+    });
+
+    await expect.poll(() => mockApi.moldZipUploadSessionIds).toEqual(["created-chat-e2e"]);
+    await expect(page).toHaveURL(/\/session\/created-chat-e2e\?.*embedded=erp/);
+    expect(mockApi.sessionBodies[0]).toEqual(expect.objectContaining({
+      roleContextKey: "production_planner",
+      roleContextLabel: "排产人员",
+      roleContextTitle: "排产人员AI对话",
+    }));
+  });
+
+  test("排产人员查询可下达工单后显示候选卡片", async ({ page }) => {
+    await gotoRoleSession(page.goto.bind(page), "production-planner-e2e", "production_planner");
+
+    await page.getByLabel("输入消息").fill("查看有哪些工单可以下达");
+    await page.getByRole("button", { name: "发送" }).click();
+
+    await expect(page.getByText("找到 3 个可下工单零件")).toBeVisible();
+    await expect(page.locator(".work-order-generation-card")).toBeVisible();
+    await expect(page.locator(".work-order-generation-card")).toContainText("下模板");
+    await expect(page.locator(".work-order-generation-card")).toContainText("批量生成工单");
   });
 
   test("设计主管到采购主管再到采购员，全链路按钮来自当前待办并在审批后消失", async ({ page }) => {
@@ -637,7 +820,19 @@ test.describe("ERP 当前状态轻量审批壳", () => {
     const buyerTaskGroup = buyerTaskOrder.locator(".purchase-workbench-group").first();
     await expect(buyerTaskGroup).toContainText("2个固定分组");
     await expect(buyerTaskGroup).toContainText("4条明细");
-    await expect(buyerTaskGroup.getByRole("button", { name: /^明细$/ })).toHaveCount(0);
+    await buyerTaskGroup.getByRole("button", { name: /^明细$/ }).click();
+    const splitDetailTree = buyerTaskGroup.locator(".purchase-workbench-split-detail-tree");
+    await expect(splitDetailTree).toBeVisible();
+    const splitDetailGroups = splitDetailTree.locator(".purchase-workbench-split-detail-group");
+    await expect(splitDetailGroups).toHaveCount(2);
+    await expect(splitDetailTree).toContainText("ERP原始分组");
+    await expect(splitDetailTree).toContainText("requestDetailId");
+    await expect(splitDetailTree).toContainText("materialNo");
+    await expect(splitDetailTree).toContainText("materialName");
+    await expect(splitDetailGroups.filter({ hasText: /模架/ })).toContainText("DIE-01");
+    await expect(splitDetailGroups.filter({ hasText: /模架/ })).toContainText("DIE-02");
+    await expect(splitDetailGroups.filter({ hasText: /零件/ })).toContainText("PU-01");
+    await expect(splitDetailGroups.filter({ hasText: /零件/ })).toContainText("PU-02");
     await buyerTaskGroup.getByRole("button", { name: /拆单处理/ }).click();
     const splitCard = buyerTaskGroup.locator(".purchase-workbench-split-card");
     await expect(splitCard).toBeVisible();
@@ -657,5 +852,223 @@ test.describe("ERP 当前状态轻量审批壳", () => {
     await expect(page.locator(".procurement-toast")).toContainText("拆单已提交");
     await expect(page.locator(".procurement-toast")).toContainText("当前进入步骤：自动询价/供应商报价");
     await expect(page.locator(".buyer-task-card")).toHaveCount(0);
+  });
+
+  test("采购订单供应商列表按询价、截单和接单阶段收敛", async ({ page }) => {
+    mockApi.setSession(
+      sessionFixture("buyer-quotes-e2e", "buyer", {
+        sessionKind: "chat",
+      }),
+    );
+    mockApi.purchaseOrders = [
+      {
+        id: "order-quotes-e2e",
+        orderNo: "PG-E2E-QUOTE",
+        requestNo: "PR-E2E-QUOTE",
+        status: "awaiting_backend_order",
+        businessStage: "quote",
+        priceStatus: "requires_quote",
+        quoteExpiresAt: "2026-06-15T10:00:00+08:00",
+        payload: {
+          details: [{ materialName: "五金件", specification: "10*20", quantity: 1 }],
+          candidateSuppliers: [
+            { supplierId: "101", supplierCode: "S001", supplierName: "供应商A" },
+            { supplierId: "102", supplierCode: "S002", supplierName: "供应商B" },
+            { supplierId: "103", supplierCode: "S003", supplierName: "供应商C" },
+          ],
+        },
+        assignments: [
+          {
+            id: "assignment-a",
+            purchaseOrderId: "order-quotes-e2e",
+            supplierId: "101",
+            supplierCode: "S001",
+            supplierName: "供应商A",
+            priorityIndex: 1,
+            status: "quoted",
+            payload: {},
+            reply: {
+              finalConfirmedPrice: 1280,
+              deliveryDate: "2026-06-20",
+              linePrices: [{ materialName: "五金件", quotedPrice: 1280 }],
+              quotedAt: "2026-06-14T09:00:00+08:00",
+            },
+            repliedAt: "2026-06-14T09:00:00+08:00",
+            deadlineAt: "2026-06-15T10:00:00+08:00",
+          },
+          {
+            id: "assignment-b",
+            purchaseOrderId: "order-quotes-e2e",
+            supplierId: "102",
+            supplierCode: "S002",
+            supplierName: "供应商B",
+            priorityIndex: 2,
+            status: "published",
+            payload: {},
+            deadlineAt: "2026-06-15T10:00:00+08:00",
+          },
+        ],
+      },
+      {
+        id: "order-submitted-e2e",
+        orderNo: "PG-E2E-SUBMITTED",
+        requestNo: "PR-E2E-SUBMITTED",
+        status: "submitted_to_erp",
+        businessStage: "quote",
+        priceStatus: "requires_quote",
+        quoteExpiresAt: "2026-06-15T10:00:00+08:00",
+        payload: {
+          details: [{ materialName: "报价件", specification: "20*30", quantity: 1 }],
+          candidateSuppliers: [
+            { supplierId: "201", supplierCode: "S201", supplierName: "报价供应商A" },
+            { supplierId: "202", supplierCode: "S202", supplierName: "未报价供应商B" },
+            { supplierId: "203", supplierCode: "S203", supplierName: "报价供应商C" },
+          ],
+        },
+        assignments: [
+          {
+            id: "assignment-submitted-a",
+            purchaseOrderId: "order-submitted-e2e",
+            supplierId: "201",
+            supplierCode: "S201",
+            supplierName: "报价供应商A",
+            priorityIndex: 1,
+            status: "quoted",
+            payload: {},
+            reply: { finalConfirmedPrice: 1200, deliveryDate: "2026-06-20" },
+            repliedAt: "2026-06-14T09:00:00+08:00",
+          },
+          {
+            id: "assignment-submitted-b",
+            purchaseOrderId: "order-submitted-e2e",
+            supplierId: "202",
+            supplierCode: "S202",
+            supplierName: "未报价供应商B",
+            priorityIndex: 2,
+            status: "published",
+            payload: {},
+          },
+          {
+            id: "assignment-submitted-c",
+            purchaseOrderId: "order-submitted-e2e",
+            supplierId: "203",
+            supplierCode: "S203",
+            supplierName: "报价供应商C",
+            priorityIndex: 3,
+            status: "submitted_to_erp",
+            payload: {},
+            reply: { finalConfirmedPrice: 1300, deliveryDate: "2026-06-21" },
+            submittedAt: "2026-06-15T10:00:00+08:00",
+          },
+        ],
+      },
+      {
+        id: "order-accepted-e2e",
+        orderNo: "PG-E2E-ACCEPTED",
+        requestNo: "PR-E2E-ACCEPTED",
+        status: "accepted",
+        businessStage: "purchase",
+        priceStatus: "priced",
+        payload: {
+          details: [
+            {
+              materialName: "发货件",
+              specification: "30*40",
+              totalQuantity: 12,
+              deliveryQty: 4,
+              inboundQuantity: 0,
+              deliveryStatus: "shipping",
+            },
+          ],
+        },
+        assignments: [
+          {
+            id: "assignment-accepted-a",
+            purchaseOrderId: "order-accepted-e2e",
+            supplierId: "301",
+            supplierCode: "S301",
+            supplierName: "接单供应商A",
+            priorityIndex: 1,
+            status: "accepted",
+            payload: { dispatchId: 9301 },
+            reply: { finalConfirmedPrice: 1500, deliveryDate: "2026-06-22" },
+            repliedAt: "2026-06-15T11:00:00+08:00",
+          },
+          {
+            id: "assignment-accepted-b",
+            purchaseOrderId: "order-accepted-e2e",
+            supplierId: "302",
+            supplierCode: "S302",
+            supplierName: "未中标供应商B",
+            priorityIndex: 2,
+            status: "closed",
+            payload: {},
+            reply: { finalConfirmedPrice: 1600 },
+            closedAt: "2026-06-15T11:00:00+08:00",
+          },
+        ],
+      },
+      {
+        id: "order-direct-a-e2e",
+        orderNo: "PG-E2E-DIRECT",
+        requestNo: "PR-E2E-DIRECT",
+        status: "awaiting_supplier_acceptance",
+        businessStage: "purchase",
+        priceStatus: "priced",
+        payload: {
+          details: [{ materialName: "直采件", specification: "40*50", quantity: 1 }],
+          candidateSuppliers: [
+            { supplierId: "401", supplierCode: "S401", supplierName: "直采供应商A" },
+            { supplierId: "402", supplierCode: "S402", supplierName: "直采供应商B" },
+            { supplierId: "403", supplierCode: "S403", supplierName: "直采供应商C" },
+          ],
+        },
+        assignments: [
+          {
+            id: "assignment-direct-a",
+            purchaseOrderId: "order-direct-a-e2e",
+            supplierId: "401",
+            supplierCode: "S401",
+            supplierName: "直采供应商A",
+            priorityIndex: 1,
+            status: "published",
+            payload: { dispatchId: 9401 },
+          },
+        ],
+      },
+    ];
+
+    await gotoRoleSession(page.goto.bind(page), "buyer-quotes-e2e", "buyer");
+    await page.getByRole("button", { name: "采购工作台" }).click();
+    await expect(page.locator(".purchase-workbench-panel")).toBeVisible();
+
+    const quoteOrder = page.locator(".purchase-workbench-order").filter({ hasText: "PG-E2E-QUOTE" });
+    await expect(quoteOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("供应商A");
+    await expect(quoteOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("供应商B");
+    await expect(quoteOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("供应商C");
+    await expect(quoteOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("1/3 已完成");
+
+    const submittedOrder = page.locator(".purchase-workbench-order").filter({ hasText: "PG-E2E-SUBMITTED" });
+    await expect(submittedOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("报价供应商A");
+    await expect(submittedOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("报价供应商C");
+    await expect(submittedOrder.locator(".purchase-workbench-order-supplier-status")).not.toContainText("未报价供应商B");
+    await expect(submittedOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("2/2 已完成");
+
+    const directOrder = page.locator(".purchase-workbench-order").filter({ hasText: "PG-E2E-DIRECT" });
+    await expect(directOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("供应商接单队列");
+    await expect(directOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("直采供应商A");
+    await expect(directOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("直采供应商B");
+    await expect(directOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("直采供应商C");
+    await expect(directOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("待回复");
+    await expect(directOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("排队待派");
+
+    const acceptedOrder = page.locator(".purchase-workbench-order").filter({ hasText: "PG-E2E-ACCEPTED" });
+    const acceptedStatus = acceptedOrder.locator(".purchase-workbench-order-supplier-status").first();
+    await expect(acceptedStatus).toContainText("接单供应商A");
+    await expect(acceptedStatus).not.toContainText("未中标供应商B");
+    await expect(acceptedStatus).toContainText("接单供应商与发货明细");
+    await expect(acceptedStatus.getByRole("button", { name: "跟单" })).toHaveCount(1);
+    await expect(acceptedOrder.locator(".purchase-workbench-order-delivery")).toContainText("发货件");
+    await expect(acceptedOrder.locator(".purchase-workbench-order-delivery")).toContainText("已发");
   });
 });

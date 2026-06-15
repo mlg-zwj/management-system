@@ -794,6 +794,10 @@ class MaterialSupplyService:
             event='material_ship',
             extra={'shipment_id': shipment.id, 'shipment_no': shipment_no, 'source_type': source_type},
         )
+        from module_entrust.service.todo_service import SupplierTodoService
+        await SupplierTodoService.create_material_receipt_todo_for_shipment(
+            db, order=order, shipment=shipment, created_by=user_id,
+        )
         await db.commit()
         await ChatNotifyService.push_after_commit(ws)
 

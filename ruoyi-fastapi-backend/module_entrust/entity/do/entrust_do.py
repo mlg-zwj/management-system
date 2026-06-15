@@ -67,7 +67,7 @@ class EntrustProject(Base):
     unit_price = Column(Numeric(14, 2), comment='单价')
     quantity = Column(Integer, comment='数量')
     description = Column(Text, comment='项目描述')
-    status = Column(String(32), nullable=False, default='drafted', comment='状态：drafted/confirmed/in_progress/completed')
+    status = Column(String(32), nullable=False, default='pending_decision', comment='状态：pending_decision/confirmed/in_progress/completed')
     created_by = Column(BigInteger, comment='创建人')
     confirmed_at = Column(DateTime, comment='确认时间')
     created_at = Column(DateTime, default=datetime.now, comment='创建时间')
@@ -340,6 +340,33 @@ class EntrustOutsourceOrder(Base):
     created_at = Column(DateTime, default=datetime.now, comment='创建时间')
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, comment='更新时间')
     outsource_type = Column(String(20), default='part', comment='委外类型：part-零件委外 operation-工序委外')
+
+
+class EntrustFollowupTask(Base):
+    """委外履约跟单任务（ERP 权威）"""
+
+    __tablename__ = 'entrust_followup_tasks'
+    __table_args__ = (
+        UniqueConstraint('order_id', 'followup_type', name='uk_entrust_followup_order_type'),
+        {'comment': '委外履约跟单任务'},
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True, comment='主键')
+    order_id = Column(Integer, nullable=False, comment='EO 委外工单 ID')
+    order_no = Column(String(64), nullable=False, comment='EO 委外单号')
+    supplier_id = Column(Integer, nullable=True, comment='加工方 ID')
+    project_id = Column(Integer, nullable=True, comment='项目 ID')
+    followup_type = Column(String(64), nullable=False, comment='跟单类型')
+    status = Column(String(32), nullable=False, default='pending', comment='状态')
+    due_at = Column(DateTime, nullable=True, comment='到期时间')
+    last_notified_at = Column(DateTime, nullable=True, comment='最近通知时间')
+    notify_count = Column(Integer, nullable=False, default=0, comment='通知次数')
+    message = Column(Text, nullable=True, comment='跟单说明')
+    created_by = Column(BigInteger, nullable=True, comment='创建人')
+    created_at = Column(DateTime, default=datetime.now, comment='创建时间')
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, comment='更新时间')
+    closed_at = Column(DateTime, nullable=True, comment='关闭时间')
+    remark = Column(Text, nullable=True, comment='备注')
 
 
 class EntrustOrderPart(Base):
@@ -676,3 +703,50 @@ class EntrustOperationLog(Base):
     operator_id = Column(BigInteger, comment='操作人ID')
     operator_name = Column(String(64), comment='操作人姓名')
     created_at = Column(DateTime, default=datetime.now, comment='创建时间')
+
+
+class EntrustSupplierTodo(Base):
+    """加工商统一待办（AI Agent 驱动的任务下发）"""
+
+    __tablename__ = 'entrust_supplier_todos'
+    __table_args__ = {'comment': '加工商统一待办'}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    supplier_id = Column(Integer, nullable=False, comment='加工方ID')
+    todo_type = Column(String(64), nullable=False, comment='待办类型: inquiry_response/order_accept/followup_response/progress_report/material_receipt_confirm')
+    title = Column(String(255), nullable=False, comment='标题')
+    description = Column(Text, comment='描述')
+    ref_type = Column(String(64), comment='关联类型: invitation/order/followup')
+    ref_id = Column(Integer, comment='关联ID')
+    status = Column(String(32), nullable=False, default='pending', comment='状态: pending/completed/expired/cancelled')
+    due_at = Column(DateTime, comment='截止时间')
+    remind_after_hours = Column(Integer, comment='催单间隔（小时），超时未回复自动提醒')
+    remind_count = Column(Integer, nullable=False, default=0, comment='已提醒次数')
+    last_reminded_at = Column(DateTime, comment='最近提醒时间')
+    payload = Column(JSONB, comment='业务上下文快照')
+    response_data = Column(JSONB, comment='加工商回复内容')
+    created_by = Column(BigInteger, comment='创建人（采购人员user_id）')
+    created_at = Column(DateTime, default=datetime.now, comment='创建时间')
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, comment='更新时间')
+    completed_at = Column(DateTime, comment='完成时间')
+    bell_seen = Column(Boolean, nullable=False, default=False, comment='铃铛已读（点击铃铛后标记，新待办仍为未读）')
+
+
+class EntrustAgentNotification(Base):
+    """AI 对话通知（加工商操作结果同步给采购人员）"""
+
+    __tablename__ = 'entrust_agent_notifications'
+    __table_args__ = {'comment': 'AI对话通知'}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    target_user_id = Column(BigInteger, nullable=False, comment='目标采购人员user_id')
+    supplier_id = Column(Integer, comment='加工方ID')
+    supplier_name = Column(String(128), comment='加工方名称')
+    notification_type = Column(String(64), nullable=False, comment='通知类型: quotation_submitted/order_accepted/order_rejected/followup_responded/progress_reported/material_received')
+    title = Column(String(255), nullable=False, comment='通知标题')
+    message = Column(Text, comment='通知内容')
+    payload = Column(JSONB, comment='附加数据（含uiActions下一步按钮）')
+    status = Column(String(16), nullable=False, default='unread', comment='状态: unread/read')
+    session_id = Column(String(64), comment='关联会话ID（可选）')
+    created_at = Column(DateTime, default=datetime.now, comment='创建时间')
+    read_at = Column(DateTime, comment='阅读时间')

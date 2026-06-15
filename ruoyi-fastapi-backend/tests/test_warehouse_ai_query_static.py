@@ -26,8 +26,11 @@ class WarehouseAiQueryStaticTestCase(unittest.TestCase):
         self.assertIn('仓库 AI 查询仅支持只读请求', service_content)
         self.assertIn('find_mold_warehouses', service_content)
 
-    def test_material_warehouse_mold_list_uses_all_material_sources(self):
+    def test_material_warehouse_mold_list_uses_material_page_source(self):
         service_content = SERVICE_PATH.read_text(encoding='utf-8')
+        start = service_content.index('def _mold_query_sql')
+        end = service_content.index('if warehouse_name in cls.PART_INVENTORY_TYPE:', start)
+        material_branch = service_content[start:end]
 
         self.assertIn('def _material_warehouse_mold_sources_sql', service_content)
         self.assertIn('WITH mold_sources AS', service_content)

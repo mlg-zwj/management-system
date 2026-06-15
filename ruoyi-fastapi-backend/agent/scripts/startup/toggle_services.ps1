@@ -438,53 +438,123 @@ function Ensure-EnvFile {
   }
 }
 
+function Get-CondaEnvPythonPath {
+  param([string]$EnvName)
+
+  if ([string]::IsNullOrWhiteSpace($EnvName)) {
+    return $null
+  }
+
+  $roots = @()
+  if (-not [string]::IsNullOrWhiteSpace($env:CONDA_ENVS_PATH)) {
+    $roots += $env:CONDA_ENVS_PATH -split ';' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+  }
+  if (-not [string]::IsNullOrWhiteSpace($env:CONDA_PREFIX)) {
+    $condaRoot = Split-Path -Parent $env:CONDA_PREFIX
+    if ((Split-Path -Leaf $condaRoot) -eq 'envs') {
+      $roots += $condaRoot
+    }
+  }
+  $roots += @(
+    (Join-Path $env:USERPROFILE '.conda\envs'),
+    (Join-Path $env:USERPROFILE 'miniconda3\envs'),
+    (Join-Path $env:USERPROFILE 'anaconda3\envs'),
+    'C:\ProgramData\miniconda3\envs',
+    'C:\ProgramData\anaconda3\envs'
+  )
+
+  foreach ($root in ($roots | Select-Object -Unique)) {
+    $candidate = Join-Path $root "$EnvName\python.exe"
+    if (Test-Path $candidate) {
+      return $candidate
+    }
+  }
+
+  return $null
+}
+
+function Resolve-BootstrapPython {
+  $pythonEnv = Get-ProjectSetting "PYTHON_ENV" ""
+  if (-not [string]::IsNullOrWhiteSpace($pythonEnv)) {
+    foreach ($candidate in @(
+        (Join-Path $pythonEnv "python.exe"),
+        (Join-Path $pythonEnv "Scripts\python.exe")
+      )) {
+      if (Test-Path $candidate) {
+        Write-Info "Using PYTHON_ENV bootstrap Python: $candidate"
+        return $candidate
+      }
+    }
+    throw "Configured PYTHON_ENV does not contain python.exe: $pythonEnv"
+  }
+
+  $condaEnv = Get-ProjectSetting "CONDA_ENV" "rljqlc"
+  $condaPython = Get-CondaEnvPythonPath -EnvName $condaEnv
+  if (-not [string]::IsNullOrWhiteSpace($condaPython)) {
+    Write-Info "Using conda bootstrap Python ($condaEnv): $condaPython"
+    return $condaPython
+  }
+
+  $pythonCommand = Get-Command python -ErrorAction SilentlyContinue
+  if ($null -ne $pythonCommand -and (Test-Path $pythonCommand.Source)) {
+    Write-Info "Using PATH bootstrap Python: $($pythonCommand.Source)"
+    return $pythonCommand.Source
+  }
+
+  throw @"
+Python not found. Configure one of:
+  1. CONDA_ENV=rljqlc in .env
+  2. PYTHON_ENV=C:\path\to\conda\envs\rljqlc in .env
+  3. Add python to PATH
+"@
+}
+
 function Ensure-UvAvailable {
-  & python -m uv --version >$null 2>&1
+  param([string]$BootstrapPython)
+
+  & $BootstrapPython -m uv --version >$null 2>&1
   if ($LASTEXITCODE -eq 0) {
     return
   }
 
   Write-Info "Python module 'uv' not found; installing uv with pip..."
-  & python -m pip --version >$null 2>&1
+  & $BootstrapPython -m pip --version >$null 2>&1
   if ($LASTEXITCODE -ne 0) {
-    & python -m ensurepip --upgrade
+    & $BootstrapPython -m ensurepip --upgrade
     if ($LASTEXITCODE -ne 0) {
       throw "python -m ensurepip failed"
     }
   }
 
-  & python -m pip install --user uv
+  & $BootstrapPython -m pip install --upgrade uv
   if ($LASTEXITCODE -ne 0) {
-    throw "python -m pip install --user uv failed"
+    throw "python -m pip install --upgrade uv failed"
   }
 
-  & python -m uv --version >$null 2>&1
+  & $BootstrapPython -m uv --version >$null 2>&1
   if ($LASTEXITCODE -ne 0) {
     throw "uv installed but python -m uv is still unavailable"
   }
 }
 
 function Ensure-PythonEnv {
-  $pythonEnv = Get-ProjectSetting "PYTHON_ENV" ""
-  if (-not [string]::IsNullOrWhiteSpace($pythonEnv)) {
-    $configuredPython = Join-Path $pythonEnv "python.exe"
-    if (Test-Path $configuredPython) {
-      Write-Info "Using configured Python environment: $pythonEnv"
-      return $configuredPython
-    }
-    throw "Configured PYTHON_ENV does not contain python.exe: $pythonEnv"
+  $venvPython = Join-Path $ProjectDir ".venv\Scripts\python.exe"
+  if (Test-Path $venvPython) {
+    Write-Info "Using project virtual environment: $venvPython"
+    return $venvPython
   }
 
-  $python = Join-Path $ProjectDir ".venv\Scripts\python.exe"
-  if (-not (Test-Path $python)) {
-    Ensure-UvAvailable
-    Write-Info "Creating Python virtual environment with uv sync..."
-    & python -m uv sync
-    if ($LASTEXITCODE -ne 0) {
-      throw "python -m uv sync failed"
-    }
+  $bootstrapPython = Resolve-BootstrapPython
+  Ensure-UvAvailable -BootstrapPython $bootstrapPython
+  Write-Info "Creating Python virtual environment with uv sync --frozen..."
+  & $bootstrapPython -m uv sync --frozen
+  if ($LASTEXITCODE -ne 0) {
+    throw "python -m uv sync --frozen failed"
   }
-  return $python
+  if (-not (Test-Path $venvPython)) {
+    throw "Project virtual environment was not created: $venvPython"
+  }
+  return $venvPython
 }
 
 function Ensure-FrontendDeps {
@@ -546,7 +616,11 @@ function Start-Frontend {
   }
   Write-Info "Starting frontend on http://0.0.0.0:$FrontendPort"
   $env:NEXT_PUBLIC_API_PORT = "$BackendPort"
+  $env:LAN_HOST = "$LanAddress"
+  $env:NEXT_ALLOWED_DEV_ORIGINS = (@("localhost", "127.0.0.1", $LanAddress) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) -join ","
   [Environment]::SetEnvironmentVariable("NEXT_PUBLIC_API_PORT", "$BackendPort", "Process")
+  [Environment]::SetEnvironmentVariable("LAN_HOST", "$LanAddress", "Process")
+  [Environment]::SetEnvironmentVariable("NEXT_ALLOWED_DEV_ORIGINS", $env:NEXT_ALLOWED_DEV_ORIGINS, "Process")
   $process = Start-Process -FilePath "node.exe" `
     -ArgumentList @($nextBin, "dev", "--hostname", "0.0.0.0", "--port", "$FrontendPort") `
     -WorkingDirectory (Join-Path $ProjectDir "frontend") `

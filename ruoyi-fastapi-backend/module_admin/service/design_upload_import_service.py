@@ -220,7 +220,7 @@ class DesignUploadImportService:
         purchase_request = PurchaseRequest(
             request_no=request_no,
             request_type=1,
-            title=f"{mold_code or 'UNKNOWN-MOLD'} design upload purchase request",
+            title=f"{mold_code or 'UNKNOWN-MOLD'} 设计上传采购申请",
             status=0,
             applicant_id=user_id,
             applicant_name=user_name,

@@ -13,13 +13,29 @@ def test_build_outsource_query_request_extracts_project_match_intent() -> None:
     assert request["filters"]["projectNo"] == "E26-0001"
 
 
-def test_build_outsource_query_request_uses_batch_intent_and_filters() -> None:
+def test_build_outsource_query_request_uses_batch_intent_from_question() -> None:
     request = build_outsource_query_request(
         question="看一下委外批次状态",
         query="",
-        intent="list_batches",
-        filters={"moldNo": "M250238-P4", "statusText": "已发外"},
     )
 
     assert request["intent"] == "list_batches"
-    assert request["filters"] == {"moldNo": "M250238-P4", "statusText": "已发外"}
+
+
+def test_build_outsource_query_request_project_progress_uses_followup_intent() -> None:
+    request = build_outsource_query_request(
+        question="E26-0003查看进度",
+        query="",
+    )
+
+    assert request["intent"] == "followup_progress"
+    assert request["filters"]["projectNo"] == "E26-0003"
+
+
+def test_build_outsource_query_request_always_sets_project_no_filter() -> None:
+    request = build_outsource_query_request(
+        question="E26-0003 已经到哪一步了",
+        query="",
+    )
+
+    assert request["filters"]["projectNo"] == "E26-0003"

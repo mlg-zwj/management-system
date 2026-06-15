@@ -26,6 +26,15 @@ export function launchPartOutsource(partId) {
   })
 }
 
+// 批量发起零件委外
+export function batchLaunchPartOutsource(data) {
+  return request({
+    url: '/system/part/batch-launch-part-outsource',
+    method: 'post',
+    data: data
+  })
+}
+
 // 重校验零件
 export function recheckPart(partId) {
   return request({

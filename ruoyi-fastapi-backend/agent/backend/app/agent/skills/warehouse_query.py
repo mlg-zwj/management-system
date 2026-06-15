@@ -27,18 +27,22 @@ def run_warehouse_query_skill(
     base_url: str | None,
     token: str | None,
     question: str,
+    skill_name: str | None = None,
     intent: str | None = None,
     warehouse_name: str | None = None,
     mold_no: str | None = None,
+    part_no: str | None = None,
     timeout: float = 60.0,
 ) -> dict[str, Any]:
     """Query ERP warehouse inventory records scoped to the current ERP user."""
 
     request = build_warehouse_query_request(
         question=question,
+        skill_name=skill_name,
         intent=intent,
         warehouse_name=warehouse_name,
         mold_no=mold_no,
+        part_no=part_no,
     )
     if not (base_url or "").strip():
         return _error_result(
@@ -102,9 +106,11 @@ def run_warehouse_query_skill(
 def build_warehouse_query_request(
     *,
     question: str,
+    skill_name: str | None = None,
     intent: str | None = None,
     warehouse_name: str | None = None,
     mold_no: str | None = None,
+    part_no: str | None = None,
 ) -> dict[str, Any]:
     normalized_warehouse = normalize_warehouse_name(warehouse_name)
     normalized_intent = str(intent or "").strip()
@@ -114,14 +120,23 @@ def build_warehouse_query_request(
         "list_parts",
         "find_mold_warehouses",
     }:
-        normalized_intent = "list_parts"
-    return {
+        if skill_name == "warehouse_mold_query":
+            normalized_intent = "list_molds"
+        elif skill_name == "warehouse_list":
+            normalized_intent = "list_warehouses"
+        else:
+            normalized_intent = "list_parts"
+    request = {
         "intent": normalized_intent,
         "warehouseName": normalized_warehouse,
         "moldNo": str(mold_no or "").strip(),
         "question": question.strip(),
         "readOnly": True,
     }
+    normalized_part_no = str(part_no or "").strip()
+    if normalized_part_no:
+        request["partNo"] = normalized_part_no
+    return request
 
 
 def normalize_warehouse_name(value: str | None) -> str:
@@ -142,6 +157,7 @@ def warehouse_list_result(question: str) -> dict[str, Any]:
         ),
         "warehouseName": "",
         "moldNo": "",
+        "partNo": "",
         "warehouses": WAREHOUSE_NAMES,
         "moldNos": [],
         "columns": [{"key": "warehouseName", "label": "仓库"}],
@@ -164,6 +180,7 @@ def _normalize_response(request: dict[str, Any], response: dict[str, Any]) -> di
         "request": request,
         "warehouseName": str(data.get("warehouseName") or request.get("warehouseName") or ""),
         "moldNo": str(data.get("moldNo") or request.get("moldNo") or ""),
+        "partNo": str(data.get("partNo") or request.get("partNo") or ""),
         "warehouses": [
             item if isinstance(item, dict) else str(item)
             for item in warehouses
@@ -190,6 +207,7 @@ def _error_result(
         "request": request,
         "warehouseName": request.get("warehouseName") or "",
         "moldNo": request.get("moldNo") or "",
+        "partNo": request.get("partNo") or "",
         "warehouses": [],
         "moldNos": [],
         "columns": [],

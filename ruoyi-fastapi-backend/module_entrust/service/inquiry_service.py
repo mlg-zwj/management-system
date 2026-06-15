@@ -18,6 +18,7 @@ from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
 from module_entrust.entity.do.entrust_do import (
     EntrustOutsourceRequest, EntrustInvitation, EntrustQuotation, EntrustQuotationHistory,
     EntrustOutsourceOrder, EntrustOrderPart, EntrustSupplier, EntrustProject, EntrustDrawing,
+    EntrustSupplierTodo,
 )
 from module_entrust.entity.vo.entrust_vo import (
     InquiryCreate, InquirySend, InquiryQuery, InquiryResponse,
@@ -41,6 +42,32 @@ class InquiryService:
     """询价管理服务"""
 
     AWARD_BLOCKED_EFFECTIVE_ORDER = '已存在有效订单，暂不可重复下单'
+
+    @staticmethod
+    def _scope_fields_from_json(scope_json) -> tuple[str, str, str, list[dict[str, str]]]:
+        """从询价 scope_json 提取模具号、零件号及全部 scope 条目。"""
+        if not isinstance(scope_json, list):
+            return '', '', '', []
+        items: list[dict[str, str]] = []
+        for raw in scope_json:
+            if not isinstance(raw, dict):
+                continue
+            mold_no = str(
+                raw.get('mold_code') or raw.get('mold_no') or raw.get('moldNo') or ''
+            ).strip()
+            part_no = str(raw.get('part_no') or raw.get('partNo') or '').strip()
+            part_name = str(raw.get('part_name') or raw.get('partName') or '').strip()
+            if mold_no or part_no:
+                items.append({'mold_no': mold_no, 'part_no': part_no, 'part_name': part_name})
+        if len(items) == 1:
+            primary = items[0]
+            return primary.get('mold_no', ''), primary.get('part_no', ''), primary.get('part_name', ''), items
+        molds = sorted({item['mold_no'] for item in items if item.get('mold_no')})
+        parts = sorted({item['part_no'] for item in items if item.get('part_no')})
+        mold_no = molds[0] if len(molds) == 1 else ''
+        part_no = parts[0] if len(parts) == 1 else ''
+        part_name = next((item['part_name'] for item in items if item.get('part_no') == part_no), '')
+        return mold_no, part_no, part_name, items
 
     @staticmethod
     def _quote_decimal(value) -> Decimal | None:
@@ -511,6 +538,49 @@ class InquiryService:
             inquiry.status = 'sent'
         await db.flush()
 
+        if new_invitations:
+            from module_entrust.service.todo_service import SupplierTodoService
+
+            await SupplierTodoService.ensure_schema(db)
+            project = (
+                await db.execute(select(EntrustProject).where(EntrustProject.id == project_id))
+            ).scalar_one_or_none() if project_id else None
+            project_no = project.project_no if project else ''
+            inquiry_title = inquiry.title or f'询价 {project_no or inquiry_id}'
+            supplier_ids_for_todo = [sid for sid, _ in new_invitations]
+            supplier_rows = (
+                await db.execute(
+                    select(EntrustSupplier).where(EntrustSupplier.id.in_(supplier_ids_for_todo))
+                )
+            ).scalars().all()
+            supplier_name_map = {row.id: row.name for row in supplier_rows}
+            creator_id = int(inquiry.created_by or 0)
+            due_at = (
+                datetime.combine(inquiry.deadline, datetime.min.time())
+                if inquiry.deadline else None
+            )
+            for sid, inv in new_invitations:
+                db.add(
+                    EntrustSupplierTodo(
+                        supplier_id=sid,
+                        todo_type='inquiry_response',
+                        title=f'询价回复：{inquiry_title}',
+                        description=f'项目 {project_no or "—"} 询价，截止 {inquiry.deadline or "—"}',
+                        ref_type='invitation',
+                        ref_id=inquiry_id,
+                        status='pending',
+                        due_at=due_at,
+                        payload={
+                            'projectNo': project_no,
+                            'inquiryId': inquiry_id,
+                            'invitationId': inv.id,
+                            'inquiryTitle': inquiry_title,
+                            'supplierName': supplier_name_map.get(sid, f'加工方#{sid}'),
+                        },
+                        created_by=creator_id,
+                    )
+                )
+
         ws_list: list[dict | None] = []
         our_uid = inquiry.created_by
         if our_uid:
@@ -738,6 +808,43 @@ class InquiryService:
                     },
                 )
 
+        if inquiry:
+            try:
+                from module_entrust.service.todo_service import SupplierTodoService
+
+                delivery_label = await InquiryService._format_delivery_date_label(db, inquiry)
+                project_no = None
+                if inquiry.project_id:
+                    project = (
+                        await db.execute(
+                            select(EntrustProject).where(EntrustProject.id == inquiry.project_id)
+                        )
+                    ).scalar_one_or_none()
+                    project_no = project.project_no if project else None
+                notified = await SupplierTodoService.complete_inquiry_response_on_quote(
+                    db,
+                    inquiry_id=int(inquiry.id),
+                    supplier_id=int(supplier_id),
+                    invitation_id=int(invitation.id),
+                    project_no=project_no,
+                    response_data={
+                        'unit_price': data.unit_price,
+                        'quotation_id': int(quote.id),
+                        'delivery_date': delivery_label if delivery_label != '未设置' else None,
+                    },
+                )
+                if not notified:
+                    await InquiryService._create_agent_notification_for_quote(
+                        db,
+                        inquiry=inquiry,
+                        invitation=invitation,
+                        quote=quote,
+                        unit_price=data.unit_price,
+                        commit=False,
+                    )
+            except Exception as e:
+                logger.warning(f'[agent-notify] 报价待办完成/Agent 通知失败: {e}')
+
         await db.commit()
         if ws:
             from module_entrust.service.chat_notify_service import ChatNotifyService
@@ -784,9 +891,203 @@ class InquiryService:
                 for p in extra_payloads:
                     await ChatNotifyService.push_after_commit(p)
             except Exception as e:
+                await db.rollback()
                 logger.warning(f'[报价通知] 推送给采购主管失败: {e}')
         await db.refresh(quote)
+        if inquiry:
+            try:
+                await InquiryService._notify_outsource_ai_quote_submitted(
+                    db,
+                    inquiry=inquiry,
+                    invitation=invitation,
+                    quote=quote,
+                    unit_price=data.unit_price,
+                )
+            except Exception as e:
+                logger.warning(f'[outsource-ai] 报价推送到委外 AI 失败: {e}')
         return QuoteResponse.model_validate(quote)
+
+    @staticmethod
+    async def _notify_outsource_ai_quote_submitted(
+        db: AsyncSession,
+        *,
+        inquiry: EntrustOutsourceRequest,
+        invitation: EntrustInvitation,
+        quote: EntrustQuotation,
+        unit_price,
+    ) -> None:
+        from module_ai.service.outsource_ai_adapter import OutsourceAiAdapter
+
+        project = None
+        if inquiry.project_id:
+            project = (await db.execute(
+                select(EntrustProject).where(EntrustProject.id == inquiry.project_id)
+            )).scalar_one_or_none()
+        supplier = (await db.execute(
+            select(EntrustSupplier).where(EntrustSupplier.id == invitation.supplier_id)
+        )).scalar_one_or_none()
+        delivery_label = await InquiryService._format_delivery_date_label(db, inquiry)
+        payload = OutsourceAiAdapter.build_quote_notification_payload(
+            quotation_id=int(quote.id),
+            invitation_id=int(invitation.id),
+            inquiry_id=int(inquiry.id),
+            project_id=int(inquiry.project_id) if inquiry.project_id else None,
+            project_no=project.project_no if project else None,
+            project_name=project.name if project else None,
+            supplier_id=int(invitation.supplier_id),
+            supplier_name=supplier.name if supplier else None,
+            unit_price=unit_price if unit_price is not None else quote.unit_price,
+            delivery_label=delivery_label if delivery_label != '未设置' else None,
+            quoted_at=quote.submitted_at,
+        )
+        await OutsourceAiAdapter.notify_quote_submitted(payload)
+
+    @staticmethod
+    async def _create_agent_notification_for_quote(
+        db: AsyncSession,
+        *,
+        inquiry: EntrustOutsourceRequest,
+        invitation: EntrustInvitation,
+        quote: EntrustQuotation,
+        unit_price,
+        commit: bool = True,
+    ) -> None:
+        """报价提交后，为询价创建者 + 所有采购主管写入 Agent 通知记录。
+
+        通知会被 Agent 前端轮询拉取并渲染到 AI 对话窗口，让采购人员看到
+        「XX 加工商已报价」系统消息 + 下一步快捷按钮。
+        """
+        from module_ai.service.agent_notification_service import AgentNotificationService
+        from module_admin.entity.do.user_do import SysUser, SysUserRole, SysRole
+
+        project = None
+        if inquiry.project_id:
+            project = (await db.execute(
+                select(EntrustProject).where(EntrustProject.id == inquiry.project_id)
+            )).scalar_one_or_none()
+        supplier = (await db.execute(
+            select(EntrustSupplier).where(EntrustSupplier.id == invitation.supplier_id)
+        )).scalar_one_or_none()
+        delivery_label = await InquiryService._format_delivery_date_label(db, inquiry)
+        supplier_name = supplier.name if supplier else f'加工商#{invitation.supplier_id}'
+        project_no = project.project_no if project else None
+        unit_price_label = f'¥{unit_price}' if unit_price is not None else '未填写'
+
+        # 拉取所有采购主管 user_id
+        manager_uids: list[int] = []
+        outsource_manager_uids: list[int] = []
+        try:
+            rows = (await db.execute(
+                select(SysUser.user_id)
+                .join(SysUserRole, SysUser.user_id == SysUserRole.user_id)
+                .join(SysRole, SysUserRole.role_id == SysRole.role_id)
+                .where(
+                    SysRole.role_key == 'purchase_manager',
+                    SysUser.status == '0',
+                    SysUser.del_flag == '0',
+                )
+            )).scalars().all()
+            manager_uids = [int(u) for u in rows if u]
+            outsource_rows = (await db.execute(
+                select(SysUser.user_id)
+                .join(SysUserRole, SysUser.user_id == SysUserRole.user_id)
+                .join(SysRole, SysUserRole.role_id == SysRole.role_id)
+                .where(
+                    SysRole.role_key.in_([
+                        'outsource_manager',
+                        'outsource_supervisor',
+                        'production_outsource_manager',
+                    ]),
+                    SysUser.status == '0',
+                    SysUser.del_flag == '0',
+                )
+            )).scalars().all()
+            outsource_manager_uids = [int(u) for u in outsource_rows if u]
+        except Exception as e:
+            logger.warning(f'[agent-notify] 拉取采购/委外主管失败: {e}')
+
+        # 目标用户：询价创建者 + 采购主管 + 委外主管（去重）
+        creator_id = int(inquiry.created_by) if inquiry.created_by else 0
+        target_user_ids = sorted({
+            uid for uid in ([creator_id] + manager_uids + outsource_manager_uids) if uid
+        })
+        if not target_user_ids:
+            logger.warning(
+                f'[agent-notify] inquiry={inquiry.id} 无目标用户（无创建者、无采购主管），跳过'
+            )
+            return
+
+        # 统一 payload（含 uiActions，供 Agent 前端渲染快捷按钮）
+        prompt = f'{project_no} 查看报价' if project_no else '查看报价'
+        payload = {
+            'quotationId': int(quote.id),
+            'invitationId': int(invitation.id),
+            'inquiryId': int(inquiry.id),
+            'projectId': int(inquiry.project_id) if inquiry.project_id else None,
+            'projectNo': project_no,
+            'projectName': project.name if project else None,
+            'supplierId': int(invitation.supplier_id) if invitation.supplier_id else None,
+            'supplierName': supplier_name,
+            'unitPrice': float(unit_price) if unit_price is not None else None,
+            'deliveryDate': delivery_label if delivery_label != '未设置' else None,
+            'quotedAt': quote.submitted_at.isoformat() if quote.submitted_at else None,
+            'uiActions': [
+                {
+                    'id': f'view-quote-{quote.id}',
+                    'title': f'查看 {supplier_name} 报价',
+                    'description': '查看完整报价详情并定标',
+                    'actionType': 'chat.suggested_question.send',
+                    'prompt': prompt,
+                    'riskLevel': 'low',
+                },
+            ],
+        }
+        title = f'加工商 {supplier_name} 已提交报价'
+        message = (
+            f'项目 {project_no or "未关联"} 收到 {supplier_name} 的报价：'
+            f'单价 {unit_price_label}'
+            + (f'，交期 {delivery_label}' if delivery_label != '未设置' else '')
+            + '。点击下方按钮查看完整报价。'
+        )
+
+        for uid in target_user_ids:
+            try:
+                notification = await AgentNotificationService.create_notification(
+                    db,
+                    target_user_id=uid,
+                    supplier_id=int(invitation.supplier_id) if invitation.supplier_id else None,
+                    supplier_name=supplier_name,
+                    notification_type='quotation_submitted',
+                    title=title,
+                    message=message,
+                    payload=payload,
+                )
+                if notification.id:
+                    enriched_actions = []
+                    for item in payload.get('uiActions') or []:
+                        if not isinstance(item, dict):
+                            continue
+                        enriched = dict(item)
+                        enriched['notificationId'] = int(notification.id)
+                        enriched['messageId'] = f'assistant:agent-notify:{notification.id}'
+                        enriched_actions.append(enriched)
+                    notification.payload = {**payload, 'uiActions': enriched_actions}
+                    await db.flush()
+            except Exception as e:
+                logger.warning(f'[agent-notify] 写入 user={uid} 通知失败: {e}')
+
+        if commit:
+            try:
+                await db.commit()
+            except Exception as e:
+                logger.warning(f'[agent-notify] 通知 commit 失败: {e}')
+        else:
+            await db.flush()
+
+        logger.info(
+            f'[agent-notify] 报价通知已写入 {len(target_user_ids)} 个用户 '
+            f'(inquiry={inquiry.id}, supplier={supplier_name})'
+        )
 
     @staticmethod
     async def decline_invitation(db: AsyncSession, invitation_id: int, data: QuoteDecline):
@@ -799,6 +1100,35 @@ class InquiryService:
         invitation.decline_remark = data.decline_remark
         invitation.quoted_at = datetime.now()
         await db.flush()
+        try:
+            from module_entrust.service.todo_service import SupplierTodoService
+
+            project_no = None
+            inquiry = (
+                await db.execute(
+                    select(EntrustOutsourceRequest).where(EntrustOutsourceRequest.id == invitation.request_id)
+                )
+            ).scalar_one_or_none()
+            if inquiry and inquiry.project_id:
+                project = (
+                    await db.execute(
+                        select(EntrustProject).where(EntrustProject.id == inquiry.project_id)
+                    )
+                ).scalar_one_or_none()
+                project_no = project.project_no if project else None
+            await SupplierTodoService.complete_inquiry_response_on_quote(
+                db,
+                inquiry_id=int(invitation.request_id),
+                supplier_id=int(invitation.supplier_id),
+                invitation_id=int(invitation.id),
+                project_no=project_no,
+                response_data={
+                    'declined': True,
+                    'decline_remark': data.decline_remark,
+                },
+            )
+        except Exception as e:
+            logger.warning(f'[todo] 拒绝询价待办自动完成失败: {e}')
         await db.commit()
         return True
 
@@ -1134,6 +1464,8 @@ class InquiryService:
         page_size: int = 10,
         status: str = None,
         stage: str = None,
+        project_no: str | None = None,
+        order_no: str | None = None,
     ):
         """查询委外工单列表（含供应商名称、项目名称等）"""
         stmt = select(EntrustOutsourceOrder).where(EntrustOutsourceOrder.id > 0)
@@ -1141,6 +1473,20 @@ class InquiryService:
             stmt = stmt.where(EntrustOutsourceOrder.status == status)
         if stage:
             stmt = stmt.where(EntrustOutsourceOrder.stage == stage)
+        if order_no and order_no.strip():
+            stmt = stmt.where(EntrustOutsourceOrder.order_no.ilike(f'%{order_no.strip()}%'))
+        if project_no and project_no.strip():
+            project_ids = (
+                await db.scalars(
+                    select(EntrustProject.id).where(
+                        EntrustProject.project_no.ilike(f'%{project_no.strip()}%')
+                    )
+                )
+            ).all()
+            if project_ids:
+                stmt = stmt.where(EntrustOutsourceOrder.project_id.in_(list(project_ids)))
+            else:
+                stmt = stmt.where(EntrustOutsourceOrder.id == -1)
         # 总数
         count_stmt = select(func.count()).select_from(stmt.subquery())
         total = (await db.execute(count_stmt)).scalar()
@@ -1172,6 +1518,15 @@ class InquiryService:
                 req = (await db.execute(select(EntrustOutsourceRequest).where(EntrustOutsourceRequest.id == order.request_id))).scalar_one_or_none()
                 if req:
                     item['scope_json'] = req.scope_json
+                    mold_no, part_no, part_name, scope_items = InquiryService._scope_fields_from_json(req.scope_json)
+                    if mold_no:
+                        item['mold_no'] = mold_no
+                    if part_no:
+                        item['part_no'] = part_no
+                    if part_name:
+                        item['part_name'] = part_name
+                    if scope_items:
+                        item['scope_items'] = scope_items
                     item['delivery_date'] = req.delivery_date.isoformat() if req.delivery_date else None
                     item['material_preparation'] = req.material_preparation
                     item['customer_name'] = req.customer_name
@@ -1237,6 +1592,17 @@ class InquiryService:
             content=f'【系统】加工方已确认接单，工单 {order.order_no}',
             event='order_accepted',
         )
+        try:
+            from module_entrust.service.todo_service import SupplierTodoService
+
+            await SupplierTodoService.complete_order_accept_on_action(
+                db,
+                order_id=order_id,
+                supplier_id=int(supplier.id),
+                accepted=True,
+            )
+        except Exception as e:
+            logger.warning(f'[todo] 接单待办自动完成失败: {e}')
         await db.commit()
         await ChatNotifyService.push_after_commit(ws)
         await db.refresh(order)
@@ -1291,6 +1657,18 @@ class InquiryService:
             content=f'【系统】加工方拒绝接单，工单 {order.order_no}，原因：{reason_text}',
             event='order_rejected',
         )
+        try:
+            from module_entrust.service.todo_service import SupplierTodoService
+
+            await SupplierTodoService.complete_order_accept_on_action(
+                db,
+                order_id=order_id,
+                supplier_id=int(supplier.id),
+                accepted=False,
+                reason=reason,
+            )
+        except Exception as e:
+            logger.warning(f'[todo] 拒单待办自动完成失败: {e}')
         await db.commit()
         await ChatNotifyService.push_after_commit(ws)
         await db.refresh(order)

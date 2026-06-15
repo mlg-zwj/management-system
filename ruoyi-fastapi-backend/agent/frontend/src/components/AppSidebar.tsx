@@ -39,6 +39,18 @@ type ChatEntry = "new";
 
 const roleParamKeys = ["roleResident", "aiRole", "roleKey", "roleLabel", "roleTitle"];
 const embeddedParamKeys = ["embedded", "handoff", "erpHandoff"];
+const purchaseConversationRoleKeys = new Set([
+  "buyer",
+  "purchase_user",
+  "purchase_staff",
+  "purchase_manager",
+  "purchase_approver",
+  "purchase_supervisor",
+  "procurement_manager",
+  "entrust_purchaser",
+  "entrust_purchase_user",
+  "entrust_purchase_manager",
+]);
 
 function formatDeleteSessionError(error: unknown, settings: LocalSettings) {
   if (!(error instanceof Error)) {
@@ -65,8 +77,45 @@ function activeSessionIdFromPath(pathname: string | null) {
   return match?.[1] ? decodeURIComponent(match[1]) : null;
 }
 
-function startOfLocalDay(date: Date) {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+const DISPLAY_TIME_ZONE = "Asia/Shanghai";
+
+function shanghaiDateParts(date: Date) {
+  const parts = new Intl.DateTimeFormat("zh-CN", {
+    timeZone: DISPLAY_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const value = (type: string) => Number(parts.find((part) => part.type === type)?.value);
+  return {
+    year: value("year"),
+    month: value("month"),
+    day: value("day"),
+  };
+}
+
+function shanghaiDayNumber(date: Date) {
+  const { year, month, day } = shanghaiDateParts(date);
+  return Math.floor(Date.UTC(year, month - 1, day) / 86400000);
+}
+
+function formatShanghaiDate(date: Date) {
+  return new Intl.DateTimeFormat("zh-CN", {
+    timeZone: DISPLAY_TIME_ZONE,
+    month: "numeric",
+    day: "numeric",
+  }).format(date);
+}
+
+function formatShanghaiDateTime(date: Date) {
+  return new Intl.DateTimeFormat("zh-CN", {
+    timeZone: DISPLAY_TIME_ZONE,
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(date);
 }
 
 function getDateGroup(value: string) {
@@ -77,9 +126,7 @@ function getDateGroup(value: string) {
     return "更早";
   }
 
-  const dayDiff = Math.floor(
-    (startOfLocalDay(now).getTime() - startOfLocalDay(date).getTime()) / 86400000,
-  );
+  const dayDiff = shanghaiDayNumber(now) - shanghaiDayNumber(date);
 
   if (dayDiff <= 0) {
     return "今天";
@@ -100,11 +147,11 @@ function formatRelativeTime(value: string, settings: LocalSettings) {
   }
 
   if (settings.dateTimeFormat === "date") {
-    return `${date.getMonth() + 1}/${date.getDate()}`;
+    return formatShanghaiDate(date);
   }
 
   if (settings.dateTimeFormat === "datetime") {
-    return `${date.getMonth() + 1}/${date.getDate()} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+    return formatShanghaiDateTime(date);
   }
 
   const diffMinutes = Math.max(0, Math.floor((Date.now() - date.getTime()) / 60000));
@@ -120,7 +167,7 @@ function formatRelativeTime(value: string, settings: LocalSettings) {
   if (diffMinutes < 10080) {
     return settings.language === "en-US" ? `${Math.floor(diffMinutes / 1440)} d` : `${Math.floor(diffMinutes / 1440)} 天`;
   }
-  return `${date.getMonth() + 1}/${date.getDate()}`;
+  return formatShanghaiDate(date);
 }
 
 function getSessionDisplayLimit(settings: LocalSettings) {
@@ -181,6 +228,32 @@ function isTodoSession(session: {
   );
 }
 
+function isSessionVisibleForRole(
+  session: {
+    sessionId: string;
+    roleResidentKey?: string | null;
+    conversationKind?: string | null;
+  },
+  roleResidentKey: string,
+  activeSessionId: string | null,
+) {
+  if (!roleResidentKey) {
+    return true;
+  }
+  if (session.sessionId === activeSessionId) {
+    return true;
+  }
+  const sessionRole = (session.roleResidentKey ?? "").trim().toLowerCase();
+  if (sessionRole === roleResidentKey) {
+    return true;
+  }
+  return (
+    session.conversationKind === "supplier_order" &&
+    purchaseConversationRoleKeys.has(roleResidentKey) &&
+    purchaseConversationRoleKeys.has(sessionRole)
+  );
+}
+
 export function AppSidebar() {
   const pathname = usePathname();
   const router = useRouter();
@@ -213,10 +286,10 @@ export function AppSidebar() {
   const queueRefreshKey = useMemo(
     () =>
       sessions
-        .filter((session) => !roleResidentKey || session.roleResidentKey === roleResidentKey)
+        .filter((session) => isSessionVisibleForRole(session, roleResidentKey, activeSessionId))
         .map((session) => `${session.sessionId}:${session.updatedAt}:${session.status ?? ""}:${session.hasUnread ? "1" : "0"}`)
         .join("|"),
-    [roleResidentKey, sessions],
+    [activeSessionId, roleResidentKey, sessions],
   );
   const visibleMenuItems = [
     { entry: "todo" as const, href: todoHref(), label: "待办事项", icon: ClipboardList },
@@ -336,10 +409,7 @@ export function AppSidebar() {
     .filter((session) => isSessionWithinRetention(session.updatedAt, localSettings))
     .filter((session) => !isTodoSession(session))
     .filter((session) => {
-      if (!roleResidentKey) {
-        return true;
-      }
-      return session.roleResidentKey === roleResidentKey;
+      return isSessionVisibleForRole(session, roleResidentKey, activeSessionId);
     })
     .sort((left, right) => {
       if (Boolean(left.pinnedAt) !== Boolean(right.pinnedAt)) {

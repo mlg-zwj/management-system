@@ -80,10 +80,20 @@ async def get_project_list(
     status: str = Query(default=None, description='状态'),
     outsource_type: str = Query(default=None, description='委外类型: part/operation'),
     mold_no: str = Query(default=None, description='模具号'),
+    project_no: str = Query(default=None, alias='projectNo', description='项目号'),
     page_num: int = Query(default=1, ge=1),
     page_size: int = Query(default=10, ge=1, le=100),
 ):
-    query = ProjectQuery(name=name, customer=customer, status=status, outsource_type=outsource_type, mold_no=mold_no, page_num=page_num, page_size=page_size)
+    query = ProjectQuery(
+        name=name,
+        customer=customer,
+        status=status,
+        outsource_type=outsource_type,
+        mold_no=mold_no,
+        project_no=project_no,
+        page_num=page_num,
+        page_size=page_size,
+    )
     rows, total = await ProjectService.get_project_list(query_db, query, current_user.user.user_id if current_user.user else 0)
     return ResponseUtil.success(rows=[r.model_dump() for r in rows], dict_content={'total': total})
 
@@ -222,8 +232,8 @@ async def reject_project(
     if project.status not in ('pending_approval',):
         return ResponseUtil.failure(msg='当前状态不允许驳回')
 
-    # 驳回回草稿
-    project.status = 'drafted'
+    # 驳回到待决策
+    project.status = 'pending_decision'
     await query_db.flush()
     await query_db.commit()
     return ResponseUtil.success(data={

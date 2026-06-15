@@ -130,6 +130,31 @@ class MaterialInboundOpeningBalanceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(hasattr(MaterialBatchDao, "ensure_schema"))
         self.assertFalse(hasattr(InboundAllocationDao, "ensure_schema"))
 
+    async def test_resolve_detail_mold_part_binding_creates_missing_mold_by_no(self):
+        detail = MaterialInboundDetailModel(mold_no=" M250250-P4 ")
+        created_mold = types.SimpleNamespace(id=250250, mold_no="M250250-P4")
+        fake_db = _FakeDb([])
+
+        with (
+            patch(
+                "module_admin.service.material_inbound_service.MoldDao.get_mold_by_mold_no",
+                AsyncMock(return_value=None),
+            ) as get_mold,
+            patch(
+                "module_admin.service.material_inbound_service.MoldDao.add_mold_dao",
+                AsyncMock(return_value=created_mold),
+            ) as add_mold,
+        ):
+            await MaterialInboundService._resolve_detail_mold_part_binding(fake_db, detail)
+
+        get_mold.assert_awaited_once_with(fake_db, "M250250-P4")
+        add_mold.assert_awaited_once()
+        created_model = add_mold.await_args.args[1]
+        self.assertEqual(created_model.mold_no, "M250250-P4")
+        self.assertEqual(created_model.mold_name, "M250250-P4")
+        self.assertEqual(detail.mold_id, 250250)
+        self.assertEqual(detail.mold_no, "M250250-P4")
+
     async def test_ensure_opening_balance_batch_creates_initial_batch_for_legacy_stock(self):
         fake_db = _FakeDb(
             [

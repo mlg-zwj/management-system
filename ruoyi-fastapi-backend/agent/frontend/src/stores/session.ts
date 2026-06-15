@@ -6,7 +6,7 @@
 
 import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
-import type { AttachmentRef } from "@/lib/api";
+import type { AttachmentRef, ProcurementOrderAssignment } from "@/lib/api";
 import { isSessionWithinRetention, shouldPersistSessionSnapshot } from "@/lib/settingsBehavior";
 import { readLocalSettings, type LocalSettings } from "@/lib/localSettings";
 
@@ -23,7 +23,17 @@ export type SessionSummary = {
 
 export type PendingSessionLaunch = {
   content: string;
+  displayContent?: string;
   attachments?: AttachmentRef[];
+  openExceptionForm?: boolean;
+  supplierOrder?: ProcurementOrderAssignment;
+};
+
+export type PendingConversationFocus = {
+  messageId: string;
+  notificationId?: number;
+  prompt?: string;
+  roleKey?: string;
 };
 
 export type SessionStatusPatch = {
@@ -51,6 +61,8 @@ type SessionState = {
   toggleSessionPinned: (sessionId: string) => void;
   setPendingLaunch: (sessionId: string, launch: PendingSessionLaunch) => void;
   takePendingLaunch: (sessionId: string) => PendingSessionLaunch | null;
+  setPendingConversationFocus: (focus: PendingConversationFocus | null) => void;
+  takePendingConversationFocus: () => PendingConversationFocus | null;
   clearSessions: () => void;
   applyLocalSettings: (settings: LocalSettings) => void;
 };
@@ -96,8 +108,10 @@ export const useSessionStore = create<SessionState>()(
       sessionId: null,
       sessions: [],
       pendingLaunches: {},
+      pendingConversationFocus: null,
       setSessionId: (sessionId) => set({ sessionId }),
-      clearSessions: () => set({ sessionId: null, sessions: [], pendingLaunches: {} }),
+      clearSessions: () =>
+        set({ sessionId: null, sessions: [], pendingLaunches: {}, pendingConversationFocus: null }),
       applyLocalSettings: (settings) =>
         set((state) => ({
           sessionId: settings.restoreSession || settings.defaultTarget === "last" ? state.sessionId : null,
@@ -116,7 +130,7 @@ export const useSessionStore = create<SessionState>()(
             roleResidentKey: session.roleResidentKey ?? existing?.roleResidentKey ?? null,
             conversationKind: session.conversationKind ?? existing?.conversationKind ?? null,
             hasUnread: session.hasUnread ?? existing?.hasUnread ?? false,
-            updatedAt: session.updatedAt ?? new Date().toISOString(),
+            updatedAt: session.updatedAt ?? existing?.updatedAt ?? new Date().toISOString(),
           };
           const retainedSessions = state.sessions.filter((item) => isSessionWithinRetention(item.updatedAt, settings));
           return {
@@ -192,6 +206,15 @@ export const useSessionStore = create<SessionState>()(
           return { pendingLaunches };
         });
         return pendingLaunch;
+      },
+      setPendingConversationFocus: (focus) => set({ pendingConversationFocus: focus }),
+      takePendingConversationFocus: () => {
+        let pendingFocus: PendingConversationFocus | null = null;
+        set((state) => {
+          pendingFocus = state.pendingConversationFocus;
+          return pendingFocus ? { pendingConversationFocus: null } : state;
+        });
+        return pendingFocus;
       },
     }),
     {

@@ -29,6 +29,11 @@ export type UIAction = {
   title?: string | null;
   description?: string | null;
   actionType?: string | null;
+  prompt?: string | null;
+  routePath?: string | null;
+  routeQuery?: Record<string, unknown> | null;
+  messageId?: string | null;
+  notificationId?: number | null;
   riskLevel?: string | null;
 };
 
@@ -46,6 +51,7 @@ export type InteractionSchemaField = {
   required?: boolean | null;
   options?: InteractionOption[];
   dependsOn?: string | null;
+  dependsOnKeys?: string[] | null;
   optionGroups?: Record<string, InteractionOption[]>;
   linkedValues?: Record<string, Record<string, unknown>>;
 };
@@ -118,6 +124,7 @@ type AiRichMessageProps = {
   interactionState?: InteractionState;
   autoOpenApprovalDialog?: boolean;
   beforeInteraction?: ReactNode;
+  onUiActionClick?: (action: UIAction) => void;
   onInteractionSubmit?: (submission: InteractionSubmission) => void;
 };
 
@@ -308,21 +315,79 @@ function hasMetricWarning(metrics: MessageMetrics | undefined) {
   return Boolean(metrics.errorClass || !isNormalFinishReason(metrics.finishReason));
 }
 
-function UIActionList({ actions }: { actions: UIAction[] }) {
+function UIActionList({
+  actions,
+  onActionClick,
+}: {
+  actions: UIAction[];
+  onActionClick?: (action: UIAction) => void;
+}) {
   if (actions.length === 0) {
     return null;
   }
+  const suggestedActions = actions.filter(
+    (action) => action.actionType === "chat.suggested_question.send" && Boolean(action.prompt),
+  );
+  const regularActions = actions.filter(
+    (action) => !(action.actionType === "chat.suggested_question.send" && Boolean(action.prompt)),
+  );
+
   return (
     <div className="ai-action-list">
-      {actions.map((action, index) => (
-        <div className="ai-action-chip" data-risk={action.riskLevel ?? "low"} key={action.id ?? index}>
-          <ListChecks size={15} />
-          <div>
-            <strong>{action.title ?? action.label ?? action.actionType ?? "待处理动作"}</strong>
-            {action.description ? <span>{action.description}</span> : null}
+      {regularActions.map((action, index) => {
+        const content = (
+          <>
+            <ListChecks size={15} />
+            <div>
+              <strong>{action.title ?? action.label ?? action.actionType ?? "待处理动作"}</strong>
+              {action.description ? <span>{action.description}</span> : null}
+            </div>
+          </>
+        );
+        const isSuggestedQuestion =
+          action.actionType === "chat.suggested_question.send" && Boolean(action.prompt);
+        const isErpNavigate =
+          action.actionType === "erp.page.open" && Boolean(action.routePath);
+        const isConversationFocus = action.actionType === "agent.conversation.focus";
+
+        return isSuggestedQuestion || isErpNavigate || isConversationFocus ? (
+          <button
+            className="ai-action-chip"
+            data-risk={action.riskLevel ?? "low"}
+            key={action.id ?? index}
+            type="button"
+            onClick={() => onActionClick?.(action)}
+          >
+            {content}
+          </button>
+        ) : (
+          <div className="ai-action-chip" data-risk={action.riskLevel ?? "low"} key={action.id ?? index}>
+            {content}
+          </div>
+        );
+      })}
+      {suggestedActions.length ? (
+        <div className="ai-suggested-question-panel">
+          <div className="ai-suggested-question-title">
+            <ListChecks size={14} />
+            <span>下一步建议</span>
+          </div>
+          <div className="ai-suggested-question-list">
+            {suggestedActions.map((action, index) => (
+              <button
+                className="ai-suggested-question-chip"
+                data-risk={action.riskLevel ?? "low"}
+                key={action.id ?? index}
+                title={action.prompt ?? action.description ?? action.title ?? undefined}
+                type="button"
+                onClick={() => onActionClick?.(action)}
+              >
+                {action.title ?? action.label ?? action.prompt ?? "继续追问"}
+              </button>
+            ))}
           </div>
         </div>
-      ))}
+      ) : null}
     </div>
   );
 }
@@ -338,6 +403,51 @@ function displayCellValue(value: unknown, key?: string) {
     return String(value);
   }
   return JSON.stringify(value);
+}
+
+function MultiValueCell({ items }: { items: string[] }) {
+  const [open, setOpen] = useState(false);
+  if (items.length <= 1) {
+    return <>{items[0] ?? "-"}</>;
+  }
+  return (
+    <div className="ai-multi-value-cell">
+      <button
+        type="button"
+        className={"ai-multi-value-trigger" + (open ? " is-open" : "")}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <span className="ai-multi-value-first">{items[0]}</span>
+        <span className="ai-multi-value-badge">+{items.length - 1}</span>
+        <ChevronDown size={12} className="ai-multi-value-chevron" />
+      </button>
+      {open ? (
+        <div className="ai-multi-value-dropdown" role="list">
+          {items.map((item, index) => (
+            <div key={index} className="ai-multi-value-item" role="listitem">
+              {item}
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function TableCellValue({ value, keyName }: { value: unknown; keyName?: string }) {
+  if (Array.isArray(value)) {
+    const items = value
+      .map((v) => (v === null || v === undefined ? "" : String(v).trim()))
+      .filter((v) => v !== "");
+    if (items.length === 0) {
+      return <>-</>;
+    }
+    if (items.length === 1) {
+      return <>{items[0]}</>;
+    }
+    return <MultiValueCell items={items} />;
+  }
+  return <>{displayCellValue(value, keyName)}</>;
 }
 
 function columnKey(column: MessageWidgetColumn, index: number) {
@@ -494,12 +604,27 @@ function dataWidgetColumns(section: MessageWidgetSection, rows: Record<string, u
   return isMaterialDetailTable ? MATERIAL_DETAIL_COLUMNS : columns;
 }
 
+function isWarehouseListSection(
+  widgetType: string | null | undefined,
+  section: MessageWidgetSection,
+  columns: MessageWidgetColumn[],
+) {
+  const columnKeys = columns.map((column, index) => columnKey(column, index));
+  return (
+    widgetType === "warehouse.inventory.query" &&
+    section.title === "仓库列表" &&
+    columnKeys.length === 1 &&
+    columnKeys[0] === "warehouseName"
+  );
+}
+
 function DataWidgetSection({ section, widgetType }: { section: MessageWidgetSection; widgetType?: string | null }) {
   const rows = section.rows ?? [];
   const columns = dataWidgetColumns(section, rows, widgetType);
   const total = section.total ?? rows.length;
   const unit = section.unit ?? "项";
   const title = section.title ?? "明细";
+  const warehouseListSection = isWarehouseListSection(widgetType, section, columns);
   const treeEnabled = isWarehouseInventoryWidget(widgetType) && rows.some((row) => treeChildRows(row).length > 0);
   const defaultExpandedRowKeys = useMemo(() => new Set(collectExpandableRowKeys(rows)), [rows]);
   const [expandedRowKeys, setExpandedRowKeys] = useState<Set<string>>(() => defaultExpandedRowKeys);
@@ -552,12 +677,26 @@ function DataWidgetSection({ section, widgetType }: { section: MessageWidgetSect
   }
 
   return (
-    <div className="ai-data-widget-section" data-section-title={title}>
+    <div
+      className={`ai-data-widget-section${warehouseListSection ? " ai-data-widget-section--warehouse-list" : ""}`}
+      data-section-title={title}
+    >
       <div className="ai-data-widget-section-heading">
         <strong>{title}</strong>
         {section.truncated ? <span>显示前 {rows.length} / {total} {unit}</span> : null}
       </div>
-      {rows.length > 0 ? (
+      {warehouseListSection && rows.length > 0 ? (
+        <div className="ai-warehouse-list">
+          {rows.map((row, rowIndex) => {
+            const warehouseName = displayCellValue(row.warehouseName);
+            return (
+              <span className="ai-warehouse-list-item" key={`${warehouseName}-${rowIndex}`}>
+                {warehouseName}
+              </span>
+            );
+          })}
+        </div>
+      ) : rows.length > 0 ? (
         <div className="ai-data-table-wrap">
           <table className={treeEnabled ? "ai-data-table ai-data-tree-table" : "ai-data-table"}>
             <thead>
@@ -573,45 +712,18 @@ function DataWidgetSection({ section, widgetType }: { section: MessageWidgetSect
               </tr>
             </thead>
             <tbody>
-              {visibleRows.map(({ row, rowKey, depth, hasChildren }, rowIndex) => {
-                const isExpanded = expandedRowKeys.has(rowKey);
-                return (
-                  <tr
-                    data-tree-expanded={treeEnabled && hasChildren ? String(isExpanded) : undefined}
-                    data-tree-level={treeEnabled ? depth : undefined}
-                    key={treeEnabled ? rowKey : rowIndex}
-                  >
-                    {columns.map((column, columnIndex) => {
-                      const key = columnKey(column, columnIndex);
-                      if (treeEnabled && columnIndex === 0) {
-                        const label = treeRowLabel(row, columns);
-                        const title = isExpanded ? `收起 ${label}` : `展开 ${label}`;
-                        return (
-                          <td data-column-key={key} key={key}>
-                            <div className="ai-data-tree-cell" style={{ paddingLeft: `${depth * 18}px` }}>
-                              {hasChildren ? (
-                                <button
-                                  aria-label={title}
-                                  className="ai-data-tree-toggle"
-                                  title={title}
-                                  type="button"
-                                  onClick={() => toggleTreeRow(rowKey)}
-                                >
-                                  {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                                </button>
-                              ) : (
-                                <span aria-hidden="true" className="ai-data-tree-spacer" />
-                              )}
-                              <span className="ai-data-tree-value">{displayCellValue(row[key], key)}</span>
-                            </div>
-                          </td>
-                        );
-                      }
-                      return <td data-column-key={key} key={key}>{displayCellValue(row[key], key)}</td>;
-                    })}
-                  </tr>
-                );
-              })}
+              {rows.map((row, rowIndex) => (
+                <tr key={rowIndex}>
+                  {columns.map((column, columnIndex) => {
+                    const key = columnKey(column, columnIndex);
+                    return (
+                      <td data-column-key={key} key={key}>
+                        <TableCellValue value={row[key]} keyName={key} />
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
@@ -833,10 +945,25 @@ function InteractionCard({
     return next;
   });
 
+  function resolveFieldOptionGroupKey(field: InteractionSchemaField) {
+    const keys =
+      field.dependsOnKeys && field.dependsOnKeys.length > 0
+        ? field.dependsOnKeys
+        : field.dependsOn
+          ? [field.dependsOn]
+          : [];
+    for (const key of keys) {
+      const groupKey = toInputValue(values[key]);
+      if (groupKey && field.optionGroups?.[groupKey]) {
+        return groupKey;
+      }
+    }
+    return "";
+  }
+
   function fieldOptions(field: InteractionSchemaField) {
-    const dependsOn = field.dependsOn ?? "";
-    if (dependsOn && field.optionGroups) {
-      const groupKey = toInputValue(values[dependsOn]);
+    if (field.optionGroups) {
+      const groupKey = resolveFieldOptionGroupKey(field);
       return field.optionGroups[groupKey] ?? field.optionGroups[""] ?? field.options ?? [];
     }
     return field.options ?? [];
@@ -1189,6 +1316,7 @@ export function AiRichMessage({
   interactionState,
   autoOpenApprovalDialog,
   beforeInteraction,
+  onUiActionClick,
   onInteractionSubmit,
 }: AiRichMessageProps) {
   const approvalDetailWidget = widgets.find(isApprovalDetailWidget);
@@ -1230,7 +1358,7 @@ export function AiRichMessage({
       {showInteraction ? (
         <InteractionCard interaction={interaction} state={interactionState} onSubmit={onInteractionSubmit} />
       ) : null}
-      <UIActionList actions={uiActions} />
+      <UIActionList actions={uiActions} onActionClick={onUiActionClick} />
       {showMetricsPanel && metrics ? <MetricsPanel metrics={metrics} /> : null}
     </div>
   );

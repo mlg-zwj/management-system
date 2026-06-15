@@ -14,7 +14,13 @@ from common.enums import BusinessType
 from common.constant import with_exception_form_read_perms
 from common.router import APIRouterPro
 from common.vo import DataResponseModel, DynamicResponseModel, PageResponseModel, ResponseBaseModel, ResultModel
-from module_admin.entity.vo.part_vo import DeletePartModel, PartModel, PartMoldExportModel, PartPageQueryModel
+from module_admin.entity.vo.part_vo import (
+    DeletePartModel,
+    PartModel,
+    PartMoldExportModel,
+    PartOutsourceBatchLaunchModel,
+    PartPageQueryModel,
+)
 from module_admin.entity.vo.process_operation_vo import ProcessOperationModel
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.part_service import PartService
@@ -175,6 +181,43 @@ async def launch_system_part_outsource(
         await query_db.rollback()
         logger.error(f'发起零件委外失败 part_id={part_id}: {e}')
         return ResponseUtil.error(msg=f'发起零件委外失败: {str(e)}')
+
+
+@part_controller.post(
+    '/batch-launch-part-outsource',
+    summary='批量发起零件委外接口',
+    response_model=DataResponseModel[dict],
+    dependencies=[UserInterfaceAuthDependency('system:part:edit')],
+)
+@Log(title='零件管理', business_type=BusinessType.UPDATE)
+async def batch_launch_system_part_outsource(
+    request: Request,
+    batch_request: PartOutsourceBatchLaunchModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    try:
+        result = await PartService.batch_launch_part_outsource_project_services(
+            query_db,
+            batch_request,
+            current_user.user.user_id,
+        )
+        failed_count = int(result.get('failedCount') or 0)
+        success_count = int(result.get('successCount') or 0)
+        msg = (
+            f'已发送委外 {success_count} 条，失败 {failed_count} 条'
+            if failed_count
+            else f'已发送委外 {success_count} 条'
+        )
+        logger.info(
+            f'用户 {current_user.user.user_name} 批量发起零件委外完成 '
+            f'success={success_count} failed={failed_count}'
+        )
+        return ResponseUtil.success(data=result, msg=msg)
+    except Exception as e:
+        await query_db.rollback()
+        logger.error(f'批量发起零件委外失败: {e}')
+        return ResponseUtil.error(msg=f'批量发起零件委外失败: {str(e)}')
 
 
 @part_controller.get(

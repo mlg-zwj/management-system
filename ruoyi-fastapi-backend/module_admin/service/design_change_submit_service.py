@@ -32,7 +32,7 @@ class DesignChangeSubmitService:
         purchase_request = PurchaseRequest(
             request_no=request_no,
             request_type=2,
-            title=f"{mold_code or 'UNKNOWN-MOLD'} design change purchase request",
+            title=f"{mold_code or 'UNKNOWN-MOLD'} 设变采购申请",
             status=0,
             applicant_id=user_id,
             applicant_name=user_name,

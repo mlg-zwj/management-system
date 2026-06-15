@@ -167,7 +167,7 @@ PROCUREMENT_ACTION_SKILLS: dict[str, ProcurementActionSkillSpec] = {
     ),
     "followup_status": ProcurementActionSkillSpec(
         name="followup_status",
-        description="提交或查询跟单提醒状态。",
+        description="提交跟单提醒、跟单状态或采购人员交付异常上报。",
         erp_path="/api/agent/procurement/actions/followups",
         allowed_role_keys=ROLE_FOLLOWUP,
         idempotency_fields=("eventId", "taskId", "dispatchId", "orderSupplierId"),

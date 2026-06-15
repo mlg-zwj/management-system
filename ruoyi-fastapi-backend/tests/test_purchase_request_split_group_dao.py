@@ -221,6 +221,52 @@ class PurchaseRequestSplitGroupDaoTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(created_detail.match_rule_id, 31)
         self.assertEqual(created_detail.match_reason, '命中关键字: 模架')
 
+    async def test_create_decision_confirmed_group_syncs_request_detail_supplier(self):
+        db = _FakeWorkDb()
+
+        with patch(
+            'module_admin.dao.purchase_request_split_group_dao.UnifiedProcurementFlowService.build_group_flow_fields',
+            return_value={
+                'current_stage_code': 'place_order',
+                'stage_snapshot': {'currentStageCode': 'place_order', 'nodes': []},
+                'abnormal_flag': False,
+                'abnormal_reason': None,
+                'abnormal_note': None,
+                'frozen_flag': False,
+            },
+        ):
+            await PurchaseRequestSplitGroupDao.create_group(
+                db,
+                request_id=22,
+                group={
+                    'group_status': 'decision_confirmed',
+                    'supplier_id': 920214,
+                    'supplier_name': '青岛鹏信五金制品有限公司',
+                    'delivery_date': '2026-06-17',
+                    'pricing_mode': 'hardware_price',
+                    'final_confirmed_price': 37,
+                    'request_nos': ['PR22'],
+                    'details': [
+                        {
+                            'request_detail_id': 601,
+                            'remaining_quantity': 2,
+                            'receive_mode': 'company_warehouse',
+                        }
+                    ],
+                },
+                operator_id=7,
+            )
+
+        created_detail = next(obj for obj in db.added if isinstance(obj, PurchaseRequestSplitGroupDetail))
+        self.assertEqual(created_detail.snapshot_supplier_id, 920214)
+        self.assertEqual(created_detail.snapshot_supplier_name, '青岛鹏信五金制品有限公司')
+        update_statement = db.execute.await_args_list[-1].args[0]
+        params = update_statement.compile().params
+        self.assertEqual(params['supplier_id'], 920214)
+        self.assertEqual(params['supplier_name'], '青岛鹏信五金制品有限公司')
+        self.assertEqual(params['supplier_confirmed_flag'], 1)
+        self.assertEqual(params['updated_by'], 7)
+
     async def test_replace_request_groups_preserves_group_abnormal_fields(self):
         db = _FakeWorkDb()
 

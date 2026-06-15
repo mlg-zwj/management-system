@@ -485,6 +485,7 @@ class ProductionExceptionService:
         *,
         current_user_id: int | None = None,
         partner_id: int | None = None,
+        auto_commit: bool = True,
     ) -> dict[str, Any]:
         await ProductionExceptionDao.ensure_schema(db)
         supplier_order_nos = await cls._resolve_supplier_order_nos(db, current_user_id, partner_id)
@@ -687,7 +688,10 @@ class ProductionExceptionService:
             operator=model.owner_user or '系统',
         )
 
-        await db.commit()
+        if auto_commit:
+            await db.commit()
+        else:
+            await db.flush()
 
         latest = await ProductionExceptionDao.get_production_exception_by_id(db, new_exception_id)
         if not latest:

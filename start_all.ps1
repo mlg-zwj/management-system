@@ -149,6 +149,40 @@ function Invoke-CommandChecked {
     }
 }
 
+function Test-DockerImageExists {
+    param([string]$Image)
+    return Test-CommandSucceeded -FilePath 'docker' -ArgumentList @('image', 'inspect', $Image)
+}
+
+function Test-AgentAppImagesExist {
+    $backendImage = "$CaiGouComposeProject-backend:latest"
+    $frontendImage = "$CaiGouComposeProject-frontend:latest"
+    return (Test-DockerImageExists -Image $backendImage) -and (Test-DockerImageExists -Image $frontendImage)
+}
+
+function Test-DockerRegistryNetworkFailure {
+    param([string]$Message)
+    if ([string]::IsNullOrWhiteSpace($Message)) {
+        return $false
+    }
+    $patterns = @(
+        'auth.docker.io',
+        'registry-1.docker.io',
+        'failed to fetch anonymous token',
+        'TLS handshake timeout',
+        'i/o timeout',
+        'connectex',
+        'connection attempt failed',
+        'Client.Timeout exceeded'
+    )
+    foreach ($pattern in $patterns) {
+        if ($Message -match [regex]::Escape($pattern)) {
+            return $true
+        }
+    }
+    return $false
+}
+
 function Test-CommandSucceeded {
     param(
         [string]$FilePath,
@@ -251,6 +285,104 @@ function Test-PortListening {
     return $null -ne $connection
 }
 
+function Get-AgentProjectSetting {
+    param(
+        [string]$Name,
+        [string]$Default
+    )
+
+    foreach ($fileName in @('.env', '.env.example')) {
+        $path = Join-Path $CaiGouRoot $fileName
+        if (-not (Test-Path $path)) {
+            continue
+        }
+        $line = Get-Content -LiteralPath $path -ErrorAction SilentlyContinue |
+            Where-Object { $_ -match "^\s*$([regex]::Escape($Name))\s*=" } |
+            Select-Object -Last 1
+        if (-not $line) {
+            continue
+        }
+        $parts = $line -split '=', 2
+        if ($parts.Count -lt 2) {
+            continue
+        }
+        $value = $parts[1].Trim()
+        if (($value.StartsWith('"') -and $value.EndsWith('"')) -or ($value.StartsWith("'") -and $value.EndsWith("'"))) {
+            $value = $value.Substring(1, $value.Length - 2)
+        }
+        if (-not [string]::IsNullOrWhiteSpace($value)) {
+            return $value
+        }
+    }
+
+    return $Default
+}
+
+function Get-AgentCondaEnvPythonPath {
+    param([string]$EnvName)
+
+    if ([string]::IsNullOrWhiteSpace($EnvName)) {
+        return $null
+    }
+
+    $roots = @()
+    if (-not [string]::IsNullOrWhiteSpace($env:CONDA_ENVS_PATH)) {
+        $roots += $env:CONDA_ENVS_PATH -split ';' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+    }
+    $roots += @(
+        (Join-Path $env:USERPROFILE '.conda\envs'),
+        (Join-Path $env:USERPROFILE 'miniconda3\envs'),
+        (Join-Path $env:USERPROFILE 'anaconda3\envs'),
+        'C:\ProgramData\miniconda3\envs',
+        'C:\ProgramData\anaconda3\envs'
+    )
+
+    foreach ($root in ($roots | Select-Object -Unique)) {
+        $candidate = Join-Path $root "$EnvName\python.exe"
+        if (Test-Path $candidate) {
+            return $candidate
+        }
+    }
+
+    return $null
+}
+
+function Resolve-AgentBootstrapPython {
+    $pythonEnv = Get-AgentProjectSetting -Name 'PYTHON_ENV' -Default ''
+    if (-not [string]::IsNullOrWhiteSpace($pythonEnv)) {
+        foreach ($candidate in @(
+                (Join-Path $pythonEnv 'python.exe'),
+                (Join-Path $pythonEnv 'Scripts\python.exe')
+            )) {
+            if (Test-Path $candidate) {
+                Write-Host "using Agent PYTHON_ENV bootstrap: $candidate"
+                return $candidate
+            }
+        }
+        throw "Configured PYTHON_ENV does not contain python.exe: $pythonEnv"
+    }
+
+    $condaEnv = Get-AgentProjectSetting -Name 'CONDA_ENV' -Default 'rljqlc'
+    $condaPython = Get-AgentCondaEnvPythonPath -EnvName $condaEnv
+    if (-not [string]::IsNullOrWhiteSpace($condaPython)) {
+        Write-Host "using Agent conda bootstrap ($condaEnv): $condaPython"
+        return $condaPython
+    }
+
+    $pythonCommand = Get-Command python -ErrorAction SilentlyContinue
+    if ($null -ne $pythonCommand -and (Test-Path $pythonCommand.Source)) {
+        Write-Host "using Agent PATH bootstrap: $($pythonCommand.Source)"
+        return $pythonCommand.Source
+    }
+
+    throw @"
+Agent Python not found. Configure one of:
+  1. CONDA_ENV=rljqlc in $($CaiGouRoot)\.env
+  2. PYTHON_ENV=C:\path\to\conda\envs\rljqlc in .env
+  3. Add python to PATH
+"@
+}
+
 function Ensure-AgentEnvFile {
     $envFile = Join-Path $CaiGouRoot '.env'
     $example = Join-Path $CaiGouRoot '.env.example'
@@ -283,18 +415,20 @@ function Ensure-AgentPython {
     if (Test-Path $python) {
         return $python
     }
-    if (-not (Test-CommandSucceeded -FilePath 'python' -ArgumentList @('-m', 'uv', '--version') -WorkingDirectory $CaiGouRoot)) {
+
+    $bootstrapPython = Resolve-AgentBootstrapPython
+    if (-not (Test-CommandSucceeded -FilePath $bootstrapPython -ArgumentList @('-m', 'uv', '--version') -WorkingDirectory $CaiGouRoot)) {
         Write-Host 'Python uv module not found; running python -m pip install --upgrade uv...'
         Invoke-CommandChecked `
             -Name 'agent-install-uv' `
-            -FilePath 'python' `
+            -FilePath $bootstrapPython `
             -ArgumentList @('-m', 'pip', 'install', '--upgrade', 'uv') `
             -WorkingDirectory $CaiGouRoot
     }
     Write-Host 'Agent .venv not found; running python -m uv sync --frozen...'
     Invoke-CommandChecked `
         -Name 'agent-uv-sync' `
-        -FilePath 'python' `
+        -FilePath $bootstrapPython `
         -ArgumentList @('-m', 'uv', 'sync', '--frozen') `
         -WorkingDirectory $CaiGouRoot
     if (-not (Test-Path $python)) {
@@ -303,23 +437,65 @@ function Ensure-AgentPython {
     return $python
 }
 
+function Resolve-NodeCommand {
+    $candidates = @(
+        'D:\Nodejs\node.exe',
+        'C:\Program Files\nodejs\node.exe'
+    )
+    foreach ($candidate in $candidates) {
+        if (Test-Path $candidate) {
+            return $candidate
+        }
+    }
+    return 'node.exe'
+}
+
+function Test-AgentFrontendDepsReady {
+    param(
+        [string]$FrontendDir,
+        [string]$NextBin
+    )
+    if (-not (Test-Path $NextBin)) {
+        return $false
+    }
+    $node = Resolve-NodeCommand
+    $script = "for (const m of ['next/dist/bin/next','react','react-dom','@swc/helpers/_/_interop_require_default']) require.resolve(m);"
+    return Test-CommandSucceeded -FilePath $node -ArgumentList @('-e', $script) -WorkingDirectory $FrontendDir
+}
+
 function Ensure-AgentFrontendDeps {
     $frontendDir = Join-Path $CaiGouRoot 'frontend'
     $nextBin = Join-Path $frontendDir 'node_modules\next\dist\bin\next'
-    if (Test-Path $nextBin) {
+    if (Test-AgentFrontendDepsReady -FrontendDir $frontendDir -NextBin $nextBin) {
         return $nextBin
     }
-    Write-Host 'Agent frontend dependencies not found; running npm install...'
+
+    Write-Host 'Agent frontend dependencies missing or incomplete; running npm install...'
     $npm = if (Test-Path 'D:\Nodejs\npm.cmd') { 'D:\Nodejs\npm.cmd' } else { 'npm.cmd' }
     $npmCache = Join-Path $frontendDir '.npm-cache'
     New-Item -ItemType Directory -Force -Path $npmCache | Out-Null
+    $installArgs = @('install', '--cache', $npmCache)
     Invoke-CommandChecked `
         -Name 'agent-npm-install' `
         -FilePath $npm `
-        -ArgumentList @('install', '--cache', $npmCache) `
+        -ArgumentList $installArgs `
         -WorkingDirectory $frontendDir
-    if (-not (Test-Path $nextBin)) {
-        throw "Agent frontend dependencies were not installed: $nextBin"
+
+    if (-not (Test-AgentFrontendDepsReady -FrontendDir $frontendDir -NextBin $nextBin)) {
+        $nodeModules = Join-Path $frontendDir 'node_modules'
+        if (Test-Path $nodeModules) {
+            Write-Host 'Agent frontend node_modules is inconsistent; rebuilding it...'
+            Remove-Item -LiteralPath $nodeModules -Recurse -Force
+        }
+        Invoke-CommandChecked `
+            -Name 'agent-npm-reinstall' `
+            -FilePath $npm `
+            -ArgumentList $installArgs `
+            -WorkingDirectory $frontendDir
+    }
+
+    if (-not (Test-AgentFrontendDepsReady -FrontendDir $frontendDir -NextBin $nextBin)) {
+        throw "Agent frontend dependencies are still incomplete after npm install: $frontendDir"
     }
     return $nextBin
 }
@@ -336,6 +512,37 @@ function Start-CaiGouInfra {
         -WorkingDirectory $CaiGouRoot
 }
 
+function Stop-CaiGouAppContainers {
+    $compose = Join-Path $CaiGouRoot 'docker-compose.yml'
+    if (-not (Test-Path $compose)) {
+        return
+    }
+    Invoke-CommandChecked `
+        -Name 'agent-compose-stop-app' `
+        -FilePath 'docker' `
+        -ArgumentList @('compose', '--project-name', $CaiGouComposeProject, '-f', $compose, 'stop', 'backend', 'frontend') `
+        -WorkingDirectory $CaiGouRoot
+}
+
+function Copy-Hashtable {
+    param([hashtable]$Source)
+    $target = @{}
+    foreach ($key in $Source.Keys) {
+        $target[$key] = $Source[$key]
+    }
+    return $target
+}
+
+function Invoke-AgentDatabaseMigrations {
+    param([string]$Python)
+    Write-Host 'Agent applying database migrations...'
+    Invoke-CommandChecked `
+        -Name 'agent-alembic-upgrade' `
+        -FilePath $Python `
+        -ArgumentList @('-m', 'alembic', 'upgrade', 'head') `
+        -WorkingDirectory $CaiGouRoot
+}
+
 function Start-CaiGouApp {
     if ($SkipCaiGouApp) {
         Write-Host 'Agent app startup skipped.'
@@ -343,24 +550,53 @@ function Start-CaiGouApp {
     }
 
     Ensure-AgentEnvFile
-    $compose = Join-Path $CaiGouRoot 'docker-compose.yml'
-    if (-not (Test-Path $compose)) {
-        throw "Agent docker-compose.yml not found: $compose"
-    }
-    foreach ($key in $caiGouEnv.Keys) {
-        [Environment]::SetEnvironmentVariable($key, [string]$caiGouEnv[$key], 'Process')
-    }
-    [Environment]::SetEnvironmentVariable('NEXT_PUBLIC_BASE_PATH', $AgentWebBasePath, 'Process')
-    [Environment]::SetEnvironmentVariable('AGENT_BACKEND_PORT', [string]$CaiGouBackendPort, 'Process')
-    [Environment]::SetEnvironmentVariable('AGENT_FRONTEND_PORT', [string]$CaiGouFrontendPort, 'Process')
+    Stop-CaiGouAppContainers
 
-    Invoke-CommandChecked `
-        -Name 'agent-compose-app' `
-        -FilePath 'docker' `
-        -ArgumentList @('compose', '--project-name', $CaiGouComposeProject, '-f', $compose, 'up', '-d', '--build', 'backend', 'frontend') `
-        -WorkingDirectory $CaiGouRoot
+    $python = Ensure-AgentPython
+    $backendEnv = Copy-Hashtable -Source $caiGouEnv
+    $backendEnv['AGENT_BACKEND_PORT'] = [string]$CaiGouBackendPort
+    $backendEnv['AGENT_FRONTEND_PORT'] = [string]$CaiGouFrontendPort
+    foreach ($key in $backendEnv.Keys) {
+        [Environment]::SetEnvironmentVariable($key, [string]$backendEnv[$key], 'Process')
+    }
+
+    Invoke-AgentDatabaseMigrations -Python $python
+
+    if (-not (Test-PortListening -Port $CaiGouBackendPort)) {
+        Start-HiddenProcess `
+            -Name 'agent-backend' `
+            -FilePath $python `
+            -ArgumentList @('-m', 'uvicorn', 'backend.app.main:app', '--host', '0.0.0.0', '--port', [string]$CaiGouBackendPort) `
+            -WorkingDirectory $CaiGouRoot `
+            -Environment $backendEnv
+    }
+    else {
+        Write-Host "Agent backend already listening: 127.0.0.1:$CaiGouBackendPort"
+    }
 
     Wait-Http -Name 'Agent backend' -Url "$ProcurementAiBaseUrl/health" -TimeoutSec 60
+
+    $nextBin = Ensure-AgentFrontendDeps
+    $node = Resolve-NodeCommand
+    $frontendEnv = Copy-Hashtable -Source $caiGouEnv
+    $frontendEnv['NEXT_PUBLIC_BASE_PATH'] = $AgentWebBasePath
+    $frontendEnv['NEXT_PUBLIC_API_PORT'] = [string]$CaiGouBackendPort
+    $frontendEnv['AGENT_BACKEND_BASE_URL'] = $ProcurementAiBaseUrl
+    $frontendEnv['PROCUREMENT_AI_BASE_URL'] = $ProcurementAiBaseUrl
+    $frontendEnv['LAN_HOST'] = $ResolvedLanHost
+    $frontendEnv['NEXT_ALLOWED_DEV_ORIGINS'] = (@('localhost', '127.0.0.1', $ResolvedLanHost) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) -join ','
+
+    if (-not (Test-PortListening -Port $CaiGouFrontendPort)) {
+        Start-HiddenProcess `
+            -Name 'agent-frontend' `
+            -FilePath $node `
+            -ArgumentList @($nextBin, 'dev', '--hostname', '0.0.0.0', '--port', [string]$CaiGouFrontendPort) `
+            -WorkingDirectory (Join-Path $CaiGouRoot 'frontend') `
+            -Environment $frontendEnv
+    }
+    else {
+        Write-Host "Agent frontend already listening: 127.0.0.1:$CaiGouFrontendPort"
+    }
 
     Wait-HttpAny `
         -Name 'Agent frontend' `
@@ -419,6 +655,8 @@ else {
     Write-Host 'management Redis already listening: 127.0.0.1:6379'
 }
 Start-CaiGouInfra
+Wait-TcpPort -Name 'Agent Postgres' -HostName '127.0.0.1' -Port 19432 -TimeoutSec 60
+Wait-TcpPort -Name 'Agent auth Postgres' -HostName '127.0.0.1' -Port 19433 -TimeoutSec 60
 Wait-TcpPort -Name 'Agent Redis' -HostName '127.0.0.1' -Port 19379 -TimeoutSec 60
 Start-CaiGouApp
 if (-not (Test-PortListening -Port 9099)) {

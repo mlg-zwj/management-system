@@ -157,7 +157,7 @@ class WarehouseAiQueryService:
             rows = [
                 cls._normalize_mold_stat_row(dict(row))
                 for row in result.mappings().all()
-                if cls._clean_text(row.get("mold_no"))
+                if warehouse_name == "物料库" or cls._clean_text(row.get("mold_no"))
             ]
         mold_nos = [row["moldNo"] for row in rows]
         return {
@@ -219,8 +219,12 @@ class WarehouseAiQueryService:
         result = await db.execute(text(sql), cls._part_query_params(warehouse_name, mold_no))
         if warehouse_name == "物料库":
             material_rows = [dict(row) for row in result.mappings().all()]
-            requirement_rows = await cls._material_requirement_rows(db, mold_no)
-            link_rows = await cls._material_requirement_link_rows(db, mold_no)
+            if cls._is_material_unknown_mold(mold_no):
+                requirement_rows = []
+                link_rows = []
+            else:
+                requirement_rows = await cls._material_requirement_rows(db, mold_no)
+                link_rows = await cls._material_requirement_link_rows(db, mold_no)
             rows = cls._normalize_material_rows(material_rows, requirement_rows, link_rows)
             total = cls._tree_row_count(rows)
         else:
@@ -380,8 +384,15 @@ class WarehouseAiQueryService:
                  AND COALESCE(part.is_deleted, 0) = 0
                 WHERE COALESCE(material.is_deleted, 0) = 0
                   AND (
-                        TRIM(COALESCE(mold.mold_no, '')) = :mold_no
-                     OR TRIM(COALESCE(part.mold_no, '')) = :mold_no
+                        (
+                            :mold_no IN ('-', 'unknown')
+                            AND material.mold_id IS NULL
+                            AND TRIM(COALESCE(mold.mold_no, mold.mold_name, '')) = ''
+                        )
+                     OR (
+                            :mold_no NOT IN ('-', 'unknown')
+                            AND TRIM(COALESCE(mold.mold_no, '')) = :mold_no
+                        )
                   )
                 ORDER BY material.id DESC
                 """,
@@ -562,9 +573,13 @@ class WarehouseAiQueryService:
     @classmethod
     def _normalize_mold_stat_row(cls, row: dict[str, Any]) -> dict[str, Any]:
         return {
-            "moldNo": cls._clean_text(row.get("mold_no")),
+            "moldNo": cls._clean_text(row.get("mold_no")) or "-",
             "count": cls._number(row.get("count")) or 0,
         }
+
+    @classmethod
+    def _is_material_unknown_mold(cls, mold_no: str | None) -> bool:
+        return cls._clean_text(mold_no).lower() in {"-", "unknown"}
 
     @classmethod
     def _normalize_material_rows(

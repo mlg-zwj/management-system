@@ -1,19 +1,67 @@
-# outsource_query
+# outsource_query（完整版生产优化）
 
-只读查询当前 ERP 登录用户可见的委外项目、委外工单、委外批次和加工商匹配结果。
+只读查询当前 ERP 登录用户可见的委外工单、委外批次及批次明细。
+
+## Function Nature
+
+本工具为：**只读数据查询（READ ONLY ERP QUERY）**
+
+不会修改任何业务数据，仅用于查询 ERP 委外域信息。
 
 ## When To Call
 
-- 当前 activeRole 是 `outsource_manager`，用户想查看委外工单、委外批次、委外项目或委外状态。
-- 用户询问某个模号、项目号、委外单号对应的委外进度。
-- 用户询问待决策、待发单、待询价的委外事项。
-- 用户询问某个委外项目有哪些候选加工商或匹配加工商。
+仅在以下情况调用：
+
+### 1. 委外工单 / 项目查询
+
+- 查询委外工单列表 / 委外单 / 委外记录
+- 查询某个项目的委外情况
+- 查询加工商 / 供应商参与情况
+- 查询委外进度（非催办）
+
+### 2. 批次查询
+
+- 查询委外批次（如 WWB 开头）
+- 查询批次状态
+- 查询批次明细 / 工序 / 供应情况
+
+### 3. 模具 / 项目维度查询
+
+- "M250238-P4 的委外情况"
+- "E26-0001 有哪些加工商"
+- "这个模具有没有委外记录"
+
+### 4. 在途 / 进行中查询
+
+- "正在委外的有哪些"
+- "进行中的委外工单"
+- "当前在加工的单子"
+
+### 5. 可询价状态查询
+
+- "哪些项目还没委外"
+- "E26-0001 是否有可询价供应商"
 
 ## Do Not Call
 
-- 用户只是普通聊天或解释概念，没有查询 ERP 委外业务数据。
-- 用户要求加工方接单、报价、上报进度；这属于 `processor` 视角。
-- 用户要求直接修改委外状态、发送询价或确认决策；写操作必须走 ERP 确认接口。
+### 写操作类（必须用 outsource_action）
+
+- 新建 / 编辑 / 提交委外
+- 决策 / 发询价 / 定标 / 发料 / 收货
+
+### 催办类（必须用 outsource_followup）
+
+- 催一下 / 跟进 / 进度怎么样 / 什么时候交
+
+### 异常类（必须用 outsource_exception）
+
+- 质量问题 / 延误 / 少件 / 损坏 / 返工 / 不合格
+
+### 非委外域查询
+
+- 采购订单 / 采购审批（→ procurement_query）
+- 系统使用说明 / 流程解释
+- 普通聊天或泛查询 ERP 外数据
 
 ## Tool
 
@@ -21,26 +69,14 @@
 {
   "name": "outsource_query",
   "arguments": {
-    "query": "string",
-    "intent": "list_orders | order_detail | list_batches | batch_detail | list_pending_projects | list_match_suppliers | list_mold_outsource",
-    "filters": {
-      "orderNo": "string",
-      "batchNo": "string",
-      "projectNo": "string",
-      "moldNo": "string",
-      "keyword": "string",
-      "statusText": "string",
-      "outsourceScope": "string"
-    }
+    "query": "string"
   }
 }
 ```
 
 ## Query Argument Rules
 
-- 优先输出结构化 `intent` 和 `filters`；`query` 是兼容字段。
-- 泛查委外工单用 `intent=list_orders`、`filters={}`、`query=""`。
-- 查委外批次用 `intent=list_batches`；查批次明细用 `batch_detail`。
-- 查待处理项目或待发单事项用 `list_pending_projects`。
-- 查加工商匹配结果用 `list_match_suppliers`，尽量带 `projectNo`。
-- 用户提供模号时优先放到 `filters.moldNo`；提供项目号时放到 `filters.projectNo`。
+- `query` 只放具体查询条件，例如委外单号、批次号、模具号、项目号、供应商名称。
+- 如果用户只是泛查询，例如"查看委外工单""查一下委外批次""最近的委外单"，`query` 传空字符串。
+- 如果用户给出批次号，例如 `WWB202606100001`，`query` 只传该批次号。
+- 如果用户给出模具号或项目号，`query` 只传该编号或名称。

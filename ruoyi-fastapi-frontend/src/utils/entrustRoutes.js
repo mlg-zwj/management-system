@@ -7,3 +7,4 @@ export const ENTRUST_PROCESSOR_DRAWING_PATH = `${ENTRUST_BASE_PATH}/processor-dr
 export const ENTRUST_PROCESSOR_INQUIRY_PATH = `${ENTRUST_BASE_PATH}/processor-inquiry`
 export const ENTRUST_PROCESSOR_EXCEPTION_PATH = `${ENTRUST_BASE_PATH}/processor-exception`
 export const ENTRUST_PROCESSOR_PATH = `${ENTRUST_BASE_PATH}/processor`
+export const ENTRUST_PROCESSOR_TODO_PATH = `${ENTRUST_BASE_PATH}/processor-todo`

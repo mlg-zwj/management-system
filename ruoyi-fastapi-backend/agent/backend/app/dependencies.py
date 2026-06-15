@@ -7,7 +7,7 @@ from functools import lru_cache
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import Depends, Header, HTTPException
+from fastapi import Depends, Header, HTTPException, Request
 from redis.asyncio import Redis
 
 from backend.app.agent import AgentService
@@ -18,7 +18,7 @@ from backend.app.auth_db.session import auth_session_factory
 from backend.app.config.settings import get_settings
 from backend.app.db.session import async_session_factory
 from backend.app.erp_handoff import verify_erp_handoff
-from backend.app.erp_identity import primary_role_resident_key, role_resident_profile
+from backend.app.erp_identity import primary_role_resident_key, role_resident_profile, user_can_access_role_resident
 from backend.app.events import event_bus
 from backend.app.llm import DeepSeekLLM, LLMAdapter, LocalQwenLLM, MockLLM
 from backend.app.services import (
@@ -100,6 +100,7 @@ def _token_value(header: str | None) -> str | None:
 
 
 async def get_current_erp_user_optional(
+    request: Request,
     x_procurement_token: Annotated[str | None, Header(alias="x-procurement-token")] = None,
     x_erp_token: Annotated[str | None, Header(alias="x-erp-token")] = None,
     x_erp_authorization: Annotated[str | None, Header(alias="x-erp-authorization")] = None,
@@ -113,10 +114,12 @@ async def get_current_erp_user_optional(
         or _token_value(x_erp_token)
         or _token_value(x_erp_authorization)
     )
+    handoff_context: dict[str, Any] | None = None
+    if x_procurement_handoff:
+        handoff_context = verify_erp_handoff(x_procurement_handoff, settings)
     if not token and x_procurement_handoff:
-        context = verify_erp_handoff(x_procurement_handoff, settings)
         return _erp_user_context_from_payload(
-            context,
+            handoff_context or {},
             token=_token_value(x_procurement_handoff) or "",
         )
     if not token:
@@ -127,11 +130,18 @@ async def get_current_erp_user_optional(
         timeout=10.0,
     )
     if result.get("status") != "ok":
+        if result.get("status") == "connection_error":
+            request.state.erp_user_context_status = "connection_error"
+            request.state.erp_user_context_error = str(
+                result.get("message") or "连接 ERP 当前用户接口失败。"
+            )
+            return None
         raise HTTPException(
             status_code=401,
             detail=str(result.get("message") or "ERP 登录 token 无效或已过期。"),
         )
     context = result.get("context") if isinstance(result.get("context"), dict) else {}
+    context = _merge_erp_handoff_context(context, handoff_context)
     return _erp_user_context_from_payload(context, token=token)
 
 
@@ -161,6 +171,29 @@ def _erp_user_context_from_payload(context: dict[str, Any], *, token: str) -> Er
         site=dict(context.get("site") or {}) if isinstance(context.get("site"), dict) else {},
         raw=context,
     )
+
+
+def _merge_erp_handoff_context(
+    context: dict[str, Any],
+    handoff_context: dict[str, Any] | None,
+) -> dict[str, Any]:
+    if not handoff_context:
+        return context
+    token_user_id = context.get("userId")
+    handoff_user_id = handoff_context.get("userId")
+    if token_user_id not in (None, "") and handoff_user_id not in (None, ""):
+        if str(token_user_id) != str(handoff_user_id):
+            return context
+    merged = dict(context)
+    # ERP token 仍用于写 ERP；handoff 只补齐短期身份票据中更稳定的供应商绑定信息。
+    for key in ("partnerId", "partnerName"):
+        if merged.get(key) in (None, "") and handoff_context.get(key) not in (None, ""):
+            merged[key] = handoff_context[key]
+    if merged.get("scopeType") in (None, "", "buyer") and handoff_context.get("scopeType") == "supplier":
+        merged["scopeType"] = "supplier"
+    if not isinstance(merged.get("roleKeys"), list) and isinstance(handoff_context.get("roleKeys"), list):
+        merged["roleKeys"] = handoff_context["roleKeys"]
+    return merged
 
 
 async def get_current_erp_user(
@@ -229,6 +262,7 @@ async def get_effective_user(
 
 async def require_session_owner(
     session_id: str,
+    request: Request,
     session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
     current_user: Annotated[AuthUser | None, Depends(get_current_auth_user_optional)],
     erp_user: Annotated[ErpUserContext | None, Depends(get_current_erp_user_optional)],
@@ -256,17 +290,67 @@ async def require_session_owner(
             if erp_user.is_admin:
                 return snapshot
             if erp_user.is_supplier:
+                if _is_supplier_owned_session(snapshot, state, user.id, erp_user):
+                    return snapshot
                 raise HTTPException(status_code=404, detail="SESSION_NOT_FOUND")
-            if role_resident_key == erp_user.role_resident_key:
+            if user_can_access_role_resident(
+                role_resident_key,
+                role_keys=erp_user.role_keys,
+                permissions=erp_user.permissions,
+                scope_type=erp_user.scope_type,
+                is_admin=False,
+                is_supplier=erp_user.is_supplier,
+            ):
                 return snapshot
         elif current_user is not None:
             if current_user.role == "admin":
                 return snapshot
-            if role_resident_key == _role_resident_key_for_auth_user(current_user):
+            if user_can_access_role_resident(
+                role_resident_key,
+                current_auth_role=current_user.role,
+            ):
                 return snapshot
+        elif await _request_matches_role_resident_fallback(request, role_resident_key):
+            return snapshot
+    if erp_user is not None and erp_user.is_supplier:
+        if _is_supplier_owned_session(snapshot, state, user.id, erp_user):
+            return snapshot
     if snapshot.user_id != user.id:
         raise HTTPException(status_code=404, detail="SESSION_NOT_FOUND")
     return snapshot
+
+
+async def _request_matches_role_resident_fallback(request: Request, role_resident_key: str) -> bool:
+    if getattr(request.state, "erp_user_context_status", None) != "connection_error":
+        return False
+    if request.method.upper() not in {"POST", "PUT", "PATCH"}:
+        return False
+    try:
+        payload = await request.json()
+    except Exception:
+        return False
+    if not isinstance(payload, dict):
+        return False
+    active_role_key = str(
+        payload.get("activeRoleKey") or payload.get("active_role_key") or ""
+    ).strip().lower()
+    return bool(active_role_key) and active_role_key == role_resident_key
+def _is_supplier_owned_session(
+    snapshot: SessionSnapshot,
+    state: dict[str, Any],
+    user_id: UUID,
+    erp_user: ErpUserContext,
+) -> bool:
+    if state.get("sessionKind") not in {"supplier_resident", "supplier_order_followup"}:
+        return False
+    if snapshot.user_id == user_id:
+        return True
+    if erp_user.partner_id_int is None:
+        return False
+    try:
+        return int(str(state.get("erpPartnerId") or "")) == erp_user.partner_id_int
+    except (TypeError, ValueError):
+        return False
 
 
 def _role_resident_key_for_auth_user(user: AuthUser) -> str:

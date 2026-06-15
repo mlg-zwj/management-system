@@ -180,6 +180,7 @@ class ProjectQuery(PageQuery):
     status: Optional[str] = None
     outsource_type: Optional[str] = None
     mold_no: Optional[str] = None
+    project_no: Optional[str] = None
 
 
 class ProjectResponse(BaseModel):
@@ -203,6 +204,9 @@ class ProjectResponse(BaseModel):
     total_price: Optional[float] = None
     required_ship_date: Optional[date] = None
     required_receive_date: Optional[date] = None
+    flow_status: Optional[str] = None
+    flow_status_label: Optional[str] = None
+    flow_phase: Optional[str] = None
 
     model_config = {'from_attributes': True}
 

@@ -7,6 +7,7 @@
 import { useEffect, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { AppSidebar } from "@/components/AppSidebar";
+import { EmbeddedErpConversationBridge } from "@/components/EmbeddedErpConversationBridge";
 import { TopFrostedNav } from "@/components/TopFrostedNav";
 import {
   EMBEDDED_HOST_EVENT,
@@ -78,6 +79,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className={isErpEmbedded ? "nc-dashboard-shell nc-dashboard-surface is-erp-embedded" : "nc-dashboard-shell nc-dashboard-surface"}>
+      {isErpEmbedded ? <EmbeddedErpConversationBridge /> : null}
       <AppSidebar />
       <main className="nc-dashboard-main">
         <TopFrostedNav />

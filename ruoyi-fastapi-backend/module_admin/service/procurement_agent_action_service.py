@@ -5,6 +5,7 @@ import json
 from datetime import datetime
 from typing import Any
 
+from fastapi.encoders import jsonable_encoder
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1200,6 +1201,7 @@ class ProcurementAgentActionService:
         current_user: CurrentUserModel,
         now: datetime,
     ) -> PurchaseSupplierAiDispatch:
+        payload_for_storage = cls._json_payload(payload)
         existing = (
             await db.execute(
                 select(PurchaseSupplierAiDispatch)
@@ -1219,7 +1221,7 @@ class ProcurementAgentActionService:
             existing.source_no = source_no or existing.source_no
             existing.supplier_code = supplier_code or existing.supplier_code
             existing.supplier_name = supplier_name or existing.supplier_name
-            existing.payload = payload
+            existing.payload = payload_for_storage
             existing.priority_index = priority_index
             existing.published_at = existing.published_at or now
             existing.updated_by = cls._user_id(current_user)
@@ -1236,7 +1238,7 @@ class ProcurementAgentActionService:
             stage=stage,
             status=status,
             priority_index=priority_index,
-            payload=payload,
+            payload=payload_for_storage,
             published_at=now,
             external_order_id=cls._text(cls._value(payload, 'externalOrderId', 'external_order_id', 'purchaseAiOrderId')),
             external_session_id=cls._text(cls._value(payload, 'externalSessionId', 'external_session_id', 'sessionId')),
@@ -1476,6 +1478,7 @@ class ProcurementAgentActionService:
         current_user: CurrentUserModel,
         now: datetime,
     ) -> PurchaseSupplierAiMessage:
+        payload_for_storage = cls._json_payload(payload)
         max_sequence = (
             await db.execute(
                 select(func.max(PurchaseSupplierAiMessage.sequence_no)).where(
@@ -1490,7 +1493,7 @@ class ProcurementAgentActionService:
             event_type=event_type,
             role=role,
             content=cls._summary(payload, event_type),
-            payload=payload,
+            payload=payload_for_storage,
             sender_user_id=cls._user_id(current_user),
             sender_name=cls._user_name(current_user),
             sequence_no=int(max_sequence or 0) + 1,
@@ -1500,6 +1503,11 @@ class ProcurementAgentActionService:
         db.add(message)
         await db.flush()
         return message
+
+    @staticmethod
+    def _json_payload(payload: dict[str, Any]) -> dict[str, Any]:
+        encoded = jsonable_encoder(payload)
+        return encoded if isinstance(encoded, dict) else {}
 
     @classmethod
     def _decision_confirm_payload(cls, payload: dict[str, Any]) -> PurchaseDecisionConfirmModel | None:

@@ -110,7 +110,6 @@ async def confirm_purchase_decision_group(
         operator_id=current_user.user.user_id,
         operator_name=current_user.user.nick_name or getattr(current_user.user, 'user_name', None),
     )
-    await _push_confirmed_decision_to_procurement_agent(query_db, group_id)
     logger.info('Confirm purchase decision group successfully')
     return ResponseUtil.success(data=result, msg='采购决策已确认')
 
@@ -214,28 +213,3 @@ async def _push_created_order_to_procurement_agent(
         logger.warning(f'Push purchase order task to procurement AI failed, group_id={group_id}: {exc.message or exc}')
     except Exception as exc:
         logger.warning(f'Push purchase order task to procurement AI failed, group_id={group_id}: {exc}')
-
-
-async def _push_confirmed_decision_to_procurement_agent(
-    query_db: AsyncSession,
-    group_id: int,
-) -> None:
-    try:
-        detail = await PurchaseDecisionService.get_group_detail_services(query_db, group_id)
-        await ProcurementAiAdapter.push_decision_group_task(
-            detail=detail,
-            order_type='quote',
-            request_key=f'erp-decision-group:{group_id}:quote',
-            external_order_id=group_id,
-            order_no=detail.group_no,
-            price_status='unpriced',
-            extra_payload={
-                'decisionGroupId': group_id,
-                'decisionGroupNo': detail.group_no,
-                'sourceStage': 'purchase_decision_confirmed',
-            },
-        )
-    except ServiceException as exc:
-        logger.warning(f'Push decision quote task to procurement AI failed, group_id={group_id}: {exc.message or exc}')
-    except Exception as exc:
-        logger.warning(f'Push decision quote task to procurement AI failed, group_id={group_id}: {exc}')

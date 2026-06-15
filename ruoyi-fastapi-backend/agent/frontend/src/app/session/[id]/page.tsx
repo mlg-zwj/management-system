@@ -13,6 +13,7 @@ import {
   streamSessionEvents,
   updateSessionActiveRole,
 } from "@/lib/api";
+import { sessionSummaryUpdatedAt } from "@/lib/sessionSummary";
 import { useEventStore, type StandardEvent } from "@/stores/events";
 import { useSessionStore, type SessionStatusPatch } from "@/stores/session";
 
@@ -231,7 +232,10 @@ function mergeSessionStateFromEvent(current: Record<string, unknown>, event: Sta
 }
 
 function supplierOrderSessionFromEvent(event: StandardEvent) {
-  if (event.type !== "workflow.buyer.supplier_order_session.updated") {
+  if (
+    event.type !== "workflow.buyer.supplier_order_session.updated" &&
+    event.type !== "workflow.supplier.order_followup_session.updated"
+  ) {
     return null;
   }
   const payload = getRecord(event.payload);
@@ -245,11 +249,37 @@ function supplierOrderSessionFromEvent(event: StandardEvent) {
     roleResidentKey:
       typeof session.roleResidentKey === "string" && session.roleResidentKey.trim()
         ? session.roleResidentKey
-        : "purchase_user",
+        : event.type === "workflow.supplier.order_followup_session.updated"
+          ? "supplier"
+          : "purchase_user",
     conversationKind: "supplier_order" as const,
     hasUnread: session.hasUnread !== false,
     updatedAt: typeof session.updatedAt === "string" ? session.updatedAt : null,
   };
+}
+
+function supplierOrderSessionsFromState(state: Record<string, unknown>) {
+  return getRecordList(state.supplier_order_sessions).flatMap((session) => {
+    if (typeof session.sessionId !== "string") {
+      return [];
+    }
+    return [
+      {
+        sessionId: session.sessionId,
+        title:
+          typeof session.title === "string" && session.title.trim()
+            ? session.title
+            : "采购跟单",
+        roleResidentKey:
+          typeof session.roleResidentKey === "string" && session.roleResidentKey.trim()
+            ? session.roleResidentKey
+            : "supplier",
+        conversationKind: "supplier_order" as const,
+        hasUnread: session.hasUnread !== false,
+        updatedAt: typeof session.updatedAt === "string" ? session.updatedAt : null,
+      },
+    ];
+  });
 }
 
 function deriveSessionStatusPatch(): SessionStatusPatch {
@@ -371,7 +401,9 @@ export default function SessionPage() {
         const isTodoConversation =
           sessionKind.endsWith("_resident") ||
           (typeof session.state.roleResidentKey === "string" && session.state.roleResidentKey.trim() && !hasRoleContext);
-        const isSupplierOrderConversation = sessionKind === "buyer_supplier_order";
+        const isSupplierOrderConversation =
+          sessionKind === "buyer_supplier_order" ||
+          sessionKind === "supplier_order_followup";
         addSession({
           sessionId: session.session_id,
           title: session.title ?? "会话",
@@ -383,7 +415,15 @@ export default function SessionPage() {
               : null,
           conversationKind: isTodoConversation ? "todo" : isSupplierOrderConversation ? "supplier_order" : "chat",
           hasUnread: false,
+          updatedAt: sessionSummaryUpdatedAt(session),
         });
+        for (const linkedSession of supplierOrderSessionsFromState(session.state)) {
+          addSession({
+            ...linkedSession,
+            hasUnread: linkedSession.sessionId === session.session_id ? false : linkedSession.hasUnread,
+            activate: false,
+          });
+        }
         for (const event of persistedEvents) {
           const linkedSession = supplierOrderSessionFromEvent(event);
           if (!linkedSession) {

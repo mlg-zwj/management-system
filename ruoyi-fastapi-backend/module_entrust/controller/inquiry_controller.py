@@ -566,8 +566,18 @@ async def get_order_list(
     page_size: int = Query(default=10, ge=1, le=100, description='每页条数'),
     status: str = Query(default=None, description='工单状态 open/closed/cancelled/rejected'),
     stage: str = Query(default=None, description='工单阶段'),
+    project_no: str = Query(default=None, alias='projectNo', description='项目号'),
+    order_no: str = Query(default=None, alias='orderNo', description='委外单号'),
 ):
-    rows, total = await InquiryService.get_order_list(query_db, page_num, page_size, status, stage)
+    rows, total = await InquiryService.get_order_list(
+        query_db,
+        page_num,
+        page_size,
+        status,
+        stage,
+        project_no=project_no,
+        order_no=order_no,
+    )
     return ResponseUtil.success(rows=rows, dict_content={'total': total})
 
 

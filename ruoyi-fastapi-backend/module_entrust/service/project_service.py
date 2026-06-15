@@ -314,6 +314,8 @@ class ProjectService:
                 return [], 0
 
         stmt = select(EntrustProject).where(EntrustProject.id > 0)
+        if getattr(query, 'project_no', None):
+            stmt = stmt.where(EntrustProject.project_no.ilike(f'%{query.project_no.strip()}%'))
         if query.name:
             stmt = stmt.where(EntrustProject.name.ilike(f'%{query.name}%'))
         if query.customer:
@@ -340,8 +342,28 @@ class ProjectService:
             # 列表页也填充 mold_nos 汇总
             summary = await ProjectService._project_summary(db, r.id)
             row_data.mold_nos = summary.get('mold_nos')
+            row_data = await ProjectService._attach_flow_status(db, r, row_data)
             rows.append(row_data)
         return rows, total
+
+    @staticmethod
+    async def _attach_flow_status(
+        db: AsyncSession,
+        project: EntrustProject,
+        row_data: ProjectResponse,
+    ) -> ProjectResponse:
+        from module_ai.service.outsource_project_flow_status_service import (
+            OutsourceProjectFlowStatusService,
+        )
+
+        flow = await OutsourceProjectFlowStatusService.resolve(db, project)
+        return row_data.model_copy(
+            update={
+                'flow_status': flow.get('flowStatus'),
+                'flow_status_label': flow.get('flowStatusLabel'),
+                'flow_phase': flow.get('phase'),
+            }
+        )
 
     @staticmethod
     async def _project_summary(db: AsyncSession, project_id: int) -> dict:
@@ -399,7 +421,8 @@ class ProjectService:
         summary = await ProjectService._project_summary(db, project_id)
         data = ProjectResponse.model_validate(result).model_dump()
         data.update(summary)
-        return ProjectResponse(**data)
+        row_data = ProjectResponse(**data)
+        return await ProjectService._attach_flow_status(db, result, row_data)
 
     @staticmethod
     async def create_project(db: AsyncSession, data: ProjectCreate, user_id: int):
@@ -419,7 +442,7 @@ class ProjectService:
             unit_price=data.unit_price,
             quantity=data.quantity,
             description=data.description,
-            status='drafted',
+            status='pending_decision',
             created_by=user_id,
         )
         db.add(project)

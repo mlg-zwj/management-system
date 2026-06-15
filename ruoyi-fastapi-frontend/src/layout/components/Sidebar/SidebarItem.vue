@@ -143,7 +143,6 @@ function getMessageMenuBadgeCount(route = {}, path = '') {
   if (isMessageManagementMenu(route, path)) return messageStore.managementTotal
   if (isMyTodoMenu(route, path)) return messageStore.todoPending
   if (isMessageCenterMenu(route, path)) return messageStore.messageUnread
-  if (isMyApplicationMenu(route, path)) return messageStore.applicationPending
   return 0
 }
 
@@ -182,17 +181,6 @@ function isMessageCenterMenu(route = {}, path = '') {
     || route.path === 'approvalMessage'
     || route.path === '/workflow/approvalMessage'
     || (typeof path === 'string' && path === '/workflow/approvalMessage')
-}
-
-function isMyApplicationMenu(route = {}, path = '') {
-  const routeName = routeNameOf(route)
-  const component = routeComponentOf(route)
-  return routeName === 'MyApplication'
-    || component === 'workflow/myApplication/index'
-    || component === 'workflow/myApplication'
-    || route.path === 'myApplication'
-    || route.path === '/workflow/myApplication'
-    || (typeof path === 'string' && path === '/workflow/myApplication')
 }
 
 function formatMenuCount(value) {

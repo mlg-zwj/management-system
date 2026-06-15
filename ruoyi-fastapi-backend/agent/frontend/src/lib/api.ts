@@ -101,6 +101,49 @@ export type MoldZipImportTask = {
   [key: string]: unknown;
 };
 
+export type ProductionCostSheetPreviewColumn =
+  | string
+  | {
+      key?: string | null;
+      field?: string | null;
+      prop?: string | null;
+      name?: string | null;
+      label?: string | null;
+      title?: string | null;
+      header?: string | null;
+      [key: string]: unknown;
+    };
+
+export type ProductionCostSheetPreviewSheet = {
+  name?: string | null;
+  sheetName?: string | null;
+  sheet_name?: string | null;
+  rowCount?: number | string | null;
+  row_count?: number | string | null;
+  totalRows?: number | string | null;
+  total_rows?: number | string | null;
+  columnCount?: number | string | null;
+  column_count?: number | string | null;
+  totalColumns?: number | string | null;
+  total_columns?: number | string | null;
+  columns?: ProductionCostSheetPreviewColumn[] | null;
+  rows?: unknown[] | null;
+  previewRows?: unknown[] | null;
+  preview_rows?: unknown[] | null;
+  [key: string]: unknown;
+};
+
+export type ProductionCostSheetPreview = {
+  fileName?: string | null;
+  file_name?: string | null;
+  originalFilename?: string | null;
+  original_filename?: string | null;
+  sheets?: ProductionCostSheetPreviewSheet[] | null;
+  summary?: unknown;
+  data?: unknown;
+  [key: string]: unknown;
+};
+
 export type ProductionWorkOrderCandidateQuery = {
   moldNo?: string | null;
   partNo?: string | null;
@@ -737,12 +780,18 @@ export async function sendMessage(
   content: string,
   attachments: AttachmentRef[] = [],
   activeRoleKey?: string | null,
+  displayContent?: string,
 ): Promise<AgentMessageResponse> {
   return requestJson<AgentMessageResponse>(
     `/api/sessions/${sessionId}/messages`,
     {
       method: "POST",
-      body: JSON.stringify({ content, attachments, activeRoleKey: activeRoleKey || undefined }),
+      body: JSON.stringify({
+        content,
+        displayContent,
+        attachments,
+        activeRoleKey: activeRoleKey || undefined,
+      }),
     },
     { timeoutMs: AGENT_MESSAGE_TIMEOUT_MS },
   );
@@ -1027,6 +1076,8 @@ export type EmbeddedOutsourceDisplayRow = {
   target: string;
   resource: string;
   window: string;
+  windowStart: string;
+  windowEnd: string;
   gain: string;
   delayBefore: string;
   delayAfter: string;
@@ -1335,6 +1386,8 @@ function embeddedOutsourceRow(suggestion: unknown, index = 0): EmbeddedOutsource
     target,
     resource: embeddedResourceValue(record) ?? "-",
     window: start || end ? [start, end].filter(Boolean).join(" ~ ") : "-",
+    windowStart: start ?? "-",
+    windowEnd: end ?? "-",
     gain: embeddedStringValue(record, ["gain_vs_internal_hours", "gain_hours"]) ?? "-",
     delayBefore: embeddedStringValue(record, ["delay_hours_before", "recommended_delay_hours"]) ?? "-",
     delayAfter:
@@ -1408,6 +1461,8 @@ function embeddedOutsourceRowFromTask(row: EmbeddedPreplanDisplayRow): EmbeddedO
     target,
     resource: row.resource || "委外",
     window: row.start || row.end ? [row.start, row.end].filter((item) => item && item !== "-").join(" ~ ") : "-",
+    windowStart: row.start || "-",
+    windowEnd: row.end || "-",
     gain: "-",
     delayBefore: row.delay,
     delayAfter: row.delay,
@@ -1460,7 +1515,6 @@ function embeddedSchedulingErrorMessage(body: string, status: number): string {
   }
   return message;
 }
-
 export async function listEmbeddedSchedulingOrders(): Promise<string[]> {
   const response = await requestEmbeddedSchedulingJson<EmbeddedSchedulingOrdersResponse>(
     "/scheduling/api/order-scheduling/orders/",
@@ -1544,6 +1598,36 @@ export type ManagementWorkOrderRow = {
   moldNo: string;
   partNo: string;
   partName: string;
+};
+
+export type ManagementEntrustProjectRow = {
+  id?: number | null;
+  projectNo: string;
+  projectName: string;
+  moldNo: string;
+};
+
+export type ManagementEntrustProjectPartRow = {
+  moldNo: string;
+  partNo: string;
+  partName: string;
+};
+
+export type EntrustScopeItem = {
+  moldNo: string;
+  partNo: string;
+  partName: string;
+};
+
+export type ManagementEntrustOrderRow = {
+  id?: number | null;
+  orderNo: string;
+  projectNo: string;
+  supplierName: string;
+  moldNo: string;
+  partNo: string;
+  partName: string;
+  scopeItems: Array<{ moldNo: string; partNo: string; partName: string }>;
 };
 
 export type ManagementPartRow = {
@@ -1678,6 +1762,52 @@ function managementWorkOrderRow(row: unknown): ManagementWorkOrderRow | null {
   };
 }
 
+function managementEntrustProjectRow(row: unknown): ManagementEntrustProjectRow | null {
+  const record = getRecord(row);
+  if (!record) return null;
+  const projectNo = getString(record.projectNo ?? record.project_no);
+  if (!projectNo) return null;
+  return {
+    id: getNumberLike(record.id ?? record.projectId ?? record.project_id),
+    projectNo,
+    projectName: getString(record.name ?? record.projectName ?? record.project_name) ?? "",
+    moldNo: getString(record.moldNo ?? record.mold_no ?? record.moldNos ?? record.mold_nos) ?? "",
+  };
+}
+
+function managementEntrustOrderRow(row: unknown): ManagementEntrustOrderRow | null {
+  const record = getRecord(row);
+  if (!record) return null;
+  const orderNo = getString(record.orderNo ?? record.order_no ?? record.outsourceOrderNo ?? record.outsource_order_no);
+  if (!orderNo) return null;
+  const scopeItems = getRecordArray(record.scopeItems ?? record.scope_items).map((item) => ({
+    moldNo: getString(item.moldNo ?? item.mold_no ?? item.mold_code) ?? "",
+    partNo: getString(item.partNo ?? item.part_no) ?? "",
+    partName: getString(item.partName ?? item.part_name) ?? "",
+  })).filter((item) => item.moldNo || item.partNo);
+  if (!scopeItems.length) {
+    const scopeJson = getRecordArray(record.scopeJson ?? record.scope_json);
+    scopeJson.forEach((item) => {
+      const moldNo = getString(item.moldNo ?? item.mold_no ?? item.mold_code) ?? "";
+      const partNo = getString(item.partNo ?? item.part_no) ?? "";
+      const partName = getString(item.partName ?? item.part_name) ?? "";
+      if (moldNo || partNo) {
+        scopeItems.push({ moldNo, partNo, partName });
+      }
+    });
+  }
+  return {
+    id: getNumberLike(record.id ?? record.orderId ?? record.order_id),
+    orderNo,
+    projectNo: getString(record.projectNo ?? record.project_no) ?? "",
+    supplierName: getString(record.supplierName ?? record.supplier_name) ?? "",
+    moldNo: getString(record.moldNo ?? record.mold_no) ?? scopeItems[0]?.moldNo ?? "",
+    partNo: getString(record.partNo ?? record.part_no) ?? scopeItems[0]?.partNo ?? "",
+    partName: getString(record.partName ?? record.part_name) ?? scopeItems[0]?.partName ?? "",
+    scopeItems,
+  };
+}
+
 function managementPartRow(row: unknown): ManagementPartRow | null {
   const record = getRecord(row);
   if (!record) return null;
@@ -1779,6 +1909,76 @@ export async function submitManagementProductionException(payload: Record<string
     },
     { fetchErrorMessage: "异常上报失败。" },
   );
+}
+
+export async function listEntrustProjects(input: {
+  pageSize?: number;
+  projectNo?: string;
+} = {}): Promise<ManagementEntrustProjectRow[]> {
+  const params = new URLSearchParams();
+  params.set("pageNum", "1");
+  params.set("pageSize", String(input.pageSize ?? 80));
+  if (input.projectNo?.trim()) {
+    params.set("projectNo", input.projectNo.trim());
+  }
+  const response = await requestEmbeddedManagementJson<ManagementMoldListResponse>(
+    `/entrust/project/list?${params.toString()}`,
+    { method: "GET" },
+    { fetchErrorMessage: "查询委外项目失败。" },
+  );
+  return responseRows(response)
+    .map((row) => managementEntrustProjectRow(row))
+    .filter((row): row is ManagementEntrustProjectRow => Boolean(row));
+}
+
+export async function listEntrustOrders(input: {
+  pageSize?: number;
+  orderNo?: string;
+  projectNo?: string;
+} = {}): Promise<ManagementEntrustOrderRow[]> {
+  const params = new URLSearchParams();
+  params.set("pageNum", "1");
+  params.set("pageSize", String(input.pageSize ?? 80));
+  if (input.orderNo?.trim()) {
+    params.set("orderNo", input.orderNo.trim());
+  }
+  if (input.projectNo?.trim()) {
+    params.set("projectNo", input.projectNo.trim());
+  }
+  const response = await requestEmbeddedManagementJson<ManagementMoldListResponse>(
+    `/entrust/inquiry/order/list?${params.toString()}`,
+    { method: "GET" },
+    { fetchErrorMessage: "查询委外工单失败。" },
+  );
+  return responseRows(response)
+    .map((row) => managementEntrustOrderRow(row))
+    .filter((row): row is ManagementEntrustOrderRow => Boolean(row));
+}
+
+function managementEntrustProjectPartRow(row: unknown): ManagementEntrustProjectPartRow | null {
+  const record = getRecord(row);
+  if (!record) return null;
+  const partNo = getString(record.partNo ?? record.part_no);
+  if (!partNo) return null;
+  return {
+    moldNo: getString(record.moldNo ?? record.mold_no) ?? "",
+    partNo,
+    partName: getString(record.partName ?? record.part_name) ?? "",
+  };
+}
+
+export async function listEntrustProjectParts(projectId: number): Promise<ManagementEntrustProjectPartRow[]> {
+  const response = await requestEmbeddedManagementJson<ManagementMoldListResponse>(
+    `/entrust/project/${projectId}/parts`,
+    { method: "GET" },
+    { fetchErrorMessage: "查询委外项目零件失败。" },
+  );
+  const rows = responseRows(response);
+  const directRows = Array.isArray(response) ? response : [];
+  const merged = rows.length > 0 ? rows : directRows;
+  return merged
+    .map((row) => managementEntrustProjectPartRow(row))
+    .filter((row): row is ManagementEntrustProjectPartRow => Boolean(row));
 }
 
 export async function getPartProcessingStatus(input: {
@@ -2136,6 +2336,45 @@ export async function importProductionMoldZip(
     throw new Error(await responseErrorMessage(response));
   }
   return (await response.json()) as MoldZipImportTask;
+}
+
+export async function previewProductionCostSheet(
+  sessionId: string,
+  file: File,
+): Promise<ProductionCostSheetPreview> {
+  const formData = new FormData();
+  formData.append("file", file);
+  const response = await fetch(agentProxyPath(`/api/sessions/${sessionId}/production/cost-sheet/preview`), {
+    method: "POST",
+    headers: authHeaders(),
+    body: formData,
+  });
+  if (!response.ok) {
+    const body = await response.text();
+    let message = body || `HTTP ${response.status}`;
+    try {
+      const parsed = JSON.parse(body) as { detail?: unknown; message?: unknown; msg?: unknown };
+      message = String(parsed.detail ?? parsed.message ?? parsed.msg ?? message);
+    } catch {
+      // Keep the original backend response when it is not JSON.
+    }
+    throw new Error(`核算清单预览接口返回 ${response.status}：${message}`);
+  }
+  const payload = (await response.json()) as ({
+    assistantMessage?: unknown;
+    message?: unknown;
+    messageId?: unknown;
+    preview?: ProductionCostSheetPreview;
+  } & ProductionCostSheetPreview);
+  if (payload.preview && typeof payload.preview === "object") {
+    return {
+      ...payload.preview,
+      assistantMessage: payload.assistantMessage,
+      message: payload.message,
+      messageId: payload.messageId,
+    };
+  }
+  return payload as ProductionCostSheetPreview;
 }
 
 export async function getProductionMoldZipImportTask(

@@ -8,7 +8,11 @@ from fastapi import HTTPException
 
 from backend.app.agent.skills.erp_context import normalize_erp_context
 from backend.app.dependencies import ErpUserContext
-from backend.app.erp_identity import available_role_resident_payloads, primary_role_resident_key
+from backend.app.erp_identity import (
+    available_role_resident_payloads,
+    primary_role_resident_key,
+    user_can_access_role_resident,
+)
 from backend.app.routers.sessions import _active_role_state_patch, _can_open_role_resident
 from backend.app.services import SessionSnapshot
 
@@ -143,6 +147,56 @@ def test_outsource_alias_role_key_maps_to_outsource_manager() -> None:
             permissions=[],
         )
         == "outsource_manager"
+    )
+
+
+def test_purchase_manager_can_access_outsource_manager_role_resident() -> None:
+    payloads = available_role_resident_payloads(
+        role_keys=["purchase_manager"],
+        permissions=[],
+        scope_type="buyer",
+        is_admin=False,
+        is_supplier=False,
+    )
+
+    assert [item["key"] for item in payloads] == ["purchase_manager", "outsource_manager"]
+    assert payloads[0]["isPrimary"] is True
+    assert payloads[1]["capabilities"]["outsourceManagement"] is True
+    assert user_can_access_role_resident(
+        "outsource_manager",
+        role_keys=["purchase_manager"],
+        permissions=[],
+        scope_type="buyer",
+    )
+
+
+def test_purchase_manager_can_open_outsource_manager_session() -> None:
+    assert _can_open_role_resident(
+        "outsource_manager",
+        current_user=None,
+        erp_user=ErpUserContext(
+            token="erp-token",
+            scope_type="buyer",
+            user_id="12",
+            user_name="pm01",
+            nick_name="采购主管",
+            role_keys=("purchase_manager",),
+            permissions=(),
+            partner_id=None,
+            partner_name=None,
+            dept={},
+            site={},
+            raw={},
+        ),
+    )
+
+
+def test_purchase_manager_outsource_menu_permission_also_grants_access() -> None:
+    assert user_can_access_role_resident(
+        "outsource_manager",
+        role_keys=[],
+        permissions=["ai:procurementConversation:outsourceManager"],
+        scope_type="buyer",
     )
 
 

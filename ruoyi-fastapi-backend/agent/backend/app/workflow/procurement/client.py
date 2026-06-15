@@ -143,11 +143,17 @@ class ProcurementApiClient:
     def create_order(self, group_id: int) -> dict[str, Any]:
         return self._request("POST", f"/purchase/decision/{group_id}/create-order")
 
+    def get_order(self, order_id: int) -> dict[str, Any]:
+        return self._request("GET", f"/purchase/order/{order_id}")
+
     def query_procurement(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/api/ai/procurement/query", json=payload)
 
     def query_outsource(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/api/ai/outsource/query", json=payload)
+
+    def run_outsource_action(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/ai/outsource/action", json=payload)
 
     def query_warehouse_inventory(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/api/ai/warehouse/query", json=payload)
