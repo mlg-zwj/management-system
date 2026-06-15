@@ -8,6 +8,7 @@ from backend.app.agent.skills.outsource_l1_router import (
 
 def test_classify_outsource_l1_followup() -> None:
     assert classify_outsource_l1("E26-0001 进度怎么样") == "followup"
+    assert classify_outsource_l1("E26-0003查看进度") == "followup"
 
 
 def test_classify_outsource_l1_action() -> None:

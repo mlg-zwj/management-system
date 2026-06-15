@@ -14,7 +14,7 @@ BATCH_CODE_RE = re.compile(
     re.I,
 )
 ORDER_CODE_RE = re.compile(
-    r"(?<![A-Za-z0-9_.-])(?:WW|WO|OS)[A-Za-z0-9_.-]{2,}(?![A-Za-z0-9_.-])",
+    r"(?<![A-Za-z0-9_.-])(?:EO-\d+[^\s，,。.?？]*|(?:WW|WO|OS)[A-Za-z0-9_.-]{2,})(?![A-Za-z0-9_.-])",
     re.I,
 )
 GENERIC_CODE_RE = re.compile(
@@ -328,13 +328,13 @@ def build_outsource_query_request(*, question: str, query: str | None = None) ->
     mold_no = _extract_mold_no(question)
     if batch_code:
         filters["batchNo"] = batch_code
-    elif order_code:
+    if order_code:
         filters["orderNo"] = order_code
-    elif project_no and intent in ("list_match_suppliers", "list_project_quotations"):
+    if project_no:
         filters["projectNo"] = project_no
-    elif mold_no:
+    if mold_no:
         filters["moldNo"] = mold_no
-    elif _should_use_keyword_filter(intent=intent, question=question, query=query, filters=filters):
+    if _should_use_keyword_filter(intent=intent, question=question, query=query, filters=filters):
         search_text = (query or "").strip() or question
         query_keyword = _extract_keyword(search_text)
         if query_keyword and not _keyword_is_status_remnant(query_keyword, status_text):
@@ -553,8 +553,24 @@ def _is_mold_only_query(text: str, mold_no: str) -> bool:
     return remnant in {"", "。", "？", "?", "！", "!", ".", ","}
 
 
+PROJECT_PROGRESS_HINTS = (
+    "进度",
+    "状态",
+    "哪一步",
+    "到哪",
+    "环节",
+    "阶段",
+    "步骤",
+    "已经到",
+    "查看进度",
+    "查进度",
+)
+
+
 def _infer_intent(text: str) -> str:
     normalized = text.lower()
+    if PROJECT_NO_RE.search(text) and any(hint in text for hint in PROJECT_PROGRESS_HINTS):
+        return "followup_progress"
     mold_no = _extract_mold_no(text)
     if mold_no and _is_mold_only_query(text, mold_no):
         return "list_mold_outsource"

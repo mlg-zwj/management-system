@@ -56,12 +56,9 @@
                   <el-tag v-else type="primary" size="small">零件委外</el-tag>
                </template>
             </el-table-column>
-            <el-table-column label="状态" align="center" prop="status" width="100">
+            <el-table-column label="状态" align="center" prop="status" width="110">
                <template #default="scope">
-                  <el-tag v-if="scope.row.status === 'pending_decision' || scope.row.status === 'drafted'" type="warning">待决策</el-tag>
-                  <el-tag v-else-if="scope.row.status === 'confirmed'" type="success">已确认</el-tag>
-                  <el-tag v-else-if="scope.row.status === 'in_progress'">进行中</el-tag>
-                  <el-tag v-else-if="scope.row.status === 'completed'" type="success">已完成</el-tag>
+                  <el-tag :type="projectStatusTagType(scope.row)">{{ projectStatusLabel(scope.row) }}</el-tag>
                </template>
             </el-table-column>
             <el-table-column label="图纸状态" align="center" width="110">
@@ -98,10 +95,7 @@
             <el-descriptions-item label="项目编号">{{ currentProject.project_no }}</el-descriptions-item>
             <el-descriptions-item label="项目名称">{{ currentProject.name }}</el-descriptions-item>
             <el-descriptions-item label="状态">
-               <el-tag v-if="currentProject.status === 'pending_decision' || currentProject.status === 'drafted'" type="warning">待决策</el-tag>
-               <el-tag v-else-if="currentProject.status === 'confirmed'" type="success">已确认</el-tag>
-               <el-tag v-else-if="currentProject.status === 'in_progress'">进行中</el-tag>
-               <el-tag v-else-if="currentProject.status === 'completed'" type="success">已完成</el-tag>
+               <el-tag :type="projectStatusTagType(currentProject)">{{ projectStatusLabel(currentProject) }}</el-tag>
             </el-descriptions-item>
             <el-descriptions-item label="总价">{{ formatMoney(currentProject.total_price) }}</el-descriptions-item>
             <el-descriptions-item label="需求发货日期">{{ formatProjectDate(currentProject.required_ship_date) }}</el-descriptions-item>
@@ -775,6 +769,34 @@ function formatDateTimeMinute(v) {
    if (!v) return '—';
    const cleaned = String(v).replace('T', ' ').replace(/\.\d+/, '');
    return proxy.parseTime(cleaned, '{y}-{m}-{d} {h}:{i}') || cleaned.slice(0, 16);
+}
+
+function projectStatusLabel(row) {
+   if (row?.flow_status_label) return row.flow_status_label;
+   const status = row?.status;
+   if (status === 'pending_decision' || status === 'drafted') return '待决策';
+   if (status === 'confirmed') return '已确认';
+   if (status === 'in_progress') return '进行中';
+   if (status === 'completed') return '已完成';
+   return status || '—';
+}
+
+function projectStatusTagType(row) {
+   const label = projectStatusLabel(row);
+   const flowMap = {
+      待决策: 'warning',
+      待询价: 'info',
+      待报价: 'warning',
+      待下单: '',
+      待接单: 'warning',
+   };
+   if (flowMap[label] !== undefined) return flowMap[label];
+   if (row?.flow_phase === 'order') return 'success';
+   const status = row?.status;
+   if (status === 'pending_decision' || status === 'drafted') return 'warning';
+   if (status === 'confirmed') return 'success';
+   if (status === 'completed') return 'success';
+   return '';
 }
 
 function loadProjectDetail(projectId) {

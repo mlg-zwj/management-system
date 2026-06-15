@@ -88,3 +88,4 @@ class SupplierTodoStatsModel(BaseModel):
     followup_response: int = 0
     progress_report: int = 0
     material_receipt_confirm: int = 0
+    bell_pending: int = 0

@@ -15,6 +15,7 @@ from module_ai.service.outsource_ai_adapter import OutsourceAiAdapter
 from module_ai.service.outsource_entrust_query_service import OutsourceEntrustQueryService
 from module_ai.service.outsource_followup_progress_service import OutsourceFollowupProgressService
 from module_ai.service.outsource_followup_service import OutsourceFollowupService
+from module_ai.service.outsource_project_flow_status_service import OutsourceProjectFlowStatusService
 from module_entrust.entity.do.entrust_do import (
     EntrustDrawing,
     EntrustInvitation,
@@ -741,6 +742,22 @@ class OutsourceQueryService:
         query: OutsourceAiQueryRequestModel,
         current_user: CurrentUserModel,
     ) -> dict[str, Any]:
+        filters = query.filters or {}
+        order_no = str(cls._first_filter(filters, 'orderNo') or '').strip()
+        prefer_entrust = bool(cls._first_filter(filters, 'projectNo')) or order_no.upper().startswith('EO-')
+        if prefer_entrust:
+            entrust_order = await OutsourceEntrustQueryService.order_detail(db, query, current_user)
+            if entrust_order is not None:
+                normalized = cls._normalize_entrust_order(entrust_order)
+                return cls._result(
+                    query,
+                    current_user,
+                    total=1,
+                    orders=[normalized],
+                    order=normalized,
+                    searched_sources=['entrust_outsource_orders'],
+                )
+
         order_query = select(OutsourceOrder).where(OutsourceOrder.is_deleted == 0)
         order_query = cls._apply_order_scope(order_query, current_user)
         order_query = cls._apply_order_filters(order_query, query.filters)
@@ -777,12 +794,13 @@ class OutsourceQueryService:
                 hints=['未找到生产清单或 EO 履约工单，请核对单号/模号/零件 keyword。'],
                 searched_sources=['outsource_order', 'entrust_outsource_orders'],
             )
+        normalized = cls._normalize_entrust_order(entrust_order)
         return cls._result(
             query,
             current_user,
             total=1,
-            orders=[entrust_order],
-            order=entrust_order,
+            orders=[normalized],
+            order=normalized,
             searched_sources=['entrust_outsource_orders'],
         )
 
@@ -1076,12 +1094,12 @@ class OutsourceQueryService:
                 item['partNo'] = first.get('partNo')
             if len(parts) > 1:
                 item['partNo'] = f"{first.get('partNo') or '-'} 等{len(parts)}件"
-        stage_label = item.get('stageLabel')
-        status_label = item.get('statusLabel')
-        if stage_label not in (None, '', '-'):
-            item['statusLabel'] = stage_label
-        elif status_label not in (None, ''):
-            item['statusLabel'] = status_label
+        stage_label_value = item.get('stageLabel')
+        menu_status = item.get('menuStatusLabel')
+        if menu_status not in (None, '', '-'):
+            item['statusLabel'] = menu_status
+        elif stage_label_value not in (None, '', '-'):
+            item['statusLabel'] = stage_label_value
         item['partCount'] = len(parts) if parts else (1 if item.get('partNo') else 0)
         return item
 
@@ -1185,7 +1203,9 @@ class OutsourceQueryService:
         part_list = list(dict.fromkeys(part_nos))
         outsource_type = cls._json_value(row.outsource_type) or 'part'
         status = cls._json_value(row.status) or 'pending_decision'
-        return {
+        flow = await OutsourceProjectFlowStatusService.resolve(db, row)
+        flow_status_label = str(flow.get('flowStatusLabel') or cls.PROJECT_STATUS_LABELS.get(str(status), str(status)))
+        payload = {
             'id': cls._json_value(row.id),
             'projectNo': cls._json_value(row.project_no),
             'name': cls._json_value(row.name),
@@ -1200,13 +1220,21 @@ class OutsourceQueryService:
                 'mold': '模具委外',
             }.get(str(outsource_type), str(outsource_type)),
             'status': status,
-            'statusLabel': cls.PROJECT_STATUS_LABELS.get(str(status), str(status)),
+            'rawStatusLabel': cls.PROJECT_STATUS_LABELS.get(str(status), str(status)),
+            'flowStatus': flow.get('flowStatus'),
+            'flowStatusLabel': flow_status_label,
+            'statusLabel': flow_status_label,
+            'statusPhase': flow.get('phase'),
+            'statusSource': flow.get('statusSource'),
             'createdAt': cls._json_value(row.created_at),
             'route': {
                 'path': '/outsource/project',
                 'query': {'projectNo': cls._json_value(row.project_no)},
             },
         }
+        if flow.get('orderNo'):
+            payload['orderNo'] = flow.get('orderNo')
+        return payload
 
     @classmethod
     def _scope_payload(cls, current_user: CurrentUserModel) -> dict[str, Any]:

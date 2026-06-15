@@ -262,6 +262,10 @@ def _looks_like_exception_list_query(text: str) -> bool:
 
 
 def _looks_like_followup(text: str) -> bool:
+    if PROJECT_NO_RE.search(text) and any(hint in text for hint in ("进度", "状态", "哪一步", "到哪", "环节", "阶段")):
+        return True
+    if re.search(r"查看进度|查进度|项目进度", text):
+        return True
     if any(keyword in text for keyword in FOLLOWUP_KEYWORDS):
         return True
     return bool(re.search(r"(进度|状态).*(怎么样|如何|哪)", text))

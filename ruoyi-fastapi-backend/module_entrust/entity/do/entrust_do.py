@@ -729,6 +729,7 @@ class EntrustSupplierTodo(Base):
     created_at = Column(DateTime, default=datetime.now, comment='创建时间')
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, comment='更新时间')
     completed_at = Column(DateTime, comment='完成时间')
+    bell_seen = Column(Boolean, nullable=False, default=False, comment='铃铛已读（点击铃铛后标记，新待办仍为未读）')
 
 
 class EntrustAgentNotification(Base):

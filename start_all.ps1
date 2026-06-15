@@ -229,6 +229,104 @@ function Test-PortListening {
     return $null -ne $connection
 }
 
+function Get-AgentProjectSetting {
+    param(
+        [string]$Name,
+        [string]$Default
+    )
+
+    foreach ($fileName in @('.env', '.env.example')) {
+        $path = Join-Path $CaiGouRoot $fileName
+        if (-not (Test-Path $path)) {
+            continue
+        }
+        $line = Get-Content -LiteralPath $path -ErrorAction SilentlyContinue |
+            Where-Object { $_ -match "^\s*$([regex]::Escape($Name))\s*=" } |
+            Select-Object -Last 1
+        if (-not $line) {
+            continue
+        }
+        $parts = $line -split '=', 2
+        if ($parts.Count -lt 2) {
+            continue
+        }
+        $value = $parts[1].Trim()
+        if (($value.StartsWith('"') -and $value.EndsWith('"')) -or ($value.StartsWith("'") -and $value.EndsWith("'"))) {
+            $value = $value.Substring(1, $value.Length - 2)
+        }
+        if (-not [string]::IsNullOrWhiteSpace($value)) {
+            return $value
+        }
+    }
+
+    return $Default
+}
+
+function Get-AgentCondaEnvPythonPath {
+    param([string]$EnvName)
+
+    if ([string]::IsNullOrWhiteSpace($EnvName)) {
+        return $null
+    }
+
+    $roots = @()
+    if (-not [string]::IsNullOrWhiteSpace($env:CONDA_ENVS_PATH)) {
+        $roots += $env:CONDA_ENVS_PATH -split ';' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+    }
+    $roots += @(
+        (Join-Path $env:USERPROFILE '.conda\envs'),
+        (Join-Path $env:USERPROFILE 'miniconda3\envs'),
+        (Join-Path $env:USERPROFILE 'anaconda3\envs'),
+        'C:\ProgramData\miniconda3\envs',
+        'C:\ProgramData\anaconda3\envs'
+    )
+
+    foreach ($root in ($roots | Select-Object -Unique)) {
+        $candidate = Join-Path $root "$EnvName\python.exe"
+        if (Test-Path $candidate) {
+            return $candidate
+        }
+    }
+
+    return $null
+}
+
+function Resolve-AgentBootstrapPython {
+    $pythonEnv = Get-AgentProjectSetting -Name 'PYTHON_ENV' -Default ''
+    if (-not [string]::IsNullOrWhiteSpace($pythonEnv)) {
+        foreach ($candidate in @(
+                (Join-Path $pythonEnv 'python.exe'),
+                (Join-Path $pythonEnv 'Scripts\python.exe')
+            )) {
+            if (Test-Path $candidate) {
+                Write-Host "using Agent PYTHON_ENV bootstrap: $candidate"
+                return $candidate
+            }
+        }
+        throw "Configured PYTHON_ENV does not contain python.exe: $pythonEnv"
+    }
+
+    $condaEnv = Get-AgentProjectSetting -Name 'CONDA_ENV' -Default 'rljqlc'
+    $condaPython = Get-AgentCondaEnvPythonPath -EnvName $condaEnv
+    if (-not [string]::IsNullOrWhiteSpace($condaPython)) {
+        Write-Host "using Agent conda bootstrap ($condaEnv): $condaPython"
+        return $condaPython
+    }
+
+    $pythonCommand = Get-Command python -ErrorAction SilentlyContinue
+    if ($null -ne $pythonCommand -and (Test-Path $pythonCommand.Source)) {
+        Write-Host "using Agent PATH bootstrap: $($pythonCommand.Source)"
+        return $pythonCommand.Source
+    }
+
+    throw @"
+Agent Python not found. Configure one of:
+  1. CONDA_ENV=rljqlc in $($CaiGouRoot)\.env
+  2. PYTHON_ENV=C:\path\to\conda\envs\rljqlc in .env
+  3. Add python to PATH
+"@
+}
+
 function Ensure-AgentEnvFile {
     $envFile = Join-Path $CaiGouRoot '.env'
     $example = Join-Path $CaiGouRoot '.env.example'
@@ -261,18 +359,20 @@ function Ensure-AgentPython {
     if (Test-Path $python) {
         return $python
     }
-    if (-not (Test-CommandSucceeded -FilePath 'python' -ArgumentList @('-m', 'uv', '--version') -WorkingDirectory $CaiGouRoot)) {
+
+    $bootstrapPython = Resolve-AgentBootstrapPython
+    if (-not (Test-CommandSucceeded -FilePath $bootstrapPython -ArgumentList @('-m', 'uv', '--version') -WorkingDirectory $CaiGouRoot)) {
         Write-Host 'Python uv module not found; running python -m pip install --upgrade uv...'
         Invoke-CommandChecked `
             -Name 'agent-install-uv' `
-            -FilePath 'python' `
+            -FilePath $bootstrapPython `
             -ArgumentList @('-m', 'pip', 'install', '--upgrade', 'uv') `
             -WorkingDirectory $CaiGouRoot
     }
     Write-Host 'Agent .venv not found; running python -m uv sync --frozen...'
     Invoke-CommandChecked `
         -Name 'agent-uv-sync' `
-        -FilePath 'python' `
+        -FilePath $bootstrapPython `
         -ArgumentList @('-m', 'uv', 'sync', '--frozen') `
         -WorkingDirectory $CaiGouRoot
     if (-not (Test-Path $python)) {

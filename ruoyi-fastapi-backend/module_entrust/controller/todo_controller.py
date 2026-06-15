@@ -79,6 +79,21 @@ async def get_todo_stats(
 
 
 @todo_controller.post(
+    '/ack-bell',
+    summary='铃铛已读（角标清零）',
+    response_model=DataResponseModel,
+)
+async def ack_todo_bell(
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+):
+    supplier_id = await _resolve_supplier_id(query_db, current_user)
+    count = await SupplierTodoService.ack_bell(query_db, supplier_id)
+    await query_db.commit()
+    return ResponseUtil.success(data={'marked': count}, msg='已读')
+
+
+@todo_controller.post(
     '/{todo_id}/complete',
     summary='完成待办',
     response_model=DataResponseModel,
@@ -98,6 +113,24 @@ async def complete_todo(
     )
     await query_db.commit()
     return ResponseUtil.success(msg='待办已完成')
+
+
+@todo_controller.post(
+    '/{todo_id}/start',
+    summary='开始处理待办',
+    response_model=DataResponseModel,
+)
+async def start_todo(
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+    todo_id: Annotated[int, Path()],
+):
+    from module_entrust.service.todo_service import _todo_to_dict
+
+    supplier_id = await _resolve_supplier_id(query_db, current_user)
+    todo = await SupplierTodoService.start_todo(query_db, todo_id, supplier_id)
+    await query_db.commit()
+    return ResponseUtil.success(data=_todo_to_dict(todo), msg='已开始处理')
 
 
 @todo_controller.post(

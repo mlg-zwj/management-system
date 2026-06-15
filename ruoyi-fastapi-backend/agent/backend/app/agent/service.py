@@ -7923,7 +7923,9 @@ class AgentService:
             for project in projects[:5]:
                 project_no = self._first_non_empty(project, "projectNo", "project_no") or "未返回项目号"
                 name = self._first_non_empty(project, "name", "projectName") or "未返回名称"
-                status_text = self._first_non_empty(project, "statusLabel", "status") or "未返回状态"
+                status_text = self._first_non_empty(
+                    project, "flowStatusLabel", "menuStatusLabel", "statusLabel", "status"
+                ) or "未返回状态"
                 lines.append(f"- {project_no}：{name}；状态 {status_text}。")
         if orders:
             lines.append("委外工单：")
@@ -7931,7 +7933,9 @@ class AgentService:
                 project_no = self._first_non_empty(order, "projectNo", "project_no") or "未返回项目号"
                 part = self._first_non_empty(order, "partName", "partNo", "part_name") or "未返回零件"
                 supplier = self._first_non_empty(order, "supplierName", "supplier_name") or "未返回加工方"
-                status_text = self._first_non_empty(order, "statusLabel", "status") or "未返回状态"
+                status_text = self._first_non_empty(
+                    order, "menuStatusLabel", "stageLabel", "statusLabel", "status"
+                ) or "未返回状态"
                 lines.append(f"- {project_no}：{part}；加工方 {supplier}；状态 {status_text}。")
         if batches:
             lines.append("委外批次：")
@@ -8197,10 +8201,14 @@ class AgentService:
             ).strip()
             if not project_no:
                 continue
-            raw_status = str(self._first_non_empty(project, "status", "statusLabel") or "").strip()
-            label = str(self._first_non_empty(project, "statusLabel", "status") or "").strip()
+            flow_status = str(
+                self._first_non_empty(project, "flowStatus", "status", "statusLabel") or ""
+            ).strip()
+            label = str(
+                self._first_non_empty(project, "flowStatusLabel", "statusLabel", "status") or ""
+            ).strip()
 
-            if raw_status in ("pending_decision", "drafted") or label in ("待决策", "草稿"):
+            if flow_status == "pending_decision" or label in ("待决策", "草稿"):
                 _add_action(
                     f"decision-{project_no}",
                     {
@@ -8212,7 +8220,50 @@ class AgentService:
                         "riskLevel": "medium",
                     },
                 )
-            elif raw_status in ("confirmed", "已确认") or label == "已确认":
+            elif flow_status == "pending_inquiry" or label == "待询价":
+                _add_action(
+                    f"inquiry-{project_no}",
+                    {
+                        "id": f"suggest-inquiry-{project_no}",
+                        "title": f"发起询价 {project_no}",
+                        "description": "项目已确认，可向加工商询价",
+                        "actionType": "chat.suggested_question.send",
+                        "prompt": f"{project_no} 询价加工商",
+                        "riskLevel": "medium",
+                    },
+                )
+            elif flow_status == "pending_quote" or label == "待报价":
+                _add_action(
+                    f"check-quotes-{project_no}",
+                    {
+                        "id": f"suggest-check-quotes-{project_no}",
+                        "title": f"查看 {project_no} 报价",
+                        "description": "询价已发出，查看报价和定标进度",
+                        "actionType": "chat.suggested_question.send",
+                        "prompt": f"{project_no} 查看报价",
+                        "riskLevel": "low",
+                    },
+                )
+                _add_award_action(project_no)
+            elif flow_status == "pending_order" or label == "待下单":
+                _add_award_action(project_no)
+            elif flow_status == "pending_accept" or label == "待接单":
+                order_no = str(
+                    self._first_non_empty(project, "orderNo", "order_no") or ""
+                ).strip()
+                if order_no:
+                    _add_action(
+                        f"urge-{order_no}",
+                        {
+                            "id": f"suggest-urge-{order_no}",
+                            "title": f"催办接单 {order_no}",
+                            "description": "工单待加工商接单",
+                            "actionType": "chat.suggested_question.send",
+                            "prompt": f"{order_no} 催一下",
+                            "riskLevel": "low",
+                        },
+                    )
+            elif flow_status in ("confirmed", "已确认") or label == "已确认":
                 _add_action(
                     f"inquiry-{project_no}",
                     {

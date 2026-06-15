@@ -236,6 +236,10 @@ class OutsourceActionService:
         inquiry_title = (request.title or '').strip() or f'询价-{project.project_no}-{project.name or ""}'[:255]
         deadline = request.deadline or (date.today() + timedelta(days=7))
 
+        from module_entrust.service.todo_service import SupplierTodoService
+
+        await SupplierTodoService.ensure_schema(db)
+
         inquiry = EntrustOutsourceRequest(
             project_id=int(project.id),
             title=inquiry_title,
@@ -373,6 +377,9 @@ class OutsourceActionService:
             or getattr(order, 'supplier_id', None)
         )
         if winning_supplier_id:
+            from module_entrust.service.todo_service import SupplierTodoService
+
+            await SupplierTodoService.ensure_schema(db)
             db.add(
                 EntrustSupplierTodo(
                     supplier_id=int(winning_supplier_id),
@@ -701,6 +708,10 @@ class OutsourceActionService:
             )
             db.add(followup_task)
             await db.flush()
+
+        from module_entrust.service.todo_service import SupplierTodoService
+
+        await SupplierTodoService.ensure_schema(db)
 
         # 创建加工商催单回复待办
         db.add(

@@ -21,6 +21,7 @@
          <el-form-item label="状态">
             <el-select v-model="filterStatus" placeholder="全部" clearable style="width:120px" @change="loadList">
                <el-option label="待处理" value="pending" />
+               <el-option label="处理中" value="processing" />
                <el-option label="已完成" value="completed" />
                <el-option label="已取消" value="cancelled" />
             </el-select>
@@ -58,16 +59,16 @@
                <span v-else style="color:#c0c4cc">—</span>
             </template>
          </el-table-column>
-         <el-table-column label="状态" width="90" align="center">
+         <el-table-column label="状态" width="100" align="center">
             <template #default="scope">
-               <el-tag v-if="scope.row.status === 'pending'" type="warning" size="small">待处理</el-tag>
-               <el-tag v-else-if="scope.row.status === 'completed'" type="success" size="small">已完成</el-tag>
-               <el-tag v-else type="info" size="small">{{ scope.row.status }}</el-tag>
+               <el-tag :type="todoStatusTag(scope.row.status)" size="small">
+                  {{ scope.row.statusLabel || todoStatusLabel(scope.row.status) }}
+               </el-tag>
             </template>
          </el-table-column>
          <el-table-column label="操作" width="200" align="center">
             <template #default="scope">
-               <template v-if="scope.row.status === 'pending'">
+               <template v-if="scope.row.status === 'pending' || scope.row.status === 'processing'">
                   <el-button v-if="scope.row.todoType === 'inquiry_response'" link type="primary" @click="goInquiry(scope.row)">填写报价</el-button>
                   <el-button v-if="scope.row.todoType === 'order_accept'" link type="success" @click="openAcceptDialog(scope.row)">接单/拒单</el-button>
                   <el-button v-if="scope.row.todoType === 'followup_response'" link type="warning" @click="openFollowupDialog(scope.row)">回复催单</el-button>
@@ -130,7 +131,7 @@
 <script setup name="ProcessorTodo">
 import { ref, computed, onMounted, onActivated } from 'vue'
 import { useRouter } from 'vue-router'
-import { getTodoList, getTodoStats, completeTodo, respondFollowup } from '@/api/entrust/todo'
+import { getTodoList, getTodoStats, completeTodo, respondFollowup, startTodo } from '@/api/entrust/todo'
 import { acceptOrder, rejectOrder } from '@/api/entrust/inquiry'
 import {
    ENTRUST_PROCESSOR_INQUIRY_PATH,
@@ -219,17 +220,57 @@ function todoTypeTag(type) {
    }[type] || ''
 }
 
+function todoStatusLabel(status) {
+   return {
+      pending: '待处理',
+      processing: '处理中',
+      completed: '已完成',
+      cancelled: '已取消',
+      expired: '已过期',
+   }[status] || status || '—'
+}
+
+function todoStatusTag(status) {
+   if (status === 'pending') return 'warning'
+   if (status === 'processing') return ''
+   if (status === 'completed') return 'success'
+   return 'info'
+}
+
+function patchTodoRow(todoId, patch) {
+   const index = todoList.value.findIndex(item => item.id === todoId)
+   if (index >= 0) {
+      todoList.value[index] = { ...todoList.value[index], ...patch }
+   }
+}
+
+async function markTodoProcessing(row) {
+   if (!row?.id || row.status !== 'pending') return
+   try {
+      const res = await startTodo(row.id)
+      if (res.code === 200 && res.data) {
+         patchTodoRow(row.id, res.data)
+      } else {
+         patchTodoRow(row.id, { status: 'processing', statusLabel: '处理中' })
+      }
+   } catch (e) {
+      patchTodoRow(row.id, { status: 'processing', statusLabel: '处理中' })
+   }
+}
+
 function formatTime(val) {
    if (!val) return ''
    return String(val).replace('T', ' ').substring(0, 16)
 }
 
 function goInquiry(row) {
+   markTodoProcessing(row)
    const inquiryId = row.payload?.inquiryId
    router.push({ path: ENTRUST_PROCESSOR_INQUIRY_PATH, query: { invitation_id: inquiryId, action: 'quote' } })
 }
 
 function goMaterialReceipt(row) {
+   markTodoProcessing(row)
    const orderId = row.payload?.orderId || row.refId
    const query = { order_id: orderId }
    if (row.payload?.shipmentId) {
@@ -239,10 +280,12 @@ function goMaterialReceipt(row) {
 }
 
 function goProgress(row) {
+   markTodoProcessing(row)
    router.push({ path: ENTRUST_PROCESSOR_PATH, query: { tab: 'progress', order_id: row.refId } })
 }
 
 function openFollowupDialog(row) {
+   markTodoProcessing(row)
    followupForm.value = {
       todoId: row.id,
       orderNo: row.payload?.orderNo || '',
@@ -278,6 +321,7 @@ async function submitFollowup() {
 }
 
 function openAcceptDialog(row) {
+   markTodoProcessing(row)
    acceptForm.value = {
       todoId: row.id,
       orderId: row.payload?.orderId || row.refId,

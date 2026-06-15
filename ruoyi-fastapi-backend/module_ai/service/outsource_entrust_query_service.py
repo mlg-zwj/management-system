@@ -15,23 +15,23 @@ from module_entrust.entity.do.entrust_do import (
     EntrustMold,
     EntrustOrderPart,
     EntrustOutsourceOrder,
+    EntrustOutsourceRequest,
     EntrustProject,
     EntrustSupplier,
 )
+from module_entrust.service.entrust_order_display import (
+    ORDER_STAGE_LABELS,
+    display_order_status_label,
+    stage_label,
+)
 from module_entrust.service.order_fulfillment_constants import ORDER_STATUS_OPEN
+from module_entrust.service.order_fulfillment_service import OrderFulfillmentService
 
 
 class OutsourceEntrustQueryService:
     """Query entrust_outsource_orders (EO-*) for AI outsource read paths."""
 
-    STAGE_LABELS = {
-        'pending_accept': '待接单',
-        'accepted': '已接单',
-        'material_receiving': '原料收货中',
-        'producing': '生产中',
-        'shipping': '成品发货中',
-        'delivered': '已交付',
-    }
+    STAGE_LABELS = ORDER_STAGE_LABELS
 
     STATUS_TEXT_TO_STAGE = {
         '待接单': 'pending_accept',
@@ -124,6 +124,29 @@ class OutsourceEntrustQueryService:
             ).scalar_one_or_none()
 
         stage = str(row.stage or '')
+        material_preparation = None
+        if row.request_id:
+            material_preparation = (
+                await db.execute(
+                    select(EntrustOutsourceRequest.material_preparation).where(
+                        EntrustOutsourceRequest.id == int(row.request_id)
+                    )
+                )
+            ).scalar_one_or_none()
+        if material_preparation == 'supplier':
+            material_supply_status = 'not_required'
+        else:
+            material_supply_status = await OrderFulfillmentService.calc_material_supply_ship_status(
+                db,
+                int(row.id),
+            )
+        display_row = {
+            'status': row.status,
+            'stage': stage,
+            'material_preparation': material_preparation,
+            'material_supply_status': material_supply_status,
+        }
+        menu_status_label = display_order_status_label(display_row)
         payload: dict[str, Any] = {
             'id': cls._json_value(row.id),
             'orderNo': cls._json_value(row.order_no),
@@ -136,9 +159,12 @@ class OutsourceEntrustQueryService:
             'unitPrice': cls._json_value(row.unit_price),
             'totalAmount': cls._json_value(row.total_amount),
             'status': cls._json_value(row.status),
-            'statusLabel': '执行中' if row.status == ORDER_STATUS_OPEN else str(row.status or '-'),
+            'statusLabel': menu_status_label,
+            'menuStatusLabel': menu_status_label,
             'stage': stage,
-            'stageLabel': cls.STAGE_LABELS.get(stage, stage or '-'),
+            'stageLabel': stage_label(stage),
+            'materialPreparation': cls._json_value(material_preparation),
+            'materialSupplyStatus': cls._json_value(material_supply_status),
             'planDeliveryDate': cls._json_value(row.plan_delivery_date),
             'actualDeliveryDate': cls._json_value(row.actual_delivery_date),
             'qualityStatus': cls._json_value(row.quality_status),

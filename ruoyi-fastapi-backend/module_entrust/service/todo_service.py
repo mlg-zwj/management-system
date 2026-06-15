@@ -5,8 +5,10 @@ import logging
 from datetime import datetime
 from typing import Any, Optional
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from config.database import async_engine
 
 from exceptions.exception import ServiceException
 from module_entrust.entity.do.entrust_do import (
@@ -31,6 +33,14 @@ TODO_TYPE_LABELS = {
     'followup_response': '催单回复',
     'progress_report': '进度上报',
     'material_receipt_confirm': '来料确认',
+}
+
+TODO_STATUS_LABELS = {
+    'pending': '待处理',
+    'processing': '处理中',
+    'completed': '已完成',
+    'cancelled': '已取消',
+    'expired': '已过期',
 }
 
 NOTIFICATION_TYPE_MAP = {
@@ -132,6 +142,21 @@ def _extract_order_ref(payload: dict[str, Any], todo: EntrustSupplierTodo) -> tu
 class SupplierTodoService:
     """加工商统一待办服务"""
 
+    _schema_ready = False
+
+    @classmethod
+    async def ensure_schema(cls, db: AsyncSession) -> None:
+        if cls._schema_ready:
+            return
+        async with async_engine.begin() as conn:
+            await conn.execute(
+                text(
+                    'ALTER TABLE entrust_supplier_todos '
+                    'ADD COLUMN IF NOT EXISTS bell_seen BOOLEAN NOT NULL DEFAULT FALSE'
+                )
+            )
+        cls._schema_ready = True
+
     @staticmethod
     async def list_todos(
         db: AsyncSession,
@@ -143,8 +168,11 @@ class SupplierTodoService:
         page_size: int = 20,
     ) -> dict[str, Any]:
         """查询当前加工商的待办列表"""
+        await SupplierTodoService.ensure_schema(db)
         conditions = [EntrustSupplierTodo.supplier_id == supplier_id]
-        if status:
+        if status == 'pending':
+            conditions.append(EntrustSupplierTodo.status.in_(('pending', 'processing')))
+        elif status:
             conditions.append(EntrustSupplierTodo.status == status)
         if todo_type:
             conditions.append(EntrustSupplierTodo.todo_type == todo_type)
@@ -173,6 +201,7 @@ class SupplierTodoService:
     @staticmethod
     async def get_todo_stats(db: AsyncSession, supplier_id: int) -> SupplierTodoStatsModel:
         """待办统计"""
+        await SupplierTodoService.ensure_schema(db)
         base = select(
             EntrustSupplierTodo.todo_type,
             EntrustSupplierTodo.status,
@@ -186,9 +215,21 @@ class SupplierTodoService:
         type_counts: dict[str, int] = {}
         for row in result:
             todo_type, status_val, cnt = row
-            if status_val == 'pending':
+            if status_val in {'pending', 'processing'}:
                 type_counts[todo_type] = type_counts.get(todo_type, 0) + cnt
                 stats.pending += cnt
+
+        bell_stmt = (
+            select(func.count())
+            .select_from(EntrustSupplierTodo)
+            .where(
+                EntrustSupplierTodo.supplier_id == supplier_id,
+                EntrustSupplierTodo.status == 'pending',
+                EntrustSupplierTodo.bell_seen.is_(False),
+            )
+        )
+        bell_pending = (await db.execute(bell_stmt)).scalar() or 0
+        stats.bell_pending = bell_pending
 
         stats.inquiry_response = type_counts.get('inquiry_response', 0)
         stats.order_accept = type_counts.get('order_accept', 0)
@@ -199,8 +240,40 @@ class SupplierTodoService:
         return stats
 
     @staticmethod
+    async def ack_bell(db: AsyncSession, supplier_id: int) -> int:
+        """点击铃铛：将当前待处理待办标记为已读，角标清零。"""
+        await SupplierTodoService.ensure_schema(db)
+        stmt = (
+            update(EntrustSupplierTodo)
+            .where(
+                EntrustSupplierTodo.supplier_id == supplier_id,
+                EntrustSupplierTodo.status == 'pending',
+                EntrustSupplierTodo.bell_seen.is_(False),
+            )
+            .values(bell_seen=True, updated_at=datetime.now())
+        )
+        result = await db.execute(stmt)
+        return int(result.rowcount or 0)
+
+    @staticmethod
+    async def start_todo(
+        db: AsyncSession,
+        todo_id: int,
+        supplier_id: int,
+    ) -> EntrustSupplierTodo:
+        """加工商点击操作后标记为处理中。"""
+        todo = await _get_todo_for_supplier(db, todo_id, supplier_id)
+        if todo.status != 'pending':
+            return todo
+        todo.status = 'processing'
+        todo.updated_at = datetime.now()
+        await db.flush()
+        return todo
+
+    @staticmethod
     async def create_todo(db: AsyncSession, data: SupplierTodoCreateModel) -> EntrustSupplierTodo:
         """创建待办（供 action skill / followup skill 调用）"""
+        await SupplierTodoService.ensure_schema(db)
         todo = EntrustSupplierTodo(
             supplier_id=data.supplier_id,
             todo_type=data.todo_type,
@@ -239,6 +312,7 @@ class SupplierTodoService:
         created_by: int = 0,
     ) -> EntrustSupplierTodo | None:
         """原料/供料发货后，为加工商创建来料确认待办并推送 Agent 通知。"""
+        await SupplierTodoService.ensure_schema(db)
         if not order or not order.supplier_id:
             return None
 
@@ -343,7 +417,7 @@ class SupplierTodoService:
                 select(EntrustSupplierTodo).where(
                     EntrustSupplierTodo.supplier_id == supplier_id,
                     EntrustSupplierTodo.todo_type == 'inquiry_response',
-                    EntrustSupplierTodo.status == 'pending',
+                    EntrustSupplierTodo.status.in_(('pending', 'processing')),
                     EntrustSupplierTodo.ref_type == 'invitation',
                     EntrustSupplierTodo.ref_id == inquiry_id,
                 )
@@ -367,7 +441,7 @@ class SupplierTodoService:
     ) -> EntrustSupplierTodo:
         """标记待办完成 + 创建采购通知"""
         todo = await _get_todo_for_supplier(db, todo_id, supplier_id)
-        if todo.status != 'pending':
+        if todo.status not in {'pending', 'processing'}:
             raise ServiceException(f'待办当前状态为 {todo.status}，不可完成')
 
         todo.status = 'completed'
@@ -392,7 +466,7 @@ class SupplierTodoService:
         todo = await _get_todo_for_supplier(db, todo_id, supplier_id)
         if todo.todo_type != 'followup_response':
             raise ServiceException('该待办不是催单类型，无法使用催单回复')
-        if todo.status != 'pending':
+        if todo.status not in {'pending', 'processing'}:
             raise ServiceException(f'待办当前状态为 {todo.status}，不可回复')
 
         response = {
@@ -780,6 +854,8 @@ def _todo_to_dict(todo: EntrustSupplierTodo) -> dict[str, Any]:
         'refType': todo.ref_type,
         'refId': todo.ref_id,
         'status': todo.status,
+        'statusLabel': TODO_STATUS_LABELS.get(str(todo.status or ''), str(todo.status or '')),
+        'bellSeen': bool(todo.bell_seen),
         'dueAt': todo.due_at.isoformat() if todo.due_at else None,
         'remindAfterHours': todo.remind_after_hours,
         'remindCount': todo.remind_count,

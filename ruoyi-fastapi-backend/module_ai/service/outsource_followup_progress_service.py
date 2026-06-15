@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_ai.entity.vo.outsource_query_vo import OutsourceAiQueryRequestModel
 from module_ai.service.outsource_action_service import OutsourceActionService
+from module_ai.service.outsource_project_flow_status_service import OutsourceProjectFlowStatusService
 from module_entrust.entity.do.entrust_do import (
     EntrustChatMessage,
     EntrustChatSession,
@@ -24,18 +25,15 @@ from module_entrust.entity.do.entrust_do import (
     EntrustSupplier,
 )
 from module_entrust.service.chat_service import ChatService
+from module_entrust.service.entrust_order_display import (
+    ORDER_STAGE_LABELS,
+    stage_label,
+)
 
 PROJECT_NO_RE = re.compile(r'(?<![A-Za-z0-9_.-])E\d{2}-\d{4}(?![A-Za-z0-9_.-])', re.I)
 ORDER_NO_RE = re.compile(r'(?<![A-Za-z0-9_.-])EO-\d+[^\s，,。.?？]*(?![A-Za-z0-9_.-])', re.I)
 
-STAGE_LABELS = {
-    'pending_accept': '待接单',
-    'accepted': '已接单',
-    'material_receiving': '原料收货中',
-    'producing': '生产中',
-    'shipping': '成品发货中',
-    'delivered': '已交付',
-}
+STAGE_LABELS = ORDER_STAGE_LABELS
 
 EXCEPTION_STATUS_LABELS = {
     'open': '待处理',
@@ -105,23 +103,39 @@ class OutsourceFollowupProgressService:
         )
 
         summary_bits: list[str] = []
+        project_flow: dict[str, Any] | None = None
+        if project is not None:
+            project_flow = await OutsourceProjectFlowStatusService.resolve(db, project)
+
         if orders:
             primary = orders[0]
             supplier_name = await cls._supplier_name(db, primary.supplier_id)
-            stage_label = STAGE_LABELS.get(str(primary.stage or ''), str(primary.stage or '-'))
-            summary_bits.append(f'工单 {primary.order_no} 当前阶段：{stage_label}')
+            if project_flow and project_flow.get('phase') == 'order':
+                menu_status = str(project_flow.get('flowStatusLabel') or '')
+                summary_bits.append(
+                    f'项目 {project.project_no if project else primary.order_no} 当前状态：{menu_status}'
+                )
+            elif project_flow:
+                summary_bits.append(
+                    f'项目 {project.project_no if project else "-"} 当前状态：{project_flow.get("flowStatusLabel")}'
+                )
+                summary_bits.append(f'工单 {primary.order_no}')
+            else:
+                menu_status = await cls._menu_status_label(db, primary)
+                summary_bits.append(f'工单 {primary.order_no} 当前状态：{menu_status}')
             if supplier_name:
                 summary_bits.append(f'加工方：{supplier_name}')
             if primary.plan_delivery_date:
                 summary_bits.append(f'计划交期：{cls._json_value(primary.plan_delivery_date)}')
+        elif project_flow is not None:
+            summary_bits.append(
+                f'项目 {project_flow.get("projectNo")} 当前状态：{project_flow.get("flowStatusLabel")}'
+            )
         elif inquiries:
             latest = inquiries[0]
-            summary_bits.append(f'项目已决策，最新询价「{latest.title}」状态：{latest.status or "-"}')
+            summary_bits.append(f'项目已发起询价「{latest.title}」，询价单状态：{latest.status or "-"}')
         elif project is not None:
-            status_label = OutsourceActionService.PROJECT_STATUS_LABELS.get(
-                str(project.status or ''), str(project.status or '-')
-            )
-            summary_bits.append(f'项目 {project.project_no} 状态：{status_label}，尚未生成委外工单')
+            summary_bits.append(f'项目 {project.project_no} 当前状态：待决策')
 
         open_exception_count = 0
         if orders:
@@ -138,13 +152,27 @@ class OutsourceFollowupProgressService:
             if open_exception_count:
                 summary_bits.append(f'未处理异常 {open_exception_count} 条')
 
+        project_payload = None
+        if project is not None:
+            project_payload = OutsourceActionService._project_summary(project)
+            if project_flow is not None:
+                project_payload.update(
+                    {
+                        'flowStatus': project_flow.get('flowStatus'),
+                        'flowStatusLabel': project_flow.get('flowStatusLabel'),
+                        'statusLabel': project_flow.get('flowStatusLabel'),
+                        'statusPhase': project_flow.get('phase'),
+                        'statusSource': project_flow.get('statusSource'),
+                    }
+                )
+
         return cls._result(
             query,
             current_user,
             status='ok',
             message='；'.join(summary_bits) + '。',
             total=max(len(order_payloads), 1),
-            project=OutsourceActionService._project_summary(project) if project is not None else None,
+            project=project_payload,
             orders=order_payloads,
             inquiries=inquiry_payloads,
             recentMessages=recent_messages,
@@ -262,6 +290,7 @@ class OutsourceFollowupProgressService:
             or 0
         )
         stage = str(order.stage or '')
+        menu_status = await cls._menu_status_label(db, order)
         return {
             'id': order.id,
             'orderNo': order.order_no,
@@ -270,7 +299,9 @@ class OutsourceFollowupProgressService:
             'supplierName': supplier_name,
             'status': order.status,
             'stage': stage,
-            'stageLabel': STAGE_LABELS.get(stage, stage or '-'),
+            'stageLabel': stage_label(stage),
+            'menuStatusLabel': menu_status,
+            'statusLabel': menu_status,
             'planDeliveryDate': cls._json_value(order.plan_delivery_date),
             'actualDeliveryDate': cls._json_value(order.actual_delivery_date),
             'qualityStatus': order.quality_status,
@@ -421,6 +452,10 @@ class OutsourceFollowupProgressService:
                 )
             ).all()
         )
+
+    @classmethod
+    async def _menu_status_label(cls, db: AsyncSession, order: EntrustOutsourceOrder) -> str:
+        return await OutsourceProjectFlowStatusService.order_menu_status_label(db, order)
 
     @classmethod
     async def _supplier_name(cls, db: AsyncSession, supplier_id: int | None) -> str | None:

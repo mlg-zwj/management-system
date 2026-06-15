@@ -25,6 +25,7 @@
                   {{ item.todoTypeLabel }}
                </el-tag>
                <span class="todo-popover-title">{{ item.title }}</span>
+               <el-tag size="small" type="warning" effect="plain">{{ item.statusLabel || '待处理' }}</el-tag>
             </div>
             <div class="todo-popover-footer" @click="goTodoPage">查看全部 ></div>
          </div>
@@ -36,7 +37,7 @@
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { Bell } from '@element-plus/icons-vue'
-import { getTodoList, getTodoStats } from '@/api/entrust/todo'
+import { getTodoList, getTodoStats, ackTodoBell } from '@/api/entrust/todo'
 import { ENTRUST_PROCESSOR_TODO_PATH } from '@/utils/entrustRoutes'
 import useUserStore from '@/store/modules/user'
 
@@ -63,7 +64,7 @@ async function loadStats() {
    try {
       const res = await getTodoStats()
       if (res.code === 200) {
-         pendingCount.value = res.data?.pending || 0
+         pendingCount.value = res.data?.bellPending ?? res.data?.bell_pending ?? res.data?.pending ?? 0
       }
    } catch (e) {
       // 非加工商用户会失败，静默关闭
@@ -98,7 +99,11 @@ function stopTimer() {
    }
 }
 
-function goTodoPage() {
+async function goTodoPage() {
+   try {
+      await ackTodoBell()
+   } catch (e) {}
+   pendingCount.value = 0
    router.push(ENTRUST_PROCESSOR_TODO_PATH)
 }
 
