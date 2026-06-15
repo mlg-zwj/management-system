@@ -476,6 +476,11 @@ async def ensure_role_resident_session(
             buyer_user_id=str(owner.id),
             include_all=True,
         )
+    elif normalized == "purchase_manager":
+        snapshot = await _sync_purchase_manager_execution_state(
+            session_state=session_state,
+            snapshot=snapshot,
+        )
     return SessionResponse(
         session_id=str(snapshot.id),
         user_id=str(snapshot.user_id),
@@ -506,6 +511,38 @@ def _role_resident_welcome(
         "general_manager": "全局进度、关键风险和跨部门决策",
     }.get(role_key, f"{label}相关任务")
     return f"这里是 {title}。后续{role_focus}会集中投射到这里。"
+
+
+_PURCHASE_MANAGER_EXECUTION_STATE_KEYS = (
+    "buyer_procurement_tasks",
+    "buyer_procurement_task_history",
+    "buyer_quote_notifications",
+    "buyer_supplier_reply_notifications",
+)
+
+
+async def _sync_purchase_manager_execution_state(
+    *,
+    session_state: SessionStateService,
+    snapshot: SessionSnapshot,
+) -> SessionSnapshot:
+    buyer_snapshot = await session_state.find_role_resident_session("purchase_user")
+    if buyer_snapshot is None:
+        return snapshot
+
+    source_state = dict(buyer_snapshot.state)
+    target_state = dict(snapshot.state)
+    patch: dict[str, Any] = {}
+    for key in _PURCHASE_MANAGER_EXECUTION_STATE_KEYS:
+        if key not in source_state and key not in target_state:
+            continue
+        source_value = source_state.get(key, [])
+        if target_state.get(key) != source_value:
+            patch[key] = source_value
+
+    if not patch:
+        return snapshot
+    return await session_state.patch_state(snapshot.id, patch)
 
 
 async def _purchase_user_queue_items(

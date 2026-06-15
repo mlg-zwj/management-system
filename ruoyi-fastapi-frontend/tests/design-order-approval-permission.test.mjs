@@ -21,8 +21,26 @@ assert.match(
 
 assert.match(
   pageSource,
-  /v-if="canOperateDesignOrder && row\.scrapMatchAvailable/,
-  'idle material decision popover should only be visible to users allowed to call the backend action'
+  /v-if="row\.scrapMatchAvailable/,
+  'idle material match prompt should be visible when backend reports candidates'
+)
+
+assert.match(
+  pageSource,
+  /v-if="canOperateDesignOrder"/,
+  'idle material decision actions should only be visible when users can call the backend action'
+)
+
+assert.match(
+  pageSource,
+  /saveDesignOrderDraftItemScrapDecision\(detailData\.value\?\.requestId,\s*row\.seq,\s*payload\)/,
+  'draft idle material decisions should use the draft endpoint instead of real detail ids'
+)
+
+assert.match(
+  pageSource,
+  /releaseDesignOrderDraftItemScrapDecision\(detailData\.value\?\.requestId,\s*row\.seq\)/,
+  'draft idle material releases should use the draft endpoint instead of real detail ids'
 )
 
 assert.match(

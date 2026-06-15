@@ -24,6 +24,11 @@ from module_admin.entity.do.material_inbound_do import MaterialInbound
 from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
 from module_admin.entity.do.purchase_direct_delivery_do import PurchaseDirectDelivery
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
+from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
+from module_admin.entity.do.purchase_supplier_delivery_do import PurchaseSupplierDelivery, PurchaseSupplierDeliveryDetail
+from module_admin.entity.do.purchase_supplier_return_do import PurchaseSupplierReturn, PurchaseSupplierReturnDetail
+from module_admin.entity.do.role_do import SysRole, SysRoleMenu
+from module_admin.entity.do.user_do import SysUser, SysUserRole
 from module_admin.entity.do.purchase_supplier_delivery_do import PurchaseSupplierDelivery
 from module_admin.entity.do.user_do import SysUser
 from module_admin.entity.vo.material_batch_vo import MaterialBatchModel
@@ -33,6 +38,7 @@ from module_admin.entity.vo.material_inbound_vo import (
     DeleteMaterialInboundModel,
 )
 from module_admin.entity.vo.material_inbound_detail_vo import MaterialInboundDetailModel
+from module_admin.entity.vo.mold_vo import MoldModel
 from module_admin.entity.vo.part_inventory_vo import PartInventoryModel
 from module_admin.service.message_center_service import MessageCenterService
 from module_admin.service.material_service import MaterialService
@@ -1424,9 +1430,37 @@ class MaterialInboundService:
         return callback_tasks
 
     @staticmethod
+    def _normalize_inbound_mold_no(mold_no: str | None) -> str:
+        normalized = str(mold_no or '').strip()
+        if not normalized or normalized.lower() in {'-', 'unknown', 'none', 'null'}:
+            return ''
+        if normalized in {'无', '暂无', '未指定'}:
+            return ''
+        return normalized
+
+    @staticmethod
+    async def _ensure_mold_by_mold_no(db: AsyncSession, mold_no: str | None):
+        normalized_mold_no = MaterialInboundService._normalize_inbound_mold_no(mold_no)
+        if not normalized_mold_no:
+            return None
+        mold = await MoldDao.get_mold_by_mold_no(db, normalized_mold_no)
+        if mold and getattr(mold, 'id', None) is not None:
+            return mold
+        return await MoldDao.add_mold_dao(
+            db,
+            MoldModel(
+                moldNo=normalized_mold_no,
+                moldName=normalized_mold_no,
+                status='designing',
+                quantity=1,
+                createdAt=datetime.now(),
+            ),
+        )
+
+    @staticmethod
     async def _resolve_detail_mold_part_binding(db: AsyncSession, detail: MaterialInboundDetailModel) -> None:
         if detail.mold_id is None and detail.mold_no:
-            mold = await MoldDao.get_mold_by_mold_no(db, str(detail.mold_no).strip())
+            mold = await MaterialInboundService._ensure_mold_by_mold_no(db, detail.mold_no)
             if mold and getattr(mold, 'id', None) is not None:
                 detail.mold_id = int(mold.id)
                 detail.mold_no = getattr(mold, 'mold_no', None) or detail.mold_no
@@ -1491,7 +1525,10 @@ class MaterialInboundService:
         if detail.unit_price is None:
             detail.unit_price = purchase_order_detail.unit_price
         if detail.total_price is None:
-            detail.total_price = float((detail.inbound_quantity or 0) * (detail.unit_price or 0))
+            detail.total_price = float(
+                MaterialInboundService._to_decimal(detail.inbound_quantity)
+                * MaterialInboundService._to_decimal(detail.unit_price)
+            )
         await MaterialInboundService._fill_requirement_snapshot(db, detail, purchase_order_detail)
         return purchase_order_detail
 
@@ -1643,9 +1680,30 @@ class MaterialInboundService:
             )
             if order_detail_id in available_quantity_by_order_detail:
                 continue
+            return_summary_subquery = (
+                select(
+                    PurchaseSupplierReturnDetail.inbound_detail_id.label('inbound_detail_id'),
+                    func.coalesce(func.sum(PurchaseSupplierReturnDetail.return_qty), 0).label('return_qty'),
+                )
+                .select_from(PurchaseSupplierReturnDetail)
+                .join(PurchaseSupplierReturn, PurchaseSupplierReturn.id == PurchaseSupplierReturnDetail.return_id)
+                .where(
+                    PurchaseSupplierReturn.is_deleted == 0,
+                    PurchaseSupplierReturn.status != 'cancelled',
+                )
+                .group_by(PurchaseSupplierReturnDetail.inbound_detail_id)
+                .subquery()
+            )
             total_quantity_result = await db.execute(
-                select(func.coalesce(func.sum(MaterialInboundDetail.inbound_quantity), 0))
+                select(
+                    func.coalesce(func.sum(MaterialInboundDetail.inbound_quantity), 0)
+                    - func.coalesce(func.sum(return_summary_subquery.c.return_qty), 0)
+                )
                 .join(MaterialInbound, MaterialInbound.id == MaterialInboundDetail.inbound_id)
+                .outerjoin(
+                    return_summary_subquery,
+                    return_summary_subquery.c.inbound_detail_id == MaterialInboundDetail.id,
+                )
                 .where(
                     MaterialInboundDetail.order_detail_id == order_detail_id,
                     MaterialInboundDetail.inbound_id != material_inbound.id if material_inbound.id is not None else True,
@@ -1778,9 +1836,30 @@ class MaterialInboundService:
                 request_detail_ids.add(int(purchase_order_detail.request_detail_id))
             if purchase_order_detail.bom_id is not None:
                 bom_ids.add(int(purchase_order_detail.bom_id))
+            return_summary_subquery = (
+                select(
+                    PurchaseSupplierReturnDetail.inbound_detail_id.label('inbound_detail_id'),
+                    func.coalesce(func.sum(PurchaseSupplierReturnDetail.return_qty), 0).label('return_qty'),
+                )
+                .select_from(PurchaseSupplierReturnDetail)
+                .join(PurchaseSupplierReturn, PurchaseSupplierReturn.id == PurchaseSupplierReturnDetail.return_id)
+                .where(
+                    PurchaseSupplierReturn.is_deleted == 0,
+                    PurchaseSupplierReturn.status != 'cancelled',
+                )
+                .group_by(PurchaseSupplierReturnDetail.inbound_detail_id)
+                .subquery()
+            )
             inbound_quantity_result = await db.execute(
-                select(func.coalesce(func.sum(MaterialInboundDetail.inbound_quantity), 0))
+                select(
+                    func.coalesce(func.sum(MaterialInboundDetail.inbound_quantity), 0)
+                    - func.coalesce(func.sum(return_summary_subquery.c.return_qty), 0)
+                )
                 .join(MaterialInbound, MaterialInbound.id == MaterialInboundDetail.inbound_id)
+                .outerjoin(
+                    return_summary_subquery,
+                    return_summary_subquery.c.inbound_detail_id == MaterialInboundDetail.id,
+                )
                 .where(
                     MaterialInboundDetail.order_detail_id == order_detail_id,
                     func.coalesce(MaterialInbound.status, 0) == 1,
@@ -2124,6 +2203,7 @@ class MaterialInboundService:
                 ),
                 user_id,
                 commit=False,
+                skip_unassigned_check=True,
             )
 
     @classmethod
@@ -2307,6 +2387,90 @@ class MaterialInboundService:
         return model
 
     @classmethod
+    async def _attach_detail_material_marks(
+        cls,
+        db: AsyncSession,
+        detail_models: list[MaterialInboundDetailModel],
+    ) -> list[MaterialInboundDetailModel]:
+        order_detail_ids = sorted(
+            {
+                int(detail.order_detail_id)
+                for detail in detail_models
+                if detail.order_detail_id is not None and not getattr(detail, 'material_mark', None)
+            }
+        )
+        if not order_detail_ids:
+            return detail_models
+
+        rows = (
+            await db.execute(
+                select(PurchaseOrderDetail.id, PurchaseOrderDetail.material_mark).where(
+                    PurchaseOrderDetail.id.in_(order_detail_ids)
+                )
+            )
+        ).all()
+        material_mark_map = {
+            int(row.id): str(row.material_mark or '').strip()
+            for row in rows
+            if row.id is not None and str(row.material_mark or '').strip()
+        }
+        for detail in detail_models:
+            if detail.order_detail_id is not None and not getattr(detail, 'material_mark', None):
+                detail.material_mark = material_mark_map.get(int(detail.order_detail_id))
+        return detail_models
+
+    @classmethod
+    async def _attach_supplier_delivery_snapshots(
+        cls,
+        db: AsyncSession,
+        detail_models: list[MaterialInboundDetailModel],
+    ) -> list[MaterialInboundDetailModel]:
+        delivery_detail_ids = sorted(
+            {
+                int(detail.supplier_delivery_detail_id)
+                for detail in detail_models
+                if detail.supplier_delivery_detail_id is not None
+                and (detail.supplier_delivery_id is None or not getattr(detail, 'delivery_no', None))
+            }
+        )
+        if not delivery_detail_ids:
+            return detail_models
+
+        rows = (
+            await db.execute(
+                select(
+                    PurchaseSupplierDeliveryDetail.id,
+                    PurchaseSupplierDeliveryDetail.delivery_id,
+                    PurchaseSupplierDeliveryDetail.delivery_no,
+                    PurchaseSupplierDelivery.delivery_no.label('header_delivery_no'),
+                )
+                .select_from(PurchaseSupplierDeliveryDetail)
+                .outerjoin(
+                    PurchaseSupplierDelivery,
+                    PurchaseSupplierDelivery.id == PurchaseSupplierDeliveryDetail.delivery_id,
+                )
+                .where(PurchaseSupplierDeliveryDetail.id.in_(delivery_detail_ids))
+            )
+        ).all()
+        delivery_snapshot_map = {
+            int(row.id): {
+                'delivery_id': row.delivery_id,
+                'delivery_no': row.delivery_no or row.header_delivery_no,
+            }
+            for row in rows
+            if row.id is not None
+        }
+        for detail in detail_models:
+            if detail.supplier_delivery_detail_id is None:
+                continue
+            snapshot = delivery_snapshot_map.get(int(detail.supplier_delivery_detail_id))
+            if not snapshot:
+                continue
+            detail.supplier_delivery_id = detail.supplier_delivery_id or snapshot.get('delivery_id')
+            detail.delivery_no = getattr(detail, 'delivery_no', None) or snapshot.get('delivery_no')
+        return detail_models
+
+    @classmethod
     async def _attach_inbound_assignment_summary(
         cls,
         db: AsyncSession,
@@ -2342,7 +2506,11 @@ class MaterialInboundService:
         material_inbound = await MaterialInboundDao.get_material_inbound_by_id(db, material_inbound_id)
         if material_inbound:
             detail_list = await MaterialInboundDetailDao.get_material_inbound_detail_list_by_inbound_id(db, material_inbound_id)
-            material_inbound.detail_list = [cls._enrich_detail_model(detail) for detail in detail_list]
+            detail_models = await cls._attach_detail_material_marks(
+                db,
+                [cls._enrich_detail_model(detail) for detail in detail_list],
+            )
+            material_inbound.detail_list = await cls._attach_supplier_delivery_snapshots(db, detail_models)
         return material_inbound
 
     @classmethod

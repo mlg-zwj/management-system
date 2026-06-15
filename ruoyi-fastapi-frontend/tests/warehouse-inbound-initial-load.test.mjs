@@ -24,3 +24,9 @@ assert.match(
   /const listPromise = getList\(\)\.catch[\s\S]*await loadInitialOptions\(\);[\s\S]*await listPromise;/,
   "warehouse inbound list request should run independently from optional selector initialization",
 );
+
+assert.doesNotMatch(
+  source,
+  /<el-option\s+label="已取消"\s+:value="2"\s*\/>/,
+  "warehouse inbound status filter should not expose cancelled inbound records",
+);

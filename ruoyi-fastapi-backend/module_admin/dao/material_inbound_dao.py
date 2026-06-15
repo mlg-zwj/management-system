@@ -32,6 +32,7 @@ class MaterialInboundDao:
                 MaterialInbound.order_id == query_object.order_id if query_object.order_id is not None else True,
                 MaterialInbound.partner_id == query_object.partner_id if query_object.partner_id is not None else True,
                 MaterialInbound.status == query_object.status if query_object.status is not None else True,
+                MaterialInbound.status != 2,
                 MaterialInbound.is_deleted == 0,
             )
             .order_by(MaterialInbound.id.desc())

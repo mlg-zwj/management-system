@@ -242,6 +242,23 @@ def test_stage4_outsource_guidance_and_modal_entries_are_present() -> None:
     assert "阶段三" not in frontend_source
 
 
+def test_outsource_suggestion_text_is_handled_before_outsource_modal() -> None:
+    frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    queue_block = frontend_source.split("function queuePreparedMessage", 1)[1].split(
+        "const pendingPartProcessingPartNo",
+        1,
+    )[0]
+
+    suggestion_entry = "schedulingInlineToolsEnabled && embeddedOutsourceSuggestionIntent(cleanContent)"
+    modal_entry = "schedulingInlineToolsEnabled && schedulingOutsourceModalIntent(cleanContent)"
+    assert suggestion_entry in queue_block
+    assert modal_entry in queue_block
+    assert "showEmbeddedOutsourceSuggestionsFromChat(cleanContent)" in queue_block
+    assert "openSchedulingOutsourceModalCard(cleanContent)" in queue_block
+    assert queue_block.index(suggestion_entry) < queue_block.index(modal_entry)
+
+
 def test_route_adjustment_text_opens_scheduling_modal() -> None:
     frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
 

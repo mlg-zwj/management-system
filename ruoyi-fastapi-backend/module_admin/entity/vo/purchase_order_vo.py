@@ -51,6 +51,7 @@ class PurchaseOrderModel(BaseModel):
     delivery_quantity: float | None = Field(default=0, description='Delivery quantity')
     arrival_confirmed_quantity: float | None = Field(default=0, description='Arrival confirmed quantity')
     inbound_quantity: float | None = Field(default=0, description='Inbound quantity')
+    supplier_return_quantity: float | None = Field(default=0, description='Supplier returned quantity')
     factory_delivery_quantity: float | None = Field(default=0, description='Company warehouse delivery quantity')
     factory_arrival_quantity: float | None = Field(default=0, description='Company warehouse arrival quantity')
     factory_inbound_quantity: float | None = Field(default=0, description='Company warehouse inbound quantity')

@@ -58,11 +58,13 @@ schedule_event_stub.ScheduleTriggerEventService = types.SimpleNamespace(create_e
 sys.modules["module_admin.service.schedule_trigger_event_service"] = schedule_event_stub
 
 from module_admin.service.material_inbound_service import MaterialInboundService
+from module_admin.service.scrap_inventory_service import ScrapInventoryService
 from module_admin.dao.inbound_allocation_dao import InboundAllocationDao
 from module_admin.dao.material_batch_dao import MaterialBatchDao
 from module_admin.dao.material_inbound_detail_dao import MaterialInboundDetailDao
 from module_admin.entity.vo.material_inbound_detail_vo import MaterialInboundDetailModel
 from module_admin.entity.vo.material_inbound_vo import MaterialInboundModel
+from module_admin.entity.vo.scrap_inventory_vo import ScrapInventoryTransferModel
 
 
 class _ScalarResult:
@@ -95,6 +97,14 @@ class _MappingFirstResult:
         return types.SimpleNamespace(first=lambda: self._row)
 
 
+class _AllRowsResult:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def all(self):
+        return self._rows
+
+
 class _FakeDb:
     def __init__(self, execute_results, scalar_results=None):
         self._execute_results = list(execute_results)
@@ -119,6 +129,31 @@ class MaterialInboundOpeningBalanceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(hasattr(MaterialInboundDetailDao, "ensure_schema"))
         self.assertFalse(hasattr(MaterialBatchDao, "ensure_schema"))
         self.assertFalse(hasattr(InboundAllocationDao, "ensure_schema"))
+
+    async def test_resolve_detail_mold_part_binding_creates_missing_mold_by_no(self):
+        detail = MaterialInboundDetailModel(mold_no=" M250250-P4 ")
+        created_mold = types.SimpleNamespace(id=250250, mold_no="M250250-P4")
+        fake_db = _FakeDb([])
+
+        with (
+            patch(
+                "module_admin.service.material_inbound_service.MoldDao.get_mold_by_mold_no",
+                AsyncMock(return_value=None),
+            ) as get_mold,
+            patch(
+                "module_admin.service.material_inbound_service.MoldDao.add_mold_dao",
+                AsyncMock(return_value=created_mold),
+            ) as add_mold,
+        ):
+            await MaterialInboundService._resolve_detail_mold_part_binding(fake_db, detail)
+
+        get_mold.assert_awaited_once_with(fake_db, "M250250-P4")
+        add_mold.assert_awaited_once()
+        created_model = add_mold.await_args.args[1]
+        self.assertEqual(created_model.mold_no, "M250250-P4")
+        self.assertEqual(created_model.mold_name, "M250250-P4")
+        self.assertEqual(detail.mold_id, 250250)
+        self.assertEqual(detail.mold_no, "M250250-P4")
 
     async def test_ensure_opening_balance_batch_creates_initial_batch_for_legacy_stock(self):
         fake_db = _FakeDb(
@@ -343,6 +378,138 @@ class MaterialInboundOpeningBalanceTestCase(unittest.IsolatedAsyncioTestCase):
 
         transfer_mock.assert_awaited_once()
         self.assertEqual(transfer_mock.await_args.args[1], [521])
+
+    async def test_auto_transfer_unbound_steel_batches_skips_stale_unassigned_quantity_check(self):
+        material_inbound = MaterialInboundModel(
+            id=1,
+            inbound_no="IN202606100113",
+            warehouse="material warehouse",
+        )
+
+        with (
+            patch(
+                "module_admin.service.material_inbound_service.MaterialBatchDao.get_material_batch_by_id",
+                AsyncMock(
+                    return_value=types.SimpleNamespace(
+                        id=521,
+                        remaining_quantity=Decimal("2"),
+                        mold_no="M260013-P3",
+                        board_part_code="U1-01",
+                    )
+                ),
+            ),
+            patch(
+                "module_admin.service.scrap_inventory_service.ScrapInventoryService._transfer_from_batch",
+                AsyncMock(),
+            ) as transfer_mock,
+        ):
+            await MaterialInboundService._auto_transfer_unbound_steel_batches_to_idle(
+                types.SimpleNamespace(),
+                [521],
+                material_inbound,
+                user_id=7,
+            )
+
+        transfer_mock.assert_awaited_once()
+        self.assertTrue(transfer_mock.await_args.kwargs["skip_unassigned_check"])
+
+    async def test_transfer_from_batch_allows_system_auto_transfer_when_unassigned_is_stale_zero(self):
+        batch = types.SimpleNamespace(
+            id=521,
+            status="available",
+            material_category="steel_plate",
+            material_id=923416,
+            material_no="GL000123",
+            material_name="下垫脚",
+            specification=None,
+            length=Decimal("100"),
+            width=Decimal("200"),
+            height=Decimal("30"),
+            weight=None,
+            unit="PCS",
+            quantity=Decimal("2"),
+            remaining_quantity=Decimal("2"),
+            unassigned_quantity=Decimal("0"),
+            assigned_quantity=Decimal("2"),
+            batch_no="IN202606100113-001",
+            inbound_detail_id=101,
+            warehouse="material warehouse",
+            location=None,
+            assignment_status=MaterialInboundService.ASSIGNMENT_STATUS_AUTO,
+        )
+        fake_db = types.SimpleNamespace(
+            add=lambda _value: None,
+            flush=AsyncMock(),
+            commit=AsyncMock(),
+            execute=AsyncMock(),
+        )
+
+        with (
+            patch(
+                "module_admin.service.scrap_inventory_service.MaterialBatchDao.get_material_batch_by_id_for_update",
+                AsyncMock(return_value=batch),
+            ),
+            patch(
+                "module_admin.service.material_batch_service.MaterialBatchService._apply_active_reservations",
+                AsyncMock(return_value=[types.SimpleNamespace(remaining_quantity=Decimal("2"))]),
+            ),
+            patch(
+                "module_admin.service.scrap_inventory_service.ScrapInventoryService.generate_scrap_no",
+                AsyncMock(return_value="FL-GL-20260610-001"),
+            ),
+            patch(
+                "module_admin.service.scrap_inventory_service.ScrapInventoryDao.add",
+                AsyncMock(side_effect=lambda _db, entity: entity),
+            ),
+            patch(
+                "module_admin.service.scrap_inventory_service.ScrapInventoryFlowDao.add",
+                AsyncMock(),
+            ),
+            patch(
+                "module_admin.service.scrap_inventory_service.MaterialBatchDao.update_material_batch_values",
+                AsyncMock(),
+            ),
+            patch(
+                "module_admin.service.scrap_inventory_service.ScrapInventoryService._resolve_batch_material_mark",
+                AsyncMock(return_value="45#"),
+            ) as material_mark_mock,
+            patch(
+                "module_admin.service.material_inbound_service.MaterialInboundService._refresh_material_stock",
+                AsyncMock(),
+            ),
+            patch(
+                "module_admin.service.bom_service.BomService.sync_bom_and_mold_material_complete_by_material_ids",
+                AsyncMock(),
+            ),
+        ):
+            result = await ScrapInventoryService._transfer_from_batch(
+                fake_db,
+                ScrapInventoryTransferModel(
+                    source_batch_id=521,
+                    transfer_quantity=Decimal("2"),
+                    warehouse="material warehouse",
+                ),
+                user_id=7,
+                commit=False,
+                skip_unassigned_check=True,
+            )
+
+        self.assertEqual(result.quantity, Decimal("2"))
+        self.assertEqual(result.material_mark, "45#")
+        material_mark_mock.assert_awaited_once()
+
+    async def test_attach_detail_material_marks_reads_purchase_order_detail_material_mark(self):
+        detail = MaterialInboundDetailModel(
+            id=952,
+            order_detail_id=2918,
+            material_no="GL000056",
+            material_name="下垫脚",
+        )
+        fake_db = _FakeDb([_AllRowsResult([types.SimpleNamespace(id=2918, material_mark="45#")])])
+
+        result = await MaterialInboundService._attach_detail_material_marks(fake_db, [detail])
+
+        self.assertEqual(result[0].material_mark, "45#")
 
     async def test_sync_material_batch_and_stock_keeps_hardware_unassigned_even_if_snapshot_is_direct(self):
         fake_db = _FakeDb([])

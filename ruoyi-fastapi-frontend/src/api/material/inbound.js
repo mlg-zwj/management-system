@@ -38,6 +38,21 @@ export function confirmMaterialInbound(id) {
   })
 }
 
+export function getSupplierReturnSummary(inboundId) {
+  return request({
+    url: '/purchase/supplier-return/inbound/' + inboundId + '/summary',
+    method: 'get'
+  })
+}
+
+export function createSupplierReturn(inboundId, data) {
+  return request({
+    url: '/purchase/supplier-return/inbound/' + inboundId,
+    method: 'post',
+    data
+  })
+}
+
 export function delMaterialInbound(id) {
   return request({
     url: '/material/inbound/' + id,

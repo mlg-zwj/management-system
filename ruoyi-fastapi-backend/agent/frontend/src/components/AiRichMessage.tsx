@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -123,7 +123,6 @@ type AiRichMessageProps = {
   interactionState?: InteractionState;
   autoOpenApprovalDialog?: boolean;
   beforeInteraction?: ReactNode;
-  onUiActionClick?: (action: UIAction) => void;
   onInteractionSubmit?: (submission: InteractionSubmission) => void;
 };
 
@@ -314,22 +313,10 @@ function hasMetricWarning(metrics: MessageMetrics | undefined) {
   return Boolean(metrics.errorClass || !isNormalFinishReason(metrics.finishReason));
 }
 
-function UIActionList({
-  actions,
-  onActionClick,
-}: {
-  actions: UIAction[];
-  onActionClick?: (action: UIAction) => void;
-}) {
+function UIActionList({ actions }: { actions: UIAction[] }) {
   if (actions.length === 0) {
     return null;
   }
-  const suggestedActions = actions.filter(
-    (action) => action.actionType === "chat.suggested_question.send" && Boolean(action.prompt),
-  );
-  const regularActions = actions.filter(
-    (action) => action.actionType !== "chat.suggested_question.send" || !action.prompt,
-  );
   return (
     <div className="ai-action-list">
       {regularActions.map((action, index) => {
@@ -385,7 +372,7 @@ function UIActionList({
             ))}
           </div>
         </div>
-      ) : null}
+      ))}
     </div>
   );
 }
@@ -452,6 +439,86 @@ function columnKey(column: MessageWidgetColumn, index: number) {
   return column.key ?? column.prop ?? `column_${index}`;
 }
 
+const TREE_CHILDREN_KEY = "children";
+
+type TreeRenderRow = {
+  row: Record<string, unknown>;
+  rowKey: string;
+  depth: number;
+  hasChildren: boolean;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isWarehouseInventoryWidget(widgetType?: string | null) {
+  return widgetType === "warehouse.inventory.query";
+}
+
+function treeChildRows(row: Record<string, unknown>) {
+  const children = row[TREE_CHILDREN_KEY];
+  return Array.isArray(children) ? children.filter(isRecord) : [];
+}
+
+function treeRowKey(row: Record<string, unknown>, path: number[]) {
+  const identity = [
+    row.materialId,
+    row.partId,
+    row.materialNo,
+    row.partNo,
+    row.sourceMaterialNo,
+    row.sharedGroupCode,
+    row.rowKind,
+  ]
+    .filter((value) => value !== null && value !== undefined && value !== "")
+    .join("|");
+  return identity ? `${path.join(".")}:${identity}` : path.join(".");
+}
+
+function collectExpandableRowKeys(rows: Record<string, unknown>[], path: number[] = []) {
+  const keys: string[] = [];
+  rows.forEach((row, index) => {
+    const rowPath = [...path, index];
+    const children = treeChildRows(row);
+    if (children.length > 0) {
+      keys.push(treeRowKey(row, rowPath), ...collectExpandableRowKeys(children, rowPath));
+    }
+  });
+  return keys;
+}
+
+function flattenTreeRows(
+  rows: Record<string, unknown>[],
+  expandedRowKeys: Set<string>,
+  path: number[] = [],
+  depth = 0,
+) {
+  const flattened: TreeRenderRow[] = [];
+  rows.forEach((row, index) => {
+    const rowPath = [...path, index];
+    const rowKey = treeRowKey(row, rowPath);
+    const children = treeChildRows(row);
+    const hasChildren = children.length > 0;
+    flattened.push({ row, rowKey, depth, hasChildren });
+    if (hasChildren && expandedRowKeys.has(rowKey)) {
+      flattened.push(...flattenTreeRows(children, expandedRowKeys, rowPath, depth + 1));
+    }
+  });
+  return flattened;
+}
+
+function treeRowLabel(row: Record<string, unknown>, columns: MessageWidgetColumn[]) {
+  for (let index = 0; index < columns.length; index += 1) {
+    const key = columnKey(columns[index], index);
+    const value = displayCellValue(row[key], key);
+    if (value !== "-") {
+      return value;
+    }
+  }
+  return "该行";
+}
+
 function displayColumnLabel(column: MessageWidgetColumn, key: string) {
   const labelMap: Record<string, string> = {
     order: "工单号",
@@ -489,15 +556,32 @@ function hasOwnValue(row: Record<string, unknown>, key: string) {
   return Object.prototype.hasOwnProperty.call(row, key) && row[key] !== null && row[key] !== undefined && row[key] !== "";
 }
 
-function dataWidgetColumns(section: MessageWidgetSection, rows: Record<string, unknown>[]) {
-  const columns =
+function isScrapInventoryTable(rows: Record<string, unknown>[], columns: MessageWidgetColumn[]) {
+  const firstRow = rows[0] ?? {};
+  const columnKeys = new Set(columns.map((column, index) => columnKey(column, index)));
+  return (
+    columnKeys.has("availableQuantity") ||
+    columnKeys.has("reservedQuantity") ||
+    columnKeys.has("usedQuantity") ||
+    hasOwnValue(firstRow, "availableQuantity") ||
+    hasOwnValue(firstRow, "reservedQuantity") ||
+    hasOwnValue(firstRow, "usedQuantity")
+  );
+}
+
+function dataWidgetColumns(section: MessageWidgetSection, rows: Record<string, unknown>[], widgetType?: string | null) {
+  const baseColumns =
     section.columns && section.columns.length > 0
       ? section.columns
       : Object.keys(rows[0] ?? {}).map((key) => ({ key, label: key }));
+  const columns = isWarehouseInventoryWidget(widgetType)
+    ? baseColumns.filter((column, index) => columnKey(column, index) !== TREE_CHILDREN_KEY)
+    : baseColumns;
   const firstRow = rows[0] ?? {};
   const columnKeys = new Set(columns.map((column, index) => columnKey(column, index)));
   const hasMaterialIdentity = hasOwnValue(firstRow, "materialNo") || hasOwnValue(firstRow, "materialMark");
   const isMaterialDetailTable =
+    !isScrapInventoryTable(rows, columns) &&
     hasMaterialIdentity &&
     columnKeys.has("materialName") &&
     columnKeys.has("specification") &&
@@ -505,12 +589,63 @@ function dataWidgetColumns(section: MessageWidgetSection, rows: Record<string, u
   return isMaterialDetailTable ? MATERIAL_DETAIL_COLUMNS : columns;
 }
 
-function DataWidgetSection({ section }: { section: MessageWidgetSection }) {
+function DataWidgetSection({ section, widgetType }: { section: MessageWidgetSection; widgetType?: string | null }) {
   const rows = section.rows ?? [];
-  const columns = dataWidgetColumns(section, rows);
+  const columns = dataWidgetColumns(section, rows, widgetType);
   const total = section.total ?? rows.length;
   const unit = section.unit ?? "项";
   const title = section.title ?? "明细";
+  const treeEnabled = isWarehouseInventoryWidget(widgetType) && rows.some((row) => treeChildRows(row).length > 0);
+  const defaultExpandedRowKeys = useMemo(() => new Set(collectExpandableRowKeys(rows)), [rows]);
+  const [expandedRowKeys, setExpandedRowKeys] = useState<Set<string>>(() => defaultExpandedRowKeys);
+  const visibleRows = useMemo(
+    () =>
+      treeEnabled
+        ? flattenTreeRows(rows, expandedRowKeys)
+        : rows.map((row, index) => ({
+            row,
+            rowKey: String(index),
+            depth: 0,
+            hasChildren: false,
+          })),
+    [expandedRowKeys, rows, treeEnabled],
+  );
+
+  useEffect(() => {
+    if (!treeEnabled) {
+      return;
+    }
+    setExpandedRowKeys((current) => {
+      const next = new Set(current);
+      let changed = false;
+      defaultExpandedRowKeys.forEach((key) => {
+        if (!next.has(key)) {
+          next.add(key);
+          changed = true;
+        }
+      });
+      current.forEach((key) => {
+        if (!defaultExpandedRowKeys.has(key)) {
+          next.delete(key);
+          changed = true;
+        }
+      });
+      return changed ? next : current;
+    });
+  }, [defaultExpandedRowKeys, treeEnabled]);
+
+  function toggleTreeRow(rowKey: string) {
+    setExpandedRowKeys((current) => {
+      const next = new Set(current);
+      if (next.has(rowKey)) {
+        next.delete(rowKey);
+      } else {
+        next.add(rowKey);
+      }
+      return next;
+    });
+  }
+
   return (
     <div className="ai-data-widget-section" data-section-title={title}>
       <div className="ai-data-widget-section-heading">
@@ -519,7 +654,7 @@ function DataWidgetSection({ section }: { section: MessageWidgetSection }) {
       </div>
       {rows.length > 0 ? (
         <div className="ai-data-table-wrap">
-          <table className="ai-data-table">
+          <table className={treeEnabled ? "ai-data-table ai-data-tree-table" : "ai-data-table"}>
             <thead>
               <tr>
                 {columns.map((column, index) => {
@@ -587,7 +722,7 @@ function DataWidgetCard({ widget }: { widget: MessageWidget }) {
         </div>
       ) : null}
       {sections.map((section, index) => (
-        <DataWidgetSection key={`${section.title ?? "section"}-${index}`} section={section} />
+        <DataWidgetSection key={`${section.title ?? "section"}-${index}`} section={section} widgetType={widget.type} />
       ))}
     </section>
   );
@@ -689,7 +824,7 @@ function ApprovalPreviewDialog({
         <div className="approval-preview-body">
           {sections.length > 0 ? (
             sections.map((section, index) => (
-              <DataWidgetSection key={`${section.title ?? "section"}-${index}`} section={section} />
+              <DataWidgetSection key={`${section.title ?? "section"}-${index}`} section={section} widgetType={widget.type} />
             ))
           ) : (
             <span className="ai-data-widget-empty">ERP 未返回详情</span>
@@ -1082,7 +1217,7 @@ function InteractionCard({
       ) : null}
 
       <div className="ai-interaction-actions">
-        {type === "approval" && options.length > 0
+        {type !== "select" && options.length > 0
           ? options.map((option, index) => (
               <button
                 disabled={disabled}
@@ -1094,7 +1229,7 @@ function InteractionCard({
               </button>
             ))
           : null}
-        {type !== "approval" || options.length === 0 ? (
+        {type === "select" || options.length === 0 ? (
           <button disabled={disabled} type="button" onClick={() => submit()}>
             {submitted ? "已提交" : submitting ? "提交中..." : interaction.submitLabel ?? "确认"}
           </button>
@@ -1122,7 +1257,6 @@ export function AiRichMessage({
   interactionState,
   autoOpenApprovalDialog,
   beforeInteraction,
-  onUiActionClick,
   onInteractionSubmit,
 }: AiRichMessageProps) {
   const approvalDetailWidget = widgets.find(isApprovalDetailWidget);
@@ -1164,7 +1298,7 @@ export function AiRichMessage({
       {showInteraction ? (
         <InteractionCard interaction={interaction} state={interactionState} onSubmit={onInteractionSubmit} />
       ) : null}
-      <UIActionList actions={uiActions} onActionClick={onUiActionClick} />
+      <UIActionList actions={uiActions} />
       {showMetricsPanel && metrics ? <MetricsPanel metrics={metrics} /> : null}
     </div>
   );

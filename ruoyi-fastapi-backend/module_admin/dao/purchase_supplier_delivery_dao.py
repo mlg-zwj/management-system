@@ -1,6 +1,6 @@
 from typing import Any
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -9,6 +9,7 @@ from module_admin.entity.do.purchase_supplier_delivery_do import (
     PurchaseSupplierDeliveryChangeLog,
     PurchaseSupplierDeliveryDetail,
     PurchaseSupplierDeliveryException,
+    PurchaseSupplierDeliveryModifyRequest,
 )
 from module_admin.entity.vo.purchase_supplier_delivery_vo import (
     PurchaseSupplierDeliveryDetailModel,
@@ -50,6 +51,19 @@ class PurchaseSupplierDeliveryDao:
                 if query_object.partner_id is not None
                 else True,
                 PurchaseSupplierDelivery.status == query_object.status if query_object.status else True,
+                PurchaseSupplierDelivery.modify_confirm_status == query_object.modify_confirm_status
+                if getattr(query_object, 'modify_confirm_status', None)
+                else True,
+                func.coalesce(PurchaseSupplierDelivery.modify_confirm_status, 'none') != 'pending'
+                if getattr(query_object, 'exclude_pending_modify', None)
+                else True,
+                func.coalesce(PurchaseSupplierDelivery.received_qty, 0) == 0
+                if getattr(query_object, 'only_modifiable', None)
+                else True,
+                func.coalesce(PurchaseSupplierDelivery.return_qty, 0) == 0
+                if getattr(query_object, 'only_modifiable', None)
+                else True,
+                PurchaseSupplierDelivery.status != 'cancelled' if getattr(query_object, 'only_modifiable', None) else True,
                 PurchaseSupplierDelivery.is_deleted == 0,
             )
             .order_by(PurchaseSupplierDelivery.id.desc())
@@ -234,3 +248,83 @@ class PurchaseSupplierDeliveryChangeLogDao:
         db.add(db_log)
         await db.flush()
         return db_log
+
+
+class PurchaseSupplierDeliveryModifyRequestDao:
+    """Data access for supplier delivery modify requests."""
+
+    @classmethod
+    async def get_by_id(cls, db: AsyncSession, request_id: int) -> PurchaseSupplierDeliveryModifyRequest | None:
+        result = await db.execute(
+            select(PurchaseSupplierDeliveryModifyRequest).where(
+                PurchaseSupplierDeliveryModifyRequest.id == int(request_id),
+                PurchaseSupplierDeliveryModifyRequest.is_deleted == 0,
+            )
+        )
+        return result.scalars().first()
+
+    @classmethod
+    async def get_pending_by_delivery_id(
+        cls, db: AsyncSession, delivery_id: int
+    ) -> PurchaseSupplierDeliveryModifyRequest | None:
+        result = await db.execute(
+            select(PurchaseSupplierDeliveryModifyRequest)
+            .where(
+                PurchaseSupplierDeliveryModifyRequest.delivery_id == int(delivery_id),
+                PurchaseSupplierDeliveryModifyRequest.status == 'pending',
+                PurchaseSupplierDeliveryModifyRequest.is_deleted == 0,
+            )
+            .order_by(PurchaseSupplierDeliveryModifyRequest.id.desc())
+        )
+        return result.scalars().first()
+
+    @classmethod
+    async def get_list_by_delivery_id(
+        cls, db: AsyncSession, delivery_id: int
+    ) -> list[PurchaseSupplierDeliveryModifyRequest]:
+        result = await db.execute(
+            select(PurchaseSupplierDeliveryModifyRequest)
+            .where(
+                PurchaseSupplierDeliveryModifyRequest.delivery_id == int(delivery_id),
+                PurchaseSupplierDeliveryModifyRequest.is_deleted == 0,
+            )
+            .order_by(PurchaseSupplierDeliveryModifyRequest.id.desc())
+        )
+        return result.scalars().all()
+
+    @classmethod
+    async def get_latest_by_delivery_ids(
+        cls, db: AsyncSession, delivery_ids: list[int]
+    ) -> dict[int, PurchaseSupplierDeliveryModifyRequest]:
+        normalized_ids = [int(item) for item in delivery_ids if item is not None]
+        if not normalized_ids:
+            return {}
+        result = await db.execute(
+            select(PurchaseSupplierDeliveryModifyRequest)
+            .where(
+                PurchaseSupplierDeliveryModifyRequest.delivery_id.in_(normalized_ids),
+                PurchaseSupplierDeliveryModifyRequest.is_deleted == 0,
+            )
+            .order_by(PurchaseSupplierDeliveryModifyRequest.delivery_id.asc(), PurchaseSupplierDeliveryModifyRequest.id.desc())
+        )
+        latest_map: dict[int, PurchaseSupplierDeliveryModifyRequest] = {}
+        for row in result.scalars().all():
+            delivery_id = int(row.delivery_id)
+            if delivery_id not in latest_map:
+                latest_map[delivery_id] = row
+        return latest_map
+
+    @classmethod
+    async def add(cls, db: AsyncSession, data: dict) -> PurchaseSupplierDeliveryModifyRequest:
+        db_request = PurchaseSupplierDeliveryModifyRequest(**data)
+        db.add(db_request)
+        await db.flush()
+        return db_request
+
+    @classmethod
+    async def edit(cls, db: AsyncSession, data: dict) -> None:
+        await db.execute(
+            update(PurchaseSupplierDeliveryModifyRequest)
+            .where(PurchaseSupplierDeliveryModifyRequest.id == int(data.get('id')))
+            .values(**data)
+        )

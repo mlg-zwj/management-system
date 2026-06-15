@@ -38,6 +38,7 @@ class WarehouseUserInventoryPermissionSqlTestCase(unittest.TestCase):
             'material:inbound:query',
             'material:inbound:add',
             'material:inbound:edit',
+            'material:inbound:modifyDelivery',
             'material:inbound:remove',
             'warehouse:partInventory:list',
             'warehouse:partInventory:query',
@@ -64,6 +65,7 @@ class WarehouseUserInventoryPermissionSqlTestCase(unittest.TestCase):
         self.assertIn("role_key IN ('entrust_warehouse_user', 'warehouse_user', 'warehouse_staff', 'warehouse_manager')", content)
         self.assertIn('warehouse:partInventory:list', content)
         self.assertIn('material:inbound:edit', content)
+        self.assertIn('material:inbound:modifyDelivery', content)
         self.assertIn('system:material:list', content)
         self.assertIn('master:supplier:list', content)
         self.assertIn('purchase:order:list', content)

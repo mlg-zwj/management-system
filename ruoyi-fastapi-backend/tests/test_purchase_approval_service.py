@@ -97,6 +97,16 @@ class PurchaseApprovalServiceTestCase(unittest.IsolatedAsyncioTestCase):
             business_type='purchase_request',
             business_id=302,
             business_no='PR302',
+            title='bootstrapped todo',
+            node_name='purchase approval',
+            created_at='2026-06-11 17:58:23',
+        )
+        page = PageModel(rows=[todo], pageNum=1, pageSize=10, total=1, hasNext=False)
+        request_row = SimpleNamespace(
+            id=302,
+            request_no='PR302',
+            source_system='design_upload',
+            approval_status='pending',
             title='设计未确认待办',
             node_name='采购主管审批',
             created_at='2026-05-08 15:00:00',
@@ -109,6 +119,15 @@ class PurchaseApprovalServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch(
+                'module_admin.service.purchase_approval_service.PurchaseRequestDao.get_unbootstrapped_design_upload_approval_request_list',
+                AsyncMock(return_value=[{'id': 302, 'request_no': 'PR302', 'source_system': 'design_upload'}]),
+            ) as get_unbootstrapped,
+            patch.object(
+                PurchaseApprovalService,
+                '_bootstrap_purchase_approval_workflow',
+                AsyncMock(),
+            ) as bootstrap_workflow,
+            patch(
                 'module_admin.service.purchase_approval_service.WorkflowDao.get_todo_task_list',
                 AsyncMock(return_value=page),
             ),
@@ -120,6 +139,7 @@ class PurchaseApprovalServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 'module_admin.service.purchase_approval_service.PurchaseRequestDao.get_legacy_pending_purchase_request_list',
                 AsyncMock(return_value=[]),
             ),
+            patch.object(PurchaseApprovalService, '_load_purchase_approval_details', AsyncMock(return_value=[])),
             patch(
                 'module_admin.service.purchase_approval_service.PurchaseApprovalService._load_purchase_approval_details',
                 AsyncMock(return_value=[{'id': 1}]),
@@ -131,6 +151,9 @@ class PurchaseApprovalServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 7,
             )
 
+        get_unbootstrapped.assert_awaited_once()
+        bootstrap_workflow.assert_awaited_once()
+        db.commit.assert_awaited_once()
         self.assertEqual(result.rows, [])
         load_details.assert_not_awaited()
 

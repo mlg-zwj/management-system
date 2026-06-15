@@ -19,7 +19,6 @@
         <el-select v-model="queryParams.status" placeholder="请选择" clearable style="width: 150px">
           <el-option label="待入库" :value="0" />
           <el-option label="已入库" :value="1" />
-          <el-option label="已取消" :value="2" />
         </el-select>
       </el-form-item>
       <el-form-item>
@@ -34,6 +33,9 @@
       </el-col>
       <el-col :span="1.5">
         <el-button type="info" plain icon="Plus" @click="handleSupplierInboundAdd" v-hasPermi="['material:inbound:add']">供应商入库</el-button>
+      </el-col>
+      <el-col :span="1.5">
+        <el-button type="warning" plain icon="Edit" @click="handleDeliveryModifyAdd" v-hasPermi="['material:inbound:modifyDelivery']">修改发货单</el-button>
       </el-col>
       <el-col :span="1.5">
         <el-button type="info" plain icon="Plus" @click="handleProcessorInboundAdd" v-hasPermi="['material:inbound:add']">加工商入库</el-button>
@@ -356,6 +358,27 @@
                 </div>
               </template>
             </el-table-column>
+            <el-table-column v-if="showSupplierReturnColumns" label="退补状态" align="center" width="210">
+              <template #default="scope">
+                <div class="supplier-return-cell">
+                  <span>已退 {{ formatCellNumber(getSupplierReturnStat(scope.row).returnedQty, 3) }}</span>
+                  <span>可退 {{ formatCellNumber(getSupplierReturnStat(scope.row).returnableQty, 3) }}</span>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column v-if="showSupplierReturnColumns" label="退货" align="center" width="90">
+              <template #default="scope">
+                <el-button
+                  v-if="Number(getSupplierReturnStat(scope.row).returnableQty || 0) > 0"
+                  type="danger"
+                  link
+                  @click="handleCreateSupplierReturn(scope.row)"
+                >
+                  退货
+                </el-button>
+                <span v-else>-</span>
+              </template>
+            </el-table-column>
             <el-table-column v-if="!isReadOnly" label="操作" align="center" width="80">
               <template #default="scope">
                 <el-button v-if="!isOrderLinkedDetail(scope.row)" type="danger" link icon="Delete" @click="removeDetail(scope.row)" />
@@ -363,6 +386,20 @@
               </template>
             </el-table-column>
           </el-table>
+          <div v-if="showSupplierReturnColumns && supplierReturnRecords.length" class="supplier-return-records">
+            <div class="supplier-return-records__title">供应商退货记录</div>
+            <el-table :data="supplierReturnRecords" border size="small" max-height="220">
+              <el-table-column label="退货单号" min-width="180">
+                <template #default="scope">{{ scope.row.returnNo || scope.row.return_no }}</template>
+              </el-table-column>
+              <el-table-column label="退货时间" width="170">
+                <template #default="scope">{{ parseTime(scope.row.returnedAt || scope.row.returned_at, "{y}-{m}-{d} {h}:{i}") || "-" }}</template>
+              </el-table-column>
+              <el-table-column label="数量" min-width="220">
+                <template #default="scope">{{ formatSupplierReturnRecordTitle(scope.row) }}</template>
+              </el-table-column>
+            </el-table>
+          </div>
         </el-form-item>
       </el-form>
 
@@ -371,6 +408,64 @@
           <el-button v-if="!isReadOnly" type="primary" @click="submitForm">确 定</el-button>
           <el-button @click="cancel">{{ isReadOnly ? "关 闭" : "取 消" }}</el-button>
         </div>
+      </template>
+    </el-dialog>
+
+    <el-dialog title="修改发货单" v-model="deliveryModifyOpen" width="1180px" append-to-body>
+      <el-form ref="deliveryModifyRef" :model="deliveryModifyForm" :rules="deliveryModifyRules" label-width="110px">
+        <el-row :gutter="16">
+          <el-col :span="12">
+            <el-form-item label="供应商" prop="partnerId">
+              <el-select v-model="deliveryModifyForm.partnerId" placeholder="请选择供应商" clearable filterable style="width: 100%" @change="handleDeliveryModifyPartnerChange">
+                <el-option v-for="item in partnerOptions" :key="item.id" :label="item.partnerName" :value="item.id" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="发货单" prop="deliveryId">
+              <el-select v-model="deliveryModifyForm.deliveryId" placeholder="请选择可修改发货单" clearable filterable style="width: 100%" @change="handleDeliveryModifyDeliveryChange">
+                <el-option v-for="item in deliveryModifyOptions" :key="item.id" :label="item.optionLabel" :value="item.id" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="物流单号">
+              <el-input v-model="deliveryModifyForm.logisticsNo" placeholder="请输入物流单号" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="预计到货">
+              <el-date-picker v-model="deliveryModifyForm.expectedArrivalTime" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="24">
+            <el-form-item label="修改原因" prop="changeReason">
+              <el-input v-model="deliveryModifyForm.changeReason" type="textarea" :rows="2" maxlength="500" show-word-limit placeholder="请填写修改原因" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-table :data="deliveryModifyDetailList" border max-height="420">
+          <el-table-column label="采购订单号" prop="purchaseOrderNo" width="160" show-overflow-tooltip />
+          <el-table-column label="物料编码" prop="materialNo" width="150" show-overflow-tooltip />
+          <el-table-column label="物料名称" prop="materialName" min-width="180" show-overflow-tooltip />
+          <el-table-column label="规格" prop="specification" width="150" show-overflow-tooltip />
+          <el-table-column label="单位" prop="unit" width="80" />
+          <el-table-column label="原发货数量" prop="originalQty" width="110" />
+          <el-table-column label="修改后数量" width="170">
+            <template #default="scope">
+              <el-input-number v-model="scope.row.deliveryQty" :precision="3" :min="0" style="width: 100%" />
+            </template>
+          </el-table-column>
+          <el-table-column label="备注" min-width="180">
+            <template #default="scope">
+              <el-input v-model="scope.row.remark" placeholder="请输入备注" />
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-form>
+      <template #footer>
+        <el-button type="primary" :loading="deliveryModifySubmitting" @click="submitDeliveryModify">提交修改申请</el-button>
+        <el-button @click="deliveryModifyOpen = false">取消</el-button>
       </template>
     </el-dialog>
   </div>
@@ -388,10 +483,18 @@ import {
   delMaterialInbound,
   addMaterialInbound,
   updateMaterialInbound,
-  confirmMaterialInbound
+  confirmMaterialInbound,
+  getSupplierReturnSummary,
+  createSupplierReturn
 } from "@/api/material/inbound";
 import { listPurchaseOrder, getPurchaseOrderDetailList } from "@/api/purchase/order";
-import { listPurchaseSupplierDelivery, getPurchaseSupplierDelivery } from "@/api/purchase/supplierDelivery";
+import {
+  listPurchaseSupplierDelivery,
+  getPurchaseSupplierDelivery,
+  listPurchaseSupplierDeliveryModifiable,
+  getPurchaseSupplierDeliveryModifyPreview,
+  createPurchaseSupplierDeliveryModifyRequest
+} from "@/api/purchase/supplierDelivery";
 import { listOutsourceBatch, listOutsourceBatchItems } from "@/api/production/outsourceBatch";
 import { listEntrustPendingInbound, getEntrustPendingInboundLines, listEntrustArrivalSuppliers } from "@/api/entrust/arrivalConfirm";
 import { listProcureSupplier } from "@/api/master/procureSupplier";
@@ -409,10 +512,15 @@ const processorPartnerOptions = ref([]);
 const materialOptions = ref([]);
 const purchaseOrderOptions = ref([]);
 const supplierDeliveryOptions = ref([]);
+const deliveryModifyOptions = ref([]);
 const processorDeliveryOptions = ref([]);
 const warehouseOptions = ref([]);
 const detailList = ref([]);
+const deliveryModifyDetailList = ref([]);
+const supplierReturnSummary = ref(null);
 const open = ref(false);
+const deliveryModifyOpen = ref(false);
+const deliveryModifySubmitting = ref(false);
 const loading = ref(false);
 const showSearch = ref(true);
 const ids = ref([]);
@@ -422,6 +530,15 @@ const total = ref(0);
 const title = ref("");
 const dialogMode = ref("edit");
 const createEntryMode = ref("purchaseOrder");
+const deliveryModifyForm = ref({
+  partnerId: undefined,
+  partnerName: undefined,
+  deliveryId: undefined,
+  deliveryNo: undefined,
+  logisticsNo: undefined,
+  expectedArrivalTime: undefined,
+  changeReason: undefined,
+});
 
 let materialInboundSocket = null;
 let materialInboundReconnectTimer = null;
@@ -497,11 +614,26 @@ const data = reactive({
 
 const { queryParams, form, rules } = toRefs(data);
 
+const deliveryModifyRules = {
+  partnerId: [{ required: true, message: "供应商不能为空", trigger: "change" }],
+  deliveryId: [{ required: true, message: "发货单不能为空", trigger: "change" }],
+  changeReason: [{ required: true, message: "修改原因不能为空", trigger: "blur" }],
+};
+
 const isReadOnly = computed(() => dialogMode.value === "view");
 const isPurchaseInboundType = computed(() => Number(form.value?.inboundType) === 1);
 const isProcessorEntryMode = computed(() => createEntryMode.value === "processor");
 const isOtherInboundType = computed(() => Number(form.value?.inboundType) === 3 && !isProcessorEntryMode.value);
 const isSupplierEntryMode = computed(() => createEntryMode.value === "supplier");
+const showSupplierReturnColumns = computed(() => isReadOnly.value && Number(form.value?.status) === 1);
+const supplierReturnLineMap = computed(() => {
+  const map = new Map();
+  (supplierReturnSummary.value?.lines || []).forEach(item => {
+    map.set(Number(item.inboundDetailId ?? item.inbound_detail_id), item);
+  });
+  return map;
+});
+const supplierReturnRecords = computed(() => supplierReturnSummary.value?.returns || []);
 const formPartnerOptions = computed(() =>
   isProcessorEntryMode.value ? processorPartnerOptions.value : partnerOptions.value
 );
@@ -753,6 +885,63 @@ function isLinkedInboundDetail(detail = {}) {
   return isOrderLinkedDetail(detail) || isSupplierDeliveryLinkedDetail(detail) || isProcessorDeliveryLinkedDetail(detail);
 }
 
+function getSupplierReturnStat(row = {}) {
+  return supplierReturnLineMap.value.get(Number(row.id)) || {
+    inboundDetailId: row.id,
+    returnableQty: 0,
+    returnedQty: 0
+  };
+}
+
+function formatSupplierReturnRecordTitle(record = {}) {
+  const returnNo = record.returnNo ?? record.return_no ?? "-";
+  const qty = (record.details || []).reduce((sum, item) => sum + Number(item.returnQty ?? item.return_qty ?? 0), 0);
+  return `${returnNo} / 已退 ${formatCellNumber(qty, 3)}`;
+}
+
+async function refreshSupplierReturnSummary(inboundId = form.value?.id) {
+  supplierReturnSummary.value = null;
+  if (!inboundId || Number(form.value?.status) !== 1) {
+    return;
+  }
+  const response = await getSupplierReturnSummary(inboundId);
+  supplierReturnSummary.value = response.data || response || null;
+}
+
+async function handleCreateSupplierReturn(row) {
+  const stat = getSupplierReturnStat(row);
+  const maxQty = Number(stat.returnableQty ?? stat.returnable_qty ?? 0);
+  if (!maxQty) {
+    ElMessage.warning("当前明细没有可退数量");
+    return;
+  }
+  const { value } = await ElMessageBox.prompt(
+    `可退数量：${formatCellNumber(maxQty, 3)}，请输入本次退货数量`,
+    "供应商退货",
+    {
+      confirmButtonText: "确认退货",
+      cancelButtonText: "取消",
+      inputPattern: /^(?:[1-9]\d*|0?\.\d+)(?:\.\d+)?$/,
+      inputErrorMessage: "请输入大于0的数字"
+    }
+  );
+  const returnQty = Number(value);
+  if (!returnQty || returnQty <= 0 || returnQty > maxQty) {
+    ElMessage.warning(`退货数量不能超过可退数量 ${formatCellNumber(maxQty, 3)}`);
+    return;
+  }
+  await createSupplierReturn(form.value.id, {
+    details: [{
+      inboundDetailId: row.id,
+      returnQty,
+      reason: "入库后发现不合格"
+    }]
+  });
+  ElMessage.success("退货已确认，库存已扣减");
+  await refreshSupplierReturnSummary(form.value.id);
+  getList();
+}
+
 function keepManualDetails(details = []) {
   return details
     .filter(item => !isOrderLinkedDetail(item) && !isSupplierDeliveryLinkedDetail(item) && !isProcessorDeliveryLinkedDetail(item))
@@ -922,6 +1111,22 @@ function normalizeSupplierDelivery(source = {}) {
     returnQty,
     remainingQty,
     optionLabel: [deliveryNo, purchaseOrderNo].filter(Boolean).join(" / ")
+  };
+}
+
+function normalizeDeliveryModifyDetail(source = {}) {
+  const deliveryQty = toNumber(source.deliveryQty ?? source.delivery_qty, 3);
+  return {
+    id: source.id,
+    purchaseOrderNo: source.purchaseOrderNo ?? source.purchase_order_no,
+    materialNo: source.materialNo ?? source.material_no,
+    materialName: source.materialName ?? source.material_name,
+    specification: source.specification,
+    unit: source.unit,
+    originalQty: deliveryQty,
+    originalRemark: source.remark,
+    deliveryQty,
+    remark: source.remark,
   };
 }
 
@@ -1441,7 +1646,8 @@ async function loadSupplierDeliveryOptions(partnerId, currentDetails = [], showT
   const response = await listPurchaseSupplierDelivery({
     pageNum: 1,
     pageSize: 1000,
-    partnerId
+    partnerId,
+    excludePendingModify: true
   });
   supplierDeliveryOptions.value = (response.rows || [])
     .map(item => normalizeSupplierDelivery(item))
@@ -2011,6 +2217,108 @@ function handleSupplierInboundAdd() {
   title.value = "新增入库确认";
 }
 
+function resetDeliveryModifyForm() {
+  deliveryModifyOptions.value = [];
+  deliveryModifyDetailList.value = [];
+  deliveryModifyForm.value = {
+    partnerId: undefined,
+    partnerName: undefined,
+    deliveryId: undefined,
+    deliveryNo: undefined,
+    logisticsNo: undefined,
+    expectedArrivalTime: undefined,
+    changeReason: undefined,
+  };
+  proxy.resetForm("deliveryModifyRef");
+}
+
+async function handleDeliveryModifyAdd() {
+  resetDeliveryModifyForm();
+  deliveryModifyOpen.value = true;
+}
+
+async function handleDeliveryModifyPartnerChange(partnerId) {
+  const partner = partnerOptions.value.find(item => Number(item.id) === Number(partnerId));
+  deliveryModifyForm.value.partnerName = partner?.partnerName;
+  deliveryModifyForm.value.deliveryId = undefined;
+  deliveryModifyForm.value.deliveryNo = undefined;
+  deliveryModifyDetailList.value = [];
+  deliveryModifyOptions.value = [];
+  if (!partnerId) {
+    return;
+  }
+  const response = await listPurchaseSupplierDeliveryModifiable({
+    pageNum: 1,
+    pageSize: 1000,
+    partnerId,
+  });
+  deliveryModifyOptions.value = (response.rows || []).map(item => normalizeSupplierDelivery(item));
+  if (!deliveryModifyOptions.value.length) {
+    ElMessage.warning("该供应商暂无可修改发货单");
+  }
+}
+
+async function handleDeliveryModifyDeliveryChange(deliveryId) {
+  deliveryModifyDetailList.value = [];
+  if (!deliveryId) {
+    deliveryModifyForm.value.deliveryNo = undefined;
+    return;
+  }
+  const response = await getPurchaseSupplierDeliveryModifyPreview(deliveryId);
+  const delivery = response.data || response || {};
+  deliveryModifyForm.value.deliveryNo = delivery.deliveryNo ?? delivery.delivery_no;
+  deliveryModifyForm.value.logisticsNo = delivery.logisticsNo ?? delivery.logistics_no;
+  deliveryModifyForm.value.expectedArrivalTime = delivery.expectedArrivalTime ?? delivery.expected_arrival_time;
+  deliveryModifyForm.value.originalLogisticsNo = deliveryModifyForm.value.logisticsNo;
+  deliveryModifyForm.value.originalExpectedArrivalTime = deliveryModifyForm.value.expectedArrivalTime;
+  deliveryModifyDetailList.value = (delivery.detailList || delivery.detail_list || []).map(item => normalizeDeliveryModifyDetail(item));
+}
+
+async function submitDeliveryModify() {
+  try {
+    await proxy.$refs.deliveryModifyRef.validate();
+  } catch {
+    return;
+  }
+  if (!deliveryModifyDetailList.value.length) {
+    ElMessage.warning("该发货单缺少明细，不能提交");
+    return;
+  }
+  const invalidDetail = deliveryModifyDetailList.value.find(item => Number(item.deliveryQty || 0) < 0);
+  if (invalidDetail) {
+    ElMessage.warning(`物料${invalidDetail.materialName || invalidDetail.materialNo || ""}的修改后数量不能小于 0`);
+    return;
+  }
+  const hasChange = deliveryModifyDetailList.value.some(item =>
+    toNumber(item.deliveryQty, 3) !== toNumber(item.originalQty, 3) || String(item.remark || "") !== String(item.originalRemark || "")
+  );
+  const hasHeaderChange =
+    String(deliveryModifyForm.value.logisticsNo || "") !== String(deliveryModifyForm.value.originalLogisticsNo || "") ||
+    String(deliveryModifyForm.value.expectedArrivalTime || "") !== String(deliveryModifyForm.value.originalExpectedArrivalTime || "");
+  if (!hasChange && !hasHeaderChange) {
+    ElMessage.warning("请至少修改一项发货单内容");
+    return;
+  }
+  await ElMessageBox.confirm("提交后需要供应商确认，确认期间该发货单不能入库。是否提交？", "提示", { type: "warning" });
+  deliveryModifySubmitting.value = true;
+  try {
+    await createPurchaseSupplierDeliveryModifyRequest(deliveryModifyForm.value.deliveryId, {
+      logisticsNo: deliveryModifyForm.value.logisticsNo,
+      expectedArrivalTime: deliveryModifyForm.value.expectedArrivalTime,
+      changeReason: deliveryModifyForm.value.changeReason,
+      detailList: deliveryModifyDetailList.value.map(item => ({
+        id: item.id,
+        deliveryQty: toNumber(item.deliveryQty, 3),
+        remark: item.remark,
+      })),
+    });
+    ElMessage.success("已提交发货单修改申请，等待供应商确认");
+    deliveryModifyOpen.value = false;
+  } finally {
+    deliveryModifySubmitting.value = false;
+  }
+}
+
 function handleProcessorInboundAdd() {
   reset("processor");
   dialogMode.value = "edit";
@@ -2039,16 +2347,20 @@ async function openInboundDialog(row, mode = "edit") {
   const hasSupplierDeliveryLinkedDetail = existingDetailList.some(item => isSupplierDeliveryLinkedDetail(item));
   if (hasSupplierDeliveryLinkedDetail) {
     createEntryMode.value = "supplier";
+    const selectedDeliveryId = form.value.deliveryId;
+    const selectedDeliveryNo = form.value.deliveryNo;
     if (form.value.partnerId) {
       await loadSupplierDeliveryOptions(form.value.partnerId, existingDetailList, false);
     }
-    if (form.value.deliveryId && !supplierDeliveryOptions.value.find(item => Number(item.id) === Number(form.value.deliveryId))) {
-      const deliveryResponse = await getPurchaseSupplierDelivery(form.value.deliveryId);
+    form.value.deliveryId = selectedDeliveryId;
+    form.value.deliveryNo = selectedDeliveryNo;
+    if (selectedDeliveryId && !supplierDeliveryOptions.value.find(item => Number(item.id) === Number(selectedDeliveryId))) {
+      const deliveryResponse = await getPurchaseSupplierDelivery(selectedDeliveryId);
       const deliveryData = deliveryResponse.data || deliveryResponse || {};
       supplierDeliveryOptions.value.unshift(normalizeSupplierDelivery(deliveryData));
     }
-    if (form.value.deliveryId) {
-      await loadSupplierDeliveryDetailList(form.value.deliveryId, existingDetailList, false);
+    if (selectedDeliveryId) {
+      await loadSupplierDeliveryDetailList(selectedDeliveryId, existingDetailList, false);
     } else {
       detailList.value = existingDetailList;
       calculateTotal();
@@ -2060,6 +2372,7 @@ async function openInboundDialog(row, mode = "edit") {
     calculateTotal();
   }
   syncOtherInboundMode();
+  await refreshSupplierReturnSummary(inboundId);
   open.value = true;
   title.value = dialogMode.value === "view" ? "查看入库确认" : "修改入库确认";
 }
@@ -2306,6 +2619,7 @@ function reset(entryMode = "purchaseOrder") {
     remark: undefined
   };
   detailList.value = [];
+  supplierReturnSummary.value = null;
   proxy.resetForm("inboundRef");
 }
 
@@ -2493,4 +2807,96 @@ watch(
   text-align: left;
 }
 
+.supplier-return-cell {
+  display: grid;
+  gap: 3px;
+  line-height: 18px;
+  color: #374151;
+}
+
+.supplier-return-records {
+  margin-top: 12px;
+}
+
+.supplier-return-records__title {
+  margin-bottom: 8px;
+  font-weight: 600;
+  color: #111827;
+}
+
+:deep(.material-inbound-realtime-popup) {
+  width: min(640px, calc(100vw - 32px));
+  border-radius: 18px;
+}
+
+:deep(.material-inbound-realtime-popup .el-message-box__header) {
+  padding: 20px 20px 8px;
+}
+
+:deep(.material-inbound-realtime-popup .el-message-box__content) {
+  padding: 0 20px 8px;
+}
+
+:deep(.material-inbound-realtime-popup .el-message-box__message) {
+  width: 100%;
+}
+
+:deep(.material-inbound-realtime-popup .el-message-box__btns) {
+  padding: 0 20px 20px;
+}
+
+:deep(.material-inbound-realtime-popup__content) {
+  display: grid;
+  gap: 14px;
+}
+
+:deep(.material-inbound-realtime-popup__message) {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.75;
+  color: #1f2937;
+}
+
+:deep(.material-inbound-realtime-popup__meta) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+:deep(.material-inbound-realtime-popup__meta-item) {
+  padding: 10px 12px;
+  border: 1px solid #e5eaf3;
+  border-radius: 12px;
+  background: #f8fbff;
+}
+
+:deep(.material-inbound-realtime-popup__meta-label) {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+:deep(.material-inbound-realtime-popup__meta-value) {
+  display: block;
+  font-size: 14px;
+  color: #111827;
+  word-break: break-all;
+}
+
+:deep(.material-inbound-realtime-popup__hint) {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+@media (max-width: 640px) {
+  :deep(.material-inbound-realtime-popup__meta) {
+    grid-template-columns: 1fr;
+  }
+}
 </style>

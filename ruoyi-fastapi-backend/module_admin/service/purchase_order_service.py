@@ -27,6 +27,7 @@ from module_admin.entity.do.purchase_reject_transfer_do import PurchaseRejectTra
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
 from module_admin.entity.do.purchase_request_do import PurchaseRequest
 from module_admin.entity.do.purchase_supplier_delivery_do import PurchaseSupplierDelivery, PurchaseSupplierDeliveryDetail
+from module_admin.entity.do.purchase_supplier_return_do import PurchaseSupplierReturn, PurchaseSupplierReturnDetail
 from module_admin.entity.vo.purchase_order_detail_vo import PurchaseOrderDetailModel
 from module_admin.entity.vo.purchase_order_vo import (
     DeletePurchaseOrderModel,
@@ -80,6 +81,7 @@ class PurchaseOrderService:
             metrics.get('arrival_confirmed_quantity', factory_arrival_quantity + outsource_processor_quantity)
         )
         inbound_quantity = cls._to_float(metrics.get('inbound_quantity', factory_inbound_quantity + outsource_company_quantity))
+        supplier_return_quantity = cls._to_float(metrics.get('return_quantity'))
 
         order_status = int(cls._row_value(row, 'status', default=0) or 0)
         supplier_confirm_status = int(cls._row_value(row, 'supplier_confirm_status', 'supplierConfirmStatus', default=0) or 0)
@@ -116,6 +118,7 @@ class PurchaseOrderService:
             'deliveryQuantity': delivery_quantity,
             'arrivalConfirmedQuantity': arrival_confirmed_quantity,
             'inboundQuantity': inbound_quantity,
+            'supplierReturnQuantity': supplier_return_quantity,
             'factoryDeliveryQuantity': factory_delivery_quantity,
             'factoryArrivalQuantity': factory_arrival_quantity,
             'factoryInboundQuantity': factory_inbound_quantity,
@@ -401,6 +404,20 @@ class PurchaseOrderService:
         material_mark_by_request_detail_id = await cls._get_request_detail_material_mark_map(db, request_detail_ids)
         metrics_by_detail_id: dict[int, dict[str, float]] = {}
         if detail_ids:
+            return_summary_subquery = (
+                select(
+                    PurchaseSupplierReturnDetail.inbound_detail_id.label('inbound_detail_id'),
+                    func.coalesce(func.sum(PurchaseSupplierReturnDetail.return_qty), 0).label('return_qty'),
+                )
+                .select_from(PurchaseSupplierReturnDetail)
+                .join(PurchaseSupplierReturn, PurchaseSupplierReturn.id == PurchaseSupplierReturnDetail.return_id)
+                .where(
+                    PurchaseSupplierReturn.is_deleted == 0,
+                    PurchaseSupplierReturn.status != 'cancelled',
+                )
+                .group_by(PurchaseSupplierReturnDetail.inbound_detail_id)
+                .subquery()
+            )
             metrics_result = await db.execute(
                 select(
                     MaterialInboundDetail.order_detail_id.label('order_detail_id'),
@@ -412,7 +429,8 @@ class PurchaseOrderService:
                                         func.coalesce(MaterialInbound.status, 0) == 1,
                                         func.coalesce(MaterialInbound.is_deleted, 0) != 1,
                                     ),
-                                    MaterialInboundDetail.inbound_quantity,
+                                    MaterialInboundDetail.inbound_quantity
+                                    - func.coalesce(return_summary_subquery.c.return_qty, 0),
                                 ),
                                 else_=0,
                             )
@@ -427,7 +445,8 @@ class PurchaseOrderService:
                                         func.coalesce(MaterialInbound.status, 0) != 2,
                                         func.coalesce(MaterialInbound.is_deleted, 0) != 1,
                                     ),
-                                    MaterialInboundDetail.inbound_quantity,
+                                    MaterialInboundDetail.inbound_quantity
+                                    - func.coalesce(return_summary_subquery.c.return_qty, 0),
                                 ),
                                 else_=0,
                             )
@@ -437,6 +456,10 @@ class PurchaseOrderService:
                 )
                 .select_from(MaterialInboundDetail)
                 .join(MaterialInbound, MaterialInbound.id == MaterialInboundDetail.inbound_id)
+                .outerjoin(
+                    return_summary_subquery,
+                    return_summary_subquery.c.inbound_detail_id == MaterialInboundDetail.id,
+                )
                 .where(MaterialInboundDetail.order_detail_id.in_(detail_ids))
                 .group_by(MaterialInboundDetail.order_detail_id)
             )
@@ -583,9 +606,10 @@ class PurchaseOrderService:
                     row.get(key) is not None
                     for key in ('factory_delivery_quantity', 'factory_arrival_quantity', 'outsource_delivery_quantity')
                 )
+                return_quantity = round(float(row.get('return_quantity') or 0), 3)
                 factory_delivery_raw = row.get('factory_delivery_quantity') if has_split_delivery else row.get('delivery_quantity')
                 factory_arrival_raw = row.get('factory_arrival_quantity') if has_split_delivery else row.get('arrival_confirmed_quantity')
-                factory_delivery_quantity = round(float(factory_delivery_raw or 0), 3)
+                factory_delivery_quantity = max(round(float(factory_delivery_raw or 0), 3) - return_quantity, 0)
                 factory_arrival_quantity = round(float(factory_arrival_raw or 0), 3)
                 outsource_delivery_quantity = round(float(row.get('outsource_delivery_quantity') or 0), 3)
                 metrics['factory_delivery_quantity'] = round(
@@ -601,7 +625,8 @@ class PurchaseOrderService:
                     3,
                 )
                 metrics['delivery_quantity'] = round(
-                    float(metrics.get('delivery_quantity') or 0) + float(row.get('delivery_quantity') or 0),
+                    float(metrics.get('delivery_quantity') or 0)
+                    + max(float(row.get('delivery_quantity') or 0) - return_quantity, 0),
                     3,
                 )
                 metrics['arrival_confirmed_quantity'] = round(
@@ -610,7 +635,7 @@ class PurchaseOrderService:
                     3,
                 )
                 metrics['return_quantity'] = round(
-                    float(metrics.get('return_quantity') or 0) + float(row.get('return_quantity') or 0),
+                    float(metrics.get('return_quantity') or 0) + return_quantity,
                     3,
                 )
 
@@ -745,6 +770,7 @@ class PurchaseOrderService:
                 'outsource_delivery_quantity': 0,
                 'outsource_processor_quantity': 0,
                 'outsource_company_quantity': 0,
+                'return_quantity': 0,
             }
             for order_id in normalized_order_ids
         }
@@ -803,6 +829,9 @@ class PurchaseOrderService:
                         ),
                         0,
                     ).label('outsource_delivery_quantity'),
+                    func.coalesce(func.sum(func.coalesce(PurchaseSupplierDeliveryDetail.return_qty, 0)), 0).label(
+                        'return_quantity'
+                    ),
                 )
                 .select_from(PurchaseSupplierDeliveryDetail)
                 .join(PurchaseSupplierDelivery, PurchaseSupplierDelivery.id == PurchaseSupplierDeliveryDetail.delivery_id)
@@ -824,6 +853,7 @@ class PurchaseOrderService:
                 snapshot_map[order_id]['factory_delivery_quantity'] += cls._to_float(
                     row.get('factory_delivery_quantity') if has_split_delivery else row.get('delivery_quantity')
                 )
+                snapshot_map[order_id]['return_quantity'] += cls._to_float(row.get('return_quantity'))
                 snapshot_map[order_id]['factory_arrival_quantity'] += cls._to_float(
                     row.get('factory_arrival_quantity') if has_split_delivery else row.get('arrival_confirmed_quantity')
                 )
@@ -882,14 +912,35 @@ class PurchaseOrderService:
                 )
                 snapshot_map[order_id]['outsource_company_quantity'] += cls._to_float(row.get('direct_inbound_quantity'))
 
+        return_summary_subquery = (
+            select(
+                PurchaseSupplierReturnDetail.inbound_detail_id.label('inbound_detail_id'),
+                func.coalesce(func.sum(PurchaseSupplierReturnDetail.return_qty), 0).label('return_qty'),
+            )
+            .select_from(PurchaseSupplierReturnDetail)
+            .join(PurchaseSupplierReturn, PurchaseSupplierReturn.id == PurchaseSupplierReturnDetail.return_id)
+            .where(
+                PurchaseSupplierReturn.is_deleted == 0,
+                PurchaseSupplierReturn.status != 'cancelled',
+            )
+            .group_by(PurchaseSupplierReturnDetail.inbound_detail_id)
+            .subquery()
+        )
         inbound_rows = (
             await db.execute(
                 select(
                     MaterialInboundDetail.order_id.label('order_id'),
-                    func.coalesce(func.sum(MaterialInboundDetail.inbound_quantity), 0).label('inbound_quantity'),
+                    (
+                        func.coalesce(func.sum(MaterialInboundDetail.inbound_quantity), 0)
+                        - func.coalesce(func.sum(return_summary_subquery.c.return_qty), 0)
+                    ).label('inbound_quantity'),
                 )
                 .select_from(MaterialInboundDetail)
                 .join(MaterialInbound, MaterialInbound.id == MaterialInboundDetail.inbound_id)
+                .outerjoin(
+                    return_summary_subquery,
+                    return_summary_subquery.c.inbound_detail_id == MaterialInboundDetail.id,
+                )
                 .where(
                     MaterialInboundDetail.order_id.in_(normalized_order_ids),
                     func.coalesce(MaterialInbound.status, 0) == 1,
@@ -904,7 +955,9 @@ class PurchaseOrderService:
                 snapshot_map[order_id]['factory_inbound_quantity'] += cls._to_float(row.get('inbound_quantity'))
 
         for metrics in snapshot_map.values():
+            return_quantity = cls._to_float(metrics.get('return_quantity'))
             metrics['factory_delivery_quantity'] = cls._to_float(metrics.get('factory_delivery_quantity'))
+            metrics['factory_delivery_quantity'] = cls._to_float(max(metrics['factory_delivery_quantity'] - return_quantity, 0))
             metrics['factory_arrival_quantity'] = cls._to_float(metrics.get('factory_arrival_quantity'))
             metrics['factory_inbound_quantity'] = cls._to_float(metrics.get('factory_inbound_quantity'))
             metrics['outsource_delivery_quantity'] = cls._to_float(metrics.get('outsource_delivery_quantity'))
@@ -919,6 +972,43 @@ class PurchaseOrderService:
             metrics['inbound_quantity'] = cls._to_float(
                 metrics['factory_inbound_quantity'] + metrics['outsource_company_quantity']
             )
+
+        return snapshot_map
+
+    @classmethod
+    async def sync_order_execution_snapshot_services(
+        cls, db: AsyncSession, order_ids: set[int] | list[int] | tuple[int, ...]
+    ) -> dict[int, dict[str, float]]:
+        normalized_order_ids = sorted({int(order_id) for order_id in order_ids if order_id is not None})
+        if not normalized_order_ids:
+            return {}
+
+        snapshot_map = await cls._load_order_execution_snapshot_map(db, normalized_order_ids)
+        for order_id in normalized_order_ids:
+            purchase_order = await PurchaseOrderDao.get_purchase_order_by_id(db, order_id)
+            if not purchase_order or int(purchase_order.get('status') or 0) == 4:
+                continue
+
+            execution_fields = cls._build_order_execution_fields(
+                purchase_order,
+                snapshot_map.get(order_id, {}),
+            )
+            ordered_quantity = cls._to_float(execution_fields.get('orderedQuantity'))
+            inbound_quantity = cls._to_float(execution_fields.get('inboundQuantity'))
+            current_status = int(purchase_order.get('status') or 0)
+            supplier_confirm_status = int(purchase_order.get('supplier_confirm_status') or 0)
+
+            if ordered_quantity > 0 and inbound_quantity >= ordered_quantity:
+                order_status = 3
+            elif inbound_quantity > 0:
+                order_status = 2
+            elif supplier_confirm_status == 1:
+                order_status = 1
+            else:
+                order_status = current_status
+
+            if order_status != current_status:
+                await PurchaseOrderDao.edit_purchase_order_dao(db, {'id': order_id, 'status': order_status})
 
         return snapshot_map
 

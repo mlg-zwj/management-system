@@ -24,6 +24,14 @@ from backend.app.agent.skills.warehouse_query import (
     run_warehouse_query_skill,
     warehouse_list_result,
 )
+from backend.app.agent.skills.part_status_query import (
+    build_part_status_query_request,
+    run_part_status_query_skill,
+)
+from backend.app.agent.skills.account_permission_query import (
+    apply_account_permission_change,
+    run_account_permission_query_skill,
+)
 from backend.app.agent.skills.scheduling_query import (
     build_scheduling_query_request,
     run_scheduling_query_skill,
@@ -57,8 +65,10 @@ __all__ = [
     "build_procurement_query_request",
     "build_scheduling_query_request",
     "build_outsource_query_request",
+    "build_part_status_query_request",
     "build_warehouse_query_request",
     "build_skill_router_system_prompt",
+    "apply_account_permission_change",
     "normalize_erp_context",
     "read_procurement_approval_context",
     "read_purchase_approval_context",
@@ -74,6 +84,8 @@ __all__ = [
     "run_outsource_exception_skill",
     "run_outsource_followup_skill",
     "run_outsource_query_skill",
+    "run_part_status_query_skill",
+    "run_account_permission_query_skill",
     "run_warehouse_query_skill",
     "run_purchase_approval_action",
     "run_purchase_approval_query",

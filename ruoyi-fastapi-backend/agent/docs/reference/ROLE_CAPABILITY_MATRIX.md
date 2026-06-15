@@ -25,7 +25,7 @@
 | 委外主管 | `outsource_manager` | 试运行 | 委外项目、委外工单、委外批次、待决策项目和加工商匹配结果只读查询；ERP 侧保留项目决策和批量询价确认接口 | 不替加工方接单、报价或上报进度；Agent 当前不自动执行委外写动作，写入必须由 ERP 当前登录态确认 | ERP 委外主管角色、`entrust:project:*`、`entrust:order:*`、`entrust:inquiry:*`、`system:outsourceOrder:*`、`system:outsourceBatch:*` |
 | 设计人员 | `design_user` | 试运行 | 设计上传解析；设计导入确认入口；长期对话中按设计上传、明细识别和补充说明组织回复 | 不恢复 Agent 独立编排 ERP 全流程上传 demo | ERP 设计上传权限、`design:upload:*` |
 | 设计主管 | `design_manager` | 试运行 | 设计审批待办读取；审批详情查看；审批通过/驳回 action skill；明细确认和采购需求放行语境 | 审批主状态仍以 ERP 为权威；Agent 不自行生成 ERP 审批结论 | ERP 设计主管角色、`design:order:approve*` |
-| 仓库人员 | `warehouse_user` / `warehouse` | 暂停 | 暂不作为当前产品角色开放；历史代码中已有仓库库存查询和到货通知雏形，仅作参考 | 暂停仓库工作台、仓库库存查询、到货确认、入库确认、库存修改等面向用户能力；前端不应主动展示仓库角色入口 | 后续重新启用时再接 ERP 仓库角色和 `warehouse:*` 权限 |
+| 仓库人员 | `warehouse_user` / `warehouse` | 试运行 | 仓库库存查询、模具/零件库存明细查询和仓库角色常驻会话；ERP 壳页面透传 `roleResident=warehouse_user` | 不承担设计上传、钢料/五金料单上传或采购申请生成；到货确认、入库登记等 ERP 写操作仍以 ERP 当前登录态和权限为准 | ERP 仓库角色、`warehouse:*` 权限、仓库查库接口 |
 | 生产排产 | `production_planner` | 试运行 | 模具 ZIP 上传；生产工单生成；排产系统只读查询；预排产方案生成和结果卡片；预排产委外建议与候选供应商查询；单零件正式排产、批量正式排产、委外写入、工艺调整应用和甘特移动高风险确认链路 | 重排、退回、取消排产仍未开放；工艺调整和甘特移动仍需现场联调排产系统返回字段 | ERP 排产角色、`production:*` / `scheduling:*`，写操作必须二次确认、幂等键和服务端鉴权 |
 | 品质人员 | `quality_user` | 预留 | 仅保留角色定义和长期规划语境 | 暂无质检、验收或质量异常任务卡 | 后续 ERP 品质角色和 `quality:*` / `qc:*` |
 | 加工方 | `processor` | 预留 | 仅保留角色定义和长期规划语境 | 暂无加工任务、交付进度或异常反馈任务卡 | 后续 ERP 加工方角色和 `processor:*` / `outsource:*` |

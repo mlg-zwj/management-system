@@ -149,6 +149,40 @@ function Invoke-CommandChecked {
     }
 }
 
+function Test-DockerImageExists {
+    param([string]$Image)
+    return Test-CommandSucceeded -FilePath 'docker' -ArgumentList @('image', 'inspect', $Image)
+}
+
+function Test-AgentAppImagesExist {
+    $backendImage = "$CaiGouComposeProject-backend:latest"
+    $frontendImage = "$CaiGouComposeProject-frontend:latest"
+    return (Test-DockerImageExists -Image $backendImage) -and (Test-DockerImageExists -Image $frontendImage)
+}
+
+function Test-DockerRegistryNetworkFailure {
+    param([string]$Message)
+    if ([string]::IsNullOrWhiteSpace($Message)) {
+        return $false
+    }
+    $patterns = @(
+        'auth.docker.io',
+        'registry-1.docker.io',
+        'failed to fetch anonymous token',
+        'TLS handshake timeout',
+        'i/o timeout',
+        'connectex',
+        'connection attempt failed',
+        'Client.Timeout exceeded'
+    )
+    foreach ($pattern in $patterns) {
+        if ($Message -match [regex]::Escape($pattern)) {
+            return $true
+        }
+    }
+    return $false
+}
+
 function Test-CommandSucceeded {
     param(
         [string]$FilePath,
@@ -220,6 +254,28 @@ function Wait-Http {
         }
     } while ((Get-Date) -lt $deadline)
     throw "$Name health check failed: $Url"
+}
+
+function Wait-HttpAny {
+    param(
+        [string]$Name,
+        [string[]]$Urls,
+        [int]$TimeoutSec = 60
+    )
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    do {
+        foreach ($url in $Urls) {
+            try {
+                Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 3 | Out-Null
+                Write-Host "$Name healthy: $url"
+                return
+            }
+            catch {
+            }
+        }
+        Start-Sleep -Seconds 2
+    } while ((Get-Date) -lt $deadline)
+    throw "$Name health check failed: $($Urls -join ', ')"
 }
 
 function Test-PortListening {
@@ -381,23 +437,65 @@ function Ensure-AgentPython {
     return $python
 }
 
+function Resolve-NodeCommand {
+    $candidates = @(
+        'D:\Nodejs\node.exe',
+        'C:\Program Files\nodejs\node.exe'
+    )
+    foreach ($candidate in $candidates) {
+        if (Test-Path $candidate) {
+            return $candidate
+        }
+    }
+    return 'node.exe'
+}
+
+function Test-AgentFrontendDepsReady {
+    param(
+        [string]$FrontendDir,
+        [string]$NextBin
+    )
+    if (-not (Test-Path $NextBin)) {
+        return $false
+    }
+    $node = Resolve-NodeCommand
+    $script = "for (const m of ['next/dist/bin/next','react','react-dom','@swc/helpers/_/_interop_require_default']) require.resolve(m);"
+    return Test-CommandSucceeded -FilePath $node -ArgumentList @('-e', $script) -WorkingDirectory $FrontendDir
+}
+
 function Ensure-AgentFrontendDeps {
     $frontendDir = Join-Path $CaiGouRoot 'frontend'
     $nextBin = Join-Path $frontendDir 'node_modules\next\dist\bin\next'
-    if (Test-Path $nextBin) {
+    if (Test-AgentFrontendDepsReady -FrontendDir $frontendDir -NextBin $nextBin) {
         return $nextBin
     }
-    Write-Host 'Agent frontend dependencies not found; running npm install...'
+
+    Write-Host 'Agent frontend dependencies missing or incomplete; running npm install...'
     $npm = if (Test-Path 'D:\Nodejs\npm.cmd') { 'D:\Nodejs\npm.cmd' } else { 'npm.cmd' }
     $npmCache = Join-Path $frontendDir '.npm-cache'
     New-Item -ItemType Directory -Force -Path $npmCache | Out-Null
+    $installArgs = @('install', '--cache', $npmCache)
     Invoke-CommandChecked `
         -Name 'agent-npm-install' `
         -FilePath $npm `
-        -ArgumentList @('install', '--cache', $npmCache) `
+        -ArgumentList $installArgs `
         -WorkingDirectory $frontendDir
-    if (-not (Test-Path $nextBin)) {
-        throw "Agent frontend dependencies were not installed: $nextBin"
+
+    if (-not (Test-AgentFrontendDepsReady -FrontendDir $frontendDir -NextBin $nextBin)) {
+        $nodeModules = Join-Path $frontendDir 'node_modules'
+        if (Test-Path $nodeModules) {
+            Write-Host 'Agent frontend node_modules is inconsistent; rebuilding it...'
+            Remove-Item -LiteralPath $nodeModules -Recurse -Force
+        }
+        Invoke-CommandChecked `
+            -Name 'agent-npm-reinstall' `
+            -FilePath $npm `
+            -ArgumentList $installArgs `
+            -WorkingDirectory $frontendDir
+    }
+
+    if (-not (Test-AgentFrontendDepsReady -FrontendDir $frontendDir -NextBin $nextBin)) {
+        throw "Agent frontend dependencies are still incomplete after npm install: $frontendDir"
     }
     return $nextBin
 }
@@ -414,6 +512,37 @@ function Start-CaiGouInfra {
         -WorkingDirectory $CaiGouRoot
 }
 
+function Stop-CaiGouAppContainers {
+    $compose = Join-Path $CaiGouRoot 'docker-compose.yml'
+    if (-not (Test-Path $compose)) {
+        return
+    }
+    Invoke-CommandChecked `
+        -Name 'agent-compose-stop-app' `
+        -FilePath 'docker' `
+        -ArgumentList @('compose', '--project-name', $CaiGouComposeProject, '-f', $compose, 'stop', 'backend', 'frontend') `
+        -WorkingDirectory $CaiGouRoot
+}
+
+function Copy-Hashtable {
+    param([hashtable]$Source)
+    $target = @{}
+    foreach ($key in $Source.Keys) {
+        $target[$key] = $Source[$key]
+    }
+    return $target
+}
+
+function Invoke-AgentDatabaseMigrations {
+    param([string]$Python)
+    Write-Host 'Agent applying database migrations...'
+    Invoke-CommandChecked `
+        -Name 'agent-alembic-upgrade' `
+        -FilePath $Python `
+        -ArgumentList @('-m', 'alembic', 'upgrade', 'head') `
+        -WorkingDirectory $CaiGouRoot
+}
+
 function Start-CaiGouApp {
     if ($SkipCaiGouApp) {
         Write-Host 'Agent app startup skipped.'
@@ -421,13 +550,17 @@ function Start-CaiGouApp {
     }
 
     Ensure-AgentEnvFile
-    $python = Ensure-AgentPython
+    Stop-CaiGouAppContainers
 
-    Invoke-CommandChecked `
-        -Name 'agent-alembic' `
-        -FilePath $python `
-        -ArgumentList @('-m', 'alembic', 'upgrade', 'head') `
-        -WorkingDirectory $CaiGouRoot
+    $python = Ensure-AgentPython
+    $backendEnv = Copy-Hashtable -Source $caiGouEnv
+    $backendEnv['AGENT_BACKEND_PORT'] = [string]$CaiGouBackendPort
+    $backendEnv['AGENT_FRONTEND_PORT'] = [string]$CaiGouFrontendPort
+    foreach ($key in $backendEnv.Keys) {
+        [Environment]::SetEnvironmentVariable($key, [string]$backendEnv[$key], 'Process')
+    }
+
+    Invoke-AgentDatabaseMigrations -Python $python
 
     if (-not (Test-PortListening -Port $CaiGouBackendPort)) {
         Start-HiddenProcess `
@@ -435,26 +568,43 @@ function Start-CaiGouApp {
             -FilePath $python `
             -ArgumentList @('-m', 'uvicorn', 'backend.app.main:app', '--host', '0.0.0.0', '--port', [string]$CaiGouBackendPort) `
             -WorkingDirectory $CaiGouRoot `
-            -Environment $caiGouEnv
+            -Environment $backendEnv
     }
+    else {
+        Write-Host "Agent backend already listening: 127.0.0.1:$CaiGouBackendPort"
+    }
+
     Wait-Http -Name 'Agent backend' -Url "$ProcurementAiBaseUrl/health" -TimeoutSec 60
 
-    $frontendDir = Join-Path $CaiGouRoot 'frontend'
     $nextBin = Ensure-AgentFrontendDeps
-    $node = if (Test-Path 'D:\Nodejs\node.exe') { 'D:\Nodejs\node.exe' } else { 'node.exe' }
+    $node = Resolve-NodeCommand
+    $frontendEnv = Copy-Hashtable -Source $caiGouEnv
+    $frontendEnv['NEXT_PUBLIC_BASE_PATH'] = $AgentWebBasePath
+    $frontendEnv['NEXT_PUBLIC_API_PORT'] = [string]$CaiGouBackendPort
+    $frontendEnv['AGENT_BACKEND_BASE_URL'] = $ProcurementAiBaseUrl
+    $frontendEnv['PROCUREMENT_AI_BASE_URL'] = $ProcurementAiBaseUrl
+    $frontendEnv['LAN_HOST'] = $ResolvedLanHost
+    $frontendEnv['NEXT_ALLOWED_DEV_ORIGINS'] = (@('localhost', '127.0.0.1', $ResolvedLanHost) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) -join ','
+
     if (-not (Test-PortListening -Port $CaiGouFrontendPort)) {
         Start-HiddenProcess `
             -Name 'agent-frontend' `
             -FilePath $node `
             -ArgumentList @($nextBin, 'dev', '--hostname', '0.0.0.0', '--port', [string]$CaiGouFrontendPort) `
-            -WorkingDirectory $frontendDir `
-            -Environment @{
-                AGENT_BACKEND_BASE_URL = $ProcurementAiBaseUrl
-                NEXT_PUBLIC_API_PORT = [string]$CaiGouBackendPort
-                NEXT_PUBLIC_BASE_PATH = $AgentWebBasePath
-            }
+            -WorkingDirectory (Join-Path $CaiGouRoot 'frontend') `
+            -Environment $frontendEnv
     }
-    Wait-Http -Name 'Agent frontend' -Url "http://127.0.0.1:$CaiGouFrontendPort$AgentWebBasePath/chat" -TimeoutSec 90
+    else {
+        Write-Host "Agent frontend already listening: 127.0.0.1:$CaiGouFrontendPort"
+    }
+
+    Wait-HttpAny `
+        -Name 'Agent frontend' `
+        -Urls @(
+            "http://127.0.0.1:$CaiGouFrontendPort$AgentWebBasePath/chat",
+            "http://127.0.0.1:$CaiGouFrontendPort/chat"
+        ) `
+        -TimeoutSec 90
 }
 
 $state = [pscustomobject]@{
@@ -479,6 +629,7 @@ $caiGouEnv = @{
     PROCUREMENT_CALLBACK_ACCEPTANCE_PATH = '/api/agent/procurement/order-acceptance'
     PROCUREMENT_CALLBACK_EXCEPTION_PATH = '/api/agent/procurement/exceptions'
     PROCUREMENT_CALLBACK_FOLLOWUP_PATH = '/api/agent/procurement/followups'
+    PROCUREMENT_DEFAULT_ACCEPTANCE_TIMEOUT_MINUTES = '30'
     PROCUREMENT_AI_ADMIN_TOKEN = $ProcurementAiAdminToken
     PROCUREMENT_AGENT_CALLBACK_TOKEN = $ProcurementAiAdminToken
 }
@@ -504,6 +655,8 @@ else {
     Write-Host 'management Redis already listening: 127.0.0.1:6379'
 }
 Start-CaiGouInfra
+Wait-TcpPort -Name 'Agent Postgres' -HostName '127.0.0.1' -Port 19432 -TimeoutSec 60
+Wait-TcpPort -Name 'Agent auth Postgres' -HostName '127.0.0.1' -Port 19433 -TimeoutSec 60
 Wait-TcpPort -Name 'Agent Redis' -HostName '127.0.0.1' -Port 19379 -TimeoutSec 60
 Start-CaiGouApp
 if (-not (Test-PortListening -Port 9099)) {

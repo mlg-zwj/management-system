@@ -11,6 +11,10 @@ from backend.app.agent.skills.registry import (
     build_skill_router_system_prompt,
 )
 
+WAREHOUSE_QUERY_TOOL_NAMES = {"warehouse_query"}
+PART_STATUS_QUERY_TOOL_NAME = "part_status_query"
+ACCOUNT_PERMISSION_QUERY_TOOL_NAME = "account_permission_query"
+
 
 def _tool_by_name(tools: list[dict], name: str) -> dict:
     for tool in tools:
@@ -25,6 +29,9 @@ def test_role_profile_payload_exposes_capabilities_and_template_metadata() -> No
     assert payload is not None
     assert payload["key"] == "purchase_user"
     assert payload["capabilities"]["buyerTasks"] is True
+    assert payload["capabilities"]["warehouseQuery"] is True
+    assert WAREHOUSE_QUERY_TOOL_NAMES <= set(payload["allowedSkills"])
+    assert PART_STATUS_QUERY_TOOL_NAME in payload["allowedSkills"]
     assert "procurement_action.dispatch_quote" in payload["allowedSkills"]
     assert payload["templateVersion"] == "role-profile-v1"
 
@@ -57,7 +64,7 @@ def test_available_skill_tools_filters_procurement_action_enum_by_role() -> None
     assert "supplier_reply" in supplier_enum
     assert "dispatch_quote" not in supplier_enum
     assert all(
-        tool["function"]["name"] in {"procurement_query", "procurement_action"}
+        tool["function"]["name"] in {"procurement_query", "procurement_action", ACCOUNT_PERMISSION_QUERY_TOOL_NAME}
         for tool in supplier_tools
     )
 
@@ -66,13 +73,30 @@ def test_warehouse_role_only_gets_warehouse_query_tools() -> None:
     tools = available_skill_tools("warehouse_user")
     tool_names = {tool["function"]["name"] for tool in tools}
 
-    assert tool_names == {"warehouse_mold_query", "warehouse_part_query", "procurement_action"}
+    assert tool_names == WAREHOUSE_QUERY_TOOL_NAMES | {PART_STATUS_QUERY_TOOL_NAME, ACCOUNT_PERMISSION_QUERY_TOOL_NAME, "procurement_action"}
     action_enum = _tool_by_name(tools, "procurement_action")["function"]["parameters"][
         "properties"
     ]["skillName"]["enum"]
     assert action_enum == ["followup_status"]
 
 
+def test_warehouse_read_only_query_roles_expose_all_warehouse_skills() -> None:
+    for role_key in ("warehouse_user", "design_manager", "purchase_user", "purchase_manager"):
+        payload = role_profile_payload(role_key)
+        assert payload is not None
+        assert payload["capabilities"]["warehouseQuery"] is True
+        assert payload["capabilities"]["partStatusQuery"] is True
+        assert WAREHOUSE_QUERY_TOOL_NAMES <= set(payload["allowedSkills"])
+        assert PART_STATUS_QUERY_TOOL_NAME in set(payload["allowedSkills"])
+
+        tools = available_skill_tools(role_key)
+        tool_names = {tool["function"]["name"] for tool in tools}
+        assert WAREHOUSE_QUERY_TOOL_NAMES <= tool_names
+        assert PART_STATUS_QUERY_TOOL_NAME in tool_names
+        assert ACCOUNT_PERMISSION_QUERY_TOOL_NAME in tool_names
+        for tool_name in WAREHOUSE_QUERY_TOOL_NAMES:
+            description = _tool_by_name(tools, tool_name)["function"]["description"]
+            assert "只读" in description
 def test_production_planner_gets_scheduling_query_and_action_tools() -> None:
     payload = role_profile_payload("production_planner")
     assert payload is not None
@@ -84,7 +108,7 @@ def test_production_planner_gets_scheduling_query_and_action_tools() -> None:
 
     tools = available_skill_tools("production_planner")
     tool_names = {tool["function"]["name"] for tool in tools}
-    assert tool_names == {"scheduling_query", "scheduling_action"}
+    assert tool_names == {"scheduling_query", "scheduling_action", PART_STATUS_QUERY_TOOL_NAME, ACCOUNT_PERMISSION_QUERY_TOOL_NAME}
     assert all("procurement" not in tool["function"]["name"] for tool in tools)
     scheduling_action = _tool_by_name(tools, "scheduling_action")
     action_enum = scheduling_action["function"]["parameters"]["properties"]["action"]["enum"]
@@ -96,11 +120,44 @@ def test_production_planner_gets_scheduling_query_and_action_tools() -> None:
 
     prompt = build_skill_router_system_prompt("production_planner")
     assert "scheduling_query" in prompt
+    assert PART_STATUS_QUERY_TOOL_NAME in prompt
+    assert ACCOUNT_PERMISSION_QUERY_TOOL_NAME in prompt
     assert "scheduling_action" in prompt
     assert "procurement_query" not in prompt
     assert "采购订单号" not in prompt
 
 
+def test_part_status_query_internal_roles_expose_skill() -> None:
+    for role_key in (
+        "design_manager",
+        "purchase_user",
+        "purchase_manager",
+        "warehouse_user",
+        "production_planner",
+        "quality_user",
+    ):
+        payload = role_profile_payload(role_key)
+        assert payload is not None
+        assert payload["capabilities"]["partStatusQuery"] is True
+        assert PART_STATUS_QUERY_TOOL_NAME in payload["allowedSkills"]
+
+        tools = available_skill_tools(role_key)
+        tool_names = {tool["function"]["name"] for tool in tools}
+        assert PART_STATUS_QUERY_TOOL_NAME in tool_names
+        assert ACCOUNT_PERMISSION_QUERY_TOOL_NAME in tool_names
+
+
+def test_external_roles_do_not_expose_part_status_query() -> None:
+    for role_key in ("supplier", "processor", "design_user", "outsource_manager"):
+        payload = role_profile_payload(role_key)
+        assert payload is not None
+        assert WAREHOUSE_QUERY_TOOL_NAMES.isdisjoint(set(payload["allowedSkills"]))
+        assert PART_STATUS_QUERY_TOOL_NAME not in payload["allowedSkills"]
+
+        tools = available_skill_tools(role_key)
+        tool_names = {tool["function"]["name"] for tool in tools}
+        assert WAREHOUSE_QUERY_TOOL_NAMES.isdisjoint(tool_names)
+        assert PART_STATUS_QUERY_TOOL_NAME not in tool_names
 def test_non_production_roles_do_not_get_scheduling_action_tool() -> None:
     for role_key in [
         "design_user",
@@ -124,7 +181,7 @@ def test_outsource_manager_only_gets_outsource_query_and_followup_action() -> No
 
     tools = available_skill_tools("outsource_manager")
     tool_names = {tool["function"]["name"] for tool in tools}
-    assert tool_names == {"outsource_query", "procurement_action"}
+    assert tool_names == {"outsource_query", "procurement_action", ACCOUNT_PERMISSION_QUERY_TOOL_NAME}
 
     action_enum = _tool_by_name(tools, "procurement_action")["function"]["parameters"][
         "properties"
@@ -139,7 +196,10 @@ def test_role_prompt_includes_active_role_and_allowed_skills() -> None:
     )
 
     assert "当前 activeRole：purchase_manager" in prompt
-    assert "前端能力：approvalProfile=purchase_manager, buyerTasks, proactiveConversation" in prompt
+    assert (
+        "前端能力：approvalProfile=purchase_manager, buyerTasks, warehouseQuery, "
+        "partStatusQuery, proactiveConversation"
+    ) in prompt
     assert "procurement_action.dispatch_quote" in prompt
     assert "一次回复只扮演这一个角色" in prompt
 

@@ -25,6 +25,7 @@ target_menus AS (
                'material:inbound:query',
                'material:inbound:add',
                'material:inbound:edit',
+               'material:inbound:modifyDelivery',
                'material:inbound:remove',
                'master:supplier:list',
                'system:material:list',

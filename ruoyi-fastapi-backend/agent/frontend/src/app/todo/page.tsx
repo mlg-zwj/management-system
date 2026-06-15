@@ -43,7 +43,7 @@ import { useSessionStore } from "@/stores/session";
 
 type EntryRoleResident = ErpRoleResident;
 
-const PAUSED_ROLE_RESIDENT_KEYS = new Set(["warehouse", "warehouse_user", "warehouse-user"]);
+const PAUSED_ROLE_RESIDENT_KEYS = new Set<string>();
 
 function localRoleResident(
   key: string,
@@ -75,6 +75,7 @@ const LOCAL_ADMIN_ROLE_RESIDENTS: ErpRoleResident[] = [
   localRoleResident("production_planner", "排产人员", "排产人员常驻会话"),
   localRoleResident("design_user", "设计人员", "设计人员常驻会话"),
   localRoleResident("design_manager", "设计主管", "设计主管常驻会话"),
+  localRoleResident("warehouse_user", "仓库人员", "仓库人员常驻会话"),
   localRoleResident("supplier", "供应商", "供应商常驻会话"),
   localRoleResident("processor", "加工方", "加工方常驻会话"),
   localRoleResident("quality_user", "品质人员", "品质人员常驻会话"),
@@ -96,6 +97,9 @@ const ROLE_LABELS: Record<string, string> = {
   design_user: "设计人员",
   design_approver: "设计主管",
   design_manager: "设计主管",
+  warehouse: "仓库人员",
+  warehouse_user: "仓库人员",
+  "warehouse-user": "仓库人员",
   supplier: "供应商",
   processor: "加工方",
   quality: "品质人员",

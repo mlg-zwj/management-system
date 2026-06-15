@@ -127,6 +127,10 @@ class DesignChangeSubmitServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 "module_admin.service.design_change_submit_service.PurchaseRequestService.generate_request_no",
                 AsyncMock(return_value="PR202605060002"),
             ),
+            patch(
+                "module_admin.service.design_upload_import_service.MoldDao.get_mold_by_mold_no",
+                AsyncMock(return_value=None),
+            ),
         ):
             result = await DesignChangeSubmitService.submit_change_services(
                 db=db,
@@ -169,6 +173,10 @@ class DesignChangeSubmitServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 "module_admin.service.design_change_submit_service.PurchaseRequestService.generate_request_no",
                 AsyncMock(return_value="PR202605060005"),
             ),
+            patch(
+                "module_admin.service.design_upload_import_service.MoldDao.get_mold_by_mold_no",
+                AsyncMock(return_value=None),
+            ),
         ):
             await DesignChangeSubmitService.submit_change_services(
                 db=db,
@@ -206,6 +214,10 @@ class DesignChangeSubmitServiceTestCase(unittest.IsolatedAsyncioTestCase):
             patch(
                 "module_admin.service.design_change_submit_service.PurchaseRequestService.generate_request_no",
                 AsyncMock(return_value="PR202605060007"),
+            ),
+            patch(
+                "module_admin.service.design_upload_import_service.MoldDao.get_mold_by_mold_no",
+                AsyncMock(return_value=None),
             ),
             patch("module_admin.service.design_change_submit_service.PurchaseRequest", ExpiringPurchaseRequest),
         ):

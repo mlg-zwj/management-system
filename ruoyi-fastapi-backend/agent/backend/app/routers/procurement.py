@@ -112,6 +112,13 @@ class ApprovalActionBody(BaseModel):
     idempotencyKey: str | None = None
 
 
+class AccountPermissionApplyBody(BaseModel):
+    changeId: str
+    accepted: bool | None = None
+    action: str | None = None
+    idempotencyKey: str | None = None
+
+
 @router.post("/{session_id}/procurement/design-upload/parse", response_model=AgentMessageResponse)
 async def parse_design_upload(
     session_id: str,
@@ -442,6 +449,25 @@ async def submit_procurement_approval_action(
     )
 
 
+@router.post("/{session_id}/account-permission/apply", response_model=AgentMessageResponse)
+async def submit_account_permission_apply(
+    session_id: str,
+    body: AccountPermissionApplyBody,
+    request: Request,
+    agent_service: Annotated[AgentService, Depends(get_agent_service)],
+    snapshot: Annotated[SessionSnapshot, Depends(require_session_owner)],
+    erp_user: Annotated[ErpUserContext, Depends(get_current_erp_user)],
+) -> AgentMessageResponse:
+    del session_id
+    _require_any_account_permission_write(erp_user)
+    return await agent_service.submit_account_permission_apply(
+        snapshot=snapshot,
+        payload=_clean(body.model_dump()),
+        trace_id=request.headers.get("x-trace-id"),
+        bearer_token=erp_user.token,
+    )
+
+
 @router.post("/{session_id}/procurement/receive-sites", response_model=AgentMessageResponse)
 async def submit_receive_sites(
     session_id: str,
@@ -702,6 +728,11 @@ def _require_any_approval_permission(erp_user: ErpUserContext) -> None:
     raise HTTPException(status_code=403, detail="当前 ERP 用户没有主管审批权限。")
 
 
+def _require_any_account_permission_write(erp_user: ErpUserContext) -> None:
+    permissions = {str(item) for item in erp_user.raw.get("permissions", []) if item not in (None, "")}
+    if erp_user.is_admin or {"system:user:edit", "system:role:edit"} & permissions:
+        return
+    raise HTTPException(status_code=403, detail="?? ERP ?????????????")
 def _erp_permissions(erp_user: ErpUserContext) -> set[str]:
     return {
         str(item)

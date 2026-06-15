@@ -63,6 +63,7 @@ pydantic_validation_stub.Xss = _passthrough_validator
 sys.modules['pydantic_validation_decorator'] = pydantic_validation_stub
 
 from module_admin.service.purchase_workbench_service import PurchaseWorkbenchService
+from module_admin.service.purchase_group_supplier_candidate_service import PurchaseGroupSupplierCandidateService
 
 
 class _FakeMappingResult:
@@ -115,6 +116,18 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(result, 1050)
+
+    def test_candidate_payload_reports_missing_request_id(self):
+        with self.assertRaisesRegex(ValueError, 'request_id'):
+            PurchaseGroupSupplierCandidateService._base_payload(
+                group={'id': 98, 'biz_type': 'steel_plate', 'category_name': 'mold-base'},
+                supplier_id=920208,
+                supplier_name='Kebo',
+                source_type='category_config',
+                rank_no=1,
+                detail_ids=[1044],
+                operator_id=1,
+            )
 
     async def test_persist_group_supplier_candidates_uses_group_builder_without_detail_candidates(self):
         groups = [
@@ -177,6 +190,7 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
             )
 
         build_payloads.assert_awaited_once()
+        self.assertEqual(build_payloads.await_args.kwargs['group']['request_id'], 78)
         add_group_candidate.assert_awaited_once()
 
     async def test_auto_route_confirmed_split_groups_dispatches_priced_group_to_acceptance(self):
@@ -522,7 +536,11 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         grouped_by_price = {group['price_status']: group for group in groups}
 
         self.assertEqual(set(grouped_by_price.keys()), {'priced', 'unpriced'})
-        self.assertIsNone(grouped_by_price['priced']['supplier_id'])
+        self.assertEqual(grouped_by_price['priced']['request_id'], 9601)
+        self.assertEqual(grouped_by_price['priced']['request_no'], 'PR9601')
+        self.assertEqual(grouped_by_price['unpriced']['request_id'], 9601)
+        self.assertEqual(grouped_by_price['unpriced']['request_no'], 'PR9601')
+        self.assertEqual(grouped_by_price['priced']['supplier_id'], 88)
         self.assertEqual(grouped_by_price['priced']['total_amount'], 25.0)
         self.assertEqual(grouped_by_price['priced']['suggested_price'], 25.0)
         self.assertIsNone(grouped_by_price['priced']['final_confirmed_price'])
@@ -1631,7 +1649,7 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock(), execute=AsyncMock())
         detail_rows = [
             {
-                'detail_id': 46,
+                'detail_id': 46W,
                 'request_id': 451,
                 'request_no': 'PR451',
                 'quantity': 4,
@@ -1675,6 +1693,10 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(return_value={'id': 6, 'group_no': 'PG20260512002'}),
             ),
             patch(
+                'module_admin.service.purchase_workbench_service.PurchaseWorkbenchService._persist_group_supplier_candidates',
+                AsyncMock(return_value={6: []}),
+            ),
+            patch(
                 'module_admin.service.purchase_workbench_service.PurchaseRequestSupplierCandidateDao.delete_group_candidates_by_split_group_id',
                 AsyncMock(),
             ) as delete_group_candidates,
@@ -1686,16 +1708,16 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 'module_admin.service.purchase_workbench_service.PurchaseGroupSupplierCandidateService.build_payloads',
                 AsyncMock(side_effect=build_payloads),
             ) as build_group_candidates,
-            patch.object(PurchaseWorkbenchService, '_auto_route_confirmed_split_groups', AsyncMock(return_value=[])),
+            patch.object(PurchaseWorkbenchService, '_auto_route_confirmed_split_groups', AsyncMock(return_value=[])) as auto_route_groups,
         ):
-            await PurchaseWorkbenchService.confirm_split_workbench_services(
+            result = await PurchaseWorkbenchService.confirm_split_workbench_services(
                 db,
                 request_id=451,
                 assignments=[],
                 operator_id=1,
                 operator_name='tester',
+                auto_route=False,
             )
-
         self.assertEqual(captured_group['request_id'], 451)
         self.assertEqual(captured_group['id'], 6)
         build_group_candidates.assert_awaited_once()

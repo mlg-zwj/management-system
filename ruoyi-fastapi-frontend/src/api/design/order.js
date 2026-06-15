@@ -45,9 +45,24 @@ export function saveDesignOrderItemScrapDecision(detailId, data) {
   });
 }
 
+export function saveDesignOrderDraftItemScrapDecision(draftId, seq, data) {
+  return request({
+    url: `/design/order/draft/${draftId}/item/${seq}/scrap-decision`,
+    method: "post",
+    data,
+  });
+}
+
 export function releaseDesignOrderItemScrapDecision(detailId) {
   return request({
     url: `/design/order/item/${detailId}/scrap-release`,
+    method: "post",
+  });
+}
+
+export function releaseDesignOrderDraftItemScrapDecision(draftId, seq) {
+  return request({
+    url: `/design/order/draft/${draftId}/item/${seq}/scrap-release`,
     method: "post",
   });
 }

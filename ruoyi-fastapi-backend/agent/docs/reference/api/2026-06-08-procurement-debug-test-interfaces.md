@@ -124,7 +124,7 @@ Content-Type: application/json
 {
   "scenario": "m250231-p4-hardware",
   "supplierExternalId": 920210,
-  "replyTimeoutMinutes": 10
+  "replyTimeoutMinutes": 30
 }
 ```
 

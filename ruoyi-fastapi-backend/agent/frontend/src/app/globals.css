@@ -2920,6 +2920,63 @@ button.ai-action-chip:hover {
   overflow-wrap: anywhere;
 }
 
+.ai-data-tree-table tbody tr[data-tree-level]:not([data-tree-level="0"]) td {
+  background: color-mix(in srgb, var(--blue) 5%, transparent);
+}
+
+.ai-data-tree-cell {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+}
+
+.ai-data-tree-toggle,
+.ai-data-tree-spacer {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+}
+
+.ai-data-tree-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--subtle);
+  cursor: pointer;
+}
+
+.ai-data-tree-toggle:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-muted);
+  color: var(--blue);
+}
+
+.ai-data-tree-toggle:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--blue) 38%, transparent);
+  outline-offset: 1px;
+}
+
+.ai-data-tree-spacer {
+  position: relative;
+}
+
+.ai-data-tree-table tbody tr[data-tree-level]:not([data-tree-level="0"]) .ai-data-tree-spacer::before {
+  position: absolute;
+  top: 50%;
+  left: 11px;
+  width: 8px;
+  border-top: 1px solid var(--line-strong);
+  content: "";
+}
+
+.ai-data-tree-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .ai-multi-value-cell {
   position: relative;
   display: inline-flex;
@@ -5515,6 +5572,12 @@ button.ai-action-chip:hover {
   border-color: rgba(47, 125, 86, 0.24);
   background: var(--success-soft);
   color: var(--success);
+}
+
+.purchase-workbench-status[data-tone="accepting"] {
+  border-color: rgba(31, 118, 101, 0.24);
+  background: rgba(31, 118, 101, 0.1);
+  color: #1f7665;
 }
 
 .purchase-workbench-status[data-tone="done"] {

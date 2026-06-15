@@ -18,7 +18,10 @@ class MaterialInboundSupplierDeliveryFlowGuardTestCase(unittest.TestCase):
         self.assertIn('psdd.source_direct_delivery_id', content)
         self.assertIn("receive_mode != 'company_warehouse'", content)
         self.assertIn('委外直发送货明细不能生成本厂入库', content)
-        self.assertIn('arrival_confirmed_quantity - received_quantity - return_quantity', content)
+        self.assertIn(
+            'delivery_quantity - received_quantity - return_quantity - arrival_exception_quantity',
+            content,
+        )
 
 
 if __name__ == '__main__':

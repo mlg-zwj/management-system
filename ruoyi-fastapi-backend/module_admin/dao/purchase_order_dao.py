@@ -25,6 +25,7 @@ class PurchaseOrderDao:
         'delivery_quantity',
         'arrival_confirmed_quantity',
         'inbound_quantity',
+        'supplier_return_quantity',
         'factory_delivery_quantity',
         'factory_arrival_quantity',
         'factory_inbound_quantity',

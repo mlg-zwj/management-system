@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy import delete, func, or_, select, text, update
+from sqlalchemy import and_, delete, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -192,6 +192,59 @@ class PurchaseRequestDao:
         return [dict(row) for row in rows]
 
     @classmethod
+    async def get_unbootstrapped_design_upload_approval_request_list(
+        cls,
+        db: AsyncSession,
+        request_no: str | None = None,
+        applicant_name: str | None = None,
+        limit: int = 1000,
+    ) -> list[dict[str, Any]]:
+        existing_columns = await cls.get_existing_columns(db)
+        if not {'source_system', 'approval_status', 'workflow_instance_id'}.issubset(existing_columns):
+            return []
+
+        select_fields = (
+            'id',
+            'request_no',
+            'title',
+            'applicant_id',
+            'applicant_name',
+            'department',
+            'total_amount',
+            'expected_date',
+            'created_at',
+            'approval_status',
+            'workflow_instance_id',
+            'source_system',
+            'current_stage_code',
+            'remark',
+        )
+        select_columns = await cls._build_select_columns(db, select_fields)
+        conditions = [
+            PurchaseRequest.status == 0,
+            PurchaseRequest.is_deleted == 0,
+            PurchaseRequest.source_system == 'design_upload',
+            PurchaseRequest.workflow_instance_id.is_(None),
+            PurchaseRequest.approval_status.in_(('design_approved', 'pending')),
+        ]
+        if 'current_stage_code' in existing_columns:
+            conditions.append(PurchaseRequest.current_stage_code.in_(('split_group', 'approval_confirm')))
+        if request_no:
+            conditions.append(PurchaseRequest.request_no.like(f'%{request_no}%'))
+        if applicant_name:
+            conditions.append(PurchaseRequest.applicant_name.like(f'%{applicant_name}%'))
+
+        rows = (
+            await db.execute(
+                select(*select_columns)
+                .where(*conditions)
+                .order_by(PurchaseRequest.created_at.desc())
+                .limit(max(int(limit or 1000), 1))
+            )
+        ).mappings().all()
+        return [dict(row) for row in rows]
+
+    @classmethod
     async def get_purchase_request_list(
         cls, db: AsyncSession, query_object: PurchaseRequestPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:
@@ -252,6 +305,11 @@ class PurchaseRequestDao:
                 PurchaseRequest.status == query_object.status if query_object.status is not None else True,
                 PurchaseRequest.request_type.in_(sorted(request_types)) if request_types else True,
                 PurchaseRequest.applicant_id == query_object.applicant_id if query_object.applicant_id is not None else True,
+                ~and_(
+                    PurchaseRequest.source_system == 'design_upload',
+                    PurchaseRequest.approval_status == 'design_pending',
+                    PurchaseRequest.workflow_instance_id.is_(None),
+                ),
                 PurchaseRequest.is_deleted == 0,
             )
             .order_by(PurchaseRequest.id.desc())

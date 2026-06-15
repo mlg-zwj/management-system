@@ -549,8 +549,10 @@ const caiGouOrigin = computed(() => {
   }
 });
 let handoffTimer = null;
+const AGENT_DEFAULT_PORT = "19081";
+const AGENT_WEB_BASE_PATH = "/ai/agent";
 const agentBaseUrl = resolveAgentBaseUrl(import.meta.env.VITE_AGENT_WEB_URL);
-const pausedRoleResidentKeys = new Set(["warehouse", "warehouse_user", "warehouse-user"]);
+const pausedRoleResidentKeys = new Set();
 const agentOrigin = computed(() => {
   try {
     return new URL(agentBaseUrl).origin;
@@ -639,6 +641,21 @@ const roleResidentProfiles = {
     roleResident: "design_manager",
     roleLabel: "设计主管",
     roleTitle: "设计主管常驻会话",
+  },
+  "warehouse-user": {
+    roleResident: "warehouse_user",
+    roleLabel: "仓库人员",
+    roleTitle: "仓库人员常驻会话",
+  },
+  warehouse_user: {
+    roleResident: "warehouse_user",
+    roleLabel: "仓库人员",
+    roleTitle: "仓库人员常驻会话",
+  },
+  warehouse: {
+    roleResident: "warehouse_user",
+    roleLabel: "仓库人员",
+    roleTitle: "仓库人员常驻会话",
   },
   supplier: {
     roleResident: "supplier",
@@ -951,7 +968,7 @@ function resolveAgentBaseUrl(configuredUrl) {
   const fallbackUrl = buildDefaultAgentUrl();
   const rawUrl = String(configuredUrl || "").trim();
   if (rawUrl.startsWith("/") && typeof window !== "undefined" && window.location?.origin) {
-    return new URL(rawUrl, window.location.origin).toString().replace(/\/$/, "");
+    return normalizeAgentBasePath(new URL(rawUrl, window.location.origin)).toString().replace(/\/$/, "");
   }
   try {
     const url = new URL(rawUrl || fallbackUrl, fallbackUrl);
@@ -962,7 +979,7 @@ function resolveAgentBaseUrl(configuredUrl) {
     if (currentHost && isLoopbackHost(currentHost) && isLocalNetworkHost(url.hostname)) {
       url.hostname = currentHost;
     }
-    return url.toString().replace(/\/$/, "");
+    return normalizeAgentBasePath(url).toString().replace(/\/$/, "");
   } catch (error) {
     return fallbackUrl.replace(/\/$/, "");
   }
@@ -970,13 +987,22 @@ function resolveAgentBaseUrl(configuredUrl) {
 
 function buildDefaultAgentUrl() {
   if (typeof window === "undefined" || !window.location?.origin) {
-    return "http://127.0.0.1/ai/agent";
+    return `http://127.0.0.1:${AGENT_DEFAULT_PORT}${AGENT_WEB_BASE_PATH}`;
   }
-  const url = new URL(window.location.origin);
+  const url = new URL(AGENT_WEB_BASE_PATH, window.location.origin);
   url.pathname = "/ai/agent";
+
   url.search = "";
   url.hash = "";
   return url.toString();
+}
+
+function normalizeAgentBasePath(url) {
+  const normalizedPath = String(url.pathname || "").replace(/\/+$/, "");
+  if (!normalizedPath || normalizedPath === "/") {
+    url.pathname = AGENT_WEB_BASE_PATH;
+  }
+  return url;
 }
 
 function getCurrentBrowserHost() {

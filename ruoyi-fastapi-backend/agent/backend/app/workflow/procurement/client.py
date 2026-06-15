@@ -155,6 +155,25 @@ class ProcurementApiClient:
     def query_warehouse_inventory(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/api/ai/warehouse/query", json=payload)
 
+    def query_part_status(
+        self,
+        *,
+        mold_no: str,
+        part_no: str,
+        project_no: str | None = None,
+    ) -> dict[str, Any]:
+        return self._request(
+            "GET",
+            "/part-status/query",
+            params=_clean(
+                {
+                    "moldNo": mold_no,
+                    "partNo": part_no,
+                    "projectNo": project_no,
+                }
+            ),
+        )
+
     def list_procurement_suppliers(self, **params: Any) -> dict[str, Any]:
         return self._request("GET", "/api/ai/procurement/suppliers", params=_clean(params))
 
@@ -162,6 +181,34 @@ class ProcurementApiClient:
         """Read ERP current-user identity and permission context."""
 
         return self._request("GET", "/getInfo")
+
+    def get_user_auth_roles(self, user_id: int) -> dict[str, Any]:
+        return self._request("GET", f"/system/user/authRole/{user_id}")
+
+    def update_user_auth_roles(
+        self,
+        user_id: int,
+        role_ids: str | list[int] | tuple[int, ...],
+    ) -> dict[str, Any]:
+        role_ids_text = (
+            role_ids
+            if isinstance(role_ids, str)
+            else ",".join(str(item) for item in role_ids)
+        )
+        return self._request(
+            "PUT",
+            "/system/user/authRole",
+            params={"userId": user_id, "roleIds": role_ids_text},
+        )
+
+    def get_system_role(self, role_id: int) -> dict[str, Any]:
+        return self._request("GET", f"/system/role/{role_id}")
+
+    def get_role_menu_treeselect(self, role_id: int) -> dict[str, Any]:
+        return self._request("GET", f"/system/menu/roleMenuTreeselect/{role_id}")
+
+    def update_system_role(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._request("PUT", "/system/role", json=payload)
 
     def call_agent_procurement_endpoint(
         self,

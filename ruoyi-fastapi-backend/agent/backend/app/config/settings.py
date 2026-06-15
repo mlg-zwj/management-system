@@ -99,7 +99,7 @@ class Settings(BaseSettings):
         alias="PROCUREMENT_DEFAULT_QUOTE_TTL_HOURS",
     )
     procurement_default_acceptance_timeout_minutes: int = Field(
-        default=10,
+        default=30,
         alias="PROCUREMENT_DEFAULT_ACCEPTANCE_TIMEOUT_MINUTES",
     )
     procurement_worker_enabled: bool = Field(

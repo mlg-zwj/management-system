@@ -79,6 +79,7 @@ class DesignOrderItemDetailModel(BaseModel):
     purchase_quantity_after_deduction: float | None = Field(
         default=None, description="Purchase quantity after idle deduction"
     )
+    is_draft_item: bool = Field(default=False, description="Whether this item is still in design draft")
 
 
 class DesignOrderItemUpdateModel(BaseModel):
@@ -117,6 +118,8 @@ class DesignOrderDetailModel(BaseModel):
     current_stage_label: str | None = Field(default=None, description="Current stage label")
     approval_status: str | None = Field(default=None, description="Purchase approval status")
     can_design_approve: bool = Field(default=False, description="Whether design supervisor can confirm")
+    converted_request_id: int | None = Field(default=None, description="Converted purchase request ID")
+    converted_request_no: str | None = Field(default=None, description="Converted purchase request no")
     abnormal_flag: bool = Field(default=False, description="Whether abnormal")
     abnormal_reason: str | None = Field(default=None, description="Abnormal reason")
     created_at: datetime | None = Field(default=None, description="Created at")

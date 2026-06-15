@@ -139,27 +139,53 @@ async def approve_design_order(
 
 
 @design_order_controller.post(
-    "/{request_id}/reject",
-    summary="设计主管驳回设计订单",
+    "/draft/{draft_id}/item/{seq}/scrap-decision",
+    summary="保存设计草稿明细闲置料决策",
     response_model=DataResponseModel[dict],
 )
-@Log(title="设计订单驳回", business_type=BusinessType.UPDATE)
-async def reject_design_order(
+@Log(title="设计草稿闲置料决策", business_type=BusinessType.UPDATE)
+async def save_design_order_draft_scrap_decision(
     request: Request,
-    request_id: int,
-    model: DesignOrderRejectModel,
+    draft_id: int,
+    seq: int,
+    model: DesignOrderItemScrapDecisionModel,
     query_db: Annotated[AsyncSession, DBSessionDependency()],
     current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
 ) -> Response:
     _ensure_design_order_approve_auth(current_user)
-    result = await DesignOrderService.reject_design_order_services(
+    result = await DesignOrderService.save_draft_scrap_decision_services(
         query_db,
-        request_id,
+        draft_id,
+        seq,
+        model,
         current_user.user.user_id if current_user and current_user.user else None,
-        model.comment,
     )
-    logger.info("设计订单驳回成功")
-    return ResponseUtil.success(data=result, msg="已驳回")
+    logger.info("保存设计草稿明细闲置料决策成功")
+    return ResponseUtil.success(data=result, msg="保存成功")
+
+
+@design_order_controller.post(
+    "/draft/{draft_id}/item/{seq}/scrap-release",
+    summary="释放设计草稿明细闲置料占用",
+    response_model=DataResponseModel[dict],
+)
+@Log(title="设计草稿闲置料释放", business_type=BusinessType.UPDATE)
+async def release_design_order_draft_scrap_decision(
+    request: Request,
+    draft_id: int,
+    seq: int,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    _ensure_design_order_approve_auth(current_user)
+    result = await DesignOrderService.release_draft_scrap_decision_services(
+        query_db,
+        draft_id,
+        seq,
+        current_user.user.user_id if current_user and current_user.user else None,
+    )
+    logger.info("释放设计草稿明细闲置料占用成功")
+    return ResponseUtil.success(data=result, msg="释放成功")
 
 
 @design_order_controller.post(

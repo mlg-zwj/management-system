@@ -122,6 +122,7 @@ const queryParams = ref({
 });
 
 const exceptionTypeOptions = [
+  { label: "发货单修改", value: "delivery_modify" },
   { label: "数量不符", value: "quantity_mismatch" },
   { label: "包装破损", value: "package_damage" },
   { label: "材质问题", value: "material_issue" },

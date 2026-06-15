@@ -116,6 +116,36 @@ class PurchaseOrderServiceTestCase(unittest.TestCase):
 
 
 class PurchaseOrderServiceAsyncTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_sync_order_execution_snapshot_updates_persisted_status(self):
+        db = SimpleNamespace()
+
+        with (
+            patch(
+                'module_admin.service.purchase_order_service.PurchaseOrderService._load_order_execution_snapshot_map',
+                AsyncMock(
+                    return_value={
+                        42: {
+                            'ordered_quantity': 10,
+                            'delivery_quantity': 6,
+                            'arrival_confirmed_quantity': 0,
+                            'inbound_quantity': 0,
+                        }
+                    }
+                ),
+            ),
+            patch(
+                'module_admin.service.purchase_order_service.PurchaseOrderDao.get_purchase_order_by_id',
+                AsyncMock(return_value={'id': 42, 'status': 2, 'supplier_confirm_status': 1}),
+            ),
+            patch(
+                'module_admin.service.purchase_order_service.PurchaseOrderDao.edit_purchase_order_dao',
+                AsyncMock(),
+            ) as edit_order,
+        ):
+            result = await PurchaseOrderService.sync_order_execution_snapshot_services(db, [42, 42])
+
+        self.assertEqual(result[42]['delivery_quantity'], 6)
+        edit_order.assert_awaited_once_with(db, {'id': 42, 'status': 1})
     async def test_generate_order_no_locks_postgresql_daily_prefix_before_incrementing(self):
         class _FakeResult:
             def __init__(self, value=None):

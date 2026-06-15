@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from exceptions.exception import ServiceException
 from module_admin.entity.do.design_upload_session_do import DesignUploadSession
+from module_admin.entity.do.design_order_draft_do import DesignOrderDraft
 from module_admin.entity.do.material_density_do import MaterialDensity
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
 from module_admin.entity.do.purchase_request_do import PurchaseRequest
@@ -158,7 +159,8 @@ class DesignUploadParseService:
         if db is not None and mold_code and preview_rows:
             duplicate_context = await cls._get_duplicate_upload_context(db, sheet_type, mold_code, preview_rows)
             if duplicate_context.get("isDuplicate"):
-                errors.append(f"duplicate upload: {duplicate_context.get('requestNo')}")
+                duplicate_no = str(duplicate_context.get("requestNo") or "").strip()
+                errors.append(f"duplicate upload: {duplicate_no}" if duplicate_no else "duplicate upload")
 
         total_quantity = cls._calculate_total_quantity(preview_rows)
         line_count = cls._calculate_line_count(preview_rows)
@@ -893,6 +895,35 @@ class DesignUploadParseService:
         if db is None or execute is None or type(execute).__name__ == "AsyncMock":
             return {"isDuplicate": False, "requestNo": None}
         current_fingerprint = cls._build_upload_fingerprint(sheet_type, mold_code, preview_rows)
+        draft_rows = (
+            await execute(
+                select(
+                    DesignOrderDraft.id,
+                    DesignOrderDraft.draft_no,
+                    DesignOrderDraft.converted_request_no,
+                    DesignOrderDraft.mold_code,
+                    DesignOrderDraft.parsed_payload_json,
+                )
+                .where(
+                    DesignOrderDraft.is_deleted == 0,
+                    DesignOrderDraft.sheet_type == sheet_type,
+                    DesignOrderDraft.status.in_(["pending", "approved", "converted"]),
+                )
+                .order_by(DesignOrderDraft.id.desc())
+            )
+        ).all()
+        for draft_row in draft_rows:
+            try:
+                historical_rows = json.loads(getattr(draft_row, "parsed_payload_json", "") or "[]")
+            except (TypeError, ValueError, json.JSONDecodeError):
+                historical_rows = []
+            if not isinstance(historical_rows, list):
+                continue
+            historical_mold_code = cls._normalize_text(getattr(draft_row, "mold_code", None) or mold_code or "")
+            if current_fingerprint == cls._build_upload_fingerprint(sheet_type, historical_mold_code, historical_rows):
+                request_no = getattr(draft_row, "converted_request_no", None) or getattr(draft_row, "draft_no", None)
+                return {"isDuplicate": True, "requestNo": request_no}
+
         request_rows = (
             await execute(
                 select(PurchaseRequest.id, PurchaseRequest.request_no)

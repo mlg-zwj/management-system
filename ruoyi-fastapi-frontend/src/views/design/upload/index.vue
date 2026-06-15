@@ -183,10 +183,10 @@ async function handleConfirmImport(card) {
     });
     const data = response.data || response;
     updateCard(card.sessionId, {
-      requestNo: data.requestNo ?? data.request_no ?? "",
-      statusText: "已导入请购",
+      requestNo: data.draftNo ?? data.draft_no ?? data.requestNo ?? data.request_no ?? "",
+      statusText: "已提交设计审批",
     });
-    ElMessage.success(data.message || "导入成功");
+    ElMessage.success(data.message || "已提交设计审批");
   } catch {
     // request interceptor shows the backend business error.
   }

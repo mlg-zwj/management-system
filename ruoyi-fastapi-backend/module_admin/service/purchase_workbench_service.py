@@ -1205,6 +1205,8 @@ class PurchaseWorkbenchService:
         for group in grouped.values():
             group['request_ids'] = sorted(group['request_ids'])
             group['request_nos'] = sorted(group['request_nos'])
+            group['request_id'] = group['request_ids'][0] if group['request_ids'] else None
+            group['request_no'] = group['request_nos'][0] if group['request_nos'] else None
             group['request_expected_dates'] = sorted(group['request_expected_dates'])
             group['match_rule_ids'] = sorted(int(item) for item in group['match_rule_ids'] if item is not None)
             group['candidate_supplier_names'] = []
@@ -1263,7 +1265,12 @@ class PurchaseWorkbenchService:
             return candidate_payloads_by_group_id
         for group, persisted_group in zip(groups, persisted_groups):
             group_id = int(persisted_group['id']) if isinstance(persisted_group, dict) else int(persisted_group.id)
-            group_for_builder = {**group, 'id': group_id, 'request_id': int(request_id)}
+            request_id = (
+                group.get('request_id')
+                or (group.get('request_ids') or [None])[0]
+                or (persisted_group.get('request_id') if isinstance(persisted_group, dict) else getattr(persisted_group, 'request_id', None))
+            )
+            group_for_builder = {**group, 'id': group_id, 'request_id': request_id}
             await PurchaseRequestSupplierCandidateDao.delete_group_candidates_by_split_group_id(db, group_id)
             payloads = await PurchaseGroupSupplierCandidateService.build_payloads(
                 db,
@@ -2326,6 +2333,7 @@ class PurchaseWorkbenchService:
         assignments: list[PurchaseWorkbenchGroupAssignmentModel] | list[dict] | None = None,
         operator_id: int | None = None,
         operator_name: str | None = None,
+        auto_route: bool = True,
     ) -> PurchaseDecisionSplitSubmitResultModel:
         detail_rows = await cls._load_request_detail_rows(db, include_all_statuses=True)
         scoped_rows = [row for row in detail_rows if int(row.get('request_id') or 0) == int(request_id)]
@@ -2371,14 +2379,17 @@ class PurchaseWorkbenchService:
         if not isinstance(candidate_payloads_by_group_id, dict):
             candidate_payloads_by_group_id = {}
         await db.commit()
-        auto_route_results = await cls._auto_route_confirmed_split_groups(
-            db,
-            groups=final_groups,
-            persisted_groups=persisted_groups,
-            candidate_payloads_by_group_id=candidate_payloads_by_group_id or {},
-            operator_id=operator_id,
-            operator_name=operator_name,
-        )
+        auto_route_results = []
+        if auto_route:
+            # Agent 会在后续流程中路由/派单；ERP 页面默认仍保持一键拆单自动路由。
+            auto_route_results = await cls._auto_route_confirmed_split_groups(
+                db,
+                groups=final_groups,
+                persisted_groups=persisted_groups,
+                candidate_payloads_by_group_id=candidate_payloads_by_group_id or {},
+                operator_id=operator_id,
+                operator_name=operator_name,
+            )
         return PurchaseDecisionSplitSubmitResultModel(
             request_id=int(request_id),
             group_count=len(persisted_groups),

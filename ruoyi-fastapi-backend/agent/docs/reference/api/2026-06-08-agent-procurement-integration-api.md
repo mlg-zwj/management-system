@@ -83,7 +83,7 @@ Content-Type: application/json
 | `externalOrderId` | 否 | ERP 内部订单 ID |
 | `requestNo` | 否 | 来源请购单号 |
 | `quoteTtlHours` | 否 | 询价窗口，默认 24 小时 |
-| `replyTimeoutMinutes` | 否 | 正式接单超时，默认 10 分钟 |
+| `replyTimeoutMinutes` | 否 | 正式接单超时，默认 30 分钟 |
 | `details` | 否 | 订单明细 |
 | `suppliers` | 是 | ERP 提供的询价候选供应商列表；询价阶段不要求已有报价后排序 |
 

@@ -4,6 +4,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -157,6 +158,30 @@ class ScrapInventoryService:
         return [ScrapInventoryFlowModel.model_validate(row) for row in result]
 
     @classmethod
+    async def _resolve_batch_material_mark(cls, db: AsyncSession, batch) -> str | None:
+        batch_material_mark = cls._clean_text(getattr(batch, 'material_mark', None))
+        if batch_material_mark:
+            return batch_material_mark
+
+        inbound_detail_id = getattr(batch, 'inbound_detail_id', None)
+        if inbound_detail_id is None:
+            return None
+
+        from module_admin.entity.do.material_inbound_detail_do import MaterialInboundDetail
+        from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
+
+        material_mark = (
+            await db.execute(
+                select(PurchaseOrderDetail.material_mark)
+                .select_from(MaterialInboundDetail)
+                .outerjoin(PurchaseOrderDetail, PurchaseOrderDetail.id == MaterialInboundDetail.order_detail_id)
+                .where(MaterialInboundDetail.id == int(inbound_detail_id))
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        return cls._clean_text(material_mark) or None
+
+    @classmethod
     async def add_services(cls, db: AsyncSession, model: ScrapInventorySaveModel, user_id: int | None) -> ScrapInventory:
         material_category = cls.normalize_material_category(model.material_category, model.scrap_category)
         scrap_category = cls.normalize_scrap_category(model.scrap_category, material_category)
@@ -217,6 +242,7 @@ class ScrapInventoryService:
         user_id: int | None,
         *,
         commit: bool = True,
+        skip_unassigned_check: bool = False,
     ) -> ScrapInventoryModel:
         from module_admin.service.bom_service import BomService
         from module_admin.service.material_batch_service import MaterialBatchService
@@ -249,7 +275,11 @@ class ScrapInventoryService:
             if getattr(batch, 'unassigned_quantity', None) is not None
             else None
         )
-        if raw_unassigned_quantity is not None and transfer_quantity > raw_unassigned_quantity:
+        if (
+            raw_unassigned_quantity is not None
+            and not skip_unassigned_check
+            and transfer_quantity > raw_unassigned_quantity
+        ):
             raise ServiceException(message=f'转闲置数量不能超过当前未分配数量{raw_unassigned_quantity:g}')
 
         material_category = cls.normalize_material_category(getattr(batch, 'material_category', None), None)
@@ -275,6 +305,7 @@ class ScrapInventoryService:
 
         target_warehouse = cls._clean_text(model.warehouse) or cls._clean_text(getattr(batch, 'warehouse', None)) or None
         target_location = cls._clean_text(model.location) or cls._clean_text(getattr(batch, 'location', None)) or None
+        material_mark = await cls._resolve_batch_material_mark(db, batch)
 
         scrap_entity = ScrapInventory(
             scrap_no=await cls.generate_scrap_no(db, scrap_category),
@@ -283,7 +314,7 @@ class ScrapInventoryService:
             material_id=getattr(batch, 'material_id', None),
             material_no=cls._clean_text(getattr(batch, 'material_no', None)) or None,
             material_name=material_name,
-            material_mark=cls._clean_text(getattr(batch, 'material_name', None)) or None,
+            material_mark=material_mark,
             specification=cls._clean_text(getattr(batch, 'specification', None)) or None,
             length=getattr(batch, 'length', None),
             width=getattr(batch, 'width', None),

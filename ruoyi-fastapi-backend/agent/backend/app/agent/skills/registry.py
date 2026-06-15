@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.app.agent.role_profiles import (
+    ALWAYS_AVAILABLE_QUERY_SKILLS,
     filtered_skill_tools,
     role_profile_for_key,
     role_profile_payload,
@@ -193,47 +194,111 @@ PROCUREMENT_ACTION_TOOL: dict[str, Any] = {
     },
 }
 
-WAREHOUSE_MOLD_QUERY_TOOL: dict[str, Any] = {
+WAREHOUSE_QUERY_TOOL: dict[str, Any] = {
     "type": "function",
     "function": {
-        "name": "warehouse_mold_query",
-        "description": "查询指定业务仓库中存在的全部模具号。只读，必须使用 ERP 当前登录 token。",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "warehouseName": {
-                    "type": "string",
-                    "enum": ["物料库", "半成品库", "成品库", "闲置库", "车间临时库"],
-                    "description": "用户指定的仓库名称。",
-                }
-            },
-            "required": ["warehouseName"],
-        },
-    },
-}
-
-WAREHOUSE_PART_QUERY_TOOL: dict[str, Any] = {
-    "type": "function",
-    "function": {
-        "name": "warehouse_part_query",
+        "name": "warehouse_query",
         "description": (
-            "查询指定仓库、指定模具号下的全部零件信息。闲置库查询不要求模具号，"
-            "直接返回闲置库全部零件。只读，必须使用 ERP 当前登录 token。"
+            "\u53ea\u8bfb\u67e5\u8be2 ERP \u4ed3\u5e93\u5e93\u5b58\u3002\u7528 intent \u7edf\u4e00\u8868\u8fbe\uff1a\u67e5\u4ed3\u5e93\u5217\u8868\u3001\u67e5\u67d0\u4ed3\u5e93\u6a21\u5177\u53f7\u3001"
+            "\u67e5\u67d0\u4ed3\u5e93\u67d0\u6a21\u5177\u96f6\u4ef6\u660e\u7ec6\uff0c\u6216\u6309\u6a21\u5177\u53f7\u53cd\u67e5\u5b58\u5728\u7684\u4ed3\u5e93\u3002"
         ),
         "parameters": {
             "type": "object",
             "properties": {
+                "intent": {
+                    "type": "string",
+                    "enum": ["list_warehouses", "list_molds", "list_parts", "find_mold_warehouses"],
+                    "description": "\u67e5\u8be2\u610f\u56fe\u3002",
+                },
                 "warehouseName": {
                     "type": "string",
-                    "enum": ["物料库", "半成品库", "成品库", "闲置库", "车间临时库"],
-                    "description": "用户指定的仓库名称。",
+                    "enum": ["\u7269\u6599\u5e93", "\u534a\u6210\u54c1\u5e93", "\u6210\u54c1\u5e93", "\u95f2\u7f6e\u5e93", "\u8f66\u95f4\u4e34\u65f6\u5e93"],
+                    "description": "\u7528\u6237\u6307\u5b9a\u7684\u4ed3\u5e93\u540d\u79f0\uff1blist_warehouses \u548c find_mold_warehouses \u53ef\u4f20\u7a7a\u3002",
                 },
                 "moldNo": {
                     "type": "string",
-                    "description": "模具号；闲置库可以传空字符串。",
+                    "description": "\u6a21\u5177\u53f7\u3002list_parts \u4e00\u822c\u9700\u8981\uff1b\u95f2\u7f6e\u5e93\u53ef\u4e3a\u7a7a\u3002",
+                },
+                "question": {
+                    "type": "string",
+                    "description": "\u7528\u6237\u539f\u59cb\u95ee\u9898\uff0c\u53ef\u4f20\u7a7a\u3002",
                 },
             },
-            "required": ["warehouseName", "moldNo"],
+            "required": ["intent"],
+        },
+    },
+}
+
+ACCOUNT_PERMISSION_QUERY_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "account_permission_query",
+        "description": (
+            "\u8bfb\u53d6\u5f53\u524d ERP \u767b\u5f55\u8d26\u53f7\u7684\u89d2\u8272\u3001\u83dc\u5355\u548c\u6743\u9650\uff0c\u7528\u4e8e\u8bca\u65ad\u529f\u80fd\u4e3a\u4ec0\u4e48\u53ef\u7528\u6216\u4e0d\u53ef\u7528\u3002"
+            "\u9700\u8981\u4fee\u6539 ERP \u6743\u9650\u65f6\uff0c\u53ea\u751f\u6210\u5f85\u786e\u8ba4\u7684\u89d2\u8272/\u83dc\u5355\u53d8\u66f4\u9884\u89c8\uff0c\u4e0d\u76f4\u63a5\u5199\u5165\u3002"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "intent": {
+                    "type": "string",
+                    "enum": ["diagnose", "assign_user_roles", "update_role_menus"],
+                    "description": "diagnose \u53ea\u8bca\u65ad\uff1b\u53e6\u5916\u4e24\u79cd\u53ea\u751f\u6210\u786e\u8ba4\u5361\u7247\u3002",
+                },
+                "targetUserId": {
+                    "type": "integer",
+                    "description": "\u8981\u8c03\u6574\u89d2\u8272\u7684 ERP \u7528\u6237 ID\u3002",
+                },
+                "roleIds": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "description": "\u786e\u8ba4\u540e\u5e94\u4fdd\u6301\u7684\u5b8c\u6574\u89d2\u8272 ID \u5217\u8868\u3002",
+                },
+                "roleId": {
+                    "type": "integer",
+                    "description": "\u8981\u8c03\u6574\u83dc\u5355\u6743\u9650\u7684\u89d2\u8272 ID\u3002",
+                },
+                "menuIds": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "description": "\u786e\u8ba4\u540e\u5e94\u4fdd\u6301\u7684\u5b8c\u6574\u83dc\u5355 ID \u5217\u8868\u3002",
+                },
+                "question": {
+                    "type": "string",
+                    "description": "\u7528\u6237\u539f\u59cb\u95ee\u9898\uff0c\u7528\u4e8e\u8bca\u65ad\u6587\u6848\u3002",
+                },
+            },
+            "required": ["intent"],
+        },
+    },
+}
+
+PART_STATUS_QUERY_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "part_status_query",
+        "description": (
+            "只读查询 ERP 零件状态页面。用于用户询问某个模具号、零件号对应零件的当前状态、"
+            "进度、是否入库、是否发货、是否待开工等。必须同时提供模具号和零件号。"
+            "例如“M250238-P4 U2-13零件状态”中 moldNo 是 M250238-P4，partNo 是 U2-13。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "moldNo": {
+                    "type": "string",
+                    "description": "模具号，例如 M250238-P4。",
+                },
+                "partNo": {
+                    "type": "string",
+                    "description": "零件号，例如 UB-08、U2-13、A1-02。",
+                },
+                "projectNo": {
+                    "type": "string",
+                    "description": "项目号，可选；用户未提供时传空字符串。",
+                },
+            },
+            "required": ["moldNo", "partNo"],
         },
     },
 }
@@ -353,6 +418,8 @@ SKILL_DOC_PATHS = (
     SKILLS_DIR / "outsource_exception.md",
     SKILLS_DIR / "procurement_action.md",
     SKILLS_DIR / "warehouse_query.md",
+    SKILLS_DIR / "part_status_query.md",
+    SKILLS_DIR / "account_permission_query.md",
     SKILLS_DIR / "scheduling_query.md",
     SKILLS_DIR / "scheduling_action.md",
 )
@@ -363,8 +430,9 @@ SKILL_DOC_PATH_BY_SKILL = {
     "outsource_followup": SKILLS_DIR / "outsource_followup.md",
     "outsource_exception": SKILLS_DIR / "outsource_exception.md",
     "procurement_action": SKILLS_DIR / "procurement_action.md",
-    "warehouse_mold_query": SKILLS_DIR / "warehouse_query.md",
-    "warehouse_part_query": SKILLS_DIR / "warehouse_query.md",
+    "warehouse_query": SKILLS_DIR / "warehouse_query.md",
+    "part_status_query": SKILLS_DIR / "part_status_query.md",
+    "account_permission_query": SKILLS_DIR / "account_permission_query.md",
     "scheduling_query": SKILLS_DIR / "scheduling_query.md",
     "scheduling_action": SKILLS_DIR / "scheduling_action.md",
 }
@@ -375,8 +443,9 @@ SKILL_TOOLS = (
     OUTSOURCE_FOLLOWUP_TOOL,
     OUTSOURCE_EXCEPTION_TOOL,
     PROCUREMENT_ACTION_TOOL,
-    WAREHOUSE_MOLD_QUERY_TOOL,
-    WAREHOUSE_PART_QUERY_TOOL,
+    WAREHOUSE_QUERY_TOOL,
+    PART_STATUS_QUERY_TOOL,
+    ACCOUNT_PERMISSION_QUERY_TOOL,
     SCHEDULING_QUERY_TOOL,
     SCHEDULING_ACTION_TOOL,
 )
@@ -393,7 +462,7 @@ def _base_skill_router_system_prompt() -> str:
 def _skill_router_system_prompt_for_profile(profile: Any) -> str:
     paths: list[Path] = []
     seen: set[Path] = set()
-    allowed_skills = getattr(profile, "allowed_skills", frozenset())
+    allowed_skills = getattr(profile, "allowed_skills", frozenset()) | ALWAYS_AVAILABLE_QUERY_SKILLS
     for skill_name in sorted(str(item) for item in allowed_skills):
         base_name = "procurement_action" if skill_name.startswith("procurement_action.") else skill_name
         base_name = "outsource_action" if skill_name.startswith("outsource_action.") else base_name

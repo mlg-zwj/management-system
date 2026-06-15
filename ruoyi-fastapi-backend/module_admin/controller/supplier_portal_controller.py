@@ -17,6 +17,8 @@ from module_admin.entity.vo.purchase_supplier_delivery_vo import (
     PurchaseSupplierDeliveryModel,
     PurchaseSupplierDeliveryExceptionModel,
     PurchaseSupplierDeliveryExceptionPageQueryModel,
+    PurchaseSupplierDeliveryModifyActionModel,
+    PurchaseSupplierDeliveryModifyRequestModel,
     PurchaseSupplierDeliveryPageQueryModel,
     PurchaseSupplierDeliveryUpdateModel,
     SupplierDeliveryAvailableDetailQueryModel,
@@ -248,6 +250,79 @@ async def add_supplier_delivery(
     )
     logger.info('Supplier created delivery successfully')
     return ResponseUtil.success(msg='发货成功')
+
+
+@supplier_portal_controller.get(
+    '/delivery/modify-request/{request_id}',
+    summary='Supplier delivery modify request detail',
+    response_model=DynamicResponseModel[PurchaseSupplierDeliveryModifyRequestModel],
+    dependencies=[UserInterfaceAuthDependency('supplier:delivery:query')],
+)
+async def get_supplier_delivery_modify_request(
+    request: Request,
+    request_id: Annotated[int, Path(description='Modify request ID')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await PurchaseSupplierDeliveryService.get_supplier_delivery_modify_request_services(
+        query_db,
+        request_id,
+        _current_partner_id(current_user),
+    )
+    logger.info('Get supplier delivery modify request successfully')
+    return ResponseUtil.success(data=result)
+
+
+@supplier_portal_controller.put(
+    '/delivery/modify-request/{request_id}/confirm',
+    summary='Supplier confirms delivery modify request',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('supplier:delivery:edit')],
+)
+@Log(title='Supplier Delivery Modify Request', business_type=BusinessType.UPDATE)
+async def confirm_supplier_delivery_modify_request(
+    request: Request,
+    request_id: Annotated[int, Path(description='Modify request ID')],
+    payload: PurchaseSupplierDeliveryModifyActionModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    await PurchaseSupplierDeliveryService.confirm_delivery_modify_request_services(
+        query_db,
+        request_id,
+        _current_partner_id(current_user),
+        payload,
+        current_user.user.user_id,
+        current_user.user.nick_name or current_user.user.user_name,
+    )
+    logger.info('Supplier confirmed delivery modify request successfully')
+    return ResponseUtil.success(msg='已确认发货单修改')
+
+
+@supplier_portal_controller.put(
+    '/delivery/modify-request/{request_id}/reject',
+    summary='Supplier rejects delivery modify request',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('supplier:delivery:edit')],
+)
+@Log(title='Supplier Delivery Modify Request', business_type=BusinessType.UPDATE)
+async def reject_supplier_delivery_modify_request(
+    request: Request,
+    request_id: Annotated[int, Path(description='Modify request ID')],
+    payload: PurchaseSupplierDeliveryModifyActionModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    await PurchaseSupplierDeliveryService.reject_delivery_modify_request_services(
+        query_db,
+        request_id,
+        _current_partner_id(current_user),
+        payload,
+        current_user.user.user_id,
+        current_user.user.nick_name or current_user.user.user_name,
+    )
+    logger.info('Supplier rejected delivery modify request successfully')
+    return ResponseUtil.success(msg='已驳回发货单修改')
 
 
 @supplier_portal_controller.get(

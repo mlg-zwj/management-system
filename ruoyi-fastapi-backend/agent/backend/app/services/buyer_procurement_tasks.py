@@ -17,7 +17,10 @@ from backend.app.config.settings import Settings, get_settings
 from backend.app.db.models.user import User
 from backend.app.events import StandardEvent
 from backend.app.services.event_store import EventStore
-from backend.app.services.procurement_orders import ProcurementOrderService
+from backend.app.services.procurement_orders import (
+    PRICED_REPLY_TIMEOUT_MINUTES,
+    ProcurementOrderService,
+)
 from backend.app.services.session_state import SessionStateService
 from backend.app.workflow.procurement.client import ProcurementApiClient, ProcurementApiError
 
@@ -282,7 +285,7 @@ class BuyerProcurementTaskService:
                 ),
                 "replyTimeoutMinutes": _positive_int(
                     group.get("replyTimeoutMinutes") or payload.get("replyTimeoutMinutes"),
-                    _positive_int(task.get("replyTimeoutMinutes"), 10),
+                    _positive_int(task.get("replyTimeoutMinutes"), PRICED_REPLY_TIMEOUT_MINUTES),
                 ),
                 "details": details,
                 "suppliers": suppliers,
@@ -465,11 +468,11 @@ class BuyerProcurementTaskService:
         client = self._erp_client_factory(base_url, token, ERP_SPLIT_TIMEOUT_SECONDS)
         split_detail: dict[str, Any] | None = None
         assignments: list[dict[str, Any]] = []
-        confirm_payload: dict[str, Any] = {"requestId": request_id, "assignments": assignments}
+        confirm_payload: dict[str, Any] = {"requestId": request_id, "assignments": assignments, "autoRoute": False}
         try:
             split_detail = await asyncio.to_thread(client.get_split_detail, request_id)
             assignments = _erp_split_assignments(split_detail, groups)
-            confirm_payload = {"requestId": request_id, "assignments": assignments}
+            confirm_payload = {"requestId": request_id, "assignments": assignments, "autoRoute": False}
             split_result = await asyncio.to_thread(client.confirm_split, confirm_payload)
         except ProcurementApiError as exc:
             if _is_no_split_detail_error(exc.message):
@@ -583,7 +586,7 @@ class BuyerProcurementTaskService:
         return {
             "requestId": recovered_request_id,
             "detail": split_detail,
-            "payload": {"requestId": recovered_request_id, "assignments": assignments},
+            "payload": {"requestId": recovered_request_id, "assignments": assignments, "autoRoute": False},
             "result": split_result,
             "summary": _erp_split_summary(
                 request_id=recovered_request_id,
@@ -1139,10 +1142,10 @@ def _inquiry_groups_from_erp_split(
                 else _positive_int(task.get("quoteTtlHours"), 24),
                 "replyTimeoutMinutes": _positive_int(
                     requested_groups[0].get("replyTimeoutMinutes"),
-                    _positive_int(task.get("replyTimeoutMinutes"), 10),
+                    _positive_int(task.get("replyTimeoutMinutes"), PRICED_REPLY_TIMEOUT_MINUTES),
                 )
                 if requested_groups
-                else _positive_int(task.get("replyTimeoutMinutes"), 10),
+                else _positive_int(task.get("replyTimeoutMinutes"), PRICED_REPLY_TIMEOUT_MINUTES),
                 "erpSplitGroupId": _first_non_empty(result_group, "groupId", "group_id"),
                 "erpSplitGroupNo": group_no,
             }
@@ -1800,7 +1803,7 @@ def _priced_group_local_order_payload(
         "buyerUserId": buyer_user_id,
         "replyTimeoutMinutes": _positive_int(
             group.get("replyTimeoutMinutes") or publish_payload.get("replyTimeoutMinutes"),
-            _positive_int(task.get("replyTimeoutMinutes"), 10),
+            _positive_int(task.get("replyTimeoutMinutes"), PRICED_REPLY_TIMEOUT_MINUTES),
         ),
         "details": _group_details(group, task),
         "suppliers": [{**supplier, "priorityIndex": 1, "rank": 1}],

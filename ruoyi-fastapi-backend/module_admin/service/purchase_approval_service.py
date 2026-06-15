@@ -9,6 +9,7 @@ from module_admin.dao.user_dao import UserDao
 from module_admin.entity.do.workflow_do import TodoTask
 from module_admin.entity.vo.purchase_approval_vo import PurchaseApprovalActionModel, PurchaseApprovalTodoQueryModel
 from module_admin.entity.vo.workflow_vo import ApproveModel, StartProcessModel, TodoTaskPageQueryModel
+from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
 from module_admin.service.workflow_service import WorkflowService
 from utils.page_util import PageUtil
 
@@ -165,6 +166,112 @@ class PurchaseApprovalService:
         return filtered_rows
 
     @classmethod
+    async def _bootstrap_purchase_approval_workflow(
+        cls,
+        db,
+        request_row,
+        *,
+        fallback_user_id: int | None = None,
+        fallback_user_name: str | None = None,
+        create_fallback_admin_task: bool = False,
+    ):
+        request_id = int(cls._value(request_row, 'id') or 0)
+        if request_id <= 0:
+            return None
+
+        instance = await WorkflowDao.get_process_instance_by_business(db, 'purchase_request', request_id)
+        if not instance:
+            start_data = StartProcessModel(
+                process_code='purchase_request_approval',
+                business_type='purchase_request',
+                business_id=request_id,
+                business_no=cls._value(request_row, 'request_no'),
+                title=cls._value(request_row, 'title') or f"采购申请审批-{cls._value(request_row, 'request_no')}",
+            )
+            applicant_id = int(cls._value(request_row, 'applicant_id') or fallback_user_id or 0)
+            applicant_name = cls._value(request_row, 'applicant_name') or fallback_user_name or str(applicant_id or '系统')
+            instance = await WorkflowService.start_process_services(
+                db,
+                start_data,
+                applicant_id,
+                applicant_name,
+            )
+
+        update_payload = {
+            'id': request_id,
+            'workflow_instance_id': cls._value(instance, 'id'),
+            'approval_status': 'pending',
+            'approval_comment': None,
+            'last_approval_time': None,
+        }
+        if cls._value(request_row, 'source_system') == 'design_upload':
+            update_payload.update(
+                {
+                    'current_stage_code': 'approval_confirm',
+                    'stage_snapshot': UnifiedProcurementFlowService._build_snapshot(
+                        {'upload_import'},
+                        'approval_confirm',
+                    ),
+                }
+            )
+        await PurchaseRequestDao.edit_purchase_request_dao(db, update_payload)
+
+        pending_tasks = await WorkflowDao.get_pending_tasks_by_instance(db, int(cls._value(instance, 'id') or 0))
+        if not pending_tasks and create_fallback_admin_task and fallback_user_id:
+            admin_user = await UserDao.get_user_basic_by_id(db, int(fallback_user_id))
+            if admin_user and getattr(instance, 'current_node_id', None):
+                fallback_task = TodoTask(
+                    instance_id=instance.id,
+                    node_id=int(getattr(instance, 'current_node_id')),
+                    node_name=getattr(instance, 'current_node_name', None) or cls.LEGACY_NODE_NAME,
+                    business_type=getattr(instance, 'business_type', 'purchase_request'),
+                    business_id=int(getattr(instance, 'business_id', 0) or 0),
+                    business_no=getattr(instance, 'business_no', None),
+                    title=getattr(instance, 'title', None),
+                    assignee_id=int(fallback_user_id),
+                    assignee_name=getattr(admin_user, 'user_name', None) or str(fallback_user_id),
+                    status='pending',
+                )
+                await WorkflowDao.add_todo_task(db, fallback_task)
+        return instance
+
+    @classmethod
+    async def _bootstrap_unbootstrapped_design_upload_approval_requests(
+        cls,
+        db,
+        query: PurchaseApprovalTodoQueryModel,
+        user_id: int,
+        is_admin: bool,
+    ) -> bool:
+        if not hasattr(db, 'execute'):
+            return False
+        rows = await PurchaseRequestDao.get_unbootstrapped_design_upload_approval_request_list(
+            db,
+            request_no=query.request_no,
+            applicant_name=query.applicant_name,
+            limit=max(int(query.page_size or 10), 1000),
+        )
+        if not rows:
+            return False
+
+        user_name = str(user_id)
+        if is_admin:
+            admin_user = await UserDao.get_user_basic_by_id(db, int(user_id))
+            if admin_user:
+                user_name = getattr(admin_user, 'user_name', None) or user_name
+
+        for row in rows:
+            await cls._bootstrap_purchase_approval_workflow(
+                db,
+                row,
+                fallback_user_id=user_id if is_admin else None,
+                fallback_user_name=user_name if is_admin else None,
+                create_fallback_admin_task=is_admin,
+            )
+        await db.commit()
+        return True
+
+    @classmethod
     async def _resolve_task_id_for_action(
         cls,
         db,
@@ -242,6 +349,8 @@ class PurchaseApprovalService:
 
     @classmethod
     async def get_todo_list_services(cls, db, query: PurchaseApprovalTodoQueryModel, user_id: int, is_admin: bool = False):
+        await cls._bootstrap_unbootstrapped_design_upload_approval_requests(db, query, user_id, is_admin)
+
         todo_query = TodoTaskPageQueryModel(
             business_type='purchase_request',
             status='pending',
