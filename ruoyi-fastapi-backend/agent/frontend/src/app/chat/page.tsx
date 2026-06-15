@@ -97,7 +97,7 @@ function localRoleResident(
 
 const DEFAULT_BUYER_ROLE_RESIDENT = localRoleResident("purchase_user", "采购人员", "采购人员常驻会话", true);
 const SUPPLIER_ROLE_RESIDENT = localRoleResident("supplier", "供应商", "供应商待办工作台", true);
-const PAUSED_ROLE_RESIDENT_KEYS = new Set(["warehouse", "warehouse_user", "warehouse-user"]);
+const PAUSED_ROLE_RESIDENT_KEYS = new Set<string>();
 
 const LOCAL_ADMIN_ROLE_RESIDENTS: ErpRoleResident[] = [
   localRoleResident("purchase_user", "采购人员", "采购人员常驻会话", true),
@@ -106,6 +106,7 @@ const LOCAL_ADMIN_ROLE_RESIDENTS: ErpRoleResident[] = [
   localRoleResident("production_planner", "排产人员", "排产人员常驻会话"),
   localRoleResident("design_user", "设计人员", "设计人员常驻会话"),
   localRoleResident("design_manager", "设计主管", "设计主管常驻会话"),
+  localRoleResident("warehouse_user", "仓库人员", "仓库人员常驻会话"),
   localRoleResident("supplier", "供应商", "供应商常驻会话"),
   localRoleResident("processor", "加工方", "加工方常驻会话"),
   localRoleResident("quality_user", "品质人员", "品质人员常驻会话"),

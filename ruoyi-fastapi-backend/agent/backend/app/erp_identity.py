@@ -157,7 +157,7 @@ ROLE_RESIDENT_PROFILES: tuple[RoleResidentProfile, ...] = (
     ),
 )
 
-PAUSED_ROLE_RESIDENT_KEYS = frozenset({"warehouse_user"})
+PAUSED_ROLE_RESIDENT_KEYS = frozenset()
 ROLE_RESIDENT_PROFILE_BY_KEY = {profile.key: profile for profile in ROLE_RESIDENT_PROFILES}
 ROLE_RESIDENT_ALIASES = {
     "buyer": "purchase_user",

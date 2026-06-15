@@ -27,7 +27,7 @@ def run_warehouse_query_skill(
     base_url: str | None,
     token: str | None,
     question: str,
-    skill_name: str,
+    intent: str | None = None,
     warehouse_name: str | None = None,
     mold_no: str | None = None,
     timeout: float = 60.0,
@@ -36,7 +36,7 @@ def run_warehouse_query_skill(
 
     request = build_warehouse_query_request(
         question=question,
-        skill_name=skill_name,
+        intent=intent,
         warehouse_name=warehouse_name,
         mold_no=mold_no,
     )
@@ -102,16 +102,21 @@ def run_warehouse_query_skill(
 def build_warehouse_query_request(
     *,
     question: str,
-    skill_name: str,
+    intent: str | None = None,
     warehouse_name: str | None = None,
     mold_no: str | None = None,
 ) -> dict[str, Any]:
     normalized_warehouse = normalize_warehouse_name(warehouse_name)
-    intent = "list_molds" if skill_name == "warehouse_mold_query" else "list_parts"
-    if skill_name == "warehouse_list":
-        intent = "list_warehouses"
+    normalized_intent = str(intent or "").strip()
+    if normalized_intent not in {
+        "list_warehouses",
+        "list_molds",
+        "list_parts",
+        "find_mold_warehouses",
+    }:
+        normalized_intent = "list_parts"
     return {
-        "intent": intent,
+        "intent": normalized_intent,
         "warehouseName": normalized_warehouse,
         "moldNo": str(mold_no or "").strip(),
         "question": question.strip(),
@@ -133,7 +138,7 @@ def warehouse_list_result(question: str) -> dict[str, Any]:
         "intent": "list_warehouses",
         "request": build_warehouse_query_request(
             question=question,
-            skill_name="warehouse_list",
+            intent="list_warehouses",
         ),
         "warehouseName": "",
         "moldNo": "",
@@ -159,7 +164,11 @@ def _normalize_response(request: dict[str, Any], response: dict[str, Any]) -> di
         "request": request,
         "warehouseName": str(data.get("warehouseName") or request.get("warehouseName") or ""),
         "moldNo": str(data.get("moldNo") or request.get("moldNo") or ""),
-        "warehouses": warehouses,
+        "warehouses": [
+            item if isinstance(item, dict) else str(item)
+            for item in warehouses
+            if item not in (None, "")
+        ],
         "moldNos": [str(item) for item in mold_nos if item not in (None, "")],
         "columns": [item for item in columns if isinstance(item, dict)],
         "rows": [item for item in rows if isinstance(item, dict)],

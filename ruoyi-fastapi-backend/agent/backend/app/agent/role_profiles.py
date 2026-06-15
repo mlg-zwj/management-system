@@ -35,14 +35,19 @@ def _scheduling_action(name: str) -> str:
 
 QUERY_SKILL = "procurement_query"
 OUTSOURCE_QUERY_SKILL = "outsource_query"
-WAREHOUSE_MOLD_QUERY_SKILL = "warehouse_mold_query"
-WAREHOUSE_PART_QUERY_SKILL = "warehouse_part_query"
+WAREHOUSE_QUERY_SKILL = "warehouse_query"
+PART_STATUS_QUERY_SKILL = "part_status_query"
 SCHEDULING_QUERY_SKILL = "scheduling_query"
+ACCOUNT_PERMISSION_QUERY_SKILL = "account_permission_query"
+ALWAYS_AVAILABLE_QUERY_SKILLS = frozenset({ACCOUNT_PERMISSION_QUERY_SKILL})
+WAREHOUSE_QUERY_SKILLS = frozenset({WAREHOUSE_QUERY_SKILL})
 SCHEDULING_ACTION_SKILLS = frozenset(
     {
         _scheduling_action("formal_schedule_part"),
         _scheduling_action("formal_schedule_batch"),
         _scheduling_action("outsource_operation"),
+        _scheduling_action("apply_route_adjustment"),
+        _scheduling_action("move_gantt_item"),
     }
 )
 BUYER_ACTION_SKILLS = frozenset(
@@ -120,12 +125,13 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
             "designUpload": False,
             "approvalProfile": "design_manager",
             "buyerTasks": False,
-            "warehouseQuery": False,
+            "warehouseQuery": True,
+            "partStatusQuery": True,
             "supplierOrders": False,
             "proactiveConversation": True,
             "workbenchLayout": "approval_inbox",
         },
-        allowed_skills=frozenset({QUERY_SKILL}),
+        allowed_skills=frozenset({QUERY_SKILL, PART_STATUS_QUERY_SKILL}) | WAREHOUSE_QUERY_SKILLS,
         proactive_topics=(
             "design_approval_todo",
             "design_approval_overdue",
@@ -155,12 +161,15 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
             "designUpload": False,
             "approvalProfile": None,
             "buyerTasks": True,
-            "warehouseQuery": False,
+            "warehouseQuery": True,
+            "partStatusQuery": True,
             "supplierOrders": False,
             "proactiveConversation": True,
             "workbenchLayout": "buyer_task_board",
         },
-        allowed_skills=frozenset({QUERY_SKILL}) | BUYER_ACTION_SKILLS,
+        allowed_skills=frozenset({QUERY_SKILL, PART_STATUS_QUERY_SKILL})
+        | WAREHOUSE_QUERY_SKILLS
+        | BUYER_ACTION_SKILLS,
         proactive_topics=BUYER_PROACTIVE_TOPICS,
     ),
     AgentRoleProfile(
@@ -188,12 +197,13 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
             "designUpload": False,
             "approvalProfile": "purchase_manager",
             "buyerTasks": True,
-            "warehouseQuery": False,
+            "warehouseQuery": True,
+            "partStatusQuery": True,
             "supplierOrders": False,
             "proactiveConversation": True,
             "workbenchLayout": "buyer_manager_board",
         },
-        allowed_skills=frozenset({QUERY_SKILL}) | BUYER_ACTION_SKILLS,
+        allowed_skills=frozenset({QUERY_SKILL, PART_STATUS_QUERY_SKILL}) | WAREHOUSE_QUERY_SKILLS | BUYER_ACTION_SKILLS,
         proactive_topics=BUYER_PROACTIVE_TOPICS
         + (
             "purchase_approval_todo",
@@ -255,13 +265,12 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
             "approvalProfile": None,
             "buyerTasks": False,
             "warehouseQuery": True,
+            "partStatusQuery": True,
             "supplierOrders": False,
             "proactiveConversation": True,
             "workbenchLayout": "warehouse_inventory",
         },
-        allowed_skills=frozenset(
-            {WAREHOUSE_MOLD_QUERY_SKILL, WAREHOUSE_PART_QUERY_SKILL, FOLLOWUP_ACTION_SKILL}
-        ),
+        allowed_skills=WAREHOUSE_QUERY_SKILLS | frozenset({PART_STATUS_QUERY_SKILL, FOLLOWUP_ACTION_SKILL}),
         proactive_topics=("arrival_notice", "inbound_exception", "inventory_check_needed"),
     ),
     AgentRoleProfile(
@@ -285,10 +294,11 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
             "workOrderGeneration": True,
             "schedulingQuery": True,
             "schedulingAction": True,
+            "partStatusQuery": True,
             "proactiveConversation": True,
             "workbenchLayout": "planning_overview",
         },
-        allowed_skills=frozenset({SCHEDULING_QUERY_SKILL}) | SCHEDULING_ACTION_SKILLS,
+        allowed_skills=frozenset({SCHEDULING_QUERY_SKILL, PART_STATUS_QUERY_SKILL}) | SCHEDULING_ACTION_SKILLS,
         proactive_topics=("delivery_risk", "capacity_conflict", "schedule_followup"),
     ),
     AgentRoleProfile(
@@ -360,11 +370,12 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
             "approvalProfile": None,
             "buyerTasks": False,
             "warehouseQuery": False,
+            "partStatusQuery": True,
             "supplierOrders": False,
             "proactiveConversation": True,
             "workbenchLayout": "quality_inspection",
         },
-        allowed_skills=frozenset({QUERY_SKILL, FOLLOWUP_ACTION_SKILL}),
+        allowed_skills=frozenset({QUERY_SKILL, PART_STATUS_QUERY_SKILL, FOLLOWUP_ACTION_SKILL}),
         proactive_topics=("quality_inspection_todo", "quality_exception"),
     ),
 )
@@ -432,6 +443,7 @@ def role_profile_payload(profile: AgentRoleProfile | str | None) -> dict[str, An
     resolved = role_profile_for_key(profile) if isinstance(profile, str) else profile
     if resolved is None:
         return None
+    exposed_skills = resolved.allowed_skills | ALWAYS_AVAILABLE_QUERY_SKILLS
     return {
         "key": resolved.key,
         "label": resolved.label,
@@ -440,7 +452,7 @@ def role_profile_payload(profile: AgentRoleProfile | str | None) -> dict[str, An
         "boundaries": list(resolved.boundaries),
         "workbenchLayout": resolved.workbench_layout,
         "capabilities": deepcopy(resolved.capabilities),
-        "allowedSkills": sorted(resolved.allowed_skills),
+        "allowedSkills": sorted(exposed_skills),
         "proactiveTopics": list(resolved.proactive_topics),
         "templateVersion": TEMPLATE_VERSION,
     }
@@ -460,7 +472,7 @@ def role_state_payload(role_key: str, *, source: str = "role_profile") -> dict[s
         },
         "roleProfile": payload,
         "roleCapabilities": deepcopy(profile.capabilities),
-        "allowedSkills": sorted(profile.allowed_skills),
+        "allowedSkills": sorted(profile.allowed_skills | ALWAYS_AVAILABLE_QUERY_SKILLS),
         "proactiveTopics": list(profile.proactive_topics),
     }
 
@@ -500,7 +512,7 @@ def is_skill_allowed(profile: AgentRoleProfile | None, skill_name: str | None) -
         return True
     if skill_name.startswith(SCHEDULING_ACTION_PREFIX):
         return skill_name in profile.allowed_skills
-    return skill_name in profile.allowed_skills
+    return skill_name in profile.allowed_skills or skill_name in ALWAYS_AVAILABLE_QUERY_SKILLS
 
 
 def filtered_skill_tools(
@@ -556,7 +568,9 @@ def filtered_skill_tools(
             )
             next_tools.append(copied)
             continue
-        if isinstance(name, str) and name in profile.allowed_skills:
+        if isinstance(name, str) and (
+            name in profile.allowed_skills or name in ALWAYS_AVAILABLE_QUERY_SKILLS
+        ):
             next_tools.append(copied)
     return next_tools
 

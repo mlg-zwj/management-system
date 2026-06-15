@@ -73,6 +73,7 @@ import {
   listProcurementSuppliers,
   submitManagementProductionException,
   submitSchedulingInteraction,
+  submitAccountPermissionApply,
   refreshBuyerProcurementTaskSplitDetail,
   submitProcurementApprovalAction,
   submitProcurementQuotesToErp,
@@ -1826,6 +1827,19 @@ function designImportInteractionIdempotencyKey(interaction: InteractionRequest) 
   }
   const values = getRecord(interaction.values) ?? {};
   return getString(values.idempotencyKey) ?? getString(values.idempotency_key);
+}
+
+function warehouseSelectionPrompt(submission: InteractionSubmission) {
+  const values = getRecord(submission.interaction.values) ?? {};
+  const moldNo = getString(values.moldNo) ?? getString(values.mold_no);
+  const selectedWarehouse =
+    getString(submission.value) ??
+    getString(submission.option?.value) ??
+    getString(submission.option?.label);
+  if (!selectedWarehouse || !moldNo) {
+    return null;
+  }
+  return `查看 ${selectedWarehouse} ${moldNo} 零件明细`;
 }
 
 function designImportStateIdempotencyKey(value: unknown) {
@@ -10907,8 +10921,26 @@ export function SessionConversation({
     const values = {
       ...(submission.interaction.values ?? {}),
       ...(submission.values ?? {}),
-      ...interactionValuePayload(submission.value),
+      ...(actionType === "account.permission.apply" ? {} : interactionValuePayload(submission.value)),
     };
+    if (actionType === "account.permission.apply") {
+      if (submission.value === "confirm") {
+        values.accepted = true;
+      } else if (submission.value === "cancel") {
+        values.accepted = false;
+        values.action = "cancel";
+      }
+    }
+    if (actionType === "warehouse.query.select_warehouse") {
+      const prompt = warehouseSelectionPrompt(submission);
+      if (!prompt) {
+        appendLocalAssistantMessage("请选择一个仓库后再查看零件明细。", "仓库查询");
+        return;
+      }
+      setSubmittedInteractionKeys((current) => new Set(current).add(interactionKey));
+      queuePreparedMessage(prompt);
+      return;
+    }
     if (actionType === "embedded.preplan.open") {
       openEmbeddedPreplanModal(submission, values);
       return;
@@ -10972,11 +11004,13 @@ export function SessionConversation({
           ? openProcurementApprovalDetail(sessionId, values)
           : actionType === "procurement.approval.action"
             ? submitProcurementApprovalAction(sessionId, values)
-            : actionType === "scheduling.preplan.preview"
-              ? runSchedulingPreplan(sessionId, values)
-              : actionType.startsWith("scheduling.")
-                ? submitSchedulingInteraction(sessionId, values)
-                : null;
+            : actionType === "account.permission.apply"
+              ? submitAccountPermissionApply(sessionId, values)
+              : actionType === "scheduling.preplan.preview"
+                ? runSchedulingPreplan(sessionId, values)
+                : actionType.startsWith("scheduling.")
+                  ? submitSchedulingInteraction(sessionId, values)
+                  : null;
     if (!request) {
       appendLocalAssistantMessage(`暂不支持的交互动作：${actionType}`, "交互卡");
       setSubmittingInteractionKey(null);

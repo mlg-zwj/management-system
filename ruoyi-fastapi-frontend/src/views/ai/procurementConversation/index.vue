@@ -516,7 +516,7 @@ let handoffTimer = null;
 const AGENT_DEFAULT_PORT = "19081";
 const AGENT_WEB_BASE_PATH = "/ai/agent";
 const agentBaseUrl = resolveAgentBaseUrl(import.meta.env.VITE_AGENT_WEB_URL);
-const pausedRoleResidentKeys = new Set(["warehouse", "warehouse_user", "warehouse-user"]);
+const pausedRoleResidentKeys = new Set();
 const agentOrigin = computed(() => {
   try {
     return new URL(agentBaseUrl).origin;
@@ -605,6 +605,21 @@ const roleResidentProfiles = {
     roleResident: "design_manager",
     roleLabel: "设计主管",
     roleTitle: "设计主管常驻会话",
+  },
+  "warehouse-user": {
+    roleResident: "warehouse_user",
+    roleLabel: "仓库人员",
+    roleTitle: "仓库人员常驻会话",
+  },
+  warehouse_user: {
+    roleResident: "warehouse_user",
+    roleLabel: "仓库人员",
+    roleTitle: "仓库人员常驻会话",
+  },
+  warehouse: {
+    roleResident: "warehouse_user",
+    roleLabel: "仓库人员",
+    roleTitle: "仓库人员常驻会话",
   },
   supplier: {
     roleResident: "supplier",

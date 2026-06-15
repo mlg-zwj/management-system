@@ -2366,6 +2366,24 @@ export async function submitProcurementApprovalAction(
   );
 }
 
+export async function submitAccountPermissionApply(
+  sessionId: string,
+  input: Record<string, unknown>,
+): Promise<AgentMessageResponse> {
+  return requestJson<AgentMessageResponse>(
+    `/api/sessions/${sessionId}/account-permission/apply`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+    {
+      timeoutMs: AGENT_MESSAGE_TIMEOUT_MS,
+      proxy: true,
+      fetchErrorMessage: "账户权限写入请求失败，请刷新页面后重试。",
+    },
+  );
+}
+
 export async function listProcurementSuppliers(): Promise<ProcurementSupplier[]> {
   return requestJson<ProcurementSupplier[]>("/api/procurement/suppliers", {
     method: "GET",

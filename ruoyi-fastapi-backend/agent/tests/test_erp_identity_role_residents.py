@@ -36,14 +36,14 @@ def test_erp_role_keys_choose_purchase_manager_without_guessing_buyer() -> None:
     )
 
 
-def test_paused_warehouse_permissions_do_not_expose_role_resident() -> None:
+def test_warehouse_permissions_expose_role_resident() -> None:
     assert (
         primary_role_resident_key(
             role_keys=[],
             permissions=["warehouse:partInventory:list"],
             scope_type="buyer",
         )
-        == ""
+        == "warehouse_user"
     )
 
     payloads = available_role_resident_payloads(
@@ -54,7 +54,8 @@ def test_paused_warehouse_permissions_do_not_expose_role_resident() -> None:
         is_supplier=False,
     )
 
-    assert payloads == []
+    assert [item["key"] for item in payloads] == ["warehouse_user"]
+    assert payloads[0]["capabilities"]["warehouseQuery"] is True
 
 
 def test_buyer_scope_falls_back_to_purchase_user_role_resident() -> None:
@@ -102,12 +103,13 @@ def test_internal_erp_roles_have_role_residents() -> None:
         "purchase_user",
         "purchase_manager",
         "outsource_manager",
+        "warehouse_user",
         "production_planner",
         "supplier",
         "processor",
         "quality_user",
     ]
-    all_role_keys = [*expected, "warehouse_user"]
+    all_role_keys = [*expected]
 
     payloads = available_role_resident_payloads(
         role_keys=all_role_keys,

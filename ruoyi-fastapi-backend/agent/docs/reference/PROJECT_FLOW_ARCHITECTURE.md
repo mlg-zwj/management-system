@@ -114,7 +114,7 @@ Agent 不应整体搬进 `ruoyi-fastapi-backend` 作为普通后端模块。推�
 | 普通非供应商角色 | 进入自己的角色工作台，看到该角色可用待办入口和长期新建对话入口 |
 | 采购员 `buyer` | 当前真实接入采购任务、报价提醒、截单比价，待办处理和长期聊天分开 |
 | 供应商 `supplier` | 首页读取供应商当前订单；只有点击订单处理或进入待办工作台时才打开对应任务入口 |
-| 仓库人员 `warehouse_user` | 当前暂时废弃，不再作为产品角色入口继续扩展；历史仓库查询和到货通知代码仅作参考 |
+| 仓库人员 `warehouse_user` | 作为仓库查库角色入口开放；只处理库存/模具/零件查询上下文，不处理设计上传、钢料料单上传或采购申请生成 |
 
 当前非供应商角色入口通过 ERP query 表达，例如 `/chat?embedded=erp&roleResident=purchase_manager&roleTitle=采购主管AI对话`。Agent 只用该参数完成角色工作台划分，不因打开入口自动 `ensureRoleResidentSession`。用户需要处理当前任务时，显式点击待办工作台入口；用户需要长期对话时，从输入框新建普通 session，并写入 `roleContextKey / roleContextLabel / roleContextTitle` 作为个人长期会话的角色上下文。
 
