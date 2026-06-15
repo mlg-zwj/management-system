@@ -525,18 +525,22 @@ async def _create_completion_notification(
     )
 
     # 构建下一步操作按钮 payload
+    response = todo.response_data or {}
+    is_order_rejected = todo.todo_type == 'order_accept' and _is_order_reject_response(response)
+    if is_order_rejected:
+        notif_type, action_label = NOTIFICATION_TYPE_MAP['order_reject']
+
     payload = todo.payload or {}
     ref_no = payload.get('projectNo') or payload.get('orderNo') or ''
     order_no, order_id = _extract_order_ref(payload, todo)
     ui_actions = _build_next_step_actions(
-        todo.todo_type,
+        'order_reject' if is_order_rejected else todo.todo_type,
         ref_no,
         order_no=order_no,
         order_id=order_id,
     )
 
     title = f'{supplier_name} {action_label}'
-    response = todo.response_data or {}
     if todo.todo_type == 'inquiry_response':
         unit_price = response.get('unit_price')
         price_label = f'¥{unit_price}' if unit_price is not None else '待确认'
@@ -553,6 +557,13 @@ async def _create_completion_notification(
                 'unitPrice': unit_price,
                 'deliveryDate': delivery_date,
             }
+    elif is_order_rejected:
+        message_parts = ['工单已拒绝接单']
+        if ref_no:
+            message_parts.append(f'关联：{ref_no}')
+        reason = _order_reject_reason(response)
+        if reason:
+            message_parts.append(f'原因：{reason}')
     else:
         message_parts = [f'{TODO_TYPE_LABELS.get(todo.todo_type, todo.todo_type)}已完成']
         if ref_no:
@@ -704,6 +715,18 @@ def _build_next_step_actions(
                 risk_level='medium',
             )
         )
+    elif todo_type == 'order_reject':
+        view_action = _build_order_view_action(ref_no=order_no or ref_no, order_id=order_id)
+        if view_action:
+            actions.append(view_action)
+        if ref_no:
+            actions.append({
+                'id': f'reaward-{ref_no}',
+                'title': f'重新定标 {ref_no}',
+                'actionType': 'chat.suggested_question.send',
+                'prompt': f'{ref_no} 重新定标',
+                'riskLevel': 'medium',
+            })
     elif todo_type == 'material_receipt_confirm':
         view_action = _build_order_view_action(ref_no=order_no or ref_no, order_id=order_id)
         if view_action:
@@ -719,6 +742,31 @@ def _summarize_response(response_data: Optional[dict[str, Any]]) -> str:
         if val is not None and val != '':
             parts.append(f'{key}: {val}')
     return '；'.join(parts[:3])
+
+
+def _is_order_reject_response(response_data: Optional[dict[str, Any]]) -> bool:
+    if not response_data:
+        return False
+    accepted = response_data.get('accepted')
+    if accepted is False:
+        return True
+    if isinstance(accepted, str) and accepted.strip().lower() in {'false', '0', 'no', 'reject', 'rejected'}:
+        return True
+    for key in ('action', 'decision', 'replyType', 'reply_type', 'status'):
+        value = str(response_data.get(key) or '').strip().lower()
+        if value in {'reject', 'rejected', 'reject_order', 'order_reject', 'order_rejected'}:
+            return True
+    return False
+
+
+def _order_reject_reason(response_data: Optional[dict[str, Any]]) -> str:
+    if not response_data:
+        return ''
+    for key in ('reason', 'rejectReason', 'reject_reason', 'remark', 'message'):
+        value = response_data.get(key)
+        if value is not None and str(value).strip():
+            return str(value).strip()
+    return ''
 
 
 def _todo_to_dict(todo: EntrustSupplierTodo) -> dict[str, Any]:
