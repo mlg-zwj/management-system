@@ -55,7 +55,7 @@ CREATE TABLE IF NOT EXISTS public.purchase_supplier_ai_message (
     id BIGSERIAL PRIMARY KEY,
     dispatch_id BIGINT NOT NULL,
     external_session_id VARCHAR(100),
-    external_message_id VARCHAR(100),
+    external_message_id VARCHAR(500),
     event_type VARCHAR(50),
     role VARCHAR(30) NOT NULL,
     content TEXT,

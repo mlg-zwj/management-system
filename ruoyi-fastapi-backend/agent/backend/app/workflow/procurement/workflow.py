@@ -457,7 +457,7 @@ def confirm_split(state: ProcurementWorkflowState) -> dict[str, Any]:
             ),
         )
 
-    # 后续节点会自行确认决策并创建订单，拆单接口这里只保存 ERP 分组。
+    # Agent 编排拆单后的询价/下单，ERP 只在本次调用中保存拆单结果。
     payload = {"requestId": state.get("request_id"), "assignments": assignments, "autoRoute": False}
     logger.info(
         "procurement_split_confirm_payload",

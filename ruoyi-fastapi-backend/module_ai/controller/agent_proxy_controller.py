@@ -85,7 +85,7 @@ async def _proxy_request(request: Request, base_url: str, upstream_path: str) ->
         await client.aclose()
         return Response(status_code=upstream_response.status_code, headers=response_headers)
     return StreamingResponse(
-        upstream_response.aiter_raw(),
+        upstream_response.aiter_bytes(),
         status_code=upstream_response.status_code,
         headers=response_headers,
         media_type=upstream_response.headers.get('content-type'),

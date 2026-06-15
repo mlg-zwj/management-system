@@ -207,7 +207,8 @@ def test_workbench_followup_payload_routes_to_procurement_action() -> None:
         "请跟进采购工作台订单。\n"
         '采购跟单payload：{"eventType":"followup_inquiry_sent","status":"sent",'
         '"action":"send_inquiry","message":"请确认能否按期交付。",'
-        '"dispatchId":88,"orderNo":"PO20260612001","supplierCode":"S001"}\n'
+        '"dispatchId":88,"orderNo":"PO20260612001","supplierCode":"S001",'
+        '"supplierName":"测试供应商","deadlineDate":"2026-06-18"}\n'
     )
 
     decision = service._fallback_skill_route(content, reason="test")
@@ -216,6 +217,49 @@ def test_workbench_followup_payload_routes_to_procurement_action() -> None:
     assert decision.payload["dispatchId"] == 88
     assert decision.payload["orderNo"] == "PO20260612001"
     assert decision.payload["message"] == "请确认能否按期交付。"
+
+
+def test_workbench_exception_payload_routes_to_procurement_action() -> None:
+    service = AgentService(_FakeSessionState(SessionSnapshot(id=uuid4(), user_id=uuid4(), title="x", state={})), _FakeEventBus())
+    content = (
+        "请为采购订单上报交付异常。\n"
+        '采购跟单payload：{"eventType":"followup_exception","status":"exception_reported",'
+        '"action":"report_exception","message":"供应商反馈缺料，可能延期。",'
+        '"orderSupplierId":"os-88","orderNo":"PO20260612001","supplierCode":"S001"}\n'
+    )
+
+    decision = service._fallback_skill_route(content, reason="test")
+
+    assert decision.skill_name == "procurement_action.followup_status"
+    assert decision.payload["orderSupplierId"] == "os-88"
+    assert decision.payload["eventType"] == "followup_exception"
+    assert decision.payload["action"] == "report_exception"
+
+
+def test_workbench_exception_action_message_acknowledges_feedback() -> None:
+    service = AgentService(_FakeSessionState(SessionSnapshot(id=uuid4(), user_id=uuid4(), title="x", state={})), _FakeEventBus())
+
+    message = service._procurement_action_message(
+        {
+            "skillName": "followup_status",
+            "status": "ok",
+            "idempotencyKey": "followup_status|os-88",
+            "request": {
+                "eventType": "followup_exception",
+                "status": "exception_reported",
+                "action": "report_exception",
+                "reason": "供应商反馈缺料，可能延期。",
+                "orderSupplierId": "os-88",
+                "orderNo": "PO20260612001",
+                "supplierName": "测试供应商",
+            },
+            "response": {"status": "ok"},
+        }
+    )
+
+    assert "收到异常上报，已反馈" in message
+    assert "供应商「测试供应商」" in message
+    assert "订单 PO20260612001" in message
 
 
 def test_action_skill_surfaces_erp_auth_error(monkeypatch: Any) -> None:
@@ -391,13 +435,15 @@ def test_workbench_followup_payload_preempts_llm_query_route(monkeypatch: Any) -
         "请跟进采购工作台订单。\n"
         '采购跟单payload：{"eventType":"followup_inquiry_sent","status":"sent",'
         '"action":"send_inquiry","message":"请确认能否按期交付。",'
-        '"dispatchId":88,"orderNo":"PO20260612001","supplierCode":"S001"}\n'
+        '"dispatchId":88,"orderNo":"PO20260612001","supplierCode":"S001",'
+        '"supplierName":"测试供应商","deadlineDate":"2026-06-18"}\n'
     )
 
     response = _run(
         service.handle_message(
             session_id=str(snapshot.id),
             content=content,
+            display_content="跟单 PO20260612001，供应商：测试供应商，交期：2026-06-18。",
             actor_role="buyer",
             bearer_token="erp-token",
         )
@@ -405,8 +451,12 @@ def test_workbench_followup_payload_preempts_llm_query_route(monkeypatch: Any) -
 
     assert response.decision == "procurement.action.followup_status"
     assert "followup_status" in response.assistant_message
+    assert "已向供应商「测试供应商」发送跟单询问，订单 PO20260612001" in response.assistant_message
+    assert "当前暂未收到供应商回复" in response.assistant_message
     assert action_calls[-1]["skill_name"] == "followup_status"
     assert action_calls[-1]["payload"]["dispatchId"] == 88
+    messages = event_bus.events[0].payload
+    assert messages["content"] == "跟单 PO20260612001，供应商：测试供应商，交期：2026-06-18。"
     route_events = [event for event in event_bus.events if event.type == "workflow.skill.routing.completed"]
     assert route_events[-1].payload["source"] == "explicit"
 

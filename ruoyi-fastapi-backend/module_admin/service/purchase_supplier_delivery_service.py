@@ -1522,6 +1522,9 @@ class PurchaseSupplierDeliveryService:
         delivery.purchase_order_id = primary_order_id
         delivery.purchase_order_no = cls._build_delivery_order_summary(order_nos_in_delivery)
         delivery.partner_name = primary_order.get('partner_name') if primary_order else delivery.partner_name
+        # 采购订单 expected_date 在业务上就是本次订单交期；供应商发货未填写预计到货时沿用交期。
+        if delivery.expected_arrival_time is None and primary_order:
+            delivery.expected_arrival_time = primary_order.get('expected_date') or primary_order.get('expectedDate')
         delivery.delivery_qty = round(total_qty, 3)
 
         db_delivery = await PurchaseSupplierDeliveryDao.add(db, delivery)

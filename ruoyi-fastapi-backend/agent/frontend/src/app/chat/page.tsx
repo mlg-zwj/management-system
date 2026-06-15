@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import {
   createSession,
+  ensureSupplierResidentSession,
   getErpContext,
   importProductionMoldZip,
   listSupplierOrders,
@@ -47,6 +48,7 @@ import {
   roleCapabilities,
   roleWorkbenchForRole,
 } from "@/lib/roleProfiles";
+import { sessionSummaryUpdatedAt } from "@/lib/sessionSummary";
 import { createSessionTitle } from "@/lib/settingsBehavior";
 import { useLocalSettings } from "@/lib/useLocalSettings";
 import { useSessionStore } from "@/stores/session";
@@ -142,6 +144,40 @@ type EntryRoleResident = {
 function getString(source: Record<string, unknown> | null | undefined, key: string) {
   const value = source?.[key];
   return typeof value === "string" ? value : null;
+}
+
+function getRecordList(value: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.filter(
+    (item): item is Record<string, unknown> =>
+      Boolean(item) && typeof item === "object" && !Array.isArray(item),
+  );
+}
+
+function supplierFollowupSessionsFromState(state: Record<string, unknown>) {
+  return getRecordList(state.supplier_order_sessions).flatMap((session) => {
+    if (typeof session.sessionId !== "string") {
+      return [];
+    }
+    return [
+      {
+        sessionId: session.sessionId,
+        title:
+          typeof session.title === "string" && session.title.trim()
+            ? session.title
+            : "采购跟单",
+        roleResidentKey:
+          typeof session.roleResidentKey === "string" && session.roleResidentKey.trim()
+            ? session.roleResidentKey
+            : "supplier",
+        conversationKind: "supplier_order" as const,
+        hasUnread: session.hasUnread !== false,
+        updatedAt: typeof session.updatedAt === "string" ? session.updatedAt : null,
+      },
+    ];
+  });
 }
 
 function getQueryText(value: string | null) {
@@ -651,6 +687,19 @@ export default function ChatPage() {
       setSupplierOrders(orders);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "供应商订单读取失败。");
+      setOrdersLoading(false);
+      return;
+    }
+    try {
+      const resident = await ensureSupplierResidentSession();
+      for (const session of supplierFollowupSessionsFromState(resident.state)) {
+        addSession({
+          ...session,
+          activate: false,
+        });
+      }
+    } catch (error) {
+      setStatus(error instanceof Error ? `跟单会话同步失败：${error.message}` : "跟单会话同步失败。");
     } finally {
       setOrdersLoading(false);
     }
@@ -742,6 +791,7 @@ export default function ChatPage() {
         title: createSessionTitle({ userInput: content, backendTitle: session.title }, settings),
         roleResidentKey: activeRoleResident?.key ?? (designUploadEnabled ? "design_user" : null),
         conversationKind: "chat",
+        updatedAt: sessionSummaryUpdatedAt(session),
       });
       if (designUploadFile) {
         setStatus(`正在${designUploadActionLabel(uploadSheetType)}`);
@@ -864,6 +914,7 @@ export default function ChatPage() {
         sessionId: session.session_id,
         title: session.title ?? `异常咨询 ${orderLabel}`,
         conversationKind: "chat",
+        updatedAt: sessionSummaryUpdatedAt(session),
       });
       setPendingLaunch(session.session_id, { content });
       router.push(withEmbeddedErpParams(`/session/${session.session_id}`));

@@ -8,6 +8,8 @@ export type NormalizedRoleCapabilities = {
   buyerTasks: boolean;
   outsourceManagement: boolean;
   warehouseQuery: boolean;
+  partStatusQuery: boolean;
+  accountPermissionQuery: boolean;
   supplierOrders: boolean;
   moldZipUpload: boolean;
   workOrderGeneration: boolean;
@@ -38,6 +40,8 @@ const DEFAULT_CAPABILITIES: NormalizedRoleCapabilities = {
   buyerTasks: false,
   outsourceManagement: false,
   warehouseQuery: false,
+  partStatusQuery: false,
+  accountPermissionQuery: false,
   supplierOrders: false,
   moldZipUpload: false,
   workOrderGeneration: false,
@@ -51,46 +55,70 @@ const FALLBACK_ROLE_CAPABILITIES: Record<string, Partial<NormalizedRoleCapabilit
   design_staff: { designUpload: true, proactiveConversation: true, workbenchLayout: "design_intake" },
   design_manager: {
     approvalProfile: "design_manager",
+    warehouseQuery: true,
+    partStatusQuery: true,
+    accountPermissionQuery: true,
     proactiveConversation: true,
     workbenchLayout: "approval_inbox",
   },
   design_approver: {
     approvalProfile: "design_manager",
+    warehouseQuery: true,
+    partStatusQuery: true,
+    accountPermissionQuery: true,
     proactiveConversation: true,
     workbenchLayout: "approval_inbox",
   },
   design_supervisor: {
     approvalProfile: "design_manager",
+    warehouseQuery: true,
+    partStatusQuery: true,
+    accountPermissionQuery: true,
     proactiveConversation: true,
     workbenchLayout: "approval_inbox",
   },
   purchase_manager: {
     approvalProfile: "purchase_manager",
     buyerTasks: true,
+    warehouseQuery: true,
+    partStatusQuery: true,
+    accountPermissionQuery: true,
     proactiveConversation: true,
     workbenchLayout: "buyer_manager_board",
   },
   purchase_approver: {
     approvalProfile: "purchase_manager",
     buyerTasks: true,
+    warehouseQuery: true,
+    partStatusQuery: true,
+    accountPermissionQuery: true,
     proactiveConversation: true,
     workbenchLayout: "buyer_manager_board",
   },
   purchase_supervisor: {
     approvalProfile: "purchase_manager",
     buyerTasks: true,
+    warehouseQuery: true,
+    partStatusQuery: true,
+    accountPermissionQuery: true,
     proactiveConversation: true,
     workbenchLayout: "buyer_manager_board",
   },
   procurement_manager: {
     approvalProfile: "purchase_manager",
     buyerTasks: true,
+    warehouseQuery: true,
+    partStatusQuery: true,
+    accountPermissionQuery: true,
     proactiveConversation: true,
     workbenchLayout: "buyer_manager_board",
   },
   entrust_purchase_manager: {
     approvalProfile: "purchase_manager",
     buyerTasks: true,
+    warehouseQuery: true,
+    partStatusQuery: true,
+    accountPermissionQuery: true,
     proactiveConversation: true,
     workbenchLayout: "buyer_manager_board",
   },
@@ -120,8 +148,8 @@ const FALLBACK_ROLE_CAPABILITIES: Record<string, Partial<NormalizedRoleCapabilit
     proactiveConversation: true,
     workbenchLayout: "outsource_management",
   },
-  warehouse_user: { warehouseQuery: true, proactiveConversation: true, workbenchLayout: "warehouse_inventory" },
-  warehouse: { warehouseQuery: true, proactiveConversation: true, workbenchLayout: "warehouse_inventory" },
+  warehouse_user: { warehouseQuery: true, partStatusQuery: true, proactiveConversation: true, workbenchLayout: "warehouse_inventory" },
+  warehouse: { warehouseQuery: true, partStatusQuery: true, proactiveConversation: true, workbenchLayout: "warehouse_inventory" },
   supplier: { supplierOrders: true, proactiveConversation: true, workbenchLayout: "supplier_order_board" },
   processor: { proactiveConversation: true, workbenchLayout: "processor_task_board" },
   quality_user: { proactiveConversation: true, workbenchLayout: "quality_inspection" },
@@ -337,6 +365,12 @@ export function roleCapabilities(
         ? source.outsourceManagement
         : merged.outsourceManagement,
     warehouseQuery: typeof source.warehouseQuery === "boolean" ? source.warehouseQuery : merged.warehouseQuery,
+    partStatusQuery:
+      typeof source.partStatusQuery === "boolean" ? source.partStatusQuery : merged.partStatusQuery,
+    accountPermissionQuery:
+      typeof source.accountPermissionQuery === "boolean"
+        ? source.accountPermissionQuery
+        : merged.accountPermissionQuery,
     supplierOrders: typeof source.supplierOrders === "boolean" ? source.supplierOrders : merged.supplierOrders,
     moldZipUpload: typeof source.moldZipUpload === "boolean" ? source.moldZipUpload : merged.moldZipUpload,
     workOrderGeneration:
@@ -377,6 +411,12 @@ export function roleFeatureLabels(capabilities: NormalizedRoleCapabilities) {
   }
   if (capabilities.warehouseQuery) {
     labels.push("库存查询");
+  }
+  if (capabilities.partStatusQuery) {
+    labels.push("零件状态");
+  }
+  if (capabilities.accountPermissionQuery) {
+    labels.push("权限诊断");
   }
   if (capabilities.supplierOrders) {
     labels.push("供应商订单");

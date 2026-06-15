@@ -114,10 +114,12 @@ async def get_current_erp_user_optional(
         or _token_value(x_erp_token)
         or _token_value(x_erp_authorization)
     )
+    handoff_context: dict[str, Any] | None = None
+    if x_procurement_handoff:
+        handoff_context = verify_erp_handoff(x_procurement_handoff, settings)
     if not token and x_procurement_handoff:
-        context = verify_erp_handoff(x_procurement_handoff, settings)
         return _erp_user_context_from_payload(
-            context,
+            handoff_context or {},
             token=_token_value(x_procurement_handoff) or "",
         )
     if not token:
@@ -139,6 +141,7 @@ async def get_current_erp_user_optional(
             detail=str(result.get("message") or "ERP 登录 token 无效或已过期。"),
         )
     context = result.get("context") if isinstance(result.get("context"), dict) else {}
+    context = _merge_erp_handoff_context(context, handoff_context)
     return _erp_user_context_from_payload(context, token=token)
 
 
@@ -168,6 +171,29 @@ def _erp_user_context_from_payload(context: dict[str, Any], *, token: str) -> Er
         site=dict(context.get("site") or {}) if isinstance(context.get("site"), dict) else {},
         raw=context,
     )
+
+
+def _merge_erp_handoff_context(
+    context: dict[str, Any],
+    handoff_context: dict[str, Any] | None,
+) -> dict[str, Any]:
+    if not handoff_context:
+        return context
+    token_user_id = context.get("userId")
+    handoff_user_id = handoff_context.get("userId")
+    if token_user_id not in (None, "") and handoff_user_id not in (None, ""):
+        if str(token_user_id) != str(handoff_user_id):
+            return context
+    merged = dict(context)
+    # ERP token 仍用于写 ERP；handoff 只补齐短期身份票据中更稳定的供应商绑定信息。
+    for key in ("partnerId", "partnerName"):
+        if merged.get(key) in (None, "") and handoff_context.get(key) not in (None, ""):
+            merged[key] = handoff_context[key]
+    if merged.get("scopeType") in (None, "", "buyer") and handoff_context.get("scopeType") == "supplier":
+        merged["scopeType"] = "supplier"
+    if not isinstance(merged.get("roleKeys"), list) and isinstance(handoff_context.get("roleKeys"), list):
+        merged["roleKeys"] = handoff_context["roleKeys"]
+    return merged
 
 
 async def get_current_erp_user(
@@ -264,6 +290,8 @@ async def require_session_owner(
             if erp_user.is_admin:
                 return snapshot
             if erp_user.is_supplier:
+                if _is_supplier_owned_session(snapshot, state, user.id, erp_user):
+                    return snapshot
                 raise HTTPException(status_code=404, detail="SESSION_NOT_FOUND")
             if user_can_access_role_resident(
                 role_resident_key,
@@ -283,6 +311,9 @@ async def require_session_owner(
             ):
                 return snapshot
         elif await _request_matches_role_resident_fallback(request, role_resident_key):
+            return snapshot
+    if erp_user is not None and erp_user.is_supplier:
+        if _is_supplier_owned_session(snapshot, state, user.id, erp_user):
             return snapshot
     if snapshot.user_id != user.id:
         raise HTTPException(status_code=404, detail="SESSION_NOT_FOUND")
@@ -304,6 +335,22 @@ async def _request_matches_role_resident_fallback(request: Request, role_residen
         payload.get("activeRoleKey") or payload.get("active_role_key") or ""
     ).strip().lower()
     return bool(active_role_key) and active_role_key == role_resident_key
+def _is_supplier_owned_session(
+    snapshot: SessionSnapshot,
+    state: dict[str, Any],
+    user_id: UUID,
+    erp_user: ErpUserContext,
+) -> bool:
+    if state.get("sessionKind") not in {"supplier_resident", "supplier_order_followup"}:
+        return False
+    if snapshot.user_id == user_id:
+        return True
+    if erp_user.partner_id_int is None:
+        return False
+    try:
+        return int(str(state.get("erpPartnerId") or "")) == erp_user.partner_id_int
+    except (TypeError, ValueError):
+        return False
 
 
 def _role_resident_key_for_auth_user(user: AuthUser) -> str:

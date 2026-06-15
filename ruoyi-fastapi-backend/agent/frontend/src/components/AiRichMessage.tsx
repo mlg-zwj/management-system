@@ -604,12 +604,27 @@ function dataWidgetColumns(section: MessageWidgetSection, rows: Record<string, u
   return isMaterialDetailTable ? MATERIAL_DETAIL_COLUMNS : columns;
 }
 
+function isWarehouseListSection(
+  widgetType: string | null | undefined,
+  section: MessageWidgetSection,
+  columns: MessageWidgetColumn[],
+) {
+  const columnKeys = columns.map((column, index) => columnKey(column, index));
+  return (
+    widgetType === "warehouse.inventory.query" &&
+    section.title === "仓库列表" &&
+    columnKeys.length === 1 &&
+    columnKeys[0] === "warehouseName"
+  );
+}
+
 function DataWidgetSection({ section, widgetType }: { section: MessageWidgetSection; widgetType?: string | null }) {
   const rows = section.rows ?? [];
   const columns = dataWidgetColumns(section, rows, widgetType);
   const total = section.total ?? rows.length;
   const unit = section.unit ?? "项";
   const title = section.title ?? "明细";
+  const warehouseListSection = isWarehouseListSection(widgetType, section, columns);
   const treeEnabled = isWarehouseInventoryWidget(widgetType) && rows.some((row) => treeChildRows(row).length > 0);
   const defaultExpandedRowKeys = useMemo(() => new Set(collectExpandableRowKeys(rows)), [rows]);
   const [expandedRowKeys, setExpandedRowKeys] = useState<Set<string>>(() => defaultExpandedRowKeys);
@@ -662,12 +677,26 @@ function DataWidgetSection({ section, widgetType }: { section: MessageWidgetSect
   }
 
   return (
-    <div className="ai-data-widget-section" data-section-title={title}>
+    <div
+      className={`ai-data-widget-section${warehouseListSection ? " ai-data-widget-section--warehouse-list" : ""}`}
+      data-section-title={title}
+    >
       <div className="ai-data-widget-section-heading">
         <strong>{title}</strong>
         {section.truncated ? <span>显示前 {rows.length} / {total} {unit}</span> : null}
       </div>
-      {rows.length > 0 ? (
+      {warehouseListSection && rows.length > 0 ? (
+        <div className="ai-warehouse-list">
+          {rows.map((row, rowIndex) => {
+            const warehouseName = displayCellValue(row.warehouseName);
+            return (
+              <span className="ai-warehouse-list-item" key={`${warehouseName}-${rowIndex}`}>
+                {warehouseName}
+              </span>
+            );
+          })}
+        </div>
+      ) : rows.length > 0 ? (
         <div className="ai-data-table-wrap">
           <table className={treeEnabled ? "ai-data-table ai-data-tree-table" : "ai-data-table"}>
             <thead>

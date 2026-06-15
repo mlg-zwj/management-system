@@ -69,6 +69,15 @@ SCHEDULING_ACTION_SKILLS = frozenset(
         _scheduling_action("move_gantt_item"),
         _scheduling_action("create_exception"),
         _scheduling_action("schedule_urgent_order"),
+            }
+)
+ACCOUNT_PERMISSION_QUERY_SKILL = "account_permission_query"
+SUPERVISOR_QUERY_SKILLS = frozenset(
+    {
+        QUERY_SKILL,
+        WAREHOUSE_QUERY_SKILL,
+        PART_STATUS_QUERY_SKILL,
+        ACCOUNT_PERMISSION_QUERY_SKILL,
     }
 )
 BUYER_ACTION_SKILLS = frozenset(
@@ -148,11 +157,12 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
             "buyerTasks": False,
             "warehouseQuery": True,
             "partStatusQuery": True,
+            "accountPermissionQuery": True,
             "supplierOrders": False,
             "proactiveConversation": True,
             "workbenchLayout": "approval_inbox",
         },
-        allowed_skills=frozenset({QUERY_SKILL, PART_STATUS_QUERY_SKILL}) | WAREHOUSE_QUERY_SKILLS,
+        allowed_skills=SUPERVISOR_QUERY_SKILLS,
         proactive_topics=(
             "design_approval_todo",
             "design_approval_overdue",
@@ -220,11 +230,12 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
             "buyerTasks": True,
             "warehouseQuery": True,
             "partStatusQuery": True,
+            "accountPermissionQuery": True,
             "supplierOrders": False,
             "proactiveConversation": True,
             "workbenchLayout": "buyer_manager_board",
         },
-        allowed_skills=frozenset({QUERY_SKILL, PART_STATUS_QUERY_SKILL}) | WAREHOUSE_QUERY_SKILLS | BUYER_ACTION_SKILLS,
+        allowed_skills=SUPERVISOR_QUERY_SKILLS | BUYER_ACTION_SKILLS,
         proactive_topics=BUYER_PROACTIVE_TOPICS
         + (
             "purchase_approval_todo",
@@ -301,7 +312,7 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
             "proactiveConversation": True,
             "workbenchLayout": "warehouse_inventory",
         },
-        allowed_skills=WAREHOUSE_QUERY_SKILLS | frozenset({PART_STATUS_QUERY_SKILL, FOLLOWUP_ACTION_SKILL}),
+        allowed_skills=frozenset({WAREHOUSE_QUERY_SKILL, PART_STATUS_QUERY_SKILL, FOLLOWUP_ACTION_SKILL}),
         proactive_topics=("arrival_notice", "inbound_exception", "inventory_check_needed"),
     ),
     AgentRoleProfile(
@@ -696,5 +707,7 @@ def build_agent_system_prompt(
         f"权限边界：\n{boundaries}\n"
         "回答时必须按当前 activeRole 组织信息；一次回复只扮演这一个角色。"
         "不要混合其他角色的视角，不要声称可以访问或操作未授权数据。"
+        "不要把内部 skills、数据域或可查询表描述成用户可见的“库”；"
+        "用户问“有哪些库/当前有哪些库”时，“库”默认指 ERP 仓库库存里的仓库。"
         "涉及写操作时，必须要求真实业务 ID，并说明最终以 ERP 鉴权和 ERP 状态为准。"
     )

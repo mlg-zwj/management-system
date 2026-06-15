@@ -172,10 +172,21 @@ class ProcurementOrderService:
                 suppliers_payload.index(item) + 1,
             ),
         )
+        if stage == "purchase":
+            selected_suppliers = _purchase_stage_selected_suppliers(payload, selected_suppliers)
 
         async with self.session_factory() as session:
             existing = await _get_order_by_request_key(session, request_key)
             if existing is not None:
+                if stage == "purchase":
+                    await _close_related_decision_quote_orders(
+                        session,
+                        payload=payload,
+                        purchase_order=existing,
+                        now=now,
+                    )
+                    await session.commit()
+                    await session.refresh(existing)
                 assignments = await _assignments_for_order(session, existing.id)
                 return {
                     "created": False,
@@ -206,7 +217,7 @@ class ProcurementOrderService:
                 "requestNo": _str_or_none(payload.get("requestNo")),
                 "businessStage": stage,
                 "dispatchMode": (
-                    "batch_quote" if stage == "quote" else "acceptance_priority_round_robin"
+                    "batch_quote" if stage == "quote" else "erp_awarded_supplier_acceptance"
                 ),
                 "requiresPrice": requires_price,
                 "quoteTtlHours": quote_ttl_hours if stage == "quote" else None,
@@ -236,15 +247,9 @@ class ProcurementOrderService:
             assignments: list[ProcurementOrderSupplier] = []
             for index, supplier in enumerate(suppliers, start=1):
                 is_first = index == 1
-                status = "published" if stage == "quote" or is_first else "queued"
+                status = "published" if stage == "quote" or is_first else "closed"
                 published_at = now if status == "published" else None
-                deadline_at = (
-                    quote_expires_at
-                    if stage == "quote"
-                    else now + timedelta(minutes=timeout_minutes)
-                    if is_first
-                    else None
-                )
+                deadline_at = quote_expires_at if stage == "quote" else None
                 assignment = ProcurementOrderSupplier(
                     purchase_order_id=order.id,
                     supplier_id=supplier.id,
@@ -256,6 +261,7 @@ class ProcurementOrderService:
                     payload=_external_assignment_payload(
                         order=order,
                         supplier=supplier,
+                        raw_supplier=selected_suppliers[index - 1] if index - 1 < len(selected_suppliers) else {},
                         details=details,
                         candidate_suppliers=candidate_suppliers,
                         requires_price=requires_price,
@@ -265,9 +271,18 @@ class ProcurementOrderService:
                     ),
                     published_at=published_at,
                     deadline_at=deadline_at,
+                    closed_at=now if status == "closed" else None,
+                    closed_reason="not_awarded_by_erp" if status == "closed" else None,
                 )
                 session.add(assignment)
                 assignments.append(assignment)
+            if stage == "purchase":
+                await _close_related_decision_quote_orders(
+                    session,
+                    payload=payload,
+                    purchase_order=order,
+                    now=now,
+                )
             await session.commit()
             await session.refresh(order)
             for assignment in assignments:
@@ -291,6 +306,7 @@ class ProcurementOrderService:
             selected_payload = [payload]
         if not selected_payload:
             raise ValueError("选中的供应商列表不能为空。")
+        selected_payload = _purchase_stage_selected_suppliers(payload, selected_payload)
 
         now = datetime.now(UTC)
         timeout_minutes = _positive_int(
@@ -328,11 +344,12 @@ class ProcurementOrderService:
             awarded_assignments: list[ProcurementOrderSupplier] = []
             for index, supplier in enumerate(suppliers, start=1):
                 assignment = assignments_by_supplier_id.get(supplier.id)
-                status = "published" if index == 1 else "queued"
-                deadline_at = now + timedelta(minutes=timeout_minutes) if index == 1 else None
+                status = "published" if index == 1 else "closed"
+                deadline_at = None
                 assignment_payload = _external_assignment_payload(
                     order=order,
                     supplier=supplier,
+                    raw_supplier=selected_payload[index - 1] if index - 1 < len(selected_payload) else {},
                     details=details,
                     candidate_suppliers=candidate_suppliers,
                     requires_price=False,
@@ -340,6 +357,7 @@ class ProcurementOrderService:
                     priority_index=index,
                     delivery_date=_delivery_text_from_mapping(payload),
                 )
+                assignment_payload.update(_erp_award_identity_payload(payload))
                 assignment_payload["awardPayload"] = payload
                 if assignment is None:
                     assignment = ProcurementOrderSupplier(
@@ -358,23 +376,28 @@ class ProcurementOrderService:
                 assignment.deadline_at = deadline_at
                 assignment.submitted_at = None
                 assignment.replied_at = None
-                assignment.closed_at = None
-                assignment.closed_reason = None
+                assignment.closed_at = None if status == "published" else now
+                assignment.closed_reason = None if status == "published" else "not_awarded_by_erp"
                 awarded_assignments.append(assignment)
 
+            erp_award_identity = _erp_award_identity_payload(payload)
             order.business_stage = "purchase"
             order.status = "awaiting_supplier_acceptance"
             order.external_order_id = (
-                _str_or_none(payload.get("externalOrderId")) or order.external_order_id
+                _str_or_none(erp_award_identity.get("erpOrderId"))
+                or _str_or_none(erp_award_identity.get("purchaseOrderErpId"))
+                or _str_or_none(payload.get("externalOrderId"))
+                or order.external_order_id
             )
             order.quote_expires_at = None
             order.payload = {
                 **_dict(order.payload),
                 "businessStage": "purchase",
-                "dispatchMode": "acceptance_priority_round_robin",
+                "dispatchMode": "erp_awarded_supplier_acceptance",
                 "requiresPrice": False,
                 "replyTimeoutMinutes": timeout_minutes,
                 "awardPayload": payload,
+                **erp_award_identity,
                 "details": details,
                 "candidateSuppliers": candidate_suppliers,
                 "backendReturn": {
@@ -482,7 +505,7 @@ class ProcurementOrderService:
                     deadline_at = None
                     assignment_payload["queuedReason"] = "waiting_backend_round_robin_decision"
                 elif parsed.has_price:
-                    deadline_at = now + timedelta(minutes=PRICED_REPLY_TIMEOUT_MINUTES)
+                    deadline_at = None
                 assignment = ProcurementOrderSupplier(
                     purchase_order_id=order.id,
                     supplier_id=supplier.id,
@@ -588,6 +611,31 @@ class ProcurementOrderService:
                     ProcurementOrderSupplier.id == UUID(str(order_supplier_id)),
                     ProcurementOrderSupplier.supplier_auth_user_id == UUID(str(auth_user_id)),
                 )
+            )
+            if statuses is not None:
+                stmt = stmt.where(ProcurementOrderSupplier.status.in_(statuses))
+            result = await session.execute(stmt)
+            row = result.one_or_none()
+            if row is None:
+                return None
+            assignment, order = row
+            return order_supplier_payload(assignment, order)
+
+    async def get_supplier_order_by_id(
+        self,
+        *,
+        order_supplier_id: str | UUID,
+        active_only: bool = True,
+    ) -> dict[str, Any] | None:
+        statuses = ACTIVE_SUPPLIER_ORDER_STATUSES if active_only else None
+        async with self.session_factory() as session:
+            stmt = (
+                select(ProcurementOrderSupplier, ProcurementPurchaseOrder)
+                .join(
+                    ProcurementPurchaseOrder,
+                    ProcurementOrderSupplier.purchase_order_id == ProcurementPurchaseOrder.id,
+                )
+                .where(ProcurementOrderSupplier.id == UUID(str(order_supplier_id)))
             )
             if statuses is not None:
                 stmt = stmt.where(ProcurementOrderSupplier.status.in_(statuses))
@@ -747,12 +795,19 @@ class ProcurementOrderService:
                 return awarded_order
         return order_payload
 
-    async def run_maintenance_tick(self, settings: Settings | None = None) -> dict[str, int]:
+    async def run_maintenance_tick(
+        self,
+        settings: Settings | None = None,
+        *,
+        erp_token: str | None = None,
+    ) -> dict[str, int]:
         runtime_settings = settings or get_settings()
-        expired_quotes = await self.expire_due_quote_orders()
-        timed_out = await self.mark_priced_order_timeouts(
-            timeout_minutes=runtime_settings.procurement_default_acceptance_timeout_minutes,
+        expired_quotes = await self.expire_due_quote_orders(
+            erp_token=erp_token,
+            settings=runtime_settings,
         )
+        # 正式接单是否超时以 ERP 为准，Agent 不在后台自动切换供应商。
+        timed_out: list[dict[str, Any]] = []
         followup_created = await self.ensure_followup_tasks_for_accepted_orders()
         followup_due = await self.process_due_followup_tasks()
         callbacks = await self.dispatch_pending_callbacks(runtime_settings)
@@ -766,9 +821,16 @@ class ProcurementOrderService:
             "callbacksDeferred": callbacks.get("deferred", 0),
         }
 
-    async def expire_due_quote_orders(self) -> list[dict[str, Any]]:
+    async def expire_due_quote_orders(
+        self,
+        *,
+        erp_token: str | None = None,
+        settings: Settings | None = None,
+    ) -> list[dict[str, Any]]:
         now = datetime.now(UTC)
+        runtime_settings = settings or get_settings()
         expired: list[ProcurementPurchaseOrder] = []
+        direct_award_order_ids: list[UUID] = []
         async with self.session_factory() as session:
             result = await session.execute(
                 select(ProcurementPurchaseOrder).where(
@@ -783,6 +845,9 @@ class ProcurementOrderService:
             for order in result.scalars().all():
                 payload = _dict(order.payload)
                 if _list_dicts(payload.get("quoteResults")):
+                    if (erp_token or "").strip():
+                        direct_award_order_ids.append(order.id)
+                        continue
                     await _submit_quote_results_to_erp(
                         session,
                         order=order,
@@ -821,11 +886,22 @@ class ProcurementOrderService:
             await session.commit()
             for order in expired:
                 await session.refresh(order)
-            return [
+            expired_payloads = [
                 item
                 for item in (purchase_order_payload(order) for order in expired)
                 if item is not None
             ]
+        direct_award_payloads: list[dict[str, Any]] = []
+        for order_id in direct_award_order_ids:
+            awarded = await self.submit_quotes_to_erp(
+                order_id,
+                erp_token=erp_token,
+                direct_award=True,
+                settings=runtime_settings,
+            )
+            if awarded is not None:
+                direct_award_payloads.append(awarded)
+        return expired_payloads + direct_award_payloads
 
     async def ensure_followup_tasks_for_accepted_orders(self) -> int:
         now = datetime.now(UTC)
@@ -1038,66 +1114,9 @@ class ProcurementOrderService:
         *,
         timeout_minutes: int = PRICED_REPLY_TIMEOUT_MINUTES,
     ) -> list[dict[str, Any]]:
-        now = datetime.now(UTC)
-        cutoff = now - timedelta(minutes=max(timeout_minutes, 1))
-        timed_out: list[
-            tuple[
-                ProcurementOrderSupplier,
-                ProcurementPurchaseOrder | None,
-                ProcurementOrderSupplier | None,
-            ]
-        ] = []
-        async with self.session_factory() as session:
-            result = await session.execute(
-                select(ProcurementOrderSupplier, ProcurementPurchaseOrder)
-                .join(
-                    ProcurementPurchaseOrder,
-                    ProcurementOrderSupplier.purchase_order_id == ProcurementPurchaseOrder.id,
-                )
-                .where(
-                    ProcurementOrderSupplier.status == "published",
-                    ProcurementOrderSupplier.published_at.is_not(None),
-                    or_(
-                        ProcurementOrderSupplier.published_at <= cutoff,
-                        ProcurementOrderSupplier.deadline_at <= now,
-                    ),
-                )
-            )
-            for assignment, order in result.all():
-                if _assignment_requires_price(assignment):
-                    continue
-                if assignment.deadline_at is not None and assignment.deadline_at > now:
-                    continue
-                assignment.status = "timeout_pending_backend_decision"
-                assignment.replied_at = now
-                assignment.reply = {
-                    "timeout": True,
-                    "timeoutMinutes": timeout_minutes,
-                    "timedOutAt": now.isoformat(),
-                }
-                if order is not None:
-                    next_assignment = await _apply_timeout_to_order(
-                        session,
-                        order=order,
-                        assignment=assignment,
-                        timeout_minutes=timeout_minutes,
-                        now=now,
-                    )
-                else:
-                    next_assignment = None
-                timed_out.append((assignment, order, next_assignment))
-            await session.commit()
-            items = []
-            for assignment, order, next_assignment in timed_out:
-                await session.refresh(assignment)
-                if order is not None:
-                    await session.refresh(order)
-                item = order_supplier_payload(assignment, order)
-                if next_assignment is not None:
-                    await session.refresh(next_assignment)
-                    item["nextAssignment"] = order_supplier_payload(next_assignment, order)
-                items.append(item)
-            return items
+        # 历史兼容接口：正式采购单的超时和换供应商由 ERP 决策。
+        _ = timeout_minutes
+        return []
 
     async def report_supplier_exception(
         self,
@@ -1366,6 +1385,7 @@ def _external_assignment_payload(
     *,
     order: ProcurementPurchaseOrder,
     supplier: ProcurementSupplier,
+    raw_supplier: dict[str, Any] | None = None,
     details: list[dict[str, Any]],
     candidate_suppliers: list[dict[str, Any]],
     requires_price: bool,
@@ -1373,10 +1393,22 @@ def _external_assignment_payload(
     priority_index: int,
     delivery_date: str | None = None,
 ) -> dict[str, Any]:
+    raw_supplier = raw_supplier or {}
+    dispatch_id = _first_present(
+        raw_supplier,
+        "dispatchId",
+        "dispatch_id",
+        "erpDispatchId",
+        "erp_dispatch_id",
+        "orderSupplierId",
+        "order_supplier_id",
+    )
     return {
         "purchaseOrderId": str(order.id),
         "requestKey": order.request_key,
         "externalOrderId": order.external_order_id,
+        "erpDispatchId": dispatch_id,
+        "dispatchId": dispatch_id,
         "orderNo": order.order_no,
         "requestNo": order.request_no,
         "orderType": order.order_type,
@@ -1548,8 +1580,6 @@ def _ensure_assignment_can_reply(
         return
     if assignment.status != "published":
         raise ValueError("当前订单状态不允许回复。")
-    if assignment.deadline_at is not None and assignment.deadline_at <= now:
-        raise ValueError("接单回复已超时，请等待系统处理下一家供应商。")
 
 
 async def _queue_callback(
@@ -1702,9 +1732,11 @@ def _local_award_payload(
     final_price = _quote_total_price(selected_quote)
     delivery_date = _quote_delivery_date(selected_quote, now=now)
     supplier_payload = _selected_supplier_payload(selected_quote)
+    erp_award_identity = _erp_award_identity_payload(erp_award_result)
+    external_order_id = _str_or_none(erp_award_identity.get("erpOrderId")) or order.external_order_id
     return {
         "requestKey": order.request_key,
-        "externalOrderId": order.external_order_id,
+        "externalOrderId": external_order_id,
         "orderNo": order.order_no,
         "requestNo": order.request_no,
         "groupId": _erp_group_id_from_order(order),
@@ -1723,10 +1755,62 @@ def _local_award_payload(
         "details": _list_dicts(_dict(order.payload).get("details")),
         "suppliers": [supplier_payload],
         "selectedQuote": selected_quote,
+        **erp_award_identity,
         "erpQuoteSubmit": erp_submit_result,
         "erpAward": erp_award_result,
         "awardedAt": now.isoformat(),
     }
+
+
+def _erp_award_identity_payload(erp_award_result: dict[str, Any] | None) -> dict[str, Any]:
+    result = _dict(erp_award_result)
+    if not result:
+        return {}
+    order_id = _erp_award_value(
+        result,
+        "orderId",
+        "order_id",
+        "purchaseOrderId",
+        "purchase_order_id",
+        "erpOrderId",
+        "erp_order_id",
+        "existingOrderId",
+        "existing_order_id",
+    )
+    dispatch_id = _erp_award_value(
+        result,
+        "dispatchId",
+        "dispatch_id",
+        "orderSupplierId",
+        "order_supplier_id",
+        "erpDispatchId",
+        "erp_dispatch_id",
+    )
+    payload: dict[str, Any] = {}
+    if order_id is not None:
+        payload["erpOrderId"] = order_id
+        payload["purchaseOrderErpId"] = order_id
+    if dispatch_id is not None:
+        payload["erpDispatchId"] = dispatch_id
+        payload["dispatchId"] = dispatch_id
+        payload["orderSupplierId"] = dispatch_id
+    return payload
+
+
+def _erp_award_value(source: dict[str, Any], *keys: str) -> int | None:
+    candidates = [source]
+    for nested_key in ("erpAward", "awardActionResult", "erpAwardResult", "order", "result", "data", "payload"):
+        nested = _dict(source.get(nested_key))
+        if nested:
+            candidates.append(nested)
+    order_payload = _dict(source.get("order"))
+    for item in _list_dicts(order_payload.get("orders")):
+        candidates.append(item)
+    for candidate in candidates:
+        value = _int_or_none(_first_present(candidate, *keys))
+        if value is not None:
+            return value
+    return None
 
 
 def _call_erp_procurement_action(
@@ -1895,7 +1979,9 @@ def _followup_task_from_acceptance(
     now: datetime,
 ) -> ProcurementFollowupTask | None:
     reply = _dict(assignment.reply)
-    delivery_text = _str_or_none(reply.get("deliveryDate"))
+    delivery_text = _acceptance_delivery_text(order=order, assignment=assignment) or _str_or_none(
+        reply.get("deliveryDate")
+    )
     delivery_date = _date_or_none(delivery_text)
     if delivery_date is None:
         return None
@@ -1943,6 +2029,71 @@ def _close_assignment(
         "closedReason": reason,
         "closedAt": now.isoformat(),
     }
+
+
+async def _close_related_decision_quote_orders(
+    session: AsyncSession,
+    *,
+    payload: dict[str, Any],
+    purchase_order: ProcurementPurchaseOrder,
+    now: datetime,
+) -> None:
+    erp_payload = _dict(payload.get("payload"))
+    group_id = _str_or_none(
+        payload.get("groupId")
+        or payload.get("decisionGroupId")
+        or erp_payload.get("groupId")
+        or erp_payload.get("decisionGroupId")
+    )
+    group_no = _str_or_none(
+        payload.get("groupNo")
+        or payload.get("decisionGroupNo")
+        or payload.get("externalOrderNo")
+        or erp_payload.get("groupNo")
+        or erp_payload.get("decisionGroupNo")
+    )
+    request_keys = {
+        f"erp-decision-group:{value}:quote"
+        for value in (group_id, group_no)
+        if value
+    }
+
+    conditions = []
+    if request_keys:
+        conditions.append(ProcurementPurchaseOrder.request_key.in_(sorted(request_keys)))
+    if group_id:
+        conditions.append(ProcurementPurchaseOrder.external_order_id == group_id)
+    if group_no:
+        conditions.append(ProcurementPurchaseOrder.order_no == group_no)
+    if not conditions:
+        return
+
+    result = await session.execute(
+        select(ProcurementPurchaseOrder).where(
+            ProcurementPurchaseOrder.id != purchase_order.id,
+            ProcurementPurchaseOrder.business_stage == "quote",
+            ProcurementPurchaseOrder.status != "closed",
+            or_(*conditions),
+        )
+    )
+    stale_orders = list(result.scalars().all())
+    for stale_order in stale_orders:
+        stale_order.status = "closed"
+        stale_order.closed_at = now
+        stale_order.closed_reason = "superseded_by_purchase_order"
+        stale_order.quote_expires_at = None
+        stale_order.payload = {
+            **_dict(stale_order.payload),
+            "closedReason": "superseded_by_purchase_order",
+            "closedAt": now.isoformat(),
+            "supersededBy": {
+                "purchaseOrderId": str(purchase_order.id),
+                "orderNo": purchase_order.order_no,
+                "requestKey": purchase_order.request_key,
+            },
+        }
+        for assignment in await _assignments_for_order(session, stale_order.id):
+            _close_assignment(assignment, now=now, reason="superseded_by_purchase_order")
 
 
 def _category_matches(supplier_category: str | None, requested_category: str) -> bool:
@@ -2061,6 +2212,86 @@ def _external_payload_has_price(payload: dict[str, Any]) -> bool:
         ):
             price = _float_or_none(detail.get(key))
             if price is not None and price > 0:
+                return True
+    return False
+
+
+def _purchase_stage_selected_suppliers(
+    payload: dict[str, Any],
+    suppliers: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """采购单接单阶段必须以 ERP 实际下单供应商为准，不能继续使用候选轮转。"""
+
+    actual_supplier_id = _int_or_none(
+        _first_present(
+            payload,
+            "partnerId",
+            "partner_id",
+            "supplierId",
+            "supplier_id",
+            "externalSupplierId",
+            "external_supplier_id",
+            "selectedSupplierId",
+            "selected_supplier_id",
+            "recommendedSupplierId",
+            "recommended_supplier_id",
+        )
+    )
+    actual_supplier_code = _str_or_none(
+        _first_present(payload, "supplierCode", "supplier_code", "partnerCode", "partner_code")
+    )
+    matched = [
+        supplier
+        for supplier in suppliers
+        if _supplier_payload_matches_actual(
+            supplier,
+            supplier_id=actual_supplier_id,
+            supplier_code=actual_supplier_code,
+        )
+    ]
+    if matched:
+        return matched[:1]
+    if actual_supplier_id is not None or actual_supplier_code:
+        supplier_name = _str_or_none(
+            _first_present(
+                payload,
+                "partnerName",
+                "partner_name",
+                "supplierName",
+                "supplier_name",
+                "selectedSupplierName",
+                "recommendedSupplierName",
+            )
+        )
+        return [
+            {
+                "externalSupplierId": actual_supplier_id,
+                "partnerId": actual_supplier_id,
+                "supplierId": actual_supplier_id,
+                "supplierCode": actual_supplier_code,
+                "supplierName": supplier_name or actual_supplier_code or f"ERP供应商{actual_supplier_id}",
+                "priorityIndex": 1,
+            }
+        ]
+    if len(suppliers) == 1:
+        return suppliers
+    raise ValueError("采购订单接单派发缺少 ERP 实际供应商，不能使用候选供应商轮转。")
+
+
+def _supplier_payload_matches_actual(
+    supplier: dict[str, Any],
+    *,
+    supplier_id: int | None,
+    supplier_code: str | None,
+) -> bool:
+    if supplier_id is not None:
+        for key in ("partnerId", "partner_id", "externalSupplierId", "external_supplier_id", "supplierId", "supplier_id", "id"):
+            if _int_or_none(supplier.get(key)) == supplier_id:
+                return True
+    if supplier_code:
+        normalized_code = supplier_code.strip()
+        for key in ("supplierCode", "supplier_code", "partnerCode", "partner_code", "code"):
+            if _str_or_none(supplier.get(key)) == normalized_code:
                 return True
     return False
 
@@ -2356,19 +2587,15 @@ async def _apply_backend_decision_request_to_order(
         now=now,
     )
     if next_supplier is not None:
-        next_timeout = timeout_minutes or _positive_int(
-            payload.get("replyTimeoutMinutes"),
-            PRICED_REPLY_TIMEOUT_MINUTES,
-        )
         next_supplier.status = "published"
         next_supplier.published_at = now
-        next_supplier.deadline_at = now + timedelta(minutes=next_timeout)
+        next_supplier.deadline_at = None
         next_supplier.payload = {
             **_dict(next_supplier.payload),
             "requiresPrice": False,
             "inquiryMode": "acceptance_only",
             "businessStage": "purchase",
-            "deadlineAt": next_supplier.deadline_at.isoformat(),
+            "deadlineAt": None,
             "publishedAfter": event_type,
             "previousSupplier": _supplier_candidate_payload(assignment),
         }
@@ -2541,6 +2768,12 @@ def _upsert_by_key(
 
 
 def _dict(value: Any) -> dict[str, Any]:
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError:
+            return {}
+        return dict(parsed) if isinstance(parsed, dict) else {}
     return dict(value) if isinstance(value, dict) else {}
 
 
@@ -2548,6 +2781,14 @@ def _list_dicts(value: Any) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         return []
     return [dict(item) for item in value if isinstance(item, dict)]
+
+
+def _first_present(source: dict[str, Any], *keys: str) -> Any:
+    for key in keys:
+        value = source.get(key)
+        if value not in (None, ""):
+            return value
+    return None
 
 
 async def _attach_erp_purchase_order_snapshots(
@@ -2675,6 +2916,16 @@ def supplier_payload(row: ProcurementSupplier) -> dict[str, Any]:
     }
 
 
+def _json_object_payload(value: Any) -> dict[str, Any]:
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError:
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+    return value if isinstance(value, dict) else {}
+
+
 def purchase_order_payload(row: ProcurementPurchaseOrder | None) -> dict[str, Any] | None:
     if row is None:
         return None
@@ -2692,7 +2943,7 @@ def purchase_order_payload(row: ProcurementPurchaseOrder | None) -> dict[str, An
         "status": row.status,
         "sourceFileId": row.source_file_id,
         "sourceFilename": row.source_filename,
-        "payload": row.payload,
+        "payload": _json_object_payload(row.payload),
         "publishedAt": row.published_at.isoformat() if row.published_at else None,
         "quoteExpiresAt": row.quote_expires_at.isoformat() if row.quote_expires_at else None,
         "submittedAt": row.submitted_at.isoformat() if row.submitted_at else None,
@@ -2717,8 +2968,8 @@ def order_supplier_payload(
         "supplierName": row.supplier_name,
         "priorityIndex": row.priority_index,
         "status": row.status,
-        "payload": row.payload,
-        "reply": row.reply,
+        "payload": _json_object_payload(row.payload),
+        "reply": _json_object_payload(row.reply) if row.reply is not None else None,
         "order": purchase_order_payload(order),
         "publishedAt": row.published_at.isoformat() if row.published_at else None,
         "deadlineAt": row.deadline_at.isoformat() if row.deadline_at else None,

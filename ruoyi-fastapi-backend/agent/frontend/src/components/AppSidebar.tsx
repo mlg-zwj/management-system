@@ -39,6 +39,18 @@ type ChatEntry = "new";
 
 const roleParamKeys = ["roleResident", "aiRole", "roleKey", "roleLabel", "roleTitle"];
 const embeddedParamKeys = ["embedded", "handoff", "erpHandoff"];
+const purchaseConversationRoleKeys = new Set([
+  "buyer",
+  "purchase_user",
+  "purchase_staff",
+  "purchase_manager",
+  "purchase_approver",
+  "purchase_supervisor",
+  "procurement_manager",
+  "entrust_purchaser",
+  "entrust_purchase_user",
+  "entrust_purchase_manager",
+]);
 
 function formatDeleteSessionError(error: unknown, settings: LocalSettings) {
   if (!(error instanceof Error)) {
@@ -181,6 +193,32 @@ function isTodoSession(session: {
   );
 }
 
+function isSessionVisibleForRole(
+  session: {
+    sessionId: string;
+    roleResidentKey?: string | null;
+    conversationKind?: string | null;
+  },
+  roleResidentKey: string,
+  activeSessionId: string | null,
+) {
+  if (!roleResidentKey) {
+    return true;
+  }
+  if (session.sessionId === activeSessionId) {
+    return true;
+  }
+  const sessionRole = (session.roleResidentKey ?? "").trim().toLowerCase();
+  if (sessionRole === roleResidentKey) {
+    return true;
+  }
+  return (
+    session.conversationKind === "supplier_order" &&
+    purchaseConversationRoleKeys.has(roleResidentKey) &&
+    purchaseConversationRoleKeys.has(sessionRole)
+  );
+}
+
 export function AppSidebar() {
   const pathname = usePathname();
   const router = useRouter();
@@ -213,10 +251,10 @@ export function AppSidebar() {
   const queueRefreshKey = useMemo(
     () =>
       sessions
-        .filter((session) => !roleResidentKey || session.roleResidentKey === roleResidentKey)
+        .filter((session) => isSessionVisibleForRole(session, roleResidentKey, activeSessionId))
         .map((session) => `${session.sessionId}:${session.updatedAt}:${session.status ?? ""}:${session.hasUnread ? "1" : "0"}`)
         .join("|"),
-    [roleResidentKey, sessions],
+    [activeSessionId, roleResidentKey, sessions],
   );
   const visibleMenuItems = [
     { entry: "todo" as const, href: todoHref(), label: "待办事项", icon: ClipboardList },
@@ -336,10 +374,7 @@ export function AppSidebar() {
     .filter((session) => isSessionWithinRetention(session.updatedAt, localSettings))
     .filter((session) => !isTodoSession(session))
     .filter((session) => {
-      if (!roleResidentKey) {
-        return true;
-      }
-      return session.roleResidentKey === roleResidentKey;
+      return isSessionVisibleForRole(session, roleResidentKey, activeSessionId);
     })
     .sort((left, right) => {
       if (Boolean(left.pinnedAt) !== Boolean(right.pinnedAt)) {

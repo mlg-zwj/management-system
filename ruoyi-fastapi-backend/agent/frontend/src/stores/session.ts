@@ -6,7 +6,7 @@
 
 import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
-import type { AttachmentRef } from "@/lib/api";
+import type { AttachmentRef, ProcurementOrderAssignment } from "@/lib/api";
 import { isSessionWithinRetention, shouldPersistSessionSnapshot } from "@/lib/settingsBehavior";
 import { readLocalSettings, type LocalSettings } from "@/lib/localSettings";
 
@@ -23,7 +23,10 @@ export type SessionSummary = {
 
 export type PendingSessionLaunch = {
   content: string;
+  displayContent?: string;
   attachments?: AttachmentRef[];
+  openExceptionForm?: boolean;
+  supplierOrder?: ProcurementOrderAssignment;
 };
 
 export type PendingConversationFocus = {
@@ -127,7 +130,7 @@ export const useSessionStore = create<SessionState>()(
             roleResidentKey: session.roleResidentKey ?? existing?.roleResidentKey ?? null,
             conversationKind: session.conversationKind ?? existing?.conversationKind ?? null,
             hasUnread: session.hasUnread ?? existing?.hasUnread ?? false,
-            updatedAt: session.updatedAt ?? new Date().toISOString(),
+            updatedAt: session.updatedAt ?? existing?.updatedAt ?? new Date().toISOString(),
           };
           const retainedSessions = state.sessions.filter((item) => isSessionWithinRetention(item.updatedAt, settings));
           return {

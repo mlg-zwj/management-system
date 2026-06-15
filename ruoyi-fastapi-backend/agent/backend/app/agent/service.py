@@ -418,6 +418,11 @@ WAREHOUSE_GENERIC_MOLD_LIST_KEYWORDS = ("有什么", "有哪些", "库存", "查
 WAREHOUSE_STRICT_PART_DETAIL_KEYWORDS = ("零件", "明细")
 WAREHOUSE_PART_DETAIL_KEYWORDS = ("零件", "明细", "有什么", "有哪些", "库存", "查库")
 WAREHOUSE_CONTEXT_MOLD_REFERENCES = ("这个模具", "该模具", "刚才那个模具", "上一个模具", "它")
+WAREHOUSE_ITEM_CODE_RE = re.compile(
+    r"(?<![A-Za-z0-9_.-])(?=[A-Za-z0-9_.-]*\d)[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*(?![A-Za-z0-9_.-])",
+    re.I,
+)
+WAREHOUSE_ITEM_CODE_EXCLUSIONS = {"ERP", "PO", "PR", "WO"}
 ACCOUNT_PERMISSION_QUERY_KEYWORDS = (
     "权限",
     "账户",
@@ -727,6 +732,7 @@ class AgentService:
                 trace_id=trace_id,
                 content=clean_content,
                 active_role_key=active_role_key,
+                actor_role=actor_role,
             )
         if not self._can_use_skill(active_role, skill_decision.skill_name):
             return await self._assistant_only(
@@ -752,7 +758,12 @@ class AgentService:
                 bearer_token=bearer_token,
                 payload=skill_decision.payload or {},
             )
-        if skill_decision.skill_name == "warehouse_query":
+        if skill_decision.skill_name in {
+            "warehouse_list",
+            "warehouse_mold_query",
+            "warehouse_part_query",
+            "warehouse_query",
+        }:
             if not self._can_use_warehouse_query(snapshot, actor_role):
                 return await self._assistant_only(
                     snapshot=snapshot,
@@ -761,7 +772,10 @@ class AgentService:
                     assistant_message="当前会话没有仓库库存查询权限，请使用仓库人员常驻会话。",
                     status=str(snapshot.state.get("status") or "created"),
                 )
-            if str((skill_decision.payload or {}).get("intent") or "") == "list_warehouses":
+            if (
+                skill_decision.skill_name == "warehouse_list"
+                or str((skill_decision.payload or {}).get("intent") or "") == "list_warehouses"
+            ):
                 result = warehouse_list_result(clean_content)
                 return await self._warehouse_query_response(
                     snapshot=snapshot,
@@ -774,6 +788,7 @@ class AgentService:
                 trace_id=trace_id,
                 content=clean_content,
                 bearer_token=bearer_token,
+                skill_name=skill_decision.skill_name or "warehouse_query",
                 payload=skill_decision.payload or {},
             )
         if skill_decision.skill_name == "outsource_query":
@@ -1398,20 +1413,41 @@ class AgentService:
         content: str,
         bearer_token: str | None,
         payload: dict[str, Any],
+        skill_name: str = "warehouse_query",
     ) -> AgentMessageResponse:
         context_decision = self._warehouse_decision_from_context(
             snapshot,
             content,
-            fallback_skill_name="warehouse_query",
+            fallback_skill_name=skill_name,
             fallback_payload=payload,
         )
         payload = context_decision.payload or payload
-        intent = str(payload.get("intent") or "").strip() or "list_parts"
+        intent = str(payload.get("intent") or "").strip()
+        if not intent:
+            if skill_name == "warehouse_mold_query":
+                intent = "list_molds"
+            elif skill_name == "warehouse_list":
+                intent = "list_warehouses"
+            else:
+                intent = "list_parts"
         warehouse_name = self._normalize_warehouse_name(
             payload.get("warehouseName") or payload.get("warehouse_name")
         ) or self._extract_warehouse_name(content)
         mold_no = str(payload.get("moldNo") or payload.get("mold_no") or "").strip()
         mold_no = mold_no or self._extract_warehouse_mold_no(content)
+        filters = payload.get("filters") if isinstance(payload.get("filters"), dict) else {}
+        part_no = (
+            str(
+                payload.get("partNo")
+                or payload.get("part_no")
+                or filters.get("partNo")
+                or filters.get("part_no")
+                or filters.get("materialNo")
+                or filters.get("material_no")
+                or ""
+            ).strip()
+            or self._extract_warehouse_item_code(content)
+        )
         if warehouse_name == "闲置库" and intent == "list_molds":
             intent = "list_parts"
         incomplete = self._warehouse_incomplete_code_parts(content, mold_no)
@@ -1450,10 +1486,11 @@ class AgentService:
             snapshot=snapshot,
             trace_id=trace_id,
             payload={
-                "skillName": "warehouse_query",
+                "skillName": skill_name,
                 "intent": intent,
                 "warehouseName": warehouse_name,
                 "moldNo": mold_no,
+                "partNo": part_no,
             },
         )
         result = await asyncio.to_thread(
@@ -1461,9 +1498,11 @@ class AgentService:
             base_url=settings.procurement_base_url.strip(),
             token=workflow_token,
             question=content,
+            skill_name=skill_name,
             intent=intent,
             warehouse_name=warehouse_name,
             mold_no=mold_no,
+            part_no=part_no,
             timeout=settings.llm_timeout_seconds,
         )
         await self._publish(
@@ -2978,6 +3017,7 @@ class AgentService:
         trace_id: str,
         content: str,
         active_role_key: str | None,
+        actor_role: str | None = None,
     ) -> SkillRoutingDecision:
         explicit_action = self._explicit_procurement_followup_action_route(content)
         if explicit_action.skill_name:
@@ -3012,6 +3052,26 @@ class AgentService:
                 },
             )
             return preflight
+
+        if self._can_use_warehouse_query(snapshot, actor_role):
+            warehouse_preflight = self._fallback_warehouse_skill_route(
+                content,
+                reason="warehouse_preflight",
+                snapshot=snapshot,
+            )
+            if warehouse_preflight.skill_name:
+                await self._publish(
+                    "workflow.skill.routing.completed",
+                    snapshot=snapshot,
+                    trace_id=trace_id,
+                    payload={
+                        "source": warehouse_preflight.source,
+                        "skillName": warehouse_preflight.skill_name,
+                        "query": warehouse_preflight.query,
+                        "error": warehouse_preflight.error,
+                    },
+                )
+                return warehouse_preflight
 
         if self.llm is None:
             return self._fallback_skill_route(content, reason="llm_not_configured", snapshot=snapshot)
@@ -5280,7 +5340,7 @@ class AgentService:
         profile: AgentRoleProfile | None,
         skill_name: str | None,
     ) -> bool:
-        if not skill_name or skill_name == "warehouse_list":
+        if not skill_name or skill_name in {"warehouse_list", "warehouse_mold_query", "warehouse_part_query"}:
             return True
         return is_skill_allowed(profile, skill_name)
 
@@ -7121,6 +7181,21 @@ class AgentService:
 
     def _warehouse_part_detail_requested(self, content: str) -> bool:
         return any(keyword in content for keyword in WAREHOUSE_PART_DETAIL_KEYWORDS)
+
+    def _extract_warehouse_item_code(self, content: str) -> str:
+        mold_no = self._extract_warehouse_mold_no(content).upper()
+        candidates: list[str] = []
+        for match in WAREHOUSE_ITEM_CODE_RE.finditer(content):
+            candidate = match.group(0).strip().strip("，,。；;：:()（）[]【】").upper()
+            if not candidate or candidate == mold_no:
+                continue
+            if candidate in WAREHOUSE_ITEM_CODE_EXCLUSIONS or candidate.startswith(("PO", "PR", "WO")):
+                continue
+            if WAREHOUSE_MOLD_CODE_RE.fullmatch(candidate):
+                continue
+            if candidate not in candidates:
+                candidates.append(candidate)
+        return candidates[0] if len(candidates) == 1 else ""
 
     def _warehouse_location_query_requested(self, content: str) -> bool:
         return any(

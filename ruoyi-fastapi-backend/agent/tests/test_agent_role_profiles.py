@@ -181,12 +181,24 @@ def test_outsource_manager_only_gets_outsource_query_and_followup_action() -> No
 
     tools = available_skill_tools("outsource_manager")
     tool_names = {tool["function"]["name"] for tool in tools}
-    assert tool_names == {"outsource_query", "procurement_action", ACCOUNT_PERMISSION_QUERY_TOOL_NAME}
+    assert tool_names == {
+        "outsource_query",
+        "outsource_action",
+        "outsource_followup",
+        "outsource_exception",
+        ACCOUNT_PERMISSION_QUERY_TOOL_NAME,
+    }
 
-    action_enum = _tool_by_name(tools, "procurement_action")["function"]["parameters"][
+    action_enum = _tool_by_name(tools, "outsource_action")["function"]["parameters"][
         "properties"
     ]["skillName"]["enum"]
-    assert action_enum == ["followup_status"]
+    assert action_enum == [
+        "submit_decision",
+        "batch_inquiry",
+        "award_order",
+        "material_ship",
+        "product_receipt",
+    ]
 
 
 def test_role_prompt_includes_active_role_and_allowed_skills() -> None:
@@ -198,7 +210,7 @@ def test_role_prompt_includes_active_role_and_allowed_skills() -> None:
     assert "当前 activeRole：purchase_manager" in prompt
     assert (
         "前端能力：approvalProfile=purchase_manager, buyerTasks, warehouseQuery, "
-        "partStatusQuery, proactiveConversation"
+        "partStatusQuery, accountPermissionQuery, proactiveConversation"
     ) in prompt
     assert "procurement_action.dispatch_quote" in prompt
     assert "一次回复只扮演这一个角色" in prompt
