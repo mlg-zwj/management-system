@@ -15,7 +15,6 @@ import {
   createSupplierShipment,
   listSupplierShipmentOptions,
   replySupplierOrder,
-  reportSupplierOrderException,
   type ProcurementOrderAssignment,
   type SupplierShipmentDetailInput,
   type SupplierShipmentOption,
@@ -477,14 +476,15 @@ function shipmentRecordQuantity(record: Record<string, unknown>) {
 
 export function SupplierOrderSessionPanel({
   assignment,
+  onOpenExceptionReport,
 }: {
   assignment: ProcurementOrderAssignment;
+  onOpenExceptionReport?: (assignment: ProcurementOrderAssignment) => void;
 }) {
   const [order, setOrder] = useState(assignment);
   const [linePrices, setLinePrices] = useState<string[]>([]);
   const [finalPrice, setFinalPrice] = useState("");
   const [remark, setRemark] = useState("");
-  const [exceptionReason, setExceptionReason] = useState("");
   const [notice, setNotice] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [shipmentOptions, setShipmentOptions] = useState<SupplierShipmentOption[]>([]);
@@ -541,7 +541,6 @@ export function SupplierOrderSessionPanel({
         : String(assignment.reply.finalConfirmedPrice),
     );
     setRemark(text(assignment.reply?.remark, ""));
-    setExceptionReason("");
     setNotice("");
     setShipmentOptions([]);
     setShipmentSelection({});
@@ -642,32 +641,6 @@ export function SupplierOrderSessionPanel({
       );
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "供应商回复提交失败。");
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function submitException(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!canReportException) {
-      setNotice("只有已接单订单可以提交异常。");
-      return;
-    }
-    if (!exceptionReason.trim()) {
-      setNotice("请填写异常原因。");
-      return;
-    }
-    setSubmitting(true);
-    setNotice("");
-    try {
-      await reportSupplierOrderException(order.id, {
-        exceptionType: "delay",
-        reason: exceptionReason.trim(),
-      });
-      setOrder((current) => ({ ...current, status: "exception_reported" }));
-      setNotice("订单异常已提交。");
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : "订单异常提交失败。");
     } finally {
       setSubmitting(false);
     }
@@ -1069,19 +1042,23 @@ export function SupplierOrderSessionPanel({
       ) : null}
 
       {showExceptionForm ? (
-        <form className="supplier-action-section" onSubmit={submitException}>
-          <h3>异常上报</h3>
-          <input
-            className="workflow-full-input"
-            placeholder="例如：某零件需要延期，请写明零件和原因"
-            value={exceptionReason}
-            onChange={(event) => setExceptionReason(event.target.value)}
-          />
-          <button className="workflow-secondary-button danger" disabled={submitting || !canReportException} type="submit">
-            <AlertTriangle size={16} />
-            <span>提交异常</span>
-          </button>
-        </form>
+        <section className="supplier-action-section supplier-detail-section">
+          <div className="supplier-section-header">
+            <div>
+              <h3>异常上报</h3>
+              <span>点击后会在对话中生成可编辑的采购异常上报卡片。</span>
+            </div>
+            <button
+              className="workflow-secondary-button danger"
+              disabled={!canReportException || !onOpenExceptionReport}
+              type="button"
+              onClick={() => onOpenExceptionReport?.(order)}
+            >
+              <AlertTriangle size={16} />
+              <span>异常上报</span>
+            </button>
+          </div>
+        </section>
       ) : null}
 
       {notice ? <div className="settings-notice">{notice}</div> : null}

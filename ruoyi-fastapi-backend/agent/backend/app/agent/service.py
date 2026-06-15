@@ -1176,6 +1176,295 @@ class AgentService:
                 payload={"assignment": assignment},
             )
 
+    async def _notify_supplier_followup_request(
+        self,
+        *,
+        action_payload: dict[str, Any],
+        result: dict[str, Any],
+        trace_id: str,
+    ) -> None:
+        order_supplier_id = self._first_text(
+            action_payload,
+            (
+                "agentOrderSupplierId",
+                "agent_order_supplier_id",
+                "projectionOrderSupplierId",
+                "projection_order_supplier_id",
+                "orderSupplierId",
+                "order_supplier_id",
+            ),
+        )
+        if not order_supplier_id:
+            return
+        try:
+            procurement_orders = ProcurementOrderService(async_session_factory)
+            assignment = await procurement_orders.get_supplier_order_by_id(
+                order_supplier_id=order_supplier_id,
+                active_only=True,
+            )
+        except (TypeError, ValueError):
+            return
+        if assignment is None:
+            return
+
+        residents: list[SessionSnapshot] = []
+        supplier_auth_user_id = assignment.get("supplierAuthUserId")
+        if supplier_auth_user_id:
+            try:
+                user = await self.session_state.ensure_auth_user_identity(
+                    UUID(str(supplier_auth_user_id)),
+                )
+            except ValueError:
+                user = None
+            if user is not None:
+                residents.append(
+                    await self.session_state.ensure_supplier_resident_session(user_id=user.id),
+                )
+        else:
+            partner_id = self._supplier_partner_id_from_assignment(assignment)
+            if partner_id is not None:
+                residents.extend(
+                    await self.session_state.find_supplier_resident_sessions_by_partner_id(partner_id),
+                )
+        if not residents:
+            return
+
+        idempotency_key = str(
+            result.get("idempotencyKey") or action_payload.get("eventId") or "",
+        ).strip()
+        content = self._supplier_followup_request_message(assignment, action_payload)
+        seen_session_ids: set[str] = set()
+        for resident in residents:
+            if str(resident.id) in seen_session_ids:
+                continue
+            seen_session_ids.add(str(resident.id))
+            state = dict(resident.state or {})
+            event_at = datetime.now(UTC).isoformat()
+            order_session_summary: dict[str, Any] | None = None
+            order_session_message_recorded = False
+            try:
+                order_session = await self.session_state.ensure_supplier_order_followup_session(
+                    user_id=resident.user_id,
+                    assignment=assignment,
+                    extra_state={
+                        **role_state_payload("supplier"),
+                        **self._supplier_partner_state_from_resident(state),
+                    },
+                )
+            except ValueError:
+                order_session = None
+            if order_session is not None:
+                order_state = dict(order_session.state or {})
+                order_messages = self._list_dicts(order_state.get("messages"))
+                order_already_recorded = bool(
+                    idempotency_key
+                    and any(
+                        str(item.get("followupIdempotencyKey") or "") == idempotency_key
+                        for item in order_messages
+                    )
+                )
+                order_message = {
+                    "id": str(uuid4()),
+                    "role": "assistant",
+                    "content": content,
+                    "supplierOrderId": str(assignment.get("id") or ""),
+                    "followupIdempotencyKey": idempotency_key or None,
+                    "followupRequest": action_payload,
+                    "created_at": event_at,
+                }
+                next_order_messages = (
+                    order_messages if order_already_recorded else [*order_messages, order_message]
+                )
+                updated_order_session = await self.session_state.patch_state(
+                    str(order_session.id),
+                    {
+                        "status": "supplier_order_followup_active",
+                        "supplier_order": assignment,
+                        "supplierOrder": assignment,
+                        "messages": next_order_messages[-100:],
+                        "unread": True,
+                    },
+                )
+                order_session_summary = self._supplier_order_followup_session_summary(
+                    updated_order_session,
+                    assignment,
+                    event_at=event_at,
+                )
+                if not order_already_recorded:
+                    order_session_message_recorded = True
+                    await self._publish(
+                        "message.assistant.created",
+                        snapshot=updated_order_session,
+                        trace_id=trace_id,
+                        payload=order_message,
+                    )
+
+            current_orders = self._list_dicts(state.get("supplier_orders"))
+            assignment_id = str(assignment.get("id") or "")
+            next_orders = [
+                item for item in current_orders if str(item.get("id") or "") != assignment_id
+            ]
+            next_orders.insert(0, assignment)
+
+            current_messages = self._list_dicts(state.get("messages"))
+            already_recorded = bool(
+                idempotency_key
+                and any(
+                    str(item.get("followupIdempotencyKey") or "") == idempotency_key
+                    for item in current_messages
+                )
+            )
+            message = {
+                "id": str(uuid4()),
+                "role": "assistant",
+                "content": content,
+                "supplierOrderId": assignment_id,
+                "followupIdempotencyKey": idempotency_key or None,
+                "followupRequest": action_payload,
+                "created_at": event_at,
+            }
+            next_messages = current_messages if already_recorded else [*current_messages, message]
+            current_linked_sessions = self._list_dicts(state.get("supplier_order_sessions"))
+            next_linked_sessions = current_linked_sessions
+            if order_session_summary is not None:
+                next_linked_sessions = [
+                    item
+                    for item in current_linked_sessions
+                    if str(item.get("sessionId") or "") != str(order_session_summary.get("sessionId") or "")
+                ]
+                next_linked_sessions.insert(0, order_session_summary)
+            updated = await self.session_state.patch_state(
+                str(resident.id),
+                {
+                    "status": "supplier_resident_active",
+                    **role_state_payload("supplier"),
+                    "supplier_orders": next_orders[:50],
+                    "supplier_order_sessions": next_linked_sessions[:50],
+                    "messages": next_messages[-80:],
+                    "unread": True,
+                },
+            )
+            if not already_recorded:
+                await self._publish(
+                    "message.assistant.created",
+                    snapshot=updated,
+                    trace_id=trace_id,
+                    payload=message,
+                )
+            if order_session_summary is not None and order_session_message_recorded:
+                await self._publish(
+                    "workflow.supplier.order_followup_session.updated",
+                    snapshot=updated,
+                    trace_id=trace_id,
+                    payload={
+                        "session": order_session_summary,
+                        "followupRequest": action_payload,
+                    },
+                )
+            if already_recorded:
+                continue
+            await self._publish(
+                "workflow.supplier.followup_requested",
+                snapshot=updated,
+                trace_id=trace_id,
+                payload={
+                    "assignment": assignment,
+                    "request": action_payload,
+                    "result": result,
+                },
+            )
+
+    def _supplier_followup_request_message(
+        self,
+        assignment: dict[str, Any],
+        action_payload: dict[str, Any],
+    ) -> str:
+        payload = assignment.get("payload") if isinstance(assignment.get("payload"), dict) else {}
+        order = assignment.get("order") if isinstance(assignment.get("order"), dict) else {}
+        order_payload = order.get("payload") if isinstance(order.get("payload"), dict) else {}
+        order_no = (
+            self._first_text(action_payload, ("orderNo", "purchaseOrderNo"))
+            or self._first_text(payload, ("orderNo", "purchaseOrderNo"))
+            or self._first_text(order_payload, ("orderNo", "purchaseOrderNo"))
+            or self._first_text(order, ("orderNo", "purchaseOrderNo"))
+            or "当前订单"
+        )
+        supplier_name = assignment.get("supplierName") or payload.get("supplierName") or "供应商"
+        message = self._first_text(action_payload, ("message", "summary", "remark"))
+        if not message:
+            deadline = self._first_text(
+                action_payload,
+                ("deadlineDate", "deadline", "requiredDeliveryDate"),
+            )
+            deadline_text = f"按 {deadline} 交付" if deadline else "按订单交期交付"
+            message = f"请确认该订单能否{deadline_text}，并反馈当前进度和异常情况。"
+        return f"采购员发起跟单：{supplier_name}，订单 {order_no}。{message}"
+
+    def _supplier_partner_state_from_resident(self, state: dict[str, Any]) -> dict[str, Any]:
+        partner_state: dict[str, Any] = {}
+        for key in ("erpPartnerId", "erpPartnerName"):
+            value = state.get(key)
+            if value is not None and str(value).strip():
+                partner_state[key] = value
+        return partner_state
+
+    def _supplier_order_followup_session_summary(
+        self,
+        snapshot: SessionSnapshot,
+        assignment: dict[str, Any],
+        *,
+        event_at: str,
+    ) -> dict[str, Any]:
+        payload = assignment.get("payload") if isinstance(assignment.get("payload"), dict) else {}
+        order = assignment.get("order") if isinstance(assignment.get("order"), dict) else {}
+        order_no = (
+            self._first_text(payload, ("orderNo", "purchaseOrderNo"))
+            or self._first_text(order, ("orderNo", "purchaseOrderNo"))
+        )
+        return {
+            "sessionId": str(snapshot.id),
+            "title": snapshot.title or "采购跟单",
+            "roleResidentKey": "supplier",
+            "conversationKind": "supplier_order",
+            "hasUnread": True,
+            "updatedAt": event_at,
+            "orderSupplierId": str(assignment.get("id") or ""),
+            "purchaseOrderId": str(
+                order.get("id")
+                or assignment.get("purchaseOrderId")
+                or payload.get("purchaseOrderId")
+                or ""
+            ),
+            "orderNo": order_no,
+        }
+
+    def _first_text(self, source: dict[str, Any], keys: tuple[str, ...]) -> str | None:
+        for key in keys:
+            value = source.get(key)
+            if value not in (None, ""):
+                text = str(value).strip()
+                if text:
+                    return text
+        return None
+
+    def _supplier_partner_id_from_assignment(self, assignment: dict[str, Any]) -> int | None:
+        payload = assignment.get("payload") if isinstance(assignment.get("payload"), dict) else {}
+        supplier = payload.get("supplier") if isinstance(payload.get("supplier"), dict) else {}
+        for value in (
+            supplier.get("partnerId"),
+            supplier.get("externalSupplierId"),
+            payload.get("partnerId"),
+            payload.get("externalSupplierId"),
+            assignment.get("partnerId"),
+            assignment.get("externalSupplierId"),
+        ):
+            try:
+                if value not in (None, ""):
+                    return int(str(value))
+            except (TypeError, ValueError):
+                continue
+        return None
+
     async def _append_role_proactive_message(
         self,
         *,
@@ -2812,6 +3101,12 @@ class AgentService:
             trace_id=trace_id,
             payload=result,
         )
+        if skill_name == "followup_status" and result.get("status") == "ok":
+            await self._notify_supplier_followup_request(
+                action_payload=action_payload,
+                result=result,
+                trace_id=trace_id,
+            )
         return await self._assistant_only(
             snapshot=snapshot,
             trace_id=trace_id,

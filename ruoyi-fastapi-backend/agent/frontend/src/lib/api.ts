@@ -488,10 +488,26 @@ export type SupplierOrderLinePriceInput = {
 
 export type SupplierOrderExceptionInput = {
   exceptionType?: string;
+  type?: string | null;
   partName?: string | null;
-  reason: string;
+  reason?: string | null;
   requestedDeliveryDate?: string | null;
   extraDays?: number | null;
+  severity?: string | null;
+  level?: string | null;
+  affectedMaterial?: string | null;
+  affectedMaterialNo?: string | null;
+  affectedQty?: number | string | null;
+  unit?: string | null;
+  orderNo?: string | null;
+  requestNo?: string | null;
+  supplierCode?: string | null;
+  supplierName?: string | null;
+  deliveryDate?: string | null;
+  occurredAt?: string | null;
+  expectedRecoveryAt?: string | null;
+  remark?: string | null;
+  [key: string]: unknown;
 };
 
 export type SupplierShipmentOption = {
@@ -747,6 +763,16 @@ export async function ensureBuyerResidentSession(): Promise<SessionResponse> {
   return requestJson<SessionResponse>("/api/sessions/buyer-resident", {
     method: "GET",
   });
+}
+
+export async function ensureBuyerSupplierOrderSession(orderSupplierId: string): Promise<SessionResponse> {
+  return requestJson<SessionResponse>(
+    `/api/procurement/supplier-orders/${encodeURIComponent(orderSupplierId)}/buyer-session`,
+    {
+      method: "POST",
+      body: JSON.stringify({}),
+    },
+  );
 }
 
 export async function ensureRoleResidentSession(roleKey: string): Promise<SessionResponse> {

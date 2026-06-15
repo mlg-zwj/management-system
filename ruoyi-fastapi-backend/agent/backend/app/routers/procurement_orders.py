@@ -75,11 +75,28 @@ class SupplierReplyBody(BaseModel):
 
 
 class SupplierExceptionBody(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     exceptionType: str = "delay"
+    type: str | None = None
     partName: str | None = None
-    reason: str = Field(min_length=1)
+    reason: str | None = None
     requestedDeliveryDate: str | None = None
     extraDays: int | None = None
+    severity: str | None = None
+    level: str | None = None
+    affectedMaterial: str | None = None
+    affectedMaterialNo: str | None = None
+    affectedQty: float | str | None = None
+    unit: str | None = None
+    orderNo: str | None = None
+    requestNo: str | None = None
+    supplierCode: str | None = None
+    supplierName: str | None = None
+    deliveryDate: str | None = None
+    occurredAt: str | None = None
+    expectedRecoveryAt: str | None = None
+    remark: str | None = None
 
 
 class SupplierShipmentDetailBody(BaseModel):
@@ -411,7 +428,7 @@ async def report_supplier_order_exception(
         order_supplier_id=order_supplier_id,
         auth_user_id=auth_user_id,
         supplier_external_id=supplier_external_id,
-        payload=_clean(body.model_dump()),
+        payload=_clean(_model_payload(body)),
     )
     if result is None:
         raise HTTPException(status_code=404, detail="未找到可提交异常的供应商订单。")
