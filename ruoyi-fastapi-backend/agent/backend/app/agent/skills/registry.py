@@ -148,47 +148,110 @@ PROCUREMENT_ACTION_TOOL: dict[str, Any] = {
     },
 }
 
-WAREHOUSE_MOLD_QUERY_TOOL: dict[str, Any] = {
+WAREHOUSE_QUERY_TOOL: dict[str, Any] = {
     "type": "function",
     "function": {
-        "name": "warehouse_mold_query",
-        "description": "查询指定业务仓库中存在的全部模具号。只读，必须使用 ERP 当前登录 token。",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "warehouseName": {
-                    "type": "string",
-                    "enum": ["物料库", "半成品库", "成品库", "闲置库", "车间临时库"],
-                    "description": "用户指定的仓库名称。",
-                }
-            },
-            "required": ["warehouseName"],
-        },
-    },
-}
-
-WAREHOUSE_PART_QUERY_TOOL: dict[str, Any] = {
-    "type": "function",
-    "function": {
-        "name": "warehouse_part_query",
+        "name": "warehouse_query",
         "description": (
-            "查询指定仓库、指定模具号下的全部零件信息。闲置库查询不要求模具号，"
-            "直接返回闲置库全部零件。只读，必须使用 ERP 当前登录 token。"
+            "只读查询 ERP 仓库库存。用 intent 统一表达：查仓库列表、查某仓库模具号、"
+            "查某仓库某模具零件明细，或按模具号反查存在的仓库。"
         ),
         "parameters": {
             "type": "object",
             "properties": {
+                "intent": {
+                    "type": "string",
+                    "enum": ["list_warehouses", "list_molds", "list_parts", "find_mold_warehouses"],
+                    "description": "查询意图。",
+                },
                 "warehouseName": {
                     "type": "string",
                     "enum": ["物料库", "半成品库", "成品库", "闲置库", "车间临时库"],
-                    "description": "用户指定的仓库名称。",
+                    "description": "用户指定的仓库名称；list_warehouses 和 find_mold_warehouses 可传空。",
                 },
                 "moldNo": {
                     "type": "string",
-                    "description": "模具号；闲置库可以传空字符串。",
+                    "description": "模具号。list_parts 一般需要；闲置库可为空。",
+                },
+                "question": {
+                    "type": "string",
+                    "description": "用户原始问题，可传空。",
                 },
             },
-            "required": ["warehouseName", "moldNo"],
+            "required": ["intent"],
+        },
+    },
+}
+
+PART_STATUS_QUERY_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "part_status_query",
+        "description": (
+            "只读查询 ERP 零件状态页面。用于用户询问某个模具号、零件号对应零件的当前状态、"
+            "进度、是否入库、是否发货、是否待开工等。必须同时提供模具号和零件号。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "moldNo": {
+                    "type": "string",
+                    "description": "模具号，例如 M250238-P4。",
+                },
+                "partNo": {
+                    "type": "string",
+                    "description": "零件号，例如 UB-08、U2-13、A1-02。",
+                },
+                "projectNo": {
+                    "type": "string",
+                    "description": "项目号，可选；用户未提供时传空字符串。",
+                },
+            },
+            "required": ["moldNo", "partNo"],
+        },
+    },
+}
+
+ACCOUNT_PERMISSION_QUERY_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "account_permission_query",
+        "description": (
+            "读取当前 ERP 登录账号的角色、菜单和权限，用于诊断功能为什么可用或不可用。"
+            "需要修改 ERP 权限时，只生成待确认的角色/菜单变更预览，不直接写入。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "intent": {
+                    "type": "string",
+                    "enum": ["diagnose", "assign_user_roles", "update_role_menus"],
+                    "description": "diagnose 只诊断；另外两种只生成确认卡片。",
+                },
+                "targetUserId": {
+                    "type": "integer",
+                    "description": "要调整角色的 ERP 用户 ID。",
+                },
+                "roleIds": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "description": "确认后应保持的完整角色 ID 列表。",
+                },
+                "roleId": {
+                    "type": "integer",
+                    "description": "要调整菜单权限的角色 ID。",
+                },
+                "menuIds": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "description": "确认后应保持的完整菜单 ID 列表。",
+                },
+                "question": {
+                    "type": "string",
+                    "description": "用户原始问题，用于诊断文案。",
+                },
+            },
+            "required": ["intent"],
         },
     },
 }
@@ -198,13 +261,16 @@ SKILL_DOC_PATHS = (
     SKILLS_DIR / "outsource_query.md",
     SKILLS_DIR / "procurement_action.md",
     SKILLS_DIR / "warehouse_query.md",
+    SKILLS_DIR / "part_status_query.md",
+    SKILLS_DIR / "account_permission_query.md",
 )
 SKILL_TOOLS = (
     PROCUREMENT_QUERY_TOOL,
     OUTSOURCE_QUERY_TOOL,
     PROCUREMENT_ACTION_TOOL,
-    WAREHOUSE_MOLD_QUERY_TOOL,
-    WAREHOUSE_PART_QUERY_TOOL,
+    WAREHOUSE_QUERY_TOOL,
+    PART_STATUS_QUERY_TOOL,
+    ACCOUNT_PERMISSION_QUERY_TOOL,
 )
 
 

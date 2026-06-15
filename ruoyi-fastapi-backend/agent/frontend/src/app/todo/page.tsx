@@ -38,6 +38,7 @@ import {
   type ApprovalProfile,
   roleWorkbenchForRole,
 } from "@/lib/roleProfiles";
+import { sessionSummaryUpdatedAt } from "@/lib/sessionSummary";
 import { useLocalSettings } from "@/lib/useLocalSettings";
 import { useSessionStore } from "@/stores/session";
 
@@ -760,6 +761,7 @@ export default function TodoPage() {
           roleResidentKey: role.key,
           conversationKind: "todo",
           activate: false,
+          updatedAt: sessionSummaryUpdatedAt(resident),
         });
         setConnectionStatus("connecting");
       })

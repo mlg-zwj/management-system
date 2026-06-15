@@ -103,6 +103,32 @@ def _supplier_order() -> dict[str, Any]:
     }
 
 
+def test_supplier_reply_payload_prefers_projected_erp_order_id() -> None:
+    payload = procurement_router._supplier_reply_erp_payload(
+        {
+            "id": "assignment-1",
+            "payload": {
+                "requiresPrice": False,
+                "erpOrderId": 216,
+                "requestKey": "erp-purchase-order:216:purchase",
+            },
+            "order": {
+                "externalOrderId": "506",
+                "payload": {
+                    "externalOrderId": "506",
+                    "erpOrderId": 216,
+                },
+            },
+        },
+        {"accepted": True, "remark": "确认接单"},
+    )
+
+    assert payload["orderId"] == 216
+    assert payload["purchaseOrderId"] == 216
+    assert payload["replyType"] == "accept_order"
+    assert payload["projectionOrderSupplierId"] == "assignment-1"
+
+
 async def _noop(*_args: Any, **_kwargs: Any) -> None:
     return None
 

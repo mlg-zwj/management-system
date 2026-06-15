@@ -44,6 +44,7 @@ assert.match(procurementConversationPage, /location\?\.\hostname/);
 assert.match(procurementConversationPage, /isLoopbackHost/);
 assert.match(procurementConversationPage, /currentHost && isLoopbackHost\(url\.hostname\)/);
 assert.match(procurementConversationPage, /route\.params\.roleResident/);
+assert.match(procurementConversationPage, /roleResidentQuery\.value\.roleResident \? "\/todo" : "\/chat"/);
 assert.match(procurementConversationPage, /url\.searchParams\.set\("roleResident"/);
 assert.match(procurementConversationPage, /roleProfile\?\.roleResident \|\| normalizeRoleResidentKey\(queryRoleResident\)/);
 assert.match(procurementConversationPage, /return profile\?\.roleResident \|\| ""/);

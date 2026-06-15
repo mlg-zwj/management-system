@@ -11,6 +11,7 @@ from backend.app.routers.sessions import (
     _is_actionable_buyer_quote_notification,
     _is_actionable_supplier_order,
     _resident_state_queue_items,
+    _sync_buyer_resident_quotes,
     _sync_purchase_manager_execution_state,
     _sync_supplier_resident_orders,
 )
@@ -298,6 +299,57 @@ def test_purchase_manager_execution_state_syncs_buyer_projection() -> None:
         "buyer_supplier_reply_notifications": [],
     }
     assert updated.state["buyer_procurement_tasks"] == [task]
+
+
+def test_buyer_quote_sync_removes_stale_submitted_quote_notification() -> None:
+    quote = {
+        "id": "order-1:supplier-1",
+        "purchaseOrderId": "order-1",
+        "orderSupplierId": "supplier-1",
+        "status": "quote_collecting",
+        "orderNo": "PG20260614007",
+    }
+    snapshot = SessionSnapshot(
+        id=uuid4(),
+        user_id=uuid4(),
+        title="采购人员常驻会话",
+        state={
+            "roleResidentKey": "purchase_user",
+            "buyer_quote_notifications": [quote],
+            "messages": [
+                {
+                    "role": "assistant",
+                    "content": "供应商已提交报价。",
+                    "buyerQuoteNotificationId": quote["id"],
+                }
+            ],
+        },
+    )
+    session_state = _FakeSessionStatePatch()
+
+    updated = _run(
+        _sync_buyer_resident_quotes(
+            session_state=session_state,  # type: ignore[arg-type]
+            snapshot=snapshot,
+            purchase_orders=[
+                {
+                    "id": "order-1",
+                    "buyerUserId": str(snapshot.user_id),
+                    "businessStage": "purchase",
+                    "status": "accepted",
+                    "orderNo": "PO202606140005",
+                    "payload": {"businessStage": "purchase", "orderNo": "PO202606140005"},
+                    "assignments": [{"id": "supplier-1", "status": "accepted"}],
+                }
+            ],
+            buyer_user_id=str(snapshot.user_id),
+            include_all=False,
+        )
+    )
+
+    assert session_state.patch is not None
+    assert session_state.patch["buyer_quote_notifications"] == []
+    assert updated.state["buyer_quote_notifications"] == []
 
 
 def test_role_queue_filters_design_approval_rows_by_actionable_flag() -> None:

@@ -4,6 +4,7 @@ from datetime import datetime
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
 from module_admin.entity.do.purchase_request_split_group_do import (
     PurchaseRequestSplitGroup,
     PurchaseRequestSplitGroupDetail,
@@ -50,6 +51,35 @@ class PurchaseRequestSplitGroupDao:
         return f'MS-{int(request_id)}-{normalized_group_no}'
 
     @classmethod
+    def _is_decision_confirmed(cls, status: str | None) -> bool:
+        return str(status or '').strip() == PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED
+
+    @classmethod
+    async def _sync_request_detail_supplier_confirmation(
+        cls,
+        db: AsyncSession,
+        *,
+        request_detail_ids: list[int],
+        supplier_id: int | None,
+        supplier_name: str | None,
+        operator_id: int | None,
+        now: datetime,
+    ) -> None:
+        if supplier_id is None or not request_detail_ids:
+            return
+        await db.execute(
+            update(PurchaseRequestDetail)
+            .where(PurchaseRequestDetail.id.in_(request_detail_ids))
+            .values(
+                supplier_id=int(supplier_id),
+                supplier_name=supplier_name,
+                supplier_confirmed_flag=1,
+                updated_by=operator_id,
+                updated_at=now,
+            )
+        )
+
+    @classmethod
     async def replace_request_groups(
         cls,
         db: AsyncSession,
@@ -83,6 +113,10 @@ class PurchaseRequestSplitGroupDao:
         for group in groups:
             request_nos = group.get('request_nos') or []
             effective_group_status = group.get('group_status') or PurchaseStatusRegistry.GROUP_STATUS_PENDING_SUPPLIER_CONFIRM
+            confirmed_supplier_id = (
+                cls._optional_int(group.get('supplier_id')) if cls._is_decision_confirmed(effective_group_status) else None
+            )
+            confirmed_supplier_name = group.get('supplier_name') if confirmed_supplier_id is not None else None
             flow_fields = UnifiedProcurementFlowService.build_group_flow_fields(
                 group_status=effective_group_status,
                 has_order=False,
@@ -138,15 +172,19 @@ class PurchaseRequestSplitGroupDao:
                     group_id=int(db_group.id) if getattr(db_group, 'id', None) is not None else None,
                 )
 
+            confirmed_request_detail_ids: list[int] = []
             for index, detail in enumerate(group.get('details', []), start=1):
+                request_detail_id = int(detail['request_detail_id'])
+                if confirmed_supplier_id is not None:
+                    confirmed_request_detail_ids.append(request_detail_id)
                 db.add(
                     PurchaseRequestSplitGroupDetail(
                         group_id=int(db_group.id),
-                        request_detail_id=int(detail['request_detail_id']),
+                        request_detail_id=request_detail_id,
                         group_quantity=float(detail.get('remaining_quantity') or 0),
                         sorted_no=index,
-                        snapshot_supplier_id=None,
-                        snapshot_supplier_name=None,
+                        snapshot_supplier_id=confirmed_supplier_id,
+                        snapshot_supplier_name=confirmed_supplier_name,
                         snapshot_receive_mode=detail.get('receive_mode') or 'company_warehouse',
                         material_no=detail.get('material_no'),
                         material_name=detail.get('material_name'),
@@ -164,6 +202,14 @@ class PurchaseRequestSplitGroupDao:
                         created_at=now,
                     )
                 )
+            await cls._sync_request_detail_supplier_confirmation(
+                db,
+                request_detail_ids=confirmed_request_detail_ids,
+                supplier_id=confirmed_supplier_id,
+                supplier_name=confirmed_supplier_name,
+                operator_id=operator_id,
+                now=now,
+            )
             created_group_models.append(db_group)
 
         created_group_snapshots = [
@@ -186,6 +232,10 @@ class PurchaseRequestSplitGroupDao:
         now = datetime.now()
         request_nos = group.get('request_nos') or []
         effective_group_status = group.get('group_status') or PurchaseStatusRegistry.GROUP_STATUS_PENDING_SUPPLIER_CONFIRM
+        confirmed_supplier_id = (
+            cls._optional_int(group.get('supplier_id')) if cls._is_decision_confirmed(effective_group_status) else None
+        )
+        confirmed_supplier_name = group.get('supplier_name') if confirmed_supplier_id is not None else None
         flow_fields = UnifiedProcurementFlowService.build_group_flow_fields(
             group_status=effective_group_status,
             has_order=False,
@@ -258,15 +308,23 @@ class PurchaseRequestSplitGroupDao:
                 group_id=int(db_group.id) if getattr(db_group, 'id', None) is not None else None,
             )
 
+        confirmed_request_detail_ids: list[int] = []
         for index, detail in enumerate(group.get('details', []), start=1):
+            request_detail_id = int(detail['request_detail_id'])
+            detail_supplier_id = cls._optional_int(detail.get('supplier_id'))
+            detail_supplier_name = detail.get('supplier_name')
+            if confirmed_supplier_id is not None:
+                detail_supplier_id = detail_supplier_id or confirmed_supplier_id
+                detail_supplier_name = detail_supplier_name or confirmed_supplier_name
+                confirmed_request_detail_ids.append(request_detail_id)
             db.add(
                 PurchaseRequestSplitGroupDetail(
                     group_id=int(db_group.id),
-                    request_detail_id=int(detail['request_detail_id']),
+                    request_detail_id=request_detail_id,
                     group_quantity=float(detail.get('remaining_quantity') or 0),
                     sorted_no=index,
-                    snapshot_supplier_id=int(detail['supplier_id']) if detail.get('supplier_id') is not None else None,
-                    snapshot_supplier_name=detail.get('supplier_name'),
+                    snapshot_supplier_id=detail_supplier_id,
+                    snapshot_supplier_name=detail_supplier_name,
                     snapshot_receive_mode=detail.get('receive_mode') or 'company_warehouse',
                     material_no=detail.get('material_no'),
                     material_name=detail.get('material_name'),
@@ -288,6 +346,14 @@ class PurchaseRequestSplitGroupDao:
                     created_at=now,
                 )
             )
+        await cls._sync_request_detail_supplier_confirmation(
+            db,
+            request_detail_ids=confirmed_request_detail_ids,
+            supplier_id=confirmed_supplier_id,
+            supplier_name=confirmed_supplier_name,
+            operator_id=operator_id,
+            now=now,
+        )
         return cls._build_group_snapshot(db_group)
 
     @classmethod

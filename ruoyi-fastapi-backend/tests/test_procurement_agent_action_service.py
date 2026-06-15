@@ -51,6 +51,16 @@ from module_admin.entity.vo.purchase_decision_vo import PurchaseDecisionRoutePre
 
 
 class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_json_payload_serializes_datetime_for_jsonb_storage(self):
+        payload = ProcurementAgentActionService._json_payload(
+            {
+                'groupId': 41,
+                'deliveryDate': datetime(2026, 6, 30, 8, 15, 0),
+            }
+        )
+
+        self.assertEqual(payload['deliveryDate'], '2026-06-30T08:15:00')
+
     async def test_dispatch_quote_auto_routes_priced_split_group_to_acceptance(self):
         current_user = SimpleNamespace(
             roles=['purchaser'],

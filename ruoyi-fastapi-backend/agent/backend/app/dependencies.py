@@ -282,7 +282,7 @@ async def require_session_owner(
             if erp_user.is_admin:
                 return snapshot
             if erp_user.is_supplier:
-                if _is_supplier_resident_owner(snapshot, state, user.id, erp_user):
+                if _is_supplier_owned_session(snapshot, state, user.id, erp_user):
                     return snapshot
                 raise HTTPException(status_code=404, detail="SESSION_NOT_FOUND")
             if role_resident_key == erp_user.role_resident_key:
@@ -292,18 +292,21 @@ async def require_session_owner(
                 return snapshot
             if role_resident_key == _role_resident_key_for_auth_user(current_user):
                 return snapshot
+    if erp_user is not None and erp_user.is_supplier:
+        if _is_supplier_owned_session(snapshot, state, user.id, erp_user):
+            return snapshot
     if snapshot.user_id != user.id:
         raise HTTPException(status_code=404, detail="SESSION_NOT_FOUND")
     return snapshot
 
 
-def _is_supplier_resident_owner(
+def _is_supplier_owned_session(
     snapshot: SessionSnapshot,
     state: dict[str, Any],
     user_id: UUID,
     erp_user: ErpUserContext,
 ) -> bool:
-    if state.get("sessionKind") != "supplier_resident":
+    if state.get("sessionKind") not in {"supplier_resident", "supplier_order_followup"}:
         return False
     if snapshot.user_id == user_id:
         return True

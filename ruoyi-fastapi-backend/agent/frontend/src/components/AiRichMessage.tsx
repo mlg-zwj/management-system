@@ -350,11 +350,18 @@ function hasOwnValue(row: Record<string, unknown>, key: string) {
   return Object.prototype.hasOwnProperty.call(row, key) && row[key] !== null && row[key] !== undefined && row[key] !== "";
 }
 
-function dataWidgetColumns(section: MessageWidgetSection, rows: Record<string, unknown>[]) {
+function dataWidgetColumns(
+  widget: MessageWidget,
+  section: MessageWidgetSection,
+  rows: Record<string, unknown>[],
+) {
   const columns =
     section.columns && section.columns.length > 0
       ? section.columns
       : Object.keys(rows[0] ?? {}).map((key) => ({ key, label: key }));
+  if (widget.type === "warehouse.inventory.query") {
+    return columns;
+  }
   const firstRow = rows[0] ?? {};
   const columnKeys = new Set(columns.map((column, index) => columnKey(column, index)));
   const hasMaterialIdentity = hasOwnValue(firstRow, "materialNo") || hasOwnValue(firstRow, "materialMark");
@@ -366,18 +373,50 @@ function dataWidgetColumns(section: MessageWidgetSection, rows: Record<string, u
   return isMaterialDetailTable ? MATERIAL_DETAIL_COLUMNS : columns;
 }
 
-function DataWidgetSection({ section }: { section: MessageWidgetSection }) {
+function isWarehouseListSection(
+  widget: MessageWidget,
+  section: MessageWidgetSection,
+  columns: MessageWidgetColumn[],
+) {
+  const columnKeys = columns.map((column, index) => columnKey(column, index));
+  return (
+    widget.type === "warehouse.inventory.query" &&
+    section.title === "仓库列表" &&
+    columnKeys.length === 1 &&
+    columnKeys[0] === "warehouseName"
+  );
+}
+
+function DataWidgetSection({
+  widget,
+  section,
+}: {
+  widget: MessageWidget;
+  section: MessageWidgetSection;
+}) {
   const rows = section.rows ?? [];
-  const columns = dataWidgetColumns(section, rows);
+  const columns = dataWidgetColumns(widget, section, rows);
   const total = section.total ?? rows.length;
   const unit = section.unit ?? "项";
+  const warehouseListSection = isWarehouseListSection(widget, section, columns);
   return (
-    <div className="ai-data-widget-section">
+    <div className={`ai-data-widget-section${warehouseListSection ? " ai-data-widget-section--warehouse-list" : ""}`}>
       <div className="ai-data-widget-section-heading">
         <strong>{section.title ?? "明细"}</strong>
         {section.truncated ? <span>显示前 {rows.length} / {total} {unit}</span> : null}
       </div>
-      {rows.length > 0 ? (
+      {warehouseListSection && rows.length > 0 ? (
+        <div className="ai-warehouse-list">
+          {rows.map((row, rowIndex) => {
+            const warehouseName = displayCellValue(row.warehouseName);
+            return (
+              <span className="ai-warehouse-list-item" key={`${warehouseName}-${rowIndex}`}>
+                {warehouseName}
+              </span>
+            );
+          })}
+        </div>
+      ) : rows.length > 0 ? (
         <div className="ai-data-table-wrap">
           <table className="ai-data-table">
             <thead>
@@ -438,7 +477,7 @@ function DataWidgetCard({ widget }: { widget: MessageWidget }) {
         </div>
       ) : null}
       {sections.map((section, index) => (
-        <DataWidgetSection key={`${section.title ?? "section"}-${index}`} section={section} />
+        <DataWidgetSection key={`${section.title ?? "section"}-${index}`} widget={widget} section={section} />
       ))}
     </section>
   );
@@ -540,7 +579,7 @@ function ApprovalPreviewDialog({
         <div className="approval-preview-body">
           {sections.length > 0 ? (
             sections.map((section, index) => (
-              <DataWidgetSection key={`${section.title ?? "section"}-${index}`} section={section} />
+              <DataWidgetSection key={`${section.title ?? "section"}-${index}`} widget={widget} section={section} />
             ))
           ) : (
             <span className="ai-data-widget-empty">ERP 未返回详情</span>

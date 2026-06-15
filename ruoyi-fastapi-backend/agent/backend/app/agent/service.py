@@ -40,7 +40,9 @@ from backend.app.agent.skills import (
     read_procurement_approval_context,
     read_purchase_approval_context,
     run_erp_context_skill,
+    run_account_permission_query_skill,
     run_outsource_query_skill,
+    run_part_status_query_skill,
     run_procurement_approval_action,
     run_procurement_approval_query,
     run_procurement_action_skill,
@@ -285,6 +287,23 @@ WAREHOUSE_MOLD_CODE_RE = re.compile(
     r"(?<![A-Za-z0-9_.-])M[A-Za-z0-9_.-]{2,}(?![A-Za-z0-9_.-])",
     re.I,
 )
+PART_STATUS_MOLD_CODE_RE = re.compile(
+    r"(?<![A-Za-z0-9_.-])M\d{6}-P\d+(?![A-Za-z0-9_.-])",
+    re.I,
+)
+PART_STATUS_EXPLICIT_PART_RE = re.compile(
+    r"(?:零件号|零件编号|零件|part\s*no|partNo)\s*[:：]?\s*([A-Za-z0-9_.-]{2,})",
+    re.I,
+)
+PART_STATUS_TRAILING_PART_RE = re.compile(
+    r"([A-Za-z0-9_.-]{2,})\s*(?:零件号|零件编号|零件)",
+    re.I,
+)
+PART_STATUS_PART_CODE_RE = re.compile(
+    r"(?<![A-Za-z0-9_.-])[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)+(?![A-Za-z0-9_.-])",
+    re.I,
+)
+PART_STATUS_PART_CODE_EXCLUSIONS = {"PO", "PR", "WO", "ERP"}
 WAREHOUSE_NAMES = ("物料库", "半成品库", "成品库", "闲置库", "车间临时库")
 WAREHOUSE_ALIASES = {
     "材料库": "物料库",
@@ -304,9 +323,47 @@ WAREHOUSE_ROLE_KEYS = {
     "warehouse_manager",
     "entrust_warehouse_user",
 }
-WAREHOUSE_LIST_KEYWORDS = ("有哪些仓库", "哪些仓库", "仓库列表", "都有哪些库", "有什么仓库")
+WAREHOUSE_LIST_KEYWORDS = (
+    "有哪些仓库",
+    "哪些仓库",
+    "仓库列表",
+    "都有哪些库",
+    "有什么仓库",
+    "有哪些库",
+    "哪些库",
+    "当前有哪些库",
+    "当前可查哪些库",
+    "可查哪些库",
+)
 WAREHOUSE_MOLD_QUERY_KEYWORDS = ("模具号", "模号", "哪些模具", "哪些模号", "有哪些模具")
 WAREHOUSE_PART_QUERY_KEYWORDS = ("零件", "明细", "有什么", "有哪些", "库存")
+WAREHOUSE_ITEM_CODE_RE = re.compile(
+    r"(?<![A-Za-z0-9_.-])(?=[A-Za-z0-9_.-]*\d)[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*(?![A-Za-z0-9_.-])",
+    re.I,
+)
+WAREHOUSE_ITEM_CODE_EXCLUSIONS = {"ERP", "PO", "PR", "WO"}
+PART_STATUS_QUERY_KEYWORDS = (
+    "零件状态",
+    "零件进度",
+    "当前状态",
+    "到哪",
+    "到哪里",
+    "是否入库",
+    "是否发货",
+    "待开工",
+    "进度",
+)
+ACCOUNT_PERMISSION_QUERY_KEYWORDS = (
+    "权限",
+    "角色",
+    "菜单",
+    "授权",
+    "账号",
+    "账户",
+    "不能查",
+    "查不了",
+    "没有权限",
+)
 PROCUREMENT_FILE_EXTENSIONS = {".xls", ".xlsx", ".csv"}
 SUPPLIER_INQUIRY_REPLY_PATH = "/api/procurement/supplier-inquiries/{inquiry_id}/reply"
 DEFAULT_RECEIVE_SITE_OPTIONS = [
@@ -329,6 +386,8 @@ GENERAL_CHAT_SYSTEM_PROMPT = (
     "用自然、简洁、直接的中文回答用户问题；如果用户使用其他语言，可以跟随用户语言。"
     "系统当前通过 ERP token 调用采购查询和明确的采购协同动作；"
     "查询当前用户关联的采购订单、订单明细、供应商任务、送货或入库进度时，后端会自动调用查询技能。"
+    "不要把内部 skills、数据域或可查询表描述成用户可见的“库”；"
+    "用户问“有哪些库/当前有哪些库”时，“库”默认指 ERP 仓库库存里的仓库。"
     "采购写操作必须使用 ERP 当前登录态和真实业务 ID，由 ERP 服务端再次鉴权。"
     "如果用户只表达模糊意图但没有业务卡片或真实 ID，直接说明需要补充什么。"
     "当信息不足时，直接说明需要用户补充什么。"
@@ -376,6 +435,7 @@ class AgentService:
         *,
         session_id: str,
         content: str,
+        display_content: str | None = None,
         trace_id: str | None = None,
         attachments: list[AttachmentRef] | None = None,
         bearer_token: str | None = None,
@@ -399,7 +459,7 @@ class AgentService:
         await self._append_message(
             snapshot=snapshot,
             role="user",
-            content=clean_content,
+            content=(display_content.strip() if display_content and display_content.strip() else clean_content),
             trace_id=trace_id,
             event_type="message.user.created",
             attachments=attachments or [],
@@ -421,6 +481,7 @@ class AgentService:
             trace_id=trace_id,
             content=clean_content,
             active_role_key=active_role_key,
+            actor_role=actor_role,
         )
         if not self._can_use_skill(active_role, skill_decision.skill_name):
             return await self._assistant_only(
@@ -430,10 +491,27 @@ class AgentService:
                 assistant_message=self._role_skill_denied_message(active_role, skill_decision.skill_name),
                 status=str(snapshot.state.get("status") or "created"),
             )
+        if skill_decision.skill_name == "part_status_query":
+            return await self._query_part_status(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                content=clean_content,
+                bearer_token=bearer_token,
+                payload=skill_decision.payload or {},
+            )
+        if skill_decision.skill_name == "account_permission_query":
+            return await self._query_account_permission(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                content=clean_content,
+                bearer_token=bearer_token,
+                payload=skill_decision.payload or {},
+            )
         if skill_decision.skill_name in {
             "warehouse_list",
             "warehouse_mold_query",
             "warehouse_part_query",
+            "warehouse_query",
         }:
             if not self._can_use_warehouse_query(snapshot, actor_role):
                 return await self._assistant_only(
@@ -443,7 +521,10 @@ class AgentService:
                     assistant_message="当前会话没有仓库库存查询权限，请使用仓库人员常驻会话。",
                     status=str(snapshot.state.get("status") or "created"),
                 )
-            if skill_decision.skill_name == "warehouse_list":
+            if (
+                skill_decision.skill_name == "warehouse_list"
+                or str((skill_decision.payload or {}).get("intent") or "") == "list_warehouses"
+            ):
                 result = warehouse_list_result(clean_content)
                 return await self._warehouse_query_response(
                     snapshot=snapshot,
@@ -456,7 +537,7 @@ class AgentService:
                 trace_id=trace_id,
                 content=clean_content,
                 bearer_token=bearer_token,
-                skill_name=skill_decision.skill_name,
+                skill_name=skill_decision.skill_name or "warehouse_query",
                 payload=skill_decision.payload or {},
             )
         if skill_decision.skill_name == "outsource_query":
@@ -820,6 +901,67 @@ class AgentService:
                 continue
             seen_session_ids.add(str(resident.id))
             state = dict(resident.state or {})
+            event_at = datetime.now(UTC).isoformat()
+            order_session_summary: dict[str, Any] | None = None
+            order_session_message_recorded = False
+            try:
+                order_session = await self.session_state.ensure_supplier_order_followup_session(
+                    user_id=resident.user_id,
+                    assignment=assignment,
+                    extra_state={
+                        **role_state_payload("supplier"),
+                        **self._supplier_partner_state_from_resident(state),
+                    },
+                )
+            except ValueError:
+                order_session = None
+            if order_session is not None:
+                order_state = dict(order_session.state or {})
+                order_messages = self._list_dicts(order_state.get("messages"))
+                order_already_recorded = bool(
+                    idempotency_key
+                    and any(
+                        str(item.get("followupIdempotencyKey") or "") == idempotency_key
+                        for item in order_messages
+                    )
+                )
+                order_message = {
+                    "id": str(uuid4()),
+                    "role": "assistant",
+                    "content": content,
+                    "supplierOrderId": str(assignment.get("id") or ""),
+                    "followupIdempotencyKey": idempotency_key or None,
+                    "followupRequest": action_payload,
+                    "created_at": event_at,
+                }
+                next_order_messages = (
+                    order_messages
+                    if order_already_recorded
+                    else [*order_messages, order_message]
+                )
+                updated_order_session = await self.session_state.patch_state(
+                    str(order_session.id),
+                    {
+                        "status": "supplier_order_followup_active",
+                        "supplierOrder": assignment,
+                        "messages": next_order_messages[-100:],
+                        "unread": True,
+                    },
+                )
+                order_session_summary = self._supplier_order_followup_session_summary(
+                    updated_order_session,
+                    assignment,
+                    event_at=event_at,
+                )
+                if not order_already_recorded:
+                    order_session_message_recorded = True
+                    await self._publish(
+                        "message.assistant.created",
+                        snapshot=updated_order_session,
+                        trace_id=trace_id,
+                        payload=order_message,
+                    )
+
             current_orders = self._list_dicts(state.get("supplier_orders"))
             assignment_id = str(assignment.get("id") or "")
             next_orders = [
@@ -842,27 +984,48 @@ class AgentService:
                 "supplierOrderId": assignment_id,
                 "followupIdempotencyKey": idempotency_key or None,
                 "followupRequest": action_payload,
-                "created_at": datetime.now(UTC).isoformat(),
+                "created_at": event_at,
             }
             next_messages = current_messages if already_recorded else [*current_messages, message]
+            current_linked_sessions = self._list_dicts(state.get("supplier_order_sessions"))
+            next_linked_sessions = current_linked_sessions
+            if order_session_summary is not None:
+                next_linked_sessions = [
+                    item
+                    for item in current_linked_sessions
+                    if str(item.get("sessionId") or "") != str(order_session_summary.get("sessionId") or "")
+                ]
+                next_linked_sessions.insert(0, order_session_summary)
             updated = await self.session_state.patch_state(
                 str(resident.id),
                 {
                     "status": "supplier_resident_active",
                     **role_state_payload("supplier"),
                     "supplier_orders": next_orders[:50],
+                    "supplier_order_sessions": next_linked_sessions[:50],
                     "messages": next_messages[-80:],
                     "unread": True,
                 },
             )
+            if not already_recorded:
+                await self._publish(
+                    "message.assistant.created",
+                    snapshot=updated,
+                    trace_id=trace_id,
+                    payload=message,
+                )
+            if order_session_summary is not None and order_session_message_recorded:
+                await self._publish(
+                    "workflow.supplier.order_followup_session.updated",
+                    snapshot=updated,
+                    trace_id=trace_id,
+                    payload={
+                        "session": order_session_summary,
+                        "followupRequest": action_payload,
+                    },
+                )
             if already_recorded:
                 continue
-            await self._publish(
-                "message.assistant.created",
-                snapshot=updated,
-                trace_id=trace_id,
-                payload=message,
-            )
             await self._publish(
                 "workflow.supplier.followup_requested",
                 snapshot=updated,
@@ -938,6 +1101,44 @@ class AgentService:
             deadline_text = f"按 {deadline} 交付" if deadline else "按订单交期交付"
             message = f"请确认该订单能否{deadline_text}，并反馈当前进度和异常情况。"
         return f"采购员发起跟单：{supplier_name}，订单 {order_no}。{message}"
+
+    def _supplier_partner_state_from_resident(self, state: dict[str, Any]) -> dict[str, Any]:
+        partner_state: dict[str, Any] = {}
+        for key in ("erpPartnerId", "erpPartnerName"):
+            value = state.get(key)
+            if value is not None and str(value).strip():
+                partner_state[key] = value
+        return partner_state
+
+    def _supplier_order_followup_session_summary(
+        self,
+        snapshot: SessionSnapshot,
+        assignment: dict[str, Any],
+        *,
+        event_at: str,
+    ) -> dict[str, Any]:
+        payload = assignment.get("payload") if isinstance(assignment.get("payload"), dict) else {}
+        order = assignment.get("order") if isinstance(assignment.get("order"), dict) else {}
+        order_no = (
+            self._first_text(payload, ("orderNo", "purchaseOrderNo"))
+            or self._first_text(order, ("orderNo", "purchaseOrderNo"))
+        )
+        return {
+            "sessionId": str(snapshot.id),
+            "title": snapshot.title or "采购跟单",
+            "roleResidentKey": "supplier",
+            "conversationKind": "supplier_order",
+            "hasUnread": True,
+            "updatedAt": event_at,
+            "orderSupplierId": str(assignment.get("id") or ""),
+            "purchaseOrderId": str(
+                order.get("id")
+                or assignment.get("purchaseOrderId")
+                or payload.get("purchaseOrderId")
+                or ""
+            ),
+            "orderNo": order_no,
+        }
 
     async def _query_procurement_status(
         self,
@@ -1028,12 +1229,33 @@ class AgentService:
         skill_name: str,
         payload: dict[str, Any],
     ) -> AgentMessageResponse:
+        intent = str(payload.get("intent") or "").strip()
+        if not intent:
+            if skill_name == "warehouse_mold_query":
+                intent = "list_molds"
+            elif skill_name == "warehouse_list":
+                intent = "list_warehouses"
+            else:
+                intent = "list_parts"
         warehouse_name = self._normalize_warehouse_name(
             payload.get("warehouseName") or payload.get("warehouse_name")
         ) or self._extract_warehouse_name(content)
         mold_no = str(payload.get("moldNo") or payload.get("mold_no") or "").strip()
         mold_no = mold_no or self._extract_warehouse_mold_no(content)
-        if skill_name == "warehouse_part_query" and warehouse_name != "闲置库" and not mold_no:
+        filters = payload.get("filters") if isinstance(payload.get("filters"), dict) else {}
+        part_no = (
+            str(
+                payload.get("partNo")
+                or payload.get("part_no")
+                or filters.get("partNo")
+                or filters.get("part_no")
+                or filters.get("materialNo")
+                or filters.get("material_no")
+                or ""
+            ).strip()
+            or self._extract_warehouse_item_code(content)
+        )
+        if intent == "list_parts" and warehouse_name != "闲置库" and not mold_no:
             return await self._assistant_only(
                 snapshot=snapshot,
                 trace_id=trace_id,
@@ -1053,8 +1275,10 @@ class AgentService:
             trace_id=trace_id,
             payload={
                 "skillName": skill_name,
+                "intent": intent,
                 "warehouseName": warehouse_name,
                 "moldNo": mold_no,
+                "partNo": part_no,
             },
         )
         result = await asyncio.to_thread(
@@ -1063,10 +1287,21 @@ class AgentService:
             token=workflow_token,
             question=content,
             skill_name=skill_name,
+            intent=intent,
             warehouse_name=warehouse_name,
             mold_no=mold_no,
+            part_no=part_no,
             timeout=settings.llm_timeout_seconds,
         )
+        context_patch = self._warehouse_query_context_patch(result)
+        if context_patch:
+            await self.session_state.patch_state(str(snapshot.id), context_patch)
+            snapshot = SessionSnapshot(
+                id=snapshot.id,
+                user_id=snapshot.user_id,
+                title=snapshot.title,
+                state={**snapshot.state, **context_patch},
+            )
         await self._publish(
             "workflow.warehouse.query.completed",
             snapshot=snapshot,
@@ -1078,6 +1313,110 @@ class AgentService:
             trace_id=trace_id,
             decision=f"warehouse.query.{result.get('intent') or skill_name}",
             result=result,
+        )
+
+    async def _query_part_status(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        content: str,
+        bearer_token: str | None,
+        payload: dict[str, Any],
+    ) -> AgentMessageResponse:
+        mold_no = (
+            str(payload.get("moldNo") or payload.get("mold_no") or "").strip()
+            or self._extract_part_status_mold_no(content)
+        )
+        part_no = (
+            str(payload.get("partNo") or payload.get("part_no") or "").strip()
+            or self._extract_part_status_part_no(content)
+        )
+        project_no = (
+            str(payload.get("projectNo") or payload.get("project_no") or "").strip()
+            or self._extract_part_status_project_no(content)
+        )
+        missing = []
+        if not mold_no:
+            missing.append("模具号")
+        if not part_no:
+            missing.append("零件号")
+        if missing:
+            return await self._assistant_only(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                decision="part_status.query.missing_required",
+                assistant_message=f"查询零件状态需要补充{'和'.join(missing)}。",
+                status=str(snapshot.state.get("status") or "created"),
+            )
+
+        settings = get_settings()
+        workflow_token = self._procurement_token(bearer_token, settings.procurement_token)
+        await self._publish(
+            "workflow.part_status.query.started",
+            snapshot=snapshot,
+            trace_id=trace_id,
+            payload={"moldNo": mold_no, "partNo": part_no, "projectNo": project_no},
+        )
+        result = await asyncio.to_thread(
+            run_part_status_query_skill,
+            base_url=settings.procurement_base_url.strip(),
+            token=workflow_token,
+            question=content,
+            mold_no=mold_no,
+            part_no=part_no,
+            project_no=project_no,
+            timeout=settings.llm_timeout_seconds,
+        )
+        await self._publish(
+            "workflow.part_status.query.completed",
+            snapshot=snapshot,
+            trace_id=trace_id,
+            payload=result,
+        )
+        return await self._assistant_only(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            decision=f"part_status.query.{result.get('status') or 'ok'}",
+            assistant_message=self._part_status_query_message(result),
+            status=str(snapshot.state.get("status") or "created"),
+        )
+
+    async def _query_account_permission(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        content: str,
+        bearer_token: str | None,
+        payload: dict[str, Any],
+    ) -> AgentMessageResponse:
+        settings = get_settings()
+        workflow_token = self._procurement_token(bearer_token, settings.procurement_token)
+        result = await asyncio.to_thread(
+            run_account_permission_query_skill,
+            base_url=settings.procurement_base_url.strip(),
+            token=workflow_token,
+            question=content,
+            intent=str(payload.get("intent") or "diagnose"),
+            target_user_id=payload.get("targetUserId") or payload.get("target_user_id"),
+            role_ids=payload.get("roleIds") or payload.get("role_ids"),
+            role_id=payload.get("roleId") or payload.get("role_id"),
+            menu_ids=payload.get("menuIds") or payload.get("menu_ids"),
+            timeout=min(float(settings.llm_timeout_seconds), 30.0),
+        )
+        await self._publish(
+            "workflow.account.permission.query.completed",
+            snapshot=snapshot,
+            trace_id=trace_id,
+            payload=result,
+        )
+        return await self._assistant_only(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            decision=f"account.permission.{result.get('status') or 'ok'}",
+            assistant_message=self._account_permission_message(result),
+            status=str(snapshot.state.get("status") or "created"),
         )
 
     async def _query_outsource_status(
@@ -1393,6 +1732,26 @@ class AgentService:
         }
         return {"procurement_query_context": context}
 
+    def _warehouse_query_context_patch(self, result: dict[str, Any]) -> dict[str, Any]:
+        status = str(result.get("status") or "ok")
+        if status not in {"ok", "partial"}:
+            return {}
+        context = {
+            "intent": str(result.get("intent") or ""),
+            "warehouseName": self._normalize_warehouse_name(result.get("warehouseName")),
+            "moldNo": str(result.get("moldNo") or "").strip(),
+            "partNo": str(result.get("partNo") or "").strip(),
+            "moldNos": [
+                str(item).strip()
+                for item in result.get("moldNos", [])
+                if str(item or "").strip()
+            ]
+            if isinstance(result.get("moldNos"), list)
+            else [],
+            "updatedAt": datetime.now(UTC).isoformat(),
+        }
+        return {"warehouse_query_context": context}
+
     async def _route_skill_with_llm(
         self,
         *,
@@ -1400,6 +1759,7 @@ class AgentService:
         trace_id: str,
         content: str,
         active_role_key: str | None,
+        actor_role: str | None = None,
     ) -> SkillRoutingDecision:
         explicit_action = self._explicit_procurement_followup_action_route(content)
         if explicit_action.skill_name:
@@ -1414,6 +1774,38 @@ class AgentService:
                 },
             )
             return explicit_action
+
+        part_status_preemptive = self._preemptive_part_status_skill_route(content)
+        if part_status_preemptive.skill_name:
+            await self._publish(
+                "workflow.skill.routing.completed",
+                snapshot=snapshot,
+                trace_id=trace_id,
+                payload={
+                    "source": part_status_preemptive.source,
+                    "skillName": part_status_preemptive.skill_name,
+                    "query": part_status_preemptive.query,
+                },
+            )
+            return part_status_preemptive
+
+        preemptive = self._preemptive_warehouse_skill_route(
+            content,
+            snapshot=snapshot,
+            actor_role=actor_role,
+        )
+        if preemptive.skill_name:
+            await self._publish(
+                "workflow.skill.routing.completed",
+                snapshot=snapshot,
+                trace_id=trace_id,
+                payload={
+                    "source": preemptive.source,
+                    "skillName": preemptive.skill_name,
+                    "query": preemptive.query,
+                },
+            )
+            return preemptive
 
         if self.llm is None:
             return self._fallback_skill_route(content, reason="llm_not_configured")
@@ -3528,15 +3920,54 @@ class AgentService:
                     payload=payload if isinstance(payload, dict) else {},
                     source="llm",
                 )
+            if name == "warehouse_query":
+                intent = str(arguments.get("intent") or "").strip()
+                warehouse_name = self._normalize_warehouse_name(
+                    arguments.get("warehouseName") or arguments.get("warehouse_name")
+                )
+                mold_no = str(arguments.get("moldNo") or arguments.get("mold_no") or "").strip()
+                return SkillRoutingDecision(
+                    skill_name="warehouse_query",
+                    query=" ".join(part for part in (warehouse_name, mold_no) if part),
+                    payload={"intent": intent, "warehouseName": warehouse_name, "moldNo": mold_no},
+                    source="llm",
+                )
+            if name == "part_status_query":
+                mold_no = str(arguments.get("moldNo") or arguments.get("mold_no") or "").strip()
+                part_no = str(arguments.get("partNo") or arguments.get("part_no") or "").strip()
+                project_no = str(arguments.get("projectNo") or arguments.get("project_no") or "").strip()
+                return SkillRoutingDecision(
+                    skill_name="part_status_query",
+                    query=" ".join(part for part in (mold_no, part_no) if part),
+                    payload={"moldNo": mold_no, "partNo": part_no, "projectNo": project_no},
+                    source="llm",
+                )
+            if name == "account_permission_query":
+                return SkillRoutingDecision(
+                    skill_name="account_permission_query",
+                    query=str(arguments.get("question") or content).strip(),
+                    payload={
+                        "intent": str(arguments.get("intent") or "diagnose").strip(),
+                        "targetUserId": arguments.get("targetUserId") or arguments.get("target_user_id"),
+                        "roleIds": arguments.get("roleIds") or arguments.get("role_ids"),
+                        "roleId": arguments.get("roleId") or arguments.get("role_id"),
+                        "menuIds": arguments.get("menuIds") or arguments.get("menu_ids"),
+                    },
+                    source="llm",
+                )
             if name in {"warehouse_mold_query", "warehouse_part_query"}:
                 warehouse_name = self._normalize_warehouse_name(
                     arguments.get("warehouseName") or arguments.get("warehouse_name")
                 )
                 mold_no = str(arguments.get("moldNo") or arguments.get("mold_no") or "").strip()
                 return SkillRoutingDecision(
-                    skill_name=name,
+                    skill_name="warehouse_query",
                     query=" ".join(part for part in (warehouse_name, mold_no) if part),
-                    payload={"warehouseName": warehouse_name, "moldNo": mold_no},
+                    payload={
+                        "intent": "list_molds" if name == "warehouse_mold_query" else "list_parts",
+                        "warehouseName": warehouse_name,
+                        "moldNo": mold_no,
+                    },
                     source="llm",
                 )
         return SkillRoutingDecision(source="llm")
@@ -3546,6 +3977,12 @@ class AgentService:
         if explicit_action.skill_name:
             explicit_action.error = reason
             return explicit_action
+        account_decision = self._fallback_account_permission_skill_route(content, reason=reason)
+        if account_decision.skill_name:
+            return account_decision
+        part_status_decision = self._fallback_part_status_skill_route(content, reason=reason)
+        if part_status_decision.skill_name:
+            return part_status_decision
         warehouse_decision = self._fallback_warehouse_skill_route(content, reason=reason)
         if warehouse_decision.skill_name:
             return warehouse_decision
@@ -3592,7 +4029,9 @@ class AgentService:
             return None
         action = str(parsed.get("action") or "").strip()
         event_type = str(parsed.get("eventType") or parsed.get("event_type") or "").strip()
-        if action != "send_inquiry" and event_type != "followup_inquiry_sent":
+        allowed_actions = {"send_inquiry", "report_exception"}
+        allowed_event_types = {"followup_inquiry_sent", "followup_exception"}
+        if action not in allowed_actions and event_type not in allowed_event_types:
             return None
         has_action_target = any(
             str(parsed.get(key) or "").strip()
@@ -3611,28 +4050,119 @@ class AgentService:
 
     def _fallback_warehouse_skill_route(self, content: str, *, reason: str) -> SkillRoutingDecision:
         if self._is_warehouse_list_question(content):
-            return SkillRoutingDecision(skill_name="warehouse_list", source="fallback", error=reason)
+            return SkillRoutingDecision(
+                skill_name="warehouse_query",
+                payload={"intent": "list_warehouses", "warehouseName": "", "moldNo": ""},
+                source="fallback",
+                error=reason,
+            )
         warehouse_name = self._extract_warehouse_name(content)
-        if not warehouse_name:
-            return SkillRoutingDecision(source="fallback", error=reason)
         mold_no = self._extract_warehouse_mold_no(content)
+        if not warehouse_name and not (mold_no and self._warehouse_part_query_requested(content)):
+            return SkillRoutingDecision(source="fallback", error=reason)
         if self._warehouse_mold_query_requested(content):
             return SkillRoutingDecision(
-                skill_name="warehouse_mold_query",
+                skill_name="warehouse_query",
                 query=warehouse_name,
-                payload={"warehouseName": warehouse_name, "moldNo": ""},
+                payload={"intent": "list_molds", "warehouseName": warehouse_name, "moldNo": ""},
                 source="fallback",
                 error=reason,
             )
         if warehouse_name == "闲置库" or self._warehouse_part_query_requested(content) or mold_no:
+            part_no = self._extract_warehouse_item_code(content)
+            payload = {"intent": "list_parts", "warehouseName": warehouse_name, "moldNo": mold_no}
+            if part_no:
+                payload["partNo"] = part_no
             return SkillRoutingDecision(
-                skill_name="warehouse_part_query",
-                query=" ".join(part for part in (warehouse_name, mold_no) if part),
-                payload={"warehouseName": warehouse_name, "moldNo": mold_no},
+                skill_name="warehouse_query",
+                query=" ".join(part for part in (warehouse_name, mold_no, part_no) if part),
+                payload=payload,
                 source="fallback",
                 error=reason,
-            )
+        )
         return SkillRoutingDecision(source="fallback", error=reason)
+
+    def _preemptive_part_status_skill_route(self, content: str) -> SkillRoutingDecision:
+        if self._extract_warehouse_name(content):
+            return SkillRoutingDecision(source="preemptive")
+        part_no = self._extract_warehouse_item_code(content)
+        if self._should_query_warehouse_across_all(content, part_no):
+            return SkillRoutingDecision(source="preemptive")
+        decision = self._fallback_part_status_skill_route(content, reason="preemptive")
+        if decision.skill_name:
+            decision.source = "preemptive"
+        return decision
+
+    def _preemptive_warehouse_skill_route(
+        self,
+        content: str,
+        *,
+        snapshot: SessionSnapshot,
+        actor_role: str | None,
+    ) -> SkillRoutingDecision:
+        if not self._can_use_warehouse_query(snapshot, actor_role):
+            return SkillRoutingDecision(source="preemptive")
+        if self._is_warehouse_list_question(content):
+            return SkillRoutingDecision(
+                skill_name="warehouse_query",
+                payload={"intent": "list_warehouses", "warehouseName": "", "moldNo": ""},
+                source="preemptive",
+            )
+        mold_no = self._extract_warehouse_mold_no(content)
+        part_no = self._extract_warehouse_item_code(content)
+        warehouse_name = self._extract_warehouse_name(content)
+        if not warehouse_name and not self._should_query_warehouse_across_all(content, part_no):
+            warehouse_name = self._last_warehouse_query_warehouse(snapshot)
+        if mold_no and self._warehouse_part_query_requested(content):
+            payload = {"intent": "list_parts", "warehouseName": warehouse_name, "moldNo": mold_no}
+            if part_no:
+                payload["partNo"] = part_no
+            return SkillRoutingDecision(
+                skill_name="warehouse_query",
+                query=" ".join(part for part in (warehouse_name, mold_no, part_no) if part),
+                payload=payload,
+                source="preemptive",
+            )
+        return SkillRoutingDecision(source="preemptive")
+
+    def _fallback_account_permission_skill_route(
+        self,
+        content: str,
+        *,
+        reason: str,
+    ) -> SkillRoutingDecision:
+        normalized = content.lower()
+        if not any(keyword.lower() in normalized for keyword in ACCOUNT_PERMISSION_QUERY_KEYWORDS):
+            return SkillRoutingDecision(source="fallback", error=reason)
+        return SkillRoutingDecision(
+            skill_name="account_permission_query",
+            query=content,
+            payload={"intent": "diagnose", "question": content},
+            source="fallback",
+            error=reason,
+        )
+
+    def _fallback_part_status_skill_route(
+        self,
+        content: str,
+        *,
+        reason: str,
+    ) -> SkillRoutingDecision:
+        if not self._part_status_query_requested(content):
+            return SkillRoutingDecision(source="fallback", error=reason)
+        mold_no = self._extract_part_status_mold_no(content)
+        part_no = self._extract_part_status_part_no(content)
+        return SkillRoutingDecision(
+            skill_name="part_status_query",
+            query=" ".join(part for part in (mold_no, part_no) if part),
+            payload={
+                "moldNo": mold_no,
+                "partNo": part_no,
+                "projectNo": self._extract_part_status_project_no(content),
+            },
+            source="fallback",
+            error=reason,
+        )
 
     def _parse_tool_arguments(self, arguments: Any) -> dict[str, Any]:
         if isinstance(arguments, dict):
@@ -3685,15 +4215,94 @@ class AgentService:
             return text
         return WAREHOUSE_ALIASES.get(text, "")
 
+    def _last_warehouse_query_warehouse(self, snapshot: SessionSnapshot) -> str:
+        context = snapshot.state.get("warehouse_query_context")
+        if not isinstance(context, dict):
+            return ""
+        return self._normalize_warehouse_name(context.get("warehouseName"))
+
     def _extract_warehouse_mold_no(self, content: str) -> str:
         match = WAREHOUSE_MOLD_CODE_RE.search(content)
         return match.group(0) if match else ""
+
+    def _extract_warehouse_item_code(self, content: str) -> str:
+        mold_no = self._extract_warehouse_mold_no(content).upper()
+        candidates: list[str] = []
+        for match in WAREHOUSE_ITEM_CODE_RE.finditer(content):
+            candidate = match.group(0).strip().strip("，,。；;：:()（）[]【】").upper()
+            if not candidate or candidate == mold_no:
+                continue
+            if candidate in WAREHOUSE_ITEM_CODE_EXCLUSIONS or candidate.startswith(("PO", "PR", "WO")):
+                continue
+            if WAREHOUSE_MOLD_CODE_RE.fullmatch(candidate):
+                continue
+            if candidate not in candidates:
+                candidates.append(candidate)
+        return candidates[0] if len(candidates) == 1 else ""
+
+    def _should_query_warehouse_across_all(self, content: str, part_no: str) -> bool:
+        if not part_no:
+            return False
+        normalized = part_no.upper()
+        if "-" not in normalized and "_" not in normalized and re.fullmatch(r"[A-Z]{1,8}\d{3,}", normalized):
+            return True
+        return "库存" in content or "入库" in content or "仓库" in content or "库" in content
 
     def _warehouse_mold_query_requested(self, content: str) -> bool:
         return any(keyword in content for keyword in WAREHOUSE_MOLD_QUERY_KEYWORDS)
 
     def _warehouse_part_query_requested(self, content: str) -> bool:
         return any(keyword in content for keyword in WAREHOUSE_PART_QUERY_KEYWORDS)
+
+    def _part_status_query_requested(self, content: str) -> bool:
+        has_part_context = (
+            bool(self._extract_part_status_mold_no(content))
+            or bool(self._extract_part_status_part_no(content))
+            or "零件" in content
+        )
+        if not has_part_context:
+            return False
+        return any(keyword in content for keyword in PART_STATUS_QUERY_KEYWORDS)
+
+    def _extract_part_status_mold_no(self, content: str) -> str:
+        match = PART_STATUS_MOLD_CODE_RE.search(content)
+        return match.group(0).upper() if match else ""
+
+    def _extract_part_status_part_no(self, content: str) -> str:
+        candidates = self._extract_part_status_part_candidates(content)
+        return candidates[0] if len(candidates) == 1 else ""
+
+    def _extract_part_status_part_candidates(self, content: str) -> list[str]:
+        masked = PART_STATUS_MOLD_CODE_RE.sub(lambda match: " " * len(match.group(0)), content)
+        candidates: list[str] = []
+        for pattern, group_index in (
+            (PART_STATUS_EXPLICIT_PART_RE, 1),
+            (PART_STATUS_TRAILING_PART_RE, 1),
+            (PART_STATUS_PART_CODE_RE, 0),
+        ):
+            for match in pattern.finditer(masked):
+                candidate = self._normalize_part_status_part_candidate(match.group(group_index))
+                if self._is_part_status_part_candidate(candidate) and candidate not in candidates:
+                    candidates.append(candidate)
+        return candidates
+
+    def _extract_part_status_project_no(self, content: str) -> str:
+        match = re.search(r"(?:项目号|项目|project)\s*[:：]?\s*([A-Za-z0-9_.-]{2,})", content, re.I)
+        return match.group(1).strip() if match else ""
+
+    def _is_part_status_part_candidate(self, value: str) -> bool:
+        candidate = self._normalize_part_status_part_candidate(value)
+        upper = candidate.upper()
+        if not candidate or upper in PART_STATUS_PART_CODE_EXCLUSIONS:
+            return False
+        if PART_STATUS_MOLD_CODE_RE.fullmatch(candidate):
+            return False
+        if upper.startswith(("WO", "PO", "PR")):
+            return False
+        return bool(re.search(r"[A-Z]", upper) and re.search(r"\d", upper))
+
+    def _normalize_part_status_part_candidate(self, value: str) -> str:
+        return value.strip().strip("，,。；;：:()（）[]【】").upper()
 
     def _can_use_warehouse_query(self, snapshot: SessionSnapshot, actor_role: str | None) -> bool:
         profile = self._active_role_profile(snapshot, actor_role)
@@ -3982,6 +4591,81 @@ class AgentService:
             return f"{supplier_name} 已接单，订单交期：{delivery or '未返回'}。"
         return f"{supplier_name} 拒绝接单，系统将询问下一家供应商。"
 
+    def _part_status_query_message(self, result: dict[str, Any]) -> str:
+        status = str(result.get("status") or "ok")
+        if status not in {"ok", "partial"}:
+            return str(result.get("message") or "零件状态查询失败。")
+        query = result.get("query") if isinstance(result.get("query"), dict) else {}
+        request = result.get("request") if isinstance(result.get("request"), dict) else {}
+        part = result.get("part") if isinstance(result.get("part"), dict) else {}
+        current_status = result.get("currentStatus") if isinstance(result.get("currentStatus"), dict) else {}
+        quantity_summary = result.get("quantitySummary") if isinstance(result.get("quantitySummary"), dict) else {}
+        source_rows = self._list_dicts(result.get("sourceRows"))
+
+        mold_no = str(query.get("moldNo") or request.get("moldNo") or "-")
+        part_no = str(query.get("partNo") or request.get("partNo") or "-")
+        if not part and not source_rows:
+            label = str(current_status.get("label") or "未查询到状态来源")
+            description = str(current_status.get("description") or "当前模具号和零件号未匹配到已接入的数据源")
+            return f"{mold_no} / {part_no}：{label}。{description}"
+
+        label = str(current_status.get("label") or "-")
+        description = str(current_status.get("description") or "-")
+        part_name = str(part.get("partName") or "-")
+        qty_text = self._part_status_quantity_text(
+            quantity_summary.get("totalQty"),
+            str(quantity_summary.get("unit") or "件"),
+        )
+        return (
+            f"{mold_no} / {part_no} 当前状态：{label}；"
+            f"说明：{description}；"
+            f"零件名称：{part_name}；"
+            f"总数量：{qty_text}。"
+        )
+
+    def _part_status_quantity_text(self, value: Any, unit: str) -> str:
+        if value in (None, ""):
+            return "-"
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return f"{value}{unit or ''}"
+        text = str(int(number)) if number.is_integer() else str(round(number, 3))
+        return f"{text}{unit or ''}"
+
+    def _account_permission_message(self, result: dict[str, Any]) -> str:
+        status = str(result.get("status") or "ok")
+        if status not in {"ok", "pending_confirmation"}:
+            return str(result.get("message") or "账户权限诊断失败。")
+        if status == "pending_confirmation":
+            pending = result.get("pendingChange") if isinstance(result.get("pendingChange"), dict) else {}
+            operation = str(pending.get("operation") or result.get("intent") or "")
+            if operation == "assign_user_roles":
+                return (
+                    "已生成用户角色分配预览。"
+                    f"用户 ID：{pending.get('targetUserId') or '-'}；"
+                    f"调整前角色：{pending.get('beforeRoleIds') or []}；"
+                    f"调整后角色：{pending.get('afterRoleIds') or []}。"
+                )
+            if operation == "update_role_menus":
+                return (
+                    "已生成角色菜单权限预览。"
+                    f"角色 ID：{pending.get('roleId') or '-'}；"
+                    f"调整前菜单数：{len(pending.get('beforeMenuIds') or [])}；"
+                    f"调整后菜单数：{len(pending.get('afterMenuIds') or [])}。"
+                )
+            return str(result.get("message") or "已生成权限变更预览。")
+        diagnostics = result.get("diagnostics") if isinstance(result.get("diagnostics"), dict) else {}
+        role_keys = diagnostics.get("roleKeys") if isinstance(diagnostics.get("roleKeys"), list) else []
+        permissions = diagnostics.get("permissions") if isinstance(diagnostics.get("permissions"), list) else []
+        return (
+            "已读取当前 ERP 账号权限诊断。"
+            f"角色：{('、'.join(str(item) for item in role_keys) or '未返回')}；"
+            f"权限数：{len(permissions)}；"
+            f"仓库查询：{'有' if diagnostics.get('hasWarehouseQuery') else '无'}；"
+            f"零件状态查询：{'有' if diagnostics.get('hasPartStatusQuery') else '无'}。"
+        )
+
     def _warehouse_query_message(self, result: dict[str, Any]) -> str:
         status = str(result.get("status") or "ok")
         if status not in {"ok", "partial"}:
@@ -3998,13 +4682,19 @@ class AgentService:
             if total_count <= 0:
                 return f"{warehouse_name}中暂未查到模具号。"
             return f"{warehouse_name}中共查到 {total_count} 个模具号，已放到下方表格。"
+        if intent == "find_mold_warehouses":
+            if total_count <= 0:
+                return f"当前可查仓库中暂未查到模具号 {mold_no}。"
+            return f"模具号 {mold_no} 共匹配到 {total_count} 个仓库，已放到下方表格。"
         if total_count <= 0:
             if warehouse_name == "闲置库":
                 return "闲置库暂未查到零件记录。"
-            return f"{warehouse_name}{mold_no or ''} 暂未查到零件记录。"
+            scope = f"{warehouse_name} {mold_no}".strip() if warehouse_name else f"当前可查仓库中 {mold_no}"
+            return f"{scope} 暂未查到零件记录。"
         if warehouse_name == "闲置库":
             return f"闲置库共查到 {total_count} 条零件记录，已放到下方表格。"
-        return f"{warehouse_name} {mold_no} 下共查到 {total_count} 条零件记录，已放到下方表格。"
+        scope = f"{warehouse_name} {mold_no}".strip() if warehouse_name else f"当前可查仓库中 {mold_no}"
+        return f"{scope} 下共查到 {total_count} 条零件记录，已放到下方表格。"
 
     def _warehouse_query_ui_actions(self, result: dict[str, Any]) -> list[dict[str, Any]]:
         if str(result.get("status") or "ok") not in {"ok", "partial"}:
@@ -4012,11 +4702,13 @@ class AgentService:
         intent = str(result.get("intent") or "")
         warehouse_name = str(result.get("warehouseName") or "").strip()
         total = result.get("total") if isinstance(result.get("total"), int) else 0
+        if intent == "list_warehouses":
+            return []
         return [
             {
                 "id": f"warehouse-query-{intent or 'inventory'}",
                 "title": "读取仓库库存数据",
-                "description": f"查询范围：{warehouse_name or '仓库列表'}；结果 {total} 条。",
+                "description": f"查询范围：{warehouse_name or '当前可查仓库'}；结果 {total} 条。",
                 "actionType": f"warehouse.query.{intent or 'inventory'}",
                 "riskLevel": "low",
             }
@@ -4033,16 +4725,20 @@ class AgentService:
         intent = str(result.get("intent") or "")
         warehouse_name = str(result.get("warehouseName") or "").strip()
         mold_no = str(result.get("moldNo") or "").strip()
+        part_no = str(result.get("partNo") or "").strip()
         total = result.get("total")
         total_count = total if isinstance(total, int) else len(rows)
         section_title = {
             "list_warehouses": "仓库列表",
             "list_molds": "模具号列表",
             "list_parts": "零件明细",
+            "find_mold_warehouses": "所在仓库",
         }.get(intent, "查询结果")
-        title = warehouse_name or "仓库库存查询"
+        title = "可查询仓库" if intent == "list_warehouses" else warehouse_name or "仓库库存查询"
         if intent == "list_parts" and mold_no:
-            title = f"{warehouse_name} {mold_no}"
+            title = f"{warehouse_name} {mold_no} {part_no}".strip()
+        stat_label = "仓库" if intent == "list_warehouses" else "记录"
+        section_unit = "个" if intent == "list_warehouses" else "条"
         return [
             {
                 "id": f"warehouse-{intent or 'query'}-{warehouse_name or 'all'}-{mold_no or 'none'}",
@@ -4050,14 +4746,14 @@ class AgentService:
                 "title": title,
                 "subtitle": "ERP 实时只读查询",
                 "badges": ["只读", warehouse_name] if warehouse_name else ["只读"],
-                "stats": [{"label": "记录", "value": total_count}],
+                "stats": [{"label": stat_label, "value": total_count}],
                 "sections": [
                     {
                         "title": section_title,
                         "columns": columns,
                         "rows": rows,
                         "total": total_count,
-                        "unit": "条",
+                        "unit": section_unit,
                         "truncated": False,
                         "emptyText": "暂无数据",
                     }
@@ -4526,6 +5222,10 @@ class AgentService:
         status = str(result.get("status") or "")
         if status == "ok":
             response = result.get("response") if isinstance(result.get("response"), dict) else {}
+            if skill_name == "followup_status":
+                followup_message = self._procurement_followup_action_message(result, response)
+                if followup_message:
+                    return followup_message
             summary = (
                 response.get("message")
                 or response.get("msg")
@@ -4539,6 +5239,150 @@ class AgentService:
             )
         message = str(result.get("message") or "ERP 未完成该采购动作。")
         return f"采购动作 {skill_name} 未执行成功：{message}"
+
+    def _procurement_followup_action_message(
+        self,
+        result: dict[str, Any],
+        response: dict[str, Any],
+    ) -> str | None:
+        request = result.get("request") if isinstance(result.get("request"), dict) else {}
+        event_type = (
+            self._first_text(request, ("eventType", "event_type"))
+            or self._first_text(response, ("eventType", "event_type"))
+            or ""
+        ).strip()
+        action = (self._first_text(request, ("action", "actionType", "action_type")) or "").strip()
+        followup_status = (
+            self._first_text(request, ("status", "followupStatus", "followup_status"))
+            or ""
+        ).strip()
+        if self._is_followup_exception_reported(event_type, action, followup_status):
+            supplier_name = self._first_text(
+                request,
+                ("supplierName", "supplier_name", "partnerName", "partner_name"),
+            )
+            order_no = self._first_text(
+                request,
+                ("orderNo", "purchaseOrderNo", "order_no", "purchase_order_no", "groupNo", "group_no"),
+            )
+            reason = self._first_text(request, ("reason", "message", "summary", "remark"))
+            idempotency_key = result.get("idempotencyKey") or response.get("idempotencyKey")
+            lines = ["收到异常上报，已反馈。"]
+            if supplier_name or order_no:
+                lines.append(
+                    "反馈对象："
+                    f"{f'供应商「{supplier_name}」' if supplier_name else '供应商'}"
+                    f"{f'，订单 {order_no}' if order_no else ''}。"
+                )
+            if reason:
+                lines.append(f"异常描述：{reason}")
+            lines.append(f"ERP 已记录采购跟单异常，幂等键：{idempotency_key or '未返回'}。")
+            return "\n".join(lines)
+        if not self._is_followup_inquiry_sent(event_type, action, followup_status):
+            return None
+
+        supplier_name = self._first_text(
+            request,
+            ("supplierName", "supplier_name", "partnerName", "partner_name"),
+        )
+        order_no = self._first_text(
+            request,
+            ("orderNo", "purchaseOrderNo", "order_no", "purchase_order_no", "groupNo", "group_no"),
+        )
+        deadline = self._first_text(
+            request,
+            ("deadlineDate", "deadline", "requiredDeliveryDate", "expectedDate"),
+        )
+        inquiry_message = self._first_text(request, ("message", "summary", "remark"))
+        idempotency_key = result.get("idempotencyKey") or response.get("idempotencyKey")
+        duplicate = response.get("duplicate") is True
+
+        supplier_text = f"供应商「{supplier_name}」" if supplier_name else "供应商"
+        order_text = f"，订单 {order_no}" if order_no else ""
+        if duplicate:
+            lines = [f"此前已向{supplier_text}发送过同一跟单询问{order_text}，本次未重复新增。"]
+        else:
+            lines = [f"已向{supplier_text}发送跟单询问{order_text}。"]
+
+        if inquiry_message:
+            lines.append(f"询问内容：{inquiry_message}")
+        elif deadline:
+            lines.append(
+                f"已要求确认能否按订单交期 {deadline} 交付，并反馈当前发货、入库和异常情况。"
+            )
+
+        reply_message = self._procurement_followup_reply_message(response, request)
+        if reply_message:
+            lines.append(reply_message)
+        else:
+            lines.append(
+                "当前暂未收到供应商回复；待供应商回复后再判断能否按时交付、当前进度、风险和建议动作。"
+            )
+        lines.append(f"ERP 已记录采购动作 followup_status，幂等键：{idempotency_key or '未返回'}。")
+        return "\n".join(lines)
+
+    def _is_followup_inquiry_sent(self, event_type: str, action: str, status: str) -> bool:
+        normalized_event = event_type.strip().lower()
+        normalized_action = action.strip().lower()
+        normalized_status = status.strip().lower()
+        return (
+            normalized_event == "followup_inquiry_sent"
+            or normalized_action in {"send_inquiry", "send_followup_inquiry"}
+            or normalized_status in {"sent", "inquiry_sent"}
+        )
+
+    def _is_followup_exception_reported(self, event_type: str, action: str, status: str) -> bool:
+        normalized_event = event_type.strip().lower()
+        normalized_action = action.strip().lower()
+        normalized_status = status.strip().lower()
+        return (
+            normalized_event == "followup_exception"
+            or normalized_action in {"report_exception", "exception_report"}
+            or normalized_status in {"exception_reported", "exception", "reported"}
+        )
+
+    def _procurement_followup_reply_message(
+        self,
+        response: dict[str, Any],
+        request: dict[str, Any],
+    ) -> str | None:
+        supplier_reply = response.get("supplierReply")
+        reply = supplier_reply if isinstance(supplier_reply, dict) else None
+        if reply is None and isinstance(response.get("reply"), dict):
+            reply = response.get("reply")
+        source = reply if isinstance(reply, dict) else response
+        status = (
+            self._first_text(source, ("status", "replyStatus", "followupStatus")) or ""
+        ).strip().lower()
+        if status in {"", "ok", "sent", "callback_received"}:
+            return None
+
+        delivery = self._first_text(
+            source,
+            ("deliveryDate", "expectedDeliveryDate", "requestedDeliveryDate", "deliveryDueAt"),
+        )
+        deadline = (
+            self._first_text(source, ("deadlineDate", "deadline", "requiredDeliveryDate"))
+            or self._first_text(request, ("deadlineDate", "deadline", "requiredDeliveryDate"))
+        )
+        if status == "accepted":
+            deadline_text = f"，订单交期：{deadline}" if deadline else ""
+            delivery_text = delivery or "未填写"
+            on_time = source.get("onTime")
+            if on_time is True:
+                conclusion = "可按期交付"
+            elif on_time is False:
+                conclusion = "晚于订单交期"
+            else:
+                conclusion = "已确认可交付"
+            return f"供应商已回复跟单，预计交期：{delivery_text}{deadline_text}，{conclusion}。"
+        if status == "rejected":
+            return "供应商已回复跟单：不能按当前订单交付。"
+        if status in {"exception_reported", "followup_exception"}:
+            reason = self._first_text(source, ("reason", "message", "remark")) or "未填写原因"
+            requested_text = f"，建议交期：{delivery}" if delivery else ""
+            return f"供应商已反馈交付异常，原因：{reason}{requested_text}。"
+        return f"供应商已回复跟单，状态：{status}。"
 
     def _procurement_action_ui_actions(self, result: dict[str, Any]) -> list[dict[str, Any]]:
         skill_name = str(result.get("skillName") or "procurement_action")

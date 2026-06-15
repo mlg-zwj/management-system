@@ -236,7 +236,8 @@ const roleResidentQuery = computed(() => {
 });
 const showWarehouseNoticePanel = computed(() => roleResidentQuery.value.roleResident === "warehouse_user");
 const agentUrl = computed(() => {
-  const url = new URL(`${agentBaseUrl}/chat`);
+  const entryPath = roleResidentQuery.value.roleResident ? "/todo" : "/chat";
+  const url = new URL(`${agentBaseUrl}${entryPath}`);
   url.searchParams.set("embedded", "erp");
   if (handoffTicket.value) {
     url.searchParams.set("handoff", handoffTicket.value);

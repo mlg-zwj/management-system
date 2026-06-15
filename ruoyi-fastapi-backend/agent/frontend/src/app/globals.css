@@ -2613,6 +2613,10 @@ html[data-theme="dark"] .settings-option-card:not([data-active="true"]) {
   padding: 0;
 }
 
+.ai-data-widget[data-widget-type="warehouse.inventory.query"] {
+  gap: 9px;
+}
+
 .ai-data-widget-heading {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -2690,6 +2694,15 @@ html[data-theme="dark"] .settings-option-card:not([data-active="true"]) {
   line-height: 1.2;
 }
 
+.ai-data-widget[data-widget-type="warehouse.inventory.query"] .ai-data-widget-stats {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.ai-data-widget[data-widget-type="warehouse.inventory.query"] .ai-data-widget-stats span {
+  min-width: 76px;
+}
+
 .ai-data-widget-section {
   display: grid;
   gap: 6px;
@@ -2723,6 +2736,28 @@ html[data-theme="dark"] .settings-option-card:not([data-active="true"]) {
 .ai-data-widget-empty {
   color: var(--subtle);
   font-size: 12px;
+}
+
+.ai-data-widget-section--warehouse-list {
+  gap: 8px;
+}
+
+.ai-warehouse-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ai-warehouse-list-item {
+  border: 1px solid rgba(37, 99, 235, 0.18);
+  border-radius: 8px;
+  background: var(--surface-strong);
+  color: var(--text);
+  padding: 7px 10px;
+  font-size: 13px;
+  line-height: 1.25;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 .ai-data-table-wrap {
@@ -4838,6 +4873,76 @@ html[data-theme="dark"] .settings-option-card:not([data-active="true"]) {
   gap: 10px;
 }
 
+.purchase-workbench-split-detail-tree {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+}
+
+.purchase-workbench-split-detail-group {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+
+.purchase-workbench-split-detail-group-title {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.purchase-workbench-split-detail-group-title strong {
+  color: var(--text);
+  font-size: 13px;
+}
+
+.purchase-workbench-split-detail-group-title span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.purchase-workbench-split-raw-group-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 6px;
+}
+
+.purchase-workbench-split-raw-group-fields div {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-muted);
+  padding: 6px 8px;
+}
+
+.purchase-workbench-split-raw-group-fields dt {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.purchase-workbench-split-raw-group-fields dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--text);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.purchase-workbench-split-raw-table {
+  max-height: 360px;
+  min-width: 2200px;
+}
+
+.purchase-workbench-split-raw-table .workflow-detail-row {
+  grid-template-columns:
+    92px 82px 112px 128px 150px 150px 90px 130px 180px 82px 120px
+    90px 100px 130px 120px 130px 120px 90px 118px 132px 90px 90px 110px;
+}
+
 .purchase-workbench-task-components {
   display: grid;
   min-width: 0;
@@ -5060,6 +5165,157 @@ html[data-theme="dark"] .settings-option-card:not([data-active="true"]) {
   color: var(--muted);
   font-size: 12px;
   line-height: 1.45;
+}
+
+.purchase-workbench-supplier-progress {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.purchase-workbench-supplier-progress-toggle {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 20px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: rgba(49, 93, 149, 0.05);
+  color: var(--text);
+  padding: 10px 12px;
+  text-align: left;
+}
+
+.purchase-workbench-supplier-progress-toggle span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.purchase-workbench-supplier-progress-toggle[data-static="true"] {
+  cursor: default;
+}
+
+.purchase-workbench-order-supplier-status {
+  display: grid;
+  gap: 8px;
+  padding: 8px 0 0 26px;
+}
+
+.purchase-workbench-supplier-list {
+  display: grid;
+}
+
+.purchase-workbench-supplier-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 1.4fr) minmax(130px, 1fr) minmax(120px, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  padding: 10px 12px;
+}
+
+.purchase-workbench-supplier-row div {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.purchase-workbench-supplier-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.purchase-workbench-supplier-row strong,
+.purchase-workbench-supplier-row span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.purchase-workbench-supplier-row span,
+.purchase-workbench-supplier-placeholder {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.purchase-workbench-supplier-placeholder {
+  text-align: center;
+}
+
+.buyer-followup-exception-form {
+  border: 1px solid color-mix(in srgb, var(--danger) 24%, var(--line));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--danger) 5%, var(--surface));
+  padding: 12px;
+}
+
+.buyer-followup-exception-form[data-submitted="true"] {
+  border-color: var(--line);
+  background: color-mix(in srgb, var(--muted) 7%, var(--surface));
+  opacity: 0.78;
+}
+
+.buyer-followup-exception-form[data-submitted="true"] input,
+.buyer-followup-exception-form[data-submitted="true"] select,
+.buyer-followup-exception-form[data-submitted="true"] textarea {
+  cursor: not-allowed;
+}
+
+.buyer-followup-exception-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--danger);
+}
+
+.buyer-followup-exception-title div {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.buyer-followup-exception-title span {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.buyer-followup-exception-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.buyer-followup-exception-form label {
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.buyer-followup-exception-form input,
+.buyer-followup-exception-form select,
+.buyer-followup-exception-form textarea {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  padding: 9px 10px;
+}
+
+.purchase-workbench-order-delivery {
+  overflow-x: auto;
 }
 
 .purchase-workbench-detail-table {
@@ -5819,6 +6075,10 @@ html[data-theme="dark"] .settings-option-card:not([data-active="true"]) {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .buyer-followup-exception-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .supplier-order-hero {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -5896,6 +6156,10 @@ html[data-theme="dark"] .settings-option-card:not([data-active="true"]) {
   }
 
   .purchase-workbench-focus dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .purchase-workbench-supplier-row {
     grid-template-columns: minmax(0, 1fr);
   }
 

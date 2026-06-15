@@ -630,11 +630,19 @@ def _erp_order_id_from_supplier_order(order: dict[str, Any]) -> int | None:
     payload = order.get("payload") if isinstance(order.get("payload"), dict) else {}
     erp_payload = purchase_order.get("payload") if isinstance(purchase_order.get("payload"), dict) else {}
     sources = [
+        payload.get("erpOrderId"),
+        payload.get("erp_order_id"),
+        payload.get("purchaseOrderErpId"),
+        payload.get("purchase_order_erp_id"),
+        erp_payload.get("erpOrderId"),
+        erp_payload.get("erp_order_id"),
+        erp_payload.get("purchaseOrderErpId"),
+        erp_payload.get("purchase_order_erp_id"),
+        erp_payload.get("orderId"),
+        erp_payload.get("order_id"),
         purchase_order.get("externalOrderId"),
         payload.get("externalOrderId"),
         erp_payload.get("externalOrderId"),
-        erp_payload.get("erpOrderId"),
-        erp_payload.get("orderId"),
     ]
     for value in sources:
         parsed = _int_or_none(value)

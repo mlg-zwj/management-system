@@ -30,6 +30,8 @@ export type SessionResponse = {
   user_id: string;
   title: string | null;
   state: Record<string, unknown>;
+  createdAt?: string | null;
+  updatedAt?: string | null;
 };
 
 export type DeleteSessionResponse = {
@@ -217,6 +219,11 @@ export type BuyerTaskRoutePreview = {
   deliveryDate?: string | null;
   pricingMode?: string | null;
   shouldDispatchQuote?: boolean | null;
+  candidateSuppliers?: Record<string, unknown>[];
+  supplierCount?: number | null;
+  pricedSupplierCount?: number | null;
+  partialSupplierCount?: number | null;
+  unpricedSupplierCount?: number | null;
 };
 
 export type BuyerTaskAwardResult = {
@@ -282,6 +289,8 @@ export type RoleCapabilities = {
   approvalProfile?: "design_manager" | "purchase_manager" | string | null;
   buyerTasks?: boolean;
   warehouseQuery?: boolean;
+  partStatusQuery?: boolean;
+  accountPermissionQuery?: boolean;
   supplierOrders?: boolean;
   proactiveConversation?: boolean;
   workbenchLayout?: string;
@@ -492,6 +501,7 @@ function jsonHeaders(headers?: HeadersInit) {
 
 const DEFAULT_JSON_TIMEOUT_MS = 12_000;
 const AGENT_MESSAGE_TIMEOUT_MS = 120_000;
+const PROCUREMENT_WORKBENCH_TIMEOUT_MS = 60_000;
 
 function agentProxyPath(path: string): string {
   const proxyPath = path.startsWith("/api/") ? path.slice("/api".length) : path;
@@ -642,12 +652,13 @@ export async function sendMessage(
   sessionId: string,
   content: string,
   attachments: AttachmentRef[] = [],
+  displayContent?: string,
 ): Promise<AgentMessageResponse> {
   return requestJson<AgentMessageResponse>(
     `/api/sessions/${sessionId}/messages`,
     {
       method: "POST",
-      body: JSON.stringify({ content, attachments }),
+      body: JSON.stringify({ content, displayContent, attachments }),
     },
     { timeoutMs: AGENT_MESSAGE_TIMEOUT_MS },
   );
@@ -881,9 +892,15 @@ export async function ensureBuyerSupplierOrderSession(orderSupplierId: string): 
 }
 
 export async function listProcurementPurchaseOrders(): Promise<ProcurementPurchaseOrder[]> {
-  return requestJson<ProcurementPurchaseOrder[]>("/api/procurement/purchase-orders", {
-    method: "GET",
-  });
+  return requestJson<ProcurementPurchaseOrder[]>(
+    "/api/procurement/purchase-orders",
+    {
+      method: "GET",
+    },
+    {
+      timeoutMs: PROCUREMENT_WORKBENCH_TIMEOUT_MS,
+    },
+  );
 }
 
 export async function submitProcurementQuotesToErp(

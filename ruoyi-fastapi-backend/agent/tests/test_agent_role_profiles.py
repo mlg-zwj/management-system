@@ -11,6 +11,10 @@ from backend.app.agent.skills.registry import (
     build_skill_router_system_prompt,
 )
 
+WAREHOUSE_QUERY_TOOL_NAME = "warehouse_query"
+PART_STATUS_QUERY_TOOL_NAME = "part_status_query"
+ACCOUNT_PERMISSION_QUERY_TOOL_NAME = "account_permission_query"
+
 
 def _tool_by_name(tools: list[dict], name: str) -> dict:
     for tool in tools:
@@ -66,11 +70,28 @@ def test_warehouse_role_only_gets_warehouse_query_tools() -> None:
     tools = available_skill_tools("warehouse_user")
     tool_names = {tool["function"]["name"] for tool in tools}
 
-    assert tool_names == {"warehouse_mold_query", "warehouse_part_query", "procurement_action"}
+    assert tool_names == {WAREHOUSE_QUERY_TOOL_NAME, PART_STATUS_QUERY_TOOL_NAME, "procurement_action"}
     action_enum = _tool_by_name(tools, "procurement_action")["function"]["parameters"][
         "properties"
     ]["skillName"]["enum"]
     assert action_enum == ["followup_status"]
+
+
+def test_supervisors_get_pulled_query_skills() -> None:
+    for role_key in ("design_manager", "purchase_manager"):
+        payload = role_profile_payload(role_key)
+        assert payload is not None
+        assert payload["capabilities"]["warehouseQuery"] is True
+        assert payload["capabilities"]["partStatusQuery"] is True
+        assert payload["capabilities"]["accountPermissionQuery"] is True
+        assert WAREHOUSE_QUERY_TOOL_NAME in payload["allowedSkills"]
+        assert PART_STATUS_QUERY_TOOL_NAME in payload["allowedSkills"]
+        assert ACCOUNT_PERMISSION_QUERY_TOOL_NAME in payload["allowedSkills"]
+
+        tool_names = {tool["function"]["name"] for tool in available_skill_tools(role_key)}
+        assert WAREHOUSE_QUERY_TOOL_NAME in tool_names
+        assert PART_STATUS_QUERY_TOOL_NAME in tool_names
+        assert ACCOUNT_PERMISSION_QUERY_TOOL_NAME in tool_names
 
 
 def test_outsource_manager_only_gets_outsource_query_and_followup_action() -> None:
@@ -95,9 +116,13 @@ def test_role_prompt_includes_active_role_and_allowed_skills() -> None:
     )
 
     assert "当前 activeRole：purchase_manager" in prompt
-    assert "前端能力：approvalProfile=purchase_manager, buyerTasks, proactiveConversation" in prompt
+    assert "approvalProfile=purchase_manager" in prompt
+    assert "buyerTasks" in prompt
+    assert "warehouseQuery" in prompt
+    assert "partStatusQuery" in prompt
     assert "procurement_action.dispatch_quote" in prompt
     assert "一次回复只扮演这一个角色" in prompt
+    assert "不要把内部 skills、数据域或可查询表描述成用户可见的“库”" in prompt
 
 
 def test_skill_router_prompt_includes_role_scope() -> None:

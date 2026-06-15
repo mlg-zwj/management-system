@@ -51,6 +51,8 @@ class SessionResponse(BaseModel):
     user_id: str
     title: str | None
     state: dict[str, Any]
+    createdAt: str | None = None
+    updatedAt: str | None = None
 
 
 class DeleteSessionResponse(BaseModel):
@@ -79,6 +81,17 @@ class RoleQueueSummaryResponse(BaseModel):
     pendingCount: int
     hasPending: bool
     items: list[RoleQueueItem]
+
+
+def _session_response(snapshot: SessionSnapshot) -> SessionResponse:
+    return SessionResponse(
+        session_id=str(snapshot.id),
+        user_id=str(snapshot.user_id),
+        title=snapshot.title,
+        state=snapshot.state,
+        createdAt=snapshot.created_at.isoformat() if snapshot.created_at else None,
+        updatedAt=snapshot.updated_at.isoformat() if snapshot.updated_at else None,
+    )
 
 
 @router.post("", response_model=SessionResponse)
@@ -200,12 +213,7 @@ async def create_session(
             payload={"title": snapshot.title},
         )
     )
-    return SessionResponse(
-        session_id=str(snapshot.id),
-        user_id=str(snapshot.user_id),
-        title=snapshot.title,
-        state=snapshot.state,
-    )
+    return _session_response(snapshot)
 
 
 @router.patch("/{session_id}/active-role", response_model=SessionResponse)
@@ -248,12 +256,7 @@ async def update_session_active_role(
             payload=patch,
         )
     )
-    return SessionResponse(
-        session_id=str(updated.id),
-        user_id=str(updated.user_id),
-        title=updated.title,
-        state=updated.state,
-    )
+    return _session_response(updated)
 
 
 def _first_str(source: Any, key: str) -> str | None:
@@ -304,12 +307,7 @@ async def ensure_supplier_resident_session(
         supplier_orders=supplier_orders,
         erp_user=erp_user,
     )
-    return SessionResponse(
-        session_id=str(snapshot.id),
-        user_id=str(snapshot.user_id),
-        title=snapshot.title,
-        state=snapshot.state,
-    )
+    return _session_response(snapshot)
 
 
 @router.get("/buyer-resident", response_model=SessionResponse)
@@ -345,12 +343,7 @@ async def ensure_buyer_resident_session(
         buyer_user_id=str(user.id),
         include_all=True,
     )
-    return SessionResponse(
-        session_id=str(snapshot.id),
-        user_id=str(snapshot.user_id),
-        title=snapshot.title,
-        state=snapshot.state,
-    )
+    return _session_response(snapshot)
 
 
 @router.get("/role-queue/{role_key}", response_model=RoleQueueSummaryResponse)
@@ -460,12 +453,7 @@ async def ensure_role_resident_session(
             session_state=session_state,
             snapshot=snapshot,
         )
-    return SessionResponse(
-        session_id=str(snapshot.id),
-        user_id=str(snapshot.user_id),
-        title=snapshot.title,
-        state=snapshot.state,
-    )
+    return _session_response(snapshot)
 
 
 def _role_resident_welcome(
@@ -763,12 +751,7 @@ async def get_session(
     snapshot: Annotated[SessionSnapshot, Depends(require_session_owner)],
 ) -> SessionResponse:
     del session_id
-    return SessionResponse(
-        session_id=str(snapshot.id),
-        user_id=str(snapshot.user_id),
-        title=snapshot.title,
-        state=snapshot.state,
-    )
+    return _session_response(snapshot)
 
 
 async def _sync_supplier_resident_orders(
@@ -855,17 +838,20 @@ async def _sync_buyer_resident_quotes(
         for item in state.get("buyer_quote_notifications", [])
         if isinstance(item, dict) and item.get("id")
     ]
-    merged_by_id = {str(item.get("id")): item for item in current_notifications}
+    current_ids = {str(item.get("id")) for item in current_notifications}
+    merged_by_id: dict[str, dict[str, Any]] = {}
     new_notifications: list[dict[str, Any]] = []
 
     for order in purchase_orders:
         if not include_all and str(order.get("buyerUserId") or "") != buyer_user_id:
             continue
         for notification in _buyer_quote_notifications_from_order(order):
+            if not _is_actionable_buyer_quote_notification(notification):
+                continue
             notification_id = str(notification.get("id") or "")
             if not notification_id:
                 continue
-            if notification_id not in merged_by_id:
+            if notification_id not in current_ids:
                 new_notifications.append(notification)
             merged_by_id[notification_id] = notification
 

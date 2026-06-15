@@ -475,12 +475,11 @@ class BuyerProcurementTaskService:
                 group["erpRoutePreview"] = preview_payload
                 route_previews.append(preview_payload)
                 continue
-            supplier_ids = _supplier_ids_from_group(group)
             try:
                 preview = await asyncio.to_thread(
                     client.preview_decision_route,
                     group_id,
-                    supplier_ids or None,
+                    None,
                 )
             except ProcurementApiError as exc:
                 error_payload = {
@@ -547,6 +546,18 @@ class BuyerProcurementTaskService:
                     )
                 )
                 continue
+            blocked_reason = _route_blocked_reason(preview)
+            if status == "blocked" and blocked_reason in {"decision_confirmed", "ordered"}:
+                route_actions.append(
+                    await self._award_confirmed_or_ordered_route(
+                        client=client,
+                        task=task,
+                        group=group,
+                        preview=preview,
+                        create_order=blocked_reason == "decision_confirmed",
+                    )
+                )
+                continue
             if status == "inquiry_required" or preview.get("shouldDispatchQuote") is True:
                 route_actions.append(
                     await self._dispatch_quote_for_route(
@@ -581,13 +592,14 @@ class BuyerProcurementTaskService:
     ) -> dict[str, Any]:
         group_id = _int_or_none(_first_non_empty(preview, "groupId", "group_id"))
         group_no = _str_or_none(_first_non_empty(preview, "groupNo", "group_no"))
-        supplier_ids = _supplier_ids_from_group(group)
-        supplier_refs = _supplier_refs_from_group(group)
+        supplier_refs = _supplier_refs_from_route_preview(preview)
+        supplier_ids = _supplier_ids_from_refs(supplier_refs)
         if group_id is None or not supplier_refs:
             return _route_action_error(
                 preview,
                 action="dispatch_quote",
-                message="自动询价缺少 ERP 拆单组或候选供应商。",
+                status="failed_no_erp_suppliers",
+                message="ERP 未返回可询价供应商，不能创建询价任务。",
             )
         payload = {
             "requestKey": f"agent-route:split:{group_id}:quote",
@@ -692,6 +704,93 @@ class BuyerProcurementTaskService:
             "erpAction": award_result,
             "projection": projection,
             "message": "ERP 已确认决策、生成采购订单并派发供应商接单。",
+        }
+
+    async def _award_confirmed_or_ordered_route(
+        self,
+        *,
+        client: Any,
+        task: dict[str, Any],
+        group: dict[str, Any],
+        preview: dict[str, Any],
+        create_order: bool,
+    ) -> dict[str, Any]:
+        group_id = _int_or_none(_first_non_empty(preview, "groupId", "group_id"))
+        group_no = _str_or_none(_first_non_empty(preview, "groupNo", "group_no"))
+        if group_id is None:
+            return _route_action_error(
+                preview,
+                action="direct_award",
+                message="已定标下单缺少 ERP 拆单组。",
+            )
+        try:
+            detail_payload = await asyncio.to_thread(client.get_decision, group_id)
+            resolved_preview = _confirmed_decision_route_preview(
+                preview,
+                detail_payload=_dict(detail_payload),
+            )
+            decision_payload = _decision_payload_from_route(resolved_preview)
+            if decision_payload is None:
+                return _route_action_error(
+                    resolved_preview,
+                    action="direct_award",
+                    message="已定标下单缺少供应商、价格或交期。",
+                )
+            order_result: dict[str, Any] = {}
+            if create_order:
+                order_result = await asyncio.to_thread(client.create_order, group_id)
+            order_id = (
+                _first_order_id(order_result)
+                or _int_or_none(_first_non_empty(detail_payload, "orderId", "order_id", "purchaseOrderId", "purchase_order_id"))
+            )
+            idempotency_key = f"agent-route|order-confirmed|{group_id}|{decision_payload.get('supplierId')}"
+            award_payload = {
+                **decision_payload,
+                "requestKey": f"agent-route:split:{group_id}:accept",
+                "groupId": group_id,
+                "groupNo": group_no,
+                "createOrder": False,
+            }
+            if order_id is not None:
+                award_payload["orderId"] = order_id
+                award_payload["purchaseOrderId"] = order_id
+            award_result = await asyncio.to_thread(
+                client.call_agent_procurement_endpoint,
+                "/api/agent/procurement/actions/award",
+                award_payload,
+                idempotency_key=idempotency_key,
+            )
+            if not order_result:
+                order_id = _first_order_id(award_result) or order_id
+                if order_id is not None and hasattr(client, "get_order"):
+                    try:
+                        order_result = await asyncio.to_thread(client.get_order, order_id)
+                    except Exception:
+                        order_result = {}
+            projection = await self._create_projection_for_route(
+                task=task,
+                group=group,
+                preview=resolved_preview,
+                order_type="purchase",
+                erp_action={**award_result, **({"order": order_result} if order_result else {})},
+            )
+        except Exception as exc:
+            return _route_action_error(preview, action="direct_award", message=str(exc))
+        return {
+            "groupId": group_id,
+            "groupNo": group_no,
+            "action": "direct_award",
+            "status": "routed",
+            "routePreview": resolved_preview,
+            "decision": detail_payload,
+            "order": order_result,
+            "erpAction": award_result,
+            "projection": projection,
+            "message": (
+                "ERP 已基于已完成采购决策生成采购订单并派发供应商接单。"
+                if create_order
+                else "ERP 已为已生成采购订单补发供应商接单。"
+            ),
         }
 
     async def _create_projection_for_route(
@@ -1180,12 +1279,8 @@ def _suppliers_for_inquiry_group(
     requested_group: dict[str, Any],
     allow_task_fallback: bool,
 ) -> list[dict[str, Any]]:
-    group_suppliers = _supplier_refs_from_group(erp_group) or _supplier_refs_from_group(requested_group)
-    if group_suppliers:
-        return group_suppliers
-    if not allow_task_fallback:
-        return []
-    return _list_dicts(task.get("candidateSuppliers")) or _list_dicts(task.get("suppliers"))
+    _ = (task, requested_group, allow_task_fallback)
+    return _supplier_refs_from_group(erp_group)
 
 
 def _inquiry_groups_from_erp_split(
@@ -1645,6 +1740,20 @@ def _supplier_ids_from_group(group: dict[str, Any]) -> list[int]:
     return supplier_ids
 
 
+def _supplier_ids_from_refs(suppliers: list[dict[str, Any]]) -> list[int]:
+    supplier_ids: list[int] = []
+    seen: set[int] = set()
+    for supplier in suppliers:
+        supplier_id = _int_or_none(
+            _first_non_empty(supplier, "supplierId", "externalSupplierId", "partnerId", "id")
+        )
+        if supplier_id is None or supplier_id in seen:
+            continue
+        seen.add(supplier_id)
+        supplier_ids.append(supplier_id)
+    return supplier_ids
+
+
 def _supplier_refs_from_group(group: dict[str, Any]) -> list[dict[str, Any]]:
     source_suppliers = (
         _list_dicts(group.get("suppliers"))
@@ -1690,6 +1799,86 @@ def _supplier_refs_from_group(group: dict[str, Any]) -> list[dict[str, Any]]:
     return result
 
 
+def _supplier_refs_from_route_preview(preview: dict[str, Any]) -> list[dict[str, Any]]:
+    source_suppliers = _first_list_dicts(
+        preview,
+        "candidateSuppliers",
+        "candidate_suppliers",
+        "supplierRoutes",
+        "supplier_routes",
+        "suppliers",
+    )
+    return _normalize_supplier_refs(source_suppliers)
+
+
+def _normalize_supplier_refs(source_suppliers: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    result: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for index, supplier in enumerate(source_suppliers, start=1):
+        supplier_id = _int_or_none(
+            _first_non_empty(
+                supplier,
+                "supplierId",
+                "supplier_id",
+                "externalSupplierId",
+                "external_supplier_id",
+                "partnerId",
+                "partner_id",
+                "id",
+            )
+        )
+        supplier_code = _str_or_none(
+            _first_non_empty(supplier, "supplierCode", "supplier_code", "code")
+        )
+        supplier_name = _str_or_none(
+            _first_non_empty(supplier, "supplierName", "supplier_name", "name")
+        )
+        ref = {
+            **supplier,
+            "supplierId": supplier_id,
+            "externalSupplierId": _int_or_none(
+                _first_non_empty(
+                    supplier,
+                    "externalSupplierId",
+                    "external_supplier_id",
+                    "supplierId",
+                    "supplier_id",
+                    "partnerId",
+                    "partner_id",
+                    "id",
+                )
+            ),
+            "partnerId": _int_or_none(
+                _first_non_empty(
+                    supplier,
+                    "partnerId",
+                    "partner_id",
+                    "externalSupplierId",
+                    "external_supplier_id",
+                    "supplierId",
+                    "supplier_id",
+                    "id",
+                )
+            ),
+            "supplierCode": supplier_code,
+            "supplierName": supplier_name,
+            "priorityIndex": _positive_int(
+                supplier.get("priorityIndex")
+                or supplier.get("supplierPriorityIndex")
+                or supplier.get("rankNo")
+                or supplier.get("rank_no")
+                or supplier.get("rank"),
+                index,
+            ),
+        }
+        key = _supplier_ref_key(ref)
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(ref)
+    return result
+
+
 def _supplier_ref_key(supplier: dict[str, Any]) -> str:
     return str(
         _first_non_empty(
@@ -1712,6 +1901,7 @@ def _normalize_route_preview(
     group_no: str | None,
 ) -> dict[str, Any]:
     decision_payload = _dict(_first_non_empty(preview, "decisionPayload", "decision_payload"))
+    candidate_suppliers = _supplier_refs_from_route_preview(preview)
     return {
         **preview,
         "groupId": _first_non_empty(preview, "groupId", "group_id") or group_id,
@@ -1738,6 +1928,7 @@ def _normalize_route_preview(
         "shouldDispatchQuote": bool(
             _first_non_empty(preview, "shouldDispatchQuote", "should_dispatch_quote")
         ),
+        "candidateSuppliers": candidate_suppliers,
         "decisionPayload": decision_payload or None,
     }
 
@@ -1771,15 +1962,96 @@ def _route_action_error(
     *,
     action: str,
     message: str,
+    status: str = "failed",
 ) -> dict[str, Any]:
     return {
         "groupId": _first_non_empty(preview, "groupId", "group_id"),
         "groupNo": _str_or_none(_first_non_empty(preview, "groupNo", "group_no")),
         "action": action,
-        "status": "failed",
+        "status": status,
         "routeStatus": _str_or_none(_first_non_empty(preview, "routeStatus", "route_status")),
         "message": message,
         "projection": {"orders": [], "assignments": []},
+    }
+
+
+def _route_blocked_reason(preview: dict[str, Any]) -> str | None:
+    return _str_or_none(_first_non_empty(preview, "blockedReason", "blocked_reason"))
+
+
+def _confirmed_decision_route_preview(
+    preview: dict[str, Any],
+    *,
+    detail_payload: dict[str, Any],
+) -> dict[str, Any]:
+    supplier_id = _int_or_none(
+        _first_non_empty(detail_payload, "supplierId", "supplier_id", "partnerId", "partner_id")
+    )
+    supplier_name = _str_or_none(
+        _first_non_empty(detail_payload, "supplierName", "supplier_name", "partnerName", "partner_name")
+    )
+    delivery_date = _first_non_empty(detail_payload, "deliveryDate", "delivery_date")
+    pricing_mode = _str_or_none(_first_non_empty(detail_payload, "pricingMode", "pricing_mode"))
+    final_price = _first_non_empty(detail_payload, "finalConfirmedPrice", "final_confirmed_price")
+    suggested_price = (
+        _first_non_empty(detail_payload, "suggestedPrice", "suggested_price")
+        or final_price
+    )
+    candidate_suppliers = _supplier_refs_from_route_preview(preview) or _normalize_supplier_refs(
+        _list_dicts(_first_non_empty(detail_payload, "candidates", "candidateSuppliers", "candidate_suppliers"))
+    )
+    if supplier_id is not None and not candidate_suppliers:
+        candidate_suppliers = [
+            {
+                "supplierId": supplier_id,
+                "externalSupplierId": supplier_id,
+                "partnerId": supplier_id,
+                "supplierName": supplier_name,
+                "priceStatus": "priced",
+            }
+        ]
+    return {
+        **preview,
+        "routeStatus": "direct_award",
+        "route_status": "direct_award",
+        "priceStatus": "priced",
+        "price_status": "priced",
+        "routeReason": "拆单组已完成采购决策，继续生成采购订单并派发供应商接单",
+        "route_reason": "拆单组已完成采购决策，继续生成采购订单并派发供应商接单",
+        "blockedReason": None,
+        "blocked_reason": None,
+        "recommendedSupplierId": supplier_id,
+        "recommended_supplier_id": supplier_id,
+        "recommendedSupplierName": supplier_name,
+        "recommended_supplier_name": supplier_name,
+        "deliveryDate": delivery_date,
+        "delivery_date": delivery_date,
+        "pricingMode": pricing_mode,
+        "pricing_mode": pricing_mode,
+        "suggestedPrice": suggested_price,
+        "suggested_price": suggested_price,
+        "finalConfirmedPrice": final_price,
+        "final_confirmed_price": final_price,
+        "shouldDispatchQuote": False,
+        "should_dispatch_quote": False,
+        "canConfirmDecision": False,
+        "can_confirm_decision": False,
+        "canCreateOrder": True,
+        "can_create_order": True,
+        "candidateSuppliers": candidate_suppliers,
+        "candidate_suppliers": candidate_suppliers,
+        "decisionPayload": {
+            "supplierId": supplier_id,
+            "supplierName": supplier_name,
+            "deliveryDate": delivery_date,
+            "pricingMode": pricing_mode,
+            "suggestedPrice": suggested_price,
+            "finalConfirmedPrice": final_price,
+            "pricingRemark": _str_or_none(
+                _first_non_empty(detail_payload, "pricingRemark", "pricing_remark")
+            )
+            or "Agent 识别 ERP 已完成采购决策，跳过重复定标直接下单",
+        },
     }
 
 
@@ -1835,13 +2107,13 @@ def _decision_payload_from_route(preview: dict[str, Any]) -> dict[str, Any] | No
 def _first_order_id(payload: Any) -> int | None:
     source = _dict(payload)
     explicit = _int_or_none(
-        _first_non_empty(source, "orderId", "order_id", "purchaseOrderId", "purchase_order_id")
+        _first_non_empty(source, "orderId", "order_id", "purchaseOrderId", "purchase_order_id", "id")
     )
     if explicit is not None:
         return explicit
     for row in _list_dicts(source.get("orders")):
         parsed = _int_or_none(
-            _first_non_empty(row, "orderId", "order_id", "purchaseOrderId", "purchase_order_id")
+            _first_non_empty(row, "orderId", "order_id", "purchaseOrderId", "purchase_order_id", "id")
         )
         if parsed is not None:
             return parsed
@@ -1883,11 +2155,7 @@ def _projection_suppliers_for_route(
     *,
     actual_supplier: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    source_suppliers = (
-        _list_dicts(group.get("suppliers"))
-        or _list_dicts(group.get("candidateSuppliers"))
-        or _list_dicts(group.get("selectedSuppliers"))
-    )
+    source_suppliers = _supplier_refs_from_route_preview(preview)
     if actual_supplier is not None:
         filtered = [
             supplier

@@ -64,7 +64,7 @@ def upgrade() -> None:
         sa.Column('id', sa.BigInteger(), autoincrement=True, nullable=False, comment='主键'),
         sa.Column('dispatch_id', sa.BigInteger(), nullable=False, comment='purchase_supplier_ai_dispatch.id'),
         sa.Column('external_session_id', sa.String(length=100), nullable=True, comment='外部采购 AI 会话 ID'),
-        sa.Column('external_message_id', sa.String(length=100), nullable=True, comment='外部消息 ID'),
+        sa.Column('external_message_id', sa.String(length=500), nullable=True, comment='外部消息 ID'),
         sa.Column('event_type', sa.String(length=50), nullable=True, comment='事件类型：message/status_change/callback/snapshot'),
         sa.Column('role', sa.String(length=30), nullable=False, comment='角色：supplier/procurement/ai/system'),
         sa.Column('content', sa.Text(), nullable=True, comment='消息内容'),

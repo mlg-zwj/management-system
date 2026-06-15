@@ -144,3 +144,27 @@ def test_erp_supplier_can_open_partner_bound_supplier_resident_session() -> None
         assert snapshot.state["erpPartnerId"] == "920208"
 
     asyncio.run(run())
+
+
+def test_erp_supplier_can_open_partner_bound_supplier_followup_session() -> None:
+    async def run() -> None:
+        session_state = FakeSessionState(
+            "920120",
+            session_user_id=uuid4(),
+            session_state={
+                "sessionKind": "supplier_order_followup",
+                "roleContextKey": "supplier",
+                "erpPartnerId": "920208",
+            },
+        )
+
+        snapshot = await require_session_owner(
+            session_id="supplier-followup-session",
+            session_state=session_state,
+            current_user=None,
+            erp_user=_erp_user(),
+        )
+
+        assert snapshot.state["sessionKind"] == "supplier_order_followup"
+
+    asyncio.run(run())

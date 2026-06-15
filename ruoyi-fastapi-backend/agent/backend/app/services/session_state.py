@@ -34,6 +34,8 @@ class SessionSnapshot:
     user_id: UUID
     title: str | None
     state: dict[str, Any]
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
     def as_cache_payload(self) -> dict[str, Any]:
         return {
@@ -41,6 +43,8 @@ class SessionSnapshot:
             "user_id": str(self.user_id),
             "title": self.title,
             "state": self.state,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
         }
 
 
@@ -63,6 +67,16 @@ class SessionStateService:
 
     def _is_deleted_state(self, state: dict[str, Any]) -> bool:
         return state.get("status") == DELETED_SESSION_STATUS
+
+    def _snapshot_from_row(self, row: AgentSession, state: dict[str, Any] | None = None) -> SessionSnapshot:
+        return SessionSnapshot(
+            row.id,
+            row.user_id,
+            row.title,
+            state if state is not None else dict(row.state),
+            row.created_at,
+            row.updated_at,
+        )
 
     async def ensure_dev_user(self) -> User:
         async with self._session_factory() as session:
@@ -173,7 +187,7 @@ class SessionStateService:
                     state.get("sessionKind") in accepted_session_kinds
                     and not self._is_deleted_state(state)
                 ):
-                    snapshot = SessionSnapshot(row.id, row.user_id, row.title, state)
+                    snapshot = self._snapshot_from_row(row, state)
                     await self._cache_set(snapshot)
                     return snapshot
         return None
@@ -197,7 +211,7 @@ class SessionStateService:
             await session.commit()
             await session.refresh(row)
 
-        snapshot = SessionSnapshot(row.id, row.user_id, row.title, dict(row.state))
+        snapshot = self._snapshot_from_row(row)
         await self._cache_set(snapshot)
         logger.info("session_created", session_id=str(row.id), user_id=str(user_id))
         return snapshot
@@ -227,7 +241,7 @@ class SessionStateService:
                         row.state = state
                         await session.commit()
                         await session.refresh(row)
-                    snapshot = SessionSnapshot(row.id, row.user_id, row.title, state)
+                    snapshot = self._snapshot_from_row(row, state)
                     await self._cache_set(snapshot)
                     return snapshot
 
@@ -260,7 +274,7 @@ class SessionStateService:
             await session.commit()
             await session.refresh(row)
 
-        snapshot = SessionSnapshot(row.id, row.user_id, row.title, dict(row.state))
+        snapshot = self._snapshot_from_row(row)
         await self._cache_set(snapshot)
         logger.info(
             "supplier_resident_session_ensured",
@@ -291,7 +305,7 @@ class SessionStateService:
                 except (TypeError, ValueError):
                     continue
                 if erp_partner_id == partner_id:
-                    snapshot = SessionSnapshot(row.id, row.user_id, row.title, state)
+                    snapshot = self._snapshot_from_row(row, state)
                     await self._cache_set(snapshot)
                     snapshots.append(snapshot)
             return snapshots
@@ -389,7 +403,7 @@ class SessionStateService:
                         row.state = next_state
                         await session.commit()
                         await session.refresh(row)
-                    snapshot = SessionSnapshot(row.id, row.user_id, row.title, dict(row.state))
+                    snapshot = self._snapshot_from_row(row)
                     await self._cache_set(snapshot)
                     return snapshot
 
@@ -406,10 +420,115 @@ class SessionStateService:
             await session.commit()
             await session.refresh(row)
 
-        snapshot = SessionSnapshot(row.id, row.user_id, row.title, dict(row.state))
+        snapshot = self._snapshot_from_row(row)
         await self._cache_set(snapshot)
         logger.info(
             "buyer_supplier_order_session_ensured",
+            session_id=str(row.id),
+            user_id=str(user_id),
+            order_supplier_id=order_supplier_id,
+        )
+        return snapshot
+
+    async def ensure_supplier_order_followup_session(
+        self,
+        *,
+        user_id: UUID,
+        assignment: dict[str, Any],
+        extra_state: dict[str, Any] | None = None,
+    ) -> SessionSnapshot:
+        """Return the supplier-side conversation bound to one order follow-up."""
+
+        order_supplier_id = _first_text(assignment, ("id", "orderSupplierId"))
+        purchase_order = assignment.get("order") if isinstance(assignment.get("order"), dict) else {}
+        payload = assignment.get("payload") if isinstance(assignment.get("payload"), dict) else {}
+        purchase_order_id = (
+            _first_text(purchase_order, ("id", "purchaseOrderId"))
+            or _first_text(assignment, ("purchaseOrderId",))
+        )
+        if not order_supplier_id or not purchase_order_id:
+            raise ValueError("供应商订单缺少跟单会话绑定 ID。")
+
+        order_no = (
+            _first_text(payload, ("orderNo", "purchaseOrderNo"))
+            or _first_text(purchase_order, ("orderNo", "purchaseOrderNo"))
+            or "当前订单"
+        )
+        request_no = (
+            _first_text(payload, ("requestNo", "purchaseRequestNo"))
+            or _first_text(purchase_order, ("requestNo", "purchaseRequestNo"))
+        )
+        supplier_code = _first_text(assignment, ("supplierCode",))
+        supplier_name = _first_text(assignment, ("supplierName",)) or "供应商"
+        supplier_partner_id = (
+            _first_text(assignment, ("supplierExternalId", "externalSupplierId", "partnerId"))
+            or _first_text(payload, ("supplierExternalId", "externalSupplierId", "partnerId"))
+        )
+        title = f"采购跟单 · {order_no}"
+        base_state = {
+            "status": "supplier_order_followup_active",
+            "sessionKind": "supplier_order_followup",
+            "roleContextKey": "supplier",
+            "roleContextLabel": "供应商",
+            "roleContextTitle": "供应商订单跟单",
+            "orderSupplierId": order_supplier_id,
+            "purchaseOrderId": purchase_order_id,
+            "orderNo": order_no,
+            "requestNo": request_no,
+            "supplierCode": supplier_code,
+            "supplierName": supplier_name,
+            "supplierOrder": assignment,
+            **(extra_state or {}),
+        }
+        if supplier_partner_id:
+            base_state["erpPartnerId"] = supplier_partner_id
+
+        async with self._session_factory() as session:
+            result = await session.execute(
+                select(AgentSession)
+                .where(AgentSession.user_id == user_id)
+                .order_by(AgentSession.created_at.asc())
+            )
+            for row in result.scalars().all():
+                state = dict(row.state or {})
+                if self._is_deleted_state(state):
+                    continue
+                if (
+                    state.get("sessionKind") == "supplier_order_followup"
+                    and str(state.get("orderSupplierId") or "") == order_supplier_id
+                ):
+                    next_state = {
+                        **state,
+                        **base_state,
+                        "messages": state.get("messages", []),
+                    }
+                    changed = row.title != title or next_state != state
+                    if changed:
+                        row.title = title
+                        row.state = next_state
+                        await session.commit()
+                        await session.refresh(row)
+                    snapshot = self._snapshot_from_row(row)
+                    await self._cache_set(snapshot)
+                    return snapshot
+
+            row = AgentSession(
+                id=uuid4(),
+                user_id=user_id,
+                title=title,
+                state={
+                    **base_state,
+                    "messages": [],
+                },
+            )
+            session.add(row)
+            await session.commit()
+            await session.refresh(row)
+
+        snapshot = self._snapshot_from_row(row)
+        await self._cache_set(snapshot)
+        logger.info(
+            "supplier_order_followup_session_ensured",
             session_id=str(row.id),
             user_id=str(user_id),
             order_supplier_id=order_supplier_id,
@@ -465,7 +584,7 @@ class SessionStateService:
                         row.state = next_state
                         await session.commit()
                         await session.refresh(row)
-                    snapshot = SessionSnapshot(row.id, row.user_id, row.title, dict(row.state))
+                    snapshot = self._snapshot_from_row(row)
                     await self._cache_set(snapshot)
                     return snapshot
 
@@ -494,7 +613,7 @@ class SessionStateService:
             await session.commit()
             await session.refresh(row)
 
-        snapshot = SessionSnapshot(row.id, row.user_id, row.title, dict(row.state))
+        snapshot = self._snapshot_from_row(row)
         await self._cache_set(snapshot)
         logger.info(
             "role_resident_session_ensured",
@@ -527,7 +646,7 @@ class SessionStateService:
         if self._is_deleted_state(state):
             raise SessionNotFoundError(str(session_id))
 
-        snapshot = SessionSnapshot(row.id, row.user_id, row.title, state)
+        snapshot = self._snapshot_from_row(row, state)
         await self._cache_set(snapshot)
         return snapshot
 
@@ -540,7 +659,7 @@ class SessionStateService:
             await session.commit()
             await session.refresh(row)
 
-        snapshot = SessionSnapshot(row.id, row.user_id, row.title, dict(row.state))
+        snapshot = self._snapshot_from_row(row)
         await self._cache_set(snapshot)
         logger.info("session_state_patched", session_id=str(session_id), patch_keys=sorted(patch))
         return snapshot
@@ -558,7 +677,7 @@ class SessionStateService:
             await session.commit()
             await session.refresh(row)
 
-        snapshot = SessionSnapshot(row.id, row.user_id, row.title, dict(row.state))
+        snapshot = self._snapshot_from_row(row)
         await self._cache_set(snapshot)
         logger.info("session_state_replaced", session_id=str(session_id))
         return snapshot
@@ -593,6 +712,8 @@ class SessionStateService:
                 user_id=UUID(payload["user_id"]),
                 title=payload.get("title"),
                 state=payload.get("state") or {},
+                created_at=_parse_datetime(payload.get("created_at")),
+                updated_at=_parse_datetime(payload.get("updated_at")),
             )
         except Exception as exc:
             logger.warning(
@@ -634,6 +755,17 @@ class SessionStateService:
 def _normalize_role_resident_key(role_key: str) -> str:
     normalized = str(role_key or "").strip().lower() or "buyer"
     return ROLE_RESIDENT_ALIASES.get(normalized, normalized)
+
+
+def _parse_datetime(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
 
 
 def _first_text(payload: dict[str, Any], keys: tuple[str, ...]) -> str | None:
