@@ -1601,12 +1601,27 @@ export type ManagementEntrustProjectRow = {
   moldNo: string;
 };
 
+export type ManagementEntrustProjectPartRow = {
+  moldNo: string;
+  partNo: string;
+  partName: string;
+};
+
+export type EntrustScopeItem = {
+  moldNo: string;
+  partNo: string;
+  partName: string;
+};
+
 export type ManagementEntrustOrderRow = {
   id?: number | null;
   orderNo: string;
   projectNo: string;
   supplierName: string;
   moldNo: string;
+  partNo: string;
+  partName: string;
+  scopeItems: Array<{ moldNo: string; partNo: string; partName: string }>;
 };
 
 export type ManagementPartRow = {
@@ -1750,7 +1765,7 @@ function managementEntrustProjectRow(row: unknown): ManagementEntrustProjectRow 
     id: getNumberLike(record.id ?? record.projectId ?? record.project_id),
     projectNo,
     projectName: getString(record.name ?? record.projectName ?? record.project_name) ?? "",
-    moldNo: getString(record.moldNo ?? record.mold_no) ?? "",
+    moldNo: getString(record.moldNo ?? record.mold_no ?? record.moldNos ?? record.mold_nos) ?? "",
   };
 }
 
@@ -1759,12 +1774,31 @@ function managementEntrustOrderRow(row: unknown): ManagementEntrustOrderRow | nu
   if (!record) return null;
   const orderNo = getString(record.orderNo ?? record.order_no ?? record.outsourceOrderNo ?? record.outsource_order_no);
   if (!orderNo) return null;
+  const scopeItems = getRecordArray(record.scopeItems ?? record.scope_items).map((item) => ({
+    moldNo: getString(item.moldNo ?? item.mold_no ?? item.mold_code) ?? "",
+    partNo: getString(item.partNo ?? item.part_no) ?? "",
+    partName: getString(item.partName ?? item.part_name) ?? "",
+  })).filter((item) => item.moldNo || item.partNo);
+  if (!scopeItems.length) {
+    const scopeJson = getRecordArray(record.scopeJson ?? record.scope_json);
+    scopeJson.forEach((item) => {
+      const moldNo = getString(item.moldNo ?? item.mold_no ?? item.mold_code) ?? "";
+      const partNo = getString(item.partNo ?? item.part_no) ?? "";
+      const partName = getString(item.partName ?? item.part_name) ?? "";
+      if (moldNo || partNo) {
+        scopeItems.push({ moldNo, partNo, partName });
+      }
+    });
+  }
   return {
     id: getNumberLike(record.id ?? record.orderId ?? record.order_id),
     orderNo,
     projectNo: getString(record.projectNo ?? record.project_no) ?? "",
     supplierName: getString(record.supplierName ?? record.supplier_name) ?? "",
-    moldNo: getString(record.moldNo ?? record.mold_no) ?? "",
+    moldNo: getString(record.moldNo ?? record.mold_no) ?? scopeItems[0]?.moldNo ?? "",
+    partNo: getString(record.partNo ?? record.part_no) ?? scopeItems[0]?.partNo ?? "",
+    partName: getString(record.partName ?? record.part_name) ?? scopeItems[0]?.partName ?? "",
+    scopeItems,
   };
 }
 
@@ -1913,6 +1947,32 @@ export async function listEntrustOrders(input: {
   return responseRows(response)
     .map((row) => managementEntrustOrderRow(row))
     .filter((row): row is ManagementEntrustOrderRow => Boolean(row));
+}
+
+function managementEntrustProjectPartRow(row: unknown): ManagementEntrustProjectPartRow | null {
+  const record = getRecord(row);
+  if (!record) return null;
+  const partNo = getString(record.partNo ?? record.part_no);
+  if (!partNo) return null;
+  return {
+    moldNo: getString(record.moldNo ?? record.mold_no) ?? "",
+    partNo,
+    partName: getString(record.partName ?? record.part_name) ?? "",
+  };
+}
+
+export async function listEntrustProjectParts(projectId: number): Promise<ManagementEntrustProjectPartRow[]> {
+  const response = await requestEmbeddedManagementJson<ManagementMoldListResponse>(
+    `/entrust/project/${projectId}/parts`,
+    { method: "GET" },
+    { fetchErrorMessage: "查询委外项目零件失败。" },
+  );
+  const rows = responseRows(response);
+  const directRows = Array.isArray(response) ? response : [];
+  const merged = rows.length > 0 ? rows : directRows;
+  return merged
+    .map((row) => managementEntrustProjectPartRow(row))
+    .filter((row): row is ManagementEntrustProjectPartRow => Boolean(row));
 }
 
 export async function getPartProcessingStatus(input: {

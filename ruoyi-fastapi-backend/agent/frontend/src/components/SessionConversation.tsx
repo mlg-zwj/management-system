@@ -61,6 +61,7 @@ import {
   listEmbeddedSchedulingOrderParts,
   listEmbeddedSchedulingOrders,
   listEntrustOrders,
+  listEntrustProjectParts,
   listEntrustProjects,
   listManagementEquipment,
   listManagementMolds,
@@ -95,6 +96,7 @@ import {
   type DesignUploadSheetType,
   type EmbeddedSchedulingOrderPartRow,
   type EmbeddedPreplanRunResult,
+  type EntrustScopeItem,
   type ManagementEntrustOrderRow,
   type ManagementEntrustProjectRow,
   type ManagementEquipmentRow,
@@ -1403,6 +1405,9 @@ function extractPartNoFromText(content: string, moldNo?: string | null): string 
   const labeled = text.match(/(?:零件号|件号|料号|零件|part)\s*(?:是|为|:|：)?\s*([A-Za-z0-9][A-Za-z0-9_.-]{1,48})/i);
   if (labeled) {
     const labeledValue = labeled[1].toUpperCase();
+    if (/^E\d{2}-\d{4}$/.test(labeledValue)) {
+      return null;
+    }
     const split = splitMoldPartCode(labeledValue);
     return split?.partNo ?? labeledValue;
   }
@@ -1413,7 +1418,11 @@ function extractPartNoFromText(content: string, moldNo?: string | null): string 
   const withoutMold = moldNo ? text.replace(new RegExp(moldNo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "ig"), " ") : text;
   const token = withoutMold.match(/(?<![A-Za-z0-9_.-])([A-Za-z][A-Za-z0-9]{0,16}-[A-Za-z0-9_.-]{1,32})(?![A-Za-z0-9_.-])/i);
   if (token && !/^WO/i.test(token[1])) {
-    return token[1].toUpperCase();
+    const value = token[1].toUpperCase();
+    if (/^E\d{2}-\d{4}$/.test(value)) {
+      return null;
+    }
+    return value;
   }
   return null;
 }
@@ -11222,10 +11231,326 @@ export function SessionConversation({
       linked[row.orderNo] = {
         ...(row.projectNo ? { projectNo: row.projectNo } : {}),
         ...(row.moldNo ? { moldNo: row.moldNo } : {}),
+        ...(row.partNo ? { partNo: row.partNo } : {}),
         ...(row.supplierName ? { affectedResource: row.supplierName } : {}),
       };
     });
     return linked;
+  }
+
+  function normalizeEntrustProjectKey(value: string | null | undefined) {
+    return String(value ?? "").trim().toUpperCase();
+  }
+
+  function entrustOrderScopeItems(order: ManagementEntrustOrderRow): EntrustScopeItem[] {
+    if (order.scopeItems?.length) {
+      return order.scopeItems.filter((item) => item.moldNo || item.partNo);
+    }
+    if (order.moldNo || order.partNo) {
+      return [{ moldNo: order.moldNo, partNo: order.partNo, partName: order.partName }];
+    }
+    return [];
+  }
+
+  function mergeEntrustScopeItems(...groups: EntrustScopeItem[][]): EntrustScopeItem[] {
+    const seen = new Set<string>();
+    const merged: EntrustScopeItem[] = [];
+    groups.flat().forEach((item) => {
+      const key = `${item.moldNo}|${item.partNo}`.toUpperCase();
+      if (!key || key === "|" || seen.has(key)) {
+        return;
+      }
+      seen.add(key);
+      merged.push(item);
+    });
+    return merged;
+  }
+
+  function entrustScopeMoldOptionsFromItems(items: EntrustScopeItem[]): InteractionOption[] {
+    return uniqueInteractionOptions(
+      items
+        .filter((item) => item.moldNo)
+        .map((item) => ({ label: item.moldNo, value: item.moldNo })),
+    );
+  }
+
+  function entrustScopePartOptionsFromItems(items: EntrustScopeItem[], moldNo?: string | null): InteractionOption[] {
+    const normalizedMold = moldNo?.trim().toUpperCase();
+    const scoped = normalizedMold
+      ? items.filter((item) => !item.moldNo || item.moldNo.toUpperCase() === normalizedMold)
+      : items;
+    return uniqueInteractionOptions(
+      scoped
+        .filter((item) => item.partNo)
+        .map((item) => ({
+          label: [item.partNo, item.partName].filter(Boolean).join(" / "),
+          value: item.partNo,
+        })),
+    );
+  }
+
+  function buildEntrustProjectScopeMap(
+    projects: ManagementEntrustProjectRow[],
+    orders: ManagementEntrustOrderRow[],
+    projectPartsMap: Record<string, EntrustScopeItem[]>,
+  ): Record<string, EntrustScopeItem[]> {
+    const map: Record<string, EntrustScopeItem[]> = {};
+    projects.forEach((project) => {
+      const key = normalizeEntrustProjectKey(project.projectNo);
+      if (key) {
+        map[key] = [];
+      }
+    });
+    orders.forEach((order) => {
+      const key = normalizeEntrustProjectKey(order.projectNo);
+      if (!key) {
+        return;
+      }
+      map[key] = mergeEntrustScopeItems(map[key] ?? [], entrustOrderScopeItems(order));
+    });
+    Object.entries(projectPartsMap).forEach(([projectNo, items]) => {
+      const key = normalizeEntrustProjectKey(projectNo);
+      if (!key || !items.length) {
+        return;
+      }
+      map[key] = map[key]?.length ? mergeEntrustScopeItems(map[key], items) : mergeEntrustScopeItems(items);
+    });
+    return map;
+  }
+
+  function entrustProjectLinkedValues(
+    projects: ManagementEntrustProjectRow[],
+    orders: ManagementEntrustOrderRow[],
+    scopesByProject: Record<string, EntrustScopeItem[]>,
+  ) {
+    const linked: Record<string, Record<string, string>> = {};
+    projects.forEach((project) => {
+      if (!project.projectNo) {
+        return;
+      }
+      const key = normalizeEntrustProjectKey(project.projectNo);
+      const projectOrders = orders.filter(
+        (row) => normalizeEntrustProjectKey(row.projectNo) === key,
+      );
+      const scope = scopesByProject[key] ?? [];
+      const patch: Record<string, string> = {};
+      if (projectOrders.length === 1) {
+        patch.relatedDocNo = projectOrders[0].orderNo;
+        if (projectOrders[0].supplierName) {
+          patch.affectedResource = projectOrders[0].supplierName;
+        }
+      }
+      if (scope.length === 1) {
+        if (scope[0].moldNo) {
+          patch.moldNo = scope[0].moldNo;
+        }
+        if (scope[0].partNo) {
+          patch.partNo = scope[0].partNo;
+        }
+      }
+      if (Object.keys(patch).length) {
+        linked[project.projectNo] = patch;
+      }
+    });
+    return linked;
+  }
+
+  function entrustMoldLinkedValues(
+    scopesByProject: Record<string, EntrustScopeItem[]>,
+    projects: ManagementEntrustProjectRow[],
+  ) {
+    const linked: Record<string, Record<string, string>> = {};
+    const moldProjects = new Map<string, { moldNo: string; projectNos: string[]; items: EntrustScopeItem[] }>();
+    Object.entries(scopesByProject).forEach(([projectKey, items]) => {
+      const project = projects.find((row) => normalizeEntrustProjectKey(row.projectNo) === projectKey);
+      if (!project?.projectNo) {
+        return;
+      }
+      items.forEach((item) => {
+        if (!item.moldNo) {
+          return;
+        }
+        const moldKey = item.moldNo.toUpperCase();
+        const existing = moldProjects.get(moldKey) ?? { moldNo: item.moldNo, projectNos: [], items: [] };
+        if (!existing.projectNos.includes(project.projectNo)) {
+          existing.projectNos.push(project.projectNo);
+        }
+        existing.items.push(item);
+        moldProjects.set(moldKey, existing);
+      });
+    });
+    moldProjects.forEach((entry) => {
+      const patch: Record<string, string> = {};
+      if (entry.projectNos.length === 1) {
+        patch.projectNo = entry.projectNos[0];
+      }
+      const partsForMold = entry.items.filter((item) => item.partNo);
+      if (partsForMold.length === 1) {
+        patch.partNo = partsForMold[0].partNo;
+      }
+      if (Object.keys(patch).length) {
+        linked[entry.moldNo] = patch;
+      }
+    });
+    return linked;
+  }
+
+  function entrustOrderOptionGroupsByProject(
+    rows: ManagementEntrustOrderRow[],
+    currentValue: unknown,
+  ) {
+    const groups: Record<string, InteractionOption[]> = {
+      "": selectInteractionOptions(
+        entrustOrderInteractionOptions(rows),
+        currentValue,
+        "请选择委外单",
+      ),
+    };
+    const projectNos = uniqueInteractionOptions(
+      rows
+        .filter((row) => row.projectNo)
+        .map((row) => ({ label: row.projectNo, value: row.projectNo })),
+    );
+    projectNos.forEach((project) => {
+      const projectNo = getString(project.value);
+      if (!projectNo) {
+        return;
+      }
+      const scoped = rows.filter(
+        (row) => normalizeEntrustProjectKey(row.projectNo) === normalizeEntrustProjectKey(projectNo),
+      );
+      groups[projectNo] = selectInteractionOptions(
+        entrustOrderInteractionOptions(scoped),
+        currentValue,
+        "请选择委外单",
+      );
+    });
+    return groups;
+  }
+
+  function entrustMoldOptionGroups(
+    orders: ManagementEntrustOrderRow[],
+    scopesByProject: Record<string, EntrustScopeItem[]>,
+    projects: ManagementEntrustProjectRow[],
+    currentValue: unknown,
+  ) {
+    const groups: Record<string, InteractionOption[]> = {};
+    const allItems = mergeEntrustScopeItems(...Object.values(scopesByProject));
+    groups[""] = selectInteractionOptions(
+      entrustScopeMoldOptionsFromItems(allItems).map((option) => {
+        const moldNo = getString(option.value);
+        if (!moldNo) {
+          return option;
+        }
+        const relatedProjects = projects.filter((project) => {
+          const scope = scopesByProject[normalizeEntrustProjectKey(project.projectNo)] ?? [];
+          return scope.some((item) => item.moldNo.toUpperCase() === moldNo.toUpperCase());
+        });
+        return {
+          label:
+            relatedProjects.length === 1
+              ? [moldNo, relatedProjects[0].projectNo].filter(Boolean).join(" / ")
+              : moldNo,
+          value: moldNo,
+        };
+      }),
+      currentValue,
+      "请选择模具",
+    );
+    projects.forEach((project) => {
+      if (!project.projectNo) {
+        return;
+      }
+      const scope = scopesByProject[normalizeEntrustProjectKey(project.projectNo)] ?? [];
+      groups[project.projectNo] = selectInteractionOptions(
+        entrustScopeMoldOptionsFromItems(scope),
+        currentValue,
+        "请选择模具",
+      );
+    });
+    orders.forEach((row) => {
+      if (!row.orderNo) {
+        return;
+      }
+      groups[row.orderNo] = selectInteractionOptions(
+        entrustScopeMoldOptionsFromItems(entrustOrderScopeItems(row)),
+        currentValue,
+        "请选择模具",
+      );
+    });
+    return groups;
+  }
+
+  function entrustPartOptionGroups(
+    orders: ManagementEntrustOrderRow[],
+    scopesByProject: Record<string, EntrustScopeItem[]>,
+    projects: ManagementEntrustProjectRow[],
+    currentValue: unknown,
+    currentMoldNo?: string | null,
+  ) {
+    const groups: Record<string, InteractionOption[]> = {};
+    const allItems = mergeEntrustScopeItems(...Object.values(scopesByProject));
+    groups[""] = selectInteractionOptions(
+      entrustScopePartOptionsFromItems(allItems, currentMoldNo),
+      currentValue,
+      "请选择零件",
+    );
+    projects.forEach((project) => {
+      if (!project.projectNo) {
+        return;
+      }
+      const scope = scopesByProject[normalizeEntrustProjectKey(project.projectNo)] ?? [];
+      groups[project.projectNo] = selectInteractionOptions(
+        entrustScopePartOptionsFromItems(scope, currentMoldNo),
+        currentValue,
+        "请选择零件",
+      );
+    });
+    orders.forEach((row) => {
+      if (!row.orderNo) {
+        return;
+      }
+      groups[row.orderNo] = selectInteractionOptions(
+        entrustScopePartOptionsFromItems(entrustOrderScopeItems(row), currentMoldNo),
+        currentValue,
+        "请选择零件",
+      );
+    });
+    return groups;
+  }
+
+  function applyEntrustScopeDefaults(
+    values: Record<string, unknown>,
+    orders: ManagementEntrustOrderRow[],
+    scopesByProject: Record<string, EntrustScopeItem[]>,
+  ) {
+    const projectKey = normalizeEntrustProjectKey(getString(values.projectNo));
+    const projectOrders = projectKey
+      ? orders.filter((row) => normalizeEntrustProjectKey(row.projectNo) === projectKey)
+      : [];
+    if (!getString(values.relatedDocNo) && projectOrders.length === 1) {
+      values.relatedDocNo = projectOrders[0].orderNo;
+      if (!getString(values.affectedResource) && projectOrders[0].supplierName) {
+        values.affectedResource = projectOrders[0].supplierName;
+      }
+    }
+    const orderNo = getString(values.relatedDocNo);
+    const matchedOrder = orderNo ? orders.find((row) => row.orderNo === orderNo) : undefined;
+    const scope = projectKey ? scopesByProject[projectKey] ?? [] : [];
+    const activeScope = matchedOrder ? entrustOrderScopeItems(matchedOrder) : scope;
+    if (!getString(values.moldNo) && activeScope.length === 1 && activeScope[0].moldNo) {
+      values.moldNo = activeScope[0].moldNo;
+    }
+    const moldNo = getString(values.moldNo);
+    const partCandidates = moldNo
+      ? activeScope.filter(
+          (item) => !item.moldNo || item.moldNo.toUpperCase() === moldNo.toUpperCase(),
+        )
+      : activeScope;
+    if (!getString(values.partNo) && partCandidates.length === 1 && partCandidates[0].partNo) {
+      values.partNo = partCandidates[0].partNo;
+    }
+    return values;
   }
 
   function partInteractionOptions(workOrderRows: ManagementWorkOrderRow[], fallbackPartRows: ManagementPartRow[]) {
@@ -11457,59 +11782,78 @@ export function SessionConversation({
   async function loadOutsourceExceptionReportOptions(query: Record<string, unknown>) {
     const projectNo = getString(query.projectNo);
     const orderNo = getString(query.relatedDocNo);
-    const moldNo = getString(query.moldNo);
-    const [projectResult, orderResult, moldResult] = await Promise.allSettled([
+    const [projectResult, orderResult] = await Promise.allSettled([
       listEntrustProjects({ pageSize: 80, projectNo: projectNo ?? undefined }),
       listEntrustOrders({
         pageSize: 80,
         projectNo: projectNo ?? undefined,
         orderNo: orderNo ?? undefined,
       }),
-      listManagementMolds({ pageSize: 80, moldNo: moldNo ?? undefined }),
     ]);
     const projects = projectResult.status === "fulfilled" ? projectResult.value : [];
     const orders = orderResult.status === "fulfilled" ? orderResult.value : [];
-    const molds = moldResult.status === "fulfilled" ? moldResult.value : [];
     const normalizedOrderNo = orderNo?.trim().toUpperCase();
     const selectedOrder = normalizedOrderNo
       ? orders.find((row) => row.orderNo.trim().toUpperCase() === normalizedOrderNo)
       : undefined;
-    const normalizedMoldNo = (moldNo ?? selectedOrder?.moldNo)?.trim().toUpperCase();
-    const parts = await listManagementParts({
-      pageSize: 80,
-      moldNo: normalizedMoldNo ?? undefined,
-    }).catch(() => []);
-    return { projects, orders, molds, parts, selectedOrder };
+
+    const projectPartsMap: Record<string, EntrustScopeItem[]> = {};
+    const partTargets = projects.filter((project) => project.id);
+    const partResults = await Promise.allSettled(
+      partTargets.map(async (project) => {
+        const parts = await listEntrustProjectParts(project.id!);
+        return {
+          projectNo: project.projectNo,
+          items: parts.map((part) => ({
+            moldNo: part.moldNo,
+            partNo: part.partNo,
+            partName: part.partName,
+          })),
+        };
+      }),
+    );
+    partResults.forEach((result) => {
+      if (result.status === "fulfilled" && result.value.items.length) {
+        projectPartsMap[result.value.projectNo] = result.value.items;
+      }
+    });
+
+    const scopesByProject = buildEntrustProjectScopeMap(projects, orders, projectPartsMap);
+    return { projects, orders, selectedOrder, scopesByProject, projectPartsMap };
   }
 
   async function openOutsourceExceptionReportCard(content: string) {
     appendLocalMessage("user", content);
     try {
       const query = buildOutsourceExceptionReportQuery(content, outsourceContext);
-      const { projects, orders, molds, parts, selectedOrder } = await loadOutsourceExceptionReportOptions(query);
-      const normalizedOrderNo = getString(query.relatedDocNo)?.trim().toUpperCase();
-      const matchedOrder =
-        selectedOrder ??
-        (normalizedOrderNo
-          ? orders.find((row) => row.orderNo.trim().toUpperCase() === normalizedOrderNo)
-          : undefined);
-      const values = {
-        ...query,
-        projectNo: getString(query.projectNo) ?? matchedOrder?.projectNo ?? "",
-        relatedDocNo: getString(query.relatedDocNo) ?? matchedOrder?.orderNo ?? "",
-        moldNo: getString(query.moldNo) ?? matchedOrder?.moldNo ?? "",
-        partNo: getString(query.partNo) ?? "",
-        affectedQty: getString(query.affectedQty) ?? "",
-        unit: getString(query.unit) ?? "件",
-        estHours: getString(query.estHours) ?? "",
-        affectedResource:
-          getString(query.affectedResource) ?? matchedOrder?.supplierName ?? "",
-        ownerDept: getString(query.ownerDept) ?? "委外",
-      };
+      const { projects, orders, scopesByProject } = await loadOutsourceExceptionReportOptions(query);
+      const values = applyEntrustScopeDefaults(
+        {
+          ...query,
+          projectNo: getString(query.projectNo) ?? "",
+          relatedDocNo: getString(query.relatedDocNo) ?? "",
+          moldNo: getString(query.moldNo) ?? "",
+          partNo:
+            getString(query.partNo) &&
+            getString(query.partNo)?.toUpperCase() !== getString(query.projectNo)?.toUpperCase()
+              ? getString(query.partNo)
+              : "",
+          affectedQty: getString(query.affectedQty) ?? "",
+          unit: getString(query.unit) ?? "件",
+          estHours: getString(query.estHours) ?? "",
+          affectedResource: getString(query.affectedResource) ?? "",
+          ownerDept: getString(query.ownerDept) ?? "委外",
+        },
+        orders,
+        scopesByProject,
+      );
+      const projectKey = normalizeEntrustProjectKey(getString(values.projectNo));
+      const activeScope = projectKey ? scopesByProject[projectKey] ?? [] : [];
       const projectOptions = entrustProjectInteractionOptions(projects);
       const orderOptions = entrustOrderInteractionOptions(orders);
-      const moldOptions = moldInteractionOptions(molds);
-      const partOptions = partInteractionOptions([], parts);
+      const moldLinkedValues = {
+        ...entrustMoldLinkedValues(scopesByProject, projects),
+      };
       const interaction: InteractionRequest = {
         id: `management-outsource-exception-report-open-${Date.now()}`,
         type: "form",
@@ -11539,25 +11883,47 @@ export function SessionConversation({
             label: "项目号",
             type: "select",
             options: selectInteractionOptions(projectOptions, values.projectNo, "请选择项目"),
+            linkedValues: entrustProjectLinkedValues(projects, orders, scopesByProject),
           },
           {
             name: "relatedDocNo",
             label: "委外单号",
             type: "select",
+            dependsOn: "projectNo",
             options: selectInteractionOptions(orderOptions, values.relatedDocNo, "请选择委外单"),
+            optionGroups: entrustOrderOptionGroupsByProject(orders, values.relatedDocNo),
             linkedValues: entrustOrderLinkedValues(orders),
           },
           {
             name: "moldNo",
             label: "模具号",
             type: "select",
-            options: selectInteractionOptions(moldOptions, values.moldNo, "请选择模具"),
+            dependsOnKeys: ["relatedDocNo", "projectNo"],
+            options: selectInteractionOptions(
+              entrustScopeMoldOptionsFromItems(activeScope),
+              values.moldNo,
+              "请选择模具",
+            ),
+            optionGroups: entrustMoldOptionGroups(orders, scopesByProject, projects, values.moldNo),
+            linkedValues: moldLinkedValues,
           },
           {
             name: "partNo",
             label: "零件号",
             type: "select",
-            options: selectInteractionOptions(partOptions, values.partNo, "请选择零件"),
+            dependsOnKeys: ["relatedDocNo", "projectNo"],
+            options: selectInteractionOptions(
+              entrustScopePartOptionsFromItems(activeScope, getString(values.moldNo)),
+              values.partNo,
+              "请选择零件",
+            ),
+            optionGroups: entrustPartOptionGroups(
+              orders,
+              scopesByProject,
+              projects,
+              values.partNo,
+              getString(values.moldNo),
+            ),
           },
           {
             name: "affectedQty",

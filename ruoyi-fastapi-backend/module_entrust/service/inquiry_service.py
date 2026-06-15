@@ -44,6 +44,32 @@ class InquiryService:
     AWARD_BLOCKED_EFFECTIVE_ORDER = '已存在有效订单，暂不可重复下单'
 
     @staticmethod
+    def _scope_fields_from_json(scope_json) -> tuple[str, str, str, list[dict[str, str]]]:
+        """从询价 scope_json 提取模具号、零件号及全部 scope 条目。"""
+        if not isinstance(scope_json, list):
+            return '', '', '', []
+        items: list[dict[str, str]] = []
+        for raw in scope_json:
+            if not isinstance(raw, dict):
+                continue
+            mold_no = str(
+                raw.get('mold_code') or raw.get('mold_no') or raw.get('moldNo') or ''
+            ).strip()
+            part_no = str(raw.get('part_no') or raw.get('partNo') or '').strip()
+            part_name = str(raw.get('part_name') or raw.get('partName') or '').strip()
+            if mold_no or part_no:
+                items.append({'mold_no': mold_no, 'part_no': part_no, 'part_name': part_name})
+        if len(items) == 1:
+            primary = items[0]
+            return primary.get('mold_no', ''), primary.get('part_no', ''), primary.get('part_name', ''), items
+        molds = sorted({item['mold_no'] for item in items if item.get('mold_no')})
+        parts = sorted({item['part_no'] for item in items if item.get('part_no')})
+        mold_no = molds[0] if len(molds) == 1 else ''
+        part_no = parts[0] if len(parts) == 1 else ''
+        part_name = next((item['part_name'] for item in items if item.get('part_no') == part_no), '')
+        return mold_no, part_no, part_name, items
+
+    @staticmethod
     def _quote_decimal(value) -> Decimal | None:
         try:
             number = Decimal(str(value or 0)).quantize(Decimal('0.0001'))
@@ -1438,6 +1464,8 @@ class InquiryService:
         page_size: int = 10,
         status: str = None,
         stage: str = None,
+        project_no: str | None = None,
+        order_no: str | None = None,
     ):
         """查询委外工单列表（含供应商名称、项目名称等）"""
         stmt = select(EntrustOutsourceOrder).where(EntrustOutsourceOrder.id > 0)
@@ -1445,6 +1473,20 @@ class InquiryService:
             stmt = stmt.where(EntrustOutsourceOrder.status == status)
         if stage:
             stmt = stmt.where(EntrustOutsourceOrder.stage == stage)
+        if order_no and order_no.strip():
+            stmt = stmt.where(EntrustOutsourceOrder.order_no.ilike(f'%{order_no.strip()}%'))
+        if project_no and project_no.strip():
+            project_ids = (
+                await db.scalars(
+                    select(EntrustProject.id).where(
+                        EntrustProject.project_no.ilike(f'%{project_no.strip()}%')
+                    )
+                )
+            ).all()
+            if project_ids:
+                stmt = stmt.where(EntrustOutsourceOrder.project_id.in_(list(project_ids)))
+            else:
+                stmt = stmt.where(EntrustOutsourceOrder.id == -1)
         # 总数
         count_stmt = select(func.count()).select_from(stmt.subquery())
         total = (await db.execute(count_stmt)).scalar()
@@ -1476,6 +1518,15 @@ class InquiryService:
                 req = (await db.execute(select(EntrustOutsourceRequest).where(EntrustOutsourceRequest.id == order.request_id))).scalar_one_or_none()
                 if req:
                     item['scope_json'] = req.scope_json
+                    mold_no, part_no, part_name, scope_items = InquiryService._scope_fields_from_json(req.scope_json)
+                    if mold_no:
+                        item['mold_no'] = mold_no
+                    if part_no:
+                        item['part_no'] = part_no
+                    if part_name:
+                        item['part_name'] = part_name
+                    if scope_items:
+                        item['scope_items'] = scope_items
                     item['delivery_date'] = req.delivery_date.isoformat() if req.delivery_date else None
                     item['material_preparation'] = req.material_preparation
                     item['customer_name'] = req.customer_name
