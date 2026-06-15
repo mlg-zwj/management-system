@@ -9762,6 +9762,10 @@ export function SessionConversation({
       openSchedulingRouteAdjustmentModalCard(cleanContent);
       return;
     }
+    if (!attachments.length && outsourceConversationEnabled && exceptionReportIntent(cleanContent)) {
+      void openOutsourceExceptionReportCard(cleanContent);
+      return;
+    }
     if (!attachments.length && schedulingInlineToolsEnabled && exceptionReportIntent(cleanContent)) {
       void openExceptionReportCard(cleanContent);
       return;

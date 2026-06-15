@@ -36,6 +36,17 @@ class SupplierTodoCompleteModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
     response_data: Optional[dict[str, Any]] = None
+    accepted: Optional[bool] = None
+    reason: Optional[str] = None
+    action: Optional[str] = None
+    decision: Optional[str] = None
+    reply_type: Optional[str] = None
+
+    def normalized_response_data(self) -> Optional[dict[str, Any]]:
+        if self.response_data is not None:
+            return self.response_data
+        data = self.model_dump(exclude={'response_data'}, exclude_none=True)
+        return data or None
 
 
 class FollowupRespondModel(BaseModel):

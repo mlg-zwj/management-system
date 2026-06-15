@@ -11,7 +11,7 @@ from utils.log_util import logger
 
 
 class OutsourceAiAdapter:
-    """HTTP boundary for pushing outsource events to the procurement Agent service."""
+    """HTTP boundary for pushing outsource events to the aiduihua agent service."""
 
     @classmethod
     def _base_url(cls) -> str:
@@ -58,6 +58,7 @@ class OutsourceAiAdapter:
         delivery_label: str | None,
         quoted_at: datetime | None,
     ) -> dict[str, Any]:
+        price_value = float(unit_price) if unit_price is not None else None
         return {
             'id': f'erp-outsource-quote-{quotation_id}',
             'quotationId': quotation_id,
@@ -68,7 +69,7 @@ class OutsourceAiAdapter:
             'projectName': project_name,
             'supplierId': supplier_id,
             'supplierName': supplier_name,
-            'unitPrice': float(unit_price) if unit_price is not None else None,
+            'unitPrice': price_value,
             'deliveryDate': delivery_label,
             'quotedAt': quoted_at.isoformat() if quoted_at else None,
             'event': 'quote_submitted',

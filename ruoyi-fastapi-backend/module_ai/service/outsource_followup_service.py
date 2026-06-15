@@ -295,7 +295,7 @@ class OutsourceFollowupService:
                     status='missing_order',
                     message='未找到 EO 工单，请提供 orderNo 或 taskId。',
                 )
-            upsert_result = await cls._upsert_task(
+            task = await cls._upsert_task(
                 db,
                 order=order,
                 followup_type='manual',
@@ -304,36 +304,12 @@ class OutsourceFollowupService:
                 created_by=current_user.user.user_id if current_user.user else None,
             )
             await db.flush()
-            if upsert_result == 'created':
-                task = (
-                    await db.scalars(
-                        select(EntrustFollowupTask)
-                        .where(
-                            EntrustFollowupTask.order_id == order.id,
-                            EntrustFollowupTask.followup_type == 'manual',
-                        )
-                        .order_by(EntrustFollowupTask.id.desc())
-                        .limit(1)
-                    )
-                ).first()
-            else:
-                task = await cls._resolve_task(
-                    db,
-                    OutsourceAiActionRequestModel(
-                        action=request.action,
-                        order_no=order.order_no,
-                        followup_type='manual',
-                    ),
-                )
         else:
             order = (
                 await db.execute(select(EntrustOutsourceOrder).where(EntrustOutsourceOrder.id == task.order_id))
             ).scalar_one_or_none()
             if order is None:
                 return cls._action_result(request, status='missing_order', message='跟单任务关联的 EO 工单不存在。')
-
-        if task is None:
-            return cls._action_result(request, status='missing_task', message='无法创建或定位委外跟单任务。')
 
         content = (request.message or task.message or f'【跟单提醒】请处理委外工单 {task.order_no}。').strip()
         actor_user_id = int(current_user.user.user_id) if current_user.user else 0

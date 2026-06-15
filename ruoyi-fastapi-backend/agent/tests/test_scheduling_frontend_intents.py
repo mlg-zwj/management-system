@@ -267,6 +267,22 @@ def test_exception_handling_text_opens_exception_report_form() -> None:
     assert "openExceptionReportCard(cleanContent)" in frontend_source
 
 
+def test_outsource_exception_text_opens_outsource_exception_report_form() -> None:
+    frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    queue_block = frontend_source.split("function queuePreparedMessage", 1)[1].split(
+        "const pendingPartProcessingPartNo",
+        1,
+    )[0]
+
+    outsource_entry = "outsourceConversationEnabled && exceptionReportIntent(cleanContent)"
+    scheduling_entry = "schedulingInlineToolsEnabled && exceptionReportIntent(cleanContent)"
+    assert outsource_entry in queue_block
+    assert "openOutsourceExceptionReportCard(cleanContent)" in queue_block
+    assert scheduling_entry in queue_block
+    assert queue_block.index(outsource_entry) < queue_block.index(scheduling_entry)
+
+
 def test_work_order_generation_panel_is_dismissed_for_unrelated_chat_input() -> None:
     frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
 
@@ -347,7 +363,8 @@ def test_role_context_participates_in_frontend_session_isolation() -> None:
     assert "sessionState?.roleContextKey" in role_block
     assert "sessionState?.agent_profile" in role_block
     assert "activeRole?.key" in role_block
-    assert 'const schedulingInlineToolsEnabled = effectiveRoleResidentKey === "production_planner";' in source
+    assert "function isSchedulingConversationRole" in source
+    assert "const schedulingInlineToolsEnabled = isSchedulingConversationRole(effectiveRoleResidentKey);" in source
     assert "schedulingInlineToolsEnabled && embeddedOutsourceSuggestionIntent(cleanContent)" in source
 
     session_page = (AGENT_ROOT / "frontend" / "src" / "app" / "session" / "[id]" / "page.tsx").read_text(

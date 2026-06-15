@@ -549,7 +549,6 @@ const caiGouOrigin = computed(() => {
   }
 });
 let handoffTimer = null;
-const AGENT_DEFAULT_PORT = "19081";
 const agentBaseUrl = resolveAgentBaseUrl(import.meta.env.VITE_AGENT_WEB_URL);
 const pausedRoleResidentKeys = new Set(["warehouse", "warehouse_user", "warehouse-user"]);
 const agentOrigin = computed(() => {
@@ -945,7 +944,6 @@ const agentUrl = computed(() => {
   if (token) {
     url.searchParams.set("erpToken", token);
   }
-  url.searchParams.set("_reload", String(reloadNonce.value));
   return url.toString();
 });
 
@@ -972,10 +970,9 @@ function resolveAgentBaseUrl(configuredUrl) {
 
 function buildDefaultAgentUrl() {
   if (typeof window === "undefined" || !window.location?.origin) {
-    return `http://127.0.0.1:${AGENT_DEFAULT_PORT}/ai/agent`;
+    return "http://127.0.0.1/ai/agent";
   }
   const url = new URL(window.location.origin);
-  url.port = AGENT_DEFAULT_PORT;
   url.pathname = "/ai/agent";
   url.search = "";
   url.hash = "";

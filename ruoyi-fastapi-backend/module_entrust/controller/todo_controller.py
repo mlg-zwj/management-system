@@ -94,7 +94,7 @@ async def complete_todo(
         query_db,
         todo_id,
         supplier_id,
-        response_data=body.response_data,
+        response_data=body.normalized_response_data(),
     )
     await query_db.commit()
     return ResponseUtil.success(msg='待办已完成')

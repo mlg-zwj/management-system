@@ -38,7 +38,7 @@ const procurementConversationPage = readFileSync(
 );
 assert.match(procurementConversationPage, /<iframe/);
 assert.match(procurementConversationPage, /VITE_AGENT_WEB_URL/);
-assert.match(procurementConversationPage, /AGENT_DEFAULT_PORT = "19081"/);
+assert.match(procurementConversationPage, /\/ai\/agent/);
 assert.match(procurementConversationPage, /resolveAgentBaseUrl/);
 assert.match(procurementConversationPage, /location\?\.\hostname/);
 assert.match(procurementConversationPage, /isLoopbackHost/);
@@ -75,7 +75,7 @@ assert.match(procurementConversationPage, /\/warehouse\/inbound/);
 assert.match(procurementConversationPage, /\/warehouse\/inboundAllocation/);
 assert.match(procurementConversationPage, /\/production\/outsourceOrder\/index/);
 assert.match(procurementConversationPage, /\/production\/outsourceBatch\/index/);
-assert.match(procurementConversationPage, /openRoleAction/);
+assert.match(procurementConversationPage, /navigateFromAgentAction/);
 assert.doesNotMatch(procurementConversationPage, /production_leader/);
 assert.doesNotMatch(procurementConversationPage, /project_user/);
 assert.doesNotMatch(procurementConversationPage, /general_manager/);
