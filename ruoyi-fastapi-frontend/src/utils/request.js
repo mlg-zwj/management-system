@@ -151,6 +151,10 @@ service.interceptors.response.use(res => {
   error => {
     console.log('err' + error)
     let { message } = error;
+    if (message?.includes("timeout") && import.meta.env.DEV) {
+      const requestUrl = `${error.config?.baseURL || ''}${error.config?.url || ''}`
+      console.warn('[request timeout]', requestUrl, error.config?.method || 'unknown')
+    }
     if (message == "Network Error") {
       message = "后端接口连接异常";
     } else if (message.includes("timeout")) {
