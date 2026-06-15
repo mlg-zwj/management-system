@@ -267,6 +267,32 @@ def test_exception_handling_text_opens_exception_report_form() -> None:
     assert "openExceptionReportCard(cleanContent)" in frontend_source
 
 
+def test_work_order_generation_panel_is_dismissed_for_unrelated_chat_input() -> None:
+    frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    assert "function dismissWorkOrderGenerationPanelForMessage" in frontend_source
+
+    dismiss_block = frontend_source.split("function dismissWorkOrderGenerationPanelForMessage", 1)[1].split(
+        "function queuePreparedMessage",
+        1,
+    )[0]
+    assert "workOrderGenerationPanel.visible" in dismiss_block
+    assert "workOrderGenerationIntent(content)" in dismiss_block
+    assert "setWorkOrderGenerationPanel(EMPTY_WORK_ORDER_GENERATION_PANEL)" in dismiss_block
+
+    queue_block = frontend_source.split("function queuePreparedMessage", 1)[1].split(
+        "function handleUiActionClick",
+        1,
+    )[0]
+    assert "dismissWorkOrderGenerationPanelForMessage(cleanContent)" in queue_block
+
+    submit_block = frontend_source.split("function handleSubmit", 1)[1].split(
+        "function handleAttachClick",
+        1,
+    )[0]
+    assert "dismissWorkOrderGenerationPanelForMessage(content)" in submit_block
+
+
 def test_stage4_outsource_confirmation_keeps_supplier_identity() -> None:
     backend_source = BACKEND_SERVICE.read_text(encoding="utf-8")
     frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")

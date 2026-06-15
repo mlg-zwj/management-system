@@ -9331,11 +9331,22 @@ export function SessionConversation({
     };
   }
 
+  function dismissWorkOrderGenerationPanelForMessage(content: string) {
+    if (!workOrderGenerationPanel.visible || workOrderGenerationPanel.submitting) {
+      return;
+    }
+    if (workOrderGenerationIntent(content)) {
+      return;
+    }
+    setWorkOrderGenerationPanel(EMPTY_WORK_ORDER_GENERATION_PANEL);
+  }
+
   function queuePreparedMessage(messageContent: string, attachments: AttachmentRef[] = []) {
     const cleanContent = messageContent.trim();
     if (!cleanContent) {
       return;
     }
+    dismissWorkOrderGenerationPanelForMessage(cleanContent);
     const awaitingMoldOutsourcePrompt =
       pendingMoldOutsourcePromptRef.current ||
       readStoredMoldOutsourcePrompt(sessionId) ||
@@ -9956,6 +9967,7 @@ export function SessionConversation({
       openProductionWorkOrderGenerationPanel(content, "inline");
       return;
     }
+    dismissWorkOrderGenerationPanelForMessage(content);
     queuePreparedMessage(content, pendingAttachments);
   }
 
