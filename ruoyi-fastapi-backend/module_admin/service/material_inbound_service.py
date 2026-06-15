@@ -37,6 +37,7 @@ from module_admin.entity.vo.material_inbound_vo import (
     DeleteMaterialInboundModel,
 )
 from module_admin.entity.vo.material_inbound_detail_vo import MaterialInboundDetailModel
+from module_admin.entity.vo.mold_vo import MoldModel
 from module_admin.entity.vo.part_inventory_vo import PartInventoryModel
 from module_admin.service.message_center_service import MessageCenterService
 from module_admin.service.material_service import MaterialService
@@ -1482,9 +1483,37 @@ class MaterialInboundService:
         return callback_tasks
 
     @staticmethod
+    def _normalize_inbound_mold_no(mold_no: str | None) -> str:
+        normalized = str(mold_no or '').strip()
+        if not normalized or normalized.lower() in {'-', 'unknown', 'none', 'null'}:
+            return ''
+        if normalized in {'无', '暂无', '未指定'}:
+            return ''
+        return normalized
+
+    @staticmethod
+    async def _ensure_mold_by_mold_no(db: AsyncSession, mold_no: str | None):
+        normalized_mold_no = MaterialInboundService._normalize_inbound_mold_no(mold_no)
+        if not normalized_mold_no:
+            return None
+        mold = await MoldDao.get_mold_by_mold_no(db, normalized_mold_no)
+        if mold and getattr(mold, 'id', None) is not None:
+            return mold
+        return await MoldDao.add_mold_dao(
+            db,
+            MoldModel(
+                moldNo=normalized_mold_no,
+                moldName=normalized_mold_no,
+                status='designing',
+                quantity=1,
+                createdAt=datetime.now(),
+            ),
+        )
+
+    @staticmethod
     async def _resolve_detail_mold_part_binding(db: AsyncSession, detail: MaterialInboundDetailModel) -> None:
         if detail.mold_id is None and detail.mold_no:
-            mold = await MoldDao.get_mold_by_mold_no(db, str(detail.mold_no).strip())
+            mold = await MaterialInboundService._ensure_mold_by_mold_no(db, detail.mold_no)
             if mold and getattr(mold, 'id', None) is not None:
                 detail.mold_id = int(mold.id)
                 detail.mold_no = getattr(mold, 'mold_no', None) or detail.mold_no

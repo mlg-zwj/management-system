@@ -26,14 +26,19 @@ class WarehouseAiQueryStaticTestCase(unittest.TestCase):
         self.assertIn('仓库 AI 查询仅支持只读请求', service_content)
         self.assertIn('find_mold_warehouses', service_content)
 
-    def test_material_warehouse_mold_list_uses_all_material_sources(self):
+    def test_material_warehouse_mold_list_uses_material_page_source(self):
         service_content = SERVICE_PATH.read_text(encoding='utf-8')
+        start = service_content.index('def _mold_query_sql')
+        end = service_content.index('if warehouse_name in cls.PART_INVENTORY_TYPE:', start)
+        material_branch = service_content[start:end]
 
-        self.assertIn('WITH mold_sources AS', service_content)
-        self.assertIn('FROM material_batch', service_content)
-        self.assertIn('FROM material\n', service_content)
-        self.assertIn('FROM material_requirement', service_content)
-        self.assertIn('GROUP BY mold_no', service_content)
+        self.assertIn('FROM material\n', material_branch)
+        self.assertIn("'-'", material_branch)
+        self.assertIn('GROUP BY', material_branch)
+        self.assertIn('MAX(material.created_at)', material_branch)
+        self.assertNotIn('WITH mold_sources AS', material_branch)
+        self.assertNotIn('FROM material_batch', material_branch)
+        self.assertNotIn('FROM material_requirement', material_branch)
 
     def test_scrap_inventory_query_returns_all_quantity_columns(self):
         service_content = SERVICE_PATH.read_text(encoding='utf-8')

@@ -3129,6 +3129,26 @@ class AgentService:
         response = await self.llm.complete(request, trace_id=trace_id)
         decision = self._decision_from_tool_calls(response.tool_calls, content)
         if decision.skill_name:
+            active_profile = role_profile_for_key(active_role_key or "")
+            if not self._can_use_skill(active_profile, decision.skill_name):
+                fallback = self._fallback_skill_route(
+                    content,
+                    reason=f"llm_disallowed_{decision.skill_name}",
+                    snapshot=snapshot,
+                )
+                if fallback.skill_name and self._can_use_skill(active_profile, fallback.skill_name):
+                    await self._publish(
+                        "workflow.skill.routing.completed",
+                        snapshot=snapshot,
+                        trace_id=trace_id,
+                        payload={
+                            "source": fallback.source,
+                            "skillName": fallback.skill_name,
+                            "query": fallback.query,
+                            "error": fallback.error,
+                        },
+                    )
+                    return fallback
             await self._publish(
                 "workflow.skill.routing.completed",
                 snapshot=snapshot,
@@ -5623,6 +5643,24 @@ class AgentService:
         )
         if part_status_decision.skill_name:
             return part_status_decision
+        active_profile = role_profile_for_key(active_role_key or "")
+        if role_capability(active_profile, "warehouseQuery", False):
+            warehouse_decision = self._fallback_warehouse_skill_route(
+                content,
+                reason=reason,
+                snapshot=snapshot,
+            )
+            if warehouse_decision.skill_name:
+                return warehouse_decision
+            mold_no = self._extract_warehouse_mold_no(content)
+            if mold_no and self._is_bare_warehouse_mold_no(content, mold_no):
+                return SkillRoutingDecision(
+                    skill_name="warehouse_query",
+                    query=mold_no,
+                    payload={"intent": "find_mold_warehouses", "warehouseName": "", "moldNo": mold_no},
+                    source="fallback",
+                    error=reason,
+                )
         if active_role_key == "production_planner" and self._production_planner_should_query_scheduling(content):
             return SkillRoutingDecision(
                 skill_name="scheduling_query",
@@ -6591,6 +6629,15 @@ class AgentService:
             )
         if not warehouse_name:
             return SkillRoutingDecision(source="fallback", error=reason)
+        if self._is_bare_warehouse_name(content, warehouse_name):
+            intent = "list_parts" if warehouse_name == "闲置库" else "list_molds"
+            return SkillRoutingDecision(
+                skill_name="warehouse_query",
+                query=warehouse_name,
+                payload={"intent": intent, "warehouseName": warehouse_name, "moldNo": ""},
+                source="fallback",
+                error=reason,
+            )
         if self._warehouse_generic_mold_list_requested(
             content,
             warehouse_name=warehouse_name,
@@ -6785,6 +6832,10 @@ class AgentService:
     def _is_bare_warehouse_mold_no(self, content: str, mold_no: str) -> bool:
         normalized = content.strip().strip("。.!！?？")
         return bool(mold_no) and normalized.upper() == mold_no.upper()
+
+    def _is_bare_warehouse_name(self, content: str, warehouse_name: str) -> bool:
+        normalized = content.strip().strip("。.!！?？")
+        return bool(warehouse_name) and normalized == warehouse_name
 
     def _warehouse_mold_list_requested(self, content: str) -> bool:
         return any(keyword in content for keyword in WAREHOUSE_MOLD_LIST_KEYWORDS)

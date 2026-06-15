@@ -546,7 +546,11 @@ function Start-Frontend {
   }
   Write-Info "Starting frontend on http://0.0.0.0:$FrontendPort"
   $env:NEXT_PUBLIC_API_PORT = "$BackendPort"
+  $env:LAN_HOST = "$LanAddress"
+  $env:NEXT_ALLOWED_DEV_ORIGINS = (@("localhost", "127.0.0.1", $LanAddress) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) -join ","
   [Environment]::SetEnvironmentVariable("NEXT_PUBLIC_API_PORT", "$BackendPort", "Process")
+  [Environment]::SetEnvironmentVariable("LAN_HOST", "$LanAddress", "Process")
+  [Environment]::SetEnvironmentVariable("NEXT_ALLOWED_DEV_ORIGINS", $env:NEXT_ALLOWED_DEV_ORIGINS, "Process")
   $process = Start-Process -FilePath "node.exe" `
     -ArgumentList @($nextBin, "dev", "--hostname", "0.0.0.0", "--port", "$FrontendPort") `
     -WorkingDirectory (Join-Path $ProjectDir "frontend") `

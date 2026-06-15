@@ -157,7 +157,7 @@ class WarehouseAiQueryService:
             rows = [
                 cls._normalize_mold_stat_row(dict(row))
                 for row in result.mappings().all()
-                if cls._clean_text(row.get("mold_no"))
+                if warehouse_name == "物料库" or cls._clean_text(row.get("mold_no"))
             ]
         mold_nos = [row["moldNo"] for row in rows]
         return {
@@ -219,8 +219,12 @@ class WarehouseAiQueryService:
         result = await db.execute(text(sql), cls._part_query_params(warehouse_name, mold_no))
         if warehouse_name == "物料库":
             material_rows = [dict(row) for row in result.mappings().all()]
-            requirement_rows = await cls._material_requirement_rows(db, mold_no)
-            link_rows = await cls._material_requirement_link_rows(db, mold_no)
+            if cls._is_material_unknown_mold(mold_no):
+                requirement_rows = []
+                link_rows = []
+            else:
+                requirement_rows = await cls._material_requirement_rows(db, mold_no)
+                link_rows = await cls._material_requirement_link_rows(db, mold_no)
             rows = cls._normalize_material_rows(material_rows, requirement_rows, link_rows)
             total = cls._tree_row_count(rows)
         else:
@@ -242,46 +246,30 @@ class WarehouseAiQueryService:
     def _mold_query_sql(cls, warehouse_name: str) -> str:
         if warehouse_name == "物料库":
             return """
-                WITH mold_sources AS (
-                    SELECT TRIM(mold_no) AS mold_no
-                    FROM material_batch
-                    WHERE warehouse = :warehouse_name
-                      AND mold_no IS NOT NULL
-                      AND TRIM(mold_no) <> ''
-                      AND COALESCE(remaining_quantity, quantity, 0) > 0
-                      AND COALESCE(status, 'available') <> 'depleted'
-
-                    UNION ALL
-
-                    SELECT TRIM(COALESCE(mold.mold_no, part.mold_no, '')) AS mold_no
-                    FROM material
-                    LEFT JOIN mold
-                      ON material.mold_id = mold.id
-                     AND COALESCE(mold.is_deleted, 0) = 0
-                    LEFT JOIN part
-                      ON material.part_id = part.id
-                     AND COALESCE(part.is_deleted, 0) = 0
-                    WHERE COALESCE(material.is_deleted, 0) = 0
-                      AND COALESCE(material.stock_quantity, 0) > 0
-                      AND TRIM(COALESCE(mold.mold_no, part.mold_no, '')) <> ''
-
-                    UNION ALL
-
-                    SELECT TRIM(COALESCE(mold.mold_no, part.mold_no, '')) AS mold_no
-                    FROM material_requirement
-                    LEFT JOIN mold
-                      ON material_requirement.mold_id = mold.id
-                     AND COALESCE(mold.is_deleted, 0) = 0
-                    LEFT JOIN part
-                      ON material_requirement.part_id = part.id
-                     AND COALESCE(part.is_deleted, 0) = 0
-                    WHERE COALESCE(material_requirement.is_deleted, 0) = 0
-                      AND TRIM(COALESCE(mold.mold_no, part.mold_no, '')) <> ''
-                )
-                SELECT mold_no, COUNT(1) AS count
-                FROM mold_sources
-                GROUP BY mold_no
-                ORDER BY mold_no
+                SELECT
+                    COALESCE(
+                        NULLIF(TRIM(COALESCE(mold.mold_no, '')), ''),
+                        NULLIF(TRIM(COALESCE(mold.mold_name, '')), ''),
+                        '-'
+                    ) AS mold_no,
+                    COUNT(1) AS count
+                FROM material
+                LEFT JOIN mold
+                  ON material.mold_id = mold.id
+                 AND COALESCE(mold.is_deleted, 0) = 0
+                LEFT JOIN part
+                  ON material.part_id = part.id
+                 AND COALESCE(part.is_deleted, 0) = 0
+                WHERE COALESCE(material.is_deleted, 0) = 0
+                GROUP BY
+                    COALESCE(
+                        CASE WHEN material.mold_id IS NULL THEN NULL ELSE CONCAT(material.mold_id, '') END,
+                        NULLIF(TRIM(COALESCE(mold.mold_no, '')), ''),
+                        NULLIF(TRIM(COALESCE(mold.mold_name, '')), ''),
+                        'unknown'
+                    ),
+                    COALESCE(NULLIF(TRIM(COALESCE(mold.mold_no, '')), ''), NULLIF(TRIM(COALESCE(mold.mold_name, '')), ''), '-')
+                ORDER BY MAX(material.created_at) DESC, MAX(material.id) DESC
             """
         if warehouse_name in cls.PART_INVENTORY_TYPE:
             return """
@@ -313,11 +301,15 @@ class WarehouseAiQueryService:
         if warehouse_name == "物料库":
             return """
                 SELECT COUNT(1)
-                FROM material_batch
-                WHERE warehouse = :warehouse_name
-                  AND TRIM(COALESCE(mold_no, '')) = :mold_no
-                  AND COALESCE(remaining_quantity, quantity, 0) > 0
-                  AND COALESCE(status, 'available') <> 'depleted'
+                FROM material
+                LEFT JOIN mold
+                  ON material.mold_id = mold.id
+                 AND COALESCE(mold.is_deleted, 0) = 0
+                LEFT JOIN part
+                  ON material.part_id = part.id
+                 AND COALESCE(part.is_deleted, 0) = 0
+                WHERE COALESCE(material.is_deleted, 0) = 0
+                  AND TRIM(COALESCE(mold.mold_no, '')) = :mold_no
             """
         if warehouse_name in cls.PART_INVENTORY_TYPE:
             return """
@@ -376,8 +368,15 @@ class WarehouseAiQueryService:
                  AND COALESCE(part.is_deleted, 0) = 0
                 WHERE COALESCE(material.is_deleted, 0) = 0
                   AND (
-                        TRIM(COALESCE(mold.mold_no, '')) = :mold_no
-                     OR TRIM(COALESCE(part.mold_no, '')) = :mold_no
+                        (
+                            :mold_no IN ('-', 'unknown')
+                            AND material.mold_id IS NULL
+                            AND TRIM(COALESCE(mold.mold_no, mold.mold_name, '')) = ''
+                        )
+                     OR (
+                            :mold_no NOT IN ('-', 'unknown')
+                            AND TRIM(COALESCE(mold.mold_no, '')) = :mold_no
+                        )
                   )
                 ORDER BY material.id DESC
                 """,
@@ -558,9 +557,13 @@ class WarehouseAiQueryService:
     @classmethod
     def _normalize_mold_stat_row(cls, row: dict[str, Any]) -> dict[str, Any]:
         return {
-            "moldNo": cls._clean_text(row.get("mold_no")),
+            "moldNo": cls._clean_text(row.get("mold_no")) or "-",
             "count": cls._number(row.get("count")) or 0,
         }
+
+    @classmethod
+    def _is_material_unknown_mold(cls, mold_no: str | None) -> bool:
+        return cls._clean_text(mold_no).lower() in {"-", "unknown"}
 
     @classmethod
     def _normalize_material_rows(
