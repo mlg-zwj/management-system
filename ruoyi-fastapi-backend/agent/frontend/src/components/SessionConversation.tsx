@@ -9623,6 +9623,27 @@ export function SessionConversation({
   }
 
   // ===== Agent 通知轮询：把加工商报价/接单/催单回复同步到对话窗口 =====
+  function markInteractionSubmitted(interactionKey: string) {
+    setSubmittedInteractionKeys((current) => new Set(current).add(interactionKey));
+    setLocalMessages((current) =>
+      current.map((message) => {
+        if (!message.interaction || interactionIdentity(message.interaction) !== interactionKey) {
+          return message;
+        }
+        return {
+          ...message,
+          interaction: {
+            ...message.interaction,
+            values: {
+              ...(getRecord(message.interaction.values) ?? {}),
+              submitted: true,
+            },
+          },
+        };
+      }),
+    );
+  }
+
   function notificationToUiActions(notification: AgentNotification): UIAction[] {
     const rawActions = notification.payload?.uiActions;
     if (Array.isArray(rawActions) && rawActions.length > 0) {
@@ -10728,6 +10749,7 @@ export function SessionConversation({
     }
     const key = interactionIdentity(interaction);
     const designImportKey = designImportInteractionIdempotencyKey(interaction);
+    const values = getRecord(interaction.values) ?? {};
     const actionType = String(interaction.actionType ?? interaction.id ?? "").trim();
     const reusableOpenAction =
       actionType === "scheduling.view.open" ||
@@ -10737,6 +10759,7 @@ export function SessionConversation({
       submitting: submittingInteractionKey === key,
       submitted:
         (!reusableOpenAction && submittedInteractionKeys.has(key)) ||
+        getBooleanLike(values.submitted) === true ||
         Boolean(designImportKey && completedDesignImportKeys.has(designImportKey)),
     };
   }
@@ -13749,7 +13772,16 @@ export function SessionConversation({
         purchaseOrderId: getString(values.purchaseOrderId),
       };
       const result = await reportSupplierOrderException(orderSupplierId, payload);
-      const exceptionId = getString(result.id ?? result.exceptionId ?? getRecord(result.payload)?.exceptionId);
+      const resultPayload = getRecord(result.payload);
+      const erpCallbackDelivered =
+        getBooleanLike(result.erpCallbackDelivered) ??
+        getBooleanLike(result.erp_callback_delivered) ??
+        getBooleanLike(resultPayload?.erpCallbackDelivered) ??
+        getBooleanLike(resultPayload?.erp_callback_delivered);
+      if (erpCallbackDelivered !== true) {
+        throw new Error("采购异常已在 Agent 本地记录，但未确认同步到 ERP 异常中心，请稍后重试。");
+      }
+      const exceptionId = getString(result.id ?? result.exceptionId ?? resultPayload?.exceptionId);
       const widget: MessageWidget = {
         id: `supplier-order-exception-result-${Date.now()}`,
         type: "management.exception_report.result",
@@ -13765,7 +13797,7 @@ export function SessionConversation({
         ],
       };
       appendLocalAssistantMessage("采购异常已提交，已同步到供应商订单异常并等待 ERP 回传处理。", "采购异常上报", [widget]);
-      setSubmittedInteractionKeys((current) => new Set(current).add(interactionKey));
+      markInteractionSubmitted(interactionKey);
       touchSession(sessionId);
     } catch (error) {
       appendLocalAssistantMessage(error instanceof Error ? error.message : "采购异常上报失败。", "采购异常上报");

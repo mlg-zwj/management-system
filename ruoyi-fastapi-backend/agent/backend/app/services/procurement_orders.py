@@ -1169,22 +1169,31 @@ class ProcurementOrderService:
             exception.payload = dict(exception_payload)
             if order is not None:
                 settings = get_settings()
-                await _queue_callback(
+                callback_payload = _supplier_exception_callback_payload(
+                    event_type="supplier_followup_exception",
+                    assignment=assignment,
+                    order=order,
+                    exception=exception,
+                    exception_payload=exception_payload,
+                    now=now,
+                )
+                callback_row = await _queue_callback(
                     session,
                     event_type="supplier_followup_exception",
                     aggregate_type="procurement_order_supplier",
                     aggregate_id=str(assignment.id),
                     callback_path=settings.procurement_callback_exception_path,
-                    payload=_supplier_exception_callback_payload(
-                        event_type="supplier_followup_exception",
-                        assignment=assignment,
-                        order=order,
-                        exception=exception,
-                        exception_payload=exception_payload,
-                        now=now,
-                    ),
+                    payload=callback_payload,
                     now=now,
                 )
+                if not settings.procurement_base_url.strip() or not settings.procurement_callback_exception_path.strip():
+                    raise ValueError("采购异常回调地址未配置，无法同步到 ERP 异常中心。")
+                await _post_callback(settings, callback_row)
+                callback_row.status = "sent"
+                callback_row.sent_at = datetime.now(UTC)
+                callback_row.last_error = None
+                exception_payload["erpCallbackDelivered"] = True
+                exception.payload = dict(exception_payload)
             await session.commit()
             await session.refresh(exception)
             return order_exception_payload(exception)
