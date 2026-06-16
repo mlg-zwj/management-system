@@ -57,6 +57,9 @@ class WarehouseAiQueryService:
         {"key": "partName", "label": "零件名称"},
         {"key": "materialCategoryLabel", "label": "物料种类"},
         {"key": "demandTypeLabel", "label": "需求类型"},
+        {"key": "ownershipModeLabel", "label": "归属方式"},
+        {"key": "sharedGroupCode", "label": "共料组编码"},
+        {"key": "sharedBoardPartCode", "label": "拼料板编码"},
         {"key": "materialMark", "label": "材质"},
         {"key": "specification", "label": "规格/尺寸"},
         {"key": "stockQuantity", "label": "库存数量"},
@@ -246,16 +249,6 @@ class WarehouseAiQueryService:
     def _material_warehouse_mold_sources_sql(cls) -> str:
         return """
             WITH mold_sources AS (
-                SELECT TRIM(mold_no) AS mold_no
-                FROM material_batch
-                WHERE warehouse = :warehouse_name
-                  AND mold_no IS NOT NULL
-                  AND TRIM(mold_no) <> ''
-                  AND COALESCE(remaining_quantity, quantity, 0) > 0
-                  AND COALESCE(status, 'available') <> 'depleted'
-
-                UNION ALL
-
                 SELECT TRIM(COALESCE(mold.mold_no, part.mold_no, '')) AS mold_no
                 FROM material
                 LEFT JOIN mold
@@ -265,20 +258,6 @@ class WarehouseAiQueryService:
                   ON material.part_id = part.id
                  AND COALESCE(part.is_deleted, 0) = 0
                 WHERE COALESCE(material.is_deleted, 0) = 0
-                  AND COALESCE(material.stock_quantity, 0) > 0
-                  AND TRIM(COALESCE(mold.mold_no, part.mold_no, '')) <> ''
-
-                UNION ALL
-
-                SELECT TRIM(COALESCE(mold.mold_no, part.mold_no, '')) AS mold_no
-                FROM material_requirement
-                LEFT JOIN mold
-                  ON material_requirement.mold_id = mold.id
-                 AND COALESCE(mold.is_deleted, 0) = 0
-                LEFT JOIN part
-                  ON material_requirement.part_id = part.id
-                 AND COALESCE(part.is_deleted, 0) = 0
-                WHERE COALESCE(material_requirement.is_deleted, 0) = 0
                   AND TRIM(COALESCE(mold.mold_no, part.mold_no, '')) <> ''
             )
         """
@@ -643,6 +622,7 @@ class WarehouseAiQueryService:
             "materialCategory": material_category,
             "materialCategoryLabel": cls._material_category_label(material_category),
             "ownershipMode": cls._clean_text(row.get("ownership_mode")),
+            "ownershipModeLabel": cls._ownership_mode_label(row.get("ownership_mode"), material_category),
             "materialMark": cls._clean_text(row.get("material_name")),
             "specification": cls._clean_text(row.get("specification")),
             "stockQuantity": cls._number(row.get("stock_quantity")),
@@ -651,7 +631,10 @@ class WarehouseAiQueryService:
             "rowKind": "material",
             "scopeType": "",
             "sharedGroupCode": "",
+            "sharedBoardPartCode": "",
+            "sharedBoardPartName": "",
             "parentMaterialNo": "",
+            "sourceMaterialNo": "",
             "children": [],
         }
 
@@ -754,6 +737,8 @@ class WarehouseAiQueryService:
                     "materialCategoryLabel": parent.get("materialCategoryLabel")
                     or cls._material_category_label(requirement.get("material_category")),
                     "demandTypeLabel": "拼料板",
+                    "ownershipMode": parent.get("ownershipMode") or "",
+                    "ownershipModeLabel": parent.get("ownershipModeLabel") or "",
                     "materialMark": "",
                     "specification": "",
                     "stockQuantity": None,
@@ -762,6 +747,10 @@ class WarehouseAiQueryService:
                     "rowKind": "shared_follower",
                     "scopeType": "shared_group",
                     "sharedGroupCode": parent.get("sharedGroupCode") or cls._clean_text(requirement.get("shared_group_code")),
+                    "sharedBoardPartCode": parent.get("sharedBoardPartCode")
+                    or cls._clean_text(requirement.get("board_part_code")),
+                    "sharedBoardPartName": parent.get("sharedBoardPartName")
+                    or cls._clean_text(requirement.get("board_part_name")),
                     "parentMaterialNo": parent.get("materialNo") or "",
                     "sourceMaterialNo": cls._clean_text(requirement.get("material_no")),
                     "children": [],
@@ -782,6 +771,7 @@ class WarehouseAiQueryService:
             "status": "",
             "rowKind": "shared_follower",
             "demandTypeLabel": "拼料板",
+            "ownershipModeLabel": parent.get("ownershipModeLabel") or "",
             "parentMaterialNo": parent.get("materialNo") or "",
             "sourceMaterialNo": row.get("materialNo") or "",
             "children": [],
@@ -826,7 +816,7 @@ class WarehouseAiQueryService:
         if scope_type == "shared_group":
             if cls._normalize_code(row.get("partNo")) and cls._normalize_code(row.get("partNo")) != cls._normalize_code(shared_board_code):
                 return "拼料板"
-            return "共料板"
+            return "共料主板"
         if scope_type == "part":
             return "独占料"
         return cls._fallback_demand_type_label(row)
@@ -863,6 +853,14 @@ class WarehouseAiQueryService:
         if not material_category:
             return "-"
         return MaterialService.label_material_category(material_category)
+
+    @classmethod
+    def _ownership_mode_label(cls, ownership_mode: Any, material_category: str | None = None) -> str:
+        normalized = MaterialService.normalize_ownership_mode(
+            cls._clean_text(ownership_mode),
+            material_category=material_category,
+        )
+        return MaterialService.OWNERSHIP_MODE_LABEL_MAP.get(normalized, normalized)
 
     @classmethod
     def _tree_row_count(cls, rows: list[dict[str, Any]]) -> int:

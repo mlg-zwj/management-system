@@ -13,6 +13,7 @@ from backend.app.agent.skills.warehouse_query import (
 from backend.app.llm import LLMResponse, MockLLM
 from backend.app.services.session_state import SessionSnapshot
 from backend.app.workflow.procurement.client import ProcurementApiClient
+from module_admin.service.warehouse_ai_query_service import WarehouseAiQueryService
 
 
 class _FakeSessionState:
@@ -674,6 +675,94 @@ def test_warehouse_query_widget_contains_all_rows() -> None:
 
     assert widgets[0]["sections"][0]["rows"] == [{"partNo": "A"}, {"partNo": "B"}]
     assert widgets[0]["sections"][0]["truncated"] is False
+
+
+def test_material_warehouse_mold_count_uses_material_rows_only() -> None:
+    sql = WarehouseAiQueryService._material_warehouse_mold_sources_sql()
+
+    assert "FROM material" in sql
+    assert "FROM material_requirement" not in sql
+    assert "FROM material_batch" not in sql
+
+
+def test_material_warehouse_detail_keeps_shared_follower_metadata() -> None:
+    rows = WarehouseAiQueryService._normalize_material_rows(
+        [
+            {
+                "material_id": 1,
+                "mold_id": 10,
+                "part_id": 100,
+                "material_no": "GL000054",
+                "material_name": "Cr12mov",
+                "material_category": "steel_plate",
+                "ownership_mode": "direct_assign",
+                "specification": "706.52 * 705.78 * 70.46",
+                "stock_quantity": 0,
+                "unit": "PCS",
+                "status": "active",
+                "board_part_code": "DIE-01",
+                "board_part_name": "下模板",
+            },
+            {
+                "material_id": 2,
+                "mold_id": 10,
+                "part_id": 101,
+                "material_no": "GL000055",
+                "material_name": "Cr12mov",
+                "material_category": "steel_plate",
+                "ownership_mode": "direct_assign",
+                "specification": "706.52 * 705.78 * 70.46",
+                "stock_quantity": 0,
+                "unit": "PCS",
+                "status": "active",
+                "board_part_code": "PS2-01",
+                "board_part_name": "下脱板",
+            },
+        ],
+        [
+            {
+                "requirement_id": 11,
+                "material_id": 1,
+                "part_id": 100,
+                "scope_type": "shared_group",
+                "shared_group_code": "DIE-01",
+                "board_part_code": "DIE-01",
+                "board_part_name": "下模板",
+                "material_category": "steel_plate",
+                "material_no": "GL000054",
+                "requirement_part_no": "DIE-01",
+                "requirement_part_name": "下模板",
+            },
+            {
+                "requirement_id": 12,
+                "material_id": 1,
+                "part_id": 101,
+                "scope_type": "shared_group",
+                "shared_group_code": "DIE-01",
+                "board_part_code": "DIE-01",
+                "board_part_name": "下模板",
+                "material_category": "steel_plate",
+                "material_no": "GL000054",
+                "requirement_part_no": "PS2-01",
+                "requirement_part_name": "下脱板",
+            },
+        ],
+        [],
+    )
+
+    parent = next(row for row in rows if row["materialNo"] == "GL000054")
+    child = parent["children"][0]
+
+    assert parent["demandTypeLabel"] == "共料主板"
+    assert parent["ownershipModeLabel"] == "直接归属"
+    assert parent["sharedGroupCode"] == "DIE-01"
+    assert parent["sharedBoardPartCode"] == "DIE-01"
+    assert child["demandTypeLabel"] == "拼料板"
+    assert child["partNo"] == "PS2-01"
+    assert child["parentMaterialNo"] == "GL000054"
+    assert child["sourceMaterialNo"] == "GL000055"
+    assert child["sharedGroupCode"] == "DIE-01"
+    assert child["sharedBoardPartCode"] == "DIE-01"
 
 
 def test_warehouse_matched_warehouses_interaction_contains_options() -> None:

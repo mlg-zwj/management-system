@@ -712,13 +712,33 @@ function DataWidgetSection({ section, widgetType }: { section: MessageWidgetSect
               </tr>
             </thead>
             <tbody>
-              {rows.map((row, rowIndex) => (
-                <tr key={rowIndex}>
+              {visibleRows.map(({ row, rowKey, depth, hasChildren }) => (
+                <tr data-tree-level={treeEnabled ? depth : undefined} key={rowKey}>
                   {columns.map((column, columnIndex) => {
                     const key = columnKey(column, columnIndex);
+                    const cell = <TableCellValue value={row[key]} keyName={key} />;
                     return (
                       <td data-column-key={key} key={key}>
-                        <TableCellValue value={row[key]} keyName={key} />
+                        {treeEnabled && columnIndex === 0 ? (
+                          <div className="ai-data-tree-cell" style={{ paddingLeft: depth * 16 }}>
+                            {hasChildren ? (
+                              <button
+                                aria-expanded={expandedRowKeys.has(rowKey)}
+                                aria-label={`${expandedRowKeys.has(rowKey) ? "收起" : "展开"} ${treeRowLabel(row, columns)}`}
+                                className="ai-data-tree-toggle"
+                                type="button"
+                                onClick={() => toggleTreeRow(rowKey)}
+                              >
+                                {expandedRowKeys.has(rowKey) ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                              </button>
+                            ) : (
+                              <span className="ai-data-tree-spacer" />
+                            )}
+                            <span className="ai-data-tree-value">{cell}</span>
+                          </div>
+                        ) : (
+                          cell
+                        )}
                       </td>
                     );
                   })}
