@@ -542,6 +542,14 @@ export type SupplierShipmentDetailInput = {
   purchaseOrderDetailId: number;
   sourceDirectDeliveryId?: number | null;
   deliveryQty: number;
+  materialNo?: string | null;
+  materialName?: string | null;
+  materialMark?: string | null;
+  specification?: string | null;
+  unit?: string | null;
+  moldNo?: string | null;
+  partNo?: string | null;
+  partName?: string | null;
   receiveMode?: string | null;
   receiveSiteId?: number | null;
   receiveSiteName?: string | null;

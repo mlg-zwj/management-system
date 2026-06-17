@@ -32,6 +32,11 @@ class Settings(BaseSettings):
         default="postgresql+asyncpg://agent_auth:agent_auth@localhost:19433/agent_auth",
         alias="AUTH_DATABASE_URL",
     )
+    erp_db_host: str = Field(default="192.168.3.178", alias="DB_HOST")
+    erp_db_port: int = Field(default=5432, alias="DB_PORT")
+    erp_db_username: str = Field(default="postgres", alias="DB_USERNAME")
+    erp_db_password: str = Field(default="123", alias="DB_PASSWORD")
+    erp_db_database: str = Field(default="postgres", alias="DB_DATABASE")
     redis_url: str = Field(default="redis://localhost:19379/0", alias="REDIS_URL")
     workspace_root: str = Field(default="data/workspaces", alias="WORKSPACE_ROOT")
     admin_token: str = Field(default="change-me", alias="ADMIN_TOKEN")

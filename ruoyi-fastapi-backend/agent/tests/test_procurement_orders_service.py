@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
+import backend.app.routers.procurement_orders as procurement_orders_router
 import backend.app.services.procurement_orders as procurement_orders
 from backend.app.config.settings import Settings
 from backend.app.db.models import (
@@ -147,6 +148,107 @@ def test_purchase_order_payload_decodes_json_string_payload() -> None:
     assert result is not None
     assert result["payload"]["details"][0]["bizType"] == "steel_plate"
     assert result["payload"]["erpPayload"]["groupNo"] == "PG20260615002"
+
+
+def test_supplier_shipment_fallback_matches_rows_by_order_materials() -> None:
+    order = {
+        "payload": {
+            "orderNo": "PG20260616001",
+            "details": [
+                {"materialNo": "SEW 38-100", "moldNo": "M250238-P4"},
+                {"materialNo": "A02-M250238-P4", "moldNo": "M250238-P4"},
+                {"materialNo": "B02-M250238-P4", "moldNo": "M250238-P4"},
+            ],
+        }
+    }
+    rows = [
+        {
+            "orderNo": "PO-OTHER",
+            "orderDetailId": 1,
+            "materialNo": "OTHER",
+            "moldNo": "M250238-P4",
+            "remainingQuantity": 1,
+        },
+        {
+            "orderNo": "PO202606160003",
+            "orderDetailId": 4448,
+            "materialNo": "A02-M250238-P4",
+            "moldNo": "M250238-P4",
+            "remainingQuantity": 1,
+        },
+        {
+            "orderNo": "PO202606160003",
+            "orderDetailId": 4449,
+            "materialNo": "B02-M250238-P4",
+            "moldNo": "M250238-P4",
+            "remainingQuantity": 1,
+        },
+    ]
+
+    result = procurement_orders_router._filter_supplier_delivery_rows_for_order(rows, order)
+
+    assert [row["orderDetailId"] for row in result] == [4448, 4449]
+
+
+def test_supplier_delivery_metrics_keep_full_order_details() -> None:
+    order_payload = {
+        "assignments": [{"supplierCode": "ERP-920212", "payload": {}}],
+        "payload": {
+            "details": [
+                {"materialNo": "A02-M250238-P4", "moldNo": "M250238-P4", "quantity": 1},
+                {"materialNo": "B02-M250238-P4", "moldNo": "M250238-P4", "quantity": 1},
+                {"materialNo": "C02-M250238-P4", "moldNo": "M250238-P4", "quantity": 1},
+            ]
+        },
+    }
+
+    class FakeClient:
+        def __init__(self) -> None:
+            self.list_params: list[dict[str, Any]] = []
+
+        def list_purchase_supplier_deliveries(self, **params: Any) -> dict[str, Any]:
+            self.list_params.append(params)
+            return {"rows": [{"id": 155}, {"id": 156}]}
+
+        def get_purchase_supplier_delivery(self, delivery_id: int) -> dict[str, Any]:
+            detail_map = {
+                155: [
+                    {
+                        "materialNo": "A02-M250238-P4",
+                        "moldNo": "M250238-P4",
+                        "deliveryQty": 1,
+                        "arrivalConfirmedQty": 0,
+                        "receivedQty": 0,
+                    }
+                ],
+                156: [
+                    {
+                        "materialNo": "C02-M250238-P4",
+                        "moldNo": "M250238-P4",
+                        "deliveryQty": 2,
+                        "returnQty": 1,
+                        "arrivalConfirmedQty": 1,
+                        "receivedQty": 0,
+                    }
+                ],
+            }
+            return {"data": {"id": delivery_id, "detailList": detail_map[delivery_id]}}
+
+    client = FakeClient()
+
+    _run(procurement_orders._attach_erp_supplier_delivery_metrics(order_payload, client))  # type: ignore[arg-type]
+
+    details = order_payload["payload"]["details"]
+    assert [detail["materialNo"] for detail in details] == [
+        "A02-M250238-P4",
+        "B02-M250238-P4",
+        "C02-M250238-P4",
+    ]
+    assert details[0]["supplierDeliveryQuantity"] == 1
+    assert "supplierDeliveryQuantity" not in details[1]
+    assert details[2]["supplierDeliveryQuantity"] == 1
+    assert details[2]["arrivalConfirmedQuantity"] == 1
+    assert client.list_params[0]["partnerId"] == 920212
 
 
 def _assignment(
@@ -528,6 +630,50 @@ def test_list_purchase_orders_attaches_erp_delivery_snapshot(
     assert result[0]["payload"]["erpPayload"]["deliveryStatus"] == "未发货"
     assert result[0]["payload"]["erpPayload"]["remainingQuantity"] == 18
     assert result[0]["erpProgress"]["inbounds"] == []
+
+
+def test_list_purchase_orders_uses_db_delivery_fallback_without_erp_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    order = _order(
+        stage="purchase",
+        status="accepted",
+        payload={
+            "details": [
+                {"materialNo": "A02-M250238-P4", "moldNo": "M250238-P4", "quantity": 1}
+            ]
+        },
+    )
+    session = _FakeSession(execute_rows=[order])
+    fallback_calls: list[dict[str, Any]] = []
+
+    async def fake_assignments_for_order(
+        _session: _FakeSession,
+        _order_id: UUID,
+    ) -> list[ProcurementOrderSupplier]:
+        return []
+
+    async def fake_db_fallback(order_payload: dict[str, Any], _settings: Settings) -> None:
+        fallback_calls.append(order_payload)
+        order_payload["payload"]["details"][0]["supplierDeliveryQuantity"] = 1
+
+    monkeypatch.setattr(procurement_orders, "_assignments_for_order", fake_assignments_for_order)
+    monkeypatch.setattr(
+        procurement_orders,
+        "_attach_erp_supplier_delivery_metrics_from_database",
+        fake_db_fallback,
+    )
+
+    service = ProcurementOrderService(session_factory=lambda: session)  # type: ignore[arg-type]
+    result = _run(
+        service.list_purchase_orders(
+            erp_token=None,
+            settings=Settings(PROCUREMENT_BASE_URL="http://erp.example.test"),
+        )
+    )
+
+    assert len(fallback_calls) == 1
+    assert result[0]["payload"]["details"][0]["supplierDeliveryQuantity"] == 1
 
 
 def test_quote_reply_can_repeat_before_deadline_and_latest_wins() -> None:
@@ -1135,6 +1281,61 @@ def test_dispatch_pending_callbacks_marks_success_and_retry(
     assert failed.status == "pending"
     assert failed.attempts == 1
     assert failed.next_attempt_at is not None
+
+
+def test_post_callback_bypasses_environment_proxy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime.now(UTC)
+    row = ExternalCallbackOutbox(
+        id=uuid4(),
+        event_type="supplier_followup_exception",
+        aggregate_type="procurement_order_supplier",
+        aggregate_id="A",
+        callback_path="/api/agent/procurement/exceptions",
+        status="pending",
+        attempts=0,
+        payload={"eventType": "supplier_followup_exception"},
+        next_attempt_at=now,
+        created_at=now,
+        updated_at=now,
+    )
+    captured: dict[str, Any] = {}
+
+    class _FakeResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+    class _FakeAsyncClient:
+        def __init__(self, **kwargs: Any) -> None:
+            captured.update(kwargs)
+
+        async def __aenter__(self) -> "_FakeAsyncClient":
+            return self
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+        async def post(self, url: str, **kwargs: Any) -> _FakeResponse:
+            captured["url"] = url
+            captured["headers"] = kwargs.get("headers")
+            captured["json"] = kwargs.get("json")
+            return _FakeResponse()
+
+    monkeypatch.setattr(procurement_orders.httpx, "AsyncClient", _FakeAsyncClient)
+    settings = Settings(
+        PROCUREMENT_BASE_URL="http://127.0.0.1:9099",
+        PROCUREMENT_TOKEN="change-me",
+        PROCUREMENT_CALLBACK_TIMEOUT_SECONDS=12,
+    )
+
+    _run(procurement_orders._post_callback(settings, row))
+
+    assert captured["trust_env"] is False
+    assert captured["timeout"] == 12
+    assert captured["url"] == "http://127.0.0.1:9099/api/agent/procurement/exceptions"
+    assert captured["headers"]["Authorization"] == "Bearer change-me"
+    assert captured["json"] == row.payload
 
 
 def test_due_followup_task_queues_exception_when_overdue(

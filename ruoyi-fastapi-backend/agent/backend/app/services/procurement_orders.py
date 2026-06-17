@@ -16,6 +16,7 @@ from typing import Any
 from uuid import UUID
 from xml.etree import ElementTree as ET
 
+import asyncpg
 import httpx
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1621,7 +1622,7 @@ async def _post_callback(settings: Settings, row: ExternalCallbackOutbox) -> Non
     headers: dict[str, str] = {"content-type": "application/json"}
     if settings.procurement_token.strip():
         headers["Authorization"] = f"Bearer {settings.procurement_token.strip()}"
-    async with httpx.AsyncClient(timeout=settings.procurement_callback_timeout_seconds) as client:
+    async with httpx.AsyncClient(timeout=settings.procurement_callback_timeout_seconds, trust_env=False) as client:
         response = await client.post(url, headers=headers, json=row.payload)
         response.raise_for_status()
 
@@ -2990,25 +2991,30 @@ async def _attach_erp_purchase_order_snapshots(
     runtime_settings = settings or get_settings()
     base_url = (runtime_settings.procurement_base_url or "").strip()
     token = (erp_token or "").strip()
-    if not orders or not base_url or not token:
+    if not orders:
         return
 
-    client = ProcurementApiClient(
-        base_url,
-        token=token,
-        timeout=runtime_settings.procurement_callback_timeout_seconds,
+    client = (
+        ProcurementApiClient(
+            base_url,
+            token=token,
+            timeout=runtime_settings.procurement_callback_timeout_seconds,
+        )
+        if base_url and token
+        else None
     )
     for order_payload in orders:
-        request = _erp_order_snapshot_request(order_payload)
-        if request is None:
-            continue
-        try:
-            response = await asyncio.to_thread(client.query_procurement, request)
-        except (ProcurementApiError, ValueError, httpx.HTTPError):
-            continue
-        erp_order = _first_erp_order(response)
-        if erp_order:
-            _merge_erp_purchase_order_snapshot(order_payload, erp_order)
+        request = _erp_order_snapshot_request(order_payload) if client is not None else None
+        if request is not None and client is not None:
+            try:
+                response = await asyncio.to_thread(client.query_procurement, request)
+            except (ProcurementApiError, ValueError, httpx.HTTPError):
+                response = {}
+            erp_order = _first_erp_order(response)
+            if erp_order:
+                _merge_erp_purchase_order_snapshot(order_payload, erp_order)
+            await _attach_erp_supplier_delivery_metrics(order_payload, client)
+        await _attach_erp_supplier_delivery_metrics_from_database(order_payload, runtime_settings)
 
 
 def _erp_order_snapshot_request(order_payload: dict[str, Any]) -> dict[str, Any] | None:
@@ -3082,6 +3088,325 @@ def _merge_erp_purchase_order_snapshot(
     payload["erpProgress"] = snapshot
     order_payload["payload"] = payload
     order_payload["erpProgress"] = snapshot
+
+
+async def _attach_erp_supplier_delivery_metrics(
+    order_payload: dict[str, Any],
+    client: ProcurementApiClient,
+) -> None:
+    payload = _dict(order_payload.get("payload"))
+    details = _list_dicts(payload.get("details"))
+    if not details:
+        return
+
+    material_keys = {_delivery_metric_material_key(detail) for detail in details}
+    material_keys.discard(None)
+    if not material_keys:
+        return
+
+    partner_ids = _supplier_partner_ids_from_order_payload(order_payload)
+    if not partner_ids:
+        return
+
+    delivery_details: list[dict[str, Any]] = []
+    for partner_id in partner_ids:
+        try:
+            list_payload = await asyncio.to_thread(
+                client.list_purchase_supplier_deliveries,
+                partnerId=partner_id,
+                pageNum=1,
+                pageSize=50,
+            )
+        except (ProcurementApiError, ValueError, httpx.HTTPError):
+            continue
+        for row in _erp_page_rows(list_payload):
+            delivery_id = _int_or_none(row.get("id"))
+            if delivery_id is None:
+                continue
+            try:
+                detail_payload = await asyncio.to_thread(client.get_purchase_supplier_delivery, delivery_id)
+            except (ProcurementApiError, ValueError, httpx.HTTPError):
+                continue
+            delivery = _first_erp_data_object(detail_payload)
+            candidate_details = _list_dicts(delivery.get("detailList") or delivery.get("detail_list"))
+            if any(_delivery_metric_material_key(item) in material_keys for item in candidate_details):
+                delivery_details.extend(candidate_details)
+
+    if not delivery_details:
+        return
+
+    delivered_by_key: dict[str, float] = {}
+    arrived_by_key: dict[str, float] = {}
+    inbound_by_key: dict[str, float] = {}
+    for item in delivery_details:
+        key = _delivery_metric_material_key(item)
+        if not key:
+            continue
+        returned = _float_or_none(item.get("returnQty") or item.get("return_qty")) or 0.0
+        delivered = max((_float_or_none(item.get("deliveryQty") or item.get("delivery_qty")) or 0.0) - returned, 0.0)
+        arrived = _float_or_none(item.get("arrivalConfirmedQty") or item.get("arrival_confirmed_qty")) or 0.0
+        received = _float_or_none(item.get("receivedQty") or item.get("received_qty")) or 0.0
+        delivered_by_key[key] = round(delivered_by_key.get(key, 0.0) + delivered, 3)
+        arrived_by_key[key] = round(arrived_by_key.get(key, 0.0) + arrived, 3)
+        inbound_by_key[key] = round(inbound_by_key.get(key, 0.0) + received, 3)
+
+    payload["details"] = _merge_delivery_metrics_into_details(
+        details,
+        delivered_by_key=delivered_by_key,
+        arrived_by_key=arrived_by_key,
+        inbound_by_key=inbound_by_key,
+    )
+    order_payload["payload"] = payload
+
+
+def _supplier_partner_ids_from_order_payload(order_payload: dict[str, Any]) -> list[int]:
+    ids: list[int] = []
+    assignments = _list_dicts(order_payload.get("assignments"))
+    preferred_statuses = {
+        "accepted",
+        "published",
+        "exception_reported",
+        "delivery_created",
+        "shipping",
+        "delivering",
+    }
+    preferred_assignments = [
+        assignment
+        for assignment in assignments
+        if (_str_or_none(assignment.get("status")) or "").strip().lower() in preferred_statuses
+    ]
+    for assignment in preferred_assignments or assignments:
+        payload = _dict(assignment.get("payload"))
+        supplier_payload = _dict(payload.get("supplier"))
+        candidates = [
+            assignment.get("partnerId"),
+            assignment.get("externalSupplierId"),
+            payload.get("partnerId"),
+            payload.get("externalSupplierId"),
+            payload.get("supplierId"),
+            supplier_payload.get("partnerId"),
+            supplier_payload.get("externalSupplierId"),
+            supplier_payload.get("supplierId"),
+        ]
+        supplier_code = _str_or_none(assignment.get("supplierCode") or payload.get("supplierCode"))
+        if supplier_code and supplier_code.upper().startswith("ERP-"):
+            candidates.append(supplier_code[4:])
+        for value in candidates:
+            partner_id = _int_or_none(value)
+            if partner_id is not None and partner_id not in ids:
+                ids.append(partner_id)
+    return ids
+
+
+def _delivery_metric_material_key(row: dict[str, Any]) -> str | None:
+    material_no = _str_or_none(
+        row.get("materialNo")
+        or row.get("material_no")
+        or row.get("partNo")
+        or row.get("part_no")
+        or row.get("specification")
+    )
+    if not material_no:
+        return None
+    mold_no = _str_or_none(row.get("moldNo") or row.get("mold_no")) or ""
+    return f"{material_no.strip()}|{mold_no.strip()}".lower()
+
+
+def _erp_page_rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    rows = _list_dicts(payload.get("rows") or payload.get("items"))
+    data = _dict(payload.get("data"))
+    if not rows:
+        rows = _list_dicts(data.get("rows") or data.get("items"))
+    return rows
+
+
+def _first_erp_data_object(payload: dict[str, Any]) -> dict[str, Any]:
+    data = _dict(payload.get("data"))
+    return data or _dict(payload.get("delivery")) or payload
+
+
+async def _attach_erp_supplier_delivery_metrics_from_database(
+    order_payload: dict[str, Any],
+    settings: Settings,
+) -> None:
+    payload = _dict(order_payload.get("payload"))
+    erp_payload = _dict(payload.get("erpPayload"))
+    details = _list_dicts(payload.get("details"))
+    if not details or not settings.erp_db_host.strip():
+        return
+
+    partner_ids = _supplier_partner_ids_from_order_payload(order_payload)
+    if not partner_ids:
+        return
+    material_keys = {_delivery_metric_material_key(detail) for detail in details}
+    material_keys.discard(None)
+    if not material_keys:
+        return
+    order_no = _str_or_none(
+        order_payload.get("orderNo")
+        or payload.get("orderNo")
+        or payload.get("externalOrderNo")
+        or erp_payload.get("orderNo")
+        or erp_payload.get("externalOrderNo")
+    )
+    erp_order_id = _int_or_none(
+        erp_payload.get("orderId")
+        or erp_payload.get("id")
+        or order_payload.get("externalOrderId")
+        or payload.get("externalOrderId")
+    )
+    mold_nos = sorted(
+        {
+            mold_no
+            for detail in details
+            if (mold_no := _str_or_none(detail.get("moldNo") or detail.get("mold_no")))
+        }
+    )
+
+    conn: asyncpg.Connection | None = None
+    try:
+        conn = await asyncpg.connect(
+            host=settings.erp_db_host,
+            port=settings.erp_db_port,
+            user=settings.erp_db_username,
+            password=settings.erp_db_password,
+            database=settings.erp_db_database,
+            timeout=5.0,
+        )
+        rows = await conn.fetch(
+            """
+            WITH candidate_orders AS (
+                SELECT
+                    po.id AS order_id,
+                    MAX(CASE WHEN $4::text <> '' AND po.order_no = $4::text THEN 1 ELSE 0 END) AS order_no_matched,
+                    MAX(CASE WHEN $5::bigint IS NOT NULL AND po.id = $5::bigint THEN 1 ELSE 0 END) AS order_id_matched,
+                    COUNT(DISTINCT (
+                        lower(trim(coalesce(pod.material_no, pod.specification, ''))) ||
+                        '|' ||
+                        lower(trim(coalesce(pod.mold_no, '')))
+                    )) AS matched_count,
+                    MAX(po.created_at) AS latest_created_at
+                FROM purchase_order po
+                JOIN purchase_order_detail pod ON pod.order_id = po.id
+                WHERE po.partner_id = ANY($1::bigint[])
+                  AND coalesce(po.is_deleted, 0) = 0
+                  AND (
+                    ($4::text <> '' AND po.order_no = $4::text)
+                    OR ($5::bigint IS NOT NULL AND po.id = $5::bigint)
+                    OR (
+                      cardinality($2::text[]) = 0
+                      OR po.mold_no = ANY($2::text[])
+                      OR pod.mold_no = ANY($2::text[])
+                    )
+                  )
+                  AND (
+                    lower(trim(coalesce(pod.material_no, pod.specification, ''))) ||
+                    '|' ||
+                    lower(trim(coalesce(pod.mold_no, '')))
+                  ) = ANY($3::text[])
+                GROUP BY po.id
+                ORDER BY order_no_matched DESC, order_id_matched DESC, matched_count DESC, latest_created_at DESC
+                LIMIT 1
+            )
+            SELECT
+                lower(trim(coalesce(psdd.material_no, pod.material_no, pod.specification, ''))) ||
+                '|' ||
+                lower(trim(coalesce(psdd.mold_no, pod.mold_no, ''))) AS material_key,
+                SUM(GREATEST(coalesce(psdd.delivery_qty, 0) - coalesce(psdd.return_qty, 0), 0)) AS delivered,
+                SUM(coalesce(psdd.arrival_confirmed_qty, 0)) AS arrived,
+                SUM(coalesce(psdd.received_qty, 0)) AS received
+            FROM candidate_orders co
+            JOIN purchase_order_detail pod ON pod.order_id = co.order_id
+            JOIN purchase_supplier_delivery_detail psdd ON psdd.purchase_order_detail_id = pod.id
+            JOIN purchase_supplier_delivery psd ON psd.id = psdd.delivery_id
+            WHERE coalesce(psd.is_deleted, 0) = 0
+              AND psd.partner_id = ANY($1::bigint[])
+              AND (
+                lower(trim(coalesce(psdd.material_no, pod.material_no, pod.specification, ''))) ||
+                '|' ||
+                lower(trim(coalesce(psdd.mold_no, pod.mold_no, '')))
+              ) = ANY($3::text[])
+            GROUP BY material_key
+            """,
+            partner_ids,
+            mold_nos,
+            sorted(material_keys),
+            order_no or "",
+            erp_order_id,
+        )
+    except (OSError, TimeoutError, asyncpg.PostgresError):
+        return
+    finally:
+        if conn is not None:
+            await conn.close()
+
+    if not rows:
+        return
+    delivered_by_key: dict[str, float] = {}
+    arrived_by_key: dict[str, float] = {}
+    inbound_by_key: dict[str, float] = {}
+    for row in rows:
+        key = _str_or_none(row["material_key"])
+        if not key:
+            continue
+        delivered_by_key[key] = _float_or_none(row["delivered"]) or 0.0
+        arrived_by_key[key] = _float_or_none(row["arrived"]) or 0.0
+        inbound_by_key[key] = _float_or_none(row["received"]) or 0.0
+
+    payload["details"] = _merge_delivery_metrics_into_details(
+        details,
+        delivered_by_key=delivered_by_key,
+        arrived_by_key=arrived_by_key,
+        inbound_by_key=inbound_by_key,
+    )
+    order_payload["payload"] = payload
+
+
+def _merge_delivery_metrics_into_details(
+    details: list[dict[str, Any]],
+    *,
+    delivered_by_key: dict[str, float],
+    arrived_by_key: dict[str, float],
+    inbound_by_key: dict[str, float],
+) -> list[dict[str, Any]]:
+    merged_details: list[dict[str, Any]] = []
+    for detail in details:
+        key = _delivery_metric_material_key(detail)
+        if key and key in delivered_by_key:
+            delivered_quantity = delivered_by_key.get(key, 0.0)
+            arrived_quantity = arrived_by_key.get(key, 0.0)
+            received_quantity = inbound_by_key.get(key, 0.0)
+            total_quantity = _float_or_none(
+                detail.get("quantity")
+                or detail.get("qty")
+                or detail.get("totalQuantity")
+                or detail.get("total_quantity")
+                or detail.get("orderQuantity")
+                or detail.get("order_quantity")
+            )
+            delivery_status = "delivered"
+            delivery_status_label = "已发货，待到货"
+            if total_quantity is not None and delivered_quantity < total_quantity:
+                delivery_status = "partial_delivery"
+                delivery_status_label = f"部分发货 {delivered_quantity:g}/{total_quantity:g}，待到货"
+            merged_details.append(
+                {
+                    **detail,
+                    "supplierDeliveryQuantity": delivered_quantity,
+                    "supplierDeliveredQuantity": delivered_quantity,
+                    "deliveryQuantity": delivered_quantity,
+                    "deliveryQty": delivered_quantity,
+                    "deliveryStatus": delivery_status,
+                    "deliveryStatusLabel": delivery_status_label,
+                    "shipmentStatus": delivery_status,
+                    "shipmentStatusLabel": delivery_status_label,
+                    "arrivalConfirmedQuantity": arrived_quantity,
+                    "receivedQuantity": received_quantity,
+                }
+            )
+        else:
+            merged_details.append(detail)
+    return merged_details
 
 
 def supplier_payload(row: ProcurementSupplier) -> dict[str, Any]:

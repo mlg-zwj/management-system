@@ -482,9 +482,10 @@ async def list_supplier_order_shipment_options(
         params["orderId"] = erp_order_id
     else:
         params["q"] = _order_no(order)
+    client = _erp_supplier_client(erp_user.token)
     try:
         payload = await asyncio.to_thread(
-            _erp_supplier_client(erp_user.token).list_supplier_delivery_available_details,
+            client.list_supplier_delivery_available_details,
             **params,
         )
     except ProcurementApiError as exc:
@@ -494,7 +495,18 @@ async def list_supplier_order_shipment_options(
         ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
-    return {"order": order, "rows": _erp_rows(payload)}
+    rows = _erp_rows(payload)
+    if not rows:
+        try:
+            fallback_payload = await asyncio.to_thread(
+                client.list_supplier_delivery_available_details,
+                limit=500,
+            )
+        except ProcurementApiError:
+            fallback_payload = {}
+        fallback_rows = _erp_rows(fallback_payload)
+        rows = _filter_supplier_delivery_rows_for_order(fallback_rows, order)
+    return {"order": order, "rows": rows}
 
 
 @router.post("/supplier-orders/{order_supplier_id}/shipments")
@@ -640,6 +652,82 @@ def _erp_rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
         if isinstance(data, dict):
             rows = data.get("rows") or data.get("items")
     return [dict(item) for item in rows] if isinstance(rows, list) else []
+
+
+def _shipment_detail_material_keys(order: dict[str, Any]) -> set[str]:
+    payload = order.get("payload") if isinstance(order.get("payload"), dict) else {}
+    purchase_order = order.get("order") if isinstance(order.get("order"), dict) else {}
+    purchase_payload = purchase_order.get("payload") if isinstance(purchase_order.get("payload"), dict) else {}
+    keys: set[str] = set()
+    for source in (payload, purchase_payload):
+        details = source.get("details")
+        if not isinstance(details, list):
+            continue
+        for detail in details:
+            if not isinstance(detail, dict):
+                continue
+            key = _shipment_material_key(detail)
+            if key:
+                keys.add(key)
+    return keys
+
+
+def _shipment_material_key(row: dict[str, Any]) -> str | None:
+    material_no = str(
+        row.get("materialNo")
+        or row.get("material_no")
+        or row.get("partNo")
+        or row.get("part_no")
+        or row.get("specification")
+        or ""
+    ).strip()
+    mold_no = str(row.get("moldNo") or row.get("mold_no") or "").strip()
+    if not material_no:
+        return None
+    return f"{material_no}|{mold_no or ''}".lower()
+
+
+def _shipment_row_group_key(row: dict[str, Any]) -> str:
+    return str(
+        row.get("orderNo")
+        or row.get("order_no")
+        or row.get("purchaseOrderNo")
+        or row.get("purchase_order_no")
+        or row.get("orderId")
+        or row.get("order_id")
+        or row.get("purchaseOrderId")
+        or row.get("purchase_order_id")
+        or ""
+    )
+
+
+def _filter_supplier_delivery_rows_for_order(
+    rows: list[dict[str, Any]],
+    order: dict[str, Any],
+) -> list[dict[str, Any]]:
+    material_keys = _shipment_detail_material_keys(order)
+    if not rows or not material_keys:
+        return []
+
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        key = _shipment_row_group_key(row)
+        if not key:
+            continue
+        grouped.setdefault(key, []).append(row)
+    if not grouped:
+        return []
+
+    best_rows: list[dict[str, Any]] = []
+    best_score = 0
+    for group_rows in grouped.values():
+        score = sum(1 for row in group_rows if _shipment_material_key(row) in material_keys)
+        if score > best_score:
+            best_score = score
+            best_rows = group_rows
+    if best_score <= 0:
+        return []
+    return best_rows
 
 
 def _erp_order_id_from_supplier_order(order: dict[str, Any]) -> int | None:
