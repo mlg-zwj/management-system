@@ -1033,10 +1033,6 @@ export default function ChatPage() {
           <div className="new-chat-mark">
             <Sparkles size={22} />
           </div>
-          <div className="new-chat-role-badge" data-role={displayRole ?? "user"}>
-            {displayRoleLabel}
-            {!isErpEmbedded && user?.username ? ` · ${user.username}` : ""}
-          </div>
           <h1>{t(settings, displayTitle)}</h1>
           <p>{heroDescription}</p>
         </div>

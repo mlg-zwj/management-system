@@ -971,9 +971,6 @@ export default function TodoPage() {
     <section className="todo-page role-entry-home">
       <div className="todo-page-center">
         <div className="new-chat-greeting todo-page-heading">
-          <div className="new-chat-role-badge" data-role={isSupplier ? "supplier" : "erp-buyer"}>
-            {displayRoleLabel}
-          </div>
           <h1>{t(settings, displayTitle)}</h1>
           <p>{heroDescription}</p>
         </div>
