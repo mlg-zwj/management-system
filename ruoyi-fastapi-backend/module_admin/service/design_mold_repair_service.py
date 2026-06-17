@@ -20,12 +20,17 @@ class DesignMoldRepairService:
     EXCEPTION_TYPE = 'mold_repair_modify'
     SOURCE_TYPE = 'design'
     SOURCE_MODULE = '设计上传-修模改模'
+    DESIGN_UPLOAD_FILENAME_PATTERN = re.compile(r'^M\d{6}-P', re.IGNORECASE)
 
     @classmethod
     def _safe_filename(cls, filename: str) -> str:
         name = cls._display_filename(filename or 'upload.dxf')
         name = re.sub(r'[<>:"/\\|?*]', '_', name)
         return name or 'upload.dxf'
+
+    @classmethod
+    def _is_valid_design_upload_filename(cls, filename: str) -> bool:
+        return bool(cls.DESIGN_UPLOAD_FILENAME_PATTERN.match(str(filename or '').strip()))
 
     @classmethod
     def _display_filename(cls, filename: str) -> str:
@@ -64,6 +69,10 @@ class DesignMoldRepairService:
     @classmethod
     async def _save_upload_file(cls, upload_file: UploadFile, user_id: int) -> str:
         filename = cls._safe_filename(upload_file.filename or '')
+        if not cls._is_valid_design_upload_filename(filename):
+            raise ServiceException(
+                message=f'文件名错误：{filename}，需以 M + 6 位数字 + -P 开头，例如 M250238-P5料单.xlsx'
+            )
         if not filename.lower().endswith('.dxf'):
             raise ServiceException(message='修模改模仅支持 .dxf 格式图纸')
 

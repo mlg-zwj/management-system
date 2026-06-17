@@ -114,6 +114,24 @@ class DesignUploadParseServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.preview_rows[0]["spec_raw"], "20x120")
         self.assertEqual(result.preview_rows[0]["qty"], 2.0)
 
+    async def test_build_parse_result_rejects_invalid_filename(self):
+        upload_file = DummyUploadFile(
+            "design-upload.csv",
+            "materialname,specification,qty,unit,remark\nGuidePin,20x120,2,pcs,test".encode("utf-8"),
+        )
+
+        result = await DesignUploadParseService.build_parse_result(
+            db=None,
+            file=upload_file,
+            sheet_type="hardware",
+            user_id=1,
+        )
+
+        self.assertFalse(result.can_import)
+        self.assertTrue(result.errors)
+        self.assertIn("文件名错误", result.errors[0])
+        self.assertEqual(result.preview_rows, [])
+
     async def test_build_parse_result_supports_procurecrab_hardware_sheet_layout(self):
         workbook = Workbook()
         worksheet = workbook.active

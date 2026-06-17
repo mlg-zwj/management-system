@@ -40,6 +40,8 @@ const allowedSheetTypes = new Set(["steel", "hardware", "mold_repair"]);
 const sheetType = ref(normalizeSheetType(route.query.sheetType));
 const cards = ref([]);
 const moldRepairCards = ref([]);
+const DESIGN_UPLOAD_FILENAME_PATTERN = /^M\d{6}-P/i;
+const DESIGN_UPLOAD_FILENAME_HINT = "需以 M + 6 位数字 + -P 开头，例如 M250238-P5料单.xlsx";
 
 function normalizeCard(source = {}) {
   return {
@@ -113,6 +115,14 @@ function goExceptionReport(card = {}, exceptionRow = null) {
   });
 }
 
+function isValidDesignUploadFileName(fileName) {
+  return DESIGN_UPLOAD_FILENAME_PATTERN.test(String(fileName || "").trim());
+}
+
+function getInvalidDesignUploadFiles(files = []) {
+  return files.filter((file) => !isValidDesignUploadFileName(file?.name));
+}
+
 function handleSheetTypeChange(value) {
   const nextType = normalizeSheetType(value);
   sheetType.value = nextType;
@@ -148,14 +158,26 @@ async function handleMoldRepairUpload(file) {
 }
 
 async function handleFilesSelected(files) {
+  const invalidFiles = getInvalidDesignUploadFiles(files);
+  if (invalidFiles.length) {
+    invalidFiles.forEach((file) => {
+      ElMessage.error(`文件名错误：${file.name}，${DESIGN_UPLOAD_FILENAME_HINT}`);
+    });
+  }
+
+  const validFiles = files.filter((file) => isValidDesignUploadFileName(file?.name));
+  if (!validFiles.length) {
+    return;
+  }
+
   if (sheetType.value === "mold_repair") {
-    for (const file of files) {
+    for (const file of validFiles) {
       await handleMoldRepairUpload(file);
     }
     return;
   }
 
-  for (const file of files) {
+  for (const file of validFiles) {
     const formData = new FormData();
     formData.append("file", file);
     formData.append("sheetType", sheetType.value);

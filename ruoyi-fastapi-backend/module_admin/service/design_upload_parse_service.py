@@ -30,6 +30,7 @@ from config.env import HardwareDrawingConfig
 class DesignUploadParseService:
     MOLD_CODE_PATTERN = re.compile(r"(M\d{5,7})[-._]?(P\d{1,3})", re.IGNORECASE)
     CONTENT_MOLD_CODE_PATTERN = re.compile(r"(M\d{5,7})(?:[-._]?\s*(P\d{1,3}))?", re.IGNORECASE)
+    DESIGN_UPLOAD_FILENAME_PATTERN = re.compile(r"^M\d{6}-P", re.IGNORECASE)
     _DRAWING_SEARCH_READY = False
     _DRAWING_SEARCH_FUNC = None
     HARDWARE_STANDARD_NAME_KEYWORDS = ("厂内标准", "自家标准件", "瑞利杰标准", "RLJ标准")
@@ -131,6 +132,30 @@ class DesignUploadParseService:
         preview_rows: list[dict] = []
         technical_requirements: list[str] = []
         tech_requirements: dict | None = None
+
+        if not cls._is_valid_design_upload_filename(file_name):
+            errors.append(
+                f"文件名错误：{file_name}，需以 M + 6 位数字 + -P 开头，例如 M250238-P5料单.xlsx"
+            )
+            return DesignUploadParseResultModel(
+                session_id=0,
+                file_name=file_name,
+                sheet_type=sheet_type,
+                mold_code=mold_code,
+                mold_code_matched=bool(mold_code),
+                warnings=warnings,
+                errors=errors,
+                tech_requirements=tech_requirements,
+                technical_requirements=technical_requirements,
+                preview_rows=preview_rows,
+                can_import=False,
+                duplicate_upload=False,
+                duplicate_request_no=None,
+                total_quantity=0,
+                expected_date=None,
+                has_existing_purchase_context=False,
+                existing_orders=None,
+            )
 
         try:
             content = await file.read()
@@ -292,6 +317,10 @@ class DesignUploadParseService:
         if not matched:
             return None
         return f"{matched.group(1).upper()}-{matched.group(2).upper()}"
+
+    @classmethod
+    def _is_valid_design_upload_filename(cls, file_name: str) -> bool:
+        return bool(cls.DESIGN_UPLOAD_FILENAME_PATTERN.match(str(file_name or "").strip()))
 
     @classmethod
     def _extract_mold_code_from_rows(cls, rows: list[list[Any]], max_rows: int = 10) -> str | None:
