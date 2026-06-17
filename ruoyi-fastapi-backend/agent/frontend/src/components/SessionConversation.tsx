@@ -126,6 +126,7 @@ import { useLocalSettings } from "@/lib/useLocalSettings";
 import type { LocalSettings } from "@/lib/localSettings";
 import { roleWorkbenchForRole } from "@/lib/roleProfiles";
 import { useSessionStore, type PendingSessionLaunch } from "@/stores/session";
+import { useWorkspaceStore } from "@/stores/workspace";
 
 const DESIGN_UPLOAD_SHEET_TYPES: Array<{ value: DesignUploadSheetType; label: string }> = [
   { value: "hardware", label: "五金" },
@@ -3503,6 +3504,23 @@ function mergeUiActionsWithSuggestions(message: ChatMessage, inheritedSuggestion
     merged.push(action);
   }
   return merged;
+}
+
+function latestSuggestedQuestionActions(messages: ChatMessage[]): UIAction[] {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message.role !== "assistant") {
+      continue;
+    }
+    const merged = mergeUiActionsWithSuggestions(message) ?? [];
+    const suggestions = merged.filter(
+      (action) => action.actionType === SUGGESTED_QUESTION_ACTION && Boolean(action.prompt),
+    );
+    if (suggestions.length > 0) {
+      return suggestions;
+    }
+  }
+  return [];
 }
 
 function normalizeInteraction(payload: Record<string, unknown>): InteractionRequest | undefined {
@@ -9112,8 +9130,10 @@ export function SessionConversation({
   const moldZipDisplayPercentRef = useRef(0);
   const moldZipCompletionNotifiedRef = useRef("");
   const localMessageSeqRef = useRef(0);
+  const localMessagePersistQueueRef = useRef<Promise<void>>(Promise.resolve());
   const pendingMoldOutsourcePromptRef = useRef(false);
   const pendingPartProcessingPartNoRef = useRef<string | null>(null);
+  const uiActionHandlerRef = useRef<(action: UIAction) => void>(() => {});
   const [supplierResidentState, setSupplierResidentState] = useState<Record<string, unknown> | null>(null);
   const [purchaseWorkbenchOpen, setPurchaseWorkbenchOpen] = useState(defaultOpenPurchaseWorkbench);
   const [purchaseWorkbenchOrders, setPurchaseWorkbenchOrders] = useState<ProcurementPurchaseOrder[]>([]);
@@ -9136,6 +9156,8 @@ export function SessionConversation({
   const setPendingLaunch = useSessionStore((state) => state.setPendingLaunch);
   const takePendingLaunch = useSessionStore((state) => state.takePendingLaunch);
   const takePendingConversationFocus = useSessionStore((state) => state.takePendingConversationFocus);
+  const setWorkspaceSuggestedActions = useWorkspaceStore((state) => state.setSuggestedActions);
+  const clearWorkspaceSuggestedActions = useWorkspaceStore((state) => state.clearSuggestedActions);
   const roleResidentKey = useMemo(() => {
     const activeRole = getRecord(sessionState?.activeRole);
     return normalizeRoleResidentKey(
@@ -9442,25 +9464,17 @@ export function SessionConversation({
     approvalInbox && approvalBootstrapReady && (!todoOnly || approvalInbox.rows.length > 0),
   );
 
-  const activeSuggestions = useMemo(() => {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const suggestions = schedulingSuggestedQuestionActions(messages[i]);
-      if (suggestions.length > 0) {
-        return suggestions;
-      }
-    }
-    return [];
-  }, [messages]);
+  const activeSuggestions = useMemo(() => latestSuggestedQuestionActions(messages), [messages]);
 
-  const lastAssistantMessageId = useMemo(() => {
-    for (let i = visibleTimelineItems.length - 1; i >= 0; i--) {
-      const item = visibleTimelineItems[i];
-      if (item.kind === "message" && item.message.role === "assistant") {
-        return item.message.id;
-      }
-    }
-    return null;
-  }, [visibleTimelineItems]);
+  uiActionHandlerRef.current = handleUiActionClick;
+
+  useEffect(() => {
+    setWorkspaceSuggestedActions(activeSuggestions, (action) => uiActionHandlerRef.current(action));
+    return () => {
+      clearWorkspaceSuggestedActions();
+    };
+  }, [activeSuggestions, clearWorkspaceSuggestedActions, setWorkspaceSuggestedActions]);
+
   const moldZipCardAnchorKey = useMemo(() => {
     if (!moldZipProgress || !isMoldZipImportFinished(moldZipProgress.status)) {
       return null;
@@ -9600,7 +9614,12 @@ export function SessionConversation({
       uiActions: role === "assistant" && uiActions && uiActions.length > 0 ? uiActions : undefined,
     };
     setLocalMessages((current) => [...current, message]);
-    void persistLocalSessionMessage(sessionId, message)
+    const persistTask = localMessagePersistQueueRef.current.then(() => persistLocalSessionMessage(sessionId, message));
+    localMessagePersistQueueRef.current = persistTask.then(
+      () => undefined,
+      () => undefined,
+    );
+    void persistTask
       .then((event) => {
         localMessageSeqRef.current = Math.max(localMessageSeqRef.current, event.seq);
         setLocalMessages((current) =>
@@ -10210,6 +10229,40 @@ export function SessionConversation({
     ].join("\n");
   }
 
+  function embeddedPreplanFollowupMessage(result: EmbeddedPreplanRunResult, order: string | null) {
+    const hasOutsourceSuggestions =
+      result.outsourceRows.length > 0 || result.outsourceSuggestionCount > 0 || result.outsourceOperationCount > 0;
+    if (!order && hasOutsourceSuggestions) {
+      return "全部工单预排产完成，下一步建议查看[委外建议](agent-action:embedded-preplan-outsource)。";
+    }
+    const scopeText = order ? `${order} 预排产完成` : "全部工单预排产完成";
+    if (hasOutsourceSuggestions) {
+      return `${scopeText}，下一步建议查看[委外建议](agent-action:embedded-preplan-outsource)。`;
+    }
+    return `${scopeText}，当前没有返回委外建议。`;
+  }
+
+  function embeddedPreplanFollowupActions(result: EmbeddedPreplanRunResult): UIAction[] {
+    if (result.outsourceRows.length === 0 && result.outsourceSuggestionCount === 0 && result.outsourceOperationCount === 0) {
+      return [];
+    }
+    const prompt = result.lastSessionId
+      ? `查看预排产会话 ${result.lastSessionId} 的委外建议`
+      : "查看刚才预排产方案里的委外建议";
+    return [
+      {
+        id: "embedded-preplan-outsource",
+        title: "查看委外建议",
+        description: "直接展开最近一次预排产结果里的委外建议",
+        actionType: "embedded.preplan.outsource_suggestions.open",
+        completeBeforeOpenInteractionType: "embedded.preplan.open",
+        prompt,
+        riskLevel: "low",
+      },
+      suggestedQuestionAction("查看委外建议", prompt),
+    ];
+  }
+
   function runEmbeddedPreplanFromChat(content: string) {
     const cleanContent = content.trim();
     if (!cleanContent || busy) {
@@ -10233,6 +10286,13 @@ export function SessionConversation({
           "内嵌预排产",
           widgets,
           interaction,
+        );
+        appendLocalAssistantMessage(
+          embeddedPreplanFollowupMessage(result, order),
+          "下一步建议",
+          undefined,
+          undefined,
+          embeddedPreplanFollowupActions(result),
         );
         setPendingAttachments([]);
         touchSession(sessionId);
@@ -10646,6 +10706,63 @@ export function SessionConversation({
     );
     if (/(选择|处理|供应商|接受|忽略|复核)/.test(cleanContent)) {
       openEmbeddedOutsourceChoiceCard(values);
+      return;
+    }
+    appendLocalAssistantMessage(
+      "委外建议生成完毕，下一步建议转[正式排产](agent-action:embedded-preplan-formal-schedule)。",
+      "下一步建议",
+      undefined,
+      undefined,
+      [
+        {
+          id: "embedded-preplan-formal-schedule",
+          title: "正式排产",
+          description: "进入最近一次预排产方案的正式排产确认",
+          actionType: "embedded.preplan.formal_schedule.open",
+          completeBeforeOpenInteractionType: "embedded.preplan.open",
+          riskLevel: "high",
+        },
+      ],
+    );
+  }
+
+  function openEmbeddedPreplanOutsourceSuggestions(action: UIAction) {
+    const prompt = uiActionPrompt(action) || "查看刚才预排产方案里的委外建议";
+    showEmbeddedOutsourceSuggestionsFromChat(prompt);
+  }
+
+  function openEmbeddedPreplanFormalSchedule(action: UIAction) {
+    completeLatestInteractionBeforeUiAction(action);
+    const values = latestEmbeddedPreplanValues();
+    if (!values) {
+      appendLocalAssistantMessage(
+        "当前会话还没有可用于正式排产的预排产结果。请先生成预排产方案。",
+        "排产确认",
+      );
+      return;
+    }
+    openFormalScheduleFromEmbeddedPreplan(values);
+  }
+
+  function completeLatestInteractionBeforeUiAction(action: UIAction) {
+    const targetActionType = getString(action.completeBeforeOpenInteractionType);
+    if (!targetActionType) {
+      return;
+    }
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const interaction = messages[index]?.interaction;
+      if (interaction?.actionType === targetActionType) {
+        const key = interactionIdentity(interaction);
+        setSubmittedInteractionKeys((current) => {
+          if (current.has(key)) {
+            return current;
+          }
+          const next = new Set(current);
+          next.add(key);
+          return next;
+        });
+        return;
+      }
     }
   }
 
@@ -10904,6 +11021,15 @@ export function SessionConversation({
       if (!requestErpNavigation(action)) {
         appendLocalAssistantMessage("当前不在 ERP 内嵌会话中，无法打开业务页面。", "系统通知");
       }
+      return;
+    }
+    if (action.actionType === "embedded.preplan.outsource_suggestions.open") {
+      completeLatestInteractionBeforeUiAction(action);
+      openEmbeddedPreplanOutsourceSuggestions(action);
+      return;
+    }
+    if (action.actionType === "embedded.preplan.formal_schedule.open") {
+      openEmbeddedPreplanFormalSchedule(action);
       return;
     }
     const derivedNavigate = deriveErpNavigateFromSuggestedAction(action);
@@ -14341,7 +14467,7 @@ export function SessionConversation({
           streaming={item.message.streaming}
           uiActions={mergeUiActionsWithSuggestions(
             item.message,
-            item.message.id === lastAssistantMessageId ? activeSuggestions : []
+            []
           )}
           widgets={item.message.widgets}
           onUiActionClick={handleUiActionClick}
@@ -14372,7 +14498,7 @@ export function SessionConversation({
               streaming={item.message.streaming}
               uiActions={mergeUiActionsWithSuggestions(
                 item.message,
-                item.message.id === lastAssistantMessageId ? activeSuggestions : []
+                []
               )}
               widgets={item.message.widgets}
               onUiActionClick={handleUiActionClick}
@@ -14490,7 +14616,7 @@ export function SessionConversation({
               streaming={item.message.streaming}
               uiActions={mergeUiActionsWithSuggestions(
                 item.message,
-                item.message.id === lastAssistantMessageId ? activeSuggestions : []
+                []
               )}
               widgets={item.message.widgets}
               onUiActionClick={handleUiActionClick}
@@ -14531,7 +14657,7 @@ export function SessionConversation({
                         streaming={item.message.streaming}
                         uiActions={mergeUiActionsWithSuggestions(
                           item.message,
-                          item.message.id === lastAssistantMessageId ? activeSuggestions : []
+                          []
                         )}
                         widgets={withoutCostSheetPreviewWidgets(item.message.widgets)}
                         onUiActionClick={handleUiActionClick}

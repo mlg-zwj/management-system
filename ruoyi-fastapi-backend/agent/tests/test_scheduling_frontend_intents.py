@@ -72,14 +72,80 @@ def test_session_conversation_queues_suggested_question_prompt() -> None:
     assert re.search(r"queuePreparedMessage\(\s*action\.prompt", source)
 
 
-def test_scheduling_suggested_questions_render_as_compact_guidance() -> None:
+def test_scheduling_suggested_questions_move_to_top_control_panel() -> None:
     rich_source = AI_RICH_MESSAGE.read_text(encoding="utf-8")
+    conversation_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+    style_source = (AGENT_ROOT / "frontend" / "src" / "app" / "globals.css").read_text(encoding="utf-8")
+    top_nav_source = (AGENT_ROOT / "frontend" / "src" / "components" / "TopFrostedNav.tsx").read_text(encoding="utf-8")
+    workspace_source = (AGENT_ROOT / "frontend" / "src" / "stores" / "workspace.ts").read_text(encoding="utf-8")
+
+    assert "suggestedActions: WorkspaceSuggestionAction[]" in workspace_source
+    assert "setWorkspaceSuggestedActions(activeSuggestions" in conversation_source
+    assert "latestSuggestedQuestionActions(messages)" in conversation_source
+    assert "下一步建议" in top_nav_source
+    assert "top-control-suggestion-chip" in top_nav_source
+    assert "ai-suggested-question-chip" not in rich_source
+    assert ".top-control-suggestion-list" in style_source
+    assert "flex-wrap: wrap;" in style_source
+
+
+def test_embedded_preplan_appends_followup_message_for_outsource_suggestions() -> None:
+    source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    assert "function embeddedPreplanFollowupMessage" in source
+    assert "function embeddedPreplanFollowupActions" in source
+    assert "全部工单预排产完成，下一步建议查看[委外建议](agent-action:embedded-preplan-outsource)。" in source
+    assert "查看委外建议" in source
+    rich_source = AI_RICH_MESSAGE.read_text(encoding="utf-8")
+
+    assert 'actionType: "embedded.preplan.outsource_suggestions.open"' in source
+    assert 'completeBeforeOpenInteractionType: "embedded.preplan.open"' in source
+    assert "completeLatestInteractionBeforeUiAction(action)" in source
+    assert 'interaction?.actionType === targetActionType' in source
+    assert "agent-action:" in source
+    assert "isInlineOnlyAction" in rich_source
+    assert "openEmbeddedPreplanOutsourceSuggestions(action)" in source
+    assert "embeddedPreplanFollowupMessage(result, order)" in source
+    assert "embeddedPreplanFollowupActions(result)" in source
+
+
+def test_inline_agent_action_uses_primary_button_style() -> None:
     style_source = (AGENT_ROOT / "frontend" / "src" / "app" / "globals.css").read_text(encoding="utf-8")
 
-    assert "下一步建议" in rich_source
-    assert "ai-suggested-question-chip" in rich_source
-    assert ".ai-suggested-question-list" in style_source
-    assert "flex-wrap: wrap;" in style_source
+    inline_action_block = style_source.split(".ai-inline-action {", 1)[1].split("}", 1)[0]
+    assert "display: inline-flex;" in inline_action_block
+    assert "background: var(--brand);" in inline_action_block
+    assert "color: #ffffff;" in inline_action_block
+    assert "border-radius: 7px;" in inline_action_block
+    assert "min-height: 36px;" in inline_action_block
+
+
+def test_local_message_persistence_is_serialized_to_preserve_display_order() -> None:
+    source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    assert "const localMessagePersistQueueRef = useRef<Promise<void>>(Promise.resolve());" in source
+    assert "const persistTask = localMessagePersistQueueRef.current.then(() => persistLocalSessionMessage(sessionId, message));" in source
+    assert "localMessagePersistQueueRef.current = persistTask.then(" in source
+    assert "void persistTask" in source
+
+
+def test_embedded_outsource_suggestions_append_formal_schedule_followup() -> None:
+    source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+
+    outsource_block = source.split("function showEmbeddedOutsourceSuggestionsFromChat", 1)[1].split(
+        "function openEmbeddedPreplanOutsourceSuggestions",
+        1,
+    )[0]
+    assert "已从最近一次预排产结果中取出委外建议和候选供应商" in outsource_block
+    assert "委外建议生成完毕，下一步建议转[正式排产](agent-action:embedded-preplan-formal-schedule)。" in outsource_block
+    assert 'id: "embedded-preplan-formal-schedule"' in outsource_block
+    assert 'actionType: "embedded.preplan.formal_schedule.open"' in outsource_block
+    assert '"下一步建议"' in outsource_block
+    assert "openEmbeddedPreplanFormalSchedule(action)" in source
+    assert "openFormalScheduleFromEmbeddedPreplan(values)" in source
+    assert outsource_block.index("已从最近一次预排产结果中取出委外建议和候选供应商") < outsource_block.index(
+        "委外建议生成完毕，下一步建议转[正式排产](agent-action:embedded-preplan-formal-schedule)。"
+    )
 
 
 def test_embedded_preplan_operation_table_keeps_rows_single_line() -> None:

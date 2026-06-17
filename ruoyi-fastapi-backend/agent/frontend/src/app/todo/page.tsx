@@ -133,24 +133,6 @@ function isErpEmbeddedFromSearch(searchParams: { get: (name: string) => string |
   );
 }
 
-function erpRoleEntryLabel(
-  context: ErpContext | null,
-  role: Pick<EntryRoleResident, "key" | "label"> | null,
-) {
-  const deptName = typeof context?.dept?.deptName === "string" ? context.dept.deptName : "";
-  const actorSuffix = `${context?.nickName ? ` · ${context.nickName}` : ""}${deptName ? ` · ${deptName}` : ""}`;
-  if (context?.displayRole === "supplier") {
-    return `ERP 供应商入口${context.partnerName ? ` · ${context.partnerName}` : ""}`;
-  }
-  if (role) {
-    return `ERP ${role.label || roleResidentLabel(role.key)}入口${actorSuffix}`;
-  }
-  if (context?.displayRole === "admin") {
-    return `ERP 管理入口${actorSuffix}`;
-  }
-  return `ERP 采购入口${actorSuffix}`;
-}
-
 function roleTodoPath(role: Pick<EntryRoleResident, "key" | "label" | "title">) {
   const url = new URL("/todo", "http://localhost");
   url.searchParams.set("roleResident", role.key);
@@ -756,13 +738,6 @@ export default function TodoPage() {
       : "";
   const displaySummaryLabel =
     approvalClearedHint || displaySummary?.label || activeRoleResident?.label || "当前角色";
-  const displayRoleLabel = isErpEmbedded
-    ? erpRoleEntryLabel(erpContext, activeRoleResident)
-    : user?.role === "supplier"
-      ? "供应商入口"
-      : user?.role === "admin"
-        ? "管理入口"
-        : "采购入口";
   const displayTitle = activeRoleResident ? `${activeRoleResident.label}待办事项` : "待办事项";
   const heroDescription = activeWorkbench
     ? activeWorkbench.summary
@@ -971,9 +946,6 @@ export default function TodoPage() {
     <section className="todo-page role-entry-home">
       <div className="todo-page-center">
         <div className="new-chat-greeting todo-page-heading">
-          <div className="new-chat-role-badge" data-role={isSupplier ? "supplier" : "erp-buyer"}>
-            {displayRoleLabel}
-          </div>
           <h1>{t(settings, displayTitle)}</h1>
           <p>{heroDescription}</p>
         </div>

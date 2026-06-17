@@ -400,19 +400,6 @@ function getOrderStatusLabel(status: string) {
   return status;
 }
 
-function roleLabel(role: string | undefined) {
-  if (role === "supplier") {
-    return "供应商";
-  }
-  if (role === "buyer") {
-    return "采购人员";
-  }
-  if (role === "admin") {
-    return "管理员";
-  }
-  return "普通用户";
-}
-
 function workspaceTitle(role: string | undefined) {
   if (role === "supplier") {
     return "供应商工作台";
@@ -424,29 +411,6 @@ function workspaceTitle(role: string | undefined) {
     return "管理工作台";
   }
   return "Agent AI 助手";
-}
-
-function erpRoleLabel(context: ErpContext | null) {
-  const deptName = typeof context?.dept?.deptName === "string" ? context.dept.deptName : "";
-  if (context?.displayRole === "supplier") {
-    return `ERP 供应商入口${context.partnerName ? ` · ${context.partnerName}` : ""}`;
-  }
-  if (context?.displayRole === "admin") {
-    return `ERP 管理入口${context.nickName ? ` · ${context.nickName}` : ""}${deptName ? ` · ${deptName}` : ""}`;
-  }
-  return `ERP 采购入口${context?.nickName ? ` · ${context.nickName}` : ""}${deptName ? ` · ${deptName}` : ""}`;
-}
-
-function erpRoleEntryLabel(
-  context: ErpContext | null,
-  role: Pick<EntryRoleResident, "key" | "label"> | null,
-) {
-  const deptName = typeof context?.dept?.deptName === "string" ? context.dept.deptName : "";
-  const actorSuffix = `${context?.nickName ? ` · ${context.nickName}` : ""}${deptName ? ` · ${deptName}` : ""}`;
-  if (role) {
-    return `ERP ${role.label || roleResidentLabel(role.key)}入口${actorSuffix}`;
-  }
-  return erpRoleLabel(context);
 }
 
 export default function ChatPage() {
@@ -512,14 +476,6 @@ export default function ChatPage() {
       erpContext?.displayRole !== "supplier") ||
       user?.role === "buyer" ||
       user?.role === "admin");
-  const displayRole = isErpEmbedded
-    ? erpContext?.displayRole === "supplier"
-      ? "supplier"
-      : "erp-buyer"
-    : user?.role;
-  const displayRoleLabel = isErpEmbedded
-    ? erpRoleEntryLabel(erpContext, effectiveEntryRoleResident)
-    : roleLabel(user?.role);
   const isAdminActor = user?.role === "admin" || erpContext?.displayRole === "admin";
   const roleResidents = useMemo(
     () => {
@@ -1031,10 +987,6 @@ export default function ChatPage() {
         <div className="new-chat-greeting">
           <div className="new-chat-mark">
             <Sparkles size={22} />
-          </div>
-          <div className="new-chat-role-badge" data-role={displayRole ?? "user"}>
-            {displayRoleLabel}
-            {!isErpEmbedded && user?.username ? ` · ${user.username}` : ""}
           </div>
           <h1>{t(settings, displayTitle)}</h1>
           <p>{heroDescription}</p>
