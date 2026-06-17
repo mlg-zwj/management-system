@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import {
   createSession,
+  ensureRoleResidentSession,
   ensureSupplierResidentSession,
   getErpContext,
   importProductionMoldZip,

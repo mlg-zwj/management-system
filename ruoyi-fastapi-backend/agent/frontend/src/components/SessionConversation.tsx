@@ -2071,6 +2071,10 @@ function interactionIdentity(interaction: InteractionRequest) {
   return [interaction.actionType ?? "unknown", interaction.id ?? "", idempotencyKey ?? ""].join(":");
 }
 
+function isSupplierExceptionReportedStatus(status: string | null | undefined) {
+  return (status ?? "").trim().toLowerCase() === "exception_reported";
+}
+
 function schedulingIdempotencyKey(actionType: string, values: Record<string, unknown>) {
   const existing = getString(values.idempotencyKey) ?? getString(values.idempotency_key);
   if (existing) {
@@ -4764,6 +4768,12 @@ const PURCHASE_WORKBENCH_INBOUND_QUANTITY_KEYS = [
   "received_qty",
   "receiptQuantity",
   "receipt_quantity",
+  "warehouseInboundQuantity",
+  "warehouse_inbound_quantity",
+  "factoryInboundQuantity",
+  "factory_inbound_quantity",
+  "outsourceCompanyQuantity",
+  "outsource_company_quantity",
   "actualInboundQuantity",
   "actual_inbound_quantity",
 ];
@@ -4779,9 +4789,21 @@ const PURCHASE_WORKBENCH_ARRIVAL_QUANTITY_KEYS = [
   "confirmed_arrival_qty",
   "confirmedArrivalQuantity",
   "confirmed_arrival_quantity",
+  "factoryArrivalQuantity",
+  "factory_arrival_quantity",
+  "outsourceProcessorQuantity",
+  "outsource_processor_quantity",
 ];
 
 const PURCHASE_WORKBENCH_DELIVERY_QUANTITY_KEYS = [
+  "supplierDeliveryQuantity",
+  "supplier_delivery_quantity",
+  "supplierDeliveredQuantity",
+  "supplier_delivered_quantity",
+  "factoryDeliveryQuantity",
+  "factory_delivery_quantity",
+  "outsourceDeliveryQuantity",
+  "outsource_delivery_quantity",
   "deliveryQty",
   "delivery_qty",
   "deliveryQuantity",
@@ -5367,7 +5389,10 @@ function purchaseWorkbenchEffectiveDetails(
 ) {
   const groupDetails = getRecordArray(group.details);
   if (groupDetails.length > 0) {
-    return dedupePurchaseWorkbenchDetails(groupDetails);
+    return mergePurchaseWorkbenchDeliveryMetrics(
+      dedupePurchaseWorkbenchDetails(groupDetails),
+      allDetails,
+    );
   }
   if (!Array.isArray(group.detailIndexes)) {
     return dedupePurchaseWorkbenchDetails(allDetails);
@@ -5378,6 +5403,55 @@ function purchaseWorkbenchEffectiveDetails(
       return Number.isInteger(index) && index >= 0 && index < allDetails.length ? allDetails[index] : null;
     })
     .filter((item): item is Record<string, unknown> => Boolean(item)));
+}
+
+function purchaseWorkbenchDeliveryMergeKey(row: Record<string, unknown>) {
+  const materialNo =
+    firstCompactText(
+      [row],
+      [
+        "materialNo",
+        "material_no",
+        "partNo",
+        "part_no",
+        "itemCode",
+        "item_code",
+        "specification",
+        "specificationText",
+        "specification_text",
+        "materialMark",
+        "material_mark",
+      ],
+    ) ?? "";
+  if (!materialNo.trim()) {
+    return null;
+  }
+  const moldNo = firstCompactText([row], ["moldNo", "mold_no", "projectNo", "project_no"]) ?? "";
+  return `${materialNo.trim().toLowerCase()}|${moldNo.trim().toLowerCase()}`;
+}
+
+function mergePurchaseWorkbenchDeliveryMetrics(
+  baseDetails: Record<string, unknown>[],
+  latestDetails: Record<string, unknown>[],
+) {
+  if (baseDetails.length === 0 || latestDetails.length === 0) {
+    return baseDetails;
+  }
+  const latestByKey = new Map<string, Record<string, unknown>>();
+  for (const detail of latestDetails) {
+    const key = purchaseWorkbenchDeliveryMergeKey(detail);
+    if (key) {
+      latestByKey.set(key, detail);
+    }
+  }
+  if (latestByKey.size === 0) {
+    return baseDetails;
+  }
+  return baseDetails.map((detail) => {
+    const key = purchaseWorkbenchDeliveryMergeKey(detail);
+    const latest = key ? latestByKey.get(key) : undefined;
+    return latest ? { ...detail, ...latest } : detail;
+  });
 }
 
 function purchaseWorkbenchQuantityLabel(records: Array<Record<string, unknown> | null | undefined>) {
@@ -5511,7 +5585,16 @@ function purchaseWorkbenchWarehouseStatusLabel(
   records: Array<Record<string, unknown> | null | undefined>,
   procurementStatusLabel: string,
 ) {
-  const required = firstPositiveNumber(records, [
+  const detailRecords = records.length > 0 ? [records[0]] : [];
+  const executionRecords = detailRecords.length > 0 ? detailRecords : records;
+  const required = firstPositiveNumber(executionRecords, [
+    "requiredQuantity",
+    "required_quantity",
+    "demandQuantity",
+    "demand_quantity",
+    "quantity",
+    "qty",
+  ]) ?? firstPositiveNumber(records, [
     "requiredQuantity",
     "required_quantity",
     "demandQuantity",
@@ -5519,7 +5602,7 @@ function purchaseWorkbenchWarehouseStatusLabel(
     "quantity",
     "qty",
   ]);
-  const inboundQuantity = firstPositiveNumber(records, PURCHASE_WORKBENCH_INBOUND_QUANTITY_KEYS);
+  const inboundQuantity = firstPositiveNumber(executionRecords, PURCHASE_WORKBENCH_INBOUND_QUANTITY_KEYS);
   if (inboundQuantity !== null && inboundQuantity > 0) {
     if (required !== null && inboundQuantity < required) {
       return `部分入库 ${formatNumber(inboundQuantity)}/${formatNumber(required)}`;
@@ -5527,52 +5610,52 @@ function purchaseWorkbenchWarehouseStatusLabel(
     return `已入库 ${formatNumber(inboundQuantity)}`;
   }
 
-  const inboundStatus = firstCompactText(records, PURCHASE_WORKBENCH_INBOUND_STATUS_KEYS);
+  const inboundStatus = firstCompactText(executionRecords, PURCHASE_WORKBENCH_INBOUND_STATUS_KEYS);
   if (inboundStatus) {
     return normalizedWarehouseStatusText(inboundStatus) ?? inboundStatus;
   }
 
-  const arrivalQuantity = firstPositiveNumber(records, PURCHASE_WORKBENCH_ARRIVAL_QUANTITY_KEYS);
+  const arrivalQuantity = firstPositiveNumber(executionRecords, PURCHASE_WORKBENCH_ARRIVAL_QUANTITY_KEYS);
   if (arrivalQuantity !== null && arrivalQuantity > 0) {
     return "已到货，待入库";
   }
-  const arrivalStatus = firstCompactText(records, PURCHASE_WORKBENCH_ARRIVAL_STATUS_KEYS);
+  const arrivalStatus = firstCompactText(executionRecords, PURCHASE_WORKBENCH_ARRIVAL_STATUS_KEYS);
   if (arrivalStatus) {
     return normalizedWarehouseStatusText(arrivalStatus) ?? arrivalStatus;
   }
 
-  const deliveryQuantity = firstPositiveNumber(records, PURCHASE_WORKBENCH_DELIVERY_QUANTITY_KEYS);
+  const deliveryQuantity = firstPositiveNumber(executionRecords, PURCHASE_WORKBENCH_DELIVERY_QUANTITY_KEYS);
   if (deliveryQuantity !== null && deliveryQuantity > 0) {
     if (required !== null && deliveryQuantity < required) {
       return `部分发货 ${formatNumber(deliveryQuantity)}/${formatNumber(required)}，待到货`;
     }
     return "已发货，待到货";
   }
-  const deliveryStatus = firstCompactText(records, PURCHASE_WORKBENCH_DELIVERY_STATUS_KEYS);
+  const deliveryStatus = firstCompactText(executionRecords, PURCHASE_WORKBENCH_DELIVERY_STATUS_KEYS);
   if (deliveryStatus) {
     return normalizedWarehouseStatusText(deliveryStatus) ?? deliveryStatus;
   }
 
-  const directWarehouseStatus = firstCompactText(records, PURCHASE_WORKBENCH_WAREHOUSE_STATUS_KEYS);
+  const directWarehouseStatus = firstCompactText(executionRecords, PURCHASE_WORKBENCH_WAREHOUSE_STATUS_KEYS);
   if (directWarehouseStatus) {
     return normalizedWarehouseStatusText(directWarehouseStatus) ?? directWarehouseStatus;
   }
 
-  if (hasPurchaseWorkbenchRecordArray(records, ["inbounds", "inboundRecords", "inbound_records"])) {
+  if (hasPurchaseWorkbenchRecordArray(executionRecords, ["inbounds", "inboundRecords", "inbound_records"])) {
     return "有入库记录，待核对明细";
   }
-  if (hasPurchaseWorkbenchRecordArray(records, ["arrivals", "arrivalConfirms", "arrival_confirms"])) {
+  if (hasPurchaseWorkbenchRecordArray(executionRecords, ["arrivals", "arrivalConfirms", "arrival_confirms"])) {
     return "有到货记录，待入库";
   }
   if (
-    hasPurchaseWorkbenchRecordArray(records, [
+    hasPurchaseWorkbenchRecordArray(executionRecords, [
       "shipments",
       "deliveryPlans",
       "delivery_plans",
       "deliveryRecords",
       "delivery_records",
     ]) ||
-    records.some((record) => getRecord(record?.lastShipment) || getRecord(record?.lastDelivery))
+    executionRecords.some((record) => getRecord(record?.lastShipment) || getRecord(record?.lastDelivery))
   ) {
     return "已发货，待到货";
   }
@@ -6329,6 +6412,80 @@ function aggregatePurchaseNode(groups: PurchaseWorkbenchGroup[]) {
   };
 }
 
+function purchaseWorkbenchDetailMergeKey(detail: PurchaseWorkbenchDetail) {
+  const moldNo = detail.moldNo?.trim().toLowerCase() ?? "";
+  const partNo = detail.partNo?.trim().toLowerCase();
+  if (partNo) {
+    return `${partNo}|${moldNo}`;
+  }
+  const specification = detail.specification?.trim().toLowerCase();
+  if (specification && specification !== "-") {
+    return `${specification}|${moldNo}`;
+  }
+  return `${detail.itemName.trim().toLowerCase()}|${moldNo}`;
+}
+
+function purchaseWorkbenchDetailProgressScore(detail: PurchaseWorkbenchDetail) {
+  const deliveredQuantity = getNumberLike(detail.deliveredQuantityLabel) ?? 0;
+  const inboundQuantity = getNumberLike(detail.inboundQuantityLabel) ?? 0;
+  const hasProgressText =
+    !detail.warehouseStatusLabel.includes("未发货") &&
+    !detail.warehouseStatusLabel.includes("未查到发货记录");
+  return deliveredQuantity * 100 + inboundQuantity * 10 + (hasProgressText ? 1 : 0);
+}
+
+function mergePurchaseWorkbenchGroupDetails(
+  left: PurchaseWorkbenchDetail[],
+  right: PurchaseWorkbenchDetail[],
+) {
+  const byKey = new Map<string, PurchaseWorkbenchDetail>();
+  [...left, ...right].forEach((detail, index) => {
+    const key = purchaseWorkbenchDetailMergeKey(detail) || `detail:${index}`;
+    const current = byKey.get(key);
+    if (!current || purchaseWorkbenchDetailProgressScore(detail) > purchaseWorkbenchDetailProgressScore(current)) {
+      byKey.set(key, detail);
+    }
+  });
+  return Array.from(byKey.values());
+}
+
+function purchaseWorkbenchDetailsDeliveredTotal(details: PurchaseWorkbenchDetail[]) {
+  return details.reduce((sum, detail) => sum + (getNumberLike(detail.deliveredQuantityLabel) ?? 0), 0);
+}
+
+function purchaseWorkbenchDetailsTotalQuantity(details: PurchaseWorkbenchDetail[]) {
+  return details.reduce((sum, detail) => sum + (getNumberLike(detail.totalQuantityLabel) ?? 0), 0);
+}
+
+function withMergedPurchaseWorkbenchGroupProgress(
+  group: PurchaseWorkbenchGroup,
+  details: PurchaseWorkbenchDetail[],
+) {
+  const totalQuantity = purchaseWorkbenchDetailsTotalQuantity(details);
+  const totalCount = totalQuantity > 0 ? totalQuantity : Math.max(group.totalCount, details.length);
+  const completedCount = Math.min(totalCount, purchaseWorkbenchDetailsDeliveredTotal(details));
+  const progressPercent = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
+  const nextGroup = {
+    ...group,
+    details,
+    totalCount,
+    completedCount,
+    progressPercent,
+    progressLabel: purchaseProgressLabel(completedCount, totalCount),
+  };
+  return { ...nextGroup, contextLines: purchaseWorkbenchContextLines(nextGroup) };
+}
+
+function mergePurchaseWorkbenchGroups(
+  current: PurchaseWorkbenchGroup,
+  incoming: PurchaseWorkbenchGroup,
+) {
+  const preferred =
+    purchaseStatusRank(incoming.statusTone) >= purchaseStatusRank(current.statusTone) ? incoming : current;
+  const details = mergePurchaseWorkbenchGroupDetails(current.details, incoming.details);
+  return withMergedPurchaseWorkbenchGroupProgress(preferred, details);
+}
+
 function purchaseWorkbenchMaterialTypeTag(group: PurchaseWorkbenchGroup) {
   const label = group.materialTypeLabel;
   if (!label || label === "物料") {
@@ -6383,8 +6540,10 @@ function buildPurchaseWorkbenchSnapshot(input: {
       return;
     }
     const current = groupsByKey.get(key);
-    if (!current || purchaseStatusRank(group.statusTone) >= purchaseStatusRank(current.statusTone)) {
+    if (!current) {
       groupsByKey.set(key, group);
+    } else {
+      groupsByKey.set(key, mergePurchaseWorkbenchGroups(current, group));
     }
   };
   for (const order of input.orders) {
@@ -7769,8 +7928,9 @@ function shouldRenderPurchaseWorkbenchGroup(
 function purchaseWorkbenchOrderDeliveryDetails(order: PurchaseWorkbenchOrderNode) {
   const byId = new Map<string, PurchaseWorkbenchDetail>();
   const pushDetail = (detail: PurchaseWorkbenchDetail) => {
-    const key = `${detail.id}:${detail.itemName}:${detail.specification}`;
-    if (!byId.has(key)) {
+    const key = purchaseWorkbenchDetailMergeKey(detail) || `${detail.id}:${detail.itemName}:${detail.specification}`;
+    const current = byId.get(key);
+    if (!current || purchaseWorkbenchDetailProgressScore(detail) > purchaseWorkbenchDetailProgressScore(current)) {
       byId.set(key, detail);
     }
   };
@@ -7779,7 +7939,7 @@ function purchaseWorkbenchOrderDeliveryDetails(order: PurchaseWorkbenchOrderNode
       pushDetail(detail);
     }
   }
-  if (byId.size > 0 || !order.sourceOrder) {
+  if (!order.sourceOrder) {
     return Array.from(byId.values());
   }
 
@@ -9376,6 +9536,17 @@ export function SessionConversation({
     () => getSupplierResidentOrderTimelineItems(sessionState, events),
     [events, sessionState],
   );
+  const supplierExceptionSubmittedOrderIds = useMemo(() => {
+    const ids = new Set<string>();
+    const collect = (order: ProcurementOrderAssignment | null | undefined) => {
+      if (order?.id && isSupplierExceptionReportedStatus(order.status)) {
+        ids.add(order.id);
+      }
+    };
+    collect(supplierOrderSession);
+    supplierOrderTimelineItems.forEach((item) => collect(item.order));
+    return ids;
+  }, [supplierOrderSession, supplierOrderTimelineItems]);
   const allBuyerQuoteTimelineItems = useMemo(
     () =>
       getBuyerQuoteTimelineItems(sessionState, events).filter(
@@ -10751,6 +10922,10 @@ export function SessionConversation({
     const designImportKey = designImportInteractionIdempotencyKey(interaction);
     const values = getRecord(interaction.values) ?? {};
     const actionType = String(interaction.actionType ?? interaction.id ?? "").trim();
+    const supplierOrderId = getString(values.orderSupplierId);
+    const supplierExceptionSubmitted =
+      actionType === "procurement.supplier_exception.submit" &&
+      Boolean(supplierOrderId && supplierExceptionSubmittedOrderIds.has(supplierOrderId));
     const reusableOpenAction =
       actionType === "scheduling.view.open" ||
       actionType === "scheduling.outsource_modal.open" ||
@@ -10760,6 +10935,7 @@ export function SessionConversation({
       submitted:
         (!reusableOpenAction && submittedInteractionKeys.has(key)) ||
         getBooleanLike(values.submitted) === true ||
+        supplierExceptionSubmitted ||
         Boolean(designImportKey && completedDesignImportKeys.has(designImportKey)),
     };
   }
@@ -13772,16 +13948,7 @@ export function SessionConversation({
         purchaseOrderId: getString(values.purchaseOrderId),
       };
       const result = await reportSupplierOrderException(orderSupplierId, payload);
-      const resultPayload = getRecord(result.payload);
-      const erpCallbackDelivered =
-        getBooleanLike(result.erpCallbackDelivered) ??
-        getBooleanLike(result.erp_callback_delivered) ??
-        getBooleanLike(resultPayload?.erpCallbackDelivered) ??
-        getBooleanLike(resultPayload?.erp_callback_delivered);
-      if (erpCallbackDelivered !== true) {
-        throw new Error("采购异常已在 Agent 本地记录，但未确认同步到 ERP 异常中心，请稍后重试。");
-      }
-      const exceptionId = getString(result.id ?? result.exceptionId ?? resultPayload?.exceptionId);
+      const exceptionId = getString(result.id ?? result.exceptionId ?? getRecord(result.payload)?.exceptionId);
       const widget: MessageWidget = {
         id: `supplier-order-exception-result-${Date.now()}`,
         type: "management.exception_report.result",
@@ -13797,7 +13964,7 @@ export function SessionConversation({
         ],
       };
       appendLocalAssistantMessage("采购异常已提交，已同步到供应商订单异常并等待 ERP 回传处理。", "采购异常上报", [widget]);
-      markInteractionSubmitted(interactionKey);
+      setSubmittedInteractionKeys((current) => new Set(current).add(interactionKey));
       touchSession(sessionId);
     } catch (error) {
       appendLocalAssistantMessage(error instanceof Error ? error.message : "采购异常上报失败。", "采购异常上报");
