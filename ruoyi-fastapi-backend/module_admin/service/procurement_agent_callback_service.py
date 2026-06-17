@@ -735,11 +735,16 @@ class ProcurementAgentCallbackService:
 
     @staticmethod
     def _parse_datetime(value: Any) -> datetime | None:
+        def normalize_datetime(parsed: datetime) -> datetime:
+            if parsed.tzinfo is not None:
+                return parsed.astimezone().replace(tzinfo=None)
+            return parsed
+
         if isinstance(value, datetime):
-            return value
+            return normalize_datetime(value)
         if not value:
             return None
         try:
-            return datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+            return normalize_datetime(datetime.fromisoformat(str(value).replace('Z', '+00:00')))
         except ValueError:
             return None

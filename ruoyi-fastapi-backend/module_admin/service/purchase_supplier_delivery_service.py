@@ -558,7 +558,7 @@ class PurchaseSupplierDeliveryService:
                     )
                     .where(
                         MaterialInboundDetail.order_detail_id.in_(order_detail_ids),
-                        func.coalesce(MaterialInbound.status, 0) != 2,
+                        func.coalesce(MaterialInbound.status, 0) == 1,
                         func.coalesce(MaterialInbound.is_deleted, 0) != 1,
                     )
                     .group_by(MaterialInboundDetail.order_detail_id)

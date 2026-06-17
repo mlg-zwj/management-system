@@ -269,6 +269,12 @@ class ProcurementApiClient:
     def list_supplier_delivery_available_details(self, **params: Any) -> dict[str, Any]:
         return self._request("GET", "/supplier/delivery/available-details", params=_clean(params))
 
+    def list_purchase_supplier_deliveries(self, **params: Any) -> dict[str, Any]:
+        return self._request("GET", "/purchase/supplier-delivery/list", params=_clean(params))
+
+    def get_purchase_supplier_delivery(self, delivery_id: int) -> dict[str, Any]:
+        return self._request("GET", f"/purchase/supplier-delivery/{delivery_id}")
+
     def create_supplier_delivery(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/supplier/delivery", json=payload)
 

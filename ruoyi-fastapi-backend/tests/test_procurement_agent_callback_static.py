@@ -45,6 +45,8 @@ class ProcurementAgentCallbackStaticTestCase(unittest.TestCase):
         self.assertIn('externalOrderId', content)
         self.assertIn('orderSupplierId', content)
         self.assertIn('taskId', content)
+        self.assertIn('normalize_datetime', content)
+        self.assertIn('parsed.astimezone().replace(tzinfo=None)', content)
 
     def test_procurement_ai_adapter_uses_erp_callback_url_and_health_check(self):
         content = (BACKEND_ROOT / 'module_ai' / 'service' / 'procurement_ai_adapter.py').read_text(encoding='utf-8')
@@ -56,6 +58,42 @@ class ProcurementAgentCallbackStaticTestCase(unittest.TestCase):
         self.assertIn('health_check', content)
         self.assertIn("'/health'", content)
         self.assertNotIn('demo://management-system-procurement-callback', content)
+
+    def test_supplier_exception_report_card_uses_persisted_order_status(self):
+        content = (
+            REPO_ROOT
+            / 'ruoyi-fastapi-backend'
+            / 'agent'
+            / 'frontend'
+            / 'src'
+            / 'components'
+            / 'SessionConversation.tsx'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('isSupplierExceptionReportedStatus', content)
+        self.assertIn('"exception_reported"', content)
+        self.assertIn('supplierExceptionSubmittedOrderIds', content)
+        self.assertIn('actionType === "procurement.supplier_exception.submit"', content)
+        self.assertIn('supplierExceptionSubmitted ||', content)
+
+    def test_purchase_workbench_uses_detail_execution_quantities(self):
+        content = (
+            REPO_ROOT
+            / 'ruoyi-fastapi-backend'
+            / 'agent'
+            / 'frontend'
+            / 'src'
+            / 'components'
+            / 'SessionConversation.tsx'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('"supplierDeliveryQuantity"', content)
+        self.assertIn('"supplier_delivery_quantity"', content)
+        self.assertIn('"factoryDeliveryQuantity"', content)
+        self.assertIn('"outsourceDeliveryQuantity"', content)
+        self.assertIn('const executionRecords = detailRecords.length > 0 ? detailRecords : records;', content)
+        self.assertIn('firstPositiveNumber(executionRecords, PURCHASE_WORKBENCH_DELIVERY_QUANTITY_KEYS)', content)
+        self.assertIn('firstCompactText(executionRecords, PURCHASE_WORKBENCH_DELIVERY_STATUS_KEYS)', content)
 
     def test_menu_sql_hides_legacy_ai_chat_model_skill_and_adds_procurement_conversation(self):
         content = (
