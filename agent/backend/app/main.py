@@ -22,6 +22,8 @@ from backend.app.core.tracing import configure_tracing, new_trace_id
 from backend.app.dependencies import get_procurement_order_service
 from backend.app.errors import AppError
 from backend.app.routers import (
+    agent_tasks_router,
+    agent_workflows_router,
     auth_router,
     buyer_procurement_tasks_router,
     debug_procurement_router,
@@ -86,6 +88,8 @@ app.add_middleware(
 app.include_router(auth_router)
 if settings.is_dev:
     app.include_router(debug_procurement_router)
+app.include_router(agent_tasks_router)
+app.include_router(agent_workflows_router)
 app.include_router(external_buyer_procurement_tasks_router)
 app.include_router(external_procurement_router)
 app.include_router(external_role_messages_router)

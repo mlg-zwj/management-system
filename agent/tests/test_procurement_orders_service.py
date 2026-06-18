@@ -93,6 +93,15 @@ class _FakeSession:
         return None
 
 
+class _FakeAgentTaskService:
+    def __init__(self) -> None:
+        self.upserts: list[Any] = []
+
+    async def upsert_task_by_source(self, body: Any, **kwargs: Any) -> Any:
+        self.upserts.append({"body": body, "kwargs": kwargs})
+        return body
+
+
 def _run(awaitable: Any) -> Any:
     return asyncio.run(awaitable)
 
@@ -433,6 +442,63 @@ def test_external_purchase_order_uses_erp_awarded_supplier_only(
     assert assignment["status"] == "published"
     assert assignment["payload"]["deliveryDate"] == "2026-06-17"
     assert assignment["payload"]["candidateSuppliers"][0]["externalSupplierId"] == 202
+
+
+def test_external_purchase_order_upserts_supplier_agent_task_on_create(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    supplier = _supplier(auth_user_id=uuid4())
+    session = _FakeSession(execute_rows=[])
+    agent_tasks = _FakeAgentTaskService()
+
+    async def fake_get_order_by_request_key(
+        _session: _FakeSession,
+        _request_key: str,
+    ) -> None:
+        return None
+
+    async def fake_ensure_supplier_from_external(
+        _session: _FakeSession,
+        _payload: dict[str, Any],
+        *,
+        fallback_index: int,
+    ) -> ProcurementSupplier:
+        return supplier
+
+    monkeypatch.setattr(procurement_orders, "_get_order_by_request_key", fake_get_order_by_request_key)
+    monkeypatch.setattr(
+        procurement_orders,
+        "_ensure_supplier_from_external",
+        fake_ensure_supplier_from_external,
+    )
+
+    service = ProcurementOrderService(
+        session_factory=lambda: session,  # type: ignore[arg-type]
+        agent_tasks=agent_tasks,  # type: ignore[arg-type]
+    )
+    result = _run(
+        service.create_external_procurement_order(
+            {
+                "requestKey": "REQ-AGENT-TASK",
+                "orderType": "purchase",
+                "orderNo": "PO-AGENT-TASK",
+                "details": [{"partName": "part-a", "unitPrice": 88.5, "quantity": 2}],
+                "suppliers": [{"supplierCode": supplier.supplier_code}],
+            }
+        )
+    )
+
+    assignment = result["assignments"][0]
+    assert len(agent_tasks.upserts) == 1
+    task = agent_tasks.upserts[0]["body"]
+    assert agent_tasks.upserts[0]["kwargs"]["event_type"] == "procurement.event.projected"
+    assert task.task_type == "supplier_order_response"
+    assert task.source_biz_type == "procurement_order_supplier"
+    assert task.source_biz_id == assignment["id"]
+    assert task.role_key == "supplier"
+    assert task.assignee_user_id == str(supplier.auth_user_id)
+    assert task.status == "pending"
+    assert task.payload["id"] == assignment["id"]
 
 
 def test_award_projection_preserves_erp_order_and_dispatch_ids(
@@ -906,6 +972,60 @@ def test_supplier_quote_stays_collecting_until_buyer_or_deadline(
     assert "deliveryDays" not in assignment.reply
 
 
+def test_supplier_quote_replies_upsert_same_agent_task_source() -> None:
+    order = _order(
+        payload={"details": [{"name": "part-a", "quantity": 1}], "deliveryDate": "2026-06-20"},
+        quote_expires_at=datetime.now(UTC) + timedelta(hours=1),
+    )
+    assignment = _assignment(
+        order,
+        status="published",
+        requires_price=True,
+        deadline_at=datetime.now(UTC) + timedelta(hours=1),
+    )
+    session = _FakeSession(
+        get_map={
+            (ProcurementOrderSupplier, assignment.id): assignment,
+            (ProcurementPurchaseOrder, order.id): order,
+        }
+    )
+    agent_tasks = _FakeAgentTaskService()
+    service = ProcurementOrderService(
+        session_factory=lambda: session,  # type: ignore[arg-type]
+        agent_tasks=agent_tasks,  # type: ignore[arg-type]
+    )
+
+    _run(
+        service.record_supplier_reply(
+            order_supplier_id=assignment.id,
+            auth_user_id=assignment.supplier_auth_user_id,
+            reply={
+                "accepted": True,
+                "finalConfirmedPrice": 1280.5,
+                "linePrices": [{"detailIndex": 1, "quotedPrice": 1280.5}],
+            },
+        )
+    )
+    _run(
+        service.record_supplier_reply(
+            order_supplier_id=assignment.id,
+            auth_user_id=assignment.supplier_auth_user_id,
+            reply={
+                "accepted": True,
+                "finalConfirmedPrice": 1200,
+                "linePrices": [{"detailIndex": 1, "quotedPrice": 1200}],
+            },
+        )
+    )
+
+    assert [item["body"].source_biz_id for item in agent_tasks.upserts] == [
+        str(assignment.id),
+        str(assignment.id),
+    ]
+    assert agent_tasks.upserts[-1]["body"].status == "waiting_external"
+    assert agent_tasks.upserts[-1]["body"].payload["reply"]["finalConfirmedPrice"] == 1200
+
+
 def test_due_quote_order_with_collected_quotes_auto_submits_to_erp(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1086,7 +1206,11 @@ def test_supplier_acceptance_callback_includes_request_no(
 
     monkeypatch.setattr(procurement_orders, "_assignments_for_order", fake_assignments_for_order)
 
-    service = ProcurementOrderService(session_factory=lambda: session)  # type: ignore[arg-type]
+    agent_tasks = _FakeAgentTaskService()
+    service = ProcurementOrderService(
+        session_factory=lambda: session,  # type: ignore[arg-type]
+        agent_tasks=agent_tasks,  # type: ignore[arg-type]
+    )
     result = _run(
         service.record_supplier_reply(
             order_supplier_id=assignment.id,
@@ -1111,6 +1235,61 @@ def test_supplier_acceptance_callback_includes_request_no(
     assert callback.payload["reply"]["deliveryDate"] == "2026-06-20"
     followup = next(item for item in session.added if isinstance(item, ProcurementFollowupTask))
     assert followup.delivery_date == "2026-06-20"
+    assert len(agent_tasks.upserts) == 1
+    task = agent_tasks.upserts[0]["body"]
+    assert task.source_biz_id == str(assignment.id)
+    assert task.status == "in_progress"
+    assert task.payload["reply"] == {"accepted": True, "deliveryDate": "2026-06-20"}
+
+
+def test_supplier_rejection_upserts_agent_tasks_for_current_and_next(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    order = _order(
+        stage="purchase",
+        status="awaiting_supplier_acceptance",
+        payload={"replyTimeoutMinutes": 7},
+    )
+    current = _assignment(order, status="published", requires_price=False, priority_index=1)
+    next_supplier = _assignment(order, status="queued", requires_price=False, priority_index=2)
+    session = _FakeSession(
+        get_map={
+            (ProcurementOrderSupplier, current.id): current,
+            (ProcurementPurchaseOrder, order.id): order,
+        }
+    )
+
+    async def fake_next_supplier(_session: _FakeSession, _order_id: UUID) -> Any:
+        return next_supplier
+
+    monkeypatch.setattr(procurement_orders, "_next_queued_supplier", fake_next_supplier)
+
+    agent_tasks = _FakeAgentTaskService()
+    service = ProcurementOrderService(
+        session_factory=lambda: session,  # type: ignore[arg-type]
+        agent_tasks=agent_tasks,  # type: ignore[arg-type]
+    )
+    result = _run(
+        service.record_supplier_reply(
+            order_supplier_id=current.id,
+            auth_user_id=current.supplier_auth_user_id,
+            reply={"accepted": False, "remark": "busy"},
+        )
+    )
+
+    assert result is not None
+    assert current.status == "rejected"
+    assert next_supplier.status == "published"
+    assert result["nextAssignment"]["id"] == str(next_supplier.id)
+    assert [item["body"].source_biz_id for item in agent_tasks.upserts] == [
+        str(current.id),
+        str(next_supplier.id),
+    ]
+    assert [item["body"].status for item in agent_tasks.upserts] == ["rejected", "pending"]
+    assert agent_tasks.upserts[0]["body"].payload["reply"] == {
+        "accepted": False,
+        "remark": "busy",
+    }
 
 
 def test_followup_task_uses_order_delivery_when_reply_has_no_delivery(

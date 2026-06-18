@@ -11,12 +11,12 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 
-from backend.app.agent.role_profiles import role_state_payload
 from backend.app.agent.policy import (
     CAPABILITY_PROCUREMENT,
     CAPABILITY_SUPPLIER_REPLY,
     policy_for_role,
 )
+from backend.app.agent.role_profiles import role_state_payload
 from backend.app.auth_db.models import AuthUser
 from backend.app.config.settings import get_settings
 from backend.app.dependencies import (
@@ -29,7 +29,22 @@ from backend.app.dependencies import (
     get_session_state_service,
 )
 from backend.app.events import StandardEvent
-from backend.app.services import EventStore, ProcurementOrderService, SessionStateService, supplier_payload
+from backend.app.modules.procurement import procurement_event_dispatcher
+from backend.app.modules.procurement.core import (
+    ProcurementEventContext,
+    procurement_order_published_event,
+    supplier_exception_reported_event,
+    supplier_order_accepted_event,
+    supplier_order_rejected_event,
+    supplier_order_shipment_recorded_event,
+    supplier_quote_submitted_event,
+)
+from backend.app.services import (
+    EventStore,
+    ProcurementOrderService,
+    SessionStateService,
+    supplier_payload,
+)
 from backend.app.workflow.procurement.client import ProcurementApiClient, ProcurementApiError
 
 router = APIRouter(prefix="/api/procurement", tags=["procurement-orders"])
@@ -204,7 +219,9 @@ async def list_purchase_orders(
     erp_user: Annotated[ErpUserContext | None, Depends(get_current_erp_user_optional)],
 ) -> list[dict[str, Any]]:
     _require_procurement_actor(current_user, erp_user, "当前角色不能查看采购订单。")
-    return await service.list_purchase_orders(erp_token=erp_user.token if erp_user is not None else None)
+    return await service.list_purchase_orders(
+        erp_token=erp_user.token if erp_user is not None else None
+    )
 
 
 @router.post("/purchase-orders/{purchase_order_id}/submit-quotes")
@@ -228,15 +245,11 @@ async def submit_purchase_order_quotes(
     if result is None:
         raise HTTPException(status_code=404, detail="采购订单不存在。")
     for assignment in _published_supplier_assignments(result.get("assignments")):
-        await _notify_supplier_resident_order(
+        await _dispatch_order_published(
             session_state=session_state,
             event_store=event_store,
             assignment=assignment,
-        )
-        await _notify_buyer_supplier_order_published(
-            session_state=session_state,
-            event_store=event_store,
-            assignment=assignment,
+            actor=_actor_payload(current_user, erp_user),
         )
     return result
 
@@ -300,15 +313,11 @@ async def mark_supplier_order_timeouts(
     for item in items:
         next_assignment = item.get("nextAssignment") if isinstance(item, dict) else None
         if isinstance(next_assignment, dict):
-            await _notify_supplier_resident_order(
+            await _dispatch_order_published(
                 session_state=session_state,
                 event_store=event_store,
                 assignment=next_assignment,
-            )
-            await _notify_buyer_supplier_order_published(
-                session_state=session_state,
-                event_store=event_store,
-                assignment=next_assignment,
+                actor=_actor_payload(current_user, None),
             )
     return {"count": len(items), "items": items}
 
@@ -371,35 +380,42 @@ async def reply_supplier_order(
         raise HTTPException(status_code=404, detail="未找到可回复的供应商订单。")
     if erp_action_result is not None:
         result["erpActionResult"] = erp_action_result
-    await _sync_supplier_resident_order(
-        session_state=session_state,
-        auth_user_id=_resident_user_id(current_user, erp_user),
-        order=result,
-        message=_supplier_reply_message(result),
-    )
     if result.get("status") == "quoted":
-        await _notify_buyer_quote_received(
+        await _dispatch_supplier_status_event(
+            supplier_quote_submitted_event(
+                result,
+                source="api.procurement_orders",
+                actor=_actor_payload(current_user, erp_user),
+            ),
             session_state=session_state,
             event_store=event_store,
-            assignment=result,
         )
     elif result.get("status") in {"accepted", "rejected"}:
-        await _notify_buyer_supplier_reply_received(
+        event = (
+            supplier_order_accepted_event(
+                result,
+                source="api.procurement_orders",
+                actor=_actor_payload(current_user, erp_user),
+            )
+            if result.get("status") == "accepted"
+            else supplier_order_rejected_event(
+                result,
+                source="api.procurement_orders",
+                actor=_actor_payload(current_user, erp_user),
+            )
+        )
+        await _dispatch_supplier_status_event(
+            event,
             session_state=session_state,
             event_store=event_store,
-            assignment=result,
         )
     next_assignment = result.get("nextAssignment")
     if isinstance(next_assignment, dict):
-        await _notify_supplier_resident_order(
+        await _dispatch_order_published(
             session_state=session_state,
             event_store=event_store,
             assignment=next_assignment,
-        )
-        await _notify_buyer_supplier_order_published(
-            session_state=session_state,
-            event_store=event_store,
-            assignment=next_assignment,
+            actor=_actor_payload(current_user, erp_user),
         )
     return result
 
@@ -445,17 +461,15 @@ async def report_supplier_order_exception(
             active_only=False,
         )
     if order is not None:
-        await _sync_supplier_resident_order(
-            session_state=session_state,
-            auth_user_id=_resident_user_id(current_user, erp_user),
-            order=order,
-            message=_supplier_exception_message(order, result),
-        )
-        await _notify_buyer_supplier_reply_received(
+        await _dispatch_supplier_status_event(
+            supplier_exception_reported_event(
+                order,
+                exception=result,
+                source="api.procurement_orders",
+                actor=_actor_payload(current_user, erp_user),
+            ),
             session_state=session_state,
             event_store=event_store,
-            assignment=order,
-            exception=result,
         )
     return result
 
@@ -536,12 +550,16 @@ async def create_supplier_order_shipment(
         {
             "logisticsNo": body.logisticsNo,
             "expectedArrivalTime": _erp_datetime_text(body.expectedArrivalTime),
-            "receiveMode": body.receiveMode or first_detail.get("receiveMode") or "company_warehouse",
+            "receiveMode": (
+                body.receiveMode or first_detail.get("receiveMode") or "company_warehouse"
+            ),
             "receiveSiteId": body.receiveSiteId or first_detail.get("receiveSiteId"),
             "receiveSiteName": body.receiveSiteName or first_detail.get("receiveSiteName"),
             "receiveSiteType": body.receiveSiteType or first_detail.get("receiveSiteType"),
             "receiverPartnerId": body.receiverPartnerId or first_detail.get("receiverPartnerId"),
-            "receiverPartnerName": body.receiverPartnerName or first_detail.get("receiverPartnerName"),
+            "receiverPartnerName": (
+                body.receiverPartnerName or first_detail.get("receiverPartnerName")
+            ),
             "receiverAddress": body.receiverAddress or first_detail.get("receiverAddress"),
             "remark": body.remark,
             "detailList": details,
@@ -573,12 +591,6 @@ async def create_supplier_order_shipment(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if updated is None:
         raise HTTPException(status_code=404, detail="发货已提交 ERP，但本地供应商订单未找到。")
-    await _sync_supplier_resident_order(
-        session_state=session_state,
-        auth_user_id=_resident_user_id(None, erp_user),
-        order=updated,
-        message=_supplier_shipment_message(updated, shipment_payload, erp_result),
-    )
     await _notify_warehouse_arrival_pending(
         session_state=session_state,
         event_store=event_store,
@@ -586,18 +598,78 @@ async def create_supplier_order_shipment(
         shipment_payload=shipment_payload,
         erp_result=erp_result,
     )
-    await _notify_buyer_supplier_order_shipment(
+    await _dispatch_supplier_status_event(
+        supplier_order_shipment_recorded_event(
+            updated,
+            shipment_payload=shipment_payload,
+            erp_result=erp_result,
+            source="api.procurement_orders",
+            actor=_actor_payload(None, erp_user),
+        ),
         session_state=session_state,
         event_store=event_store,
-        order=updated,
-        shipment_payload=shipment_payload,
-        erp_result=erp_result,
     )
     return {"order": updated, "erpResult": erp_result}
 
 
 def _clean(payload: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in payload.items() if value not in (None, "")}
+
+
+async def _dispatch_order_published(
+    *,
+    session_state: SessionStateService,
+    event_store: EventStore,
+    assignment: dict[str, Any],
+    actor: dict[str, Any],
+) -> None:
+    event = procurement_order_published_event(
+        assignment,
+        source="api.procurement_orders",
+        actor=actor,
+    )
+    await procurement_event_dispatcher.dispatch(
+        event,
+        ProcurementEventContext(
+            session_state=session_state,
+            event_store=event_store,
+        ),
+    )
+
+
+async def _dispatch_supplier_status_event(
+    event: Any,
+    *,
+    session_state: SessionStateService,
+    event_store: EventStore,
+) -> None:
+    await procurement_event_dispatcher.dispatch(
+        event,
+        ProcurementEventContext(
+            session_state=session_state,
+            event_store=event_store,
+        ),
+    )
+
+
+def _actor_payload(user: AuthUser | None, erp_user: ErpUserContext | None) -> dict[str, Any]:
+    if erp_user is not None:
+        return {
+            "source": "erp",
+            "residentUserId": str(_resident_user_id(user, erp_user)),
+            "userId": str(erp_user.user_id),
+            "roleKey": erp_user.role_resident_key,
+            "roleKeys": list(erp_user.role_keys),
+            "partnerId": erp_user.partner_id_int,
+        }
+    if user is not None:
+        return {
+            "source": "agent",
+            "residentUserId": str(user.id),
+            "userId": str(user.id),
+            "roleKey": user.role,
+        }
+    return {"source": "anonymous"}
 
 
 def _erp_datetime_text(value: str | None) -> str | None:
@@ -630,7 +702,9 @@ def _erp_supplier_client(token: str) -> ProcurementApiClient:
 def _shipment_detail_payload(item: SupplierShipmentDetailBody) -> dict[str, Any]:
     raw = _model_payload(item)
     purchase_order_detail_id = _int_or_none(
-        raw.get("purchaseOrderDetailId") or raw.get("orderDetailId") or raw.get("purchase_order_detail_id")
+        raw.get("purchaseOrderDetailId")
+        or raw.get("orderDetailId")
+        or raw.get("purchase_order_detail_id")
     )
     if purchase_order_detail_id is None:
         raise HTTPException(status_code=400, detail="发货明细缺少采购订单明细 ID。")
@@ -657,7 +731,9 @@ def _erp_rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
 def _shipment_detail_material_keys(order: dict[str, Any]) -> set[str]:
     payload = order.get("payload") if isinstance(order.get("payload"), dict) else {}
     purchase_order = order.get("order") if isinstance(order.get("order"), dict) else {}
-    purchase_payload = purchase_order.get("payload") if isinstance(purchase_order.get("payload"), dict) else {}
+    purchase_payload = (
+        purchase_order.get("payload") if isinstance(purchase_order.get("payload"), dict) else {}
+    )
     keys: set[str] = set()
     for source in (payload, purchase_payload):
         details = source.get("details")
@@ -733,7 +809,9 @@ def _filter_supplier_delivery_rows_for_order(
 def _erp_order_id_from_supplier_order(order: dict[str, Any]) -> int | None:
     purchase_order = order.get("order") if isinstance(order.get("order"), dict) else {}
     payload = order.get("payload") if isinstance(order.get("payload"), dict) else {}
-    erp_payload = purchase_order.get("payload") if isinstance(purchase_order.get("payload"), dict) else {}
+    erp_payload = (
+        purchase_order.get("payload") if isinstance(purchase_order.get("payload"), dict) else {}
+    )
     sources = [
         payload.get("erpOrderId"),
         payload.get("erp_order_id"),
@@ -754,30 +832,6 @@ def _erp_order_id_from_supplier_order(order: dict[str, Any]) -> int | None:
         if parsed is not None:
             return parsed
     return None
-
-
-def _supplier_shipment_message(
-    order: dict[str, Any],
-    shipment_payload: dict[str, Any],
-    erp_result: dict[str, Any],
-) -> str:
-    detail_list = shipment_payload.get("detailList")
-    detail_count = len(detail_list) if isinstance(detail_list, list) else 0
-    quantity = 0.0
-    if isinstance(detail_list, list):
-        for item in detail_list:
-            if isinstance(item, dict):
-                quantity += _float_or_zero(item.get("deliveryQty"))
-    delivery_no = (
-        erp_result.get("deliveryNo")
-        or erp_result.get("delivery_no")
-        or _first_delivery_no(erp_result)
-        or "ERP 发货单"
-    )
-    return (
-        f"已登记发货：{_order_no(order)}，{delivery_no}，"
-        f"{detail_count} 条明细，数量 {quantity:g}。等待仓库到货确认。"
-    )
 
 
 def _first_delivery_no(payload: dict[str, Any]) -> str | None:
@@ -864,7 +918,11 @@ def _warehouse_arrival_notification(
     erp_result: dict[str, Any],
 ) -> dict[str, Any]:
     detail_list = shipment_payload.get("detailList")
-    details = [item for item in detail_list if isinstance(item, dict)] if isinstance(detail_list, list) else []
+    details = (
+        [item for item in detail_list if isinstance(item, dict)]
+        if isinstance(detail_list, list)
+        else []
+    )
     quantity = sum(_float_or_zero(item.get("deliveryQty")) for item in details)
     delivery_no = (
         erp_result.get("deliveryNo")
@@ -953,7 +1011,11 @@ def _list_erp_procurement_suppliers(token: str) -> list[dict[str, Any]]:
     if not base_url:
         raise HTTPException(status_code=503, detail="尚未配置 ERP 地址，不能读取 ERP 供应商列表。")
     try:
-        payload = ProcurementApiClient(base_url, token=token, timeout=20.0).list_procurement_suppliers(limit=500)
+        payload = ProcurementApiClient(
+            base_url,
+            token=token,
+            timeout=20.0,
+        ).list_procurement_suppliers(limit=500)
     except ProcurementApiError as exc:
         raise HTTPException(
             status_code=exc.status_code if exc.status_code in {401, 403} else 502,
@@ -1017,672 +1079,6 @@ def _session_response(snapshot: Any) -> dict[str, Any]:
     }
 
 
-async def _sync_supplier_resident_order(
-    *,
-    session_state: SessionStateService,
-    auth_user_id: UUID,
-    order: dict[str, Any],
-    message: str,
-) -> None:
-    await session_state.ensure_auth_user_identity(auth_user_id)
-    resident = await session_state.ensure_supplier_resident_session(user_id=auth_user_id)
-    state = dict(resident.state)
-    current_orders = [
-        item
-        for item in state.get("supplier_orders", [])
-        if isinstance(item, dict)
-    ]
-    order_id = str(order.get("id"))
-    next_orders = []
-    replaced = False
-    for item in current_orders:
-        if str(item.get("id")) == order_id:
-            next_orders.append(order)
-            replaced = True
-        else:
-            next_orders.append(item)
-    if not replaced:
-        next_orders.insert(0, order)
-
-    messages = [
-        item
-        for item in state.get("messages", [])
-        if isinstance(item, dict)
-    ]
-    messages.append(
-        {
-            "id": str(uuid4()),
-            "role": "assistant",
-            "content": message,
-            "created_at": datetime.now(timezone.utc).isoformat(),
-        }
-    )
-    await session_state.patch_state(
-        resident.id,
-        {
-            "status": "supplier_resident_active",
-            "supplier_orders": next_orders[:50],
-            "messages": messages[-80:],
-        },
-    )
-
-
-async def _notify_buyer_quote_received(
-    *,
-    session_state: SessionStateService,
-    event_store: EventStore,
-    assignment: dict[str, Any],
-) -> None:
-    notification = _buyer_quote_notification(assignment)
-    if notification is None:
-        return
-    for target_user_id in await _buyer_notification_target_user_ids(
-        session_state=session_state,
-        buyer_user_id=notification.get("buyerUserId"),
-    ):
-        await _notify_buyer_quote_received_for_user(
-            session_state=session_state,
-            event_store=event_store,
-            user_id=target_user_id,
-            notification=notification,
-        )
-
-
-async def _buyer_notification_target_user_ids(
-    *,
-    session_state: SessionStateService,
-    buyer_user_id: Any,
-) -> list[UUID]:
-    target_user_ids: list[UUID] = []
-    if buyer_user_id and str(buyer_user_id) != "00000000-0000-0000-0000-000000000000":
-        try:
-            buyer_user = await session_state.ensure_auth_user_identity(UUID(str(buyer_user_id)))
-            target_user_ids.append(buyer_user.id)
-        except ValueError:
-            pass
-    role_owner = await session_state.ensure_role_resident_identity("purchase_user")
-    if role_owner.id not in target_user_ids:
-        target_user_ids.append(role_owner.id)
-    return target_user_ids
-
-
-async def _notify_buyer_supplier_order_published(
-    *,
-    session_state: SessionStateService,
-    event_store: EventStore,
-    assignment: dict[str, Any],
-) -> None:
-    if assignment.get("status") != "published":
-        return
-    notification = _buyer_supplier_order_published_notification(assignment)
-    if notification is None:
-        return
-    for target_user_id in await _buyer_notification_target_user_ids(
-        session_state=session_state,
-        buyer_user_id=notification.get("buyerUserId"),
-    ):
-        await _notify_buyer_supplier_order_for_user(
-            session_state=session_state,
-            event_store=event_store,
-            user_id=target_user_id,
-            assignment=assignment,
-            notification=notification,
-            message_content=_buyer_supplier_order_published_message(notification),
-        )
-
-
-async def _notify_buyer_supplier_order_shipment(
-    *,
-    session_state: SessionStateService,
-    event_store: EventStore,
-    order: dict[str, Any],
-    shipment_payload: dict[str, Any],
-    erp_result: dict[str, Any],
-) -> None:
-    notification = _buyer_supplier_order_shipment_notification(order, shipment_payload, erp_result)
-    if notification is None:
-        return
-    for target_user_id in await _buyer_notification_target_user_ids(
-        session_state=session_state,
-        buyer_user_id=notification.get("buyerUserId"),
-    ):
-        await _notify_buyer_supplier_order_for_user(
-            session_state=session_state,
-            event_store=event_store,
-            user_id=target_user_id,
-            assignment=order,
-            notification=notification,
-            message_content=_buyer_supplier_order_shipment_message(notification),
-        )
-
-
-async def _notify_buyer_supplier_order_for_user(
-    *,
-    session_state: SessionStateService,
-    event_store: EventStore,
-    user_id: UUID,
-    assignment: dict[str, Any],
-    notification: dict[str, Any],
-    message_content: str,
-) -> None:
-    try:
-        order_session = await session_state.ensure_buyer_supplier_order_session(
-            user_id=user_id,
-            assignment=assignment,
-            extra_state=role_state_payload("purchase_user"),
-        )
-    except ValueError:
-        return
-
-    state = dict(order_session.state)
-    current_notifications = [
-        item
-        for item in state.get("buyer_supplier_order_notifications", [])
-        if isinstance(item, dict)
-    ]
-    notification_id = str(notification.get("id") or uuid4())
-    already_recorded = any(str(item.get("id")) == notification_id for item in current_notifications)
-    next_notifications = [
-        item for item in current_notifications if str(item.get("id")) != notification_id
-    ]
-    next_notifications.insert(0, notification)
-
-    messages = [item for item in state.get("messages", []) if isinstance(item, dict)]
-    message = {
-        "id": str(uuid4()),
-        "role": "assistant",
-        "content": message_content,
-        "buyerSupplierOrderNotificationId": notification_id,
-        "created_at": notification.get("eventAt") or datetime.now(timezone.utc).isoformat(),
-    }
-    next_messages = messages if already_recorded else [*messages, message]
-    updated = await session_state.patch_state(
-        order_session.id,
-        {
-            "status": "buyer_supplier_order_active",
-            "supplierOrder": assignment,
-            "buyer_supplier_order_notifications": next_notifications[:100],
-            "messages": next_messages[-100:],
-            "unread": True,
-        },
-    )
-    if not already_recorded:
-        await event_store.publish(
-            StandardEvent(
-                type="message.assistant.created",
-                layer="agent",
-                session_id=str(updated.id),
-                payload=message,
-            )
-        )
-
-    resident = await session_state.ensure_buyer_resident_session(user_id=user_id)
-    await event_store.publish(
-        StandardEvent(
-            type="workflow.buyer.supplier_order_session.updated",
-            layer="agent",
-            session_id=str(resident.id),
-            payload={
-                "session": _buyer_supplier_order_session_summary(updated, notification),
-                "notification": notification,
-            },
-        )
-    )
-
-
-def _buyer_supplier_order_session_summary(
-    snapshot: Any,
-    notification: dict[str, Any],
-) -> dict[str, Any]:
-    return {
-        "sessionId": str(snapshot.id),
-        "title": snapshot.title or "供应商订单跟单",
-        "roleResidentKey": "purchase_user",
-        "conversationKind": "supplier_order",
-        "hasUnread": True,
-        "updatedAt": notification.get("eventAt") or datetime.now(timezone.utc).isoformat(),
-        "orderSupplierId": notification.get("orderSupplierId"),
-        "purchaseOrderId": notification.get("purchaseOrderId"),
-        "orderNo": notification.get("orderNo"),
-        "supplierCode": notification.get("supplierCode"),
-        "supplierName": notification.get("supplierName"),
-    }
-
-
-async def _notify_buyer_quote_received_for_user(
-    *,
-    session_state: SessionStateService,
-    event_store: EventStore,
-    user_id: UUID,
-    notification: dict[str, Any],
-) -> None:
-    resident = await session_state.ensure_buyer_resident_session(user_id=user_id)
-    state = dict(resident.state)
-    current_notifications = [
-        item
-        for item in state.get("buyer_quote_notifications", [])
-        if isinstance(item, dict)
-    ]
-    notification_id = str(notification.get("id"))
-    next_notifications = [
-        item for item in current_notifications if str(item.get("id")) != notification_id
-    ]
-    next_notifications.insert(0, notification)
-
-    message = {
-        "id": str(uuid4()),
-        "role": "assistant",
-        "content": _buyer_quote_message(notification),
-        "buyerQuoteNotificationId": notification_id,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-    }
-    messages = [item for item in state.get("messages", []) if isinstance(item, dict)]
-    messages.append(message)
-    await session_state.patch_state(
-        resident.id,
-        {
-            "status": "buyer_resident_active",
-            "buyer_quote_notifications": next_notifications[:80],
-            "messages": messages[-100:],
-        },
-    )
-    await event_store.publish(
-        StandardEvent(
-            type="message.assistant.created",
-            layer="agent",
-            session_id=str(resident.id),
-            payload=message,
-        )
-    )
-    await event_store.publish(
-        StandardEvent(
-            type="workflow.buyer.quote_received",
-            layer="agent",
-            session_id=str(resident.id),
-            payload={"notification": notification},
-        )
-    )
-
-
-def _buyer_supplier_order_published_notification(assignment: dict[str, Any]) -> dict[str, Any] | None:
-    purchase_order = assignment.get("order") if isinstance(assignment.get("order"), dict) else {}
-    purchase_payload = (
-        purchase_order.get("payload") if isinstance(purchase_order.get("payload"), dict) else {}
-    )
-    assignment_payload = assignment.get("payload") if isinstance(assignment.get("payload"), dict) else {}
-    purchase_order_id = purchase_order.get("id") or assignment.get("purchaseOrderId")
-    order_supplier_id = assignment.get("id")
-    if not purchase_order_id or not order_supplier_id:
-        return None
-    event_at = assignment.get("publishedAt") or datetime.now(timezone.utc).isoformat()
-    return {
-        "id": f"{purchase_order_id}:{order_supplier_id}:published",
-        "kind": "published",
-        "buyerUserId": purchase_order.get("buyerUserId"),
-        "purchaseOrderId": purchase_order_id,
-        "orderSupplierId": order_supplier_id,
-        "orderNo": (
-            assignment_payload.get("orderNo")
-            or purchase_payload.get("orderNo")
-            or purchase_order.get("orderNo")
-        ),
-        "requestNo": (
-            assignment_payload.get("requestNo")
-            or purchase_payload.get("requestNo")
-            or purchase_order.get("requestNo")
-        ),
-        "status": assignment.get("status"),
-        "supplierCode": assignment.get("supplierCode"),
-        "supplierName": assignment.get("supplierName") or "供应商",
-        "eventAt": event_at,
-        "order": purchase_order,
-    }
-
-
-def _buyer_supplier_order_published_message(notification: dict[str, Any]) -> str:
-    supplier_name = notification.get("supplierName") or "供应商"
-    order_no = notification.get("orderNo") or "当前订单"
-    return (
-        f"已创建 {supplier_name} 的订单跟单会话：{order_no}。"
-        "供应商已收到接单信息，当前等待供应商接单回复。"
-    )
-
-
-def _buyer_supplier_order_shipment_notification(
-    order: dict[str, Any],
-    shipment_payload: dict[str, Any],
-    erp_result: dict[str, Any],
-) -> dict[str, Any] | None:
-    purchase_order = order.get("order") if isinstance(order.get("order"), dict) else {}
-    purchase_payload = (
-        purchase_order.get("payload") if isinstance(purchase_order.get("payload"), dict) else {}
-    )
-    assignment_payload = order.get("payload") if isinstance(order.get("payload"), dict) else {}
-    purchase_order_id = purchase_order.get("id") or order.get("purchaseOrderId")
-    order_supplier_id = order.get("id")
-    if not purchase_order_id or not order_supplier_id:
-        return None
-    detail_list = shipment_payload.get("detailList")
-    details = [item for item in detail_list if isinstance(item, dict)] if isinstance(detail_list, list) else []
-    quantity = sum(_float_or_zero(item.get("deliveryQty")) for item in details)
-    delivery_no = (
-        erp_result.get("deliveryNo")
-        or erp_result.get("delivery_no")
-        or _first_delivery_no(erp_result)
-    )
-    delivery_id = (
-        erp_result.get("deliveryId")
-        or erp_result.get("delivery_id")
-        or erp_result.get("id")
-        or _first_delivery_id(erp_result)
-    )
-    event_at = datetime.now(timezone.utc).isoformat()
-    return {
-        "id": f"{purchase_order_id}:{order_supplier_id}:shipment:{delivery_no or delivery_id or event_at}",
-        "kind": "shipment",
-        "buyerUserId": purchase_order.get("buyerUserId"),
-        "purchaseOrderId": purchase_order_id,
-        "orderSupplierId": order_supplier_id,
-        "orderNo": (
-            assignment_payload.get("orderNo")
-            or purchase_payload.get("orderNo")
-            or purchase_order.get("orderNo")
-        ),
-        "requestNo": (
-            assignment_payload.get("requestNo")
-            or purchase_payload.get("requestNo")
-            or purchase_order.get("requestNo")
-        ),
-        "status": order.get("status"),
-        "supplierCode": order.get("supplierCode"),
-        "supplierName": order.get("supplierName") or "供应商",
-        "deliveryNo": delivery_no,
-        "deliveryId": delivery_id,
-        "detailCount": len(details),
-        "quantity": quantity,
-        "logisticsNo": shipment_payload.get("logisticsNo"),
-        "expectedArrivalTime": shipment_payload.get("expectedArrivalTime"),
-        "receiveSiteName": shipment_payload.get("receiveSiteName"),
-        "eventAt": event_at,
-        "order": purchase_order,
-    }
-
-
-def _buyer_supplier_order_shipment_message(notification: dict[str, Any]) -> str:
-    supplier_name = notification.get("supplierName") or "供应商"
-    order_no = notification.get("orderNo") or "当前订单"
-    delivery_no = notification.get("deliveryNo") or "ERP 发货单"
-    detail_count = notification.get("detailCount") or 0
-    quantity = _float_or_zero(notification.get("quantity"))
-    logistics_no = notification.get("logisticsNo")
-    expected = notification.get("expectedArrivalTime")
-    logistics_text = f"，物流/车牌 {logistics_no}" if logistics_no else ""
-    expected_text = f"，预计到货 {expected}" if expected else ""
-    return (
-        f"发货提醒：{supplier_name} 已登记发货 {order_no}，发货单 {delivery_no}，"
-        f"{detail_count} 条明细，数量 {quantity:g}{logistics_text}{expected_text}。"
-        "请持续关注到货和剩余交付进度。"
-    )
-
-
-def _buyer_quote_notification(assignment: dict[str, Any]) -> dict[str, Any] | None:
-    purchase_order = assignment.get("order") if isinstance(assignment.get("order"), dict) else {}
-    purchase_payload = (
-        purchase_order.get("payload") if isinstance(purchase_order.get("payload"), dict) else {}
-    )
-    reply = assignment.get("reply") if isinstance(assignment.get("reply"), dict) else {}
-    details = purchase_payload.get("details")
-    candidate_suppliers = purchase_payload.get("candidateSuppliers")
-    quote_results = purchase_payload.get("quoteResults")
-    quote_result = None
-    if isinstance(quote_results, list):
-        for item in quote_results:
-            if isinstance(item, dict) and str(item.get("orderSupplierId")) == str(assignment.get("id")):
-                quote_result = item
-                break
-    if quote_result is None:
-        quote_result = {
-            "orderSupplierId": assignment.get("id"),
-            "supplierCode": assignment.get("supplierCode"),
-            "supplierName": assignment.get("supplierName"),
-            "finalConfirmedPrice": reply.get("finalConfirmedPrice"),
-            "linePrices": reply.get("linePrices") if isinstance(reply.get("linePrices"), list) else [],
-            "deliveryDate": reply.get("deliveryDate"),
-            "deliveryDays": reply.get("deliveryDays"),
-            "remark": reply.get("remark"),
-            "quotedAt": assignment.get("repliedAt"),
-        }
-    purchase_order_id = purchase_order.get("id") or assignment.get("purchaseOrderId")
-    order_supplier_id = assignment.get("id")
-    if not purchase_order_id or not order_supplier_id:
-        return None
-    quoted_at = quote_result.get("quotedAt") or assignment.get("repliedAt")
-    return {
-        "id": f"{purchase_order_id}:{order_supplier_id}",
-        "buyerUserId": purchase_order.get("buyerUserId"),
-        "purchaseOrderId": purchase_order_id,
-        "orderSupplierId": order_supplier_id,
-        "orderNo": purchase_payload.get("orderNo") or purchase_order.get("orderNo"),
-        "requestNo": purchase_payload.get("requestNo") or purchase_order.get("requestNo"),
-        "status": purchase_order.get("status"),
-        "supplierCode": quote_result.get("supplierCode") or assignment.get("supplierCode"),
-        "supplierName": quote_result.get("supplierName") or assignment.get("supplierName") or "供应商",
-        "detailCount": len(details) if isinstance(details, list) else 0,
-        "supplierCount": len(candidate_suppliers) if isinstance(candidate_suppliers, list) else 0,
-        "quoteCount": len([item for item in quote_results if isinstance(item, dict)])
-        if isinstance(quote_results, list)
-        else 1,
-        "quotedAt": quoted_at,
-        "quoteExpiresAt": purchase_order.get("quoteExpiresAt") or purchase_payload.get("quoteExpiresAt"),
-        "quoteResult": quote_result,
-        "order": purchase_order,
-    }
-
-
-def _buyer_quote_message(notification: dict[str, Any]) -> str:
-    supplier_name = notification.get("supplierName") or "供应商"
-    order_no = notification.get("orderNo") or "当前订单"
-    detail_count = notification.get("detailCount") or 0
-    quoted_at = notification.get("quotedAt") or "未返回时间"
-    return f"{supplier_name} 已提交报价：{order_no}，共 {detail_count} 条明细，提交时间 {quoted_at}。"
-
-
-async def _notify_buyer_supplier_reply_received(
-    *,
-    session_state: SessionStateService,
-    event_store: EventStore,
-    assignment: dict[str, Any],
-    exception: dict[str, Any] | None = None,
-) -> None:
-    notification = _buyer_supplier_reply_notification(assignment, exception=exception)
-    if notification is None:
-        return
-    for target_user_id in await _buyer_notification_target_user_ids(
-        session_state=session_state,
-        buyer_user_id=notification.get("buyerUserId"),
-    ):
-        await _notify_buyer_supplier_reply_received_for_user(
-            session_state=session_state,
-            event_store=event_store,
-            user_id=target_user_id,
-            notification=notification,
-        )
-        await _notify_buyer_supplier_order_for_user(
-            session_state=session_state,
-            event_store=event_store,
-            user_id=target_user_id,
-            assignment=assignment,
-            notification=notification,
-            message_content=_buyer_supplier_reply_message(notification),
-        )
-
-
-async def _notify_buyer_supplier_reply_received_for_user(
-    *,
-    session_state: SessionStateService,
-    event_store: EventStore,
-    user_id: UUID,
-    notification: dict[str, Any],
-) -> None:
-    resident = await session_state.ensure_buyer_resident_session(user_id=user_id)
-    state = dict(resident.state)
-    current_notifications = [
-        item
-        for item in state.get("buyer_supplier_reply_notifications", [])
-        if isinstance(item, dict)
-    ]
-    notification_id = str(notification.get("id"))
-    next_notifications = [
-        item for item in current_notifications if str(item.get("id")) != notification_id
-    ]
-    next_notifications.insert(0, notification)
-
-    message = {
-        "id": str(uuid4()),
-        "role": "assistant",
-        "content": _buyer_supplier_reply_message(notification),
-        "buyerSupplierReplyNotificationId": notification_id,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-    }
-    messages = [item for item in state.get("messages", []) if isinstance(item, dict)]
-    messages.append(message)
-    await session_state.patch_state(
-        resident.id,
-        {
-            "status": "buyer_resident_active",
-            "buyer_supplier_reply_notifications": next_notifications[:80],
-            "messages": messages[-100:],
-        },
-    )
-    await event_store.publish(
-        StandardEvent(
-            type="message.assistant.created",
-            layer="agent",
-            session_id=str(resident.id),
-            payload=message,
-        )
-    )
-    await event_store.publish(
-        StandardEvent(
-            type="workflow.buyer.supplier_reply_received",
-            layer="agent",
-            session_id=str(resident.id),
-            payload={"notification": notification},
-        )
-    )
-
-
-def _buyer_supplier_reply_notification(
-    assignment: dict[str, Any],
-    *,
-    exception: dict[str, Any] | None = None,
-) -> dict[str, Any] | None:
-    purchase_order = assignment.get("order") if isinstance(assignment.get("order"), dict) else {}
-    purchase_payload = (
-        purchase_order.get("payload") if isinstance(purchase_order.get("payload"), dict) else {}
-    )
-    reply = assignment.get("reply") if isinstance(assignment.get("reply"), dict) else {}
-    purchase_order_id = purchase_order.get("id") or assignment.get("purchaseOrderId")
-    order_supplier_id = assignment.get("id")
-    if not purchase_order_id or not order_supplier_id:
-        return None
-
-    status = str(assignment.get("status") or "")
-    notification_kind = "exception" if exception is not None else "reply"
-    event_at = (
-        (exception or {}).get("createdAt")
-        or (exception or {}).get("reportedAt")
-        or assignment.get("repliedAt")
-        or datetime.now(timezone.utc).isoformat()
-    )
-    delivery_date = _first_text(reply, ("deliveryDate", "delivery_date", "expectedDate"))
-    if status == "accepted" and not delivery_date:
-        delivery_date = _first_text(
-            purchase_payload,
-            (
-                "deliveryDate",
-                "delivery_date",
-                "deliveryDueAt",
-                "delivery_due_at",
-                "expectedDate",
-                "expected_date",
-                "requiredDeliveryDate",
-                "required_delivery_date",
-                "delivery_deadline",
-            ),
-        )
-    deadline_date = _first_text(
-        reply,
-        ("deadlineDate", "requiredDeliveryDate", "deliveryDeadline"),
-    ) or _first_text(
-        purchase_payload,
-        (
-            "deliveryDate",
-            "delivery_date",
-            "requiredDeliveryDate",
-            "required_delivery_date",
-            "delivery_deadline",
-            "deadlineAt",
-            "deadline_at",
-        ),
-    )
-    return {
-        "id": f"{purchase_order_id}:{order_supplier_id}:{notification_kind}:{status}:{event_at}",
-        "buyerUserId": purchase_order.get("buyerUserId"),
-        "purchaseOrderId": purchase_order_id,
-        "orderSupplierId": order_supplier_id,
-        "orderNo": purchase_payload.get("orderNo") or purchase_order.get("orderNo"),
-        "requestNo": purchase_payload.get("requestNo") or purchase_order.get("requestNo"),
-        "status": status,
-        "supplierCode": assignment.get("supplierCode"),
-        "supplierName": assignment.get("supplierName") or "供应商",
-        "deliveryDate": delivery_date,
-        "deliveryDays": reply.get("deliveryDays"),
-        "deadlineDate": deadline_date,
-        "onTime": _is_reply_on_time(delivery_date, deadline_date),
-        "reply": reply,
-        "exception": exception,
-        "repliedAt": assignment.get("repliedAt"),
-        "eventAt": event_at,
-        "order": purchase_order,
-    }
-
-
-def _buyer_supplier_reply_message(notification: dict[str, Any]) -> str:
-    supplier_name = notification.get("supplierName") or "供应商"
-    order_no = notification.get("orderNo") or "当前订单"
-    status = notification.get("status")
-    exception = notification.get("exception") if isinstance(notification.get("exception"), dict) else None
-    if exception is not None or status == "exception_reported":
-        reason = _first_text(exception or {}, ("reason", "message", "remark")) or "未填写原因"
-        requested = _first_text(
-            exception or {},
-            ("requestedDeliveryDate", "requested_delivery_date", "expectedDeliveryDate"),
-        )
-        requested_text = f"，建议交期：{requested}" if requested else ""
-        return f"{supplier_name} 已反馈交付异常：{order_no}，原因：{reason}{requested_text}。"
-    if status == "accepted":
-        delivery = notification.get("deliveryDate")
-        if not delivery and notification.get("deliveryDays") is not None:
-            delivery = f"{notification.get('deliveryDays')} 天"
-        deadline = notification.get("deadlineDate")
-        deadline_text = f"，订单交期：{deadline}" if deadline else ""
-        on_time = notification.get("onTime")
-        if on_time is True:
-            conclusion = "可按期交付"
-        elif on_time is False:
-            conclusion = "晚于订单交期"
-        else:
-            conclusion = "已确认可交付"
-        return (
-            f"{supplier_name} 已回复跟单：{order_no}，预计交期：{delivery or '未填写'}"
-            f"{deadline_text}，{conclusion}。"
-        )
-    if status == "rejected":
-        return f"{supplier_name} 已回复跟单：{order_no}，不能按当前订单交付。"
-    return f"{supplier_name} 已回复跟单：{order_no}，状态：{status or '未返回'}。"
-
-
 def _first_text(payload: dict[str, Any], keys: tuple[str, ...]) -> str | None:
     for key in keys:
         value = payload.get(key)
@@ -1694,7 +1090,9 @@ def _first_text(payload: dict[str, Any], keys: tuple[str, ...]) -> str | None:
 def _supplier_reply_erp_payload(order: dict[str, Any], reply: dict[str, Any]) -> dict[str, Any]:
     assignment_payload = order.get("payload") if isinstance(order.get("payload"), dict) else {}
     purchase_order = order.get("order") if isinstance(order.get("order"), dict) else {}
-    order_payload = purchase_order.get("payload") if isinstance(purchase_order.get("payload"), dict) else {}
+    order_payload = (
+        purchase_order.get("payload") if isinstance(purchase_order.get("payload"), dict) else {}
+    )
     dispatch_id = _int_or_none(
         assignment_payload.get("dispatchId")
         or assignment_payload.get("erpDispatchId")
@@ -1869,54 +1267,14 @@ def _supplier_received_message(assignment: dict[str, Any]) -> str:
     if payload.get("requiresPrice") is False:
         priority_text = f"，当前接单优先级第 {priority_index} 位" if priority_index else ""
         return (
-            f"收到新的下单确认：{order_no}，共 {detail_count} 条明细{candidate_text}{priority_text}。"
+            f"收到新的下单确认：{order_no}，共 {detail_count} 条明细"
+            f"{candidate_text}{priority_text}。"
             "请在下方订单卡核对订单交期后确认是否接单。"
         )
     return (
         f"收到新的询价：{order_no}，共 {detail_count} 条明细{candidate_text}。"
         "请在下方订单卡提交报价，交期按订单要求执行。"
     )
-
-
-def _supplier_reply_message(order: dict[str, Any]) -> str:
-    order_no = _order_no(order)
-    reply = order.get("reply") if isinstance(order.get("reply"), dict) else {}
-    payload = order.get("payload") if isinstance(order.get("payload"), dict) else {}
-    purchase_order = order.get("order") if isinstance(order.get("order"), dict) else {}
-    purchase_payload = (
-        purchase_order.get("payload") if isinstance(purchase_order.get("payload"), dict) else {}
-    )
-    supplier_name = order.get("supplierName") or "当前供应商"
-    if order.get("status") == "quoted":
-        price = reply.get("finalConfirmedPrice")
-        price_text = f"，报价：{price}" if price is not None else ""
-        return f"{supplier_name} 已提交报价：{order_no}{price_text}，等待采购员截单或询价截止后统一比价。"
-    if order.get("status") == "submitted_to_erp":
-        price = reply.get("finalConfirmedPrice")
-        price_text = f"，报价：{price}" if price is not None else ""
-        return f"{supplier_name} 已提交报价：{order_no}{price_text}，报价结果已提交 ERP 排序比价。"
-    if order.get("status") == "accepted":
-        delivery = reply.get("deliveryDate")
-        if not delivery and reply.get("deliveryDays") is not None:
-            delivery = f"{reply.get('deliveryDays')} 天"
-        if not delivery:
-            delivery = _first_text(
-                payload,
-                ("deliveryDate", "delivery_date", "deliveryDueAt", "delivery_due_at", "expectedDate", "expected_date"),
-            ) or _first_text(
-                purchase_payload,
-                ("deliveryDate", "delivery_date", "deliveryDueAt", "delivery_due_at", "expectedDate", "expected_date"),
-            )
-        return f"{supplier_name} 已接单：{order_no}，预计交期：{delivery or '未填写'}。"
-    if order.get("status") == "rejected":
-        return f"{supplier_name} 已拒单：{order_no}。"
-    return f"{supplier_name} 已拒单：{order_no}。"
-
-
-def _supplier_exception_message(order: dict[str, Any], exception: dict[str, Any]) -> str:
-    reason = exception.get("reason") or exception.get("payload", {}).get("reason") or "未填写原因"
-    supplier_name = order.get("supplierName") or "当前供应商"
-    return f"{supplier_name} 已提交订单异常：{_order_no(order)}，原因：{reason}。"
 
 
 def _order_no(order: dict[str, Any]) -> str:

@@ -18,9 +18,15 @@ from backend.app.auth_db.session import auth_session_factory
 from backend.app.config.settings import get_settings
 from backend.app.db.session import async_session_factory
 from backend.app.erp_handoff import verify_erp_handoff
-from backend.app.erp_identity import primary_role_resident_key, role_resident_profile, user_can_access_role_resident
+from backend.app.erp_identity import (
+    primary_role_resident_key,
+    role_resident_profile,
+    user_can_access_role_resident,
+)
 from backend.app.events import event_bus
 from backend.app.llm import DeepSeekLLM, LLMAdapter, LocalQwenLLM, MockLLM
+from backend.app.platform.tasks.service import AgentTaskService
+from backend.app.platform.workflows.service import WorkflowService
 from backend.app.services import (
     AIConversationWriter,
     AuditLogWriter,
@@ -156,14 +162,18 @@ def _erp_user_context_from_payload(context: dict[str, Any], *, token: str) -> Er
         scope_type=str(context.get("scopeType") or "buyer"),
         user_id=str(user_id),
         user_name=str(context.get("userName") or user_id),
-        nick_name=str(context.get("nickName")) if context.get("nickName") not in (None, "") else None,
+        nick_name=str(context.get("nickName"))
+        if context.get("nickName") not in (None, "")
+        else None,
         role_keys=tuple(str(item) for item in role_keys if item)
         if isinstance(role_keys, list)
         else (),
         permissions=tuple(str(item) for item in permissions if item)
         if isinstance(permissions, list)
         else (),
-        partner_id=str(context.get("partnerId")) if context.get("partnerId") not in (None, "") else None,
+        partner_id=str(context.get("partnerId"))
+        if context.get("partnerId") not in (None, "")
+        else None,
         partner_name=str(context.get("partnerName"))
         if context.get("partnerName") not in (None, "")
         else None,
@@ -189,9 +199,14 @@ def _merge_erp_handoff_context(
     for key in ("partnerId", "partnerName"):
         if merged.get(key) in (None, "") and handoff_context.get(key) not in (None, ""):
             merged[key] = handoff_context[key]
-    if merged.get("scopeType") in (None, "", "buyer") and handoff_context.get("scopeType") == "supplier":
+    if (
+        merged.get("scopeType") in (None, "", "buyer")
+        and handoff_context.get("scopeType") == "supplier"
+    ):
         merged["scopeType"] = "supplier"
-    if not isinstance(merged.get("roleKeys"), list) and isinstance(handoff_context.get("roleKeys"), list):
+    if not isinstance(merged.get("roleKeys"), list) and isinstance(
+        handoff_context.get("roleKeys"), list
+    ):
         merged["roleKeys"] = handoff_context["roleKeys"]
     return merged
 
@@ -260,12 +275,17 @@ async def get_effective_user(
     raise HTTPException(status_code=401, detail="请先登录")
 
 
+_SESSION_STATE_DEPENDENCY = Depends(get_session_state_service)
+_CURRENT_AUTH_USER_OPTIONAL_DEPENDENCY = Depends(get_current_auth_user_optional)
+_CURRENT_ERP_USER_OPTIONAL_DEPENDENCY = Depends(get_current_erp_user_optional)
+
+
 async def require_session_owner(
     session_id: str,
-    request: Request,
-    session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
-    current_user: Annotated[AuthUser | None, Depends(get_current_auth_user_optional)],
-    erp_user: Annotated[ErpUserContext | None, Depends(get_current_erp_user_optional)],
+    request: Request = None,  # type: ignore[assignment]
+    session_state: SessionStateService = _SESSION_STATE_DEPENDENCY,
+    current_user: AuthUser | None = _CURRENT_AUTH_USER_OPTIONAL_DEPENDENCY,
+    erp_user: ErpUserContext | None = _CURRENT_ERP_USER_OPTIONAL_DEPENDENCY,
 ) -> SessionSnapshot:
     """在路由逻辑执行前加载会话，并拒绝非归属用户访问。"""
 
@@ -310,7 +330,9 @@ async def require_session_owner(
                 current_auth_role=current_user.role,
             ):
                 return snapshot
-        elif await _request_matches_role_resident_fallback(request, role_resident_key):
+        elif request is not None and await _request_matches_role_resident_fallback(
+            request, role_resident_key
+        ):
             return snapshot
     if erp_user is not None and erp_user.is_supplier:
         if _is_supplier_owned_session(snapshot, state, user.id, erp_user):
@@ -379,8 +401,24 @@ def get_procurement_supplier_inquiry_service() -> ProcurementSupplierInquiryServ
 
 
 @lru_cache
+def get_agent_task_service() -> AgentTaskService:
+    return AgentTaskService(async_session_factory)
+
+
+@lru_cache
+def get_workflow_service() -> WorkflowService:
+    return WorkflowService(
+        async_session_factory,
+        agent_tasks=get_agent_task_service(),
+    )
+
+
+@lru_cache
 def get_procurement_order_service() -> ProcurementOrderService:
-    return ProcurementOrderService(async_session_factory)
+    return ProcurementOrderService(
+        async_session_factory,
+        agent_tasks=get_agent_task_service(),
+    )
 
 
 @lru_cache
@@ -391,6 +429,7 @@ def get_buyer_procurement_task_service() -> BuyerProcurementTaskService:
         session_state=get_session_state_service(),
         event_store=get_event_store(),
         procurement_orders=get_procurement_order_service(),
+        agent_tasks=get_agent_task_service(),
     )
 
 

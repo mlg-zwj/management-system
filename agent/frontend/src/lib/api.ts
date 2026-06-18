@@ -455,6 +455,15 @@ export type RoleQueueSummary = {
   }>;
 };
 
+export type SidebarSessionSummary = {
+  sessionId: string;
+  title: string;
+  roleResidentKey?: string | null;
+  conversationKind?: "chat" | "todo" | "supplier_order" | string;
+  hasUnread?: boolean | null;
+  updatedAt?: string | null;
+};
+
 export type ProcurementSupplierInput = {
   externalSupplierId?: number | null;
   supplierCode: string;
@@ -593,6 +602,114 @@ export type StandardEvent = {
   session_id: string;
   error_code: string | null;
   payload: Record<string, unknown>;
+};
+
+export type AgentTaskStatus =
+  | "pending"
+  | "in_progress"
+  | "waiting_external"
+  | "approved"
+  | "rejected"
+  | "done"
+  | "cancelled";
+
+export type AgentTask = {
+  id: string;
+  domain: string;
+  task_type: string;
+  source_system: string;
+  source_biz_type: string | null;
+  source_biz_id: string | null;
+  role_key: string;
+  assignee_user_id: string | null;
+  assignee_partner_id: string | null;
+  status: AgentTaskStatus;
+  priority: number;
+  title: string;
+  summary: string | null;
+  payload: Record<string, unknown>;
+  version: number;
+  correlation_id: string | null;
+  due_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AgentTaskEvent = {
+  id: string;
+  task_id: string;
+  event_type: string;
+  actor_role_key: string | null;
+  actor_user_id: string | null;
+  from_status: AgentTaskStatus | null;
+  to_status: AgentTaskStatus | null;
+  payload: Record<string, unknown>;
+  correlation_id: string | null;
+  created_at: string;
+};
+
+export type AgentTaskListOptions = {
+  domain?: string | null;
+  task_type?: string | null;
+  status?: AgentTaskStatus | null;
+  role_key?: string | null;
+  source_biz_type?: string | null;
+  source_biz_id?: string | null;
+  limit?: number | null;
+  offset?: number | null;
+};
+
+export type AgentTaskEventInput = {
+  event_type: string;
+  actor_role_key?: string | null;
+  actor_user_id?: string | null;
+  from_status?: AgentTaskStatus | null;
+  to_status?: AgentTaskStatus | null;
+  payload?: Record<string, unknown>;
+  correlation_id?: string | null;
+};
+
+export type AgentTaskTransitionInput = {
+  status: AgentTaskStatus;
+  event_type?: string;
+  expected_version?: number | null;
+  actor_role_key?: string | null;
+  actor_user_id?: string | null;
+  payload?: Record<string, unknown>;
+  correlation_id?: string | null;
+};
+
+export type WorkflowStatus = AgentTaskStatus | "failed";
+
+export type WorkflowStepTransitionInput = {
+  status: WorkflowStatus;
+  output_payload?: Record<string, unknown>;
+  error?: Record<string, unknown>;
+  instance_status?: WorkflowStatus | null;
+  current_step_key?: string | null;
+};
+
+export type WorkflowEvent = {
+  id: string;
+  workflow_instance_id: string;
+  workflow_step_id: string | null;
+  event_type: string;
+  actor_role_key: string | null;
+  actor_user_id: string | null;
+  from_status: WorkflowStatus | null;
+  to_status: WorkflowStatus | null;
+  payload: Record<string, unknown>;
+  correlation_id: string | null;
+  created_at: string;
+};
+
+export type WorkflowEventInput = {
+  event_type: string;
+  workflow_step_id?: string | null;
+  from_status?: WorkflowStatus | null;
+  to_status?: WorkflowStatus | null;
+  payload?: Record<string, unknown>;
+  correlation_id?: string | null;
 };
 
 export class ApiError extends Error {
@@ -793,6 +910,15 @@ export async function getRoleQueueSummary(roleKey: string): Promise<RoleQueueSum
   return requestJson<RoleQueueSummary>(`/api/sessions/role-queue/${encodeURIComponent(roleKey)}`, {
     method: "GET",
   });
+}
+
+export async function listSidebarSessionSummaries(roleKey: string): Promise<SidebarSessionSummary[]> {
+  return requestJson<SidebarSessionSummary[]>(
+    `/api/sessions/sidebar-summaries/${encodeURIComponent(roleKey)}`,
+    {
+      method: "GET",
+    },
+  );
 }
 
 export async function updateSessionActiveRole(
@@ -2707,6 +2833,86 @@ export async function listProcurementPurchaseOrders(): Promise<ProcurementPurcha
   return requestJson<ProcurementPurchaseOrder[]>("/api/procurement/purchase-orders", {
     method: "GET",
   });
+}
+
+function agentTaskQuery(options: AgentTaskListOptions = {}): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(options)) {
+    if (value === undefined || value === null || value === "") {
+      continue;
+    }
+    params.set(key, String(value));
+  }
+  const query = params.toString();
+  return query ? `?${query}` : "";
+}
+
+export async function listAgentTasks(options: AgentTaskListOptions = {}): Promise<AgentTask[]> {
+  return requestJson<AgentTask[]>(`/api/tasks${agentTaskQuery(options)}`, {
+    method: "GET",
+  });
+}
+
+export async function getAgentTask(taskId: string): Promise<AgentTask> {
+  return requestJson<AgentTask>(`/api/tasks/${encodeURIComponent(taskId)}`, {
+    method: "GET",
+  });
+}
+
+export async function appendAgentTaskEvent(
+  taskId: string,
+  input: AgentTaskEventInput,
+): Promise<AgentTaskEvent> {
+  return requestJson<AgentTaskEvent>(`/api/tasks/${encodeURIComponent(taskId)}/events`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function transitionAgentTask(
+  taskId: string,
+  input: AgentTaskTransitionInput,
+): Promise<AgentTask> {
+  return requestJson<AgentTask>(`/api/tasks/${encodeURIComponent(taskId)}/transition`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function transitionWorkflowStep(
+  workflowId: string,
+  stepId: string,
+  input: WorkflowStepTransitionInput,
+): Promise<Record<string, unknown>> {
+  return requestJson<Record<string, unknown>>(
+    `/api/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(stepId)}/transition`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  );
+}
+
+export async function appendWorkflowEvent(
+  workflowId: string,
+  input: WorkflowEventInput,
+): Promise<WorkflowEvent> {
+  return requestJson<WorkflowEvent>(
+    `/api/workflows/${encodeURIComponent(workflowId)}/events`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  );
+}
+
+export async function listWorkflowEvents(workflowId: string): Promise<WorkflowEvent[]> {
+  return requestJson<WorkflowEvent[]>(
+    `/api/workflows/${encodeURIComponent(workflowId)}/events`,
+    {
+      method: "GET",
+    },
+  );
 }
 
 export async function submitProcurementQuotesToErp(

@@ -11,6 +11,7 @@ import {
   ClipboardList,
   ChevronLeft,
   ChevronRight,
+  ListChecks,
   MessageCircle,
   MessageSquarePlus,
   MoreHorizontal,
@@ -29,6 +30,7 @@ import {
   ApiError,
   deleteSession as deleteBackendSession,
   getRoleQueueSummary,
+  listSidebarSessionSummaries,
 } from "@/lib/api";
 import { withEmbeddedErpParams } from "@/lib/auth";
 import { t, term } from "@/lib/localization";
@@ -259,6 +261,7 @@ export function AppSidebar() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const sessions = useSessionStore((state) => state.sessions);
+  const addSession = useSessionStore((state) => state.addSession);
   const removeSession = useSessionStore((state) => state.removeSession);
   const syncSessionStatus = useSessionStore((state) => state.syncSessionStatus);
   const toggleSessionPinned = useSessionStore((state) => state.toggleSessionPinned);
@@ -293,6 +296,7 @@ export function AppSidebar() {
   );
   const visibleMenuItems = [
     { entry: "todo" as const, href: todoHref(), label: "待办事项", icon: ClipboardList },
+    { entry: "tasks" as const, href: tasksHref(), label: "任务中心", icon: ListChecks },
     { entry: "new" as const, href: chatEntryHref("new"), label: "新对话", icon: MessageSquarePlus },
   ];
 
@@ -309,6 +313,10 @@ export function AppSidebar() {
 
   function todoHref() {
     return embeddedHref("/todo");
+  }
+
+  function tasksHref() {
+    return embeddedHref("/tasks");
   }
 
   function closeSessionActions() {
@@ -342,6 +350,42 @@ export function AppSidebar() {
   useEffect(() => {
     setHydrated(true);
   }, []);
+
+  useEffect(() => {
+    if (!hydrated || !roleResidentKey) {
+      return;
+    }
+
+    let cancelled = false;
+    listSidebarSessionSummaries(roleResidentKey)
+      .then((summaries) => {
+        if (cancelled) {
+          return;
+        }
+        for (const summary of summaries) {
+          const conversationKind =
+            summary.conversationKind === "todo" || summary.conversationKind === "supplier_order"
+              ? summary.conversationKind
+              : "chat";
+          addSession({
+            sessionId: summary.sessionId,
+            title: summary.title || "会话",
+            roleResidentKey: summary.roleResidentKey ?? null,
+            conversationKind,
+            hasUnread: summary.sessionId === activeSessionId ? false : summary.hasUnread === true,
+            updatedAt: summary.updatedAt ?? null,
+            activate: false,
+          });
+        }
+      })
+      .catch(() => {
+        // 预加载失败不阻断侧边栏；进入会话后仍会通过事件回放同步。
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSessionId, addSession, hydrated, roleResidentKey]);
 
   useEffect(() => {
     if (!hydrated || !roleResidentKey) {
@@ -461,6 +505,8 @@ export function AppSidebar() {
           const active =
             item.entry === "todo"
               ? pathname === "/todo" || (pathname === "/chat" && currentChatEntry === item.entry) || activeSessionIsTodo
+              : item.entry === "tasks"
+                ? pathname === "/tasks"
               : pathname === "/chat" &&
                 (currentChatEntry === item.entry || (!currentChatEntry && item.entry === "new"));
           return (

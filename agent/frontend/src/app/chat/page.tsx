@@ -874,15 +874,17 @@ export default function ChatPage() {
       }
 
       const resident = await ensureRoleResidentSession(activeRoleResident.key);
+      const roleContextTitle = roleLongTermTitle(activeRoleResident);
       setSessionId(resident.session_id);
       addSession({
-        sessionId: session.session_id,
-        title: createSessionTitle({ userInput: `上传模具 ZIP：${file.name}`, backendTitle: session.title }, settings),
+        sessionId: resident.session_id,
+        title: createSessionTitle({ userInput: `上传模具 ZIP：${file.name}`, backendTitle: resident.title }, settings),
         roleResidentKey: activeRoleResident.key,
         conversationKind: "chat",
+        updatedAt: sessionSummaryUpdatedAt(resident),
       });
-      await importProductionMoldZip(session.session_id, file);
-      router.push(roleResidentSessionPath(session.session_id, {
+      await importProductionMoldZip(resident.session_id, file);
+      router.push(roleResidentSessionPath(resident.session_id, {
         key: activeRoleResident.key,
         label: activeRoleResident.label,
         title: roleContextTitle ?? activeRoleResident.title,

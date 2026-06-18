@@ -129,18 +129,24 @@ def test_supplier_reply_payload_prefers_projected_erp_order_id() -> None:
     assert payload["projectionOrderSupplierId"] == "assignment-1"
 
 
-async def _noop(*_args: Any, **_kwargs: Any) -> None:
-    return None
+class _FakeProcurementEventDispatcher:
+    async def dispatch(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
 
 
 @pytest.mark.anyio
-async def test_supplier_reply_calls_erp_before_agent_projection(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_supplier_reply_calls_erp_before_agent_projection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     events: list[str] = []
     service = _FakeSupplierReplyService(_supplier_order(), events)
     erp_client = _FakeErpSupplierClient(events)
     monkeypatch.setattr(procurement_router, "_erp_supplier_client", lambda _token: erp_client)
-    monkeypatch.setattr(procurement_router, "_sync_supplier_resident_order", _noop)
-    monkeypatch.setattr(procurement_router, "_notify_buyer_supplier_reply_received", _noop)
+    monkeypatch.setattr(
+        procurement_router,
+        "procurement_event_dispatcher",
+        _FakeProcurementEventDispatcher(),
+    )
 
     result = await procurement_router.reply_supplier_order(
         "assignment-1",

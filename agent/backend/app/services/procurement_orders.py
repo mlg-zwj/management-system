@@ -30,6 +30,18 @@ from backend.app.db.models import (
     ProcurementPurchaseOrder,
     ProcurementSupplier,
 )
+from backend.app.modules.procurement import procurement_event_dispatcher
+from backend.app.modules.procurement.core import (
+    ProcurementEventContext,
+    procurement_order_published_event,
+    supplier_exception_reported_event,
+    supplier_order_accepted_event,
+    supplier_order_rejected_event,
+    supplier_order_shipment_recorded_event,
+    supplier_quote_submitted_event,
+    supplier_reply_timed_out_event,
+)
+from backend.app.platform.tasks.service import AgentTaskService
 from backend.app.workflow.procurement.client import ProcurementApiClient, ProcurementApiError
 
 UTC = timezone.utc
@@ -67,6 +79,7 @@ class ProcurementOrderService:
     """管理本系统内的供应商主表与采购单发布记录。"""
 
     session_factory: Callable[[], AsyncSession]
+    agent_tasks: AgentTaskService | None = None
 
     async def list_suppliers(self) -> list[ProcurementSupplier]:
         async with self.session_factory() as session:
@@ -289,11 +302,13 @@ class ProcurementOrderService:
             for assignment in assignments:
                 await session.refresh(assignment)
 
-        return {
+        result = {
             "created": True,
             "order": purchase_order_payload(order),
             "assignments": [order_supplier_payload(item, order) for item in assignments],
         }
+        await self._upsert_supplier_agent_tasks(result["assignments"])
+        return result
 
     async def award_external_procurement_order(
         self,
@@ -338,9 +353,13 @@ class ProcurementOrderService:
             assignments = await _assignments_for_order(session, order.id)
             assignments_by_supplier_id = {item.supplier_id: item for item in assignments}
             selected_ids = {supplier.id for supplier in suppliers}
+            changed_assignments: list[ProcurementOrderSupplier] = []
+            changed_assignment_ids: set[UUID] = set()
             for assignment in assignments:
                 if assignment.supplier_id not in selected_ids:
                     _close_assignment(assignment, now=now, reason="not_awarded_by_erp")
+                    changed_assignments.append(assignment)
+                    changed_assignment_ids.add(assignment.id)
 
             awarded_assignments: list[ProcurementOrderSupplier] = []
             for index, supplier in enumerate(suppliers, start=1):
@@ -380,6 +399,9 @@ class ProcurementOrderService:
                 assignment.closed_at = None if status == "published" else now
                 assignment.closed_reason = None if status == "published" else "not_awarded_by_erp"
                 awarded_assignments.append(assignment)
+                if assignment.id not in changed_assignment_ids:
+                    changed_assignments.append(assignment)
+                    changed_assignment_ids.add(assignment.id)
 
             erp_award_identity = _erp_award_identity_payload(payload)
             order.business_stage = "purchase"
@@ -409,14 +431,19 @@ class ProcurementOrderService:
             }
             await session.commit()
             await session.refresh(order)
-            for assignment in awarded_assignments:
+            for assignment in changed_assignments:
                 await session.refresh(assignment)
-            return {
+            result = {
                 "order": purchase_order_payload(order),
                 "assignments": [
                     order_supplier_payload(item, order) for item in awarded_assignments
                 ],
             }
+            supplier_task_payloads = [
+                order_supplier_payload(item, order) for item in changed_assignments
+            ]
+        await self._upsert_supplier_agent_tasks(supplier_task_payloads)
+        return result
 
     async def publish_purchase_order_from_file(
         self,
@@ -1108,7 +1135,21 @@ class ProcurementOrderService:
             if next_assignment is not None:
                 await session.refresh(next_assignment)
                 result["nextAssignment"] = order_supplier_payload(next_assignment, order)
-            return result
+            supplier_task_payloads = [result]
+            if isinstance(result.get("nextAssignment"), dict):
+                supplier_task_payloads.append(result["nextAssignment"])
+        await self._upsert_supplier_agent_tasks(supplier_task_payloads)
+        return result
+
+    async def _upsert_supplier_agent_tasks(self, assignments: list[dict[str, Any]]) -> None:
+        if self.agent_tasks is None:
+            return
+        for assignment in assignments:
+            event = _supplier_task_projection_event(assignment)
+            await procurement_event_dispatcher.dispatch(
+                event,
+                ProcurementEventContext(agent_tasks=self.agent_tasks),
+            )
 
     async def mark_priced_order_timeouts(
         self,
@@ -1128,6 +1169,7 @@ class ProcurementOrderService:
         supplier_code: str | None = None,
         payload: dict[str, Any],
     ) -> dict[str, Any] | None:
+        supplier_task_payload: dict[str, Any] | None = None
         async with self.session_factory() as session:
             assignment = await session.get(
                 ProcurementOrderSupplier,
@@ -1168,6 +1210,14 @@ class ProcurementOrderService:
             await session.flush()
             exception_payload["exceptionId"] = str(exception.id)
             exception.payload = dict(exception_payload)
+            assignment_payload = _dict(assignment.payload)
+            exceptions = _list_dicts(assignment_payload.get("exceptions"))
+            exceptions.insert(0, dict(exception_payload))
+            assignment.payload = {
+                **assignment_payload,
+                "latestException": dict(exception_payload),
+                "exceptions": exceptions[:50],
+            }
             if order is not None:
                 settings = get_settings()
                 await _queue_callback(
@@ -1188,7 +1238,14 @@ class ProcurementOrderService:
                 )
             await session.commit()
             await session.refresh(exception)
-            return order_exception_payload(exception)
+            await session.refresh(assignment)
+            if order is not None:
+                await session.refresh(order)
+                supplier_task_payload = order_supplier_payload(assignment, order)
+            result = order_exception_payload(exception)
+        if supplier_task_payload is not None:
+            await self._upsert_supplier_agent_tasks([supplier_task_payload])
+        return result
 
     async def record_supplier_shipment(
         self,
@@ -1199,6 +1256,7 @@ class ProcurementOrderService:
         supplier_code: str | None = None,
         shipment: dict[str, Any],
     ) -> dict[str, Any] | None:
+        result: dict[str, Any] | None = None
         async with self.session_factory() as session:
             assignment = await session.get(
                 ProcurementOrderSupplier,
@@ -1224,6 +1282,7 @@ class ProcurementOrderService:
             shipment_payload = {**shipment, "recordedAt": now.isoformat()}
             shipments = _list_dicts(payload.get("shipments"))
             shipments.insert(0, shipment_payload)
+            assignment.status = "delivery_created"
             assignment.payload = {
                 **payload,
                 "shipments": shipments[:50],
@@ -1247,7 +1306,10 @@ class ProcurementOrderService:
             await session.commit()
             await session.refresh(assignment)
             await session.refresh(order)
-            return order_supplier_payload(assignment, order)
+            result = order_supplier_payload(assignment, order)
+        if result is not None:
+            await self._upsert_supplier_agent_tasks([result])
+        return result
 
     async def _select_suppliers(
         self,
@@ -2606,6 +2668,14 @@ async def _apply_backend_decision_request_to_order(
         else None,
         "updatedAt": now.isoformat(),
     }
+    if event_type == "supplier_reply_timeout":
+        assignment.status = "supplier_timeout_pending_backend_decision"
+    assignment.replied_at = now
+    assignment.payload = {
+        **_dict(assignment.payload),
+        "closedReason": event_type,
+        "backendDecision": dict(payload["backendDecision"]),
+    }
     await _queue_callback(
         session,
         event_type=event_type,
@@ -3850,6 +3920,29 @@ def _str_or_none(value: Any) -> str | None:
     if value in (None, ""):
         return None
     return str(value).strip()
+
+
+def _supplier_task_projection_event(assignment: dict[str, Any]) -> Any:
+    status = str(assignment.get("status") or "").strip().lower()
+    if status == "published":
+        return procurement_order_published_event(assignment, source="service.procurement_orders")
+    if status in {"quoted", "submitted_to_erp"}:
+        return supplier_quote_submitted_event(assignment, source="service.procurement_orders")
+    if status == "accepted":
+        return supplier_order_accepted_event(assignment, source="service.procurement_orders")
+    if status == "rejected":
+        return supplier_order_rejected_event(assignment, source="service.procurement_orders")
+    if status in {"supplier_timeout_pending_backend_decision", "timeout_pending_backend_decision"}:
+        return supplier_reply_timed_out_event(assignment, source="service.procurement_orders")
+    if status == "exception_reported":
+        return supplier_exception_reported_event(assignment, source="service.procurement_orders")
+    if status == "delivery_created":
+        return supplier_order_shipment_recorded_event(
+            assignment,
+            shipment_payload=_dict(assignment.get("payload")).get("lastShipment"),
+            source="service.procurement_orders",
+        )
+    return procurement_order_published_event(assignment, source="service.procurement_orders")
 
 
 def _uuid_or_none(value: Any) -> UUID | None:

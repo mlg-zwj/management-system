@@ -16,6 +16,9 @@ from backend.app.auth_db.models import AuthUser
 from backend.app.config.settings import Settings, get_settings
 from backend.app.db.models.user import User
 from backend.app.events import StandardEvent
+from backend.app.platform.tasks.adapters.procurement import buyer_procurement_task_to_agent_task
+from backend.app.platform.tasks.schemas import AgentTaskCreate
+from backend.app.platform.tasks.service import AgentTaskService
 from backend.app.services.event_store import EventStore
 from backend.app.services.procurement_orders import (
     PRICED_REPLY_TIMEOUT_MINUTES,
@@ -39,6 +42,7 @@ class BuyerProcurementTaskService:
         session_state: SessionStateService,
         event_store: EventStore,
         procurement_orders: ProcurementOrderService,
+        agent_tasks: AgentTaskService | None = None,
         erp_client_factory: Callable[[str, str, float], Any] | None = None,
     ) -> None:
         self._session_factory = session_factory
@@ -46,6 +50,7 @@ class BuyerProcurementTaskService:
         self._session_state = session_state
         self._event_store = event_store
         self._procurement_orders = procurement_orders
+        self._agent_tasks = agent_tasks
         self._erp_client_factory = erp_client_factory or (
             lambda base_url, token, timeout: ProcurementApiClient(
                 base_url,
@@ -113,6 +118,7 @@ class BuyerProcurementTaskService:
             task,
             announce=existing_record is None,
         )
+        await self._upsert_unified_task_projection(task)
         return {
             "task": task,
             "session": {
@@ -928,6 +934,30 @@ class BuyerProcurementTaskService:
             )
         )
         return updated
+
+    async def _upsert_unified_task_projection(self, task: dict[str, Any]) -> None:
+        if self._agent_tasks is None:
+            return
+        projection = buyer_procurement_task_to_agent_task(task)
+        await self._agent_tasks.upsert_task_by_source(
+            AgentTaskCreate(
+                domain=projection.domain,
+                task_type=projection.task_type,
+                source_system=projection.source_system,
+                source_biz_type=projection.source_biz_type,
+                source_biz_id=projection.source_biz_id,
+                role_key=projection.role_key,
+                assignee_user_id=projection.assignee_user_id,
+                assignee_partner_id=projection.assignee_partner_id,
+                status=projection.status,
+                priority=projection.priority,
+                title=projection.title,
+                summary=projection.summary,
+                payload=projection.payload,
+                correlation_id=projection.correlation_id,
+                due_at=projection.due_at,
+            )
+        )
 
 
 def _default_split_groups(payload: dict[str, Any]) -> list[dict[str, Any]]:

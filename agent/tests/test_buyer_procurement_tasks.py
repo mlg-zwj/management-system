@@ -101,6 +101,15 @@ class _FakeProcurementOrders:
         }
 
 
+class _FakeAgentTasks:
+    def __init__(self) -> None:
+        self.upserts: list[Any] = []
+
+    async def upsert_task_by_source(self, body: Any) -> Any:
+        self.upserts.append(body)
+        return body
+
+
 class _FakeErpClient:
     def __init__(self) -> None:
         self.split_detail_request_id: int | None = None
@@ -369,6 +378,7 @@ def _service(
     event_store: _FakeEventStore,
     *,
     procurement_orders: _FakeProcurementOrders | None = None,
+    agent_tasks: _FakeAgentTasks | None = None,
     erp_client: _FakeErpClient | None = None,
 ) -> BuyerProcurementTaskService:
     procurement_orders = procurement_orders or _FakeProcurementOrders()
@@ -379,6 +389,7 @@ def _service(
         session_state=session_state,  # type: ignore[arg-type]
         event_store=event_store,  # type: ignore[arg-type]
         procurement_orders=procurement_orders,  # type: ignore[arg-type]
+        agent_tasks=agent_tasks,  # type: ignore[arg-type]
         erp_client_factory=lambda _base_url, _token, _timeout: erp_client,
     )
 
@@ -583,7 +594,8 @@ async def test_refresh_split_detail_repairs_existing_default_group_task() -> Non
 async def test_create_from_external_payload_is_idempotent_by_request_key() -> None:
     session_state = _FakeSessionState()
     event_store = _FakeEventStore()
-    service = _service(session_state, event_store)
+    agent_tasks = _FakeAgentTasks()
+    service = _service(session_state, event_store, agent_tasks=agent_tasks)
     settings = Settings(ENV="dev")
     payload = {
         "requestKey": "purchase-approved:PR-1",
@@ -609,6 +621,13 @@ async def test_create_from_external_payload_is_idempotent_by_request_key() -> No
         "workflow.buyer.procurement_intake_received",
         "workflow.buyer.procurement_task_updated",
     ]
+    assert len(agent_tasks.upserts) == 2
+    assert agent_tasks.upserts[0].domain == "procurement"
+    assert agent_tasks.upserts[0].task_type == "procurement_intake"
+    assert agent_tasks.upserts[0].role_key == "purchase_user"
+    assert agent_tasks.upserts[0].source_biz_id == "purchase-approved:PR-1"
+    assert agent_tasks.upserts[1].source_biz_id == "purchase-approved:PR-1"
+    assert agent_tasks.upserts[1].payload["details"][0]["quantity"] == 2
 
 
 @pytest.mark.anyio

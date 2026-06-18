@@ -26,5 +26,15 @@ export function sessionSummaryUpdatedAt(session: SessionResponse) {
       latestMessageTime = candidate;
     }
   }
-  return latestMessageTime?.text ?? validTime(session.createdAt)?.text ?? validTime(session.updatedAt)?.text ?? null;
+  const sessionTimeSource = session as SessionResponse & Record<string, unknown>;
+  return (
+    latestMessageTime?.text ??
+    validTime(
+      sessionTimeSource.updatedAt ??
+        sessionTimeSource.updated_at ??
+        sessionTimeSource.createdAt ??
+        sessionTimeSource.created_at,
+    )?.text ??
+    null
+  );
 }

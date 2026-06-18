@@ -295,6 +295,19 @@ function Test-ErpFrontendDevAppHealthy {
     }
 }
 
+function Test-AgentFrontendDevAppHealthy {
+    param([int]$Port, [string]$BasePath)
+    $normalizedBasePath = $BasePath.Trim().TrimEnd('/')
+    $path = if ([string]::IsNullOrWhiteSpace($normalizedBasePath)) { '/chat' } else { "$normalizedBasePath/chat" }
+    try {
+        $response = Invoke-WebRequest -Uri "http://127.0.0.1:$Port$path" -UseBasicParsing -TimeoutSec 5
+        return [int]$response.StatusCode -ge 200 -and [int]$response.StatusCode -lt 400
+    }
+    catch {
+        return $false
+    }
+}
+
 function Test-TcpPort {
     param([string]$HostName, [int]$Port)
     $client = [System.Net.Sockets.TcpClient]::new()
@@ -606,6 +619,11 @@ function Start-AgentApp {
     $frontendEnv['NEXT_ALLOWED_DEV_ORIGINS'] = (@('localhost', '127.0.0.1', $ResolvedLanHost) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) -join ','
 
     Assert-AppPortAvailableOrManaged -Name 'Agent frontend' -Port $CaiGouFrontendPort
+    if ((Test-PortListening -Port $CaiGouFrontendPort) -and -not (Test-AgentFrontendDevAppHealthy -Port $CaiGouFrontendPort -BasePath $AgentWebBasePath)) {
+        Write-Host "Agent frontend is listening but not serving $AgentWebBasePath; restarting with NEXT_PUBLIC_BASE_PATH..."
+        Stop-RepoProcessesListeningOnPort -Port $CaiGouFrontendPort -Name 'Agent frontend'
+        Start-Sleep -Seconds 1
+    }
     if (-not (Test-PortListening -Port $CaiGouFrontendPort)) {
         Start-HiddenProcess `
             -Name 'agent-frontend' `
@@ -618,8 +636,7 @@ function Start-AgentApp {
     Wait-HttpAny `
         -Name 'Agent frontend' `
         -Urls @(
-            "http://127.0.0.1:$CaiGouFrontendPort$AgentWebBasePath/chat",
-            "http://127.0.0.1:$CaiGouFrontendPort/chat"
+            "http://127.0.0.1:$CaiGouFrontendPort$AgentWebBasePath/chat"
         ) `
         -TimeoutSec 90
 }

@@ -1,3 +1,5 @@
+from backend.app.platform.tasks.router import router as agent_tasks_router
+from backend.app.platform.workflows.router import router as agent_workflows_router
 from backend.app.routers.auth import router as auth_router
 from backend.app.routers.buyer_procurement_tasks import (
     external_router as external_buyer_procurement_tasks_router,
@@ -16,6 +18,8 @@ from backend.app.routers.sse import router as sse_router
 from backend.app.routers.supplier_inquiries import router as supplier_inquiries_router
 
 __all__ = [
+    "agent_tasks_router",
+    "agent_workflows_router",
     "auth_router",
     "buyer_procurement_tasks_router",
     "debug_procurement_router",

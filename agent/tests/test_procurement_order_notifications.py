@@ -8,10 +8,14 @@ import pytest
 
 import backend.app.agent.service as agent_service_module
 from backend.app.agent.service import AgentService
-from backend.app.routers.procurement_orders import (
+from backend.app.modules.procurement.core import (
+    ProcurementEventContext,
+    supplier_order_accepted_event,
+)
+from backend.app.modules.procurement.handlers.buyer_notifications import (
     _buyer_supplier_reply_message,
     _buyer_supplier_reply_notification,
-    _notify_buyer_supplier_reply_received,
+    handle_supplier_reply_received,
 )
 from backend.app.services.session_state import SessionSnapshot
 
@@ -211,10 +215,12 @@ async def test_supplier_acceptance_notifies_buyer_resident() -> None:
     event_store = _FakeEventStore()
     assignment = _accepted_assignment(str(session_state.owner.id))
 
-    await _notify_buyer_supplier_reply_received(
-        session_state=session_state,
-        event_store=event_store,
-        assignment=assignment,
+    await handle_supplier_reply_received(
+        supplier_order_accepted_event(assignment),
+        ProcurementEventContext(
+            session_state=session_state,
+            event_store=event_store,
+        ),
     )
 
     notifications = session_state.snapshot.state["buyer_supplier_reply_notifications"]
@@ -257,7 +263,9 @@ def test_supplier_exception_message_includes_reason_and_requested_delivery() -> 
 
 
 @pytest.mark.anyio
-async def test_buyer_followup_creates_supplier_order_session(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_buyer_followup_creates_supplier_order_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     assignment = _accepted_assignment(str(uuid4()))
     assignment["supplierAuthUserId"] = str(uuid4())
     session_state = _FakeSupplierFollowupSessionState(assignment)
@@ -277,7 +285,11 @@ async def test_buyer_followup_creates_supplier_order_session(monkeypatch: pytest
             assert active_only is True
             return assignment
 
-    monkeypatch.setattr(agent_service_module, "ProcurementOrderService", FakeProcurementOrderService)
+    monkeypatch.setattr(
+        agent_service_module,
+        "ProcurementOrderService",
+        FakeProcurementOrderService,
+    )
     service = AgentService(session_state=session_state, event_bus=event_bus)
 
     await service._notify_supplier_followup_request(

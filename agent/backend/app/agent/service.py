@@ -1925,6 +1925,85 @@ class AgentService:
             widgets=self._account_permission_widgets(result),
         )
 
+    def _account_permission_context(self, snapshot: SessionSnapshot | None) -> dict[str, Any]:
+        if snapshot is None:
+            return {}
+        context = snapshot.state.get(ACCOUNT_PERMISSION_CONTEXT_STATE_KEY)
+        return context if isinstance(context, dict) else {}
+
+    def _account_permission_pending_change(self, result: dict[str, Any]) -> dict[str, Any]:
+        pending = result.get("pendingChange")
+        if not isinstance(pending, dict):
+            return {}
+        normalized = {**pending}
+        if not str(normalized.get("changeId") or "").strip():
+            normalized["changeId"] = f"account-permission:{self._stable_hash(normalized)}"
+        return normalized
+
+    async def _patch_account_permission_context(
+        self,
+        snapshot: SessionSnapshot,
+        pending_change: dict[str, Any],
+    ) -> SessionSnapshot:
+        next_context = {
+            **self._account_permission_context(snapshot),
+            "pendingChange": pending_change,
+            "updatedAt": datetime.now(UTC).isoformat(),
+        }
+        patched_snapshot = await self.session_state.patch_state(
+            str(snapshot.id),
+            {ACCOUNT_PERMISSION_CONTEXT_STATE_KEY: next_context},
+        )
+        if isinstance(patched_snapshot, SessionSnapshot):
+            return patched_snapshot
+        return SessionSnapshot(
+            id=snapshot.id,
+            user_id=snapshot.user_id,
+            title=snapshot.title,
+            state={**snapshot.state, ACCOUNT_PERMISSION_CONTEXT_STATE_KEY: next_context},
+        )
+
+    def _account_permission_interaction(self, pending_change: dict[str, Any]) -> dict[str, Any]:
+        change_id = str(pending_change.get("changeId") or "").strip()
+        return {
+            "id": f"account-permission-apply:{change_id or self._stable_hash(pending_change)}",
+            "type": "approval",
+            "title": "确认账户权限变更",
+            "message": f"确认后会写入 ERP。{self._account_permission_change_summary(pending_change)}",
+            "actionType": "account.permission.apply",
+            "riskLevel": "high",
+            "values": {"changeId": change_id},
+            "submitLabel": "确认写入",
+        }
+
+    def _account_permission_change_summary(self, pending_change: dict[str, Any]) -> str:
+        operation = str(pending_change.get("operation") or "")
+        if operation == "assign_user_roles":
+            target_user_id = pending_change.get("targetUserId")
+            before_roles = self._list_any(pending_change.get("beforeRoleIds"))
+            after_roles = self._list_any(pending_change.get("afterRoleIds"))
+            return f"用户 {target_user_id} 的角色将从 {before_roles} 调整为 {after_roles}。"
+        if operation == "update_role_menus":
+            role_id = pending_change.get("roleId")
+            before_menus = self._list_any(pending_change.get("beforeMenuIds"))
+            after_menus = self._list_any(pending_change.get("afterMenuIds"))
+            return f"角色 {role_id} 的菜单权限将从 {len(before_menus)} 项调整为 {len(after_menus)} 项。"
+        return "请核对本次账户权限变更。"
+
+    def _account_permission_message(self, result: dict[str, Any]) -> str:
+        message = str(result.get("message") or "").strip()
+        if message:
+            return message
+        status = str(result.get("status") or "")
+        if status == "ok":
+            return "账户权限操作已完成。"
+        if status == "pending_confirmation":
+            return "已生成权限变更预览，请确认后再写入 ERP。"
+        return "账户权限操作失败，请检查返回信息。"
+
+    def _account_permission_widgets(self, result: dict[str, Any]) -> list[dict[str, Any]]:
+        return []
+
     async def _query_outsource_status(
         self,
         *,
@@ -5955,6 +6034,20 @@ class AgentService:
                     source="fallback",
                     error=reason,
                 )
+        if active_role_key == "outsource_manager":
+            outsource_route = route_outsource_manager_message(
+                content,
+                extract_query=lambda: self._extract_outsource_query(content),
+                extract_project_no=lambda: extract_project_no(content),
+            )
+            if outsource_route.category != "chat" and outsource_route.skill_name:
+                return SkillRoutingDecision(
+                    skill_name=outsource_route.skill_name,
+                    query=outsource_route.query,
+                    payload=outsource_route.payload,
+                    source="fallback",
+                    error=reason,
+                )
         if active_role_key == "production_planner" and self._production_planner_should_query_scheduling(content):
             return SkillRoutingDecision(
                 skill_name="scheduling_query",
@@ -6213,7 +6306,36 @@ class AgentService:
             return False
         if normalized in PRODUCTION_PLANNER_SMALLTALK:
             return False
-        return self._fallback_has_scheduling_query_intent(content)
+        if self._production_planner_should_write_scheduling(content):
+            return False
+        explicit_query_markers = (
+            "排产",
+            "预排",
+            "排程",
+            "工序",
+            "工时",
+            "机台",
+            "设备",
+            "甘特",
+            "风险",
+            "延期",
+            "负载",
+            "异常",
+            "插单",
+            "急单",
+            "项目进度",
+            "模具进度",
+            "工艺调整",
+            "路线调整",
+            "委外建议",
+            "委外供应商",
+            "产能",
+            "生产计划",
+            "aps",
+            "schedule",
+            "scheduling",
+        )
+        return any(marker in normalized for marker in explicit_query_markers)
 
     def _production_planner_should_continue_scheduling(self, snapshot: SessionSnapshot, content: str) -> bool:
         context = self._scheduling_context(snapshot)

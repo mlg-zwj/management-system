@@ -7,6 +7,9 @@ AI_RICH_MESSAGE = AGENT_ROOT / "frontend" / "src" / "components" / "AiRichMessag
 SESSION_CONVERSATION = AGENT_ROOT / "frontend" / "src" / "components" / "SessionConversation.tsx"
 FRONTEND_API = AGENT_ROOT / "frontend" / "src" / "lib" / "api.ts"
 BACKEND_SERVICE = AGENT_ROOT / "backend" / "app" / "agent" / "service.py"
+ERP_PROCUREMENT_CONVERSATION = (
+    AGENT_ROOT.parent / "ruoyi-fastapi-frontend" / "src" / "views" / "ai" / "procurementConversation" / "index.vue"
+)
 
 
 def test_scheduling_order_parts_intent_is_deterministic_entry() -> None:
@@ -302,7 +305,7 @@ def test_outsource_exception_text_opens_outsource_exception_report_form() -> Non
 
 def test_outsource_exception_form_links_project_order_mold_part() -> None:
     frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
-    erp_source = (AGENT_ROOT.parent.parent / "ruoyi-fastapi-frontend" / "src" / "views" / "ai" / "procurementConversation" / "index.vue").read_text(encoding="utf-8")
+    erp_source = ERP_PROCUREMENT_CONVERSATION.read_text(encoding="utf-8")
 
     assert "entrustProjectLinkedValues" in frontend_source
     assert "entrustOrderOptionGroupsByProject" in frontend_source

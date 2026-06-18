@@ -45,6 +45,7 @@ type SessionState = {
   sessionId: string | null;
   sessions: SessionSummary[];
   pendingLaunches: Record<string, PendingSessionLaunch>;
+  pendingConversationFocus: PendingConversationFocus | null;
   setSessionId: (sessionId: string | null) => void;
   addSession: (session: {
     sessionId: string;

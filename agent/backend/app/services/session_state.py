@@ -192,6 +192,31 @@ class SessionStateService:
                     return snapshot
         return None
 
+    async def list_sessions_for_users(self, user_ids: list[UUID]) -> list[SessionSnapshot]:
+        """Return non-deleted sessions owned by the given Agent user ids."""
+
+        if not user_ids:
+            return []
+        unique_user_ids = list(dict.fromkeys(user_ids))
+        async with self._session_factory() as session:
+            result = await session.execute(
+                select(AgentSession)
+                .where(AgentSession.user_id.in_(unique_user_ids))
+                .order_by(
+                    AgentSession.updated_at.desc().nullslast(),
+                    AgentSession.created_at.desc().nullslast(),
+                )
+            )
+            snapshots: list[SessionSnapshot] = []
+            for row in result.scalars().all():
+                state = dict(row.state or {})
+                if self._is_deleted_state(state):
+                    continue
+                snapshot = self._snapshot_from_row(row, state)
+                await self._cache_set(snapshot)
+                snapshots.append(snapshot)
+            return snapshots
+
     async def create_session(
         self,
         *,

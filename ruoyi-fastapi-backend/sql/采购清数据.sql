@@ -40,6 +40,22 @@ CREATE TEMP TABLE tmp_purchase_order_detail_ids ON COMMIT DROP AS
 SELECT id
 FROM public.purchase_order_detail;
 
+CREATE TEMP TABLE tmp_purchase_delivery_plan_ids ON COMMIT DROP AS
+SELECT id
+FROM public.purchase_delivery_plan;
+
+CREATE TEMP TABLE tmp_outsource_delivery_receipt_ids ON COMMIT DROP AS
+SELECT id
+FROM public.outsource_delivery_receipt;
+
+CREATE TEMP TABLE tmp_outsource_delivery_company_confirm_ids ON COMMIT DROP AS
+SELECT id
+FROM public.outsource_delivery_company_confirm;
+
+CREATE TEMP TABLE tmp_purchase_virtual_stock_flow_ids ON COMMIT DROP AS
+SELECT id
+FROM public.purchase_virtual_stock_flow;
+
 CREATE TEMP TABLE tmp_purchase_delivery_ids ON COMMIT DROP AS
 SELECT id
 FROM public.purchase_supplier_delivery;
@@ -48,6 +64,14 @@ CREATE TEMP TABLE tmp_purchase_delivery_detail_ids ON COMMIT DROP AS
 SELECT id
 FROM public.purchase_supplier_delivery_detail;
 
+CREATE TEMP TABLE tmp_purchase_delivery_change_log_ids ON COMMIT DROP AS
+SELECT id
+FROM public.purchase_supplier_delivery_change_log;
+
+CREATE TEMP TABLE tmp_purchase_delivery_modify_request_ids ON COMMIT DROP AS
+SELECT id
+FROM public.purchase_supplier_delivery_modify_request;
+
 CREATE TEMP TABLE tmp_purchase_arrival_confirm_ids ON COMMIT DROP AS
 SELECT id
 FROM public.purchase_supplier_arrival_confirm;
@@ -55,6 +79,34 @@ FROM public.purchase_supplier_arrival_confirm;
 CREATE TEMP TABLE tmp_purchase_direct_delivery_ids ON COMMIT DROP AS
 SELECT id
 FROM public.purchase_direct_delivery;
+
+CREATE TEMP TABLE tmp_purchase_supplier_return_ids ON COMMIT DROP AS
+SELECT id
+FROM public.purchase_supplier_return;
+
+CREATE TEMP TABLE tmp_purchase_supplier_return_detail_ids ON COMMIT DROP AS
+SELECT id
+FROM public.purchase_supplier_return_detail;
+
+CREATE TEMP TABLE tmp_purchase_supplier_ai_dispatch_ids ON COMMIT DROP AS
+SELECT id
+FROM public.purchase_supplier_ai_dispatch;
+
+CREATE TEMP TABLE tmp_purchase_supplier_ai_message_ids ON COMMIT DROP AS
+SELECT id
+FROM public.purchase_supplier_ai_message;
+
+CREATE TEMP TABLE tmp_purchase_supplier_ai_conversation_ids ON COMMIT DROP AS
+SELECT id
+FROM public.purchase_supplier_ai_conversation_index;
+
+CREATE TEMP TABLE tmp_purchase_reject_transfer_task_ids ON COMMIT DROP AS
+SELECT id
+FROM public.purchase_reject_transfer_task;
+
+CREATE TEMP TABLE tmp_purchase_reject_transfer_task_detail_ids ON COMMIT DROP AS
+SELECT id
+FROM public.purchase_reject_transfer_task_detail;
 
 CREATE TEMP TABLE tmp_design_order_draft_ids ON COMMIT DROP AS
 SELECT id
@@ -168,11 +220,29 @@ UNION ALL
 SELECT 'purchase_order_detail' AS table_name, COUNT(*) AS delete_count
 FROM tmp_purchase_order_detail_ids
 UNION ALL
+SELECT 'purchase_delivery_plan' AS table_name, COUNT(*) AS delete_count
+FROM tmp_purchase_delivery_plan_ids
+UNION ALL
+SELECT 'outsource_delivery_receipt' AS table_name, COUNT(*) AS delete_count
+FROM tmp_outsource_delivery_receipt_ids
+UNION ALL
+SELECT 'outsource_delivery_company_confirm' AS table_name, COUNT(*) AS delete_count
+FROM tmp_outsource_delivery_company_confirm_ids
+UNION ALL
+SELECT 'purchase_virtual_stock_flow' AS table_name, COUNT(*) AS delete_count
+FROM tmp_purchase_virtual_stock_flow_ids
+UNION ALL
 SELECT 'purchase_supplier_delivery' AS table_name, COUNT(*) AS delete_count
 FROM tmp_purchase_delivery_ids
 UNION ALL
 SELECT 'purchase_supplier_delivery_detail' AS table_name, COUNT(*) AS delete_count
 FROM tmp_purchase_delivery_detail_ids
+UNION ALL
+SELECT 'purchase_supplier_delivery_change_log' AS table_name, COUNT(*) AS delete_count
+FROM tmp_purchase_delivery_change_log_ids
+UNION ALL
+SELECT 'purchase_supplier_delivery_modify_request' AS table_name, COUNT(*) AS delete_count
+FROM tmp_purchase_delivery_modify_request_ids
 UNION ALL
 SELECT 'purchase_supplier_delivery_exception' AS table_name, COUNT(*) AS delete_count
 FROM public.purchase_supplier_delivery_exception
@@ -188,6 +258,27 @@ FROM tmp_purchase_direct_delivery_ids
 UNION ALL
 SELECT 'purchase_direct_delivery_confirm' AS table_name, COUNT(*) AS delete_count
 FROM public.purchase_direct_delivery_confirm
+UNION ALL
+SELECT 'purchase_supplier_return' AS table_name, COUNT(*) AS delete_count
+FROM tmp_purchase_supplier_return_ids
+UNION ALL
+SELECT 'purchase_supplier_return_detail' AS table_name, COUNT(*) AS delete_count
+FROM tmp_purchase_supplier_return_detail_ids
+UNION ALL
+SELECT 'purchase_supplier_ai_dispatch' AS table_name, COUNT(*) AS delete_count
+FROM tmp_purchase_supplier_ai_dispatch_ids
+UNION ALL
+SELECT 'purchase_supplier_ai_message' AS table_name, COUNT(*) AS delete_count
+FROM tmp_purchase_supplier_ai_message_ids
+UNION ALL
+SELECT 'purchase_supplier_ai_conversation_index' AS table_name, COUNT(*) AS delete_count
+FROM tmp_purchase_supplier_ai_conversation_ids
+UNION ALL
+SELECT 'purchase_reject_transfer_task' AS table_name, COUNT(*) AS delete_count
+FROM tmp_purchase_reject_transfer_task_ids
+UNION ALL
+SELECT 'purchase_reject_transfer_task_detail' AS table_name, COUNT(*) AS delete_count
+FROM tmp_purchase_reject_transfer_task_detail_ids
 UNION ALL
 SELECT 'design_order_draft' AS table_name, COUNT(*) AS delete_count
 FROM tmp_design_order_draft_ids
@@ -266,6 +357,30 @@ WHERE business_type = 'material_inbound'
   AND business_id IN (SELECT id FROM tmp_material_inbound_ids_to_delete);
 
 -- Cleanup runtime procurement facts from leaves to heads.
+DELETE FROM public.purchase_supplier_ai_message
+WHERE id IN (SELECT id FROM tmp_purchase_supplier_ai_message_ids);
+
+DELETE FROM public.purchase_supplier_ai_conversation_index
+WHERE id IN (SELECT id FROM tmp_purchase_supplier_ai_conversation_ids);
+
+DELETE FROM public.purchase_supplier_ai_dispatch
+WHERE id IN (SELECT id FROM tmp_purchase_supplier_ai_dispatch_ids);
+
+DELETE FROM public.purchase_reject_transfer_task_detail
+WHERE id IN (SELECT id FROM tmp_purchase_reject_transfer_task_detail_ids);
+
+DELETE FROM public.purchase_reject_transfer_task
+WHERE id IN (SELECT id FROM tmp_purchase_reject_transfer_task_ids);
+
+DELETE FROM public.purchase_virtual_stock_flow
+WHERE id IN (SELECT id FROM tmp_purchase_virtual_stock_flow_ids);
+
+DELETE FROM public.outsource_delivery_company_confirm
+WHERE id IN (SELECT id FROM tmp_outsource_delivery_company_confirm_ids);
+
+DELETE FROM public.outsource_delivery_receipt
+WHERE id IN (SELECT id FROM tmp_outsource_delivery_receipt_ids);
+
 DELETE FROM public.purchase_supplier_arrival_confirm_detail
 WHERE arrival_confirm_id IN (SELECT id FROM tmp_purchase_arrival_confirm_ids);
 
@@ -278,6 +393,12 @@ WHERE delivery_id IN (SELECT id FROM tmp_purchase_delivery_ids)
    OR purchase_order_id IN (SELECT id FROM tmp_purchase_order_ids)
    OR purchase_order_detail_id IN (SELECT id FROM tmp_purchase_order_detail_ids);
 
+DELETE FROM public.purchase_supplier_delivery_change_log
+WHERE id IN (SELECT id FROM tmp_purchase_delivery_change_log_ids);
+
+DELETE FROM public.purchase_supplier_delivery_modify_request
+WHERE id IN (SELECT id FROM tmp_purchase_delivery_modify_request_ids);
+
 DELETE FROM public.purchase_supplier_delivery_detail
 WHERE id IN (SELECT id FROM tmp_purchase_delivery_detail_ids);
 
@@ -289,6 +410,15 @@ WHERE direct_delivery_id IN (SELECT id FROM tmp_purchase_direct_delivery_ids);
 
 DELETE FROM public.purchase_direct_delivery
 WHERE id IN (SELECT id FROM tmp_purchase_direct_delivery_ids);
+
+DELETE FROM public.purchase_delivery_plan
+WHERE id IN (SELECT id FROM tmp_purchase_delivery_plan_ids);
+
+DELETE FROM public.purchase_supplier_return_detail
+WHERE id IN (SELECT id FROM tmp_purchase_supplier_return_detail_ids);
+
+DELETE FROM public.purchase_supplier_return
+WHERE id IN (SELECT id FROM tmp_purchase_supplier_return_ids);
 
 DELETE FROM public.material_inbound_detail
 WHERE id IN (SELECT id FROM tmp_material_inbound_detail_ids);

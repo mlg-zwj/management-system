@@ -89,6 +89,15 @@ class RoleQueueSummaryResponse(BaseModel):
     items: list[RoleQueueItem]
 
 
+class SidebarSessionSummaryResponse(BaseModel):
+    sessionId: str
+    title: str
+    roleResidentKey: str | None = None
+    conversationKind: str
+    hasUnread: bool = False
+    updatedAt: str | None = None
+
+
 def _session_response(snapshot: SessionSnapshot) -> SessionResponse:
     return SessionResponse(
         session_id=str(snapshot.id),
@@ -98,6 +107,48 @@ def _session_response(snapshot: SessionSnapshot) -> SessionResponse:
         createdAt=snapshot.created_at.isoformat() if snapshot.created_at else None,
         updatedAt=snapshot.updated_at.isoformat() if snapshot.updated_at else None,
     )
+
+
+def _sidebar_conversation_kind(state: dict[str, Any]) -> str:
+    session_kind = str(state.get("sessionKind") or "")
+    if session_kind.endswith("_resident"):
+        return "todo"
+    if session_kind in {"buyer_supplier_order", "supplier_order_followup", "supplier_order_session"}:
+        return "supplier_order"
+    return "chat"
+
+
+def _sidebar_role_key(state: dict[str, Any]) -> str | None:
+    role_key = _first_non_empty_str(state, "roleResidentKey", "roleContextKey")
+    return role_key.strip().lower() if role_key else None
+
+
+def _sidebar_summary(snapshot: SessionSnapshot) -> SidebarSessionSummaryResponse:
+    state = dict(snapshot.state or {})
+    updated_at = snapshot.updated_at or snapshot.created_at
+    return SidebarSessionSummaryResponse(
+        sessionId=str(snapshot.id),
+        title=snapshot.title or "会话",
+        roleResidentKey=_sidebar_role_key(state),
+        conversationKind=_sidebar_conversation_kind(state),
+        hasUnread=bool(state.get("hasUnread") or state.get("unread")),
+        updatedAt=updated_at.isoformat() if updated_at else None,
+    )
+
+
+def _sidebar_session_visible_for_role(snapshot: SessionSnapshot, role_key: str) -> bool:
+    state = dict(snapshot.state or {})
+    session_kind = str(state.get("sessionKind") or "")
+    session_role = _sidebar_role_key(state)
+    if role_key == "supplier":
+        return session_role == "supplier" or session_kind in {
+            "supplier_resident",
+            "supplier_order_followup",
+            "supplier_order_session",
+        }
+    if role_key in {"purchase_user", "purchase_manager"}:
+        return session_role in {"purchase_user", "purchase_manager", "buyer"} or session_kind == "buyer_supplier_order"
+    return session_role == role_key or session_kind == f"{role_key}_resident"
 
 
 @router.post("", response_model=SessionResponse)
@@ -429,6 +480,48 @@ async def get_role_queue_summary(
         hasPending=bool(items),
         items=items[:3],
     )
+
+
+@router.get("/sidebar-summaries/{role_key}", response_model=list[SidebarSessionSummaryResponse])
+async def list_sidebar_session_summaries(
+    role_key: str,
+    session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
+    user: Annotated[Any, Depends(get_effective_user)],
+    current_user: Annotated[AuthUser | None, Depends(get_current_auth_user_optional)],
+    erp_user: Annotated[ErpUserContext | None, Depends(get_current_erp_user_optional)],
+) -> list[SidebarSessionSummaryResponse]:
+    requested = role_key.strip().lower()
+    profile = role_resident_profile(requested)
+    normalized = profile.key if profile is not None else requested
+    if not normalized:
+        raise HTTPException(status_code=400, detail="roleKey 不能为空。")
+
+    target_user_ids: list[Any] = []
+    if normalized == "supplier":
+        if not _is_supplier_actor(current_user, erp_user):
+            raise HTTPException(status_code=403, detail="当前身份不能查看供应商会话提醒。")
+        target_user_ids.append(user.id)
+    else:
+        if not _can_open_role_resident(normalized, current_user, erp_user):
+            raise HTTPException(status_code=403, detail="当前 ERP 身份不能查看该角色会话提醒。")
+        role_owner = await session_state.ensure_role_resident_identity(normalized)
+        target_user_ids.append(role_owner.id)
+        if normalized == "purchase_manager":
+            purchase_owner = await session_state.ensure_role_resident_identity("purchase_user")
+            target_user_ids.append(purchase_owner.id)
+
+    snapshots = await session_state.list_sessions_for_users(target_user_ids)
+    summaries: list[SidebarSessionSummaryResponse] = []
+    seen_session_ids: set[str] = set()
+    for snapshot in snapshots:
+        session_id = str(snapshot.id)
+        if session_id in seen_session_ids:
+            continue
+        if not _sidebar_session_visible_for_role(snapshot, normalized):
+            continue
+        seen_session_ids.add(session_id)
+        summaries.append(_sidebar_summary(snapshot))
+    return summaries[:50]
 
 
 @router.get("/role-resident/{role_key}", response_model=SessionResponse)

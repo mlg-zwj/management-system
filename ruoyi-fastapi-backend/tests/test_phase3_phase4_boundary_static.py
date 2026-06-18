@@ -33,6 +33,7 @@ class Phase3Phase4BoundaryStaticTestCase(unittest.TestCase):
 
         self.assertIn("_CORRELATION_ID_HEADER = 'x-correlation-id'", content)
         self.assertIn('def _request_correlation_id', content)
+        self.assertIn("or ''", content)
         self.assertIn('_forward_headers(request.headers.items(), correlation_id)', content)
         self.assertIn('_correlation_response_headers(correlation_id)', content)
 

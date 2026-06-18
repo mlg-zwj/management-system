@@ -230,6 +230,37 @@ python -m uv run alembic upgrade head
 默认 LLM 使用 `LLM_PROVIDER=deepseek`。本地可以把 `DEEPSEEK_API_KEY` 放在用户环境
 变量中；如果 `.env` 中没有覆盖该变量，后端启动时会读取用户环境变量。
 
+### 清理采购调试数据
+
+如需一键全面清空项目内采购订单、采购任务、Agent 投影和库存运行数据，应在仓库根目录使用项目级脚本。默认只预演并回滚 ERP SQL：
+
+```powershell
+cd ..
+.\scripts\clear_all_procurement_runtime_data.ps1
+```
+
+确认清空：
+
+```powershell
+.\scripts\clear_all_procurement_runtime_data.ps1 -Apply
+```
+
+该项目级脚本会清理 Agent 本地协同数据、ERP 主库采购运行链路和 ERP 仓库库存运行数据；保留用户、角色、供应商、价格规则、仓库、闲置库 `scrap_inventory / scrap_inventory_flow`、模具、零件、工单等基础主数据和测试样例。
+
+如果只需要清空 Agent 侧采购订单、供应商派发、跟单、回调 outbox、统一任务里的采购任务，以及驻留会话中的采购待办快照，可以在 `agent/` 目录先 dry-run：
+
+```powershell
+.\.venv\Scripts\python.exe scripts\dev\cleanup_procurement_orders.py
+```
+
+确认清理：
+
+```powershell
+.\.venv\Scripts\python.exe scripts\dev\cleanup_procurement_orders.py --confirm
+```
+
+Agent 单侧脚本不删除 ERP 主库权威采购订单，也不删除供应商主数据。默认会优先使用根目录 `docker-compose.dev.yml` 的本地 Agent 数据库 `127.0.0.1:15432/agent`。
+
 ## 检查命令
 
 后端静态检查：

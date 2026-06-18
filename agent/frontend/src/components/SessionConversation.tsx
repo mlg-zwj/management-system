@@ -664,6 +664,35 @@ function getRecordArray(value: unknown): Record<string, unknown>[] {
     : [];
 }
 
+function validSessionTime(value: unknown): { text: string; time: number } | null {
+  const text = getString(value)?.trim();
+  if (!text) {
+    return null;
+  }
+  const time = new Date(text).getTime();
+  return Number.isFinite(time) ? { text, time } : null;
+}
+
+function sessionSummaryUpdatedAt(session: { state?: Record<string, unknown> | null } & Record<string, unknown>) {
+  const messages = Array.isArray(session.state?.messages) ? session.state.messages : [];
+  let latestMessageTime: { text: string; time: number } | null = null;
+  for (const message of messages) {
+    const source = getRecord(message);
+    if (!source) {
+      continue;
+    }
+    const candidate = validSessionTime(source.created_at ?? source.createdAt);
+    if (candidate && (!latestMessageTime || candidate.time > latestMessageTime.time)) {
+      latestMessageTime = candidate;
+    }
+  }
+  return (
+    latestMessageTime?.text ??
+    validSessionTime(session.updatedAt ?? session.updated_at ?? session.createdAt ?? session.created_at)?.text ??
+    null
+  );
+}
+
 type MoldZipProgress = {
   taskId: string | null;
   moldId: number | string | null;
@@ -9837,7 +9866,7 @@ export function SessionConversation({
       "";
     const orderId = notification.payload?.orderId;
     if (orderNo || orderId) {
-      const routeQuery = { from: "agent", autoOpen: "1" };
+      const routeQuery: Record<string, string> = { from: "agent", autoOpen: "1" };
       if (orderNo) {
         routeQuery.orderNo = orderNo;
       }
@@ -9978,7 +10007,7 @@ export function SessionConversation({
         title: session.title ?? cleanContent,
         roleResidentKey: effectiveRoleResidentKey || undefined,
         conversationKind: "chat",
-        updatedAt: session.updatedAt ?? session.createdAt ?? new Date().toISOString(),
+        updatedAt: sessionSummaryUpdatedAt(session) ?? new Date().toISOString(),
       });
       setPendingLaunch(session.session_id, { content: cleanContent, attachments });
       setPendingAttachments([]);
@@ -11896,7 +11925,7 @@ export function SessionConversation({
         title: session.title ?? uploadTitle,
         roleResidentKey: effectiveRoleResidentKey || undefined,
         conversationKind: "chat",
-        updatedAt: session.updatedAt ?? session.createdAt ?? new Date().toISOString(),
+        updatedAt: sessionSummaryUpdatedAt(session) ?? new Date().toISOString(),
       });
       await parseProcurementDesignUpload(session.session_id, file, uploadSheetType);
       touchSession(session.session_id);
@@ -13264,19 +13293,16 @@ export function SessionConversation({
             name: "affectedQty",
             label: "影响数量",
             type: "text",
-            placeholder: "0",
           },
           {
             name: "unit",
             label: "单位",
             type: "text",
-            placeholder: "件",
           },
           {
             name: "affectedResource",
             label: "影响范围",
             type: "text",
-            placeholder: "加工商、工序或质量影响范围",
           },
           {
             name: "handleType",
@@ -13288,7 +13314,6 @@ export function SessionConversation({
             name: "estHours",
             label: "预估工时",
             type: "text",
-            placeholder: "0",
           },
           {
             name: "sourceModule",
@@ -13388,11 +13413,10 @@ export function SessionConversation({
             name: "affectedResource",
             label: "影响范围",
             type: "text",
-            placeholder: "供应商、物料或采购环节",
           },
-          { name: "affectedQty", label: "影响数量", type: "text", placeholder: "0" },
-          { name: "unit", label: "单位", type: "text", placeholder: "件" },
-          { name: "estHours", label: "预估影响", type: "text", placeholder: "小时" },
+          { name: "affectedQty", label: "影响数量", type: "text" },
+          { name: "unit", label: "单位", type: "text" },
+          { name: "estHours", label: "预估影响", type: "text" },
           { name: "ownerDept", label: "责任部门", type: "text" },
           { name: "description", label: "异常描述", type: "textarea", required: true },
         ],
@@ -13452,7 +13476,7 @@ export function SessionConversation({
         { name: "affectedResource", label: "影响范围", type: "text" },
         { name: "affectedQty", label: "影响数量", type: "text" },
         { name: "unit", label: "单位", type: "text" },
-        { name: "estHours", label: "预计影响", type: "text", placeholder: "小时" },
+        { name: "estHours", label: "预计影响", type: "text" },
         { name: "ownerDept", label: "责任部门", type: "text" },
         { name: "description", label: "异常描述", type: "textarea", required: true },
       ],
@@ -13832,15 +13856,15 @@ export function SessionConversation({
         ? buildProcurementExceptionPayload(values)
         : buildProductionExceptionPayload(values);
     const { payload, type, description } = built;
-    const workId = "workId" in built ? built.workId : undefined;
-    const moldNo = built.moldNo;
-    const partNo = built.partNo;
-    const projectNo = "projectNo" in built ? built.projectNo : undefined;
-    const relatedDocNo = "relatedDocNo" in built ? built.relatedDocNo : undefined;
-    const requestNo = "requestNo" in built ? built.requestNo : undefined;
-    const affectedResource = "affectedResource" in built ? built.affectedResource : undefined;
-    const faultStartTime = "faultStartTime" in built ? built.faultStartTime : undefined;
-    const faultEndTime = "faultEndTime" in built ? built.faultEndTime : undefined;
+    const workId = "workId" in built ? getString(built.workId) : null;
+    const moldNo = getString(built.moldNo);
+    const partNo = getString(built.partNo);
+    const projectNo = "projectNo" in built ? getString(built.projectNo) : null;
+    const relatedDocNo = "relatedDocNo" in built ? getString(built.relatedDocNo) : null;
+    const requestNo = "requestNo" in built ? getString(built.requestNo) : null;
+    const affectedResource = "affectedResource" in built ? getString(built.affectedResource) : null;
+    const faultStartTime = "faultStartTime" in built ? getString(built.faultStartTime) : null;
+    const faultEndTime = "faultEndTime" in built ? getString(built.faultEndTime) : null;
     if (!type || !description) {
       appendLocalAssistantMessage("异常类型和异常描述不能为空，请补充后再提交。", "异常上报");
       return;
