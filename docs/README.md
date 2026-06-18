@@ -1,69 +1,67 @@
 # ERPsystem 文档入口
 
-本目录保存 ERPsystem 项目级文档。Agent 子系统有自己的文档体系，位置在 `ruoyi-fastapi-backend/agent/docs/`。新增文档时先判断层级，再选择保存位置。
+本目录只保存 ERPsystem 项目级文档。Agent 子系统文档在 `agent/docs/`，不要混放。回答当前实现时，先查当前代码、接口、数据库、日志或运行状态，再引用历史文档。
 
-## 文档分层
+## 当前目录结构
 
-| 文档范围 | 保存位置 | 说明 |
+```text
+docs/
+  README.md                         项目级文档入口
+  2026-06-18_文档结构与维护流程.md             文档分类、命名、删除和维护规则
+  架构/                     ERP 权威边界、模块归属和系统级架构口径
+  部署启动/                       启动、停止、部署、环境、数据库和交付
+  采购流程/                      ERP 采购主流程和 ERP + Agent 采购集成
+  库存规则/                        物料、库存、仓库规则
+  测试验收/                          人工验收、新人测试和主流程测试
+  变更记录/                          历史变更记录和一次性执行记录
+```
+
+已删除旧的 `docs/待执行.md`。早期待办草案不再作为当前计划入口。
+
+## 当前有效文档
+
+| 文档 | 状态 | 用途 |
 | --- | --- | --- |
-| ERPsystem 总览、交付、部署、启动、停止 | `docs/`、`docs/deployment/` | 面向整个合并项目和新电脑部署。 |
-| ERP 主系统业务和采购主流程 | `docs/procurement/` | ERP 作为主控系统的采购、数据库和业务方案。 |
-| ERP + Agent 集成边界、合并部署、项目级联调 | `docs/`、`docs/changes/`、`docs/procurement/` | 说明两个系统如何一起运行，根文档保留主口径，Agent 细节用链接跳转。 |
-| Agent 架构、角色、会话、任务卡、事件、skills、API 契约 | `ruoyi-fastapi-backend/agent/docs/` | Agent 子系统自己的长期文档、事件记录和历史归档。 |
+| [2026-06-18_文档结构与维护流程.md](2026-06-18_文档结构与维护流程.md) | 当前权威 | 判断文档放哪里、怎么命名、何时删除、如何更新索引。 |
+| [架构/2026-06-18_ERP权威系统边界与代码块清单.md](架构/2026-06-18_ERP权威系统边界与代码块清单.md) | 当前权威 | ERP 主业务权威、Agent 协同、外部排产接口、工时库独立设计和代码块归位清单。 |
+| [部署启动/2026-06-18_本地uv与Docker统一启动.md](部署启动/2026-06-18_本地uv与Docker统一启动.md) | 当前有效 | 本地 uv + Docker PostgreSQL/Redis 的统一启动、停止和验证。 |
+| [部署启动/2026-06-17_运行目录Git跟踪与本地保留策略.md](部署启动/2026-06-17_运行目录Git跟踪与本地保留策略.md) | 当前有效 | Git 跟踪范围、本地保留目录、端口表和启动口径。 |
+| [部署启动/2026-06-17_多运行时收敛计划.md](部署启动/2026-06-17_多运行时收敛计划.md) | 当前方案 | 多后端、多数据库、多前端收敛计划和阶段进度。 |
+| [采购流程/2026-06-10_ERP权威采购Agent多角色流程.md](采购流程/2026-06-10_ERP权威采购Agent多角色流程.md) | 当前主线 | ERP 权威采购流程、Agent 协同边界和多角色流转。 |
+| [采购流程/2026-06-05_Agent合并ERP原有数据库表复用边界.md](采购流程/2026-06-05_Agent合并ERP原有数据库表复用边界.md) | 当前口径 | Agent 合入 ERP 时复用原有表和旁路新增表的边界。 |
+| [采购流程/2026-06-17_采购入库差异提醒与临时供应商入库方案.md](采购流程/2026-06-17_采购入库差异提醒与临时供应商入库方案.md) | 当前方案 | 采购入库差异提醒和临时供应商入库方案。 |
+| [库存规则/2026-06-17_物料库钢料与五金库存规则.md](库存规则/2026-06-17_物料库钢料与五金库存规则.md) | 当前方案 | 物料库钢料与五金库存规则。 |
+| [测试验收/2026-06-10_新人全流程业务测试手册.md](测试验收/2026-06-10_新人全流程业务测试手册.md) | 测试手册 | 新人全流程业务验收。 |
+| [测试验收/2026-06-10_钢料主线新人操作手册.md](测试验收/2026-06-10_钢料主线新人操作手册.md) | 测试手册 | 钢料主线验收。 |
 
-## 根 docs 推荐目录
+## 历史记录
 
-| 目录或文件 | 用途 |
-| --- | --- |
-| `docs/README.md` | 当前文档入口和保存规则。 |
-| `docs/deployment/` | 单机部署、统一启动、停止、环境准备、交付包说明。 |
-| `docs/procurement/` | ERP 采购主流程、ERP 与 Agent 采购协同方案。 |
-| `docs/changes/` | ERPsystem 项目级变更记录和跨系统联调记录。 |
-| `docs/待执行.md` | 项目级待办。 |
-| `docs/agent_erp_existing_tables_reuse_plan.md` | Agent 合入 ERP 时复用原有表的项目级方案。 |
+`docs/变更记录/` 只保存历史变更和执行证据，不作为当前实现依据。旧过程快照、`*_before.json` 和已被当前文档覆盖的草案应删除，不再放在正式文档树中。
 
-## 当前文档状态
+最近记录：
 
-| 文档 | 状态 | 使用方式 |
-| --- | --- | --- |
-| `docs/deployment/erp_agent_single_folder_deployment.md` | 当前有效 | 作为 ERPsystem + Agent 单文件夹部署、启动和停止的主要依据；执行前仍要核对当前脚本。 |
-| `docs/agent_erp_existing_tables_reuse_plan.md` | 当前口径 | 作为 Agent 合入 ERP 时复用 ERP 原表、旁路新增表的项目级边界说明。 |
-| `docs/procurement/agent_erp_multi_role_flow_task.md` | 当前主线任务文档 | 作为 ERP 权威采购流程、Agent 协同边界和多角色流转的项目级任务依据；具体实现仍以当前代码为准。 |
-| `docs/procurement/purchase_supplier_ai_db_change.md` | 历史执行记录 | 记录 2026-06-05 初版派发表建表和验证结果；后续表结构变化要优先查当前迁移、DO 模型和最新变更记录。 |
-| `docs/changes/*.md` | 历史变更记录 | 只说明当日为什么改、改了什么、怎么验证；不要把其中的 `git status`、分支、未提交清单当作当前状态。 |
-| `docs/待执行.md` | 待复核草案 | 通用采购查询 Skill 的早期方案，部分能力后续已经实现；继续执行前先核对当前代码和 Agent API 文档。 |
+- [变更记录/2026-06-18_本轮升级修复对比上一提交总结.md](变更记录/2026-06-18_本轮升级修复对比上一提交总结.md)
+- [变更记录/2026-06-18_Agent单独启动端口串线修复.md](变更记录/2026-06-18_Agent单独启动端口串线修复.md)
+- [变更记录/2026-06-18_第3第4阶段接口与前端体验推进.md](变更记录/2026-06-18_第3第4阶段接口与前端体验推进.md)
+- [变更记录/2026-06-18_ERP权威系统回调收敛.md](变更记录/2026-06-18_ERP权威系统回调收敛.md)
 
 ## Agent 文档入口
 
-Agent 文档不要搬到根 `docs/` 下，优先维护它自己的入口：
+Agent 文档只维护在 `agent/docs/`：
 
-- `ruoyi-fastapi-backend/agent/docs/README.md`
-- `ruoyi-fastapi-backend/agent/docs/reference/AI_AGENT_GUIDE.md`
-- `ruoyi-fastapi-backend/agent/docs/reference/PROJECT_FLOW_ARCHITECTURE.md`
-- `ruoyi-fastapi-backend/agent/docs/reference/ROLE_CAPABILITY_MATRIX.md`
+- [agent/docs/README.md](../agent/docs/README.md)
+- [agent/docs/参考资料/2026-06-17_AI_Agent文档向导与经验入口.md](../agent/docs/参考资料/2026-06-17_AI_Agent文档向导与经验入口.md)
+- [agent/docs/参考资料/2026-06-12_Agent项目流程架构说明.md](../agent/docs/参考资料/2026-06-12_Agent项目流程架构说明.md)
+- [agent/docs/参考资料/2026-06-12_角色能力矩阵.md](../agent/docs/参考资料/2026-06-12_角色能力矩阵.md)
 
-Agent 文档保存规则：
-
-- 长期有效的架构、角色、API、数据库和业务规则放 `ruoyi-fastapi-backend/agent/docs/reference/`。
-- 某次分析、方案、实施、联调、测试经验放 `ruoyi-fastapi-backend/agent/docs/events/YYYY-MM-DD/`。
-- 废弃但需要保留上下文的资料放 `ruoyi-fastapi-backend/agent/docs/archive/`。
+项目级部署、启动、Git 跟踪和 ERP + Agent 集成口径，以根 `docs/` 为准。
 
 ## 新增文档判断
 
-- 写“整个 ERPsystem 怎么部署、怎么交付、怎么启动”：放 `docs/deployment/`。
-- 写“ERP 主系统采购业务、数据库、页面或后端改动”：放 `docs/procurement/` 或 `docs/changes/`。
-- 写“ERP 和 Agent 如何对接、统一启动、联调结论”：放根 `docs/`，必要时链接 Agent 细节文档。
-- 写“Agent 会话、任务卡、事件、角色、skills、outbox、Agent API”：放 `ruoyi-fastapi-backend/agent/docs/`。
-
-## 命名建议
-
-- 根 `docs/changes/` 推荐：`YYYY-MM-DD_简短英文或拼音主题.md`。
-- Agent `docs/events/` 推荐：`YYYY-MM-DD-中文主题.md`。
-- 长期入口和参考文档可以使用稳定文件名，例如 `README.md`、`PROJECT_FLOW_ARCHITECTURE.md`。
-
-## 遗留文档处理规则
-
-- 不直接删除旧文档，先在入口或文档顶部标注状态，说明“当前有效、历史记录、待复核、已废弃”。
-- 已废弃但仍有追溯价值的 Agent 文档放 `ruoyi-fastapi-backend/agent/docs/archive/`。
-- 根 `docs/changes/` 默认都是历史记录，不需要搬 archive；如某文档方向被撤回，在文档顶部补充状态说明。
-- AI 回答当前实现时，必须先查当前代码、接口、数据库或运行状态，再引用历史文档。
+- 写整个项目怎么启动、部署、交付：放 `docs/部署启动/`。
+- 写 ERP 权威边界、模块归属、跨系统职责：放 `docs/架构/`。
+- 写 ERP 采购业务、ERP 表、ERP 后端、ERP 页面：放 `docs/采购流程/`。
+- 写库存、物料库、仓库规则：放 `docs/库存规则/`。
+- 写人工测试、新人验收、主流程验收：放 `docs/测试验收/`。
+- 写某次为什么改、改了什么、怎么验证：放 `docs/变更记录/`。
+- 写 Agent 会话、角色、任务卡、事件、skills、Agent API：放 `agent/docs/`。

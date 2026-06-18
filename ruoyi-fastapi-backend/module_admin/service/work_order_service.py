@@ -5149,6 +5149,14 @@ class WorkOrderService:
                 selected_requirements=selected_requirements,
             )
             demand_source_summary = cls._build_demand_source_summary(selected_demands)
+            shared_work_order_group_key = cls._resolve_shared_work_order_group_key(
+                mold_id=mold_id,
+                selected_requirements=selected_requirements,
+            )
+            shared_group_already_reserved = (
+                bool(shared_work_order_group_key)
+                and shared_work_order_group_key in shared_group_order_no_map
+            )
             simulated_plan_quantity = cls._calculate_simulated_plan_quantity(
                 remaining_quantity=remaining_quantity,
                 selected_demands=selected_demands,
@@ -6355,6 +6363,7 @@ class WorkOrderService:
             required_quantity = Decimal(str(demand.get('required_quantity') or 0))
             if required_quantity <= 0:
                 continue
+            is_shared_group_demand = str(demand.get('scope_type') or '').strip() == 'shared_group'
             consume_quantity = (required_quantity * plan_decimal / remaining_decimal).quantize(
                 Decimal('0.001'),
                 rounding=ROUND_HALF_UP,
@@ -6379,7 +6388,8 @@ class WorkOrderService:
                 reserved_quantity = min(source_available_quantity, remaining_consume_quantity)
                 if reserved_quantity <= 0:
                     continue
-                source_row['available_quantity'] = source_available_quantity - reserved_quantity
+                if not is_shared_group_demand:
+                    source_row['available_quantity'] = source_available_quantity - reserved_quantity
                 result.append(
                     {
                         **source_row,
@@ -6556,6 +6566,7 @@ class WorkOrderService:
             required_quantity = Decimal(str(demand.get('required_quantity') or 0))
             if required_quantity <= 0:
                 continue
+            is_shared_group_demand = str(demand.get('scope_type') or '').strip() == 'shared_group'
             consume_quantity = (required_quantity * plan_decimal / remaining_decimal).quantize(
                 Decimal('0.001'),
                 rounding=ROUND_HALF_UP,
@@ -6578,7 +6589,8 @@ class WorkOrderService:
                 reserved_quantity = min(source_available_quantity, remaining_consume_quantity)
                 if reserved_quantity <= 0:
                     continue
-                source_row['available_quantity'] = source_available_quantity - reserved_quantity
+                if not is_shared_group_demand:
+                    source_row['available_quantity'] = source_available_quantity - reserved_quantity
                 result.append(
                     {
                         **source_row,
@@ -6865,6 +6877,14 @@ class WorkOrderService:
                 selected_requirements=selected_requirements,
             )
             demand_source_summary = cls._build_demand_source_summary(selected_demands)
+            shared_work_order_group_key = cls._resolve_shared_work_order_group_key(
+                mold_id=mold_id,
+                selected_requirements=selected_requirements,
+            )
+            shared_group_already_reserved = (
+                bool(shared_work_order_group_key)
+                and shared_work_order_group_key in shared_group_order_no_map
+            )
             simulated_plan_quantity = cls._calculate_simulated_plan_quantity(
                 remaining_quantity=remaining_quantity,
                 selected_demands=selected_demands,
@@ -6910,10 +6930,6 @@ class WorkOrderService:
                 consumed_common_mold_ids.add(mold_id)
 
             generated_part_count += 1
-            shared_work_order_group_key = cls._resolve_shared_work_order_group_key(
-                mold_id=mold_id,
-                selected_requirements=selected_requirements,
-            )
             if shared_work_order_group_key:
                 order_no = shared_group_order_no_map.get(shared_work_order_group_key)
                 if not order_no:
@@ -6923,7 +6939,7 @@ class WorkOrderService:
             else:
                 current_seq += 1
                 order_no = f'WO{date_prefix}{str(current_seq).zfill(4)}'
-            if per_part_reservation_entries:
+            if per_part_reservation_entries and not shared_group_already_reserved:
                 reservation_map_key = cls._build_work_order_reservation_map_key(order_no=order_no, part_id=part_id)
                 if reservation_map_key is not None:
                     order_material_reservation_map[reservation_map_key] = per_part_reservation_entries
@@ -7224,10 +7240,10 @@ class WorkOrderService:
     ) -> None:
         work_order = await WorkOrderDao.get_work_order_by_id(db, request_model.order_id)
         if not work_order or work_order.is_deleted == 1:
-            raise ServiceException(message='?????')
+            raise ServiceException(message='工单不存在')
         pending_reschedule_quantity = cls._get_pending_reschedule_quantity(work_order)
         if pending_reschedule_quantity <= 0:
-            raise ServiceException(message='???????????????????')
+            raise ServiceException(message='当前工单已无待补数量，不能发起重排')
 
         request_time = datetime.now()
         request_reason = cls._normalize_reschedule_reason(request_model.request_reason)
@@ -7245,10 +7261,10 @@ class WorkOrderService:
         )
         await cls._create_system_notice(
             db,
-            title=f'??????-{work_order.order_no}',
-            content=f'?? {work_order.order_no} ???????????{request_reason or "?????"}',
+            title=f'工单重排申请-{work_order.order_no}',
+            content=f'工单 {work_order.order_no} 已提交重排申请，原因：{request_reason or "未填写"}',
             create_by=str(operator_id or 'system'),
-            remark='???????',
+            remark='工单重排申请',
         )
         await db.commit()
 
@@ -7263,17 +7279,17 @@ class WorkOrderService:
     ) -> dict:
         work_order = await WorkOrderDao.get_work_order_by_id(db, order_id)
         if not work_order or work_order.is_deleted == 1:
-            raise ServiceException(message='?????')
+            raise ServiceException(message='工单不存在')
         if int(getattr(work_order, 'status', 0) or 0) in [3, 4]:
-            raise ServiceException(message='??????????????????')
+            raise ServiceException(message='已关闭或已重排工单不能自动重排')
         if int(getattr(work_order, 'reschedule_request_status', 0) or 0) in [1, 2]:
-            raise ServiceException(message='????????????????????')
+            raise ServiceException(message='工单已提交或已处理重排，不能自动重排')
 
         source_order_id = work_order.id
         source_order_no = work_order.order_no
         remaining_quantity = cls._get_pending_reschedule_quantity(work_order)
         if remaining_quantity <= 0:
-            raise ServiceException(message='???????????????')
+            raise ServiceException(message='当前工单已无待补数量，不能自动重排')
 
         related_orders = await WorkOrderDao.get_work_order_list_by_order_no(db, str(work_order.order_no or ''))
         normalized_target_part_no = str(target_part_no or '').strip().upper()
@@ -7288,7 +7304,7 @@ class WorkOrderService:
                 )
             ]
             if not matched_orders:
-                raise ServiceException(message=f'????? {target_part_no} ????????????')
+                raise ServiceException(message=f'目标零件 {target_part_no} 不属于当前工单组')
             related_orders = matched_orders
             work_order = matched_orders[0]
             source_order_id = work_order.id
@@ -7305,7 +7321,7 @@ class WorkOrderService:
             )
         )
         if not target_part_ids:
-            raise ServiceException(message='????????????????')
+            raise ServiceException(message='工单未关联有效零件，不能自动重排')
 
         processed_time = datetime.now()
         normalized_reason = cls._normalize_reschedule_reason(request_reason)
@@ -7320,17 +7336,17 @@ class WorkOrderService:
                     'reschedule_request_reason': normalized_reason,
                     'reschedule_request_time': processed_time,
                     'reschedule_processed_time': processed_time,
-                    'reschedule_processed_note': '??????????',
+                    'reschedule_processed_note': '异常自动重排关闭原工单',
                     'updated_by': operator_id,
                 },
             )
 
         await cls._create_system_notice(
             db,
-            title=f'??????-{source_order_no}',
-            content=f'?? {source_order_no} ??????????????{normalized_reason or "?????"}',
+            title=f'工单自动重排-{source_order_no}',
+            content=f'工单 {source_order_no} 已完成自动重排，原因：{normalized_reason or "未填写"}',
             create_by=str(operator_id or 'system'),
-            remark='????????',
+            remark='工单自动重排',
         )
         result = await cls.generate_work_order_services(
             db,

@@ -20,6 +20,7 @@ class _TestBase(DeclarativeBase):
 
 config_database_stub = types.ModuleType('config.database')
 config_database_stub.Base = _TestBase
+config_database_stub.async_engine = None
 sys.modules['config.database'] = config_database_stub
 
 common_util_stub = types.ModuleType('utils.common_util')

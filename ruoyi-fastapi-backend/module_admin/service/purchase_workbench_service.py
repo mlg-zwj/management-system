@@ -1035,8 +1035,8 @@ class PurchaseWorkbenchService:
             price_status = cls._resolve_hardware_price_status(row, biz_type=biz_type)
             process_type = None if price_status == 'priced' else 'inquiry_required' if price_status == 'unpriced' else None
             action_type = 'inquiry' if process_type == 'inquiry_required' else 'split'
-            supplier_id = None
-            supplier_name = None
+            supplier_id = cls._optional_int(row.get('supplier_id')) if price_status == 'priced' else None
+            supplier_name = cls._clean_text(row.get('supplier_name')) if supplier_id is not None else None
             unit_price = float(row.get('unit_price')) if price_status == 'priced' and row.get('unit_price') is not None else None
             total_price = (
                 cls._calculate_split_total_price(row, unit_price=unit_price, biz_type=biz_type)

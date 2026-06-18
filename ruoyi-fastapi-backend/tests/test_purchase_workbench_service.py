@@ -1649,7 +1649,7 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock(), execute=AsyncMock())
         detail_rows = [
             {
-                'detail_id': 46W,
+                'detail_id': 46,
                 'request_id': 451,
                 'request_no': 'PR451',
                 'quantity': 4,
@@ -1691,10 +1691,6 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
             patch(
                 'module_admin.service.purchase_workbench_service.PurchaseRequestSplitGroupDao.create_group',
                 AsyncMock(return_value={'id': 6, 'group_no': 'PG20260512002'}),
-            ),
-            patch(
-                'module_admin.service.purchase_workbench_service.PurchaseWorkbenchService._persist_group_supplier_candidates',
-                AsyncMock(return_value={6: []}),
             ),
             patch(
                 'module_admin.service.purchase_workbench_service.PurchaseRequestSupplierCandidateDao.delete_group_candidates_by_split_group_id',

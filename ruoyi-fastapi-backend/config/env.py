@@ -204,6 +204,17 @@ class OutsourceDbSettings(BaseSettings):
     outsource_db_database: str = 'postgres'
 
 
+class SchedulingExternalSettings(BaseSettings):
+    """
+    External scheduling interface adapter settings.
+    """
+
+    scheduling_external_proxy_enabled: bool = False
+    scheduling_external_base_url: str = ''
+    scheduling_external_api_token: str = ''
+    scheduling_external_timeout_seconds: float = 60.0
+
+
 class HardwareDrawingSettings(BaseSettings):
     """
     五金图纸目录配置
@@ -372,6 +383,9 @@ class GetConfig:
     def get_outsource_db_config(self) -> OutsourceDbSettings:
         return OutsourceDbSettings()
 
+    def get_scheduling_external_config(self) -> SchedulingExternalSettings:
+        return SchedulingExternalSettings()
+
     def get_hardware_drawing_config(self) -> HardwareDrawingSettings:
         return HardwareDrawingSettings()
 
@@ -455,6 +469,7 @@ CompanyConfig = get_config.get_company_config()
 # External read-only databases used by entrust module
 CostDbConfig = get_config.get_cost_db_config()
 OutsourceDbConfig = get_config.get_outsource_db_config()
+SchedulingExternalConfig = get_config.get_scheduling_external_config()
 HardwareDrawingConfig = get_config.get_hardware_drawing_config()
 MoldRepairConfig = get_config.get_mold_repair_config()
 # 代码生成配置

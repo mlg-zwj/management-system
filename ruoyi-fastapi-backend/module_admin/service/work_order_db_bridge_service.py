@@ -32,6 +32,17 @@ class WorkOrderDbBridgeService:
                 message='本次没有需要同步到远端的工单',
             )
 
+        if not cls._bridge_enabled():
+            logger.info('WORK_ORDER_BRIDGE_ENABLED 未启用，跳过工单远端同步')
+            return cls._build_result(
+                enabled=False,
+                attempted_count=len(normalized_order_ids),
+                succeeded_count=0,
+                failed_count=0,
+                success=True,
+                message='工单桥接未启用，已跳过外部工单同步',
+            )
+
         if DataBaseConfig.db_type != 'postgresql':
             logger.warning('当前本地数据库类型不是 PostgreSQL，跳过工单远端同步')
             return cls._build_result(
@@ -87,6 +98,17 @@ class WorkOrderDbBridgeService:
                 failed_count=0,
                 success=True,
                 message='本次没有需要删除的远端工单桥接数据',
+            )
+
+        if not cls._bridge_enabled():
+            logger.info('WORK_ORDER_BRIDGE_ENABLED 未启用，跳过工单远端删除')
+            return cls._build_result(
+                enabled=False,
+                attempted_count=len(normalized_targets),
+                succeeded_count=0,
+                failed_count=0,
+                success=True,
+                message='工单桥接未启用，已跳过外部工单删除',
             )
 
         if DataBaseConfig.db_type != 'postgresql':
@@ -523,6 +545,11 @@ class WorkOrderDbBridgeService:
             return default
         text = str(value).strip()
         return text if text != '' else default
+
+    @classmethod
+    def _bridge_enabled(cls) -> bool:
+        value = str(os.getenv('WORK_ORDER_BRIDGE_ENABLED') or '').strip().lower()
+        return value in {'1', 'true', 'yes', 'y', 'on'}
 
     @classmethod
     def _env_int_or_default(cls, env_name: str, default: Any) -> int:

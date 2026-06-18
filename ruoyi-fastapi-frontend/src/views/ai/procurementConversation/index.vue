@@ -958,10 +958,6 @@ const agentUrl = computed(() => {
   url.searchParams.set("embedded", "erp");
   appendRoleResidentQuery(url);
   appendSchedulingContextQuery(url);
-  const token = getToken();
-  if (token) {
-    url.searchParams.set("erpToken", token);
-  }
   return url.toString();
 });
 
@@ -1078,6 +1074,19 @@ function sendErpCredentialsToFrame() {
   if (!targetWindow) {
     return;
   }
+  const { roleResident, roleTitle, roleLabel } = roleResidentQuery.value;
+  targetWindow.postMessage(
+    {
+      type: "agent.erpContext",
+      embedded: "erp",
+      roleResident,
+      roleTitle,
+      roleLabel,
+      routePath: route.path,
+      routeQuery: sanitizeRouteQuery(route.query),
+    },
+    agentOrigin.value,
+  );
   if (handoff) {
     targetWindow.postMessage(
       {
@@ -1096,6 +1105,14 @@ function sendErpCredentialsToFrame() {
       agentOrigin.value,
     );
   }
+}
+
+function sanitizeRouteQuery(query) {
+  return Object.fromEntries(
+    Object.entries(query || {}).filter(
+      ([key]) => !["token", "erpToken", "procurementToken", "handoff", "erpHandoff"].includes(key),
+    ),
+  );
 }
 
 function queryTextValue(value) {

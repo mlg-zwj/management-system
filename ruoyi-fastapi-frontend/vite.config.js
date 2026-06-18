@@ -6,6 +6,7 @@ import createVitePlugins from './vite/plugins'
 export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd())
   const { VITE_APP_ENV } = env
+  const erpBackendTarget = env.VITE_ERP_BACKEND_URL || 'http://127.0.0.1:9099'
   return {
     // 部署生产环境和开发环境下的URL。
     // 默认情况下，vite 会假设你的应用是被部署在一个域名的根路径上
@@ -48,7 +49,7 @@ export default defineConfig(({ mode, command }) => {
       proxy: {
         // https://cn.vitejs.dev/config/#server-proxy
         '/dev-api': {
-          target: 'http://127.0.0.1:9099',
+          target: erpBackendTarget,
           ws: true,
           changeOrigin: true,
           rewrite: (p) => p.replace(/^\/dev-api/, '')
@@ -63,23 +64,28 @@ export default defineConfig(({ mode, command }) => {
           ws: true,
           changeOrigin: true
         },
-        '/scheduling/api': {
-          target: env.VITE_FREPPLE_API_URL || 'http://127.0.0.1:8010',
+        '/scheduling/api/machine-schedule/outsource': {
+          target: 'http://127.0.0.1:9099',
           ws: true,
-          // Preserve the browser-facing host for Django CSRF checks when the
-          // app is opened from a LAN address such as http://192.168.3.173.
+          changeOrigin: true
+        },
+        '/scheduling/api': {
+          target: erpBackendTarget,
+          ws: true,
+          // Scheduling is now an ERP backend interface. External scheduling is
+          // only reachable behind the ERP adapter when explicitly configured.
           changeOrigin: false
         },
         '/api/input': {
-          target: env.VITE_FREPPLE_API_URL || 'http://127.0.0.1:8010',
+          target: erpBackendTarget,
           changeOrigin: false
         },
         '/data/login': {
-          target: env.VITE_FREPPLE_API_URL || 'http://127.0.0.1:8010',
+          target: erpBackendTarget,
           changeOrigin: false
         },
         '/data/logout': {
-          target: env.VITE_FREPPLE_API_URL || 'http://127.0.0.1:8010',
+          target: erpBackendTarget,
           changeOrigin: false
         }
       }

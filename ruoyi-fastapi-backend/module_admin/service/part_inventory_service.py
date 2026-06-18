@@ -1,4 +1,3 @@
-import os
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -8,6 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
+from config.env import SchedulingExternalConfig
 from exceptions.exception import ServiceException
 from module_admin.dao.part_inventory_dao import PartInventoryDao
 from module_admin.dao.part_inventory_flow_dao import PartInventoryFlowDao
@@ -30,6 +30,7 @@ from module_admin.entity.vo.part_inventory_vo import (
     SemiFinishedStartProductionModel,
     PartInventoryPageQueryModel,
 )
+from module_admin.service.scheduling_callback_service import SchedulingCallbackService, SchedulingCallbackStatus
 
 
 class PartInventoryService:
@@ -212,6 +213,10 @@ class PartInventoryService:
 
     @classmethod
     async def _add_flow(cls, db: AsyncSession, payload: dict) -> PartInventoryFlow:
+        if payload.get('callback_ref'):
+            payload['callback_ref'] = SchedulingCallbackService.normalize_ref(payload['callback_ref'])
+        if payload.get('source_event_key'):
+            payload['source_event_key'] = SchedulingCallbackService.build_event_key(payload['source_event_key'])
         if payload.get('source_event_key'):
             exists = await PartInventoryFlowDao.get_by_source_event_key(db, payload['source_event_key'])
             if exists:
@@ -407,11 +412,13 @@ class PartInventoryService:
 
     @classmethod
     async def _post_mold_scheduling_callback(cls, path: str, payload: dict) -> tuple[bool, str | None]:
-        base_url = os.getenv('MOLD_SCHEDULING_BASE_URL', '').rstrip('/')
+        if not SchedulingExternalConfig.scheduling_external_proxy_enabled:
+            return False, 'SCHEDULING_EXTERNAL_PROXY_ENABLED is false'
+        base_url = SchedulingExternalConfig.scheduling_external_base_url.strip().rstrip('/')
         if not base_url:
-            return False, 'MOLD_SCHEDULING_BASE_URL is not configured'
-        token = os.getenv('MOLD_SCHEDULING_API_TOKEN', '')
-        timeout = float(os.getenv('MOLD_SCHEDULING_CALLBACK_TIMEOUT_SECONDS', '10'))
+            return False, 'SCHEDULING_EXTERNAL_BASE_URL is not configured'
+        token = SchedulingExternalConfig.scheduling_external_api_token.strip()
+        timeout = float(SchedulingExternalConfig.scheduling_external_timeout_seconds or 10)
         headers = {'X-Source-System': 'management-system'}
         if token:
             headers['Authorization'] = f'Bearer {token}'
@@ -426,28 +433,10 @@ class PartInventoryService:
 
     @classmethod
     async def _send_flow_callback(cls, db: AsyncSession, flow: PartInventoryFlow, path: str, payload: dict) -> tuple[bool, str | None]:
-        await PartInventoryFlowDao.update(
-            db,
-            int(flow.id),
-            {
-                'callback_path': path,
-                'callback_payload_json': payload,
-                'callback_status': 'sending',
-                'callback_error': None,
-            },
-        )
+        await SchedulingCallbackService.mark_flow_sending(db, flow, path=path, payload=payload)
         await db.commit()
         ok, error = await cls._post_mold_scheduling_callback(path, payload)
-        await PartInventoryFlowDao.update(
-            db,
-            int(flow.id),
-            {
-                'callback_status': 'success' if ok else 'failed',
-                'callback_error': error,
-                'callback_attempts': int(flow.callback_attempts or 0) + 1,
-                'last_callback_at': datetime.now(),
-            },
-        )
+        await SchedulingCallbackService.mark_flow_result(db, flow, ok=ok, error=error)
         await db.commit()
         return ok, error
 
@@ -464,7 +453,7 @@ class PartInventoryService:
             'flowId': flow.id,
             'flowNo': flow.flow_no,
             'callbackRef': flow.callback_ref,
-            'callbackStatus': 'success' if ok else 'failed',
+            'callbackStatus': SchedulingCallbackService.status_from_result(ok),
             'callbackError': error,
         }
 
@@ -845,7 +834,7 @@ class PartInventoryService:
                 'quantity': float(quantity),
                 'flowNo': flow_no,
                 'deducted': True,
-                'callbackStatus': 'success' if ok else 'failed',
+                'callbackStatus': SchedulingCallbackService.status_from_result(ok),
                 'callbackError': callback_error,
             }
 
@@ -943,7 +932,7 @@ class PartInventoryService:
             'inventoryNo': inventory.inventory_no,
             'quantity': float(quantity),
             'flowNo': flow_no,
-            'callbackStatus': 'success' if ok else 'failed',
+            'callbackStatus': SchedulingCallbackService.status_from_result(ok),
             'callbackError': callback_error,
         }
 
@@ -1169,7 +1158,7 @@ class PartInventoryService:
                 '/scheduling/api/outsource/return-unlocked/',
                 callback_payload,
             )
-            callback_status = 'success' if ok else 'failed'
+            callback_status = SchedulingCallbackService.status_from_result(ok)
             if not ok:
                 callback_error = callback_error or 'callback failed'
         elif request.target_inventory_type == 'finished':
@@ -1188,7 +1177,7 @@ class PartInventoryService:
                 '/scheduling/api/outsource/finished-inbound/',
                 callback_payload,
             )
-            callback_status = 'success' if ok else 'failed'
+            callback_status = SchedulingCallbackService.status_from_result(ok)
             if not ok:
                 callback_error = callback_error or 'callback failed'
         return {
@@ -1628,7 +1617,7 @@ class PartInventoryService:
             db,
             int(outbound.id),
             {
-                'callback_status': 'failed' if callback_errors else 'success',
+                'callback_status': SchedulingCallbackStatus.FAILED if callback_errors else SchedulingCallbackStatus.SUCCESS,
                 'callback_error': '; '.join(callback_errors) if callback_errors else None,
             },
         )
@@ -1637,7 +1626,7 @@ class PartInventoryService:
             'success': True,
             'outboundId': outbound.id,
             'outboundNo': outbound.outbound_no,
-            'callbackStatus': 'failed' if callback_errors else 'success',
+            'callbackStatus': SchedulingCallbackStatus.FAILED if callback_errors else SchedulingCallbackStatus.SUCCESS,
             'callbackError': '; '.join(callback_errors) if callback_errors else None,
         }
 
@@ -1656,7 +1645,7 @@ class PartInventoryService:
         await PartInventoryOutboundDao.update(
             db,
             int(outbound.id),
-            {'callback_status': 'retrying', 'callback_error': None},
+            {'callback_status': SchedulingCallbackStatus.RETRYING, 'callback_error': None},
         )
         await db.commit()
         callback_errors = await cls._send_outbound_callbacks(db, outbound, items)
@@ -1664,7 +1653,7 @@ class PartInventoryService:
             db,
             int(outbound.id),
             {
-                'callback_status': 'failed' if callback_errors else 'success',
+                'callback_status': SchedulingCallbackStatus.FAILED if callback_errors else SchedulingCallbackStatus.SUCCESS,
                 'callback_error': '; '.join(callback_errors) if callback_errors else None,
             },
         )
@@ -1673,6 +1662,6 @@ class PartInventoryService:
             'success': True,
             'outboundId': outbound.id,
             'outboundNo': outbound.outbound_no,
-            'callbackStatus': 'failed' if callback_errors else 'success',
+            'callbackStatus': SchedulingCallbackStatus.FAILED if callback_errors else SchedulingCallbackStatus.SUCCESS,
             'callbackError': '; '.join(callback_errors) if callback_errors else None,
         }

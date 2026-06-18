@@ -299,6 +299,10 @@ class PurchaseRequestServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(),
             ) as release_scrap,
             patch(
+                'module_admin.service.purchase_request_service.WorkflowService.cancel_business_processes_services',
+                AsyncMock(),
+            ) as cancel_workflows,
+            patch(
                 'module_admin.service.purchase_request_service.PurchaseRequestDetailService.cleanup_stage4_artifacts_for_details',
                 AsyncMock(),
             ),
@@ -325,6 +329,7 @@ class PurchaseRequestServiceTestCase(unittest.IsolatedAsyncioTestCase):
             )
 
         release_scrap.assert_awaited_once_with(db, [501])
+        cancel_workflows.assert_awaited_once_with(db, 'purchase_request', [48])
         delete_groups.assert_awaited_once_with(db, [48])
         db.commit.assert_awaited_once()
 

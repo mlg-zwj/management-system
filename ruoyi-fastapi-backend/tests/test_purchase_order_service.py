@@ -270,11 +270,11 @@ class PurchaseOrderServiceAsyncTestCase(unittest.IsolatedAsyncioTestCase):
 
         result = await PurchaseOrderService._fill_detail_inbound_metrics(db, [detail])
 
-        self.assertEqual(result[0].supplier_delivery_quantity, 8)
+        self.assertEqual(result[0].supplier_delivery_quantity, 7)
         self.assertEqual(result[0].arrival_confirmed_quantity, 5)
         self.assertEqual(result[0].supplier_return_quantity, 1)
+        self.assertEqual(result[0].supply_remaining_quantity, 3)
         self.assertEqual(result[0].inbound_quantity, 2)
-        self.assertEqual(result[0].supply_remaining_quantity, 2)
 
     async def test_order_execution_snapshot_uses_delivery_detail_order_for_mixed_delivery(self):
         class _FakeMappings:

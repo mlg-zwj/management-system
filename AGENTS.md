@@ -29,14 +29,16 @@
 推荐目录：
 
 - `docs/README.md`：项目级文档入口和文档存放规则。
-- `docs/deployment/`：部署、启动、停止、环境准备和交付包说明。
-- `docs/procurement/`：ERP 采购主流程、ERP 与 Agent 采购集成方案。
-- `docs/changes/`：项目级变更记录，文件名推荐 `YYYY-MM-DD_简短英文或拼音主题.md`。
-- `docs/待执行.md`：项目级待办和后续工作。
+- `docs/2026-06-18_文档结构与维护流程.md`：文档分层、状态、命名、更新流程和检查规则。
+- `docs/部署启动/`：部署、启动、停止、环境准备和交付包说明。
+- `docs/采购流程/`：ERP 采购主流程、ERP 与 Agent 采购集成方案。
+- `docs/库存规则/`：物料、库存、仓库规则。
+- `docs/测试验收/`：人工验收、新人测试和主流程测试。
+- `docs/变更记录/`：项目级变更记录，文件名推荐 `YYYY-MM-DD_中文主题.md`。
 
 ### Agent 子系统文档
 
-保存到 `ruoyi-fastapi-backend/agent/docs/`。
+保存到 `agent/docs/`。
 
 适用内容：
 
@@ -47,20 +49,21 @@
 
 推荐目录：
 
-- `ruoyi-fastapi-backend/agent/docs/README.md`：Agent 文档入口。
-- `ruoyi-fastapi-backend/agent/docs/reference/`：长期有效的架构、角色、API、数据库和业务参考。
-- `ruoyi-fastapi-backend/agent/docs/events/YYYY-MM-DD/`：某次分析、决策、实施、联调或验证记录。
-- `ruoyi-fastapi-backend/agent/docs/archive/`：废弃但需要保留上下文的历史资料。
+- `agent/docs/README.md`：Agent 文档入口。
+- `agent/docs/参考资料/`：长期有效的架构、角色、API、数据库和业务参考。
+- `agent/docs/事件记录/YYYY-MM-DD/`：某次分析、决策、实施、联调或验证记录。
 
 ### 判断规则
 
 - 如果文档描述“整个项目怎么部署、怎么交付、ERP 和 Agent 如何一起运行”，放根 `docs/`。
-- 如果文档描述“Agent 自己怎么工作、接口怎么设计、会话和任务卡怎么实现”，放 `ruoyi-fastapi-backend/agent/docs/`。
+- 如果文档描述“Agent 自己怎么工作、接口怎么设计、会话和任务卡怎么实现”，放 `agent/docs/`。
 - 如果同时涉及 ERP 和 Agent，但重点是集成边界、部署或项目交付，放根 `docs/`，并链接到 Agent 细节文档。
 - 如果同时涉及 ERP 和 Agent，但重点是 Agent 的接口实现、事件流或角色能力，放 Agent 文档，并在根 `docs/README.md` 或相关集成文档中保留链接。
+- 长期文档、当前方案、历史记录和无用旧资料删除规则，按 `docs/2026-06-18_文档结构与维护流程.md` 执行。
 
 ## 修改边界
 
 - 不要整理、回退或覆盖用户未提交的无关改动。
 - 不要把旧 ERP AI 模块或历史 demo 整包搬进当前主线。
-- 需要长期规则时优先更新对应 `README.md` 或 `reference` 文档；一次性过程记录放 `changes` 或 `events`。
+- 需要长期规则时优先更新对应 `README.md` 或 `参考资料` 文档；一次性过程记录放 `变更记录` 或 `事件记录`。
+- 已被当前文档覆盖的旧 demo、旧草案、旧 README 和过程快照应删除，不再保留在正式文档树里。

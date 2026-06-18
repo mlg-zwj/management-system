@@ -91,6 +91,16 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
         def all(self):
             return self._rows
 
+    class _MockScalarRowsResult:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def scalars(self):
+            return self
+
+        def all(self):
+            return self._rows
+
     def test_evaluate_work_order_delete_policy_blocks_non_pending_status(self):
         work_order = SimpleNamespace(status=3)
 
@@ -198,7 +208,7 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(worksheet['M13'].value, '1')
         self.assertEqual(worksheet['N13'].value, '1')
         self.assertEqual(worksheet['O13'].value, '1')
-        self.assertEqual(worksheet['P13'].value, '0')
+        self.assertIsNone(worksheet['P13'].value)
         self.assertIn(worksheet['S13'].value, (None, ''))
         self.assertEqual(worksheet['A14'].value, '三、质量确认 / 异常处理')
         self.assertIn('☐ 合格', worksheet['C15'].value)
@@ -474,7 +484,7 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, datetime(2026, 4, 26, 0, 0))
 
     async def test_generate_work_order_sets_plan_start_time_from_expected_arrival(self):
-        db = SimpleNamespace(commit=AsyncMock())
+        db = SimpleNamespace(commit=AsyncMock(), execute=AsyncMock(return_value=self._MockScalarRowsResult([])))
         part = SimpleNamespace(
             id=101,
             mold_id=201,
@@ -541,7 +551,7 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
         db.commit.assert_awaited_once()
 
     async def test_generate_work_order_multi_selected_shared_group_generates_two_rows_same_order_no(self):
-        db = SimpleNamespace(commit=AsyncMock())
+        db = SimpleNamespace(commit=AsyncMock(), execute=AsyncMock(return_value=self._MockScalarRowsResult([])))
         part_left = SimpleNamespace(
             id=101,
             mold_id=201,
@@ -652,7 +662,7 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
         db.commit.assert_awaited_once()
 
     async def test_generate_work_order_shared_group_does_not_consume_stock_sequentially(self):
-        db = SimpleNamespace(commit=AsyncMock())
+        db = SimpleNamespace(commit=AsyncMock(), execute=AsyncMock(return_value=self._MockScalarRowsResult([])))
         part_left = SimpleNamespace(
             id=101,
             mold_id=201,
@@ -768,7 +778,7 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
         db.commit.assert_awaited_once()
 
     async def test_generate_work_order_ignores_specified_open_orders_for_single_part_reschedule(self):
-        db = SimpleNamespace(commit=AsyncMock())
+        db = SimpleNamespace(commit=AsyncMock(), execute=AsyncMock(return_value=self._MockScalarRowsResult([])))
         part = SimpleNamespace(
             id=101,
             mold_id=201,
@@ -925,7 +935,10 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(),
             ),
             patch('module_admin.service.work_order_service.WorkOrderDao.delete_work_order_dao', AsyncMock()) as delete_dao,
-            patch('module_admin.service.work_order_service.WorkOrderService._schedule_remote_delete') as schedule_remote_delete,
+            patch(
+                'module_admin.service.work_order_service.WorkOrderDbBridgeService.delete_work_orders',
+                AsyncMock(return_value={'enabled': False, 'success': True}),
+            ) as delete_remote,
             patch('module_admin.service.work_report_service.WorkReportService._refresh_part_and_mold_status', AsyncMock()),
             patch('module_admin.service.work_report_service.WorkReportService._refresh_parent_work_order_by_rework', AsyncMock()),
         ):
@@ -936,7 +949,7 @@ class WorkOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
             )
 
         delete_dao.assert_awaited_once()
-        schedule_remote_delete.assert_called_once_with([{'orderNo': 'WO202605070001'}])
+        delete_remote.assert_awaited_once_with([{'orderNo': 'WO202605070001'}])
         db.commit.assert_awaited_once()
 
     async def test_auto_reschedule_closes_source_order_and_regenerates_work_orders(self):
