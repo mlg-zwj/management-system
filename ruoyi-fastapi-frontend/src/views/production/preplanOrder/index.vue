@@ -88,7 +88,7 @@
         @selection-change="handlePreplanSelectionChange"
       >
         <el-table-column type="selection" width="48" align="center" :selectable="preplanRowSelectable" />
-        <el-table-column label="项目编号" min-width="160" show-overflow-tooltip>
+        <el-table-column label="项目编号" align="center" min-width="160" show-overflow-tooltip>
           <template #default="{ row }">
             <div v-if="row.rowType === 'operationDetail'" class="operation-expand">
               <div class="operation-expand__head">
@@ -149,10 +149,11 @@
               </el-button>
               <span v-else class="preplan-tree-toggle-spacer"></span>
               <span class="preplan-tree-main">{{ row.projectNo || '-' }}</span>
+              <span class="preplan-tree-toggle-spacer"></span>
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="模具编号" min-width="160" show-overflow-tooltip>
+        <el-table-column label="模具编号" align="center" min-width="160" show-overflow-tooltip>
           <template #default="{ row }">
             <div v-if="row.rowType === 'mold'" class="preplan-tree-cell preplan-tree-cell--group">
               <el-button
@@ -168,6 +169,7 @@
               </el-button>
               <span v-else class="preplan-tree-toggle-spacer"></span>
               <span class="preplan-tree-main">{{ row.moldNo || '-' }}</span>
+              <span class="preplan-tree-toggle-spacer"></span>
             </div>
             <span v-else>-</span>
           </template>
@@ -1500,13 +1502,11 @@ watch(showUnavailableCandidates, () => {
 }
 
 .preplan-tree-main {
-  display: inline-block;
-  max-width: calc(100% - 24px);
+  max-width: 100%;
   overflow: hidden;
   color: #1f2937;
   font-weight: 600;
   text-overflow: ellipsis;
-  vertical-align: middle;
   white-space: nowrap;
 }
 
@@ -1519,6 +1519,14 @@ watch(showUnavailableCandidates, () => {
 }
 
 .preplan-tree-cell--group {
+  display: grid;
+  grid-template-columns: 20px minmax(0, auto) 20px;
+  justify-content: center;
+  justify-items: center;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   min-height: 22px;
 }
 
@@ -1526,7 +1534,6 @@ watch(showUnavailableCandidates, () => {
   width: 20px;
   height: 20px;
   min-height: 20px;
-  flex: 0 0 20px;
   padding: 0;
   color: #3b82f6;
 }
@@ -1535,7 +1542,6 @@ watch(showUnavailableCandidates, () => {
   display: inline-block;
   width: 20px;
   height: 20px;
-  flex: 0 0 20px;
 }
 
 .preplan-tree-operation {
