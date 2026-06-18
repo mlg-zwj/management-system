@@ -42,6 +42,7 @@ from module_admin.service.design_change_service import DesignChangeService
 from module_admin.service.material_requirement_service import MaterialRequirementService
 from module_admin.service.part_service import PartService
 from module_admin.service.program_sheet_check_service import ProgramSheetCheckService
+from module_admin.service.production_preplan_order_service import ProductionPreplanOrderService
 from module_admin.service.repair_order_service import RepairOrderService
 from module_admin.service.work_order_db_bridge_service import WorkOrderDbBridgeService
 from module_admin.service.work_order_candidate_helper import resolve_candidate_block
@@ -7024,12 +7025,22 @@ class WorkOrderService:
                 )
 
         generated_order_ids = [int(item.id) for item in db_work_orders if getattr(item, 'id', None) is not None]
+        preplan_convert_result = await ProductionPreplanOrderService.mark_converted_by_work_orders(
+            db,
+            db_work_orders,
+            operator_id,
+        )
         await db.commit()
+        ProductionPreplanOrderService.schedule_remote_preplan_delete_many(
+            preplan_convert_result.get('remoteDeleteTargets') or []
+        )
         remote_sync_result = await WorkOrderDbBridgeService.sync_work_orders(generated_order_ids)
         partial_generated_part_count = sum(1 for item in generated_details if item.get('partial'))
         return {
             'generatedPartCount': generated_part_count,
             'generatedWorkOrderCount': len(work_order_models),
+            'convertedPreplanOrderCount': preplan_convert_result.get('convertedCount', 0),
+            'convertedPreplanOrderDetails': preplan_convert_result.get('convertedDetails', []),
             'partialGeneratedPartCount': partial_generated_part_count,
             'skippedPartCount': len(skipped_details),
             'generatedDetails': generated_details,

@@ -38,3 +38,15 @@ export function discardPreplanOrder(id, data = {}) {
     data
   })
 }
+
+export function convertPreplanOrder(id) {
+  return convertPreplanOrders({ ids: [id] })
+}
+
+export function convertPreplanOrders(data) {
+  return request({
+    url: '/production/preplanOrder/convert',
+    method: 'post',
+    data
+  })
+}

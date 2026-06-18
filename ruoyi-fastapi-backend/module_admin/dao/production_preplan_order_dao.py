@@ -22,12 +22,49 @@ class ProductionPreplanOrderDao:
     """Production preplan order data access layer."""
 
     ACTIVE_STATUSES = {"pending_material", "preplanned"}
+    REQUIRED_SCHEMA_COLUMNS = (
+        "material_arrival_at",
+        "status",
+        "converted_work_order_id",
+        "converted_work_order_no",
+        "remote_demand_name",
+        "remote_sync_status",
+        "remote_sync_message",
+        "last_synced_at",
+        "scheduling_session_id",
+        "scheduling_session_code",
+        "scheduling_decision",
+        "capacity_status",
+        "outsource_decision_status",
+        "outsource_suggestion_count",
+        "mandatory_outsource_count",
+        "promotable_task_count",
+        "scheduling_decision_summary",
+        "scheduling_decision_payload",
+        "scheduling_decision_at",
+        "discard_reason",
+    )
     _schema_ready = False
 
     @classmethod
     async def ensure_schema(cls, db: AsyncSession) -> None:
         if cls._schema_ready:
-            return
+            existing_columns_result = await db.execute(
+                text(
+                    """
+                    SELECT column_name
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public'
+                      AND table_name = 'production_preplan_order'
+                      AND column_name = ANY(:column_names)
+                    """
+                ),
+                {"column_names": list(cls.REQUIRED_SCHEMA_COLUMNS)},
+            )
+            existing_columns = {str(row[0]) for row in existing_columns_result.all()}
+            if all(column_name in existing_columns for column_name in cls.REQUIRED_SCHEMA_COLUMNS):
+                return
+            cls._schema_ready = False
         await db.execute(text("""
             CREATE TABLE IF NOT EXISTS public.production_preplan_order (
                 id bigserial PRIMARY KEY,
@@ -56,6 +93,17 @@ class ProductionPreplanOrderDao:
                 remote_sync_status varchar(32),
                 remote_sync_message text,
                 last_synced_at timestamp,
+                scheduling_session_id varchar(64),
+                scheduling_session_code varchar(64),
+                scheduling_decision varchar(32),
+                capacity_status varchar(32),
+                outsource_decision_status varchar(32),
+                outsource_suggestion_count integer,
+                mandatory_outsource_count integer,
+                promotable_task_count integer,
+                scheduling_decision_summary text,
+                scheduling_decision_payload text,
+                scheduling_decision_at timestamp,
                 discard_reason text,
                 remark text,
                 created_by bigint,
@@ -68,11 +116,28 @@ class ProductionPreplanOrderDao:
         statements = [
             "ALTER TABLE public.production_preplan_order ADD COLUMN IF NOT EXISTS material_arrival_at timestamp",
             "ALTER TABLE public.production_preplan_order ADD COLUMN IF NOT EXISTS status varchar(32) NOT NULL DEFAULT 'pending_material'",
+            "ALTER TABLE public.production_preplan_order ADD COLUMN IF NOT EXISTS converted_work_order_id bigint",
+            "ALTER TABLE public.production_preplan_order ADD COLUMN IF NOT EXISTS converted_work_order_no varchar(50)",
+            "ALTER TABLE public.production_preplan_order ADD COLUMN IF NOT EXISTS remote_demand_name varchar(100)",
+            "ALTER TABLE public.production_preplan_order ADD COLUMN IF NOT EXISTS remote_sync_status varchar(32)",
+            "ALTER TABLE public.production_preplan_order ADD COLUMN IF NOT EXISTS remote_sync_message text",
             "ALTER TABLE public.production_preplan_order ADD COLUMN IF NOT EXISTS last_synced_at timestamp",
+            "ALTER TABLE public.production_preplan_order ADD COLUMN IF NOT EXISTS scheduling_session_id varchar(64)",
+            "ALTER TABLE public.production_preplan_order ADD COLUMN IF NOT EXISTS scheduling_session_code varchar(64)",
+            "ALTER TABLE public.production_preplan_order ADD COLUMN IF NOT EXISTS scheduling_decision varchar(32)",
+            "ALTER TABLE public.production_preplan_order ADD COLUMN IF NOT EXISTS capacity_status varchar(32)",
+            "ALTER TABLE public.production_preplan_order ADD COLUMN IF NOT EXISTS outsource_decision_status varchar(32)",
+            "ALTER TABLE public.production_preplan_order ADD COLUMN IF NOT EXISTS outsource_suggestion_count integer",
+            "ALTER TABLE public.production_preplan_order ADD COLUMN IF NOT EXISTS mandatory_outsource_count integer",
+            "ALTER TABLE public.production_preplan_order ADD COLUMN IF NOT EXISTS promotable_task_count integer",
+            "ALTER TABLE public.production_preplan_order ADD COLUMN IF NOT EXISTS scheduling_decision_summary text",
+            "ALTER TABLE public.production_preplan_order ADD COLUMN IF NOT EXISTS scheduling_decision_payload text",
+            "ALTER TABLE public.production_preplan_order ADD COLUMN IF NOT EXISTS scheduling_decision_at timestamp",
             "ALTER TABLE public.production_preplan_order ADD COLUMN IF NOT EXISTS discard_reason text",
             "CREATE INDEX IF NOT EXISTS idx_production_preplan_order_status ON public.production_preplan_order (status, created_at DESC)",
             "CREATE INDEX IF NOT EXISTS idx_production_preplan_order_part ON public.production_preplan_order (part_id, status)",
             "CREATE INDEX IF NOT EXISTS idx_production_preplan_order_mold ON public.production_preplan_order (mold_id)",
+            "CREATE INDEX IF NOT EXISTS idx_production_preplan_order_decision ON public.production_preplan_order (scheduling_decision, scheduling_decision_at DESC)",
         ]
         for statement in statements:
             await db.execute(text(statement))
@@ -135,6 +200,50 @@ class ProductionPreplanOrderDao:
             )
         )
         return result.scalars().first()
+
+    @classmethod
+    async def get_by_preplan_no_or_remote_demand_name(
+        cls,
+        db: AsyncSession,
+        value: str,
+    ) -> ProductionPreplanOrder | None:
+        await cls.ensure_schema(db)
+        normalized_value = str(value or "").strip()
+        if not normalized_value:
+            return None
+        result = await db.execute(
+            select(ProductionPreplanOrder).where(
+                or_(
+                    ProductionPreplanOrder.preplan_no == normalized_value,
+                    ProductionPreplanOrder.remote_demand_name == normalized_value,
+                ),
+                ProductionPreplanOrder.is_deleted == 0,
+            )
+        )
+        return result.scalars().first()
+
+    @classmethod
+    async def get_list_by_preplan_nos_or_remote_demand_names(
+        cls,
+        db: AsyncSession,
+        values: list[str],
+    ) -> list[ProductionPreplanOrder]:
+        await cls.ensure_schema(db)
+        normalized_values = sorted({str(item or "").strip() for item in values if str(item or "").strip()})
+        if not normalized_values:
+            return []
+        result = await db.execute(
+            select(ProductionPreplanOrder)
+            .where(
+                or_(
+                    ProductionPreplanOrder.preplan_no.in_(normalized_values),
+                    ProductionPreplanOrder.remote_demand_name.in_(normalized_values),
+                ),
+                ProductionPreplanOrder.is_deleted == 0,
+            )
+            .order_by(ProductionPreplanOrder.id.asc())
+        )
+        return list(result.scalars().all())
 
     @classmethod
     async def get_list_by_ids(cls, db: AsyncSession, ids: list[int]) -> list[ProductionPreplanOrder]:
@@ -217,6 +326,25 @@ class ProductionPreplanOrderDao:
             .group_by(ProductionPreplanOrder.part_id)
         )
         return {int(row[0]): int(row[1] or 0) for row in result.all() if row[0] is not None}
+
+    @classmethod
+    async def get_open_preplan_orders_by_part_ids(
+        cls, db: AsyncSession, part_ids: list[int]
+    ) -> list[ProductionPreplanOrder]:
+        await cls.ensure_schema(db)
+        normalized_part_ids = [int(item) for item in part_ids if item is not None]
+        if not normalized_part_ids:
+            return []
+        result = await db.execute(
+            select(ProductionPreplanOrder)
+            .where(
+                ProductionPreplanOrder.part_id.in_(normalized_part_ids),
+                ProductionPreplanOrder.status.in_(list(cls.ACTIVE_STATUSES)),
+                ProductionPreplanOrder.is_deleted == 0,
+            )
+            .order_by(ProductionPreplanOrder.id.asc())
+        )
+        return list(result.scalars().all())
 
     @classmethod
     async def get_preplan_candidates(
