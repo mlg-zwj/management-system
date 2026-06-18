@@ -57,7 +57,7 @@ def env_or_int(default: int, *keys: str) -> int:
 
 
 DB_FALLBACKS = {
-    'host': env_or('192.168.3.178', 'DB_HOST'),
+    'host': env_or('192.168.3.56', 'DB_HOST'),
     'port': env_or_int(5432, 'DB_PORT'),
     'dbname': env_or('postgres', 'DB_DATABASE'),
     'user': env_or('postgres', 'DB_USERNAME'),
@@ -65,7 +65,7 @@ DB_FALLBACKS = {
 }
 
 REMOTE_DB_FALLBACKS = {
-    'host': env_or('192.168.3.178', 'WORK_ORDER_BRIDGE_REMOTE_PG_HOST'),
+    'host': env_or('192.168.3.56', 'WORK_ORDER_BRIDGE_REMOTE_PG_HOST'),
     'port': env_or_int(5432, 'WORK_ORDER_BRIDGE_REMOTE_PG_PORT'),
     'dbname': env_or('postgres', 'WORK_ORDER_BRIDGE_REMOTE_PG_DB'),
     'user': env_or('postgres', 'WORK_ORDER_BRIDGE_REMOTE_PG_USER'),
@@ -1535,22 +1535,23 @@ def upsert_remote_operation_p_rows(
 
     with remote_conn.cursor() as cur:
         if 'source' in insert_columns and 'item_id' in insert_columns:
-            item_ids = sorted(
+            source_item_pairs = sorted(
                 {
-                    str(row.get('item_id')).strip()
+                    (str(row.get('source') or 'ruoyi_bridge').strip() or 'ruoyi_bridge', str(row.get('item_id')).strip())
                     for row in filtered_rows
                     if str(row.get('item_id') or '').strip()
                 }
             )
-            if item_ids:
-                cur.execute(
-                    """
-                    DELETE FROM public.operation_p
-                    WHERE source = 'ruoyi_bridge'
-                      AND item_id = ANY(%s)
-                    """,
-                    (item_ids,),
-                )
+            if source_item_pairs:
+                for row_source, row_item_id in source_item_pairs:
+                    cur.execute(
+                        """
+                        DELETE FROM public.operation_p
+                        WHERE source = %s
+                          AND item_id = %s
+                        """,
+                        (row_source, row_item_id),
+                    )
                 cur.executemany(insert_sql, filtered_rows)
                 return len(filtered_rows)
 
@@ -1660,6 +1661,8 @@ def delete_remote_work_order_artifacts(
     local_order_id: int | str | None = None,
     item_name: str | None = None,
     delete_item_master: bool = False,
+    delete_operation_master: bool | None = None,
+    source: str = 'ruoyi_bridge',
 ) -> dict[str, int]:
     normalized_order_no = str(order_no or '').strip()
     if not normalized_order_no:
@@ -1667,6 +1670,8 @@ def delete_remote_work_order_artifacts(
 
     normalized_local_order_id = str(local_order_id or '').strip()
     normalized_item_name = str(item_name or '').strip()
+    normalized_source = str(source or 'ruoyi_bridge').strip() or 'ruoyi_bridge'
+    should_delete_operation_master = delete_item_master if delete_operation_master is None else bool(delete_operation_master)
     remote_demand_columns = fetch_table_columns(remote_conn, 'demand')
     remote_operation_p_columns = fetch_table_columns(remote_conn, 'operation_p')
     remote_item_columns = fetch_table_columns(remote_conn, 'item')
@@ -1690,9 +1695,9 @@ def delete_remote_work_order_artifacts(
                         """
                         DELETE FROM public.demand
                         WHERE order_no = %s
-                          AND source = 'ruoyi_bridge'
+                          AND source = %s
                         """,
-                        (normalized_order_no,),
+                        (normalized_order_no, normalized_source),
                     )
                 else:
                     cur.execute(
@@ -1708,9 +1713,9 @@ def delete_remote_work_order_artifacts(
                         """
                         DELETE FROM public.demand
                         WHERE (name = ANY(%s) OR name LIKE %s)
-                          AND source = 'ruoyi_bridge'
+                          AND source = %s
                         """,
-                        (demand_names, f'{normalized_order_no}-%'),
+                        (demand_names, f'{normalized_order_no}-%', normalized_source),
                     )
                 else:
                     cur.execute(
@@ -1723,7 +1728,7 @@ def delete_remote_work_order_artifacts(
             deleted_counts['demandDeleted'] = cur.rowcount or 0
 
         if (
-            delete_item_master
+            should_delete_operation_master
             and normalized_item_name
             and remote_operation_p_columns
             and 'item_id' in remote_operation_p_columns
@@ -1733,9 +1738,9 @@ def delete_remote_work_order_artifacts(
                     """
                     DELETE FROM public.operation_p
                     WHERE item_id = %s
-                      AND source = 'ruoyi_bridge'
+                      AND source = %s
                     """,
-                    (normalized_item_name,),
+                    (normalized_item_name, normalized_source),
                 )
             else:
                 cur.execute(

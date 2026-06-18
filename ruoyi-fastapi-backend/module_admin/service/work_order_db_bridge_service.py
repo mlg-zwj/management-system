@@ -5,6 +5,7 @@ import asyncio
 import importlib.util
 import os
 import sys
+from datetime import datetime
 from pathlib import Path
 from threading import Lock
 from types import ModuleType
@@ -43,6 +44,37 @@ class WorkOrderDbBridgeService:
             )
 
         return await asyncio.to_thread(cls._sync_work_orders_sync, normalized_order_ids)
+
+    @classmethod
+    async def sync_preplan_orders(cls, payloads: list[dict[str, Any]]) -> dict[str, Any]:
+        """Sync preplan orders with the existing production work-order bridge route."""
+        normalized_payloads = [item for item in payloads if isinstance(item, dict) and item.get('preplan_no')]
+        if not normalized_payloads:
+            return cls._build_result(
+                enabled=True,
+                attempted_count=0,
+                succeeded_count=0,
+                failed_count=0,
+                success=True,
+                message='本次没有需要同步到远端的预排产工单',
+            )
+
+        if DataBaseConfig.db_type != 'postgresql':
+            logger.warning('当前本地数据库类型不是 PostgreSQL，跳过预排产工单远端同步')
+            return cls._build_result(
+                enabled=False,
+                attempted_count=len(normalized_payloads),
+                succeeded_count=0,
+                failed_count=0,
+                success=False,
+                message='当前本地数据库不是 PostgreSQL，已跳过远端同步',
+                failed_orders=[
+                    {'preplanNo': item.get('preplan_no'), 'error': '当前本地数据库不是 PostgreSQL'}
+                    for item in normalized_payloads
+                ],
+            )
+
+        return await asyncio.to_thread(cls._sync_preplan_orders_sync, normalized_payloads)
 
     @classmethod
     async def delete_work_orders(cls, delete_targets: list[dict[str, Any]]) -> dict[str, Any]:
@@ -134,6 +166,189 @@ class WorkOrderDbBridgeService:
         )
 
     @classmethod
+    def _sync_preplan_orders_sync(cls, payloads: list[dict[str, Any]]) -> dict[str, Any]:
+        bridge = cls._load_bridge_module()
+        args = cls._build_bridge_args(bridge)
+        succeeded_orders: list[dict[str, Any]] = []
+        failed_orders: list[dict[str, Any]] = []
+
+        try:
+            with bridge.db_conn(bridge.remote_conn_kwargs(args)) as remote_conn:
+                remote_item_columns = bridge.fetch_table_columns(remote_conn, 'item')
+                remote_demand_columns = bridge.fetch_table_columns(remote_conn, 'demand')
+                remote_operation_p_columns = bridge.fetch_table_columns(remote_conn, 'operation_p')
+                demand_customer_id = (
+                    bridge.resolve_existing_master_name(remote_conn, 'customer', '', fallback_to_first=True)
+                    if remote_demand_columns
+                    else None
+                )
+                demand_location_id = (
+                    bridge.resolve_existing_master_name(remote_conn, 'location', '', fallback_to_first=True)
+                    if remote_demand_columns
+                    else None
+                ) or '1'
+                if remote_demand_columns and not demand_customer_id:
+                    raise ValueError('Remote table customer has no available name for demand.customer_id.')
+
+                for payload in payloads:
+                    preplan_no = str(payload.get('preplan_no') or '').strip()
+                    try:
+                        item_name = str(payload.get('part_no') or payload.get('part_id') or preplan_no).strip()
+                        if not item_name:
+                            raise ValueError('预排产工单缺少零件编号，无法同步')
+
+                        if remote_item_columns:
+                            bridge.upsert_remote_item_master(remote_conn, remote_item_columns, item_name, payload)
+
+                        demand_rows = [
+                            cls._build_preplan_remote_demand_payload(
+                                payload,
+                                item_name=item_name,
+                                customer_id=demand_customer_id,
+                                location_id=demand_location_id,
+                            )
+                        ]
+                        demand_count = (
+                            bridge.replace_remote_demands(
+                                remote_conn,
+                                remote_demand_columns,
+                                demand_rows,
+                                work_order={'order_no': preplan_no},
+                            )
+                            if remote_demand_columns
+                            else 0
+                        )
+                        operation_rows = cls._build_preplan_remote_operation_p_rows(
+                            bridge,
+                            payload,
+                            item_name=item_name,
+                            location_id=demand_location_id,
+                        )
+                        operation_p_count = (
+                            bridge.upsert_remote_operation_p_rows(
+                                remote_conn,
+                                remote_operation_p_columns,
+                                operation_rows,
+                            )
+                            if remote_operation_p_columns
+                            else 0
+                        )
+                        remote_conn.commit()
+                        succeeded_orders.append(
+                            {
+                                'preplanNo': preplan_no,
+                                'remoteDemandName': preplan_no,
+                                'demandCount': demand_count,
+                                'operationPCount': operation_p_count,
+                            }
+                        )
+                    except Exception as exc:
+                        remote_conn.rollback()
+                        failed_orders.append({'preplanNo': preplan_no, 'error': str(exc)})
+                        logger.warning('预排产工单远端同步失败 preplan_no={} error={}', preplan_no, exc)
+        except Exception as exc:
+            logger.exception('预排产工单远端同步执行异常: {}', exc)
+            return cls._build_result(
+                enabled=True,
+                attempted_count=len(payloads),
+                succeeded_count=0,
+                failed_count=len(payloads),
+                success=False,
+                message=f'远端同步执行异常：{exc}',
+                failed_orders=[{'preplanNo': item.get('preplan_no'), 'error': str(exc)} for item in payloads],
+            )
+
+        succeeded_count = len(succeeded_orders)
+        failed_count = len(failed_orders)
+        success = failed_count == 0
+        if success:
+            message = f'预排产工单远端同步成功，共同步 {succeeded_count} 条'
+        elif succeeded_count > 0:
+            message = f'预排产工单远端同步部分成功：成功 {succeeded_count} 条，失败 {failed_count} 条'
+        else:
+            message = f'预排产工单远端同步失败，共失败 {failed_count} 条'
+
+        return cls._build_result(
+            enabled=True,
+            attempted_count=len(payloads),
+            succeeded_count=succeeded_count,
+            failed_count=failed_count,
+            success=success,
+            message=message,
+            succeeded_orders=succeeded_orders,
+            failed_orders=failed_orders,
+        )
+
+    @classmethod
+    def _build_preplan_remote_demand_payload(
+        cls,
+        payload: dict[str, Any],
+        *,
+        item_name: str,
+        customer_id: str | None,
+        location_id: str | None,
+    ) -> dict[str, Any]:
+        preplan_no = str(payload.get('preplan_no') or '').strip()
+        due = payload.get('planned_due_time') or payload.get('material_eta') or payload.get('created_at') or datetime.now()
+        material_status = str(payload.get('material_status') or 'pending_material').strip() or 'pending_material'
+        if material_status == 'pending_material':
+            material_status = 'pending'
+        return {
+            'name': preplan_no,
+            'item_id': item_name,
+            'location_id': str(location_id or '1').strip(),
+            'customer_id': str(customer_id or '').strip(),
+            'due': due,
+            'status': 'open',
+            'quantity': payload.get('quantity') or 0,
+            'priority': payload.get('priority') or 1,
+            'description': payload.get('part_name'),
+            'project_code': payload.get('project_no'),
+            'mold_code': payload.get('mold_no'),
+            'part_code': payload.get('part_no'),
+            'order_no': preplan_no,
+            'planned_end': payload.get('planned_due_time'),
+            'delivery_method': 1,
+            'is_locked': False,
+            'source': 'erp_preplan',
+            'lastmodified': datetime.now(),
+            'deliverydate': due,
+            'urgent': False,
+            'material_status': material_status,
+            'material_eta': payload.get('material_eta'),
+            'can_formal_schedule': False,
+        }
+
+    @classmethod
+    def _build_preplan_remote_operation_p_rows(
+        cls,
+        bridge: ModuleType,
+        payload: dict[str, Any],
+        *,
+        item_name: str,
+        location_id: str,
+    ) -> list[dict[str, Any]]:
+        rows = bridge.build_remote_operation_p_rows(
+            {
+                'id': payload.get('id'),
+                'order_no': payload.get('preplan_no'),
+                'project_no': payload.get('project_no'),
+                'mold_no': payload.get('mold_no'),
+                'part_no': payload.get('part_no'),
+                'part_id': payload.get('part_id'),
+                'plan_quantity': payload.get('quantity'),
+                'required_end_time': payload.get('planned_due_time'),
+                'created_at': payload.get('created_at'),
+            },
+            payload.get('operations') or [],
+            item_id=item_name,
+            location_id=location_id,
+        )
+        for row in rows:
+            row['source'] = 'erp_preplan'
+        return rows
+
+    @classmethod
     def _delete_work_orders_sync(cls, delete_targets: list[dict[str, Any]]) -> dict[str, Any]:
         bridge = cls._load_bridge_module()
         args = cls._build_bridge_args(bridge)
@@ -148,6 +363,8 @@ class WorkOrderDbBridgeService:
                         local_order_id=target.get('localOrderId'),
                         item_name=target.get('itemName'),
                         delete_item_master=bool(target.get('deleteItemMaster')),
+                        delete_operation_master=target.get('deleteOperationMaster'),
+                        source=target.get('source') or 'ruoyi_bridge',
                     )
                     succeeded_orders.append(
                         {
@@ -224,6 +441,8 @@ class WorkOrderDbBridgeService:
                     'localOrderId': item.get('localOrderId'),
                     'itemName': str(item.get('itemName') or '').strip() or None,
                     'deleteItemMaster': bool(item.get('deleteItemMaster')),
+                    'deleteOperationMaster': item.get('deleteOperationMaster'),
+                    'source': str(item.get('source') or 'ruoyi_bridge').strip() or 'ruoyi_bridge',
                 }
             )
         return normalized_targets

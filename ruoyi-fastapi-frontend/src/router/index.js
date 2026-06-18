@@ -640,6 +640,21 @@ export const dynamicRoutes = [
     ]
   },
   {
+    path: '/production/preplanOrder',
+    component: Layout,
+    hidden: false,
+    redirect: '/production/preplanOrder/index',
+    permissions: ['production:preplanOrder:list'],
+    children: [
+      {
+        path: 'index',
+        component: () => import('@/views/production/preplanOrder/index.vue'),
+        name: 'PreplanOrder',
+        meta: { title: '预排产工单', icon: 'list', activeMenu: '/production/preplanOrder' }
+      }
+    ]
+  },
+  {
     path: '/production/procedureWorkReport',
     component: Layout,
     hidden: true,
