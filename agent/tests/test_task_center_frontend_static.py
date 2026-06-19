@@ -209,6 +209,36 @@ def test_session_conversation_navigation_owns_role_context_session_creation() ->
         assert marker not in conversation
 
 
+def test_session_conversation_local_message_persistence_is_split_from_shell() -> None:
+    conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8",
+    )
+    local_messages = (
+        FRONTEND_ROOT / "components" / "sessionConversationLocalMessages.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/components/sessionConversationLocalMessages" in conversation
+    assert "appendSessionConversationLocalMessage({" in conversation
+    for marker in (
+        "export function buildSessionConversationLocalMessage(",
+        "export function appendSessionConversationLocalMessage(",
+        "localMessageId(role)",
+        'widgets: role === "assistant"',
+        'interaction: role === "assistant"',
+        "const optimisticSeq = Math.max(localMessageSeq, latestEventSeq) + 1",
+        "appendMessage(message)",
+        "updateMessageSeq(message.id, event.seq)",
+    ):
+        assert marker in local_messages
+    for marker in (
+        "localMessageId(role)",
+        'widgets: role === "assistant"',
+        'interaction: role === "assistant"',
+        "const optimisticSeq = Math.max(localMessageSeq",
+    ):
+        assert marker not in conversation
+
+
 def test_procurement_session_event_projection_is_shared_by_todo_and_session_pages() -> None:
     todo_page = (FRONTEND_ROOT / "app" / "todo" / "page.tsx").read_text(encoding="utf-8")
     session_page = (

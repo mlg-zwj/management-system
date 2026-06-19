@@ -155,6 +155,7 @@ import {
   notificationToUiActions,
   persistAgentNotificationMessage,
 } from "@/components/sessionConversationNotifications";
+import { appendSessionConversationLocalMessage } from "@/components/sessionConversationLocalMessages";
 import {
   createSessionConversation,
   sessionConversationRoleContext,
@@ -177,7 +178,6 @@ import {
   getRecordArray,
   getString,
   isMissingSessionError,
-  localMessageId,
   readStoredMoldOutsourcePrompt,
   readStoredPartProcessingPrompt,
   replaceSessionIdInCurrentUrl,
@@ -634,29 +634,30 @@ export function SessionConversation({
     interaction?: InteractionRequest,
     uiActions?: UIAction[],
   ) {
-    const optimisticSeq = Math.max(localMessageSeqRef.current, latestEventSeq) + 1;
-    localMessageSeqRef.current = optimisticSeq;
-    const message: ChatMessage = {
-      id: localMessageId(role),
-      seq: optimisticSeq,
+    return appendSessionConversationLocalMessage({
       role,
       content,
       meta,
-      widgets: role === "assistant" && widgets && widgets.length > 0 ? widgets : undefined,
-      interaction: role === "assistant" ? interaction : undefined,
-      uiActions: role === "assistant" && uiActions && uiActions.length > 0 ? uiActions : undefined,
-    };
-    setLocalMessages((current) => [...current, message]);
-    void persistLocalSessionMessage(sessionId, message)
-      .then((event) => {
-        localMessageSeqRef.current = Math.max(localMessageSeqRef.current, event.seq);
+      widgets,
+      interaction,
+      uiActions,
+      latestEventSeq,
+      localMessageSeq: localMessageSeqRef.current,
+      setLocalMessageSeq: (seq) => {
+        localMessageSeqRef.current = seq;
+      },
+      appendMessage: (message) => {
+        setLocalMessages((current) => [...current, message]);
+      },
+      updateMessageSeq: (messageId, seq) => {
         setLocalMessages((current) =>
-          current.map((item) => (item.id === message.id ? { ...item, seq: event.seq } : item)),
+          current.map((item) => (item.id === messageId ? { ...item, seq } : item)),
         );
-        touchSession(sessionId);
-      })
-      .catch(() => undefined);
-    return message.id;
+      },
+      persistLocalMessage: persistLocalSessionMessage,
+      sessionId,
+      touchSession,
+    });
   }
 
   function appendLocalAssistantMessage(
