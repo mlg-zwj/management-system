@@ -477,7 +477,7 @@ class AgentService:
             production_planner_should_query_scheduling=(
                 scheduling_query_intent.production_planner_should_query_scheduling
             ),
-            decision_from_tool_calls=self._decision_from_tool_calls,
+            decision_from_tool_calls=skill_tool_calls.decision_from_tool_calls,
             can_use_skill=self._can_use_skill,
         )
 
@@ -1427,20 +1427,6 @@ class AgentService:
 
     def _system_prompt(self, snapshot: SessionSnapshot, *, actor_role: str | None = None) -> str:
         return role_runtime.system_prompt(snapshot, actor_role=actor_role)
-
-    def _decision_from_tool_calls(
-        self,
-        tool_calls: list[dict[str, Any]],
-        content: str,
-    ) -> SkillRoutingDecision:
-        route = skill_tool_calls.decision_from_tool_calls(tool_calls, content)
-        return SkillRoutingDecision(
-            skill_name=route.skill_name,
-            query=route.query,
-            payload=route.payload,
-            source=route.source,
-            error=route.error,
-        )
 
     def _fallback_skill_route(
         self,

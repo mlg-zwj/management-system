@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
+from backend.app.agent.routing import tool_calls as skill_tool_calls
 from backend.app.agent.service import AgentService
 from backend.app.agent.skills.procurement_query import (
     build_procurement_query_request,
@@ -159,9 +160,7 @@ def test_specific_procurement_query_keeps_keyword_filter() -> None:
 
 
 def test_agent_routes_llm_tool_call_to_procurement_query_skill() -> None:
-    service = object.__new__(AgentService)
-
-    decision = service._decision_from_tool_calls(
+    decision = skill_tool_calls.decision_from_tool_calls(
         [
             {
                 "type": "function",
@@ -180,9 +179,7 @@ def test_agent_routes_llm_tool_call_to_procurement_query_skill() -> None:
 
 
 def test_agent_keeps_empty_query_for_structured_procurement_tool_call() -> None:
-    service = object.__new__(AgentService)
-
-    decision = service._decision_from_tool_calls(
+    decision = skill_tool_calls.decision_from_tool_calls(
         [
             {
                 "type": "function",

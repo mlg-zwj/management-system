@@ -5535,7 +5535,8 @@ def test_agent_service_tool_calls_use_routing_module() -> None:
     )
 
     assert "from backend.app.agent.routing import tool_calls as skill_tool_calls" in service
-    assert "skill_tool_calls.decision_from_tool_calls(tool_calls, content)" in service
+    assert "decision_from_tool_calls=skill_tool_calls.decision_from_tool_calls" in service
+    assert "def _decision_from_tool_calls(" not in service
     for marker in [
         'if name == "warehouse_query"',
         'if name == "scheduling_query"',

@@ -5,6 +5,7 @@ from typing import Any
 from uuid import uuid4
 
 from backend.app.agent import role_runtime
+from backend.app.agent.routing import tool_calls as skill_tool_calls
 from backend.app.agent.service import AgentService
 from backend.app.agent.skills.warehouse_query import (
     build_warehouse_query_request,
@@ -164,9 +165,7 @@ def test_build_find_mold_warehouses_request_is_read_only() -> None:
 
 
 def test_agent_routes_llm_tool_call_to_warehouse_mold_list() -> None:
-    service = object.__new__(AgentService)
-
-    decision = service._decision_from_tool_calls(
+    decision = skill_tool_calls.decision_from_tool_calls(
         [
             {
                 "type": "function",
@@ -184,9 +183,7 @@ def test_agent_routes_llm_tool_call_to_warehouse_mold_list() -> None:
 
 
 def test_agent_routes_llm_tool_call_to_find_mold_warehouses() -> None:
-    service = object.__new__(AgentService)
-
-    decision = service._decision_from_tool_calls(
+    decision = skill_tool_calls.decision_from_tool_calls(
         [
             {
                 "type": "function",

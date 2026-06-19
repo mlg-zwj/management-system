@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
+from backend.app.agent.routing import tool_calls as skill_tool_calls
 from backend.app.agent.service import AgentService
 from backend.app.agent.skills.scheduling_query import (
     build_scheduling_query_request,
@@ -562,9 +563,7 @@ def test_run_scheduling_preplan_preview_defaults_to_all_orders(monkeypatch: Any)
 
 
 def test_agent_routes_llm_tool_call_to_scheduling_query() -> None:
-    service = object.__new__(AgentService)
-
-    decision = service._decision_from_tool_calls(
+    decision = skill_tool_calls.decision_from_tool_calls(
         [
             {
                 "type": "function",

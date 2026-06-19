@@ -4,6 +4,7 @@ import asyncio
 from typing import Any
 from uuid import uuid4
 
+from backend.app.agent.routing import tool_calls as skill_tool_calls
 from backend.app.agent.service import AgentService
 from backend.app.agent.skills.part_status_query import (
     build_part_status_query_request,
@@ -147,9 +148,7 @@ def test_run_part_status_query_skill_maps_auth_error(monkeypatch: Any) -> None:
 
 
 def test_agent_routes_llm_tool_call_to_part_status_query() -> None:
-    service = object.__new__(AgentService)
-
-    decision = service._decision_from_tool_calls(
+    decision = skill_tool_calls.decision_from_tool_calls(
         [
             {
                 "type": "function",
