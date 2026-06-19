@@ -4037,12 +4037,40 @@ def test_procurement_external_order_payloads_are_owned_by_adapter() -> None:
     service = (BACKEND_APP / "services" / "procurement_orders.py").read_text(
         encoding="utf-8"
     )
-    adapter = (
+    facade_adapter = (
         BACKEND_APP
         / "modules"
         / "procurement"
         / "adapters"
         / "external_order_payloads.py"
+    ).read_text(encoding="utf-8")
+    order_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "external_order_order_payloads.py"
+    ).read_text(encoding="utf-8")
+    assignment_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "external_order_assignment_payloads.py"
+    ).read_text(encoding="utf-8")
+    supplier_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "external_order_supplier_payloads.py"
+    ).read_text(encoding="utf-8")
+    utils_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "external_order_payload_utils.py"
     ).read_text(encoding="utf-8")
     common_handler = (
         BACKEND_APP
@@ -4073,13 +4101,36 @@ def test_procurement_external_order_payloads_are_owned_by_adapter() -> None:
     assert "external_order_payloads.external_award_order_payload" not in service
     assert "external_order_payloads.external_award_assignment_payload" not in service
     assert "dependencies=_external_order_projection_dependencies()" in service
-    assert "external_order_payloads.external_assignment_payload" in common_handler
-    assert "external_order_payloads.external_candidate_suppliers_payload" in common_handler
-    assert "external_order_payloads.purchase_stage_selected_suppliers" in common_handler
-    assert "external_order_payloads.external_create_order_payload(" in create_handler
-    assert "external_order_payloads.external_award_order_payload(" in award_handler
-    assert "external_order_payloads.external_award_assignment_payload(" in award_handler
-    assert "order.payload = external_order_payloads.external_award_order_payload(" in award_handler
+    assert (
+        "external_order_assignment_payloads.external_assignment_payload"
+        in common_handler
+    )
+    assert (
+        "external_order_supplier_payloads.external_candidate_suppliers_payload"
+        in common_handler
+    )
+    assert (
+        "external_order_supplier_payloads.purchase_stage_selected_suppliers"
+        in common_handler
+    )
+    assert "external_order_payloads." not in common_handler
+    assert "external_order_order_payloads.external_create_order_payload(" in create_handler
+    assert (
+        "external_order_order_payloads.superseded_quote_order_payload("
+        in create_handler
+    )
+    assert (
+        "external_order_order_payloads.external_award_order_payload("
+        in award_handler
+    )
+    assert (
+        "external_order_assignment_payloads.external_award_assignment_payload("
+        in award_handler
+    )
+    assert (
+        "order.payload = external_order_order_payloads.external_award_order_payload("
+        in award_handler
+    )
     for marker in [
         "def _external_assignment_payload(",
         "def _external_candidate_suppliers_payload(",
@@ -4093,16 +4144,10 @@ def test_procurement_external_order_payloads_are_owned_by_adapter() -> None:
     ]:
         assert marker not in service
     for marker in [
-        "def external_assignment_payload(",
-        "def external_candidate_suppliers_payload(",
-        "def purchase_stage_selected_suppliers(",
-        "def supplier_payload_matches_actual(",
         "def external_create_order_payload(",
         "def external_award_order_payload(",
-        "def external_award_assignment_payload(",
         "def external_award_order_id(",
         "def superseded_quote_order_payload(",
-        "\"source\": \"erp_candidate\"",
         "\"source\": \"erp_push\"",
         "\"erpPayload\": raw_payload",
         "erp_awarded_supplier_acceptance",
@@ -4111,9 +4156,42 @@ def test_procurement_external_order_payloads_are_owned_by_adapter() -> None:
         "\"awardPayload\": award_payload",
         "\"closedReason\": \"superseded_by_purchase_order\"",
         "\"supersededBy\": {",
+    ]:
+        assert marker in order_adapter
+    for marker in [
+        "ExternalAssignmentPayloadBuilder = Callable",
+        "def external_assignment_payload(",
+        "def external_award_assignment_payload(",
+    ]:
+        assert marker in assignment_adapter
+    for marker in [
+        "def external_candidate_suppliers_payload(",
+        "def purchase_stage_selected_suppliers(",
+        "def supplier_payload_matches_actual(",
+        "\"source\": \"erp_candidate\"",
         "采购单接单阶段必须以 ERP 实际下单供应商为准",
     ]:
-        assert marker in adapter
+        assert marker in supplier_adapter
+    for marker in [
+        "def _first_present(",
+        "def _str_or_none(",
+        "def _int_or_none(",
+        "def _positive_int(",
+    ]:
+        assert marker in utils_adapter
+    for marker in [
+        "external_order_order_payloads",
+        "external_order_assignment_payloads",
+        "external_order_supplier_payloads",
+        "__all__",
+    ]:
+        assert marker in facade_adapter
+    for marker in [
+        "def external_create_order_payload(",
+        "def external_assignment_payload(",
+        "def external_candidate_suppliers_payload(",
+    ]:
+        assert marker not in facade_adapter
     for marker in [
         "order_payload = {",
         "\"backendReturn\": {",
@@ -4133,7 +4211,11 @@ def test_procurement_external_order_payloads_are_owned_by_adapter() -> None:
         "backend.app.modules.procurement.handlers",
         "backend.app.services",
     ]:
-        assert forbidden not in adapter
+        assert forbidden not in facade_adapter
+        assert forbidden not in order_adapter
+        assert forbidden not in assignment_adapter
+        assert forbidden not in supplier_adapter
+        assert forbidden not in utils_adapter
 
 
 def test_procurement_supplier_registry_is_owned_by_handler() -> None:

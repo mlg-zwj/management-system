@@ -15,8 +15,9 @@ from backend.app.db.models import (
 )
 from backend.app.modules.procurement.adapters import (
     erp_buyer_actions,
+    external_order_assignment_payloads,
     external_order_inputs,
-    external_order_payloads,
+    external_order_order_payloads,
 )
 from backend.app.modules.procurement.core import award_assignment_state_plan, award_order_state_plan
 from backend.app.modules.procurement.handlers.external_order_projection_common import (
@@ -85,7 +86,7 @@ async def award_external_procurement_order(
         for index, supplier in enumerate(suppliers, start=1):
             assignment = assignments_by_supplier_id.get(supplier.id)
             state_plan = award_assignment_state_plan(priority_index=index, now=now)
-            assignment_payload = external_order_payloads.external_award_assignment_payload(
+            assignment_payload = external_order_assignment_payloads.external_award_assignment_payload(
                 order=order,
                 supplier=supplier,
                 raw_supplier=(
@@ -129,13 +130,13 @@ async def award_external_procurement_order(
         order_state_plan = award_order_state_plan()
         order.business_stage = order_state_plan.business_stage
         order.status = order_state_plan.status
-        order.external_order_id = external_order_payloads.external_award_order_id(
+        order.external_order_id = external_order_order_payloads.external_award_order_id(
             award_payload=payload,
             erp_award_identity=erp_award_identity,
             fallback=order.external_order_id,
         )
         order.quote_expires_at = order_state_plan.quote_expires_at
-        order.payload = external_order_payloads.external_award_order_payload(
+        order.payload = external_order_order_payloads.external_award_order_payload(
             current_payload=order.payload,
             award_payload=payload,
             erp_award_identity=erp_award_identity,

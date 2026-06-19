@@ -14,7 +14,10 @@ from backend.app.db.models import (
     ProcurementOrderSupplier,
     ProcurementPurchaseOrder,
 )
-from backend.app.modules.procurement.adapters import external_order_inputs, external_order_payloads
+from backend.app.modules.procurement.adapters import (
+    external_order_inputs,
+    external_order_order_payloads,
+)
 from backend.app.modules.procurement.core import close_assignment as close_supplier_assignment
 from backend.app.modules.procurement.core import (
     create_assignment_state_plan,
@@ -88,7 +91,7 @@ async def create_external_procurement_order(
             raw_suppliers=normalized.suppliers,
         )
 
-        order_payload = external_order_payloads.external_create_order_payload(
+        order_payload = external_order_order_payloads.external_create_order_payload(
             raw_payload=payload,
             normalized=normalized,
             candidate_suppliers=candidate_suppliers,
@@ -213,7 +216,7 @@ async def _close_related_decision_quote_orders(
         stale_order.closed_at = state_plan.closed_at
         stale_order.closed_reason = state_plan.closed_reason
         stale_order.quote_expires_at = state_plan.quote_expires_at
-        stale_order.payload = external_order_payloads.superseded_quote_order_payload(
+        stale_order.payload = external_order_order_payloads.superseded_quote_order_payload(
             current_payload=stale_order.payload,
             purchase_order=purchase_order,
             now=now,

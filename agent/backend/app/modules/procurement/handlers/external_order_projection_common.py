@@ -13,7 +13,10 @@ from backend.app.db.models import (
     ProcurementPurchaseOrder,
     ProcurementSupplier,
 )
-from backend.app.modules.procurement.adapters import external_order_payloads
+from backend.app.modules.procurement.adapters import (
+    external_order_assignment_payloads,
+    external_order_supplier_payloads,
+)
 from backend.app.modules.procurement.adapters.followup_payloads import (
     delivery_text_from_mapping as default_delivery_text_from_mapping,
 )
@@ -91,9 +94,9 @@ def default_external_order_projection_dependencies(
         get_order_by_request_key=get_order_by_request_key,
         assignments_for_order=assignments_for_order,
         ensure_supplier_from_external=ensure_supplier_from_external,
-        external_candidate_suppliers_payload=external_order_payloads.external_candidate_suppliers_payload,
-        external_assignment_payload=external_order_payloads.external_assignment_payload,
-        purchase_stage_selected_suppliers=external_order_payloads.purchase_stage_selected_suppliers,
+        external_candidate_suppliers_payload=external_order_supplier_payloads.external_candidate_suppliers_payload,
+        external_assignment_payload=external_order_assignment_payloads.external_assignment_payload,
+        purchase_stage_selected_suppliers=external_order_supplier_payloads.purchase_stage_selected_suppliers,
         purchase_order_payload=default_purchase_order_payload,
         order_supplier_payload=default_order_supplier_payload,
         delivery_text_from_mapping=default_delivery_text_from_mapping,
