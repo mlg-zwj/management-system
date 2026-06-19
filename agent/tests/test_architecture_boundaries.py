@@ -5896,8 +5896,14 @@ def test_agent_service_warehouse_query_routing_uses_adapter() -> None:
 
     assert "query_routing as warehouse_query_routing" in service
     assert "warehouse_query_routing.tool_call_route(arguments, content)" in tool_calls
-    assert "warehouse_query_routing.fallback_route(" in service
-    assert "warehouse_query_routing.decision_from_context(" in service
+    assert "warehouse_query_routing.fallback_skill_route(" in service
+    assert "warehouse_query_routing.decision_from_context_skill(" in service
+    for marker in [
+        "def _warehouse_route_decision(",
+        "def _fallback_warehouse_skill_route(",
+        "def _warehouse_decision_from_context(",
+    ]:
+        assert marker not in service
     for marker in [
         "pending.get(\"type\") == \"warehouse_for_mold\"",
         "payload={\"intent\": \"selection_invalid\", \"moldNo\": context_mold_no}",
@@ -5912,6 +5918,9 @@ def test_agent_service_warehouse_query_routing_uses_adapter() -> None:
         "def tool_call_route(",
         "def fallback_route(",
         "def decision_from_context(",
+        "def route_decision(",
+        "def fallback_skill_route(",
+        "def decision_from_context_skill(",
         "def warehouse_context(",
     ]:
         assert marker in adapter

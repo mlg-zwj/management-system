@@ -346,7 +346,15 @@ class AgentService:
             get_settings=get_settings,
             procurement_token=procurement_query_intent.procurement_token,
             run_query_skill=run_warehouse_query_skill,
-            warehouse_decision_from_context=self._warehouse_decision_from_context,
+            warehouse_decision_from_context=lambda snapshot, content, fallback_skill_name, fallback_payload: (
+                warehouse_query_routing.decision_from_context_skill(
+                    snapshot,
+                    content,
+                    fallback_skill_name=fallback_skill_name,
+                    fallback_payload=fallback_payload,
+                    decision_factory=SkillRoutingDecision,
+                )
+            ),
             normalize_warehouse_name=warehouse_query_intent.normalize_warehouse_name,
             extract_warehouse_name=warehouse_query_intent.extract_warehouse_name,
             extract_warehouse_mold_no=warehouse_query_intent.extract_warehouse_mold_no,
@@ -462,7 +470,15 @@ class AgentService:
                 )
             ),
             can_use_warehouse_query=self._can_use_warehouse_query,
-            fallback_warehouse_skill_route=self._fallback_warehouse_skill_route,
+            fallback_warehouse_skill_route=lambda content, reason, snapshot=None, context_only=False: (
+                warehouse_query_routing.fallback_skill_route(
+                    content,
+                    reason=reason,
+                    snapshot=snapshot,
+                    context_only=context_only,
+                    decision_factory=SkillRoutingDecision,
+                )
+            ),
             fallback_part_status_skill_route=self._fallback_part_status_skill_route,
             fallback_account_permission_skill_route=(
                 self._fallback_account_permission_skill_route
@@ -1528,52 +1544,6 @@ class AgentService:
 
     def _scheduling_action_type_for_skill(self, action: str) -> str:
         return scheduling_action_payloads.action_type_for_skill(action)
-
-    def _warehouse_route_decision(
-        self,
-        route: warehouse_query_routing.WarehouseRouteDecision,
-    ) -> SkillRoutingDecision:
-        return SkillRoutingDecision(
-            skill_name=route.skill_name,
-            query=route.query,
-            payload=route.payload,
-            source=route.source,
-            error=route.error,
-        )
-
-    def _fallback_warehouse_skill_route(
-        self,
-        content: str,
-        *,
-        reason: str,
-        snapshot: SessionSnapshot | None = None,
-        context_only: bool = False,
-    ) -> SkillRoutingDecision:
-        return self._warehouse_route_decision(
-            warehouse_query_routing.fallback_route(
-                content,
-                reason=reason,
-                snapshot=snapshot,
-                context_only=context_only,
-            )
-        )
-
-    def _warehouse_decision_from_context(
-        self,
-        snapshot: SessionSnapshot,
-        content: str,
-        *,
-        fallback_skill_name: str | None,
-        fallback_payload: dict[str, Any],
-    ) -> SkillRoutingDecision:
-        return self._warehouse_route_decision(
-            warehouse_query_routing.decision_from_context(
-                snapshot,
-                content,
-                fallback_skill_name=fallback_skill_name,
-                fallback_payload=fallback_payload,
-            )
-        )
 
     def _fallback_has_scheduling_query_intent(self, content: str) -> bool:
         return scheduling_query_intent.fallback_has_scheduling_query_intent(

@@ -8,7 +8,7 @@ PROJECT_ROOT = AGENT_ROOT.parent
 
 def test_controlled_big_files_do_not_exceed_current_growth_budget() -> None:
     line_budgets = {
-        "agent/backend/app/agent/service.py": 1685,
+        "agent/backend/app/agent/service.py": 1660,
         "agent/backend/app/agent/attachments.py": 70,
         "agent/backend/app/agent/role_runtime.py": 160,
         "agent/backend/app/agent/routing/message_preflight.py": 220,
@@ -109,7 +109,7 @@ def test_controlled_big_files_do_not_exceed_current_growth_budget() -> None:
         "agent/backend/app/modules/procurement/adapters/task_projection.py": 480,
         "agent/backend/app/modules/procurement/adapters/role_queue.py": 240,
         "agent/backend/app/modules/warehouse/adapters/task_projection.py": 50,
-        "agent/backend/app/modules/warehouse/adapters/query_routing.py": 250,
+        "agent/backend/app/modules/warehouse/adapters/query_routing.py": 310,
         "agent/backend/app/modules/approval/adapters/task_projection.py": 50,
         "agent/backend/app/modules/approval/adapters/role_queue.py": 100,
         "agent/backend/app/modules/quality/adapters/task_projection.py": 55,

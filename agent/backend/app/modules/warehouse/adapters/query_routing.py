@@ -239,6 +239,54 @@ def decision_from_context(
     )
 
 
+def route_decision(route: WarehouseRouteDecision, *, decision_factory: Any) -> Any:
+    return decision_factory(
+        skill_name=route.skill_name,
+        query=route.query,
+        payload=route.payload,
+        source=route.source,
+        error=route.error,
+    )
+
+
+def fallback_skill_route(
+    content: str,
+    *,
+    reason: str,
+    decision_factory: Any,
+    snapshot: Any | None = None,
+    context_only: bool = False,
+) -> Any:
+    return route_decision(
+        fallback_route(
+            content,
+            reason=reason,
+            snapshot=snapshot,
+            context_only=context_only,
+        ),
+        decision_factory=decision_factory,
+    )
+
+
+def decision_from_context_skill(
+    snapshot: Any,
+    content: str,
+    *,
+    fallback_skill_name: str | None,
+    fallback_payload: dict[str, Any],
+    decision_factory: Any,
+) -> Any:
+    return route_decision(
+        decision_from_context(
+            snapshot,
+            content,
+            fallback_skill_name=fallback_skill_name,
+            fallback_payload=fallback_payload,
+        ),
+        decision_factory=decision_factory,
+    )
+
+
 def warehouse_context(snapshot: Any | None) -> dict[str, Any]:
     if snapshot is None:
         return {}
