@@ -36,6 +36,43 @@ from module_admin.service.purchase_order_service import PurchaseOrderService
 
 
 class PurchaseOrderServiceTestCase(unittest.TestCase):
+    def test_execution_snapshot_logic_is_owned_by_snapshot_service(self):
+        order_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_service.py'
+        ).read_text(encoding='utf-8')
+        snapshot_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_execution_snapshot_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseOrderExecutionSnapshotService._build_order_execution_fields',
+            'PurchaseOrderExecutionSnapshotService._fill_detail_inbound_metrics',
+            'PurchaseOrderExecutionSnapshotService._load_order_execution_snapshot_map',
+        ]:
+            self.assertIn(marker, order_service)
+
+        for marker in [
+            'class PurchaseOrderExecutionSnapshotService:',
+            'async def _fill_detail_inbound_metrics',
+            'async def _load_order_execution_snapshot_map',
+            'async def _enrich_order_execution_rows',
+            'SupplierProcessConfirmDao.get_latest_by_sources',
+        ]:
+            self.assertIn(marker, snapshot_service)
+
+        for marker in [
+            'delivery_mode = func.coalesce(',
+            'direct_supplier_delivery_exists = exists().where(',
+            "PurchaseSupplierDeliveryDetail.purchase_order_detail_id.label('order_detail_id')",
+            "PurchaseSupplierDeliveryDetail.purchase_order_id.label('order_id')",
+        ]:
+            self.assertNotIn(marker, order_service)
+            self.assertIn(marker, snapshot_service)
+
+        self.assertIn('async def sync_order_execution_snapshot_services', order_service)
+        self.assertIn("PurchaseOrderDao.edit_purchase_order_dao(db, {'id': order_id, 'status': order_status})", order_service)
+        self.assertNotIn('async def sync_order_execution_snapshot_services', snapshot_service)
+
     def test_build_order_execution_fields_uses_stage3_quantity_chain(self):
         row = {'status': 1, 'supplier_confirm_status': 1, 'receive_mode': 'company_warehouse'}
         metrics = {'ordered_quantity': 10, 'delivery_quantity': 8, 'arrival_confirmed_quantity': 5, 'inbound_quantity': 2}
