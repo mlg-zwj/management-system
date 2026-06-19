@@ -231,7 +231,13 @@ def test_procurement_query_keyword_route_is_only_fallback() -> None:
     assert procurement_query_intent.extract_procurement_query("我当前关联的有哪些订单") == ""
     assert has_procurement_query_intent("还有多少没干完") is True
     assert has_procurement_query_intent("PO20260606001 明细物料是否发货") is True
-    assert service._fallback_has_scheduling_query_intent("查询我的采购订单") is False
+    assert (
+        scheduling_query_intent.fallback_has_scheduling_query_intent(
+            "查询我的采购订单",
+            has_procurement_query_intent=has_procurement_query_intent("查询我的采购订单"),
+        )
+        is False
+    )
     decision = service._fallback_skill_route("查询我的采购订单", reason="test")
     assert decision.skill_name == "procurement_query"
 

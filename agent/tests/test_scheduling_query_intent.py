@@ -42,6 +42,16 @@ def test_fallback_scheduling_query_intent_accepts_order_code_and_keywords() -> N
     )
 
 
+def test_fallback_scheduling_query_intent_uses_default_regex() -> None:
+    assert (
+        fallback_has_scheduling_query_intent(
+            "WO202606120004 排产状态",
+            has_procurement_query_intent=False,
+        )
+        is True
+    )
+
+
 def test_looks_like_preplan_request_filters_formal_actions() -> None:
     assert (
         looks_like_scheduling_preplan_request(
@@ -57,6 +67,10 @@ def test_looks_like_preplan_request_filters_formal_actions() -> None:
         )
         is True
     )
+
+
+def test_looks_like_preplan_request_uses_default_regex() -> None:
+    assert looks_like_scheduling_preplan_request("帮这个工单 WO202606120004 排产") is True
 
 
 def test_infer_scheduling_query_intent_routes_specific_queries() -> None:
@@ -81,3 +95,7 @@ def test_infer_scheduling_query_intent_routes_specific_queries() -> None:
         )
         == "route_adjustment_preview"
     )
+
+
+def test_infer_scheduling_query_intent_uses_default_regex() -> None:
+    assert infer_scheduling_query_intent("帮这个工单 WO202606120004 排产") == "preplan_preview"

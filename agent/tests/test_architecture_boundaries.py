@@ -5536,7 +5536,6 @@ def test_agent_service_tool_calls_use_routing_module() -> None:
 
     assert "from backend.app.agent.routing import tool_calls as skill_tool_calls" in service
     assert "skill_tool_calls.decision_from_tool_calls(tool_calls, content)" in service
-    assert "skill_tool_calls.parse_tool_arguments(arguments)" in service
     for marker in [
         'if name == "warehouse_query"',
         'if name == "scheduling_query"',
@@ -5548,6 +5547,7 @@ def test_agent_service_tool_calls_use_routing_module() -> None:
     ]:
         assert marker not in service
         assert marker in tool_calls
+    assert "skill_tool_calls.parse_tool_arguments(arguments)" not in service
     for marker in [
         "class SkillToolCallDecision",
         "def decision_from_tool_calls(",
@@ -6307,6 +6307,8 @@ def test_agent_service_scheduling_query_intent_uses_adapter() -> None:
 
     assert "query_intent as scheduling_query_intent" in service
     assert service.count("scheduling_query_intent.") >= 4
+    assert "def _fallback_has_scheduling_query_intent(" not in service
+    assert "def _infer_scheduling_query_intent(" not in service
     for marker in [
         "route adjustment",
         "preplan result",
@@ -6504,7 +6506,8 @@ def test_agent_service_scheduling_action_presentation_uses_adapter() -> None:
     ).read_text(encoding="utf-8")
 
     assert "action_presentation as scheduling_action_presentation" not in service
-    assert "from backend.app.modules.scheduling.adapters import action_presentation" in handler
+    assert "from backend.app.modules.scheduling.adapters import (" in handler
+    assert "action_presentation," in handler
     assert handler.count("action_presentation.") >= 4
     for marker in [
         "批量正式排产结果",
@@ -6538,6 +6541,13 @@ def test_agent_service_scheduling_action_flow_uses_handler() -> None:
         / "handlers"
         / "actions.py"
     ).read_text(encoding="utf-8")
+    runtime_context = (
+        BACKEND_APP
+        / "modules"
+        / "scheduling"
+        / "adapters"
+        / "runtime_context.py"
+    ).read_text(encoding="utf-8")
 
     assert "actions as scheduling_action_handler" in service
     assert "def _scheduling_action_dependencies(" in service
@@ -6559,7 +6569,8 @@ def test_agent_service_scheduling_action_flow_uses_handler() -> None:
         "scheduling_pending_confirmation",
         "scheduling_last_action_result",
         "expiresAt",
-        "query_intent.scheduling_filters_from_text(content, context=_scheduling_context(snapshot))",
+        "runtime_context.scheduling_context(snapshot)",
+        "runtime_context.scheduling_preplan(snapshot)",
         "query_intent.scheduling_text_mentions_exception_action(content)",
         "async def enrich_formal_action_values(",
         "action_payloads.parts_from_response(response)",
@@ -6572,6 +6583,14 @@ def test_agent_service_scheduling_action_flow_uses_handler() -> None:
         "action_payloads.action_skill_payload(values)",
     ]:
         assert marker in handler
+    for marker in [
+        "def scheduling_context(",
+        '"scheduling_context"',
+        "def scheduling_preplan(",
+        '"scheduling_preplan"',
+    ]:
+        assert marker not in service
+        assert marker in runtime_context
     for marker in [
         "workflow.scheduling.action.confirmation_required",
         "workflow.scheduling.action.started",

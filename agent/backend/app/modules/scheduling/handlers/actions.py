@@ -10,9 +10,12 @@ from typing import Any
 
 import httpx
 
-from backend.app.modules.scheduling.adapters import action_payloads
-from backend.app.modules.scheduling.adapters import action_presentation
-from backend.app.modules.scheduling.adapters import query_intent
+from backend.app.modules.scheduling.adapters import (
+    action_payloads,
+    action_presentation,
+    query_intent,
+    runtime_context,
+)
 from backend.app.services.session_state import SessionSnapshot
 from backend.app.workflow.scheduling.client import SchedulingApiClient, SchedulingApiError
 
@@ -94,7 +97,10 @@ async def scheduling_action_confirmation_from_text(
     action_type = action_payloads.action_type_for_skill(action)
     values = _values_with_context(
         snapshot,
-        query_intent.scheduling_filters_from_text(content, context=_scheduling_context(snapshot)),
+        query_intent.scheduling_filters_from_text(
+            content,
+            context=runtime_context.scheduling_context(snapshot),
+        ),
     )
     return await scheduling_action_confirmation(
         snapshot=snapshot,
@@ -331,19 +337,9 @@ async def run_confirmed_scheduling_action(
 def _values_with_context(snapshot: SessionSnapshot, values: dict[str, Any]) -> dict[str, Any]:
     return action_payloads.values_with_context(
         values,
-        context=_scheduling_context(snapshot),
-        preplan=_scheduling_preplan(snapshot),
+        context=runtime_context.scheduling_context(snapshot),
+        preplan=runtime_context.scheduling_preplan(snapshot),
     )
-
-
-def _scheduling_context(snapshot: SessionSnapshot) -> dict[str, Any]:
-    context = snapshot.state.get("scheduling_context")
-    return context if isinstance(context, dict) else {}
-
-
-def _scheduling_preplan(snapshot: SessionSnapshot) -> dict[str, Any]:
-    preplan = snapshot.state.get("scheduling_preplan")
-    return preplan if isinstance(preplan, dict) else {}
 
 
 async def enrich_formal_action_values(

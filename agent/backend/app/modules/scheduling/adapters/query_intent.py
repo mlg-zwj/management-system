@@ -87,8 +87,8 @@ def fallback_has_scheduling_query_intent(
     content: str,
     *,
     has_procurement_query_intent: bool,
-    scheduling_order_code_re: Pattern[str],
-    scheduling_full_part_code_re: Pattern[str],
+    scheduling_order_code_re: Pattern[str] = SCHEDULING_ORDER_CODE_RE,
+    scheduling_full_part_code_re: Pattern[str] = SCHEDULING_FULL_PART_CODE_RE,
 ) -> bool:
     if has_procurement_query_intent:
         return False
@@ -258,7 +258,7 @@ def scheduling_text_mentions_exception_action(content: str) -> bool:
 def looks_like_scheduling_preplan_request(
     content: str,
     *,
-    scheduling_order_code_re: Pattern[str],
+    scheduling_order_code_re: Pattern[str] = SCHEDULING_ORDER_CODE_RE,
 ) -> bool:
     if any(keyword in content for keyword in ("正式排产", "批量排产", "重排", "退回", "取消排产")):
         return False
@@ -287,7 +287,7 @@ def looks_like_scheduling_preplan_request(
 def infer_scheduling_query_intent(
     content: str,
     *,
-    scheduling_order_code_re: Pattern[str],
+    scheduling_order_code_re: Pattern[str] = SCHEDULING_ORDER_CODE_RE,
 ) -> str:
     normalized = content.lower()
     if any(keyword in content for keyword in ("风险", "延期", "负载最高", "运营情况", "优先处理")):

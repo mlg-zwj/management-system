@@ -82,6 +82,7 @@ from backend.app.modules.procurement.handlers import (
 )
 from backend.app.modules.scheduling.adapters import action_payloads as scheduling_action_payloads
 from backend.app.modules.scheduling.adapters import query_intent as scheduling_query_intent
+from backend.app.modules.scheduling.adapters import runtime_context as scheduling_runtime_context
 from backend.app.modules.scheduling.handlers import actions as scheduling_action_handler
 from backend.app.modules.scheduling.handlers import (
     preplan_interactions as scheduling_interaction_handler,
@@ -98,14 +99,9 @@ from backend.app.modules.warehouse.handlers import (
 from backend.app.services.session_state import SessionSnapshot, SessionStateService
 
 UTC = timezone.utc
-PROCUREMENT_KEYWORDS = procurement_query_intent.PROCUREMENT_KEYWORDS
-PROCUREMENT_CODE_RE = procurement_query_intent.PROCUREMENT_CODE_RE
 WAREHOUSE_NAMES = warehouse_query_intent.WAREHOUSE_NAMES
 WAREHOUSE_CONTEXT_STATE_KEY = "warehouse_query_context"
 ACCOUNT_PERMISSION_CONTEXT_STATE_KEY = "account_permission_query_context"
-SCHEDULING_QUERY_KEYWORDS = scheduling_query_intent.SCHEDULING_QUERY_KEYWORDS
-SCHEDULING_ORDER_CODE_RE = scheduling_query_intent.SCHEDULING_ORDER_CODE_RE
-SCHEDULING_FULL_PART_CODE_RE = scheduling_query_intent.SCHEDULING_FULL_PART_CODE_RE
 PROCUREMENT_FILE_EXTENSIONS = procurement_query_intent.PROCUREMENT_FILE_EXTENSIONS
 
 
@@ -405,8 +401,8 @@ class AgentService:
             get_settings=get_settings,
             procurement_token=procurement_query_intent.procurement_token,
             run_query_skill=run_scheduling_query_skill,
-            infer_query_intent=self._infer_scheduling_query_intent,
-            scheduling_context=self._scheduling_context,
+            infer_query_intent=scheduling_query_intent.infer_scheduling_query_intent,
+            scheduling_context=scheduling_runtime_context.scheduling_context,
         )
 
     def _scheduling_action_dependencies(self) -> scheduling_action_handler.SchedulingActionDependencies:
@@ -457,12 +453,22 @@ class AgentService:
             fallback_has_procurement_query_intent=lambda content: (
                 procurement_query_intent.fallback_has_procurement_query_intent(
                     content,
-                    scheduling_order_code_re=SCHEDULING_ORDER_CODE_RE,
+                    scheduling_order_code_re=scheduling_query_intent.SCHEDULING_ORDER_CODE_RE,
                 )
             ),
             extract_procurement_query=procurement_query_intent.extract_procurement_query,
-            fallback_has_scheduling_query_intent=self._fallback_has_scheduling_query_intent,
-            infer_scheduling_query_intent=self._infer_scheduling_query_intent,
+            fallback_has_scheduling_query_intent=lambda content: (
+                scheduling_query_intent.fallback_has_scheduling_query_intent(
+                    content,
+                    has_procurement_query_intent=(
+                        procurement_query_intent.fallback_has_procurement_query_intent(
+                            content,
+                            scheduling_order_code_re=scheduling_query_intent.SCHEDULING_ORDER_CODE_RE,
+                        )
+                    ),
+                )
+            ),
+            infer_scheduling_query_intent=scheduling_query_intent.infer_scheduling_query_intent,
             extract_warehouse_mold_no=warehouse_query_intent.extract_warehouse_mold_no,
             is_bare_warehouse_mold_no=warehouse_query_intent.is_bare_warehouse_mold_no,
             route_outsource_manager_message=route_outsource_manager_message,
@@ -490,7 +496,7 @@ class AgentService:
             run_outsource_action=self._run_outsource_action,
             query_scheduling_status=self._query_scheduling_status,
             scheduling_action_confirmation=self._scheduling_action_confirmation,
-            scheduling_action_type_for_skill=self._scheduling_action_type_for_skill,
+            scheduling_action_type_for_skill=scheduling_action_payloads.action_type_for_skill,
             query_procurement_status=self._query_procurement_status,
             run_procurement_action=self._run_procurement_action,
             has_procurement_intent=procurement_query_intent.has_procurement_intent,
@@ -509,8 +515,8 @@ class AgentService:
                 self._scheduling_action_confirmation_from_text
             ),
             query_scheduling_status=self._query_scheduling_status,
-            scheduling_context=self._scheduling_context,
-            infer_scheduling_query_intent=self._infer_scheduling_query_intent,
+            scheduling_context=scheduling_runtime_context.scheduling_context,
+            infer_scheduling_query_intent=scheduling_query_intent.infer_scheduling_query_intent,
             scheduling_is_text_confirmation=scheduling_query_intent.is_scheduling_text_confirmation,
             scheduling_should_write=(
                 scheduling_query_intent.production_planner_should_write_scheduling
@@ -1508,42 +1514,6 @@ class AgentService:
     def _can_run_scheduling_action(self, snapshot: SessionSnapshot) -> bool:
         profile = self._active_role_profile(snapshot)
         return role_runtime.can_run_scheduling_action(profile)
-
-    def _scheduling_context(self, snapshot: SessionSnapshot) -> dict[str, Any]:
-        context = snapshot.state.get("scheduling_context")
-        return context if isinstance(context, dict) else {}
-
-    def _scheduling_action_type_for_skill(self, action: str) -> str:
-        return scheduling_action_payloads.action_type_for_skill(action)
-
-    def _fallback_has_scheduling_query_intent(self, content: str) -> bool:
-        return scheduling_query_intent.fallback_has_scheduling_query_intent(
-            content,
-            has_procurement_query_intent=procurement_query_intent.fallback_has_procurement_query_intent(
-                content,
-                scheduling_order_code_re=SCHEDULING_ORDER_CODE_RE,
-            ),
-            scheduling_order_code_re=SCHEDULING_ORDER_CODE_RE,
-            scheduling_full_part_code_re=SCHEDULING_FULL_PART_CODE_RE,
-        )
-
-    def _looks_like_scheduling_preplan_request(self, content: str) -> bool:
-        return scheduling_query_intent.looks_like_scheduling_preplan_request(
-            content,
-            scheduling_order_code_re=SCHEDULING_ORDER_CODE_RE,
-        )
-
-    def _infer_scheduling_query_intent(self, content: str) -> str:
-        return scheduling_query_intent.infer_scheduling_query_intent(
-            content,
-            scheduling_order_code_re=SCHEDULING_ORDER_CODE_RE,
-        )
-
-    def _parse_tool_arguments(self, arguments: Any) -> dict[str, Any]:
-        return skill_tool_calls.parse_tool_arguments(arguments)
-
-    def _fallback_has_outsource_query_intent(self, content: str) -> bool:
-        return outsource_query_intent.fallback_has_outsource_query_intent(content)
 
     def _can_use_warehouse_query(self, snapshot: SessionSnapshot, actor_role: str | None) -> bool:
         profile = self._active_role_profile(snapshot, actor_role)
