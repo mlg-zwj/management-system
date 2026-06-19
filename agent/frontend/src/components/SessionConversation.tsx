@@ -55,7 +55,6 @@ import {
   extractSchedulingOrdersFromText,
   mergeUiActionsWithSuggestions,
   schedulingSuggestedQuestionActions,
-  uiActionPrompt,
 } from "@/modules/scheduling/conversationActions";
 import { schedulingConversationInteractionRequest } from "@/modules/scheduling/interactionActions";
 import { embeddedPreplanFormalScheduleDecision } from "@/modules/scheduling/formalScheduleFromPreplan";
@@ -116,12 +115,7 @@ import {
 import { useProductionWorkOrderGeneration } from "@/modules/production/workOrders/useProductionWorkOrderGeneration";
 import { buildEventMessages } from "@/modules/platform/conversation/eventMessages";
 import { interactionIdentity, submitConversationInteraction } from "@/modules/platform/conversation/interactionRouter";
-import {
-  ERP_PAGE_OPEN_ACTION,
-  deriveErpNavigateFromSuggestedAction,
-  requestErpNavigation,
-  requestSchedulingView,
-} from "@/modules/platform/conversation/erpBridge";
+import { requestSchedulingView } from "@/modules/platform/conversation/erpBridge";
 import {
   handleSessionConversationInteractionRequestSuccess,
   prepareSessionConversationInteractionValues,
@@ -149,8 +143,8 @@ import { SessionConversationComposer } from "@/components/SessionConversationCom
 import { useSessionConversationFocus } from "@/components/useSessionConversationFocus";
 import { useSessionConversationNotifications } from "@/components/useSessionConversationNotifications";
 import { useSessionConversationPendingPrompts } from "@/components/useSessionConversationPendingPrompts";
-import { agentNotificationMessageId } from "@/components/sessionConversationNotifications";
 import { appendSessionConversationLocalMessage } from "@/components/sessionConversationLocalMessages";
+import { handleSessionConversationUiActionClick } from "@/components/sessionConversationUiActions";
 import {
   createSessionConversation,
   sessionConversationSessionPath,
@@ -160,7 +154,6 @@ import { useSessionConversationRoleState } from "@/components/useSessionConversa
 import { useSessionConversationTimelineState } from "@/components/useSessionConversationTimelineState";
 import type { ChatMessage, WorkflowToast } from "@/components/sessionConversationTypes";
 import {
-  CONVERSATION_FOCUS_ACTION,
   designUploadActionLabel,
   designUploadSheetTypeForFile,
   getBooleanLike,
@@ -880,52 +873,12 @@ export function SessionConversation({
   }
 
   function handleUiActionClick(action: UIAction) {
-    if (busy || uploadingFile || workflowSubmitting) {
-      return;
-    }
-    if (action.actionType === CONVERSATION_FOCUS_ACTION) {
-      const messageId =
-        getString((action as UIAction & { messageId?: unknown }).messageId) ??
-        (typeof (action as UIAction & { notificationId?: unknown }).notificationId === "number"
-          ? agentNotificationMessageId((action as UIAction & { notificationId: number }).notificationId)
-          : "");
-      const prompt = uiActionPrompt(action);
-      if (messageId) {
-        applyConversationFocus(messageId, prompt);
-        return;
-      }
-      if (prompt) {
-        queuePreparedMessage(prompt);
-      }
-      return;
-    }
-    if (action.actionType === ERP_PAGE_OPEN_ACTION) {
-      if (!requestErpNavigation(action)) {
-        appendLocalAssistantMessage("当前不在 ERP 内嵌会话中，无法打开业务页面。", "系统通知");
-      }
-      return;
-    }
-    const derivedNavigate = deriveErpNavigateFromSuggestedAction(action, {
-      suggestedQuestionActionType: SUGGESTED_QUESTION_ACTION,
-      actionPrompt: uiActionPrompt,
+    handleSessionConversationUiActionClick(action, {
+      disabled: busy || uploadingFile || workflowSubmitting,
+      applyConversationFocus,
+      appendAssistantMessage: appendLocalAssistantMessage,
+      queuePreparedMessage,
     });
-    if (derivedNavigate) {
-      if (!requestErpNavigation(derivedNavigate)) {
-        const prompt = uiActionPrompt(action);
-        if (prompt) {
-          queuePreparedMessage(prompt);
-        }
-      }
-      return;
-    }
-    if (action.actionType !== SUGGESTED_QUESTION_ACTION) {
-      return;
-    }
-    const prompt = uiActionPrompt(action);
-    if (!prompt) {
-      return;
-    }
-    queuePreparedMessage(action.prompt || prompt);
   }
 
   function handlePendingLaunch(launch: PendingSessionLaunch) {

@@ -174,13 +174,17 @@ def test_session_conversation_notifications_are_split_to_helper() -> None:
     notification_hook = (
         FRONTEND_SRC / "components" / "useSessionConversationNotifications.ts"
     ).read_text(encoding="utf-8")
+    ui_actions = (
+        FRONTEND_SRC / "components" / "sessionConversationUiActions.ts"
+    ).read_text(encoding="utf-8")
     notifications = (
         FRONTEND_SRC / "components" / "sessionConversationNotifications.ts"
     ).read_text(encoding="utf-8")
 
-    assert "@/components/sessionConversationNotifications" in session_conversation
     assert "@/components/useSessionConversationNotifications" in session_conversation
     assert "useSessionConversationNotifications({" in session_conversation
+    assert "@/components/sessionConversationNotifications" in notification_hook
+    assert "@/components/sessionConversationNotifications" in ui_actions
     for marker in [
         "export function agentNotificationMessageId(",
         "export function notificationToUiActions(",

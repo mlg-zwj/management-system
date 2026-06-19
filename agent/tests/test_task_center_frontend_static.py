@@ -385,10 +385,13 @@ def test_session_conversation_focus_is_owned_by_focus_hook() -> None:
     focus_hook = (FRONTEND_ROOT / "components" / "useSessionConversationFocus.ts").read_text(
         encoding="utf-8",
     )
+    ui_actions = (
+        FRONTEND_ROOT / "components" / "sessionConversationUiActions.ts"
+    ).read_text(encoding="utf-8")
 
     assert "@/components/useSessionConversationFocus" in conversation
     assert "useSessionConversationFocus({" in conversation
-    assert "applyConversationFocus(messageId, prompt)" in conversation
+    assert "applyConversationFocus(messageId, prompt)" in ui_actions
     for marker in (
         "export function scrollToSessionConversationMessage(",
         "export function useSessionConversationFocus(",
@@ -420,10 +423,14 @@ def test_session_conversation_notifications_are_owned_by_notification_hook() -> 
     notification_model = (
         FRONTEND_ROOT / "components" / "sessionConversationNotifications.ts"
     ).read_text(encoding="utf-8")
+    ui_actions = (
+        FRONTEND_ROOT / "components" / "sessionConversationUiActions.ts"
+    ).read_text(encoding="utf-8")
 
     assert "@/components/useSessionConversationNotifications" in conversation
     assert "useSessionConversationNotifications({" in conversation
     assert "@/lib/useAgentNotifications" in notification_hook
+    assert "@/components/sessionConversationNotifications" in notification_hook
     for marker in (
         "export function useSessionConversationNotifications(",
         "useAgentNotifications({",
@@ -451,7 +458,39 @@ def test_session_conversation_notifications_are_owned_by_notification_hook() -> 
         "type AgentNotification",
     ):
         assert marker not in conversation
-    assert "agentNotificationMessageId(" in conversation
+    assert "agentNotificationMessageId(" in ui_actions
+
+
+def test_session_conversation_ui_actions_are_owned_by_dispatch_helper() -> None:
+    conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8",
+    )
+    ui_actions = (
+        FRONTEND_ROOT / "components" / "sessionConversationUiActions.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/components/sessionConversationUiActions" in conversation
+    assert "handleSessionConversationUiActionClick(action, {" in conversation
+    for marker in (
+        "export function handleSessionConversationUiActionClick(",
+        "function conversationFocusMessageId(",
+        "CONVERSATION_FOCUS_ACTION",
+        "agentNotificationMessageId(action.notificationId)",
+        "ERP_PAGE_OPEN_ACTION",
+        "requestErpNavigation(action)",
+        "deriveErpNavigateFromSuggestedAction(action",
+        "SUGGESTED_QUESTION_ACTION",
+        "queuePreparedMessage(action.prompt || prompt)",
+    ):
+        assert marker in ui_actions
+    for marker in (
+        "action.actionType === CONVERSATION_FOCUS_ACTION",
+        "agentNotificationMessageId(",
+        "requestErpNavigation(action)",
+        "deriveErpNavigateFromSuggestedAction(action",
+        "queuePreparedMessage(action.prompt || prompt)",
+    ):
+        assert marker not in conversation
 
 
 def test_session_conversation_pending_prompts_are_owned_by_hook() -> None:
