@@ -99,6 +99,42 @@ class PurchaseSupplierAiConversationServiceTestCase(unittest.IsolatedAsyncioTest
             self.assertNotIn(marker, conversation_service)
             self.assertIn(marker, user_service)
 
+    def test_supplier_ai_conversation_index_logic_is_owned_by_index_service(self):
+        conversation_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_service.py'
+        ).read_text(encoding='utf-8')
+        index_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_index_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSupplierAiConversationIndexService._upsert_conversation_index',
+            'PurchaseSupplierAiConversationIndexService._update_decision_sync_index',
+            'PurchaseSupplierAiConversationIndexService._mark_message_sent',
+            'PurchaseSupplierAiConversationIndexService._index_to_model',
+        ]:
+            self.assertIn(marker, conversation_service)
+
+        for marker in [
+            'class PurchaseSupplierAiConversationIndexService:',
+            'async def _get_index_for_decision_sync',
+            'async def _upsert_conversation_index',
+            'async def _list_index_models',
+            'def _index_to_model',
+            'def _page_models',
+            'def _filter_models',
+        ]:
+            self.assertIn(marker, index_service)
+
+        for marker in [
+            'row.external_order_id = model.external_order_id or row.external_order_id',
+            'PurchaseSupplierAiConversationIndex.order_no.like(keyword)',
+            'return PageModel(',
+            "last_message_preview = '采购方已确认下单，采购订单已生成'",
+        ]:
+            self.assertNotIn(marker, conversation_service)
+            self.assertIn(marker, index_service)
+
     async def test_ensure_supplier_user_returns_existing_bound_user(self):
         existing_user = SimpleNamespace(user_id=10012, partner_id=920208)
         partner = SimpleNamespace(id=920208, partner_code='QDKB', partner_name='Qingdao Kebao')
