@@ -224,6 +224,43 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(marker, workbench_service)
             self.assertIn(marker, summary_service)
 
+    def test_workbench_overview_logic_is_owned_by_overview_service(self):
+        workbench_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_service.py'
+        ).read_text(encoding='utf-8')
+        overview_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_overview_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseWorkbenchOverviewService.list_mold_overview_rows_services',
+            'PurchaseWorkbenchOverviewService.get_mold_node_history_services',
+            'PurchaseWorkbenchOverviewService._build_request_node',
+        ]:
+            self.assertIn(marker, workbench_service)
+
+        for marker in [
+            'class PurchaseWorkbenchOverviewService:',
+            'def _build_request_node',
+            'def _build_delivery_node',
+            'async def list_mold_overview_rows_services',
+            'async def get_mold_node_history_services',
+            "path='/purchase/arrival-confirm'",
+            "path='/purchase/supplierDeliveryException'",
+        ]:
+            self.assertIn(marker, overview_service)
+
+        for marker in [
+            'PurchaseWorkbenchOverviewRowModel(',
+            'PurchaseWorkbenchNodeHistoryModel(',
+            'PurchaseWorkbenchHistoryItemModel(',
+            "summary=f\"明细 {len(rows)} 条\"",
+            "path='/purchase/arrival-confirm'",
+            "path='/purchase/supplierDeliveryException'",
+        ]:
+            self.assertNotIn(marker, workbench_service)
+            self.assertIn(marker, overview_service)
+
     def test_resolve_steel_length_uses_longest_specification_dimension_when_length_missing(self):
         result = PurchaseWorkbenchService._resolve_steel_length(
             length=None,
