@@ -120,6 +120,31 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(marker, decision_service)
             self.assertIn(marker, candidate_service)
 
+    def test_group_pricing_logic_is_owned_by_candidate_service(self):
+        decision_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_service.py'
+        ).read_text(encoding='utf-8')
+        candidate_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_candidate_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('PurchaseDecisionCandidateService.resolve_group_pricing', decision_service)
+        for marker in [
+            'async def resolve_group_pricing',
+            'should_preview_hardware_supplier_price',
+            'should_lookup_steel_price',
+            'PurchaseWorkbenchService._load_active_hardware_price_rows',
+            "group_total_amount': round(total_amount, 2)",
+        ]:
+            self.assertIn(marker, candidate_service)
+
+        for marker in [
+            'should_preview_hardware_supplier_price',
+            'should_lookup_steel_price',
+            'PurchaseWorkbenchService._load_active_hardware_price_rows',
+        ]:
+            self.assertNotIn(marker, decision_service)
+
     @staticmethod
     def _group_candidate_payload(
         *,
