@@ -88,14 +88,8 @@ class PurchaseArrivalConfirmService:
 
     @classmethod
     def _build_arrival_status_label(cls, arrival_status: str | None) -> str:
-        normalized = cls._clean_text(arrival_status)
-        labels = {
-            cls.ARRIVAL_PENDING: '\u5f85\u4ed3\u5e93\u6536\u8d27',
-            cls.ARRIVAL_PARTIAL: '\u90e8\u5206\u6536\u8d27',
-            cls.ARRIVAL_CONFIRMED: '\u5df2\u6536\u8d27',
-            cls.ARRIVAL_CANCELLED: '\u5df2\u53d6\u6d88',
-        }
-        return labels.get(normalized, '\u5f85\u4ed3\u5e93\u6536\u8d27')
+        normalized = cls._clean_text(arrival_status) or cls.ARRIVAL_PENDING
+        return PurchaseStatusRegistry.label_arrival_status(normalized)
 
     @classmethod
     def _build_delivery_snapshot(cls, delivery) -> dict[str, float | str]:

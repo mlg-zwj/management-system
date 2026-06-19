@@ -81,6 +81,31 @@ class _MappingResult:
 
 
 class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_available_delivery_query_logic_is_owned_by_availability_service(self):
+        delivery_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_service.py'
+        ).read_text(encoding='utf-8')
+        availability_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_availability_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('PurchaseSupplierDeliveryAvailabilityService.get_supplier_available_delivery_detail_services', delivery_service)
+        for marker in [
+            'class PurchaseSupplierDeliveryAvailabilityService:',
+            'async def get_supplier_available_delivery_destination_services',
+            'async def get_supplier_available_delivery_detail_services',
+            'async def _get_available_direct_delivery_rows',
+        ]:
+            self.assertIn(marker, availability_service)
+
+        for marker in [
+            'order_query = PurchaseOrderPageQueryModel(',
+            'SupplierDeliveryAvailableDetailModel(',
+            'direct_remaining = round(float(row.delivery_qty or 0)',
+        ]:
+            self.assertNotIn(marker, delivery_service)
+            self.assertIn(marker, availability_service)
+
     async def test_destination_key_keeps_external_outsource_addresses_separate(self):
         first_key = PurchaseSupplierDeliveryService._destination_key(
             'direct_to_outsource',
@@ -281,7 +306,7 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_supplier_available_delivery_plans_filters_by_partner(self):
         with patch(
-            'module_admin.service.purchase_supplier_delivery_service.PurchaseDeliveryPlanService.get_supplier_available_plan_list_services',
+            'module_admin.service.purchase_supplier_delivery_availability_service.PurchaseDeliveryPlanService.get_supplier_available_plan_list_services',
             AsyncMock(return_value=[{'id': 1, 'supplier_id': 88}]),
         ) as get_plans:
             rows = await PurchaseSupplierDeliveryService.get_supplier_available_delivery_plan_services(
