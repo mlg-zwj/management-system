@@ -41,6 +41,7 @@ from module_admin.entity.vo.purchase_order_vo import (
     PurchaseOrderSplitRequestModel,
 )
 from module_admin.service.purchase_order_execution_snapshot_service import PurchaseOrderExecutionSnapshotService
+from module_admin.service.purchase_order_number_service import PurchaseOrderNumberService
 from module_admin.service.purchase_order_split_preview_service import PurchaseOrderSplitPreviewService
 from module_admin.service.purchase_request_detail_service import PurchaseRequestDetailService
 from module_admin.service.purchase_request_service import PurchaseRequestService
@@ -752,61 +753,28 @@ class PurchaseOrderService:
         *,
         allow_order_no_retry: bool,
     ) -> PurchaseOrder:
-        last_order_no = str(purchase_order.order_no or '')
-        for attempt in range(cls.ORDER_NO_RETRY_ATTEMPTS):
-            try:
-                async with db.begin_nested():
-                    return await PurchaseOrderDao.add_purchase_order_dao(db, purchase_order)
-            except IntegrityError as exc:
-                if (
-                    not allow_order_no_retry
-                    or not cls._is_order_no_unique_violation(exc)
-                    or attempt >= cls.ORDER_NO_RETRY_ATTEMPTS - 1
-                ):
-                    raise
-                next_order_no = await cls.generate_order_no(db)
-                if cls._order_no_lte(next_order_no, last_order_no):
-                    next_order_no = cls._increment_order_no(last_order_no)
-                purchase_order.order_no = next_order_no
-                last_order_no = next_order_no
-
-        raise RuntimeError('采购订单号生成重试次数已耗尽')
-
-    @classmethod
-    def _is_order_no_unique_violation(cls, exc: IntegrityError) -> bool:
-        message = f'{exc} {getattr(exc, "orig", "")}'.lower()
-        return (
-            'uk_purchase_order_no' in message
-            or 'purchase_order_order_no' in message
-            or ('unique' in message and 'purchase_order' in message and 'order_no' in message)
+        return await PurchaseOrderNumberService.add_purchase_order_with_order_no_retry(
+            db,
+            purchase_order,
+            allow_order_no_retry=allow_order_no_retry,
+            order_service=cls,
         )
 
     @classmethod
+    def _is_order_no_unique_violation(cls, exc: IntegrityError) -> bool:
+        return PurchaseOrderNumberService.is_order_no_unique_violation(exc)
+
+    @classmethod
     def _order_no_lte(cls, left: str | None, right: str | None) -> bool:
-        left_seq = cls._parse_order_no_sequence(left)
-        right_seq = cls._parse_order_no_sequence(right)
-        if left_seq is None or right_seq is None:
-            return str(left or '') <= str(right or '')
-        return left_seq <= right_seq
+        return PurchaseOrderNumberService.order_no_lte(left, right)
 
     @staticmethod
     def _parse_order_no_sequence(order_no: str | None) -> tuple[str, int, int] | None:
-        normalized = str(order_no or '').strip()
-        if not normalized:
-            return None
-        prefix = normalized.rstrip('0123456789')
-        suffix = normalized[len(prefix):]
-        if not prefix or not suffix.isdigit():
-            return None
-        return prefix, int(suffix), len(suffix)
+        return PurchaseOrderNumberService.parse_order_no_sequence(order_no)
 
     @classmethod
     def _increment_order_no(cls, order_no: str) -> str:
-        parsed = cls._parse_order_no_sequence(order_no)
-        if parsed is None:
-            return order_no
-        prefix, sequence, width = parsed
-        return f'{prefix}{sequence + 1:0{width}d}'
+        return PurchaseOrderNumberService.increment_order_no(order_no)
 
     @classmethod
     async def create_purchase_orders_from_workbench_groups_services(
@@ -943,40 +911,15 @@ class PurchaseOrderService:
 
     @classmethod
     async def generate_order_no(cls, db: AsyncSession) -> str:
-        today = datetime.now().strftime('%Y%m%d')
-        prefix = f'PO{today}'
-        await cls._lock_order_no_generation(db, prefix)
-        result = await db.execute(
-            select(PurchaseOrder.order_no)
-            .where(PurchaseOrder.order_no.like(f'{prefix}%'))
-            .order_by(PurchaseOrder.order_no.desc())
-            .limit(1)
-        )
-        last_no = result.scalar()
-        if last_no:
-            suffix = last_no.replace(prefix, '', 1)
-            seq = int(suffix) + 1 if suffix.isdigit() else 1
-        else:
-            seq = 1
-        return f'{prefix}{seq:04d}'
+        return await PurchaseOrderNumberService.generate_order_no(db, order_service=cls)
 
     @classmethod
     async def _lock_order_no_generation(cls, db: AsyncSession, prefix: str) -> None:
-        if cls._db_dialect_name(db) != 'postgresql':
-            return
-        await db.execute(select(func.pg_advisory_xact_lock(func.hashtext(f'purchase_order:{prefix}'))))
+        await PurchaseOrderNumberService.lock_order_no_generation(db, prefix, order_service=cls)
 
     @staticmethod
     def _db_dialect_name(db: AsyncSession) -> str | None:
-        bind = getattr(db, 'bind', None)
-        if bind is None and hasattr(db, 'get_bind'):
-            try:
-                bind = db.get_bind()
-            except Exception:
-                bind = None
-        dialect = getattr(bind, 'dialect', None)
-        name = getattr(dialect, 'name', None)
-        return str(name).lower() if name else None
+        return PurchaseOrderNumberService.db_dialect_name(db)
 
     @classmethod
     async def edit_purchase_order_services(cls, db: AsyncSession, purchase_order: PurchaseOrderModel) -> None:

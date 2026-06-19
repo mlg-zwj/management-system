@@ -107,6 +107,43 @@ class PurchaseOrderServiceTestCase(unittest.TestCase):
         self.assertIn('async def create_purchase_orders_from_split_services', order_service)
         self.assertNotIn('async def create_purchase_orders_from_split_services', split_preview_service)
 
+    def test_order_number_logic_is_owned_by_number_service(self):
+        order_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_service.py'
+        ).read_text(encoding='utf-8')
+        number_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_number_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseOrderNumberService.add_purchase_order_with_order_no_retry',
+            'PurchaseOrderNumberService.generate_order_no',
+            'PurchaseOrderNumberService.lock_order_no_generation',
+            'PurchaseOrderNumberService.db_dialect_name',
+        ]:
+            self.assertIn(marker, order_service)
+
+        for marker in [
+            'class PurchaseOrderNumberService:',
+            'async def add_purchase_order_with_order_no_retry',
+            'async def generate_order_no',
+            'async def lock_order_no_generation',
+            'def is_order_no_unique_violation',
+            'def increment_order_no',
+            'def db_dialect_name',
+        ]:
+            self.assertIn(marker, number_service)
+
+        for marker in [
+            'uk_purchase_order_no',
+            'db.begin_nested()',
+            "func.pg_advisory_xact_lock(func.hashtext(f'purchase_order:{prefix}'))",
+            "return f'{prefix}{seq:04d}'",
+            "return f'{prefix}{sequence + 1:0{width}d}'",
+        ]:
+            self.assertNotIn(marker, order_service)
+            self.assertIn(marker, number_service)
+
     def test_build_purchase_order_groups_supports_auto_and_no_split_modes(self):
         candidates = [
             {
