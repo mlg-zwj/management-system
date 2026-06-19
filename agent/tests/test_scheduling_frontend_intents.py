@@ -19,6 +19,9 @@ SCHEDULING_CONVERSATION_ACTIONS = (
 SCHEDULING_WRITE_CONFIRMATION_INTERACTION = (
     AGENT_ROOT / "frontend" / "src" / "modules" / "scheduling" / "writeConfirmationInteraction.ts"
 )
+SCHEDULING_FORMAL_SCHEDULE_FROM_PREPLAN = (
+    AGENT_ROOT / "frontend" / "src" / "modules" / "scheduling" / "formalScheduleFromPreplan.ts"
+)
 PLATFORM_EVENT_MESSAGES = (
     AGENT_ROOT / "frontend" / "src" / "modules" / "platform" / "conversation" / "eventMessages.ts"
 )
@@ -501,15 +504,19 @@ def test_stage4_outsource_confirmation_keeps_supplier_identity() -> None:
 def test_embedded_preplan_formal_schedule_uses_full_part_code() -> None:
     backend_source = SCHEDULING_ACTION_PAYLOADS.read_text(encoding="utf-8")
     frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+    formal_schedule_source = SCHEDULING_FORMAL_SCHEDULE_FROM_PREPLAN.read_text(encoding="utf-8")
 
     frontend_block = frontend_source.split("function openFormalScheduleFromEmbeddedPreplan", 1)[1].split(
         "function openEmbeddedPreplanModal",
         1,
     )[0]
-    assert "function schedulingPartWithMold" in frontend_source
-    assert "matchingRow" in frontend_block
-    assert "schedulingPartWithMold(mold, getString(matchingRow?.part))" in frontend_block
-    assert "mold," in frontend_block
+    assert "embeddedPreplanFormalScheduleDecision(values)" in frontend_block
+    assert "function schedulingPartWithMold" not in frontend_source
+    assert "matchingRow" not in frontend_block
+    assert "function schedulingPartWithMold" in formal_schedule_source
+    assert "matchingRow" in formal_schedule_source
+    assert "schedulingPartWithMold(mold, getString(matchingRow?.part))" in formal_schedule_source
+    assert "mold," in formal_schedule_source
 
     backend_block = backend_source.split("def values_with_context", 1)[1].split(
         "def has_part",

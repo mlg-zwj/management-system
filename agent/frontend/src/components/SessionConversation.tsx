@@ -70,6 +70,7 @@ import {
   uiActionPrompt,
 } from "@/modules/scheduling/conversationActions";
 import { schedulingConversationInteractionRequest } from "@/modules/scheduling/interactionActions";
+import { embeddedPreplanFormalScheduleDecision } from "@/modules/scheduling/formalScheduleFromPreplan";
 import {
   schedulingWriteConfirmationAssistantMessage,
   schedulingWriteConfirmationInteraction,
@@ -2237,82 +2238,13 @@ export function SessionConversation({
     touchSession(sessionId);
   }
 
-  function uniqueNonEmptyStrings(items: unknown[]) {
-    const result: string[] = [];
-    const seen = new Set<string>();
-    for (const item of items) {
-      const text = getString(item);
-      if (!text || text === "-") {
-        continue;
-      }
-      if (!seen.has(text)) {
-        seen.add(text);
-        result.push(text);
-      }
-    }
-    return result;
-  }
-
-  function schedulingPartWithMold(mold: string | null | undefined, part: string | null | undefined) {
-    const normalizedPart = part?.trim();
-    const normalizedMold = mold?.trim();
-    if (!normalizedPart) {
-      return null;
-    }
-    if (normalizedMold && !normalizedPart.startsWith(`${normalizedMold}-`)) {
-      return `${normalizedMold}-${normalizedPart}`;
-    }
-    return normalizedPart;
-  }
-
   function openFormalScheduleFromEmbeddedPreplan(values: Record<string, unknown>) {
-    const preplanRows = getRecordArray(values.preplanRows);
-    const timelineRows = getRecordArray(getRecord(values.timelineSection)?.rows);
-    const operationRows = getRecordArray(getRecord(values.operationSection)?.rows);
-    const rows = preplanRows.length ? preplanRows : timelineRows.length ? timelineRows : operationRows;
-    const explicitOrder = getString(values.order);
-    const requestedOrders = uniqueNonEmptyStrings(Array.isArray(values.requestedOrders) ? values.requestedOrders : []);
-    const rowOrders = uniqueNonEmptyStrings(rows.map((row) => row.order));
-    const orders = uniqueNonEmptyStrings([
-      explicitOrder,
-      ...(requestedOrders.length ? requestedOrders : rowOrders),
-    ]);
-
-    if (orders.length > 1) {
-      openSchedulingWriteConfirmationCard("scheduling.batch_schedule.confirm", {
-        ...values,
-        orders,
-        batchScope: "explicit_orders",
-        action: "run",
-        preplanSessionId: values.sessionId,
-        preplanSource: "embedded_preplan",
-      });
+    const decision = embeddedPreplanFormalScheduleDecision(values);
+    if (decision.kind === "missing_order") {
+      appendLocalAssistantMessage(decision.message, decision.title);
       return;
     }
-
-    const order = explicitOrder ?? orders[0];
-    if (!order) {
-      appendLocalAssistantMessage(
-        "预排结果里没有可用于正式排产的工单号，请重新生成预排产或直接说“对当前待排产工单做批量排产”。",
-        "排产确认",
-      );
-      return;
-    }
-    const matchingRow = rows.find((row) => getString(row.order) === order) ?? rows[0];
-    const mold = getString(values.mold) ?? getString(matchingRow?.mold);
-    const part =
-      schedulingPartWithMold(mold, getString(values.part)) ??
-      schedulingPartWithMold(mold, getString(values.partNo)) ??
-      schedulingPartWithMold(mold, getString(matchingRow?.part));
-    openSchedulingWriteConfirmationCard("scheduling.formal_schedule.confirm", {
-      ...values,
-      order,
-      mold,
-      part,
-      action: "run",
-      preplanSessionId: values.sessionId,
-      preplanSource: "embedded_preplan",
-    });
+    openSchedulingWriteConfirmationCard(decision.actionType, decision.values);
   }
 
   function openEmbeddedPreplanModal(submission: InteractionSubmission, values: Record<string, unknown>) {

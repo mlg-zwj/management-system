@@ -183,6 +183,56 @@ def test_embedded_preplan_presentation_is_owned_by_scheduling_module() -> None:
         assert marker in presentation_module
 
 
+def test_embedded_preplan_formal_schedule_decision_is_owned_by_scheduling_module() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    formal_schedule_module = (
+        FRONTEND_SRC / "modules" / "scheduling" / "formalScheduleFromPreplan.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/modules/scheduling/formalScheduleFromPreplan" in session_conversation
+    wrapper_block = session_conversation.split("function openFormalScheduleFromEmbeddedPreplan", 1)[1].split(
+        "function openEmbeddedPreplanModal",
+        1,
+    )[0]
+    assert "embeddedPreplanFormalScheduleDecision(values)" in wrapper_block
+    assert "appendLocalAssistantMessage(decision.message, decision.title)" in wrapper_block
+    assert "openSchedulingWriteConfirmationCard(decision.actionType, decision.values)" in wrapper_block
+
+    for marker in [
+        "preplanRows",
+        "timelineRows",
+        "operationRows",
+        "uniqueNonEmptyStrings(",
+        "schedulingPartWithMold(",
+        "batchScope: \"explicit_orders\"",
+        "preplanSource: \"embedded_preplan\"",
+    ]:
+        assert marker not in wrapper_block
+        assert marker in formal_schedule_module
+
+    for marker in [
+        "export function embeddedPreplanFormalScheduleDecision(",
+        "function uniqueNonEmptyStrings(",
+        "function schedulingPartWithMold(",
+        "scheduling.batch_schedule.confirm",
+        "scheduling.formal_schedule.confirm",
+        "预排结果里没有可用于正式排产的工单号",
+    ]:
+        assert marker in formal_schedule_module
+
+    for marker in [
+        "appendLocalAssistantMessage",
+        "openSchedulingWriteConfirmationCard",
+        "setEmbeddedPreplanModal",
+        "useEffect(",
+        "useState(",
+        "window.",
+    ]:
+        assert marker not in formal_schedule_module
+
+
 def test_scheduling_query_presentation_is_owned_by_scheduling_module() -> None:
     session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8"
