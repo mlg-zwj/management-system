@@ -3,23 +3,16 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from exceptions.exception import PermissionException, ServiceException
 from module_admin.dao.purchase_order_dao import PurchaseOrderDao
-from module_admin.dao.purchase_request_split_group_dao import PurchaseRequestSplitGroupDao
 from module_admin.dao.purchase_supplier_delivery_dao import (
     PurchaseSupplierDeliveryDao,
     PurchaseSupplierDeliveryDetailDao,
     PurchaseSupplierDeliveryExceptionDao,
 )
-from module_admin.entity.do.partner_do import Partner
-from module_admin.entity.do.purchase_order_do import PurchaseOrder
-from module_admin.entity.do.purchase_supplier_ai_dispatch_do import (
-    PurchaseSupplierAiDispatch,
-    PurchaseSupplierAiMessage,
-)
+from module_admin.entity.do.purchase_supplier_ai_dispatch_do import PurchaseSupplierAiDispatch
 from module_admin.entity.vo.purchase_supplier_delivery_vo import (
     PurchaseSupplierDeliveryExceptionModel,
     PurchaseSupplierDeliveryModel,
@@ -27,50 +20,14 @@ from module_admin.entity.vo.purchase_supplier_delivery_vo import (
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.procurement_agent_callback_service import ProcurementAgentCallbackService
-from module_admin.service import procurement_agent_action_payloads
 from module_admin.service import procurement_agent_supplier_delivery_payloads
-from module_admin.service.purchase_decision_service import PurchaseDecisionService
-from module_admin.service.purchase_supplier_ai_dispatch_lifecycle_service import (
-    PurchaseSupplierAiDispatchLifecycleService,
-)
+from module_admin.service.procurement_agent_action_support_service import ProcurementAgentActionSupportService
+from module_admin.service.procurement_agent_buyer_action_service import ProcurementAgentBuyerActionService
 from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
 
 
-class ProcurementAgentActionService:
+class ProcurementAgentActionService(ProcurementAgentActionSupportService):
     """Current-user procurement AI action boundary for Agent."""
-
-    ROLE_BUYER = {
-        'admin',
-        'purchaser',
-        'buyer',
-        'purchase_manager',
-        'procurement_manager',
-        'purchase_staff',
-        'purchase_user',
-        'entrust_purchase_manager',
-        'entrust_purchase_user',
-    }
-    ROLE_SUPPLIER = {
-        'supplier',
-        'supplier_user',
-        'supplier_manager',
-        'entrust_supplier',
-        'entrust_supplier_user',
-    }
-    ROLE_FOLLOWUP = ROLE_BUYER | ROLE_SUPPLIER | {
-        'warehouse',
-        'warehouse_user',
-        'warehouse_staff',
-        'warehouse_manager',
-        'entrust_warehouse_user',
-        'quality',
-        'quality_user',
-        'quality_manager',
-        'qc',
-        'qc_user',
-        'inspector',
-    }
-    SUPPLIER_REPLY_TYPES = {'quote_submit', 'accept_order', 'reject_order', 'ship_order'}
 
     @classmethod
     async def handle_action(
@@ -103,106 +60,11 @@ class ProcurementAgentActionService:
         payload: dict[str, Any],
         current_user: CurrentUserModel,
     ) -> dict[str, Any]:
-        cls._require_roles(current_user, cls.ROLE_BUYER, 'dispatch_quote')
-        idempotency_key = cls._idempotency_key('dispatch_quote', payload)
-        duplicate = await cls._duplicate_result(db, idempotency_key)
-        if duplicate is not None:
-            return duplicate
-
-        source = await cls._resolve_source(db, payload)
-        suppliers = await cls._resolve_supplier_inputs(db, payload)
-        if not suppliers:
-            raise ServiceException(message='发布询价必须指定供应商范围')
-
-        route_preview = await cls._preview_split_group_route(
+        return await ProcurementAgentBuyerActionService.dispatch_quote(
             db,
             payload=payload,
-            source=source,
-            suppliers=suppliers,
+            current_user=current_user,
         )
-        if route_preview is not None and route_preview.route_status == 'blocked':
-            return {
-                'actionName': 'dispatch_quote',
-                'idempotencyKey': idempotency_key,
-                'duplicate': False,
-                'blocked': True,
-                'routePreview': route_preview.model_dump(by_alias=True),
-                'updated': ['dispatch.blocked_by_erp_route_preview'],
-            }
-        if (
-            route_preview is not None
-            and route_preview.route_status == 'manual_review'
-            and route_preview.should_dispatch_quote is False
-            and not cls._dispatch_quote_force_inquiry(payload)
-        ):
-            return {
-                'actionName': 'dispatch_quote',
-                'idempotencyKey': idempotency_key,
-                'duplicate': False,
-                'manualReview': True,
-                'routePreview': route_preview.model_dump(by_alias=True),
-                'updated': ['dispatch.manual_review_by_erp_route_preview'],
-            }
-
-        auto_award_payload = cls._build_priced_split_group_award_payload(
-            payload=payload,
-            route_preview=route_preview,
-            idempotency_key=idempotency_key,
-        )
-        if auto_award_payload is not None:
-            result = await cls.award_supplier_acceptance(
-                db,
-                payload=auto_award_payload,
-                current_user=current_user,
-            )
-            return {
-                **result,
-                'requestedActionName': 'dispatch_quote',
-                'autoRouted': True,
-                'routeReason': route_preview.route_status if route_preview is not None else 'split_group_priced',
-                'routePreview': route_preview.model_dump(by_alias=True) if route_preview is not None else None,
-                'updated': [*result.get('updated', []), 'dispatch.auto_routed_to_accept'],
-            }
-
-        now = datetime.now()
-        dispatch_ids: list[int] = []
-        for index, supplier in enumerate(suppliers, start=1):
-            dispatch = await cls._upsert_dispatch(
-                db,
-                source_type=source['sourceType'],
-                source_id=source['sourceId'],
-                source_no=source['sourceNo'],
-                supplier_id=supplier['supplierId'],
-                supplier_code=supplier.get('supplierCode'),
-                supplier_name=supplier.get('supplierName'),
-                stage='quote',
-                status='quote_pending',
-                payload=payload,
-                priority_index=index,
-                current_user=current_user,
-                now=now,
-            )
-            await cls._add_message(
-                db,
-                dispatch,
-                payload,
-                event_type='dispatch_quote',
-                idempotency_key=f'{idempotency_key}|{supplier["supplierId"]}',
-                role='procurement',
-                current_user=current_user,
-                now=now,
-            )
-            dispatch_ids.append(int(dispatch.id))
-
-        await db.commit()
-        return {
-            'actionName': 'dispatch_quote',
-            'idempotencyKey': idempotency_key,
-            'duplicate': False,
-            'dispatchIds': dispatch_ids,
-            'routePreview': route_preview.model_dump(by_alias=True) if route_preview is not None else None,
-            'updated': ['dispatch.quote_pending'],
-        }
 
     @classmethod
     async def _preview_split_group_route(
@@ -213,21 +75,11 @@ class ProcurementAgentActionService:
         source: dict[str, Any],
         suppliers: list[dict[str, Any]],
     ):
-        if source.get('sourceType') != 'split_group' or not source.get('sourceId'):
-            return None
-        supplier_ids = [
-            int(supplier['supplierId'])
-            for supplier in suppliers
-            if cls._as_int(supplier.get('supplierId')) is not None
-        ]
-        return await PurchaseDecisionService.preview_group_route_services(
+        return await ProcurementAgentBuyerActionService._preview_split_group_route(
             db,
-            group_id=int(source['sourceId']),
-            supplier_ids=supplier_ids,
-            delivery_date=cls._parse_datetime(
-                cls._value(payload, 'deliveryDate', 'delivery_date', 'expectedDate', 'expected_date')
-            ),
-            pricing_mode=cls._clean_text(cls._value(payload, 'pricingMode', 'pricing_mode')),
+            payload=payload,
+            source=source,
+            suppliers=suppliers,
         )
 
     @classmethod
@@ -238,65 +90,23 @@ class ProcurementAgentActionService:
         route_preview,
         idempotency_key: str,
     ) -> dict[str, Any] | None:
-        if not cls._dispatch_quote_auto_award_enabled(payload):
-            return None
-        if route_preview is None or getattr(route_preview, 'route_status', None) != 'direct_award':
-            return None
-        decision_payload = (
-            route_preview.decision_payload
-            if isinstance(getattr(route_preview, 'decision_payload', None), dict)
-            else {}
+        return ProcurementAgentBuyerActionService._build_priced_split_group_award_payload(
+            payload=payload,
+            route_preview=route_preview,
+            idempotency_key=idempotency_key,
         )
-        supplier_id = cls._as_int(decision_payload.get('supplierId') or decision_payload.get('supplier_id'))
-        final_price = cls._number(decision_payload.get('finalConfirmedPrice') or decision_payload.get('final_confirmed_price'))
-        delivery_date = cls._parse_datetime(
-            cls._value(payload, 'deliveryDate', 'delivery_date', 'expectedDate', 'expected_date')
-        ) or decision_payload.get('deliveryDate') or decision_payload.get('delivery_date')
-        pricing_mode = cls._clean_text(
-            cls._value(payload, 'pricingMode', 'pricing_mode')
-            or decision_payload.get('pricingMode')
-            or decision_payload.get('pricing_mode')
-        )
-        if supplier_id is None or final_price is None or delivery_date is None or not pricing_mode:
-            return None
-        remark = (
-            cls._text(cls._value(payload, 'pricingRemark', 'pricing_remark', 'remark', 'message'))
-            or cls._text(decision_payload.get('pricingRemark') or decision_payload.get('pricing_remark'))
-            or 'Agent 按 ERP 路由预览识别到拆单组已有完整价格，自动转入供应商接单确认'
-        )
-        return {
-            **payload,
-            'idempotencyKey': idempotency_key,
-            'groupId': int(route_preview.group_id),
-            'supplierId': supplier_id,
-            'supplierName': decision_payload.get('supplierName') or decision_payload.get('supplier_name'),
-            'deliveryDate': delivery_date,
-            'pricingMode': pricing_mode,
-            'suggestedPrice': cls._number(cls._value(payload, 'suggestedPrice', 'suggested_price')) or final_price,
-            'finalConfirmedPrice': final_price,
-            'pricingRemark': remark,
-            'createOrder': payload.get('createOrder', payload.get('create_order', True)),
-        }
 
     @classmethod
     def _dispatch_quote_auto_award_enabled(cls, payload: dict[str, Any]) -> bool:
-        if cls._dispatch_quote_force_inquiry(payload):
-            return False
-        explicit = cls._first_path(payload, 'autoAwardPriced', 'auto_award_priced')
-        return explicit is not False
+        return ProcurementAgentBuyerActionService._dispatch_quote_auto_award_enabled(payload)
 
     @classmethod
     def _dispatch_quote_force_inquiry(cls, payload: dict[str, Any]) -> bool:
-        return cls._first_path(payload, 'forceInquiry', 'force_inquiry', 'quoteOnly', 'quote_only') is True
+        return ProcurementAgentBuyerActionService._dispatch_quote_force_inquiry(payload)
 
     @classmethod
     def _default_pricing_mode(cls, biz_type: Any) -> str:
-        normalized = cls._clean_text(biz_type).lower()
-        if normalized in {'steel', 'steel_plate'}:
-            return 'weight_based'
-        if normalized in {'hardware', 'hardware_standard'}:
-            return 'detail_sum'
-        return 'system_price'
+        return ProcurementAgentBuyerActionService._default_pricing_mode(biz_type)
 
     @classmethod
     async def submit_quote_results(
@@ -306,25 +116,11 @@ class ProcurementAgentActionService:
         payload: dict[str, Any],
         current_user: CurrentUserModel,
     ) -> dict[str, Any]:
-        cls._require_roles(current_user, cls.ROLE_BUYER, 'submit_quote_results')
-        idempotency_key = cls._idempotency_key('submit_quote_results', payload)
-        action_payload = cls._payload_for_callback(
-            payload,
-            idempotency_key=idempotency_key,
-            current_user=current_user,
-            event_type='quote_results_submitted',
-        )
-        result = await ProcurementAgentCallbackService.handle_callback(
+        return await ProcurementAgentBuyerActionService.submit_quote_results(
             db,
-            payload=action_payload,
-            default_event_type='quote_results_submitted',
+            payload=payload,
+            current_user=current_user,
         )
-        await db.commit()
-        return {
-            'actionName': 'submit_quote_results',
-            'idempotencyKey': idempotency_key,
-            **result,
-        }
 
     @classmethod
     async def award_supplier_acceptance(
@@ -334,118 +130,11 @@ class ProcurementAgentActionService:
         payload: dict[str, Any],
         current_user: CurrentUserModel,
     ) -> dict[str, Any]:
-        cls._require_roles(current_user, cls.ROLE_BUYER, 'award_supplier_acceptance')
-        idempotency_key = cls._idempotency_key('award_supplier_acceptance', payload)
-        duplicate = await cls._duplicate_result(db, idempotency_key)
-        if duplicate is not None:
-            return duplicate
-
-        group_id = cls._as_int(cls._value(payload, 'groupId', 'group_id', 'splitGroupId', 'split_group_id'))
-        order_id = cls._as_int(cls._value(payload, 'orderId', 'order_id', 'purchaseOrderId', 'purchase_order_id'))
-        decision_result: dict[str, Any] | None = None
-        order_result: dict[str, Any] | None = None
-
-        if group_id:
-            group = await PurchaseRequestSplitGroupDao.get_group_by_id(db, group_id)
-            if group is None:
-                raise ServiceException(message=f'采购拆单分组不存在: {group_id}')
-
-            group_status = cls._clean_text(getattr(group, 'group_status', None))
-            if group_status == 'ordered':
-                order_id = cls._as_int(getattr(group, 'order_id', None)) or order_id
-            elif group_status != 'decision_confirmed':
-                decision_payload = cls._decision_confirm_payload(payload)
-                if decision_payload is None:
-                    raise ServiceException(message='award 需要 supplierId、deliveryDate 和 finalConfirmedPrice 才能确认 ERP 采购决策')
-                decision = await PurchaseDecisionService.confirm_group_decision_services(
-                    db,
-                    group_id=group_id,
-                    payload=decision_payload,
-                    operator_id=cls._user_id(current_user) or 0,
-                    operator_name=cls._user_name(current_user),
-                )
-                decision_result = decision.model_dump(by_alias=True)
-
-            group = await PurchaseRequestSplitGroupDao.get_group_by_id(db, group_id)
-            if group is None:
-                raise ServiceException(message=f'采购拆单分组不存在: {group_id}')
-            order_id = cls._as_int(getattr(group, 'order_id', None)) or order_id
-            if not order_id and payload.get('createOrder', payload.get('create_order', True)) is not False:
-                try:
-                    created = await PurchaseDecisionService.create_purchase_order_from_group_services(
-                        db,
-                        group_id=group_id,
-                        operator_id=cls._user_id(current_user) or 0,
-                        operator_name=cls._user_name(current_user),
-                    )
-                    order_result = created.model_dump(by_alias=True)
-                    if created.orders:
-                        order_id = int(created.orders[0].order_id)
-                except ValueError as exc:
-                    if '已生成采购订单' not in str(exc):
-                        raise
-                    group = await PurchaseRequestSplitGroupDao.get_group_by_id(db, group_id)
-                    order_id = cls._as_int(getattr(group, 'order_id', None)) if group is not None else None
-                    if not order_id:
-                        raise
-                    order_result = {'duplicateOrder': True, 'existingOrderId': order_id}
-                group = await PurchaseRequestSplitGroupDao.get_group_by_id(db, group_id)
-
-        supplier = await cls._resolve_award_supplier(db, payload, group_id=group_id, order_id=order_id)
-        source = await cls._resolve_source(db, {**payload, 'orderId': order_id} if order_id else payload)
-        if order_id:
-            source['sourceType'] = 'purchase_order'
-            source['sourceId'] = int(order_id)
-            source['sourceNo'] = source['sourceNo'] or await cls._order_no(db, int(order_id))
-
-        now = datetime.now()
-        dispatch = await cls._upsert_dispatch(
+        return await ProcurementAgentBuyerActionService.award_supplier_acceptance(
             db,
-            source_type=source['sourceType'],
-            source_id=source['sourceId'],
-            source_no=source['sourceNo'],
-            supplier_id=supplier['supplierId'],
-            supplier_code=supplier.get('supplierCode'),
-            supplier_name=supplier.get('supplierName'),
-            stage='accept',
-            status='accept_pending',
             payload=payload,
-            priority_index=0,
-            current_user=current_user,
-            now=now,
-        )
-        await cls._add_message(
-            db,
-            dispatch,
-            payload,
-            event_type='award_supplier_acceptance',
-            idempotency_key=idempotency_key,
-            role='procurement',
-            current_user=current_user,
-            now=now,
-        )
-        closed_loser_count = await cls._close_loser_dispatches_after_award(
-            db,
-            group_id=group_id,
-            selected_supplier_id=supplier['supplierId'],
-            source=source,
             current_user=current_user,
         )
-        await db.commit()
-        return {
-            'actionName': 'award_supplier_acceptance',
-            'idempotencyKey': idempotency_key,
-            'duplicate': False,
-            'dispatchId': int(dispatch.id),
-            'orderId': order_id,
-            'decision': decision_result,
-            'order': order_result,
-            'closedLoserDispatchCount': closed_loser_count,
-            'updated': [
-                'dispatch.accept_pending',
-                *(['dispatch.loser_closed'] if closed_loser_count > 0 else []),
-            ],
-        }
 
     @classmethod
     async def _close_loser_dispatches_after_award(
@@ -457,28 +146,13 @@ class ProcurementAgentActionService:
         source: dict[str, Any],
         current_user: CurrentUserModel,
     ) -> int:
-        total = 0
-        if group_id:
-            total += await PurchaseSupplierAiDispatchLifecycleService.close_non_selected_dispatches_for_source(
-                db,
-                source_type='split_group',
-                source_id=int(group_id),
-                selected_supplier_id=int(selected_supplier_id),
-                source_no=source.get('sourceNo'),
-                closed_reason='未中标/比价结束',
-                operator_id=cls._user_id(current_user),
-            )
-        if source.get('sourceType') == 'purchase_order' and source.get('sourceId'):
-            total += await PurchaseSupplierAiDispatchLifecycleService.close_non_selected_dispatches_for_source(
-                db,
-                source_type='purchase_order',
-                source_id=int(source['sourceId']),
-                selected_supplier_id=int(selected_supplier_id),
-                source_no=source.get('sourceNo'),
-                closed_reason='未中标/比价结束',
-                operator_id=cls._user_id(current_user),
-            )
-        return total
+        return await ProcurementAgentBuyerActionService._close_loser_dispatches_after_award(
+            db,
+            group_id=group_id,
+            selected_supplier_id=selected_supplier_id,
+            source=source,
+            current_user=current_user,
+        )
 
     @classmethod
     async def supplier_reply(
@@ -1031,418 +705,3 @@ class ProcurementAgentActionService:
             order_id=order_id,
             default_receive_mode=PurchaseSupplierDeliveryService.COMPANY_WAREHOUSE,
         )
-
-    @classmethod
-    async def _upsert_dispatch(
-        cls,
-        db: AsyncSession,
-        *,
-        source_type: str,
-        source_id: int,
-        source_no: str | None,
-        supplier_id: int,
-        supplier_code: str | None,
-        supplier_name: str | None,
-        stage: str,
-        status: str,
-        payload: dict[str, Any],
-        priority_index: int,
-        current_user: CurrentUserModel,
-        now: datetime,
-    ) -> PurchaseSupplierAiDispatch:
-        payload_for_storage = cls._json_payload(payload)
-        existing = (
-            await db.execute(
-                select(PurchaseSupplierAiDispatch)
-                .where(
-                    PurchaseSupplierAiDispatch.source_type == source_type,
-                    PurchaseSupplierAiDispatch.source_id == int(source_id),
-                    PurchaseSupplierAiDispatch.supplier_id == int(supplier_id),
-                    PurchaseSupplierAiDispatch.stage == stage,
-                    func.coalesce(PurchaseSupplierAiDispatch.is_deleted, 0) != 1,
-                )
-                .order_by(PurchaseSupplierAiDispatch.id.desc())
-                .limit(1)
-            )
-        ).scalars().first()
-        if existing is not None:
-            existing.status = status
-            existing.source_no = source_no or existing.source_no
-            existing.supplier_code = supplier_code or existing.supplier_code
-            existing.supplier_name = supplier_name or existing.supplier_name
-            existing.payload = payload_for_storage
-            existing.priority_index = priority_index
-            existing.published_at = existing.published_at or now
-            existing.updated_by = cls._user_id(current_user)
-            existing.updated_at = now
-            return existing
-
-        dispatch = PurchaseSupplierAiDispatch(
-            source_type=source_type,
-            source_id=int(source_id),
-            source_no=source_no,
-            supplier_id=int(supplier_id),
-            supplier_code=supplier_code,
-            supplier_name=supplier_name,
-            stage=stage,
-            status=status,
-            priority_index=priority_index,
-            payload=payload_for_storage,
-            published_at=now,
-            external_order_id=cls._text(cls._value(payload, 'externalOrderId', 'external_order_id', 'purchaseAiOrderId')),
-            external_session_id=cls._text(cls._value(payload, 'externalSessionId', 'external_session_id', 'sessionId')),
-            created_by=cls._user_id(current_user),
-            updated_by=cls._user_id(current_user),
-            created_at=now,
-            updated_at=now,
-            is_deleted=0,
-        )
-        db.add(dispatch)
-        await db.flush()
-        return dispatch
-
-    @classmethod
-    async def _resolve_source(cls, db: AsyncSession, payload: dict[str, Any]) -> dict[str, Any]:
-        source_type = cls._clean_text(cls._value(payload, 'sourceType', 'source_type'))
-        group_id = cls._as_int(cls._value(payload, 'groupId', 'group_id', 'splitGroupId', 'split_group_id'))
-        order_id = cls._as_int(cls._value(payload, 'orderId', 'order_id', 'purchaseOrderId', 'purchase_order_id'))
-        source_id = cls._as_int(cls._value(payload, 'sourceId', 'source_id'))
-        source_no = cls._text(
-            cls._value(
-                payload,
-                'sourceNo',
-                'source_no',
-                'requestKey',
-                'request_key',
-                'groupNo',
-                'group_no',
-                'orderNo',
-                'order_no',
-            )
-        )
-        if group_id:
-            group = await PurchaseRequestSplitGroupDao.get_group_by_id(db, group_id)
-            if group is None:
-                raise ServiceException(message=f'采购拆单分组不存在: {group_id}')
-            return {
-                'sourceType': source_type or 'split_group',
-                'sourceId': int(group_id),
-                'sourceNo': source_no or getattr(group, 'group_no', None),
-            }
-        if order_id:
-            return {
-                'sourceType': source_type or 'purchase_order',
-                'sourceId': int(order_id),
-                'sourceNo': source_no or await cls._order_no(db, order_id),
-            }
-        if source_id:
-            return {'sourceType': source_type or 'procurement_action', 'sourceId': int(source_id), 'sourceNo': source_no}
-        if source_no:
-            return {'sourceType': source_type or 'procurement_request', 'sourceId': 0, 'sourceNo': source_no}
-        raise ServiceException(message='采购 AI action 缺少 groupId/orderId/sourceId 等 ERP 来源标识')
-
-    @classmethod
-    async def _resolve_supplier_inputs(cls, db: AsyncSession, payload: dict[str, Any]) -> list[dict[str, Any]]:
-        raw = cls._value(payload, 'suppliers', 'selectedSuppliers', 'selected_suppliers')
-        if raw is None:
-            raw = cls._value(payload, 'supplierIds', 'supplier_ids')
-        if raw is None:
-            raw = cls._value(payload, 'supplierId', 'supplier_id', 'supplierCode', 'supplier_code', 'partnerId', 'partner_id')
-        values = raw if isinstance(raw, list) else [raw]
-        suppliers: list[dict[str, Any]] = []
-        seen: set[int] = set()
-        for value in values:
-            if value in (None, ''):
-                continue
-            supplier = await cls._resolve_partner(db, value)
-            supplier_id = int(supplier['supplierId'])
-            if supplier_id in seen:
-                continue
-            seen.add(supplier_id)
-            suppliers.append(supplier)
-        return suppliers
-
-    @classmethod
-    async def _resolve_partner(cls, db: AsyncSession, value: Any) -> dict[str, Any]:
-        partner_id: int | None = None
-        partner_code: str | None = None
-        partner_name: str | None = None
-        if isinstance(value, dict):
-            partner_id = cls._as_int(cls._value(value, 'supplierId', 'supplier_id', 'partnerId', 'partner_id', 'id'))
-            partner_code = cls._text(cls._value(value, 'supplierCode', 'supplier_code', 'partnerCode', 'partner_code'))
-            partner_name = cls._text(cls._value(value, 'supplierName', 'supplier_name', 'partnerName', 'partner_name', 'name'))
-        else:
-            text_value = cls._text(value)
-            if text_value and text_value.isdigit():
-                partner_id = int(text_value)
-            else:
-                partner_code = text_value
-
-        conditions = []
-        if partner_id is not None:
-            conditions.append(Partner.id == int(partner_id))
-        if partner_code:
-            conditions.append(Partner.partner_code == partner_code)
-        partner = None
-        if conditions:
-            partner = (
-                await db.execute(
-                    select(Partner)
-                    .where(or_(*conditions), func.coalesce(Partner.is_deleted, 0) != 1)
-                    .limit(1)
-                )
-            ).scalars().first()
-        if partner is not None:
-            return {
-                'supplierId': int(partner.id),
-                'supplierCode': partner.partner_code,
-                'supplierName': partner.partner_name,
-            }
-        raise ServiceException(message=f'供应商不存在或无法识别: {partner_code or value}')
-
-    @classmethod
-    async def _resolve_award_supplier(
-        cls,
-        db: AsyncSession,
-        payload: dict[str, Any],
-        *,
-        group_id: int | None,
-        order_id: int | None,
-    ) -> dict[str, Any]:
-        raw_supplier = cls._value(payload, 'supplierId', 'supplier_id', 'partnerId', 'partner_id', 'supplierCode', 'supplier_code')
-        if raw_supplier not in (None, ''):
-            return await cls._resolve_partner(db, raw_supplier)
-        if group_id:
-            group = await PurchaseRequestSplitGroupDao.get_group_by_id(db, group_id)
-            if group is not None and getattr(group, 'supplier_id', None) is not None:
-                return await cls._resolve_partner(db, {'supplierId': int(group.supplier_id), 'supplierName': group.supplier_name})
-        if order_id:
-            order = await PurchaseOrderDao.get_purchase_order_by_id(db, order_id)
-            if order and order.get('partner_id') is not None:
-                return await cls._resolve_partner(
-                    db,
-                    {'supplierId': int(order['partner_id']), 'supplierName': order.get('partner_name')},
-                )
-        raise ServiceException(message='award 必须能解析出选中供应商')
-
-    @classmethod
-    async def _resolve_dispatch_for_supplier(
-        cls,
-        db: AsyncSession,
-        payload: dict[str, Any],
-        *,
-        partner_id: int,
-    ) -> PurchaseSupplierAiDispatch:
-        dispatch_id = cls._as_int(cls._value(payload, 'dispatchId', 'dispatch_id', 'orderSupplierId', 'order_supplier_id'))
-        order_id = cls._as_int(cls._value(payload, 'orderId', 'order_id', 'purchaseOrderId', 'purchase_order_id'))
-        query = select(PurchaseSupplierAiDispatch).where(func.coalesce(PurchaseSupplierAiDispatch.is_deleted, 0) != 1)
-        if dispatch_id:
-            query = query.where(PurchaseSupplierAiDispatch.id == int(dispatch_id))
-        elif order_id:
-            query = query.where(
-                PurchaseSupplierAiDispatch.source_type == 'purchase_order',
-                PurchaseSupplierAiDispatch.source_id == int(order_id),
-                PurchaseSupplierAiDispatch.supplier_id == int(partner_id),
-            )
-        else:
-            raise ServiceException(message='供应商回复缺少 dispatchId/orderSupplierId/orderId')
-        dispatch = (await db.execute(query.order_by(PurchaseSupplierAiDispatch.id.desc()).limit(1))).scalars().first()
-        if dispatch is None:
-            raise ServiceException(message='供应商 AI 派发任务不存在')
-        if int(dispatch.supplier_id or 0) != int(partner_id):
-            raise PermissionException(message='当前供应商账号无权处理该派发任务')
-        return dispatch
-
-    @classmethod
-    async def _assert_supplier_payload_scope(cls, db: AsyncSession, payload: dict[str, Any], *, partner_id: int) -> None:
-        dispatch_id = cls._as_int(cls._value(payload, 'dispatchId', 'dispatch_id', 'orderSupplierId', 'order_supplier_id'))
-        if dispatch_id:
-            await cls._resolve_dispatch_for_supplier(db, {'dispatchId': dispatch_id}, partner_id=partner_id)
-            return
-        order_id = cls._as_int(cls._value(payload, 'orderId', 'order_id', 'purchaseOrderId', 'purchase_order_id'))
-        if order_id:
-            order = await PurchaseOrderDao.get_purchase_order_by_id(db, order_id)
-            if not order or int(order.get('partner_id') or 0) != int(partner_id):
-                raise PermissionException(message='当前供应商账号无权处理该采购订单')
-            return
-        raise PermissionException(message='供应商采购 AI action 必须关联 dispatchId/orderSupplierId/orderId')
-
-    @classmethod
-    async def _resolve_order_id_for_reply(
-        cls,
-        db: AsyncSession,
-        payload: dict[str, Any],
-        dispatch: PurchaseSupplierAiDispatch,
-    ) -> int:
-        order_id = cls._as_int(cls._value(payload, 'orderId', 'order_id', 'purchaseOrderId', 'purchase_order_id'))
-        if order_id:
-            return int(order_id)
-        if dispatch.source_type == 'purchase_order' and dispatch.source_id:
-            return int(dispatch.source_id)
-        if dispatch.source_type == 'split_group' and dispatch.source_id:
-            group = await PurchaseRequestSplitGroupDao.get_group_by_id(db, int(dispatch.source_id))
-            if group is not None and getattr(group, 'order_id', None) is not None:
-                return int(group.order_id)
-        raise ServiceException(message='正式接单/拒单必须关联 ERP 采购订单')
-
-    @classmethod
-    async def _order_no(cls, db: AsyncSession, order_id: int) -> str | None:
-        order = await PurchaseOrderDao.get_purchase_order_by_id(db, order_id)
-        return str(order.get('order_no')) if order and order.get('order_no') is not None else None
-
-    @classmethod
-    async def _duplicate_result(cls, db: AsyncSession, idempotency_key: str) -> dict[str, Any] | None:
-        existing = (
-            await db.execute(
-                select(PurchaseSupplierAiMessage)
-                .where(
-                    or_(
-                        PurchaseSupplierAiMessage.external_message_id == idempotency_key,
-                        PurchaseSupplierAiMessage.external_message_id.like(f'{idempotency_key}|%'),
-                    )
-                )
-                .limit(1)
-            )
-        ).scalars().first()
-        if existing is None:
-            return None
-        return {
-            'idempotencyKey': idempotency_key,
-            'dispatchId': existing.dispatch_id,
-            'messageId': int(existing.id) if existing.id is not None else None,
-            'duplicate': True,
-            'updated': [],
-        }
-
-    @classmethod
-    async def _add_message(
-        cls,
-        db: AsyncSession,
-        dispatch: PurchaseSupplierAiDispatch,
-        payload: dict[str, Any],
-        *,
-        event_type: str,
-        idempotency_key: str,
-        role: str,
-        current_user: CurrentUserModel,
-        now: datetime,
-    ) -> PurchaseSupplierAiMessage:
-        payload_for_storage = cls._json_payload(payload)
-        max_sequence = (
-            await db.execute(
-                select(func.max(PurchaseSupplierAiMessage.sequence_no)).where(
-                    PurchaseSupplierAiMessage.dispatch_id == int(dispatch.id)
-                )
-            )
-        ).scalar_one_or_none()
-        message = PurchaseSupplierAiMessage(
-            dispatch_id=int(dispatch.id),
-            external_session_id=dispatch.external_session_id,
-            external_message_id=idempotency_key,
-            event_type=event_type,
-            role=role,
-            content=cls._summary(payload, event_type),
-            payload=payload_for_storage,
-            sender_user_id=cls._user_id(current_user),
-            sender_name=cls._user_name(current_user),
-            sequence_no=int(max_sequence or 0) + 1,
-            occurred_at=now,
-            created_at=now,
-        )
-        db.add(message)
-        await db.flush()
-        return message
-
-    _json_payload = staticmethod(procurement_agent_action_payloads.json_payload)
-    _decision_confirm_payload = staticmethod(
-        procurement_agent_action_payloads.decision_confirm_payload
-    )
-
-    @classmethod
-    def _payload_for_callback(
-        cls,
-        payload: dict[str, Any],
-        *,
-        idempotency_key: str,
-        current_user: CurrentUserModel,
-        event_type: str,
-    ) -> dict[str, Any]:
-        return procurement_agent_action_payloads.payload_for_callback(
-            payload,
-            idempotency_key=idempotency_key,
-            operator_user_id=cls._user_id(current_user),
-            operator_name=cls._user_name(current_user),
-            event_type=event_type,
-        )
-
-    _idempotency_key = staticmethod(procurement_agent_action_payloads.idempotency_key)
-    _supplier_reply_type = staticmethod(procurement_agent_action_payloads.supplier_reply_type)
-    _map_supplier_reply_type = staticmethod(procurement_agent_action_payloads.map_supplier_reply_type)
-
-    @classmethod
-    def _require_roles(cls, current_user: CurrentUserModel, allowed: set[str], action_name: str) -> None:
-        if cls._is_admin(current_user):
-            return
-        role_keys = cls._role_keys(current_user)
-        if role_keys.isdisjoint(allowed):
-            raise PermissionException(
-                message=f'当前 ERP 用户角色不能执行采购 AI action: {action_name}'
-            )
-
-    @classmethod
-    def _require_supplier_partner_id(cls, current_user: CurrentUserModel) -> int:
-        partner_id = cls._partner_id(current_user)
-        if partner_id is None:
-            raise PermissionException(message='当前供应商账号未绑定往来单位，不能执行供应商采购 AI action')
-        return int(partner_id)
-
-    @classmethod
-    def _role_keys(cls, current_user: CurrentUserModel) -> set[str]:
-        keys: set[str] = set()
-        for role in list(getattr(current_user, 'roles', []) or []):
-            if isinstance(role, str) and role.strip():
-                keys.add(role.strip())
-        user = getattr(current_user, 'user', None)
-        for role in list(getattr(user, 'role', []) or []):
-            value = getattr(role, 'role_key', None)
-            if value:
-                keys.add(str(value).strip())
-        return {item for item in keys if item}
-
-    @classmethod
-    def _is_admin(cls, current_user: CurrentUserModel) -> bool:
-        user = getattr(current_user, 'user', None)
-        return bool(getattr(user, 'admin', False)) or cls._user_id(current_user) == 1 or 'admin' in cls._role_keys(current_user)
-
-    @staticmethod
-    def _partner_id(current_user: CurrentUserModel) -> int | None:
-        user = getattr(current_user, 'user', None)
-        value = getattr(user, 'partner_id', None)
-        return int(value) if value not in (None, '') else None
-
-    @staticmethod
-    def _user_id(current_user: CurrentUserModel) -> int | None:
-        user = getattr(current_user, 'user', None)
-        value = getattr(user, 'user_id', None)
-        return int(value) if value not in (None, '') else None
-
-    @staticmethod
-    def _user_name(current_user: CurrentUserModel) -> str | None:
-        user = getattr(current_user, 'user', None)
-        return (
-            str(getattr(user, 'nick_name', None) or getattr(user, 'user_name', None) or '').strip()
-            or None
-        )
-
-    _value = staticmethod(procurement_agent_action_payloads.value)
-    _first_path = staticmethod(procurement_agent_action_payloads.first_path)
-    _has_any = staticmethod(procurement_agent_action_payloads.has_any)
-    _first_dict = staticmethod(procurement_agent_action_payloads.first_dict)
-    _first_list = staticmethod(procurement_agent_action_payloads.first_list)
-    _present = staticmethod(procurement_agent_action_payloads.present)
-    _text = staticmethod(procurement_agent_action_payloads.text)
-    _clean_text = staticmethod(procurement_agent_action_payloads.clean_text)
-    _as_int = staticmethod(procurement_agent_action_payloads.as_int)
-    _number = staticmethod(procurement_agent_action_payloads.number)
-    _parse_datetime = staticmethod(procurement_agent_action_payloads.parse_datetime)
-    _summary = staticmethod(procurement_agent_action_payloads.summary)

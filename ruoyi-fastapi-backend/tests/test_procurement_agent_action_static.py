@@ -28,29 +28,100 @@ class ProcurementAgentActionStaticTestCase(unittest.TestCase):
         self.assertNotIn("Header(alias='x-admin-token')", content)
 
     def test_action_service_keeps_erp_as_authority_for_roles_state_and_idempotency(self):
-        content = (
+        service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_action_service.py'
         ).read_text(encoding='utf-8')
+        buyer = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_buyer_action_service.py'
+        ).read_text(encoding='utf-8')
+        support = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_action_support_service.py'
+        ).read_text(encoding='utf-8')
+        combined = '\n'.join([service, buyer, support])
 
-        self.assertIn('PurchaseSupplierAiDispatch', content)
-        self.assertIn('PurchaseSupplierAiMessage', content)
-        self.assertIn('external_message_id == idempotency_key', content)
-        self.assertIn('PermissionException', content)
-        self.assertIn('partner_id', content)
-        self.assertIn('PurchaseDecisionService.confirm_group_decision_services', content)
-        self.assertIn('PurchaseDecisionService.create_purchase_order_from_group_services', content)
-        self.assertIn('PurchaseSupplierDeliveryService.accept_supplier_order_services', content)
-        self.assertIn('PurchaseSupplierDeliveryService.reject_supplier_order_services', content)
-        self.assertIn('ProcurementAgentCallbackService.handle_callback', content)
-        self.assertIn("'quote_submit'", content)
-        self.assertIn("'accept_order'", content)
-        self.assertIn("'reject_order'", content)
-        self.assertNotIn('PROCUREMENT_AGENT_CALLBACK_TOKEN', content)
-        self.assertNotIn('PROCUREMENT_AI_ADMIN_TOKEN', content)
+        self.assertIn('ProcurementAgentBuyerActionService.dispatch_quote', service)
+        self.assertIn('ProcurementAgentActionSupportService', service)
+        self.assertIn('PurchaseSupplierAiDispatch', support)
+        self.assertIn('PurchaseSupplierAiMessage', support)
+        self.assertIn('external_message_id == idempotency_key', support)
+        self.assertIn('PermissionException', support)
+        self.assertIn('partner_id', support)
+        self.assertIn('PurchaseDecisionService.confirm_group_decision_services', buyer)
+        self.assertIn('PurchaseDecisionService.create_purchase_order_from_group_services', buyer)
+        self.assertIn('PurchaseSupplierDeliveryService.accept_supplier_order_services', service)
+        self.assertIn('PurchaseSupplierDeliveryService.reject_supplier_order_services', service)
+        self.assertIn('ProcurementAgentCallbackService.handle_callback', combined)
+        self.assertIn("'quote_submit'", combined)
+        self.assertIn("'accept_order'", combined)
+        self.assertIn("'reject_order'", combined)
+        self.assertNotIn('PROCUREMENT_AGENT_CALLBACK_TOKEN', combined)
+        self.assertNotIn('PROCUREMENT_AI_ADMIN_TOKEN', combined)
+
+    def test_buyer_action_logic_is_owned_by_buyer_service(self):
+        service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_action_service.py'
+        ).read_text(encoding='utf-8')
+        buyer = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_buyer_action_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'class ProcurementAgentBuyerActionService',
+            'async def dispatch_quote',
+            'async def submit_quote_results',
+            'async def award_supplier_acceptance',
+            'async def _close_loser_dispatches_after_award',
+            'PurchaseDecisionService.preview_group_route_services',
+            'PurchaseSupplierAiDispatchLifecycleService.close_non_selected_dispatches_for_source',
+        ]:
+            self.assertIn(marker, buyer)
+
+        for marker in [
+            'dispatch.blocked_by_erp_route_preview',
+            'dispatch.manual_review_by_erp_route_preview',
+            'dispatch.quote_pending',
+            'PurchaseDecisionService.preview_group_route_services',
+            'PurchaseSupplierAiDispatchLifecycleService.close_non_selected_dispatches_for_source',
+        ]:
+            self.assertNotIn(marker, service)
+            self.assertIn(marker, buyer)
+
+    def test_action_support_logic_is_owned_by_support_service(self):
+        service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_action_service.py'
+        ).read_text(encoding='utf-8')
+        support = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_action_support_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'class ProcurementAgentActionSupportService:',
+            'async def _upsert_dispatch',
+            'async def _resolve_source',
+            'async def _resolve_supplier_inputs',
+            'async def _duplicate_result',
+            'async def _add_message',
+            'def _require_roles',
+        ]:
+            self.assertIn(marker, support)
+
+        for marker in [
+            'async def _upsert_dispatch',
+            'async def _resolve_source',
+            'async def _resolve_supplier_inputs',
+            'async def _duplicate_result',
+            'async def _add_message',
+            'external_message_id == idempotency_key',
+        ]:
+            self.assertNotIn(marker, service)
+            self.assertIn(marker, support)
 
     def test_action_payload_helpers_are_split_from_service(self):
         service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_action_service.py'
+        ).read_text(encoding='utf-8')
+        support = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_action_support_service.py'
         ).read_text(encoding='utf-8')
         payloads = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_action_payloads.py'
@@ -66,13 +137,16 @@ class ProcurementAgentActionStaticTestCase(unittest.TestCase):
         ]:
             self.assertIn(marker, payloads)
             self.assertNotIn(marker.replace('def ', 'def _'), service)
-        self.assertIn('procurement_agent_action_payloads.idempotency_key', service)
-        self.assertIn('procurement_agent_action_payloads.supplier_reply_type', service)
-        self.assertIn('procurement_agent_action_payloads.decision_confirm_payload', service)
+            self.assertNotIn(marker.replace('def ', 'def _'), support)
+        self.assertIn('procurement_agent_action_payloads.idempotency_key', support)
+        self.assertIn('procurement_agent_action_payloads.supplier_reply_type', support)
+        self.assertIn('procurement_agent_action_payloads.decision_confirm_payload', support)
         self.assertIn('hashlib.sha256', payloads)
         self.assertNotIn('hashlib.sha256', service)
+        self.assertNotIn('hashlib.sha256', support)
         self.assertIn('jsonable_encoder', payloads)
         self.assertNotIn('jsonable_encoder', service)
+        self.assertNotIn('jsonable_encoder', support)
 
     def test_supplier_delivery_payload_helpers_are_split_from_action_service(self):
         service = (

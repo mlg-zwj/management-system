@@ -48,6 +48,7 @@ pydantic_validation_stub.Xss = _passthrough_validator
 sys.modules['pydantic_validation_decorator'] = pydantic_validation_stub
 
 from module_admin.service.procurement_agent_action_service import ProcurementAgentActionService
+from module_admin.service.procurement_agent_buyer_action_service import ProcurementAgentBuyerActionService
 from module_admin.service import procurement_agent_supplier_delivery_payloads
 from module_admin.entity.vo.purchase_decision_vo import PurchaseDecisionRoutePreviewModel
 
@@ -62,6 +63,25 @@ class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(payload['deliveryDate'], '2026-06-30T08:15:00')
+
+    async def test_action_facade_delegates_buyer_actions(self):
+        current_user = SimpleNamespace(
+            roles=['purchaser'],
+            user=SimpleNamespace(user_id=7, nick_name='采购员', user_name='buyer', admin=False, role=[]),
+        )
+        with patch.object(
+            ProcurementAgentBuyerActionService,
+            'dispatch_quote',
+            AsyncMock(return_value={'actionName': 'dispatch_quote'}),
+        ) as dispatch_quote:
+            result = await ProcurementAgentActionService.dispatch_quote(
+                SimpleNamespace(),
+                payload={'groupId': 41},
+                current_user=current_user,
+            )
+
+        self.assertEqual(result['actionName'], 'dispatch_quote')
+        dispatch_quote.assert_awaited_once()
 
     async def test_dispatch_quote_auto_routes_priced_split_group_to_acceptance(self):
         current_user = SimpleNamespace(
@@ -97,14 +117,14 @@ class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
         with (
-            patch.object(ProcurementAgentActionService, '_duplicate_result', AsyncMock(return_value=None)),
+            patch.object(ProcurementAgentBuyerActionService, '_duplicate_result', AsyncMock(return_value=None)),
             patch.object(
-                ProcurementAgentActionService,
+                ProcurementAgentBuyerActionService,
                 '_resolve_source',
                 AsyncMock(return_value={'sourceType': 'split_group', 'sourceId': 41, 'sourceNo': 'SG-41'}),
             ),
             patch.object(
-                ProcurementAgentActionService,
+                ProcurementAgentBuyerActionService,
                 '_resolve_supplier_inputs',
                 AsyncMock(
                     return_value=[
@@ -114,11 +134,11 @@ class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 ),
             ),
             patch(
-                'module_admin.service.procurement_agent_action_service.PurchaseDecisionService.preview_group_route_services',
+                'module_admin.service.procurement_agent_buyer_action_service.PurchaseDecisionService.preview_group_route_services',
                 AsyncMock(return_value=route_preview),
             ),
             patch.object(
-                ProcurementAgentActionService,
+                ProcurementAgentBuyerActionService,
                 'award_supplier_acceptance',
                 AsyncMock(
                     return_value={
@@ -128,9 +148,9 @@ class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
                     }
                 ),
             ) as award,
-            patch.object(ProcurementAgentActionService, '_upsert_dispatch', AsyncMock()) as upsert_dispatch,
+            patch.object(ProcurementAgentBuyerActionService, '_upsert_dispatch', AsyncMock()) as upsert_dispatch,
         ):
-            result = await ProcurementAgentActionService.dispatch_quote(
+            result = await ProcurementAgentBuyerActionService.dispatch_quote(
                 SimpleNamespace(),
                 payload={'groupId': 41, 'supplierIds': [920216, 920208]},
                 current_user=current_user,
@@ -162,25 +182,25 @@ class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
         with (
-            patch.object(ProcurementAgentActionService, '_duplicate_result', AsyncMock(return_value=None)),
+            patch.object(ProcurementAgentBuyerActionService, '_duplicate_result', AsyncMock(return_value=None)),
             patch.object(
-                ProcurementAgentActionService,
+                ProcurementAgentBuyerActionService,
                 '_resolve_source',
                 AsyncMock(return_value={'sourceType': 'split_group', 'sourceId': 41, 'sourceNo': 'SG-41'}),
             ),
             patch.object(
-                ProcurementAgentActionService,
+                ProcurementAgentBuyerActionService,
                 '_resolve_supplier_inputs',
                 AsyncMock(return_value=[{'supplierId': 920216, 'supplierName': '钢料供应商A'}]),
             ),
             patch(
-                'module_admin.service.procurement_agent_action_service.PurchaseDecisionService.preview_group_route_services',
+                'module_admin.service.procurement_agent_buyer_action_service.PurchaseDecisionService.preview_group_route_services',
                 AsyncMock(return_value=route_preview),
             ),
-            patch.object(ProcurementAgentActionService, 'award_supplier_acceptance', AsyncMock()) as award,
-            patch.object(ProcurementAgentActionService, '_upsert_dispatch', AsyncMock()) as upsert_dispatch,
+            patch.object(ProcurementAgentBuyerActionService, 'award_supplier_acceptance', AsyncMock()) as award,
+            patch.object(ProcurementAgentBuyerActionService, '_upsert_dispatch', AsyncMock()) as upsert_dispatch,
         ):
-            result = await ProcurementAgentActionService.dispatch_quote(
+            result = await ProcurementAgentBuyerActionService.dispatch_quote(
                 SimpleNamespace(),
                 payload={'groupId': 41, 'supplierIds': [920216]},
                 current_user=current_user,
@@ -207,25 +227,25 @@ class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
         with (
-            patch.object(ProcurementAgentActionService, '_duplicate_result', AsyncMock(return_value=None)),
+            patch.object(ProcurementAgentBuyerActionService, '_duplicate_result', AsyncMock(return_value=None)),
             patch.object(
-                ProcurementAgentActionService,
+                ProcurementAgentBuyerActionService,
                 '_resolve_source',
                 AsyncMock(return_value={'sourceType': 'split_group', 'sourceId': 41, 'sourceNo': 'SG-41'}),
             ),
             patch.object(
-                ProcurementAgentActionService,
+                ProcurementAgentBuyerActionService,
                 '_resolve_supplier_inputs',
                 AsyncMock(return_value=[{'supplierId': 920216, 'supplierName': '钢料供应商A'}]),
             ),
             patch(
-                'module_admin.service.procurement_agent_action_service.PurchaseDecisionService.preview_group_route_services',
+                'module_admin.service.procurement_agent_buyer_action_service.PurchaseDecisionService.preview_group_route_services',
                 AsyncMock(return_value=route_preview),
             ),
-            patch.object(ProcurementAgentActionService, 'award_supplier_acceptance', AsyncMock()) as award,
-            patch.object(ProcurementAgentActionService, '_upsert_dispatch', AsyncMock()) as upsert_dispatch,
+            patch.object(ProcurementAgentBuyerActionService, 'award_supplier_acceptance', AsyncMock()) as award,
+            patch.object(ProcurementAgentBuyerActionService, '_upsert_dispatch', AsyncMock()) as upsert_dispatch,
         ):
-            result = await ProcurementAgentActionService.dispatch_quote(
+            result = await ProcurementAgentBuyerActionService.dispatch_quote(
                 SimpleNamespace(),
                 payload={'groupId': 41, 'supplierIds': [920216]},
                 current_user=current_user,
@@ -246,26 +266,26 @@ class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         dispatch = SimpleNamespace(id=701)
 
         with (
-            patch.object(ProcurementAgentActionService, '_duplicate_result', AsyncMock(return_value=None)),
+            patch.object(ProcurementAgentBuyerActionService, '_duplicate_result', AsyncMock(return_value=None)),
             patch.object(
-                ProcurementAgentActionService,
+                ProcurementAgentBuyerActionService,
                 '_resolve_award_supplier',
                 AsyncMock(return_value={'supplierId': 88, 'supplierName': '中标供应商'}),
             ),
             patch.object(
-                ProcurementAgentActionService,
+                ProcurementAgentBuyerActionService,
                 '_resolve_source',
                 AsyncMock(return_value={'sourceType': 'purchase_order', 'sourceId': 200, 'sourceNo': 'PO-200'}),
             ),
-            patch.object(ProcurementAgentActionService, '_upsert_dispatch', AsyncMock(return_value=dispatch)),
-            patch.object(ProcurementAgentActionService, '_add_message', AsyncMock()),
+            patch.object(ProcurementAgentBuyerActionService, '_upsert_dispatch', AsyncMock(return_value=dispatch)),
+            patch.object(ProcurementAgentBuyerActionService, '_add_message', AsyncMock()),
             patch.object(
-                ProcurementAgentActionService,
+                ProcurementAgentBuyerActionService,
                 '_close_loser_dispatches_after_award',
                 AsyncMock(return_value=2),
             ) as close_losers,
         ):
-            result = await ProcurementAgentActionService.award_supplier_acceptance(
+            result = await ProcurementAgentBuyerActionService.award_supplier_acceptance(
                 db,
                 payload={'orderId': 200, 'supplierId': 88},
                 current_user=current_user,
@@ -294,39 +314,39 @@ class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         dispatch = SimpleNamespace(id=702)
 
         with (
-            patch.object(ProcurementAgentActionService, '_duplicate_result', AsyncMock(return_value=None)),
+            patch.object(ProcurementAgentBuyerActionService, '_duplicate_result', AsyncMock(return_value=None)),
             patch(
-                'module_admin.service.procurement_agent_action_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                'module_admin.service.procurement_agent_buyer_action_service.PurchaseRequestSplitGroupDao.get_group_by_id',
                 AsyncMock(return_value=group),
             ),
             patch(
-                'module_admin.service.procurement_agent_action_service.PurchaseDecisionService.confirm_group_decision_services',
+                'module_admin.service.procurement_agent_buyer_action_service.PurchaseDecisionService.confirm_group_decision_services',
                 AsyncMock(),
             ) as confirm_decision,
             patch(
-                'module_admin.service.procurement_agent_action_service.PurchaseDecisionService.create_purchase_order_from_group_services',
+                'module_admin.service.procurement_agent_buyer_action_service.PurchaseDecisionService.create_purchase_order_from_group_services',
                 AsyncMock(),
             ) as create_order,
             patch.object(
-                ProcurementAgentActionService,
+                ProcurementAgentBuyerActionService,
                 '_resolve_award_supplier',
                 AsyncMock(return_value={'supplierId': 88, 'supplierName': '中标供应商'}),
             ),
             patch.object(
-                ProcurementAgentActionService,
+                ProcurementAgentBuyerActionService,
                 '_resolve_source',
                 AsyncMock(return_value={'sourceType': 'split_group', 'sourceId': 41, 'sourceNo': None}),
             ),
-            patch.object(ProcurementAgentActionService, '_order_no', AsyncMock(return_value='PO-300')),
-            patch.object(ProcurementAgentActionService, '_upsert_dispatch', AsyncMock(return_value=dispatch)),
-            patch.object(ProcurementAgentActionService, '_add_message', AsyncMock()),
+            patch.object(ProcurementAgentBuyerActionService, '_order_no', AsyncMock(return_value='PO-300')),
+            patch.object(ProcurementAgentBuyerActionService, '_upsert_dispatch', AsyncMock(return_value=dispatch)),
+            patch.object(ProcurementAgentBuyerActionService, '_add_message', AsyncMock()),
             patch.object(
-                ProcurementAgentActionService,
+                ProcurementAgentBuyerActionService,
                 '_close_loser_dispatches_after_award',
                 AsyncMock(return_value=0),
             ),
         ):
-            result = await ProcurementAgentActionService.award_supplier_acceptance(
+            result = await ProcurementAgentBuyerActionService.award_supplier_acceptance(
                 db,
                 payload={'groupId': 41, 'supplierId': 88, 'createOrder': True},
                 current_user=current_user,
