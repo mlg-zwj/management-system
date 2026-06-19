@@ -6,7 +6,7 @@ import hashlib
 import json
 from typing import Any
 
-from backend.app.modules.procurement.adapters import approval_presentation
+from backend.app.modules.procurement.adapters import approval_presentation_common
 
 
 def approval_action(payload: dict[str, Any]) -> str:
@@ -20,7 +20,7 @@ def approval_action_request_id(
     *,
     fallback: Any = None,
 ) -> int | None:
-    request_info = approval_presentation.approval_request_info(detail)
+    request_info = approval_presentation_common.approval_request_info(detail)
     return int_or_none(
         payload.get("requestId")
         or payload.get("request_id")
@@ -38,7 +38,7 @@ def approval_action_task_scope(
     *,
     fallback_source_mode: Any = None,
 ) -> dict[str, Any]:
-    task_info = approval_presentation.approval_task_info(detail)
+    task_info = approval_presentation_common.approval_task_info(detail)
     return {
         "taskId": (
             payload.get("taskId")
@@ -104,7 +104,7 @@ def approval_success_payload(
     submitted_at: str,
 ) -> dict[str, Any]:
     request_no = (
-        approval_presentation.approval_request_no({"detail": detail, "result": result})
+        approval_presentation_common.approval_request_no({"detail": detail, "result": result})
         or first_non_empty(selected, "requestNo", "businessNo", "orderNo")
     )
     return {
@@ -134,9 +134,9 @@ def buyer_task_payload_from_purchase_approval(
     )
     split_detail = approval.get("splitDetail") if isinstance(approval.get("splitDetail"), dict) else {}
     details = (
-        approval_presentation.approval_detail_rows(split_detail)
-        or approval_presentation.approval_detail_rows(detail)
-        or approval_presentation.approval_detail_rows(result)
+        approval_presentation_common.approval_detail_rows(split_detail)
+        or approval_presentation_common.approval_detail_rows(detail)
+        or approval_presentation_common.approval_detail_rows(result)
     )
     suppliers = (
         first_list_dicts(detail, "suppliers", "candidateSuppliers", "supplierList")

@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from backend.app.core.tracing import new_trace_id
-from backend.app.modules.procurement.adapters import approval_payloads
+from backend.app.modules.procurement.adapters import approval_payloads, approval_submission_state
 from backend.app.services.session_state import SessionSnapshot
 
 DESIGN_MANAGER_APPROVAL_PROFILE = "design_manager_approval"
@@ -42,10 +42,7 @@ class ApprovalConversationDependencies:
     load_purchase_split_detail: Callable[..., Awaitable[dict[str, Any] | None]]
     project_purchase_approval_to_buyer_task: Callable[..., Awaitable[dict[str, Any]]]
     buyer_projection_summary: Callable[[dict[str, Any] | None], dict[str, Any] | None]
-    json_snapshot: Callable[[Any], Any]
-    list_dicts: Callable[[Any], list[dict[str, Any]]]
     int_or_none: Callable[[Any], int | None]
-    first_non_empty: Callable[..., Any]
 
 
 async def bootstrap_approval_flow(
@@ -315,42 +312,16 @@ async def submit_approval_action(
             token,
         )
     except Exception as exc:
-        fallback_rows = [
-            row
-            for row in deps.list_dicts(current_state.get("rows"))
-            if deps.int_or_none(deps.first_non_empty(row, "requestId", "id")) != request_id
-        ]
-        refreshed_rows_payload = {"rows": fallback_rows, "total": len(fallback_rows)}
+        refreshed_rows_payload = approval_submission_state.fallback_rows_payload(current_state, request_id)
         success["refreshError"] = str(exc)
-    refreshed_rows = deps.current_approval_rows(
+    refreshed_rows = approval_submission_state.submitted_rows(profile, refreshed_rows_payload, request_id)
+    refreshed_state = approval_submission_state.submitted_approval_state(
+        current_state,
         profile,
-        deps.approval_rows(refreshed_rows_payload),
+        refreshed_rows,
+        success,
+        updated_at=datetime.now(timezone.utc).isoformat(),
     )
-    refreshed_rows = [
-        row
-        for row in refreshed_rows
-        if deps.int_or_none(deps.first_non_empty(row, "requestId", "id")) != request_id
-    ]
-    latest_action_for_state = deps.json_snapshot(
-        {
-            key: value
-            for key, value in success.items()
-            if key not in {"approvalState", "detail"}
-        }
-    )
-    refreshed_state = {
-        **current_state,
-        "status": "listed",
-        "profile": profile,
-        "rows": refreshed_rows,
-        "total": len(refreshed_rows),
-        "selectedRequestId": None,
-        "selected": None,
-        "detail": None,
-        "latestAction": latest_action_for_state,
-        "updatedAt": datetime.now(timezone.utc).isoformat(),
-    }
-    refreshed_state = deps.json_snapshot(refreshed_state)
     success["approvalState"] = refreshed_state
     await deps.session_state.patch_state(
         str(snapshot.id),

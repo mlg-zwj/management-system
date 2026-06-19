@@ -202,10 +202,7 @@ def approval_conversation_dependencies(
         load_purchase_split_detail=approval_entry.load_purchase_split_detail,
         project_purchase_approval_to_buyer_task=project_purchase_approval_to_buyer_task,
         buyer_projection_summary=approval_payloads.buyer_projection_summary,
-        json_snapshot=approval_payloads.json_snapshot,
-        list_dicts=approval_payloads.list_dicts,
         int_or_none=approval_payloads.int_or_none,
-        first_non_empty=approval_payloads.first_non_empty,
     )
 
 

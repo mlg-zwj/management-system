@@ -2,12 +2,29 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from typing import Any
 
-DESIGN_MANAGER_APPROVAL_PROFILE = "design_manager_approval"
-PURCHASE_MANAGER_APPROVAL_PROFILE = "purchase_manager_approval"
+from backend.app.modules.procurement.adapters.approval_presentation_common import (
+    DESIGN_MANAGER_APPROVAL_PROFILE,
+    PURCHASE_MANAGER_APPROVAL_PROFILE,
+    approval_detail_row,
+    approval_detail_rows,
+    approval_label as _approval_label,
+    approval_request_info,
+    approval_request_no,
+    approval_row,
+    approval_task_info,
+    first_non_empty as _first_non_empty,
+    int_or_none,
+    list_dicts as _list_dicts,
+    stable_hash as _stable_hash,
+)
+from backend.app.modules.procurement.adapters.approval_presentation_widgets import (
+    approval_detail_widget,
+    approval_list_widget,
+    approval_result_widget,
+)
 
 
 def approval_rows(payload: Any) -> list[dict[str, Any]]:
@@ -127,69 +144,6 @@ def approval_result_message(profile: str, result: dict[str, Any]) -> str:
     return f"审批动作已提交：{request_no}。"
 
 
-def approval_list_widget(profile: str, rows: list[dict[str, Any]], total: int) -> dict[str, Any]:
-    label = _approval_label(profile)
-    return {
-        "id": f"approval-list:{profile}:{_stable_hash(rows)}",
-        "type": f"procurement.{profile}.list",
-        "title": f"{label}待办",
-        "badges": [label],
-        "stats": [{"label": "待办", "value": total}],
-        "sections": [{
-            "title": "审批列表",
-            "columns": [{"key": "requestId", "label": "ID"}, {"key": "requestNo", "label": "单号"}, {"key": "title", "label": "标题"}],
-            "rows": [approval_row(row) for row in rows[:20]],
-            "total": total,
-            "truncated": len(rows) > 20,
-        }],
-    }
-
-
-def approval_detail_widget(profile: str, detail: dict[str, Any]) -> dict[str, Any]:
-    rows = approval_detail_rows(detail)
-    label = "采购审批详情" if profile == PURCHASE_MANAGER_APPROVAL_PROFILE else "设计审批详情"
-    request_no = approval_request_no(detail) or "-"
-    return {
-        "id": f"approval-detail:{profile}:{_stable_hash(detail)}",
-        "type": f"procurement.{profile}.detail",
-        "title": f"{label}：{request_no}",
-        "badges": [label],
-        "stats": [{"label": "明细", "value": len(rows)}],
-        "sections": [{
-            "title": "明细预览",
-            "columns": [
-                {"key": "materialNo", "label": "编号"},
-                {"key": "materialName", "label": "名称"},
-                {"key": "materialMark", "label": "材质"},
-                {"key": "specification", "label": "规格"},
-                {"key": "quantity", "label": "数量"},
-            ],
-            "rows": rows,
-            "total": len(rows),
-            "truncated": False,
-            "emptyText": "ERP 未返回明细",
-        }],
-    }
-
-
-def approval_result_widget(profile: str, result: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "id": f"approval-result:{profile}:{result.get('idempotencyKey') or _stable_hash(result)}",
-        "type": f"procurement.{profile}.result",
-        "title": "审批结果",
-        "badges": [str(result.get("action") or "approve"), "已提交"],
-        "stats": [{"label": "requestId", "value": result.get("requestId") or "-"}],
-        "sections": [{
-            "title": "流转结果",
-            "columns": [{"key": "label", "label": "字段"}, {"key": "value", "label": "内容"}],
-            "rows": [
-                {"label": "审批", "value": result.get("status")},
-                {"label": "采购员任务", "value": "已生成" if result.get("buyerProjection") else "未生成"},
-            ],
-        }],
-    }
-
-
 def approval_action_interaction(
     profile: str,
     detail: dict[str, Any],
@@ -275,148 +229,3 @@ def approval_list_interaction(profile: str, rows: list[dict[str, Any]]) -> dict[
         "defaultValue": options[0]["value"],
         "submitLabel": "查看详情",
     }
-
-
-def approval_row(row: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "requestId": _first_non_empty(row, "requestId", "id") or "-",
-        "requestNo": _first_non_empty(row, "requestNo", "businessNo", "orderNo") or "-",
-        "title": _first_non_empty(row, "title", "moldCode", "moldNo", "applyUserName") or "-",
-        "taskId": _first_non_empty(row, "taskId"),
-        "sourceMode": _first_non_empty(row, "sourceMode"),
-    }
-
-
-def approval_request_info(detail: dict[str, Any]) -> dict[str, Any]:
-    request = detail.get("request")
-    if isinstance(request, dict):
-        return request
-    data = detail.get("data")
-    if isinstance(data, dict):
-        nested = data.get("request")
-        if isinstance(nested, dict):
-            return nested
-    return {}
-
-
-def approval_task_info(detail: dict[str, Any]) -> dict[str, Any]:
-    task = detail.get("task")
-    if isinstance(task, dict):
-        return task
-    data = detail.get("data")
-    if isinstance(data, dict):
-        nested = data.get("task")
-        if isinstance(nested, dict):
-            return nested
-    return {}
-
-
-def approval_request_no(payload: dict[str, Any]) -> Any:
-    request = approval_request_info(payload)
-    detail = payload.get("detail") if isinstance(payload.get("detail"), dict) else {}
-    result = payload.get("result") if isinstance(payload.get("result"), dict) else {}
-    return (
-        _first_non_empty(payload, "requestNo", "businessNo", "orderNo")
-        or _first_non_empty(request, "requestNo", "businessNo", "orderNo")
-        or (approval_request_no(detail) if detail else None)
-        or _first_non_empty(result, "requestNo", "businessNo", "orderNo")
-    )
-
-
-def approval_detail_rows(detail: dict[str, Any]) -> list[dict[str, Any]]:
-    for key in ("details", "items", "rows", "materialRows", "previewRows", "pendingDetails"):
-        rows = _list_dicts(detail.get(key))
-        if rows:
-            return [approval_detail_row(row) for row in rows]
-    data = detail.get("data")
-    return approval_detail_rows(data) if isinstance(data, dict) else []
-
-
-def approval_detail_row(row: dict[str, Any]) -> dict[str, Any]:
-    return {
-        **row,
-        "materialNo": _first_non_empty(
-            row,
-            "materialNo",
-            "material_no",
-            "itemCodeFull",
-            "item_code_full",
-            "itemCode",
-            "item_code",
-            "partNo",
-            "part_no",
-            "code",
-            "编号",
-            "编码",
-        )
-        or "-",
-        "materialName": _first_non_empty(
-            row,
-            "materialName",
-            "material_name",
-            "itemName",
-            "item_name",
-            "partName",
-            "part_name",
-            "name",
-            "名称",
-        )
-        or "-",
-        "materialMark": _first_non_empty(
-            row,
-            "materialMark",
-            "material_mark",
-            "material",
-            "mark",
-            "steelMark",
-            "steel_mark",
-            "材质",
-            "材料",
-        )
-        or "-",
-        "specification": _first_non_empty(
-            row,
-            "specification",
-            "specRaw",
-            "spec_raw",
-            "spec",
-            "model",
-            "size",
-            "规格",
-            "尺寸",
-        )
-        or "-",
-        "quantity": _first_non_empty(row, "quantity", "qty", "数量") or "-",
-    }
-
-
-def _approval_label(profile: str) -> str:
-    return "采购主管审批" if profile == PURCHASE_MANAGER_APPROVAL_PROFILE else "设计主管审批"
-
-
-def _list_dicts(value: Any) -> list[dict[str, Any]]:
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, dict)]
-
-
-def _first_non_empty(source: dict[str, Any], *keys: str) -> Any:
-    for key in keys:
-        value = source.get(key)
-        if value not in (None, ""):
-            return value
-    return None
-
-
-def int_or_none(value: Any) -> int | None:
-    try:
-        if value in (None, ""):
-            return None
-        return int(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def _stable_hash(value: Any) -> str:
-    raw = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]

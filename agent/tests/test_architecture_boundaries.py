@@ -6133,12 +6133,26 @@ def test_agent_service_procurement_approval_presentation_uses_adapter() -> None:
         / "adapters"
         / "approval_presentation.py"
     ).read_text(encoding="utf-8")
+    common = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "approval_presentation_common.py"
+    ).read_text(encoding="utf-8")
+    widgets = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "approval_presentation_widgets.py"
+    ).read_text(encoding="utf-8")
 
     assert "procurement_agent_entrypoints" in service
     assert "approval_presentation" not in service
     assert "approval_presentation" in entrypoints
     assert 5 <= entrypoints.count("approval_presentation.") <= 10
-    for marker in [
+    for marker in {
         "canDesignApprove",
         '"split_group",',
         "ERP 未返回明细",
@@ -6147,20 +6161,37 @@ def test_agent_service_procurement_approval_presentation_uses_adapter() -> None:
         "def approval_result_widget(",
         "def approval_list_interaction(",
         "def approval_detail_row(",
-    ]:
+    }:
         assert marker not in service
+    for marker in [
+        "canDesignApprove",
+        '"split_group",',
+        "审批动作会提交 ERP。采购主管审批通过后会自动生成采购员拆单任务。",
+        "def approval_list_interaction(",
+    ]:
         assert marker in adapter
     for marker in [
         "def approval_rows(",
         "def current_approval_rows(",
+        "def approval_action_interaction(",
+        "def approval_list_interaction(",
+    ]:
+        assert marker in adapter
+    for marker in [
+        "ERP 未返回明细",
         "def approval_list_widget(",
         "def approval_detail_widget(",
         "def approval_result_widget(",
-        "def approval_action_interaction(",
-        "def approval_list_interaction(",
+    ]:
+        assert marker in widgets
+        assert marker not in adapter
+    for marker in [
+        "def approval_request_no(",
+        "def approval_request_info(",
         "def approval_detail_row(",
     ]:
-        assert marker in adapter
+        assert marker in common
+        assert marker not in adapter
 
 
 def test_agent_service_procurement_approval_payloads_use_adapter() -> None:
@@ -6186,19 +6217,31 @@ def test_agent_service_procurement_approval_payloads_use_adapter() -> None:
         / "adapters"
         / "approval_payloads.py"
     ).read_text(encoding="utf-8")
+    submission_state = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "approval_submission_state.py"
+    ).read_text(encoding="utf-8")
 
     assert "procurement_agent_entrypoints" in service
     assert "approval_payloads" not in service
     assert "approval_payloads" in entrypoints
     assert entrypoints.count("approval_payloads.") <= 7
+    conversation_dependencies = entrypoints.split(
+        "def approval_conversation_dependencies",
+        1,
+    )[1].split("\ndef design_import_dependencies", 1)[0]
+    assert "int_or_none=approval_payloads.int_or_none" in conversation_dependencies
     for marker in [
         "json_snapshot=approval_payloads.json_snapshot",
         "list_dicts=approval_payloads.list_dicts",
-        "int_or_none=approval_payloads.int_or_none",
         "first_non_empty=approval_payloads.first_non_empty",
     ]:
-        assert marker in entrypoints
+        assert marker not in conversation_dependencies
     assert handler.count("approval_payloads.") >= 8
+    assert "approval_submission_state" in handler
     for marker in [
         "agent_purchase_manager_approved",
         "purchase-approval:{request_id}",
@@ -6220,6 +6263,13 @@ def test_agent_service_procurement_approval_payloads_use_adapter() -> None:
         "def first_non_empty(",
     ]:
         assert marker in adapter
+    for marker in [
+        "def fallback_rows_payload(",
+        "def submitted_rows(",
+        "def latest_action_snapshot(",
+        "def submitted_approval_state(",
+    ]:
+        assert marker in submission_state
     for marker in [
         "def _json_snapshot(",
         "def _int_or_none(",
@@ -6520,6 +6570,13 @@ def test_agent_service_approval_entry_uses_handler() -> None:
         / "handlers"
         / "approval_runtime.py"
     ).read_text(encoding="utf-8")
+    submission_state = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "approval_submission_state.py"
+    ).read_text(encoding="utf-8")
 
     assert "approval_entry" in service
     assert "approval_runtime" not in service
@@ -6571,6 +6628,25 @@ def test_agent_service_approval_entry_uses_handler() -> None:
     ]:
         assert marker not in service
         assert marker in handler
+    for marker in [
+        "approval_submission_state.fallback_rows_payload(",
+        "approval_submission_state.submitted_rows(",
+        "approval_submission_state.submitted_approval_state(",
+    ]:
+        assert marker in handler
+    for marker in [
+        "for row in deps.list_dicts(current_state.get(\"rows\"))",
+        "deps.json_snapshot(",
+        "deps.first_non_empty(",
+    ]:
+        assert marker not in handler
+    for marker in [
+        "def fallback_rows_payload(",
+        "def submitted_rows(",
+        "def submitted_approval_state(",
+        '"latestAction": latest_action_snapshot(success)',
+    ]:
+        assert marker in submission_state
     for marker in [
         "BuyerProcurementTaskService(",
         "backend.app.services.buyer_procurement_tasks",
