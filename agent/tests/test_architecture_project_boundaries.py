@@ -376,19 +376,32 @@ def test_sessions_router_delegates_sidebar_projection_to_platform_module() -> No
     sessions_router = (BACKEND_APP / "routers" / "sessions.py").read_text(
         encoding="utf-8"
     )
+    sidebar_route = (
+        BACKEND_APP / "routers" / "session_sidebar_summaries.py"
+    ).read_text(encoding="utf-8")
     sidebar = (BACKEND_APP / "platform" / "sessions" / "sidebar.py").read_text(
         encoding="utf-8"
     )
+    route_block = sessions_router.split('@router.get("/sidebar-summaries/{role_key}"', 1)[1].split(
+        '@router.get("/role-resident/{role_key}"',
+        1,
+    )[0]
 
-    assert "from backend.app.platform.sessions import sidebar as session_sidebar" in sessions_router
-    assert "session_sidebar.sidebar_summary_payload(snapshot)" in sessions_router
-    assert "session_sidebar.sidebar_session_visible_for_role(snapshot, normalized)" in sessions_router
+    assert "session_sidebar_summaries.resolve_sidebar_session_summaries(" in route_block
+    assert "from backend.app.platform.sessions import sidebar as session_sidebar" in sidebar_route
+    assert "session_sidebar.sidebar_summary_payload(snapshot)" in sidebar_route
+    assert "session_sidebar.sidebar_session_visible_for_role(snapshot, normalized)" in sidebar_route
+    assert "session_role_access.can_open_role_resident(" in sidebar_route
+    assert "session_role_access.is_supplier_actor(" in sidebar_route
     for marker in (
         "def _sidebar_conversation_kind(",
         "def _sidebar_role_key(",
         "def _sidebar_session_visible_for_role(",
+        "session_sidebar.sidebar_summary_payload(snapshot)",
+        "session_sidebar.sidebar_session_visible_for_role(snapshot, normalized)",
+        "session_role_access.can_open_role_resident(",
     ):
-        assert marker not in sessions_router
+        assert marker not in route_block
     for marker in (
         "def sidebar_conversation_kind(",
         "def sidebar_role_key(",
@@ -458,12 +471,17 @@ def test_session_conversation_erp_bridge_uses_platform_module() -> None:
     session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8"
     )
+    ui_actions = (
+        FRONTEND_SRC / "components" / "sessionConversationUiActions.ts"
+    ).read_text(encoding="utf-8")
     bridge = (
         FRONTEND_SRC / "modules" / "platform" / "conversation" / "erpBridge.ts"
     ).read_text(encoding="utf-8")
 
     assert "@/modules/platform/conversation/erpBridge" in session_conversation
-    assert "requestErpNavigation(action)" in session_conversation
+    assert "@/modules/platform/conversation/erpBridge" in ui_actions
+    assert "requestErpNavigation(action)" in ui_actions
+    assert "deriveErpNavigateFromSuggestedAction(action" in ui_actions
     assert "requestSchedulingView(values)" in session_conversation
     for marker in [
         "window.parent.postMessage",
@@ -475,6 +493,7 @@ def test_session_conversation_erp_bridge_uses_platform_module() -> None:
         "const OUTSOURCE_IN_CHAT_KEYWORDS",
     ]:
         assert marker not in session_conversation
+        assert marker not in ui_actions
         assert marker in bridge
     for marker in [
         "export const ERP_PAGE_OPEN_ACTION",

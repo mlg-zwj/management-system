@@ -34,9 +34,8 @@ from backend.app.modules.procurement.handlers import role_resident_sync
 from backend.app.modules.procurement.handlers.buyer_order_workflow import BuyerOrderWorkflow
 from backend.app.modules.procurement.handlers.supplier_order_query import SupplierOrderQuery
 from backend.app.platform.sessions import role_access as session_role_access
-from backend.app.platform.sessions import sidebar as session_sidebar
 from backend.app.platform.tasks.service import AgentTaskService
-from backend.app.routers import session_role_queue
+from backend.app.routers import session_role_queue, session_sidebar_summaries
 from backend.app.services import (
     AuditLogWriter,
     EventStore,
@@ -123,10 +122,6 @@ def _session_response(snapshot: SessionSnapshot) -> SessionResponse:
         createdAt=snapshot.created_at.isoformat() if snapshot.created_at else None,
         updatedAt=snapshot.updated_at.isoformat() if snapshot.updated_at else None,
     )
-
-
-def _sidebar_summary(snapshot: SessionSnapshot) -> SidebarSessionSummaryResponse:
-    return SidebarSessionSummaryResponse(**session_sidebar.sidebar_summary_payload(snapshot))
 
 
 @router.post("", response_model=SessionResponse)
@@ -440,38 +435,14 @@ async def list_sidebar_session_summaries(
     current_user: Annotated[AuthUser | None, Depends(get_current_auth_user_optional)],
     erp_user: Annotated[ErpUserContext | None, Depends(get_current_erp_user_optional)],
 ) -> list[SidebarSessionSummaryResponse]:
-    requested = role_key.strip().lower()
-    profile = role_resident_profile(requested)
-    normalized = profile.key if profile is not None else requested
-    if not normalized:
-        raise HTTPException(status_code=400, detail="roleKey 不能为空。")
-
-    target_user_ids: list[Any] = []
-    if normalized == "supplier":
-        if not _is_supplier_actor(current_user, erp_user):
-            raise HTTPException(status_code=403, detail="当前身份不能查看供应商会话提醒。")
-        target_user_ids.append(user.id)
-    else:
-        if not _can_open_role_resident(normalized, current_user, erp_user):
-            raise HTTPException(status_code=403, detail="当前 ERP 身份不能查看该角色会话提醒。")
-        role_owner = await session_state.ensure_role_resident_identity(normalized)
-        target_user_ids.append(role_owner.id)
-        if normalized == "purchase_manager":
-            purchase_owner = await session_state.ensure_role_resident_identity("purchase_user")
-            target_user_ids.append(purchase_owner.id)
-
-    snapshots = await session_state.list_sessions_for_users(target_user_ids)
-    summaries: list[SidebarSessionSummaryResponse] = []
-    seen_session_ids: set[str] = set()
-    for snapshot in snapshots:
-        session_id = str(snapshot.id)
-        if session_id in seen_session_ids:
-            continue
-        if not session_sidebar.sidebar_session_visible_for_role(snapshot, normalized):
-            continue
-        seen_session_ids.add(session_id)
-        summaries.append(_sidebar_summary(snapshot))
-    return summaries[:50]
+    summaries = await session_sidebar_summaries.resolve_sidebar_session_summaries(
+        role_key=role_key,
+        session_state=session_state,
+        user=user,
+        current_user=current_user,
+        erp_user=erp_user,
+    )
+    return [SidebarSessionSummaryResponse(**summary) for summary in summaries]
 
 
 @router.get("/role-resident/{role_key}", response_model=SessionResponse)
