@@ -25,6 +25,9 @@ SCHEDULING_FORMAL_SCHEDULE_FROM_PREPLAN = (
 SCHEDULING_PREPLAN_SELECTION_CONFIRMATION = (
     AGENT_ROOT / "frontend" / "src" / "modules" / "scheduling" / "preplanSelectionConfirmation.ts"
 )
+SCHEDULING_EMBEDDED_OUTSOURCE_CHOICE = (
+    AGENT_ROOT / "frontend" / "src" / "modules" / "scheduling" / "embeddedOutsourceChoiceModel.ts"
+)
 PLATFORM_EVENT_MESSAGES = (
     AGENT_ROOT / "frontend" / "src" / "modules" / "platform" / "conversation" / "eventMessages.ts"
 )
@@ -522,6 +525,26 @@ def test_embedded_preplan_selection_confirmation_maps_to_write_cards() -> None:
     assert "scheduling.formal_schedule.confirm" in selection_source
     assert "scheduling.batch_schedule.confirm" in selection_source
     assert "action: values.action ?? \"run\"" in selection_source
+
+
+def test_embedded_outsource_choice_keeps_supplier_identity_in_model() -> None:
+    frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+    choice_source = SCHEDULING_EMBEDDED_OUTSOURCE_CHOICE.read_text(encoding="utf-8")
+
+    result_block = frontend_source.split("function handleEmbeddedOutsourceChoice", 1)[1].split(
+        "function openFormalScheduleFromEmbeddedPreplan",
+        1,
+    )[0]
+    assert "embeddedOutsourceChoiceResult(values)" in result_block
+    assert "supplierId" not in result_block
+    assert "supplierName" not in result_block
+
+    assert "const supplierId = String(values.supplierId ?? \"\")" in choice_source
+    assert "selectedSupplier" in choice_source
+    assert "supplierId: supplierId || null" in choice_source
+    assert "supplierName: selectedSupplier?.name ?? null" in choice_source
+    assert "selectedOutsourceRows: effectiveSelectedRows" in choice_source
+    assert "scheduling.outsource.confirm" in choice_source
 
 
 def test_embedded_preplan_formal_schedule_uses_full_part_code() -> None:

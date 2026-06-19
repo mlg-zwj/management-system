@@ -328,6 +328,70 @@ def test_embedded_preplan_modal_state_is_owned_by_scheduling_module() -> None:
         assert marker not in modal_module
 
 
+def test_embedded_outsource_choice_model_is_owned_by_scheduling_module() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    choice_module = (
+        FRONTEND_SRC / "modules" / "scheduling" / "embeddedOutsourceChoiceModel.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/modules/scheduling/embeddedOutsourceChoiceModel" in session_conversation
+    prompt_block = session_conversation.split("function openEmbeddedOutsourceChoiceCard", 1)[1].split(
+        "function openSchedulingViewCard",
+        1,
+    )[0]
+    result_block = session_conversation.split("function handleEmbeddedOutsourceChoice", 1)[1].split(
+        "function openFormalScheduleFromEmbeddedPreplan",
+        1,
+    )[0]
+
+    assert "embeddedOutsourceChoicePrompt(values)" in prompt_block
+    assert "appendLocalAssistantMessage(prompt.message, prompt.title)" in prompt_block
+    assert "appendLocalAssistantMessage(prompt.message, prompt.title, undefined, prompt.interaction)" in prompt_block
+    assert "embeddedOutsourceChoiceResult(values)" in result_block
+    assert "appendLocalAssistantMessage(result.message, result.title, result.widgets)" in result_block
+    assert "setSubmittedInteractionKeys((current) => new Set(current).add(interactionKey))" in result_block
+    assert "openSchedulingWriteConfirmationCard(result.confirmation.actionType, result.confirmation.values)" in result_block
+    assert "touchSession(sessionId)" in result_block
+
+    for marker in [
+        "supplierCandidates",
+        "selectedOutsourceKeys",
+        "selectedSupplier",
+        "supplierName",
+        "decisionText",
+        "selectedOutsourceRows",
+        "formatPreplanFullMinute",
+        "embedded.outsource.choose",
+    ]:
+        assert marker not in prompt_block
+        assert marker not in result_block
+        assert marker in choice_module
+
+    for marker in [
+        "export type EmbeddedOutsourceChoiceResult",
+        "export function embeddedOutsourceChoicePrompt(",
+        "export function embeddedOutsourceChoiceResult(",
+        "scheduling.outsource.confirm",
+        "委外人工选择预览",
+        "候选供应商",
+        "确认前不会写入排产系统",
+    ]:
+        assert marker in choice_module
+
+    for marker in [
+        "appendLocalAssistantMessage",
+        "setSubmittedInteractionKeys",
+        "openSchedulingWriteConfirmationCard",
+        "touchSession",
+        "useEffect(",
+        "useState(",
+        "window.",
+    ]:
+        assert marker not in choice_module
+
+
 def test_scheduling_query_presentation_is_owned_by_scheduling_module() -> None:
     session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8"
