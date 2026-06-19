@@ -109,6 +109,32 @@ class _CaptureScalarExecuteDb:
 
 
 class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_split_pricing_logic_is_owned_by_pricing_service(self):
+        workbench_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_service.py'
+        ).read_text(encoding='utf-8')
+        pricing_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_split_pricing_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('PurchaseSplitPricingService._enrich_rows_with_split_pricing', workbench_service)
+        for marker in [
+            'class PurchaseSplitPricingService:',
+            'async def _load_active_steel_price_rows',
+            'async def _load_active_hardware_price_rows',
+            'def _calculate_split_total_price',
+            'async def _enrich_rows_with_split_pricing',
+        ]:
+            self.assertIn(marker, pricing_service)
+
+        for marker in [
+            "final_price_source or f\"hardware_price:{getattr(matched_price, 'id', '')}\"",
+            "final_price_source or ('steel_weight_price+steel_long_fee' if long_fee_price else 'steel_weight_price')",
+            'select(ProcureSteelLongFeeRule)',
+        ]:
+            self.assertNotIn(marker, workbench_service)
+            self.assertIn(marker, pricing_service)
+
     def test_resolve_steel_length_uses_longest_specification_dimension_when_length_missing(self):
         result = PurchaseWorkbenchService._resolve_steel_length(
             length=None,
