@@ -3259,6 +3259,25 @@ def test_supplier_order_write_routes_use_supplier_workflow() -> None:
     assert "get_procurement_order_service" not in supplier_router
 
 
+def test_procurement_package_exports_lazy_event_dispatcher() -> None:
+    package = (BACKEND_APP / "modules" / "procurement" / "__init__.py").read_text(
+        encoding="utf-8"
+    )
+    runtime = (
+        BACKEND_APP / "modules" / "procurement" / "core" / "runtime.py"
+    ).read_text(encoding="utf-8")
+
+    assert "backend.app.modules.procurement.handlers" not in package
+    assert "build_procurement_event_dispatcher()" not in package
+    assert "procurement_event_dispatcher = build_procurement_event_dispatcher()" not in package
+    assert "from backend.app.modules.procurement.core.runtime import" in package
+    assert "class LazyProcurementEventDispatcher" in runtime
+    assert "procurement_event_dispatcher = LazyProcurementEventDispatcher()" in runtime
+    assert "def _load(" in runtime
+    assert "from backend.app.modules.procurement.handlers import (" in runtime
+    assert "return build_default_dispatcher()" in runtime
+
+
 def test_supplier_timeout_route_uses_timeout_workflow() -> None:
     supplier_router = (
         BACKEND_APP / "routers" / "procurement_supplier_orders.py"

@@ -101,6 +101,7 @@ def test_controlled_big_files_do_not_exceed_current_growth_budget() -> None:
         "agent/backend/app/modules/procurement/core/supplier_acceptance_sibling_plan.py": 50,
         "agent/backend/app/modules/procurement/core/supplier_order_reply_plan.py": 55,
         "agent/backend/app/modules/procurement/core/supplier_quote_rejection_plan.py": 35,
+        "agent/backend/app/modules/procurement/core/runtime.py": 70,
         "agent/backend/app/modules/procurement/adapters/supplier_acceptance_payloads.py": 90,
         "agent/backend/app/modules/procurement/adapters/supplier_quote_payloads.py": 160,
         "agent/backend/app/modules/procurement/adapters/supplier_shipment_payloads.py": 70,
