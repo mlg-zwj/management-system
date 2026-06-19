@@ -78,6 +78,38 @@ def test_session_conversation_uses_shared_role_profile_capabilities() -> None:
         assert role_key in role_profiles
 
 
+def test_session_conversation_composer_is_split_from_shell() -> None:
+    conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8",
+    )
+    composer = (FRONTEND_ROOT / "components" / "SessionConversationComposer.tsx").read_text(
+        encoding="utf-8",
+    )
+
+    assert "@/components/SessionConversationComposer" in conversation
+    assert "<SessionConversationComposer" in conversation
+    for marker in (
+        "className=\"chat-input-bar\"",
+        "className=\"composer-attachments\"",
+        "className=\"chat-send-button\"",
+        "DESIGN_UPLOAD_SHEET_TYPES.map",
+        "PRODUCTION_UPLOAD_TYPES.map",
+        "<textarea",
+        "ArrowUp",
+        "Paperclip",
+    ):
+        assert marker not in conversation
+        assert marker in composer
+    for marker in (
+        "export function SessionConversationComposer(",
+        "designUploadAccept(designSheetType)",
+        "productionUploadAccept(productionUploadType)",
+        "onDraftChange(event.target.value)",
+        "onSubmit={onSubmit}",
+    ):
+        assert marker in composer
+
+
 def test_procurement_session_event_projection_is_shared_by_todo_and_session_pages() -> None:
     todo_page = (FRONTEND_ROOT / "app" / "todo" / "page.tsx").read_text(encoding="utf-8")
     session_page = (
