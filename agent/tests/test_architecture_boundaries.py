@@ -4308,6 +4308,13 @@ def test_buyer_task_erp_split_payloads_are_owned_by_adapter() -> None:
         / "adapters"
         / "buyer_split_payloads.py"
     ).read_text(encoding="utf-8")
+    split_detail_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_split_erp_details.py"
+    ).read_text(encoding="utf-8")
     facade = (
         BACKEND_APP
         / "modules"
@@ -4326,16 +4333,29 @@ def test_buyer_task_erp_split_payloads_are_owned_by_adapter() -> None:
         "def _decision_rows_from_payload(",
         "def _matching_decision_rows_for_task(",
         "def _existing_erp_group_from_decision(",
-        "def _erp_pending_details(",
-        "def _erp_detail_group_key_map(",
-        "def _erp_group_detail_ids(",
-        "def _erp_detail_payload(",
-        "def _erp_split_summary(",
     ]:
         assert marker not in service
         assert marker not in intake_adapter
         assert marker not in facade
         assert marker in split_adapter
+        assert marker not in split_detail_adapter
+    for marker in [
+        "def _erp_pending_details(",
+        "def _erp_detail_group_key_map(",
+        "def _erp_group_detail_ids(",
+        "def _erp_detail_payload(",
+        "def _erp_split_summary(",
+        "def _group_details(",
+        "def _receive_site_from_group(",
+        "def _fixed_receive_site(",
+        "def _split_result_groups(",
+    ]:
+        assert marker not in service
+        assert marker not in intake_adapter
+        assert marker not in facade
+        assert marker not in split_adapter
+        assert marker in split_detail_adapter
+    assert "buyer_split_erp_details" in split_adapter
     for marker in [
         "def _default_split_groups(",
         "def _normalize_intake_payload(",
@@ -4353,6 +4373,7 @@ def test_buyer_task_erp_split_payloads_are_owned_by_adapter() -> None:
     ]:
         assert forbidden not in intake_adapter
         assert forbidden not in split_adapter
+        assert forbidden not in split_detail_adapter
         assert forbidden not in facade
 
 
