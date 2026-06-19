@@ -35,7 +35,6 @@ import {
   approvalOpenPayload,
   compactApprovalMessages,
   currentApprovalInbox,
-  isSilentApprovalDetailMessage,
   type ApprovalProfile,
   type ApprovalTodoRow,
 } from "@/modules/procurement/approval/ProcurementApprovalConversation";
@@ -82,9 +81,6 @@ import {
 } from "@/modules/scheduling/embeddedPreplanPresentation";
 import { buildPartProcessingWidget, buildSchedulingOrderPartsWidget } from "@/modules/scheduling/queryPresentation";
 import { canUsePurchaseWorkbench } from "@/modules/procurement/workbench/access";
-import {
-  purchaseWorkbenchConversationTimelineItems,
-} from "@/modules/procurement/workbench/PurchaseWorkbenchConversationTimeline";
 import { PurchaseWorkbenchSurface, PurchaseWorkbenchToggleButton } from "@/modules/procurement/workbench/PurchaseWorkbenchConversationRegion";
 import {
   openProcurementExceptionReportCardAction,
@@ -96,12 +92,6 @@ import { ProcurementReceiveSiteConversationPanel } from "@/modules/procurement/r
 import { procurementConversationInteractionRequest } from "@/modules/procurement/conversationInteractionActions";
 import { usePurchaseWorkbenchConversationBridge } from "@/modules/procurement/workbench/usePurchaseWorkbenchConversationBridge";
 import { SupplierInquiryResponsePanel } from "@/modules/supplier/SupplierInquiryResponsePanel";
-import {
-  buildTimelineItems,
-  getSupplierOrderSession,
-  getSupplierResidentOrderTimelineItems,
-  isSupplierExceptionReportedStatus,
-} from "@/modules/supplier/supplierOrderTimelineModel";
 import { useSupplierInquiryResponse } from "@/modules/supplier/useSupplierInquiryResponse";
 import {
   exceptionLevelOptions,
@@ -170,12 +160,7 @@ import {
 } from "@/components/sessionConversationNavigation";
 import { SessionConversationTimeline } from "@/components/SessionConversationTimeline";
 import { useSessionConversationRoleState } from "@/components/useSessionConversationRoleState";
-import {
-  sessionConversationGeneratedWorkOrderAnchorKey,
-  sessionConversationMoldZipAnchorKey,
-  sessionConversationScrollKey,
-  sessionConversationWorkOrderGenerationAnchorKey,
-} from "@/components/sessionConversationTimelineModel";
+import { useSessionConversationTimelineState } from "@/components/useSessionConversationTimelineState";
 import type { ChatMessage, WorkflowToast } from "@/components/sessionConversationTypes";
 import {
   CONVERSATION_FOCUS_ACTION,
@@ -439,58 +424,30 @@ export function SessionConversation({
     appendAssistantMessage: appendLocalAssistantMessage,
     setWorkflowSubmitting,
   });
-  const supplierOrderSession = useMemo(
-    () => getSupplierOrderSession(sessionState),
-    [sessionState],
-  );
-  const supplierOrderTimelineItems = useMemo(
-    () => getSupplierResidentOrderTimelineItems(sessionState, events),
-    [events, sessionState],
-  );
-  const supplierExceptionSubmittedOrderIds = useMemo(() => {
-    const ids = new Set<string>();
-    const collect = (order: ProcurementOrderAssignment | null | undefined) => {
-      if (order?.id && isSupplierExceptionReportedStatus(order.status)) {
-        ids.add(order.id);
-      }
-    };
-    collect(supplierOrderSession);
-    supplierOrderTimelineItems.forEach((item) => collect(item.order));
-    return ids;
-  }, [supplierOrderSession, supplierOrderTimelineItems]);
-  const timelineItems = useMemo(
-    () =>
-      buildTimelineItems(
-        messages,
-        supplierOrderSession,
-        supplierOrderTimelineItems,
-        purchaseWorkbenchConversationTimelineItems({
-          buyerQuoteItems: buyerQuoteTimelineItems,
-          canShowPurchaseWorkbench,
-          todoOnly,
-        }),
-      ),
-    [buyerQuoteTimelineItems, canShowPurchaseWorkbench, messages, supplierOrderSession, supplierOrderTimelineItems, todoOnly],
-  );
-  const visibleTimelineItems = useMemo(
-    () => {
-      if (!todoOnly) {
-        return timelineItems;
-      }
-      const approvalDetailOpenAfterSeq = approvalDetailOpenAfterSeqRef.current;
-      return timelineItems.filter((item) => {
-        if (item.kind !== "message") {
-          return true;
-        }
-        return (
-          approvalDetailOpenAfterSeq !== null &&
-          isSilentApprovalDetailMessage(item.message) &&
-          (item.message.seq ?? 0) > approvalDetailOpenAfterSeq
-        );
-      });
-    },
-    [timelineItems, todoOnly],
-  );
+  const {
+    generatedWorkOrderAnchorKey,
+    lastAssistantMessageId,
+    messagesScrollKey,
+    moldZipCardAnchorKey,
+    supplierExceptionSubmittedOrderIds,
+    supplierOrderSession,
+    supplierOrderTimelineItems,
+    timelineItems,
+    visibleTimelineItems,
+    workOrderGenerationAnchorKey,
+  } = useSessionConversationTimelineState({
+    approvalDetailOpenAfterSeq: approvalDetailOpenAfterSeqRef.current,
+    buyerQuoteTimelineItems,
+    canShowPurchaseWorkbench,
+    costSheetPreviewsByMessageId,
+    events,
+    generatedWorkOrderCard,
+    messages,
+    moldZipProgress,
+    sessionState,
+    todoOnly,
+    workOrderGenerationPanel,
+  });
   const showRoleSessionContext = Boolean(effectiveRoleResidentKey);
   const showRoleFeatureLabels = !todoOnly && roleWorkbench.featureLabels.length > 0;
   const showApprovalInboxPanel = Boolean(
@@ -507,45 +464,6 @@ export function SessionConversation({
     return [];
   }, [messages]);
 
-  const lastAssistantMessageId = useMemo(() => {
-    for (let i = visibleTimelineItems.length - 1; i >= 0; i--) {
-      const item = visibleTimelineItems[i];
-      if (item.kind === "message" && item.message.role === "assistant") {
-        return item.message.id;
-      }
-    }
-    return null;
-  }, [visibleTimelineItems]);
-  const moldZipCardAnchorKey = useMemo(() => {
-    return sessionConversationMoldZipAnchorKey({ moldZipProgress, timelineItems });
-  }, [moldZipProgress, timelineItems]);
-  const workOrderGenerationAnchorKey = useMemo(() => {
-    return sessionConversationWorkOrderGenerationAnchorKey({ timelineItems, workOrderGenerationPanel });
-  }, [timelineItems, workOrderGenerationPanel.anchorMessageId, workOrderGenerationPanel.visible]);
-  const generatedWorkOrderAnchorKey = useMemo(() => {
-    return sessionConversationGeneratedWorkOrderAnchorKey({ generatedWorkOrderCard, timelineItems });
-  }, [generatedWorkOrderCard.anchorMessageId, generatedWorkOrderCard.visible, timelineItems]);
-  const messagesScrollKey = useMemo(() => {
-    return sessionConversationScrollKey({
-      buyerQuoteTimelineItems,
-      costSheetPreviewsByMessageId,
-      generatedWorkOrderCard,
-      messages,
-      moldZipProgress,
-      supplierOrderSession,
-      supplierOrderTimelineItems,
-      workOrderGenerationPanel,
-    });
-  }, [
-    buyerQuoteTimelineItems,
-    costSheetPreviewsByMessageId,
-    generatedWorkOrderCard,
-    messages,
-    moldZipProgress,
-    supplierOrderSession,
-    supplierOrderTimelineItems,
-    workOrderGenerationPanel,
-  ]);
   const { applyConversationFocus } = useSessionConversationFocus({
     messageStreamRef,
     messagesScrollKey,

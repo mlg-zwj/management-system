@@ -147,18 +147,24 @@ def test_session_conversation_timeline_model_owns_scroll_and_anchor_keys() -> No
     conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8",
     )
+    timeline_state = (
+        FRONTEND_ROOT / "components" / "useSessionConversationTimelineState.ts"
+    ).read_text(encoding="utf-8")
     model = (FRONTEND_ROOT / "components" / "sessionConversationTimelineModel.ts").read_text(
         encoding="utf-8",
     )
 
-    assert "@/components/sessionConversationTimelineModel" in conversation
+    assert "@/components/useSessionConversationTimelineState" in conversation
+    assert "@/components/sessionConversationTimelineModel" in timeline_state
+    assert "useSessionConversationTimelineState({" in conversation
     for marker in (
         "sessionConversationMoldZipAnchorKey(",
         "sessionConversationWorkOrderGenerationAnchorKey(",
         "sessionConversationGeneratedWorkOrderAnchorKey(",
         "sessionConversationScrollKey(",
     ):
-        assert marker in conversation
+        assert marker in timeline_state
+        assert marker not in conversation
         assert f"export function {marker}" in model
     for marker in (
         "isMoldZipImportFinished",
@@ -241,6 +247,40 @@ def test_session_conversation_role_state_is_owned_by_hook() -> None:
         "roleCapabilities(",
         "sessionConversationRoleContext(",
         "ensureSupplierResidentSession(",
+    ):
+        assert marker not in conversation
+
+
+def test_session_conversation_timeline_state_is_owned_by_hook() -> None:
+    conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8",
+    )
+    timeline_state = (
+        FRONTEND_ROOT / "components" / "useSessionConversationTimelineState.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/components/useSessionConversationTimelineState" in conversation
+    assert "useSessionConversationTimelineState({" in conversation
+    for marker in (
+        "getSupplierOrderSession(",
+        "getSupplierResidentOrderTimelineItems(",
+        "isSupplierExceptionReportedStatus(",
+        "purchaseWorkbenchConversationTimelineItems(",
+        "buildTimelineItems(",
+        "visibleTimelineItems",
+        "lastAssistantMessageId",
+        "messagesScrollKey",
+    ):
+        assert marker in timeline_state
+    for marker in (
+        "getSupplierOrderSession(",
+        "getSupplierResidentOrderTimelineItems(",
+        "isSupplierExceptionReportedStatus(",
+        "purchaseWorkbenchConversationTimelineItems(",
+        "buildTimelineItems(",
+        "const visibleTimelineItems",
+        "const lastAssistantMessageId",
+        "const messagesScrollKey",
     ):
         assert marker not in conversation
 

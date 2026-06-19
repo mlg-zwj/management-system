@@ -11,11 +11,15 @@ def test_supplier_order_timeline_model_is_owned_by_supplier_module() -> None:
     session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8"
     )
+    timeline_state = (
+        FRONTEND_SRC / "components" / "useSessionConversationTimelineState.ts"
+    ).read_text(encoding="utf-8")
     timeline_model = (
         FRONTEND_SRC / "modules" / "supplier" / "supplierOrderTimelineModel.ts"
     ).read_text(encoding="utf-8")
 
-    assert "@/modules/supplier/supplierOrderTimelineModel" in session_conversation
+    assert "@/modules/supplier/supplierOrderTimelineModel" in timeline_state
+    assert "@/modules/supplier/supplierOrderTimelineModel" not in session_conversation
     assert "@/modules/procurement/" not in timeline_model
     for marker in [
         "type SupplierOrderTimelineItem =",
@@ -28,6 +32,12 @@ def test_supplier_order_timeline_model_is_owned_by_supplier_module() -> None:
         "function supplierOrderTimelineOrderNo(",
     ]:
         assert marker not in session_conversation
+    for marker in [
+        "getSupplierOrderSession(",
+        "getSupplierResidentOrderTimelineItems(",
+        "buildTimelineItems(",
+    ]:
+        assert marker in timeline_state
     for marker in [
         "export type SupplierOrderTimelineItem =",
         "export function getSupplierOrderSession(",
