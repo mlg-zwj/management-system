@@ -5640,7 +5640,7 @@ def test_agent_service_skill_routing_uses_router_module() -> None:
         "if deps.fallback_has_procurement_query_intent(content):",
         "def fallback_skill_route(",
         "def role_scoped_preflight_route(",
-        "role_capability(active_profile, \"warehouseQuery\", False)",
+        "can_use_warehouse_query(",
         "deps.production_planner_should_query_scheduling(content)",
     ]:
         assert marker not in fallback_block
@@ -5661,6 +5661,28 @@ def test_agent_service_skill_routing_uses_router_module() -> None:
         "async_session_factory",
     ]:
         assert forbidden not in router
+
+
+def test_agent_service_warehouse_query_access_uses_role_runtime() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    role_runtime = (BACKEND_APP / "agent" / "role_runtime.py").read_text(encoding="utf-8")
+
+    service_gate = service[
+        service.index("def _can_use_warehouse_query(") : service.index(
+            "def _resolve_procurement_attachment("
+        )
+    ]
+    assert "role_runtime.can_use_warehouse_query(" in service_gate
+    assert "WAREHOUSE_QUERY_ROLE_KEYS" not in service
+    assert "WAREHOUSE_ROLE_KEYS" not in service
+
+    for marker in [
+        "WAREHOUSE_ROLE_KEYS =",
+        "WAREHOUSE_QUERY_ROLE_KEYS =",
+        "role_capability(active_role_profile, \"warehouseQuery\", False)",
+        "normalized_actor in WAREHOUSE_QUERY_ROLE_KEYS",
+    ]:
+        assert marker in role_runtime
 
 
 def test_agent_service_skill_execution_uses_routing_module() -> None:

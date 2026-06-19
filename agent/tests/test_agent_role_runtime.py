@@ -70,6 +70,50 @@ def test_role_skill_denied_message_lists_role_scope() -> None:
     assert "supplier_reply" in message
 
 
+def test_can_use_warehouse_query_uses_active_role_capability() -> None:
+    snapshot = _snapshot(state={})
+    profile = role_profile_for_key("purchase_user")
+
+    assert (
+        role_runtime.can_use_warehouse_query(
+            snapshot,
+            "unknown",
+            active_role_profile=profile,
+        )
+        is True
+    )
+
+
+def test_can_use_warehouse_query_allows_warehouse_actor_alias() -> None:
+    snapshot = _snapshot(
+        state={
+            "roleResidentKey": "",
+            "roleResidentLabel": "",
+        }
+    )
+
+    assert role_runtime.can_use_warehouse_query(snapshot, "entrust_warehouse_user") is True
+
+
+def test_can_use_warehouse_query_rejects_unscoped_role() -> None:
+    snapshot = _snapshot(
+        state={
+            "roleResidentKey": "supplier",
+            "roleResidentLabel": "供应商",
+        }
+    )
+    profile = role_profile_for_key("supplier")
+
+    assert (
+        role_runtime.can_use_warehouse_query(
+            snapshot,
+            "supplier",
+            active_role_profile=profile,
+        )
+        is False
+    )
+
+
 def test_system_prompt_uses_scheduling_prompt_for_production_planner() -> None:
     snapshot = _snapshot(
         title="排产窗口",

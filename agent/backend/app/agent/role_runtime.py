@@ -8,6 +8,7 @@ from backend.app.agent.role_profiles import (
     build_agent_system_prompt,
     is_skill_allowed,
     resolve_active_role_profile,
+    role_capability,
     role_profile_for_key,
     role_profile_payload,
     role_state_payload,
@@ -43,6 +44,32 @@ _LEGACY_WAREHOUSE_QUERY_SKILLS = {
     "warehouse_list",
     "warehouse_mold_query",
     "warehouse_part_query",
+}
+WAREHOUSE_ROLE_KEYS = {
+    "warehouse_user",
+    "warehouse",
+    "warehouse_staff",
+    "warehouse_manager",
+    "entrust_warehouse_user",
+}
+WAREHOUSE_QUERY_ROLE_KEYS = WAREHOUSE_ROLE_KEYS | {
+    "purchase_user",
+    "buyer",
+    "purchaser",
+    "purchase_staff",
+    "entrust_purchaser",
+    "entrust_purchase_user",
+    "purchase_manager",
+    "purchase_approver",
+    "purchase_supervisor",
+    "procurement_manager",
+    "entrust_purchase_manager",
+    "design_manager",
+    "design_approver",
+    "design_supervisor",
+    "design_director",
+    "entrust_design_manager",
+    "entrust_design_approver",
 }
 
 
@@ -114,6 +141,35 @@ def can_use_skill(
     if not skill_name or skill_name in _LEGACY_WAREHOUSE_QUERY_SKILLS:
         return True
     return is_skill_allowed(profile, skill_name)
+
+
+def can_use_warehouse_query(
+    snapshot: SessionSnapshot,
+    actor_role: str | None,
+    *,
+    active_role_profile: AgentRoleProfile | None = None,
+) -> bool:
+    if role_capability(active_role_profile, "warehouseQuery", False):
+        return True
+    role_key = str(
+        snapshot.state.get("roleResidentKey")
+        or snapshot.state.get("roleContextKey")
+        or snapshot.state.get("agent_profile")
+        or ""
+    ).strip().lower()
+    role_label = str(
+        snapshot.state.get("roleResidentLabel") or snapshot.state.get("roleContextLabel") or ""
+    ).strip()
+    normalized_actor = str(actor_role or "").strip().lower()
+    return (
+        role_key in WAREHOUSE_QUERY_ROLE_KEYS
+        or "仓库" in role_label
+        or "仓储" in role_label
+        or "设计主管" in role_label
+        or "采购主管" in role_label
+        or normalized_actor in {"admin", "dev"}
+        or normalized_actor in WAREHOUSE_QUERY_ROLE_KEYS
+    )
 
 
 def role_skill_denied_message(

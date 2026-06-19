@@ -104,32 +104,6 @@ UTC = timezone.utc
 PROCUREMENT_KEYWORDS = procurement_query_intent.PROCUREMENT_KEYWORDS
 PROCUREMENT_CODE_RE = procurement_query_intent.PROCUREMENT_CODE_RE
 WAREHOUSE_NAMES = warehouse_query_intent.WAREHOUSE_NAMES
-WAREHOUSE_ROLE_KEYS = {
-    "warehouse_user",
-    "warehouse",
-    "warehouse_staff",
-    "warehouse_manager",
-    "entrust_warehouse_user",
-}
-WAREHOUSE_QUERY_ROLE_KEYS = WAREHOUSE_ROLE_KEYS | {
-    "purchase_user",
-    "buyer",
-    "purchaser",
-    "purchase_staff",
-    "entrust_purchaser",
-    "entrust_purchase_user",
-    "purchase_manager",
-    "purchase_approver",
-    "purchase_supervisor",
-    "procurement_manager",
-    "entrust_purchase_manager",
-    "design_manager",
-    "design_approver",
-    "design_supervisor",
-    "design_director",
-    "entrust_design_manager",
-    "entrust_design_approver",
-}
 WAREHOUSE_CONTEXT_STATE_KEY = "warehouse_query_context"
 ACCOUNT_PERMISSION_CONTEXT_STATE_KEY = "account_permission_query_context"
 SCHEDULING_QUERY_KEYWORDS = scheduling_query_intent.SCHEDULING_QUERY_KEYWORDS
@@ -1576,26 +1550,10 @@ class AgentService:
 
     def _can_use_warehouse_query(self, snapshot: SessionSnapshot, actor_role: str | None) -> bool:
         profile = self._active_role_profile(snapshot, actor_role)
-        if role_capability(profile, "warehouseQuery", False):
-            return True
-        role_key = str(
-            snapshot.state.get("roleResidentKey")
-            or snapshot.state.get("roleContextKey")
-            or snapshot.state.get("agent_profile")
-            or ""
-        ).strip().lower()
-        role_label = str(
-            snapshot.state.get("roleResidentLabel") or snapshot.state.get("roleContextLabel") or ""
-        ).strip()
-        normalized_actor = str(actor_role or "").strip().lower()
-        return (
-            role_key in WAREHOUSE_QUERY_ROLE_KEYS
-            or "仓库" in role_label
-            or "仓储" in role_label
-            or "设计主管" in role_label
-            or "采购主管" in role_label
-            or normalized_actor in {"admin", "dev"}
-            or normalized_actor in WAREHOUSE_QUERY_ROLE_KEYS
+        return role_runtime.can_use_warehouse_query(
+            snapshot,
+            actor_role,
+            active_role_profile=profile,
         )
 
     def _resolve_procurement_attachment(

@@ -4,6 +4,7 @@ import asyncio
 from typing import Any
 from uuid import uuid4
 
+from backend.app.agent import role_runtime
 from backend.app.agent.service import AgentService
 from backend.app.agent.skills.warehouse_query import (
     build_warehouse_query_request,
@@ -555,9 +556,8 @@ def test_purchase_user_can_route_warehouse_query_without_permission_denied(monke
 
 def test_purchase_user_can_use_warehouse_query_gate() -> None:
     snapshot = _purchase_snapshot()
-    service = object.__new__(AgentService)
 
-    assert service._can_use_warehouse_query(snapshot, "buyer") is True
+    assert role_runtime.can_use_warehouse_query(snapshot, "buyer") is True
 
 
 def test_key_internal_roles_can_execute_warehouse_query(monkeypatch: Any) -> None:
@@ -624,9 +624,7 @@ def test_entrust_warehouse_actor_can_use_warehouse_query() -> None:
             "messages": [],
         },
     )
-    service = object.__new__(AgentService)
-
-    assert service._can_use_warehouse_query(snapshot, "entrust_warehouse_user") is True
+    assert role_runtime.can_use_warehouse_query(snapshot, "entrust_warehouse_user") is True
 
 
 def test_run_warehouse_query_skill_calls_erp_endpoint(monkeypatch: Any) -> None:
