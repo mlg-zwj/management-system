@@ -178,3 +178,47 @@ def test_supplier_order_header_is_split_from_session_panel() -> None:
         "orderStatusLabel(order.status)",
     ]:
         assert marker in header
+
+
+def test_supplier_order_shipment_panel_is_split_from_session_panel() -> None:
+    panel = (
+        FRONTEND_SRC
+        / "modules"
+        / "supplier"
+        / "SupplierOrderSessionPanel.tsx"
+    ).read_text(encoding="utf-8")
+    shipment_panel = (
+        FRONTEND_SRC / "modules" / "supplier" / "SupplierOrderShipmentPanel.tsx"
+    ).read_text(encoding="utf-8")
+
+    assert "./SupplierOrderShipmentPanel" in panel
+    assert "<SupplierOrderShipmentPanel" in panel
+    assert "async function submitShipment(" in panel
+    assert "setShipmentOptionSelected(" in panel
+    assert "setShipmentQuantity(" in panel
+    for marker in [
+        "export function SupplierOrderShipmentPanel(",
+        "type SupplierOrderShipmentPanelProps =",
+        "shipmentRecords.map(",
+        "shipmentRecordPayload(record)",
+        "shipmentRecordDetails(record)",
+        "shipmentRecordQuantity(record)",
+        "shipmentOptions.map(",
+        "supplier-shipment-toolbar",
+        "supplier-shipment-card",
+        "onShipmentSelectionChange(key, event.target.checked)",
+        "onShipmentQtyChange(key, event.target.value)",
+    ]:
+        assert marker in shipment_panel
+    for marker in [
+        "shipmentRecords.map(",
+        "shipmentRecordPayload(record)",
+        "shipmentRecordDetails(record)",
+        "shipmentRecordQuantity(record)",
+        "shipmentOptions.map(",
+        "supplier-shipment-toolbar",
+        "supplier-shipment-card",
+        "onShipmentSelectionChange(key, event.target.checked)",
+        "onShipmentQtyChange(key, event.target.value)",
+    ]:
+        assert marker not in panel
