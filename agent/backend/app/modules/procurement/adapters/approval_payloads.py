@@ -24,9 +24,9 @@ def approval_action_request_id(
     return int_or_none(
         payload.get("requestId")
         or payload.get("request_id")
-        or _first_non_empty(request_info, "requestId", "id")
-        or _first_non_empty(detail, "requestId", "id")
-        or _first_non_empty(selected, "requestId", "id")
+        or first_non_empty(request_info, "requestId", "id")
+        or first_non_empty(detail, "requestId", "id")
+        or first_non_empty(selected, "requestId", "id")
         or fallback
     )
 
@@ -43,17 +43,17 @@ def approval_action_task_scope(
         "taskId": (
             payload.get("taskId")
             or payload.get("task_id")
-            or _first_non_empty(task_info, "taskId", "id")
-            or _first_non_empty(detail, "taskId")
-            or _first_non_empty(selected, "taskId")
+            or first_non_empty(task_info, "taskId", "id")
+            or first_non_empty(detail, "taskId")
+            or first_non_empty(selected, "taskId")
         ),
         "sourceMode": (
             payload.get("sourceMode")
             or payload.get("source_mode")
             or fallback_source_mode
-            or _first_non_empty(task_info, "sourceMode")
-            or _first_non_empty(detail, "sourceMode")
-            or _first_non_empty(selected, "sourceMode")
+            or first_non_empty(task_info, "sourceMode")
+            or first_non_empty(detail, "sourceMode")
+            or first_non_empty(selected, "sourceMode")
         ),
     }
 
@@ -105,7 +105,7 @@ def approval_success_payload(
 ) -> dict[str, Any]:
     request_no = (
         approval_presentation.approval_request_no({"detail": detail, "result": result})
-        or _first_non_empty(selected, "requestNo", "businessNo", "orderNo")
+        or first_non_empty(selected, "requestNo", "businessNo", "orderNo")
     )
     return {
         "status": "success",
@@ -128,9 +128,9 @@ def buyer_task_payload_from_purchase_approval(
 ) -> dict[str, Any]:
     request_id = approval.get("requestId")
     request_no = (
-        _first_non_empty(approval, "requestNo", "businessNo", "orderNo")
-        or _first_non_empty(detail, "requestNo", "businessNo", "orderNo")
-        or _first_non_empty(result, "requestNo", "businessNo", "orderNo")
+        first_non_empty(approval, "requestNo", "businessNo", "orderNo")
+        or first_non_empty(detail, "requestNo", "businessNo", "orderNo")
+        or first_non_empty(result, "requestNo", "businessNo", "orderNo")
     )
     split_detail = approval.get("splitDetail") if isinstance(approval.get("splitDetail"), dict) else {}
     details = (
@@ -139,24 +139,24 @@ def buyer_task_payload_from_purchase_approval(
         or approval_presentation.approval_detail_rows(result)
     )
     suppliers = (
-        _first_list_dicts(detail, "suppliers", "candidateSuppliers", "supplierList")
-        or _first_list_dicts(result, "suppliers", "candidateSuppliers", "supplierList")
+        first_list_dicts(detail, "suppliers", "candidateSuppliers", "supplierList")
+        or first_list_dicts(result, "suppliers", "candidateSuppliers", "supplierList")
     )
     split_groups = (
-        _first_list_dicts(split_detail, "splitGroups", "groups", "dispatchGroups")
-        or _first_list_dicts(detail, "splitGroups", "groups", "dispatchGroups")
-        or _first_list_dicts(result, "splitGroups", "groups", "dispatchGroups")
+        first_list_dicts(split_detail, "splitGroups", "groups", "dispatchGroups")
+        or first_list_dicts(detail, "splitGroups", "groups", "dispatchGroups")
+        or first_list_dicts(result, "splitGroups", "groups", "dispatchGroups")
     )
     return {
-        "requestKey": str(_first_non_empty(result, "requestKey", "businessKey") or f"purchase-approval:{request_id}"),
+        "requestKey": str(first_non_empty(result, "requestKey", "businessKey") or f"purchase-approval:{request_id}"),
         "source": "agent_purchase_manager_approved",
         "externalRequestId": str(request_id) if request_id is not None else None,
-        "externalOrderId": _first_non_empty(result, "externalOrderId", "orderId"),
-        "orderNo": _first_non_empty(result, "orderNo", "businessNo") or request_no,
+        "externalOrderId": first_non_empty(result, "externalOrderId", "orderId"),
+        "orderNo": first_non_empty(result, "orderNo", "businessNo") or request_no,
         "requestNo": request_no,
         "orderType": "quote",
         "priceStatus": "requires_quote",
-        "buyerErpUserId": _first_non_empty(result, "buyerErpUserId", "buyerUserId"),
+        "buyerErpUserId": first_non_empty(result, "buyerErpUserId", "buyerUserId"),
         "details": details,
         "suppliers": suppliers,
         "splitGroups": split_groups,
@@ -175,15 +175,15 @@ def buyer_projection_summary(projection: dict[str, Any] | None) -> dict[str, Any
     return json_snapshot(
         {
             "task": {
-                "id": _first_non_empty(task, "id", "taskId"),
-                "status": _first_non_empty(task, "status"),
-                "orderNo": _first_non_empty(task, "orderNo", "purchaseOrderNo"),
-                "requestNo": _first_non_empty(task, "requestNo", "businessNo"),
-                "externalRequestId": _first_non_empty(task, "externalRequestId"),
+                "id": first_non_empty(task, "id", "taskId"),
+                "status": first_non_empty(task, "status"),
+                "orderNo": first_non_empty(task, "orderNo", "purchaseOrderNo"),
+                "requestNo": first_non_empty(task, "requestNo", "businessNo"),
+                "externalRequestId": first_non_empty(task, "externalRequestId"),
             },
             "session": {
-                "sessionId": _first_non_empty(session, "session_id", "id"),
-                "title": _first_non_empty(session, "title"),
+                "sessionId": first_non_empty(session, "session_id", "id"),
+                "title": first_non_empty(session, "title"),
             },
         }
     )
@@ -218,21 +218,21 @@ def json_snapshot(value: Any) -> Any:
     return normalize(value)
 
 
-def _first_list_dicts(source: dict[str, Any], *keys: str) -> list[dict[str, Any]]:
+def first_list_dicts(source: dict[str, Any], *keys: str) -> list[dict[str, Any]]:
     for key in keys:
-        rows = _list_dicts(source.get(key))
+        rows = list_dicts(source.get(key))
         if rows:
             return rows
     return []
 
 
-def _list_dicts(value: Any) -> list[dict[str, Any]]:
+def list_dicts(value: Any) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         return []
     return [item for item in value if isinstance(item, dict)]
 
 
-def _first_non_empty(source: dict[str, Any], *keys: str) -> Any:
+def first_non_empty(source: dict[str, Any], *keys: str) -> Any:
     for key in keys:
         value = source.get(key)
         if value not in (None, ""):

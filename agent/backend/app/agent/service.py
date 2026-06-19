@@ -1245,7 +1245,7 @@ class AgentService:
             buyer_task_payload_from_purchase_approval=(
                 approval_payloads.buyer_task_payload_from_purchase_approval
             ),
-            json_snapshot=self._json_snapshot,
+            json_snapshot=approval_payloads.json_snapshot,
         )
 
     def _approval_entry_dependencies(
@@ -1284,10 +1284,10 @@ class AgentService:
             load_purchase_split_detail=approval_entry.load_purchase_split_detail,
             project_purchase_approval_to_buyer_task=self._project_purchase_approval_to_buyer_task,
             buyer_projection_summary=approval_payloads.buyer_projection_summary,
-            json_snapshot=self._json_snapshot,
-            list_dicts=self._list_dicts,
-            int_or_none=self._int_or_none,
-            first_non_empty=self._first_non_empty,
+            json_snapshot=approval_payloads.json_snapshot,
+            list_dicts=approval_payloads.list_dicts,
+            int_or_none=approval_payloads.int_or_none,
+            first_non_empty=approval_payloads.first_non_empty,
         )
 
     def _procurement_design_import_dependencies(
@@ -1300,29 +1300,6 @@ class AgentService:
             procurement_token=procurement_query_intent.procurement_token,
             procurement_failure_message=procurement_query_intent.procurement_failure_message,
         )
-
-    def _first_list_dicts(self, source: dict[str, Any], *keys: str) -> list[dict[str, Any]]:
-        for key in keys:
-            rows = self._list_dicts(source.get(key))
-            if rows:
-                return rows
-        return []
-
-    def _list_any(self, value: Any) -> list[Any]:
-        if value is None:
-            return []
-        return value if isinstance(value, list) else [value]
-
-    def _int_or_none(self, value: Any) -> int | None:
-        try:
-            if value in (None, ""):
-                return None
-            return int(value)
-        except (TypeError, ValueError):
-            return None
-
-    def _json_snapshot(self, value: Any) -> Any:
-        return session_runtime.json_snapshot(value)
 
     async def _assistant_only(
         self,
@@ -1712,13 +1689,6 @@ class AgentService:
 
     def _supplier_reply_message(self, response: dict[str, Any]) -> str:
         return procurement_conversation_workflow.supplier_reply_message(response)
-
-    def _first_non_empty(self, source: dict[str, Any], *keys: str) -> Any:
-        for key in keys:
-            value = source.get(key)
-            if value not in (None, ""):
-                return value
-        return None
 
     def _procurement_receive_site_options(self, value: str) -> list[dict[str, Any]]:
         return procurement_conversation_workflow.procurement_receive_site_options(value)

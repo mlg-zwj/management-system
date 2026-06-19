@@ -4668,7 +4668,14 @@ def test_agent_service_procurement_approval_payloads_use_adapter() -> None:
     ).read_text(encoding="utf-8")
 
     assert "approval_payloads" in service
-    assert service.count("approval_payloads.") <= 2
+    assert service.count("approval_payloads.") <= 7
+    for marker in [
+        "json_snapshot=approval_payloads.json_snapshot",
+        "list_dicts=approval_payloads.list_dicts",
+        "int_or_none=approval_payloads.int_or_none",
+        "first_non_empty=approval_payloads.first_non_empty",
+    ]:
+        assert marker in service
     assert handler.count("approval_payloads.") >= 8
     for marker in [
         "agent_purchase_manager_approved",
@@ -4686,8 +4693,17 @@ def test_agent_service_procurement_approval_payloads_use_adapter() -> None:
         "def buyer_task_payload_from_purchase_approval(",
         "def buyer_projection_summary(",
         "def json_snapshot(",
+        "def list_dicts(",
+        "def int_or_none(",
+        "def first_non_empty(",
     ]:
         assert marker in adapter
+    for marker in [
+        "def _json_snapshot(",
+        "def _int_or_none(",
+        "def _first_non_empty(",
+    ]:
+        assert marker not in service
 
 
 def test_agent_service_procurement_query_intent_uses_adapter() -> None:
