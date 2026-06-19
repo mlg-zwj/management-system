@@ -25,15 +25,12 @@ from backend.app.agent.routing.types import SkillRoutingDecision
 from backend.app.agent.skills import (
     apply_account_permission_change,
     run_account_permission_query_skill,
-    run_erp_context_skill,
     run_outsource_action_sequence,
     run_outsource_action_skill,
     run_outsource_exception_skill,
     run_outsource_followup_skill,
     run_outsource_query_skill,
     run_part_status_query_skill,
-    run_procurement_action_skill,
-    run_procurement_query_skill,
     run_scheduling_query_skill,
     run_warehouse_query_skill,
 )
@@ -49,21 +46,11 @@ from backend.app.modules.outsource.handlers import query as outsource_query_hand
 from backend.app.modules.part_status.handlers import (
     conversation_query as part_status_conversation_query,
 )
-from backend.app.modules.procurement.adapters import approval_payloads, approval_presentation
-from backend.app.modules.procurement.adapters import (
-    conversation_workflow as procurement_conversation_workflow,
-)
-from backend.app.modules.procurement.adapters import query_intent as procurement_query_intent
-from backend.app.modules.procurement.adapters.query_presentation import (
-    procurement_query_presentation,
-)
 from backend.app.modules.procurement.handlers import (
-    approval_conversation,
+    agent_entrypoints as procurement_agent_entrypoints,
     approval_entry,
-    approval_runtime,
     conversation_actions,
     conversation_query,
-    conversation_workflow_edges,
     conversation_workflow_runtime,
     design_import,
     supplier_followup_notifications,
@@ -90,7 +77,10 @@ from backend.app.services.session_state import SessionSnapshot, SessionStateServ
 WAREHOUSE_NAMES = warehouse_query_intent.WAREHOUSE_NAMES
 WAREHOUSE_CONTEXT_STATE_KEY = "warehouse_query_context"
 ACCOUNT_PERMISSION_CONTEXT_STATE_KEY = "account_permission_query_context"
-PROCUREMENT_FILE_EXTENSIONS = procurement_query_intent.PROCUREMENT_FILE_EXTENSIONS
+PROCUREMENT_FILE_EXTENSIONS = procurement_agent_entrypoints.PROCUREMENT_FILE_EXTENSIONS
+run_erp_context_skill = procurement_agent_entrypoints.run_erp_context_skill
+run_procurement_action_skill = procurement_agent_entrypoints.run_procurement_action_skill
+run_procurement_query_skill = procurement_agent_entrypoints.run_procurement_query_skill
 
 
 class AgentMessageResponse(BaseModel):
@@ -202,82 +192,41 @@ class AgentService:
 
     def _procurement_workflow_runtime_dependencies(
         self,
-    ) -> conversation_workflow_runtime.ProcurementConversationWorkflowRuntimeDependencies:
-        return conversation_workflow_runtime.ProcurementConversationWorkflowRuntimeDependencies(
+    ) -> Any:
+        return procurement_agent_entrypoints.workflow_runtime_dependencies(
             session_state=self.session_state,
             assistant_only=self._assistant_only,
             publish=self._publish,
             append_message=self._append_message,
-            get_settings=get_settings,
             resolve_procurement_attachment=self._resolve_procurement_attachment,
             publish_purchase_order_from_file=self._publish_local_purchase_order_from_file,
             notify_supplier_resident_sessions=self._notify_supplier_resident_sessions,
             supplier_inquiry_service_factory=self._procurement_supplier_inquiry_service,
             send_supplier_inquiry=self._send_supplier_inquiry,
-            procurement_token=procurement_query_intent.procurement_token,
-            procurement_receive_site_options=(
-                procurement_conversation_workflow.procurement_receive_site_options
-            ),
-            procurement_failure_message=procurement_query_intent.procurement_failure_message,
-            compact_procurement_result=procurement_query_intent.compact_procurement_result,
-            procurement_success_message=procurement_query_intent.procurement_success_message,
-            local_purchase_order_message=(
-                procurement_conversation_workflow.local_purchase_order_message
-            ),
-            supplier_inquiry_payload=conversation_workflow_edges.supplier_inquiry_payload,
-            supplier_reply_message=procurement_conversation_workflow.supplier_reply_message,
-            normalize_supplier_response_for_resume=(
-                procurement_conversation_workflow.normalize_supplier_response_from_snapshot
-            ),
-            supplier_range_from_content=(
-                procurement_conversation_workflow.supplier_range_from_content
-            ),
-            supplier_category_from_content=(
-                procurement_conversation_workflow.supplier_category_from_content
-            ),
-            list_dicts=procurement_conversation_workflow.list_dicts,
+            get_settings_fn=get_settings,
         )
 
     def _procurement_conversation_query_dependencies(
         self,
-    ) -> conversation_query.ProcurementConversationQueryDependencies:
-        return conversation_query.ProcurementConversationQueryDependencies(
+    ) -> Any:
+        return procurement_agent_entrypoints.conversation_query_dependencies(
             session_state=self.session_state,
             assistant_only=self._assistant_only,
             publish=self._publish,
-            get_settings=get_settings,
-            procurement_token=procurement_query_intent.procurement_token,
             run_query_skill=run_procurement_query_skill,
-            extract_procurement_query=procurement_query_intent.extract_procurement_query,
-            procurement_detail_query_missing_explicit_order_no=(
-                procurement_query_intent.detail_query_missing_explicit_order_no
-            ),
-            resolve_procurement_followup_query=lambda snapshot, content, query: (
-                procurement_query_intent.resolve_procurement_followup_query(
-                    snapshot.state,
-                    content,
-                    query,
-                )
-            ),
-            procurement_query_context_patch=procurement_query_intent.query_context_patch,
-            procurement_query_widgets=procurement_query_presentation.query_widgets,
-            procurement_query_message=procurement_query_presentation.query_message,
-            procurement_query_ui_actions=procurement_query_presentation.query_ui_actions,
+            get_settings_fn=get_settings,
         )
 
     def _procurement_conversation_action_dependencies(
         self,
-    ) -> conversation_actions.ProcurementConversationActionDependencies:
-        return conversation_actions.ProcurementConversationActionDependencies(
+    ) -> Any:
+        return procurement_agent_entrypoints.conversation_action_dependencies(
             assistant_only=self._assistant_only,
             publish=self._publish,
-            get_settings=get_settings,
-            procurement_token=procurement_query_intent.procurement_token,
+            notify_supplier_followup_request=self._notify_supplier_followup_request,
             run_erp_context_skill=run_erp_context_skill,
             run_action_skill=run_procurement_action_skill,
-            notify_supplier_followup_request=self._notify_supplier_followup_request,
-            procurement_action_message=procurement_query_presentation.action_message,
-            procurement_action_ui_actions=procurement_query_presentation.action_ui_actions,
+            get_settings_fn=get_settings,
         )
 
     def _warehouse_conversation_query_dependencies(
@@ -288,7 +237,7 @@ class AgentService:
             assistant_only=self._assistant_only,
             publish=self._publish,
             get_settings=get_settings,
-            procurement_token=procurement_query_intent.procurement_token,
+            procurement_token=procurement_agent_entrypoints.procurement_token,
             run_query_skill=run_warehouse_query_skill,
             warehouse_decision_from_context=lambda snapshot, content, fallback_skill_name, fallback_payload: (
                 warehouse_query_routing.decision_from_context_skill(
@@ -329,7 +278,7 @@ class AgentService:
             assistant_only=self._assistant_only,
             publish=self._publish,
             get_settings=get_settings,
-            procurement_token=procurement_query_intent.procurement_token,
+            procurement_token=procurement_agent_entrypoints.procurement_token,
             run_query_skill=run_part_status_query_skill,
         )
 
@@ -342,7 +291,7 @@ class AgentService:
             publish=self._publish,
             get_settings=get_settings,
             new_trace_id=new_trace_id,
-            procurement_token=procurement_query_intent.procurement_token,
+            procurement_token=procurement_agent_entrypoints.procurement_token,
             run_query_skill=run_account_permission_query_skill,
             apply_permission_change=apply_account_permission_change,
             context_state_key=ACCOUNT_PERMISSION_CONTEXT_STATE_KEY,
@@ -354,7 +303,7 @@ class AgentService:
             assistant_only=self._assistant_only,
             publish=self._publish,
             get_settings=get_settings,
-            procurement_token=procurement_query_intent.procurement_token,
+            procurement_token=procurement_agent_entrypoints.procurement_token,
             run_query_skill=run_outsource_query_skill,
             run_followup_skill=run_outsource_followup_skill,
             run_exception_skill=run_outsource_exception_skill,
@@ -365,7 +314,7 @@ class AgentService:
             assistant_only=self._assistant_only,
             publish=self._publish,
             get_settings=get_settings,
-            procurement_token=procurement_query_intent.procurement_token,
+            procurement_token=procurement_agent_entrypoints.procurement_token,
             run_action_skill=run_outsource_action_skill,
             run_action_sequence=run_outsource_action_sequence,
         )
@@ -376,7 +325,7 @@ class AgentService:
             assistant_only=self._assistant_only,
             publish=self._publish,
             get_settings=get_settings,
-            procurement_token=procurement_query_intent.procurement_token,
+            procurement_token=procurement_agent_entrypoints.procurement_token,
             run_query_skill=run_scheduling_query_skill,
             infer_query_intent=scheduling_query_intent.infer_scheduling_query_intent,
             scheduling_context=scheduling_runtime_context.scheduling_context,
@@ -446,12 +395,10 @@ class AgentService:
         )
 
     async def _publish_local_purchase_order_from_file(self, **kwargs: Any) -> dict[str, Any]:
-        return await conversation_workflow_edges.publish_local_purchase_order_from_file(
-            **kwargs,
-        )
+        return await procurement_agent_entrypoints.publish_local_purchase_order_from_file(**kwargs)
 
     def _procurement_supplier_inquiry_service(self) -> Any:
-        return conversation_workflow_edges.procurement_supplier_inquiry_service()
+        return procurement_agent_entrypoints.procurement_supplier_inquiry_service()
 
     async def _run_procurement_workflow(
         self,
@@ -977,69 +924,39 @@ class AgentService:
         approval: dict[str, Any],
         trace_id: str,
     ) -> dict[str, Any]:
-        return await approval_entry.project_purchase_approval_to_buyer_task(
+        return await procurement_agent_entrypoints.project_purchase_approval_to_buyer_task(
             approval=approval,
             trace_id=trace_id,
             session_state=self.session_state,
             event_store=self.event_bus,
             publish=self._publish,
-            buyer_task_payload_from_purchase_approval=(
-                approval_payloads.buyer_task_payload_from_purchase_approval
-            ),
-            json_snapshot=approval_payloads.json_snapshot,
         )
 
     def _approval_entry_dependencies(
         self,
-    ) -> approval_entry.ApprovalEntryDependencies:
-        return approval_entry.ApprovalEntryDependencies(
+    ) -> Any:
+        return procurement_agent_entrypoints.approval_entry_dependencies(
             active_role_profile=self._active_role_profile,
             approval_conversation_dependencies=self._approval_conversation_dependencies,
         )
 
     def _approval_conversation_dependencies(
         self,
-    ) -> approval_conversation.ApprovalConversationDependencies:
-        return approval_conversation.ApprovalConversationDependencies(
+    ) -> Any:
+        return procurement_agent_entrypoints.approval_conversation_dependencies(
             session_state=self.session_state,
             assistant_only=self._assistant_only,
             publish=self._publish,
-            procurement_token=procurement_query_intent.procurement_token,
-            procurement_failure_message=procurement_query_intent.procurement_failure_message,
-            approval_context_reader=approval_runtime.context_reader,
-            approval_query_runner=approval_runtime.query_runner,
-            approval_action_runner=approval_runtime.action_runner,
-            approval_state_key=approval_runtime.state_key,
-            approval_event_prefix=approval_runtime.event_prefix,
-            approval_status=approval_runtime.status,
-            approval_state=approval_runtime.state,
-            load_current_approval_todos=approval_runtime.load_current_todos,
-            approval_rows=approval_presentation.approval_rows,
-            current_approval_rows=approval_presentation.current_approval_rows,
-            approval_selected_row=approval_presentation.approval_selected_row,
-            approval_permission_message=approval_presentation.approval_permission_message,
-            approval_list_message=approval_presentation.approval_list_message,
-            approval_detail_widget=approval_presentation.approval_detail_widget,
-            approval_action_interaction=approval_presentation.approval_action_interaction,
-            approval_result_message=approval_presentation.approval_result_message,
-            load_purchase_split_detail=approval_entry.load_purchase_split_detail,
             project_purchase_approval_to_buyer_task=self._project_purchase_approval_to_buyer_task,
-            buyer_projection_summary=approval_payloads.buyer_projection_summary,
-            json_snapshot=approval_payloads.json_snapshot,
-            list_dicts=approval_payloads.list_dicts,
-            int_or_none=approval_payloads.int_or_none,
-            first_non_empty=approval_payloads.first_non_empty,
         )
 
     def _procurement_design_import_dependencies(
         self,
-    ) -> design_import.DesignImportDependencies:
-        return design_import.dependencies(
+    ) -> Any:
+        return procurement_agent_entrypoints.design_import_dependencies(
             session_state=self.session_state,
             assistant_only=self._assistant_only,
             publish=self._publish,
-            procurement_token=procurement_query_intent.procurement_token,
-            procurement_failure_message=procurement_query_intent.procurement_failure_message,
         )
 
     async def _assistant_only(
@@ -1227,9 +1144,9 @@ class AgentService:
         snapshot: SessionSnapshot,
         attachments: list[AttachmentRef],
     ) -> tuple[AttachmentRef, Path]:
-        return procurement_query_intent.resolve_procurement_attachment(
-            snapshot,
-            attachments,
+        return procurement_agent_entrypoints.resolve_procurement_attachment(
+            snapshot=snapshot,
+            attachments=attachments,
             resolve_attachment_path=self._resolve_attachment_path,
             attachment_factory=AttachmentRef,
         )
@@ -1251,11 +1168,9 @@ class AgentService:
         inquiry_id: str,
         payload: dict[str, Any],
     ) -> str | None:
-        settings = get_settings()
-        return await conversation_workflow_edges.send_supplier_inquiry(
+        return await procurement_agent_entrypoints.send_supplier_inquiry(
             inquiry_id=inquiry_id,
             payload=payload,
-            webhook_url=settings.procurement_supplier_inquiry_webhook_url,
         )
 
     def _next_turn_id(self, snapshot: SessionSnapshot) -> int:

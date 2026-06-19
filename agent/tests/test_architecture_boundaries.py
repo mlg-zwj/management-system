@@ -1434,7 +1434,7 @@ def test_purchase_workbench_launch_is_owned_by_frontend_module_hook() -> None:
     assert "usePurchaseWorkbenchLaunch({" not in session_conversation
     assert "@/modules/procurement/workbench/usePurchaseWorkbenchConversationBridge" in session_conversation
     assert "usePurchaseWorkbenchLaunch({" in conversation_bridge
-    assert "@/lib/sessionSummary" in session_conversation
+    assert "@/lib/sessionSummary" not in session_conversation
     assert "@/lib/sessionSummary" in launch_hook
     assert "export function sessionSummaryUpdatedAt(" in session_summary
     for marker in [
@@ -2323,6 +2323,13 @@ def test_procurement_local_order_publish_is_owned_by_handler() -> None:
         encoding="utf-8"
     )
     agent_service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    entrypoints = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "agent_entrypoints.py"
+    ).read_text(encoding="utf-8")
     handler = (
         BACKEND_APP
         / "modules"
@@ -2353,7 +2360,8 @@ def test_procurement_local_order_publish_is_owned_by_handler() -> None:
     ).read_text(encoding="utf-8")
 
     assert "local_order_publish.publish_purchase_order_from_file" in service
-    assert "conversation_workflow_edges.publish_local_purchase_order_from_file" in agent_service
+    assert "conversation_workflow_edges.publish_local_purchase_order_from_file" not in agent_service
+    assert "conversation_workflow_edges.publish_local_purchase_order_from_file" in entrypoints
     assert "local_order_publish.publish_purchase_order_from_file" not in agent_service
     assert "local_order_publish.publish_purchase_order_from_file" in edges
     assert "ProcurementOrderService" not in agent_service
@@ -5353,6 +5361,13 @@ def test_buyer_task_projection_is_owned_by_handler() -> None:
         / "buyer_task_workflow.py"
     ).read_text(encoding="utf-8")
     agent_service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    entrypoints = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "agent_entrypoints.py"
+    ).read_text(encoding="utf-8")
     handler = (
         BACKEND_APP
         / "modules"
@@ -5401,7 +5416,8 @@ def test_buyer_task_projection_is_owned_by_handler() -> None:
         "buyer_task_projection.upsert_unified_task_projection",
     ]:
         assert marker in workflow
-    assert "approval_entry.project_purchase_approval_to_buyer_task(" in agent_service
+    assert "approval_entry.project_purchase_approval_to_buyer_task(" not in agent_service
+    assert "approval_entry.project_purchase_approval_to_buyer_task(" in entrypoints
     for marker in [
         "workflow.buyer.procurement_intake_received",
         "workflow.buyer.procurement_task_updated",
@@ -5708,6 +5724,13 @@ def test_buyer_notification_payloads_are_owned_by_adapter() -> None:
 
 def test_agent_service_procurement_query_presentation_uses_adapter() -> None:
     service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    entrypoints = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "agent_entrypoints.py"
+    ).read_text(encoding="utf-8")
     adapter = (
         BACKEND_APP / "modules" / "procurement" / "adapters" / "query_presentation.py"
     ).read_text(encoding="utf-8")
@@ -5731,12 +5754,14 @@ def test_agent_service_procurement_query_presentation_uses_adapter() -> None:
         BACKEND_APP / "modules" / "procurement" / "adapters" / "query_widget_utils.py"
     ).read_text(encoding="utf-8")
 
-    assert "procurement_query_presentation" in service
+    assert "procurement_agent_entrypoints" in service
+    assert "procurement_query_presentation" not in service
+    assert "procurement_query_presentation" in entrypoints
     assert "class ProcurementQueryPresentation" in adapter
     assert "procurement_query_widgets.query_widgets(result)" in adapter
     assert "procurement_query_action_presentation.action_message(result)" in adapter
     assert "procurement_query_action_presentation.action_ui_actions(result)" in adapter
-    assert 5 <= service.count("procurement_query_presentation.") <= 7
+    assert 5 <= entrypoints.count("procurement_query_presentation.") <= 7
     for marker in [
         "def _procurement_query_message(",
         "def _procurement_query_widgets(",
@@ -5775,6 +5800,13 @@ def test_agent_service_procurement_query_presentation_uses_adapter() -> None:
 
 def test_agent_service_procurement_approval_presentation_uses_adapter() -> None:
     service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    entrypoints = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "agent_entrypoints.py"
+    ).read_text(encoding="utf-8")
     adapter = (
         BACKEND_APP
         / "modules"
@@ -5783,8 +5815,10 @@ def test_agent_service_procurement_approval_presentation_uses_adapter() -> None:
         / "approval_presentation.py"
     ).read_text(encoding="utf-8")
 
-    assert "approval_presentation" in service
-    assert 5 <= service.count("approval_presentation.") <= 10
+    assert "procurement_agent_entrypoints" in service
+    assert "approval_presentation" not in service
+    assert "approval_presentation" in entrypoints
+    assert 5 <= entrypoints.count("approval_presentation.") <= 10
     for marker in [
         "canDesignApprove",
         '"split_group",',
@@ -5812,6 +5846,13 @@ def test_agent_service_procurement_approval_presentation_uses_adapter() -> None:
 
 def test_agent_service_procurement_approval_payloads_use_adapter() -> None:
     service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    entrypoints = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "agent_entrypoints.py"
+    ).read_text(encoding="utf-8")
     handler = (
         BACKEND_APP
         / "modules"
@@ -5827,15 +5868,17 @@ def test_agent_service_procurement_approval_payloads_use_adapter() -> None:
         / "approval_payloads.py"
     ).read_text(encoding="utf-8")
 
-    assert "approval_payloads" in service
-    assert service.count("approval_payloads.") <= 7
+    assert "procurement_agent_entrypoints" in service
+    assert "approval_payloads" not in service
+    assert "approval_payloads" in entrypoints
+    assert entrypoints.count("approval_payloads.") <= 7
     for marker in [
         "json_snapshot=approval_payloads.json_snapshot",
         "list_dicts=approval_payloads.list_dicts",
         "int_or_none=approval_payloads.int_or_none",
         "first_non_empty=approval_payloads.first_non_empty",
     ]:
-        assert marker in service
+        assert marker in entrypoints
     assert handler.count("approval_payloads.") >= 8
     for marker in [
         "agent_purchase_manager_approved",
@@ -5868,10 +5911,17 @@ def test_agent_service_procurement_approval_payloads_use_adapter() -> None:
 
 def test_agent_service_procurement_query_intent_uses_adapter() -> None:
     service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    entrypoints = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "agent_entrypoints.py"
+    ).read_text(encoding="utf-8")
     routing_dependencies = (
         BACKEND_APP / "agent" / "routing" / "dependencies.py"
     ).read_text(encoding="utf-8")
-    wiring_surface = service + routing_dependencies
+    wiring_surface = service + routing_dependencies + entrypoints
     adapter = (
         BACKEND_APP / "modules" / "procurement" / "adapters" / "query_intent.py"
     ).read_text(encoding="utf-8")
@@ -5906,7 +5956,8 @@ def test_agent_service_procurement_query_intent_uses_adapter() -> None:
         / "query_result_messages.py"
     ).read_text(encoding="utf-8")
 
-    assert "query_intent as procurement_query_intent" in service
+    assert "query_intent as procurement_query_intent" not in service
+    assert "query_intent as procurement_query_intent" in entrypoints
     assert "query_intent as procurement_query_intent" in routing_dependencies
     for marker in [
         "procurement_query_intent.procurement_token",
@@ -6069,6 +6120,13 @@ def test_agent_service_supplier_followup_notifications_use_handler() -> None:
 
 def test_agent_service_approval_entry_uses_handler() -> None:
     service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    entrypoints = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "agent_entrypoints.py"
+    ).read_text(encoding="utf-8")
     entry = (
         BACKEND_APP
         / "modules"
@@ -6092,7 +6150,8 @@ def test_agent_service_approval_entry_uses_handler() -> None:
     ).read_text(encoding="utf-8")
 
     assert "approval_entry" in service
-    assert "approval_runtime" in service
+    assert "approval_runtime" not in service
+    assert "approval_runtime" in entrypoints
     assert "def _approval_entry_dependencies(" in service
     assert "def _approval_conversation_dependencies(" in service
     assert "approval_entry.bootstrap_procurement_approval(" in service
@@ -6257,6 +6316,13 @@ def test_procurement_design_import_presentation_is_owned_by_adapter() -> None:
 
 def test_agent_service_procurement_conversation_workflow_uses_adapter() -> None:
     service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    entrypoints = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "agent_entrypoints.py"
+    ).read_text(encoding="utf-8")
     adapter = (
         BACKEND_APP
         / "modules"
@@ -6265,8 +6331,9 @@ def test_agent_service_procurement_conversation_workflow_uses_adapter() -> None:
         / "conversation_workflow.py"
     ).read_text(encoding="utf-8")
 
-    assert "conversation_workflow as procurement_conversation_workflow" in service
-    assert service.count("procurement_conversation_workflow.") >= 6
+    assert "conversation_workflow as procurement_conversation_workflow" not in service
+    assert "conversation_workflow as procurement_conversation_workflow" in entrypoints
+    assert entrypoints.count("procurement_conversation_workflow.") >= 6
     for marker in [
         "procurement_conversation_workflow.procurement_receive_site_options",
         "procurement_conversation_workflow.local_purchase_order_message",
@@ -6276,7 +6343,7 @@ def test_agent_service_procurement_conversation_workflow_uses_adapter() -> None:
         "list_dicts=procurement_conversation_workflow.list_dicts",
         "procurement_conversation_workflow.normalize_supplier_response_from_snapshot",
     ]:
-        assert marker in service
+        assert marker in entrypoints
     for marker in [
         "SUPPLIER_INQUIRY_REPLY_PATH",
         "DEFAULT_RECEIVE_SITE_OPTIONS",
@@ -6314,6 +6381,13 @@ def test_agent_service_procurement_conversation_workflow_uses_adapter() -> None:
 
 def test_agent_service_procurement_conversation_workflow_runtime_uses_handler() -> None:
     service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    entrypoints = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "agent_entrypoints.py"
+    ).read_text(encoding="utf-8")
     handler = (
         BACKEND_APP
         / "modules"
@@ -6330,9 +6404,10 @@ def test_agent_service_procurement_conversation_workflow_runtime_uses_handler() 
     ).read_text(encoding="utf-8")
 
     assert "conversation_workflow_runtime" in service
-    assert "conversation_workflow_edges" in service
+    assert "conversation_workflow_edges" not in service
+    assert "conversation_workflow_edges" in entrypoints
     assert "def _procurement_workflow_runtime_dependencies(" in service
-    assert "supplier_inquiry_payload=conversation_workflow_edges.supplier_inquiry_payload" in service
+    assert "supplier_inquiry_payload=conversation_workflow_edges.supplier_inquiry_payload" in entrypoints
     assert "def _supplier_inquiry_payload(" not in service
     for marker in [
         "conversation_workflow_runtime.run_procurement_workflow(",
