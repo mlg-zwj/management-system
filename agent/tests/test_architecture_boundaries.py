@@ -4701,23 +4701,31 @@ def test_agent_service_procurement_query_intent_uses_adapter() -> None:
         "return procurement_query_intent.has_procurement_file(",
         "return procurement_query_intent.procurement_token(",
         "return procurement_query_intent.has_procurement_intent(",
-        "return procurement_query_intent.explicit_procurement_followup_action_route(",
-        "return procurement_query_intent.extract_procurement_followup_payload(",
-        "return procurement_query_intent.fallback_has_procurement_query_intent(",
-        "return procurement_query_intent.extract_procurement_query(",
+        "procurement_query_intent.explicit_procurement_followup_action_route(",
+        "procurement_query_intent.fallback_has_procurement_query_intent(",
+        "procurement_query_intent.extract_procurement_query",
         "return procurement_query_intent.resolve_procurement_attachment(",
         "return procurement_query_intent.compact_procurement_result(",
         "return procurement_query_intent.procurement_success_message(",
         "return procurement_query_intent.procurement_failure_message(",
-        "return procurement_query_intent.resolve_procurement_followup_query(",
-        "return procurement_query_intent.is_procurement_order_list_request(",
-        "return procurement_query_intent.is_procurement_followup_query(",
-        "return procurement_query_intent.detail_query_missing_explicit_order_no(",
-        "return procurement_query_intent.user_supplied_order_code(",
-        "return procurement_query_intent.query_detail_content_allowed(",
-        "return procurement_query_intent.query_context_patch(",
+        "procurement_query_intent.resolve_procurement_followup_query(",
+        "procurement_query_intent.detail_query_missing_explicit_order_no",
+        "procurement_query_intent.query_context_patch",
     ]:
         assert marker in service
+    for marker in [
+        "def _explicit_procurement_followup_action_route(",
+        "def _extract_procurement_followup_payload(",
+        "def _fallback_has_procurement_query_intent(",
+        "def _extract_procurement_query(",
+        "def _resolve_procurement_followup_query(",
+        "def _is_procurement_order_list_request(",
+        "def _is_procurement_followup_query(",
+        "def _procurement_detail_query_missing_explicit_order_no(",
+        "def _procurement_user_supplied_order_code(",
+        "def _procurement_query_context_patch(",
+    ]:
+        assert marker not in service
     for marker in [
         "PROCUREMENT_DETAIL_CONTENT_KEYWORDS",
         "PROCUREMENT_DELIVERY_CONTENT_KEYWORDS",
@@ -5369,7 +5377,18 @@ def test_agent_service_part_status_query_intent_uses_adapter() -> None:
     ).read_text(encoding="utf-8")
 
     assert "query_intent as part_status_query_intent" in service
-    assert service.count("part_status_query_intent.") >= 15
+    assert "part_status_query_intent.fallback_route(" in service
+    for marker in [
+        "def _part_status_query_requested(",
+        "def _part_status_payload_from_context(",
+        "def _extract_part_status_mold_no(",
+        "def _extract_part_status_part_no(",
+        "def _part_status_incomplete_code_parts(",
+        "def _is_complete_part_no(",
+        "def _extract_incomplete_part_no(",
+        "def _part_status_missing_message(",
+    ]:
+        assert marker not in service
     for marker in [
         "PART_STATUS_MOLD_CODE_RE =",
         "PART_STATUS_EXPLICIT_PART_RE =",
@@ -5401,7 +5420,7 @@ def test_agent_service_part_status_query_presentation_uses_adapter() -> None:
     ).read_text(encoding="utf-8")
 
     assert "query_presentation as part_status_query_presentation" in service
-    assert 2 <= service.count("part_status_query_presentation.") <= 3
+    assert 1 <= service.count("part_status_query_presentation.") <= 2
     for marker in [
         "查询零件状态需要先提供模具号和零件号",
         "零件状态查询失败",
@@ -5765,7 +5784,21 @@ def test_agent_service_warehouse_query_intent_uses_adapter() -> None:
     ).read_text(encoding="utf-8")
 
     assert "query_intent as warehouse_query_intent" in service
-    assert service.count("warehouse_query_intent.") >= 15
+    assert service.count("warehouse_query_intent.") >= 8
+    for marker in [
+        "def _warehouse_context(",
+        "def _warehouse_result_matches(",
+        "def _warehouse_from_context_selection(",
+        "def _warehouse_selection_index(",
+        "def _looks_like_warehouse_selection_attempt(",
+        "def _extract_warehouse_name(",
+        "def _normalize_warehouse_name(",
+        "def _extract_warehouse_mold_no(",
+        "def _is_bare_warehouse_mold_no(",
+        "def _warehouse_generic_mold_list_requested(",
+        "def _extract_warehouse_item_code(",
+    ]:
+        assert marker not in service
     for marker in [
         '"材料库": "物料库"',
         "WAREHOUSE_LIST_KEYWORDS =",
@@ -6013,6 +6046,7 @@ def test_agent_service_outsource_query_intent_uses_adapter() -> None:
 
     assert "query_intent as outsource_query_intent" in service
     assert service.count("outsource_query_intent.") >= 5
+    assert "def _extract_outsource_query(" not in service
     assert "query_intent.outsource_query_context_patch(content, result)" in handler
     assert "query_intent.extract_outsource_query(content)" in handler
     for marker in [

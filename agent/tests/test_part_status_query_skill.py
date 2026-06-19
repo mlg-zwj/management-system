@@ -11,6 +11,9 @@ from backend.app.agent.skills.part_status_query import (
 )
 from backend.app.llm import LLMResponse, MockLLM
 from backend.app.modules.part_status.adapters import (
+    query_intent as part_status_query_intent,
+)
+from backend.app.modules.part_status.adapters import (
     query_presentation as part_status_query_presentation,
 )
 from backend.app.services.session_state import SessionSnapshot
@@ -190,12 +193,10 @@ def test_agent_fallback_routes_part_status_with_letter_digit_part_no() -> None:
 
 
 def test_part_status_part_extraction_masks_mold_no_and_business_docs() -> None:
-    service = object.__new__(AgentService)
-
-    assert service._extract_part_status_part_no("M250238-P4") == ""
-    assert service._extract_part_status_part_no("查 M250238-P4 零件状态") == ""
-    assert service._extract_part_status_part_no("WO202606120003") == ""
-    assert service._extract_part_status_part_no("PO20260606001") == ""
+    assert part_status_query_intent.extract_part_no("M250238-P4") == ""
+    assert part_status_query_intent.extract_part_no("查 M250238-P4 零件状态") == ""
+    assert part_status_query_intent.extract_part_no("WO202606120003") == ""
+    assert part_status_query_intent.extract_part_no("PO20260606001") == ""
 
 
 def test_missing_part_no_asks_followup_and_does_not_call_erp(monkeypatch: Any) -> None:

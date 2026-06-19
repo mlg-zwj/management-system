@@ -11,6 +11,8 @@ from backend.app.agent.skills.scheduling_query import (
     run_scheduling_query_skill,
 )
 from backend.app.llm import LLMResponse, MockLLM
+from backend.app.modules.procurement.adapters import query_intent as procurement_query_intent
+from backend.app.modules.scheduling.adapters import query_intent as scheduling_query_intent
 from backend.app.modules.scheduling.adapters import query_presentation
 from backend.app.services.session_state import SessionSnapshot
 from backend.app.workflow.scheduling.client import SchedulingApiClient
@@ -605,7 +607,13 @@ def test_production_planner_preflight_routes_only_explicit_scheduling_queries() 
         reason="test",
     )
     assert detail_decision.skill_name is None
-    assert service._fallback_has_procurement_query_intent("查询 WO202606110001 的零件清单") is False
+    assert (
+        procurement_query_intent.fallback_has_procurement_query_intent(
+            "查询 WO202606110001 的零件清单",
+            scheduling_order_code_re=scheduling_query_intent.SCHEDULING_ORDER_CODE_RE,
+        )
+        is False
+    )
 
     greeting = service._role_scoped_preflight_route(
         "你好",

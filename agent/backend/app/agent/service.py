@@ -306,12 +306,18 @@ class AgentService:
             get_settings=get_settings,
             procurement_token=self._procurement_token,
             run_query_skill=run_procurement_query_skill,
-            extract_procurement_query=self._extract_procurement_query,
+            extract_procurement_query=procurement_query_intent.extract_procurement_query,
             procurement_detail_query_missing_explicit_order_no=(
-                self._procurement_detail_query_missing_explicit_order_no
+                procurement_query_intent.detail_query_missing_explicit_order_no
             ),
-            resolve_procurement_followup_query=self._resolve_procurement_followup_query,
-            procurement_query_context_patch=self._procurement_query_context_patch,
+            resolve_procurement_followup_query=lambda snapshot, content, query: (
+                procurement_query_intent.resolve_procurement_followup_query(
+                    snapshot.state,
+                    content,
+                    query,
+                )
+            ),
+            procurement_query_context_patch=procurement_query_intent.query_context_patch,
             procurement_query_widgets=procurement_query_presentation.query_widgets,
             procurement_query_message=procurement_query_presentation.query_message,
             procurement_query_ui_actions=procurement_query_presentation.query_ui_actions,
@@ -343,14 +349,14 @@ class AgentService:
             procurement_token=self._procurement_token,
             run_query_skill=run_warehouse_query_skill,
             warehouse_decision_from_context=self._warehouse_decision_from_context,
-            normalize_warehouse_name=self._normalize_warehouse_name,
-            extract_warehouse_name=self._extract_warehouse_name,
-            extract_warehouse_mold_no=self._extract_warehouse_mold_no,
-            extract_warehouse_item_code=self._extract_warehouse_item_code,
+            normalize_warehouse_name=warehouse_query_intent.normalize_warehouse_name,
+            extract_warehouse_name=warehouse_query_intent.extract_warehouse_name,
+            extract_warehouse_mold_no=warehouse_query_intent.extract_warehouse_mold_no,
+            extract_warehouse_item_code=warehouse_query_intent.extract_warehouse_item_code,
             warehouse_incomplete_code_parts=self._warehouse_incomplete_code_parts,
             incomplete_code_message=self._incomplete_code_message,
-            warehouse_context=self._warehouse_context,
-            warehouse_result_matches=self._warehouse_result_matches,
+            warehouse_context=warehouse_query_routing.warehouse_context,
+            warehouse_result_matches=warehouse_query_presentation.warehouse_result_matches,
             warehouse_query_message=lambda result: (
                 warehouse_query_presentation.warehouse_query_message(
                     result,
@@ -451,8 +457,11 @@ class AgentService:
             publish=self._publish,
             next_turn_id=self._next_turn_id,
             decision_factory=SkillRoutingDecision,
-            explicit_procurement_followup_action_route=(
-                self._explicit_procurement_followup_action_route
+            explicit_procurement_followup_action_route=lambda content: (
+                procurement_query_intent.explicit_procurement_followup_action_route(
+                    content,
+                    decision_factory=SkillRoutingDecision,
+                )
             ),
             can_use_warehouse_query=self._can_use_warehouse_query,
             fallback_warehouse_skill_route=self._fallback_warehouse_skill_route,
@@ -460,14 +469,19 @@ class AgentService:
             fallback_account_permission_skill_route=(
                 self._fallback_account_permission_skill_route
             ),
-            fallback_has_procurement_query_intent=self._fallback_has_procurement_query_intent,
-            extract_procurement_query=self._extract_procurement_query,
+            fallback_has_procurement_query_intent=lambda content: (
+                procurement_query_intent.fallback_has_procurement_query_intent(
+                    content,
+                    scheduling_order_code_re=SCHEDULING_ORDER_CODE_RE,
+                )
+            ),
+            extract_procurement_query=procurement_query_intent.extract_procurement_query,
             fallback_has_scheduling_query_intent=self._fallback_has_scheduling_query_intent,
             infer_scheduling_query_intent=self._infer_scheduling_query_intent,
-            extract_warehouse_mold_no=self._extract_warehouse_mold_no,
-            is_bare_warehouse_mold_no=self._is_bare_warehouse_mold_no,
+            extract_warehouse_mold_no=warehouse_query_intent.extract_warehouse_mold_no,
+            is_bare_warehouse_mold_no=warehouse_query_intent.is_bare_warehouse_mold_no,
             route_outsource_manager_message=route_outsource_manager_message,
-            extract_outsource_query=self._extract_outsource_query,
+            extract_outsource_query=outsource_query_intent.extract_outsource_query,
             extract_outsource_project_no=outsource_action_payloads.extract_project_no,
             production_planner_should_query_scheduling=(
                 scheduling_query_intent.production_planner_should_query_scheduling
@@ -529,7 +543,7 @@ class AgentService:
             resolve_outsource_repeat_question=self._resolve_outsource_repeat_question,
             query_outsource_status=self._query_outsource_status,
             chat_with_llm=self._chat_with_llm,
-            extract_outsource_query=self._extract_outsource_query,
+            extract_outsource_query=outsource_query_intent.extract_outsource_query,
             extract_outsource_project_no=outsource_action_payloads.extract_project_no,
             decision_factory=SkillRoutingDecision,
         )
@@ -898,61 +912,6 @@ class AgentService:
             active_role_key=active_role_key,
             deps=self._procurement_conversation_action_dependencies(),
         )
-
-    def _resolve_procurement_followup_query(
-        self,
-        snapshot: SessionSnapshot,
-        content: str,
-        query: str,
-    ) -> str:
-        return procurement_query_intent.resolve_procurement_followup_query(
-            snapshot.state,
-            content,
-            query,
-        )
-
-    def _is_procurement_order_list_request(self, content: str) -> bool:
-        return procurement_query_intent.is_procurement_order_list_request(content)
-
-    def _is_procurement_followup_query(self, content: str, query: str) -> bool:
-        return procurement_query_intent.is_procurement_followup_query(content, query)
-
-    def _procurement_detail_query_missing_explicit_order_no(
-        self,
-        content: str,
-        query: str,
-    ) -> bool:
-        return procurement_query_intent.detail_query_missing_explicit_order_no(content, query)
-
-    def _procurement_user_supplied_order_code(self, content: str, query: str) -> bool:
-        return procurement_query_intent.user_supplied_order_code(content, query)
-
-    def _has_procurement_query_action(self, content: str) -> bool:
-        return procurement_query_intent.has_procurement_query_action(content)
-
-    def _procurement_detail_content_requested(self, content: str) -> bool:
-        return procurement_query_intent.detail_content_requested(content)
-
-    def _procurement_delivery_content_requested(self, content: str) -> bool:
-        return procurement_query_intent.delivery_content_requested(content)
-
-    def _procurement_arrival_content_requested(self, content: str) -> bool:
-        return procurement_query_intent.arrival_content_requested(content)
-
-    def _procurement_inbound_content_requested(self, content: str) -> bool:
-        return procurement_query_intent.inbound_content_requested(content)
-
-    def _procurement_query_question(self, result: dict[str, Any]) -> str:
-        return procurement_query_intent.query_question(result)
-
-    def _procurement_query_has_order_filter(self, result: dict[str, Any]) -> bool:
-        return procurement_query_intent.query_has_order_filter(result)
-
-    def _procurement_query_detail_content_allowed(self, result: dict[str, Any]) -> bool:
-        return procurement_query_intent.query_detail_content_allowed(result)
-
-    def _procurement_query_context_patch(self, result: dict[str, Any]) -> dict[str, Any]:
-        return procurement_query_intent.query_context_patch(result)
 
     def _should_rerun_outsource_query(self, snapshot: SessionSnapshot, content: str) -> bool:
         return outsource_query_intent.should_rerun_outsource_query(
@@ -1615,50 +1574,6 @@ class AgentService:
             error=str(route.get("error") or reason),
         )
 
-    def _part_status_query_requested(
-        self,
-        content: str,
-        snapshot: SessionSnapshot | None = None,
-    ) -> bool:
-        return part_status_query_intent.query_requested(content, snapshot)
-
-    def _part_status_payload_from_context(
-        self,
-        snapshot: SessionSnapshot | None,
-        content: str,
-        payload: dict[str, Any],
-    ) -> dict[str, Any]:
-        return part_status_query_intent.payload_from_context(snapshot, content, payload)
-
-    def _part_status_context(self, snapshot: SessionSnapshot | None) -> dict[str, Any]:
-        return part_status_query_intent.context(snapshot)
-
-    def _part_status_has_pending(self, snapshot: SessionSnapshot | None) -> bool:
-        return part_status_query_intent.has_pending(snapshot)
-
-    def _extract_part_status_mold_no(self, content: str) -> str:
-        return part_status_query_intent.extract_mold_no(content)
-
-    def _extract_part_status_part_no(self, content: str) -> str:
-        return part_status_query_intent.extract_part_no(content)
-
-    def _extract_part_status_part_candidates(self, content: str) -> list[str]:
-        return part_status_query_intent.extract_part_candidates(content)
-
-    def _mask_part_status_mold_no(self, content: str) -> str:
-        return part_status_query_intent.mask_mold_no(content)
-
-    def _extract_part_status_project_no(self, content: str) -> str:
-        return part_status_query_intent.extract_project_no(content)
-
-    def _part_status_incomplete_code_parts(
-        self,
-        content: str,
-        mold_no: str,
-        part_no: str,
-    ) -> list[str]:
-        return part_status_query_intent.incomplete_code_parts(content, mold_no, part_no)
-
     def _warehouse_incomplete_code_parts(self, content: str, mold_no: str) -> list[str]:
         if (mold_no and not self._is_complete_mold_no(mold_no)) or (
             not mold_no and self._extract_incomplete_mold_no(content)
@@ -1670,9 +1585,6 @@ class AgentService:
         code = str(value or "").strip()
         return bool(COMPLETE_MOLD_CODE_RE.fullmatch(code))
 
-    def _is_complete_part_no(self, value: str) -> bool:
-        return part_status_query_intent.is_complete_part_no(value)
-
     def _extract_incomplete_mold_no(self, content: str) -> str:
         masked = warehouse_query_intent.WAREHOUSE_MOLD_CODE_RE.sub(
             lambda match: " " * len(match.group(0)),
@@ -1680,9 +1592,6 @@ class AgentService:
         )
         match = INCOMPLETE_MOLD_CODE_RE.search(masked)
         return match.group(0).strip() if match else ""
-
-    def _extract_incomplete_part_no(self, content: str) -> str:
-        return part_status_query_intent.extract_incomplete_part_no(content)
 
     def _incomplete_code_message(self, fields: list[str], *, query_type: str) -> str:
         if query_type == "part_status":
@@ -1700,20 +1609,6 @@ class AgentService:
         example_text = "，例如：" + "，".join(examples) if examples else ""
         return f"识别到{field_text}可能不完整，请补全后再查库{example_text}。"
 
-    def _is_part_status_part_candidate(self, value: str) -> bool:
-        return part_status_query_intent.is_part_candidate(value)
-
-    def _normalize_part_status_part_candidate(self, value: str) -> str:
-        return part_status_query_intent.normalize_part_candidate(value)
-
-    def _part_status_missing_message(
-        self,
-        mold_no: str,
-        part_no: str,
-        missing: list[str],
-    ) -> str:
-        return part_status_query_presentation.missing_message(mold_no, part_no, missing)
-
     def _can_run_scheduling_action(self, snapshot: SessionSnapshot) -> bool:
         profile = self._active_role_profile(snapshot)
         return profile is not None and role_capability(profile, "schedulingAction", False)
@@ -1724,15 +1619,6 @@ class AgentService:
 
     def _scheduling_action_type_for_skill(self, action: str) -> str:
         return scheduling_action_payloads.action_type_for_skill(action)
-
-    def _explicit_procurement_followup_action_route(self, content: str) -> SkillRoutingDecision:
-        return procurement_query_intent.explicit_procurement_followup_action_route(
-            content,
-            decision_factory=SkillRoutingDecision,
-        )
-
-    def _extract_procurement_followup_payload(self, content: str) -> dict[str, Any] | None:
-        return procurement_query_intent.extract_procurement_followup_payload(content)
 
     def _warehouse_route_decision(
         self,
@@ -1763,12 +1649,6 @@ class AgentService:
             )
         )
 
-    def _warehouse_context(self, snapshot: SessionSnapshot | None) -> dict[str, Any]:
-        return warehouse_query_routing.warehouse_context(snapshot)
-
-    def _warehouse_result_matches(self, result: dict[str, Any]) -> list[dict[str, Any]]:
-        return warehouse_query_presentation.warehouse_result_matches(result)
-
     def _warehouse_decision_from_context(
         self,
         snapshot: SessionSnapshot,
@@ -1786,23 +1666,13 @@ class AgentService:
             )
         )
 
-    def _warehouse_from_context_selection(self, content: str, context: dict[str, Any]) -> str:
-        return warehouse_query_intent.warehouse_from_context_selection(content, context)
-
-    def _warehouse_selection_index(self, content: str) -> int | None:
-        return warehouse_query_intent.warehouse_selection_index(content)
-
-    def _looks_like_warehouse_selection_attempt(
-        self,
-        content: str,
-        context: dict[str, Any],
-    ) -> bool:
-        return warehouse_query_intent.looks_like_warehouse_selection_attempt(content, context)
-
     def _fallback_has_scheduling_query_intent(self, content: str) -> bool:
         return scheduling_query_intent.fallback_has_scheduling_query_intent(
             content,
-            has_procurement_query_intent=self._fallback_has_procurement_query_intent(content),
+            has_procurement_query_intent=procurement_query_intent.fallback_has_procurement_query_intent(
+                content,
+                scheduling_order_code_re=SCHEDULING_ORDER_CODE_RE,
+            ),
             scheduling_order_code_re=SCHEDULING_ORDER_CODE_RE,
             scheduling_full_part_code_re=SCHEDULING_FULL_PART_CODE_RE,
         )
@@ -1822,60 +1692,8 @@ class AgentService:
     def _parse_tool_arguments(self, arguments: Any) -> dict[str, Any]:
         return skill_tool_calls.parse_tool_arguments(arguments)
 
-    def _fallback_has_procurement_query_intent(self, content: str) -> bool:
-        return procurement_query_intent.fallback_has_procurement_query_intent(
-            content,
-            scheduling_order_code_re=SCHEDULING_ORDER_CODE_RE,
-        )
-
     def _fallback_has_outsource_query_intent(self, content: str) -> bool:
         return outsource_query_intent.fallback_has_outsource_query_intent(content)
-
-    def _is_warehouse_list_question(self, content: str) -> bool:
-        return warehouse_query_intent.is_warehouse_list_question(content)
-
-    def _extract_warehouse_name(self, content: str) -> str:
-        return warehouse_query_intent.extract_warehouse_name(content)
-
-    def _normalize_warehouse_name(self, value: Any) -> str:
-        return warehouse_query_intent.normalize_warehouse_name(value)
-
-    def _extract_warehouse_mold_no(self, content: str) -> str:
-        return warehouse_query_intent.extract_warehouse_mold_no(content)
-
-    def _is_bare_warehouse_mold_no(self, content: str, mold_no: str) -> bool:
-        return warehouse_query_intent.is_bare_warehouse_mold_no(content, mold_no)
-
-    def _is_bare_warehouse_name(self, content: str, warehouse_name: str) -> bool:
-        return warehouse_query_intent.is_bare_warehouse_name(content, warehouse_name)
-
-    def _warehouse_mold_list_requested(self, content: str) -> bool:
-        return warehouse_query_intent.warehouse_mold_list_requested(content)
-
-    def _warehouse_generic_mold_list_requested(self, content: str, *, warehouse_name: str, mold_no: str = "") -> bool:
-        return warehouse_query_intent.warehouse_generic_mold_list_requested(
-            content,
-            warehouse_name=warehouse_name,
-            mold_no=mold_no,
-        )
-
-    def _warehouse_strict_part_detail_requested(self, content: str) -> bool:
-        return warehouse_query_intent.warehouse_strict_part_detail_requested(content)
-
-    def _warehouse_part_detail_requested(self, content: str) -> bool:
-        return warehouse_query_intent.warehouse_part_detail_requested(content)
-
-    def _extract_warehouse_item_code(self, content: str) -> str:
-        return warehouse_query_intent.extract_warehouse_item_code(content)
-
-    def _warehouse_location_query_requested(self, content: str) -> bool:
-        return warehouse_query_intent.warehouse_location_query_requested(content)
-
-    def _mentions_previous_mold(self, content: str) -> bool:
-        return warehouse_query_intent.mentions_previous_mold(content)
-
-    def _mentions_previous_warehouse(self, content: str) -> bool:
-        return warehouse_query_intent.mentions_previous_warehouse(content)
 
     def _can_use_warehouse_query(self, snapshot: SessionSnapshot, actor_role: str | None) -> bool:
         profile = self._active_role_profile(snapshot, actor_role)
@@ -1900,12 +1718,6 @@ class AgentService:
             or normalized_actor in {"admin", "dev"}
             or normalized_actor in WAREHOUSE_QUERY_ROLE_KEYS
         )
-
-    def _extract_procurement_query(self, content: str) -> str:
-        return procurement_query_intent.extract_procurement_query(content)
-
-    def _extract_outsource_query(self, content: str) -> str:
-        return outsource_query_intent.extract_outsource_query(content)
 
     def _resolve_procurement_attachment(
         self,
@@ -1975,7 +1787,7 @@ class AgentService:
         return procurement_conversation_workflow.supplier_reply_message(response)
 
     def _warehouse_selection_invalid_message(self, snapshot: SessionSnapshot) -> str:
-        context = self._warehouse_context(snapshot)
+        context = warehouse_query_routing.warehouse_context(snapshot)
         mold_no = str(
             (context.get("pendingSelection") if isinstance(context.get("pendingSelection"), dict) else {}).get("moldNo")
             or context.get("lastMoldNo")

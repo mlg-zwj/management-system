@@ -15,9 +15,11 @@ from backend.app.agent.skills.registry import (
     build_skill_router_system_prompt,
 )
 from backend.app.llm import LLMResponse, MockLLM
+from backend.app.modules.procurement.adapters import query_intent as procurement_query_intent
 from backend.app.modules.procurement.adapters.query_presentation import (
     procurement_query_presentation,
 )
+from backend.app.modules.scheduling.adapters import query_intent as scheduling_query_intent
 from backend.app.routers.messages import _procurement_token
 from backend.app.services.session_state import SessionSnapshot
 from backend.app.workflow.procurement.client import ProcurementApiClient, ProcurementApiError
@@ -216,12 +218,19 @@ def test_skill_router_prompt_loads_procurement_skill_document() -> None:
 def test_procurement_query_keyword_route_is_only_fallback() -> None:
     service = object.__new__(AgentService)
 
-    assert service._fallback_has_procurement_query_intent("看一下我的供应商询价和接单任务") is True
-    assert service._fallback_has_procurement_query_intent("我的采购订单") is True
-    assert service._fallback_has_procurement_query_intent("我当前关联的有哪些订单") is True
-    assert service._extract_procurement_query("我当前关联的有哪些订单") == ""
-    assert service._fallback_has_procurement_query_intent("还有多少没干完") is True
-    assert service._fallback_has_procurement_query_intent("PO20260606001 明细物料是否发货") is True
+    has_procurement_query_intent = (
+        lambda content: procurement_query_intent.fallback_has_procurement_query_intent(
+            content,
+            scheduling_order_code_re=scheduling_query_intent.SCHEDULING_ORDER_CODE_RE,
+        )
+    )
+
+    assert has_procurement_query_intent("看一下我的供应商询价和接单任务") is True
+    assert has_procurement_query_intent("我的采购订单") is True
+    assert has_procurement_query_intent("我当前关联的有哪些订单") is True
+    assert procurement_query_intent.extract_procurement_query("我当前关联的有哪些订单") == ""
+    assert has_procurement_query_intent("还有多少没干完") is True
+    assert has_procurement_query_intent("PO20260606001 明细物料是否发货") is True
     assert service._fallback_has_scheduling_query_intent("查询我的采购订单") is False
     decision = service._fallback_skill_route("查询我的采购订单", reason="test")
     assert decision.skill_name == "procurement_query"
