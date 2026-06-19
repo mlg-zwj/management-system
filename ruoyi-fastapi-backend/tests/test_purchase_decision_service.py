@@ -145,6 +145,42 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         ]:
             self.assertNotIn(marker, decision_service)
 
+    def test_idle_decision_logic_is_owned_by_idle_service(self):
+        decision_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_service.py'
+        ).read_text(encoding='utf-8')
+        idle_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_idle_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseDecisionIdleService.load_active_idle_decision_map',
+            'PurchaseDecisionIdleService.apply_idle_decisions_to_group_details',
+            'PurchaseDecisionIdleService.finalize_idle_decisions_for_order',
+        ]:
+            self.assertIn(marker, decision_service)
+
+        for marker in [
+            'class PurchaseDecisionIdleService:',
+            'async def load_active_idle_decision_map',
+            'def apply_idle_decisions_to_group_details',
+            'async def finalize_idle_decisions_for_order',
+            'PurchaseRequestDetailScrapDecisionDao',
+            'ScrapInventoryDao',
+            'ScrapInventoryFlowDao',
+        ]:
+            self.assertIn(marker, idle_service)
+
+        for marker in [
+            'order_quantity = round(max(original_quantity - idle_quantity, 0), 3)',
+            "raise ValueError('闲置库存不存在，不能生成采购订单')",
+            "flow_type='use'",
+            "'reserved_quantity': after_reserved",
+            "'status': 'used'",
+        ]:
+            self.assertNotIn(marker, decision_service)
+            self.assertIn(marker, idle_service)
+
     @staticmethod
     def _group_candidate_payload(
         *,
