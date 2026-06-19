@@ -11,17 +11,12 @@ from backend.app.modules.procurement.adapters.buyer_split_assignment_payloads im
     _erp_split_assignments,
 )
 from backend.app.modules.procurement.adapters.buyer_split_decision_rows import (
-    _decision_row_request_id,
-    _decision_rows_from_payload,
-    _existing_erp_group_from_decision,
-    _fallback_requested_split_groups,
-    _matching_decision_rows_for_task,
-    _matching_fallback_group,
     _task_request_id,
 )
 from backend.app.modules.procurement.adapters.buyer_split_erp_details import (
     _erp_split_summary,
 )
+from backend.app.modules.procurement.handlers import buyer_split_erp_recovery
 from backend.app.workflow.procurement.client import ProcurementApiError
 
 
@@ -63,8 +58,8 @@ async def confirm_erp_split(
         }
         split_result = await asyncio.to_thread(client.confirm_split, confirm_payload)
     except ProcurementApiError as exc:
-        if is_no_split_detail_error(exc.message):
-            recovered_split = await recover_existing_erp_split(
+        if buyer_split_erp_recovery.is_no_split_detail_error(exc.message):
+            recovered_split = await buyer_split_erp_recovery.recover_existing_erp_split(
                 client=client,
                 task=task,
                 request_id=request_id,
@@ -102,84 +97,14 @@ async def recover_existing_erp_split(
     assignments: list[dict[str, Any]],
     reason: str,
 ) -> dict[str, Any] | None:
-    try:
-        decision_payload = await asyncio.to_thread(client.list_decisions)
-    except Exception:
-        return None
-
-    decision_rows = _decision_rows_from_payload(decision_payload)
-    request_rows = [row for row in decision_rows if _decision_row_request_id(row) == request_id]
-    recovered_request_id = request_id
-    if not request_rows:
-        request_rows = _matching_decision_rows_for_task(decision_rows, task)
-        recovered_request_id = (
-            _decision_row_request_id(request_rows[0]) if request_rows else request_id
-        ) or request_id
-    if not request_rows:
-        return None
-
-    erp_groups: list[dict[str, Any]] = []
-    result_groups: list[dict[str, Any]] = []
-    fallback_groups = _fallback_requested_split_groups(task, requested_groups)
-    for index, row in enumerate(request_rows, start=1):
-        group_id = _int_or_none(
-            _first_non_empty(row, "groupId", "group_id", "splitGroupId", "split_group_id", "id")
-        )
-        if group_id is None:
-            continue
-        group_no = _str_or_none(_first_non_empty(row, "groupNo", "group_no"))
-        fallback_group = _matching_fallback_group(row, fallback_groups, index)
-        try:
-            detail_payload = await asyncio.to_thread(client.get_decision, group_id)
-        except Exception:
-            detail_payload = {}
-        group = _existing_erp_group_from_decision(
-            row=row,
-            detail_payload=_dict(detail_payload),
-            requested_group=fallback_group,
-            index=index,
-        )
-        if not _list_dicts(group.get("details")):
-            continue
-        erp_groups.append(group)
-        result_groups.append({"groupId": group_id, "groupNo": group_no})
-
-    if not erp_groups:
-        return None
-
-    split_detail = {
-        "requestId": recovered_request_id,
-        "originalRequestId": request_id if recovered_request_id != request_id else None,
-        "pendingDetails": [
-            detail for group in erp_groups for detail in _list_dicts(group.get("details"))
-        ],
-        "groups": erp_groups,
-        "alreadyConfirmed": True,
-        "recoverReason": reason,
-    }
-    split_result = {
-        "requestId": recovered_request_id,
-        "originalRequestId": request_id if recovered_request_id != request_id else None,
-        "groupCount": len(result_groups),
-        "groups": result_groups,
-        "alreadyConfirmed": True,
-        "recoverReason": reason,
-    }
-    return {
-        "requestId": recovered_request_id,
-        "detail": split_detail,
-        "payload": {
-            "requestId": recovered_request_id,
-            "assignments": assignments,
-            "autoRoute": False,
-        },
-        "result": split_result,
-        "summary": _erp_split_summary(
-            request_id=recovered_request_id,
-            assignments=assignments,
-            split_result=split_result,
-        ),
-    }
+    return await buyer_split_erp_recovery.recover_existing_erp_split(
+        client=client,
+        task=task,
+        request_id=request_id,
+        requested_groups=requested_groups,
+        assignments=assignments,
+        reason=reason,
+    )
 
 
 def task_request_id(task: dict[str, Any]) -> int | None:
@@ -187,46 +112,4 @@ def task_request_id(task: dict[str, Any]) -> int | None:
 
 
 def is_no_split_detail_error(message: str | None) -> bool:
-    text = str(message or "")
-    return any(
-        keyword in text
-        for keyword in (
-            "没有可拆单明细",
-            "无可拆单明细",
-            "不存在可拆单明细",
-            "未返回可拆单明细",
-        )
-    )
-
-
-def _int_or_none(value: Any) -> int | None:
-    if value in (None, ""):
-        return None
-    try:
-        return int(str(value).strip())
-    except (TypeError, ValueError):
-        return None
-
-
-def _str_or_none(value: Any) -> str | None:
-    if value in (None, ""):
-        return None
-    return str(value)
-
-
-def _list_dicts(value: Any) -> list[dict[str, Any]]:
-    if not isinstance(value, list):
-        return []
-    return [dict(item) for item in value if isinstance(item, dict)]
-
-
-def _first_non_empty(source: dict[str, Any], *keys: str) -> Any:
-    for key in keys:
-        value = source.get(key)
-        if value not in (None, "", [], {}):
-            return value
-    return None
-
-
-def _dict(value: Any) -> dict[str, Any]:
-    return dict(value) if isinstance(value, dict) else {}
+    return buyer_split_erp_recovery.is_no_split_detail_error(message)

@@ -5420,6 +5420,13 @@ def test_buyer_split_publish_flow_is_owned_by_handler() -> None:
         / "handlers"
         / "buyer_split_erp.py"
     ).read_text(encoding="utf-8")
+    split_erp_recovery = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_split_erp_recovery.py"
+    ).read_text(encoding="utf-8")
     route_executor = (
         BACKEND_APP
         / "modules"
@@ -5506,15 +5513,24 @@ def test_buyer_split_publish_flow_is_owned_by_handler() -> None:
         assert marker in handler
     for marker in [
         "async def confirm_erp_split(",
-        "async def recover_existing_erp_split(",
         "def task_request_id(",
-        "def is_no_split_detail_error(",
         "client.confirm_split",
-        "client.list_decisions",
     ]:
         assert marker not in service
         assert marker not in handler
         assert marker in split_erp
+        assert marker not in split_erp_recovery
+    assert "buyer_split_erp_recovery.recover_existing_erp_split(" in split_erp
+    for marker in [
+        "async def recover_existing_erp_split(",
+        "def is_no_split_detail_error(",
+        "client.list_decisions",
+        "client.get_decision",
+        '"alreadyConfirmed": True',
+    ]:
+        assert marker not in service
+        assert marker not in handler
+        assert marker in split_erp_recovery
     assert "buyer_split_erp.confirm_erp_split(" in handler
     assert "buyer_route_preview.preview_erp_group_routes(" in handler
     assert "buyer_route_award.confirm_order_for_route(" in route_executor
