@@ -4708,11 +4708,16 @@ def test_agent_service_procurement_approval_payloads_use_adapter() -> None:
 
 def test_agent_service_procurement_query_intent_uses_adapter() -> None:
     service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    routing_dependencies = (
+        BACKEND_APP / "agent" / "routing" / "dependencies.py"
+    ).read_text(encoding="utf-8")
+    wiring_surface = service + routing_dependencies
     adapter = (
         BACKEND_APP / "modules" / "procurement" / "adapters" / "query_intent.py"
     ).read_text(encoding="utf-8")
 
     assert "query_intent as procurement_query_intent" in service
+    assert "query_intent as procurement_query_intent" in routing_dependencies
     for marker in [
         "procurement_query_intent.procurement_token",
         "procurement_query_intent.has_procurement_intent",
@@ -4727,7 +4732,14 @@ def test_agent_service_procurement_query_intent_uses_adapter() -> None:
         "procurement_query_intent.detail_query_missing_explicit_order_no",
         "procurement_query_intent.query_context_patch",
     ]:
-        assert marker in service
+        assert marker in wiring_surface
+    for marker in [
+        "procurement_query_intent.has_procurement_intent",
+        "procurement_query_intent.explicit_procurement_followup_action_route(",
+        "procurement_query_intent.fallback_has_procurement_query_intent(",
+    ]:
+        assert marker not in service
+        assert marker in routing_dependencies
     for marker in [
         "def _has_procurement_file(",
         "def _procurement_token(",
@@ -5315,6 +5327,9 @@ def test_agent_service_account_permission_payloads_use_adapter() -> None:
 
 def test_agent_service_account_permission_intent_uses_adapter() -> None:
     service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    routing_dependencies = (
+        BACKEND_APP / "agent" / "routing" / "dependencies.py"
+    ).read_text(encoding="utf-8")
     adapter = (
         BACKEND_APP
         / "modules"
@@ -5323,8 +5338,10 @@ def test_agent_service_account_permission_intent_uses_adapter() -> None:
         / "permission_intent.py"
     ).read_text(encoding="utf-8")
 
-    assert "permission_intent as account_permission_intent" in service
-    assert "account_permission_intent.fallback_skill_route(" in service
+    assert "permission_intent as account_permission_intent" not in service
+    assert "permission_intent as account_permission_intent" in routing_dependencies
+    assert "account_permission_intent.fallback_skill_route(" not in service
+    assert "account_permission_intent.fallback_skill_route(" in routing_dependencies
     assert "def _fallback_account_permission_skill_route(" not in service
     for marker in [
         "ACCOUNT_PERMISSION_QUERY_KEYWORDS",
@@ -5416,6 +5433,9 @@ def test_agent_service_account_permission_flow_uses_handler() -> None:
 
 def test_agent_service_part_status_query_intent_uses_adapter() -> None:
     service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    routing_dependencies = (
+        BACKEND_APP / "agent" / "routing" / "dependencies.py"
+    ).read_text(encoding="utf-8")
     adapter = (
         BACKEND_APP
         / "modules"
@@ -5424,8 +5444,10 @@ def test_agent_service_part_status_query_intent_uses_adapter() -> None:
         / "query_intent.py"
     ).read_text(encoding="utf-8")
 
-    assert "query_intent as part_status_query_intent" in service
-    assert "part_status_query_intent.fallback_skill_route(" in service
+    assert "query_intent as part_status_query_intent" not in service
+    assert "query_intent as part_status_query_intent" in routing_dependencies
+    assert "part_status_query_intent.fallback_skill_route(" not in service
+    assert "part_status_query_intent.fallback_skill_route(" in routing_dependencies
     assert "def _fallback_part_status_skill_route(" not in service
     for marker in [
         "def _part_status_query_requested(",
@@ -5534,12 +5556,17 @@ def test_agent_service_part_status_conversation_query_uses_handler() -> None:
 
 def test_agent_service_tool_calls_use_routing_module() -> None:
     service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    routing_dependencies = (
+        BACKEND_APP / "agent" / "routing" / "dependencies.py"
+    ).read_text(encoding="utf-8")
     tool_calls = (BACKEND_APP / "agent" / "routing" / "tool_calls.py").read_text(
         encoding="utf-8"
     )
 
-    assert "from backend.app.agent.routing import tool_calls as skill_tool_calls" in service
-    assert "decision_from_tool_calls=skill_tool_calls.decision_from_tool_calls" in service
+    assert "from backend.app.agent.routing import tool_calls as skill_tool_calls" not in service
+    assert "from backend.app.agent.routing import tool_calls as skill_tool_calls" in routing_dependencies
+    assert "decision_from_tool_calls=skill_tool_calls.decision_from_tool_calls" not in service
+    assert "decision_from_tool_calls=skill_tool_calls.decision_from_tool_calls" in routing_dependencies
     assert "def _decision_from_tool_calls(" not in service
     for marker in [
         'if name == "warehouse_query"',
@@ -5633,11 +5660,17 @@ def test_agent_service_attachment_resolution_uses_helper_module() -> None:
 
 def test_agent_service_skill_routing_uses_router_module() -> None:
     service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    routing_dependencies = (
+        BACKEND_APP / "agent" / "routing" / "dependencies.py"
+    ).read_text(encoding="utf-8")
     router = (BACKEND_APP / "agent" / "routing" / "skill_router.py").read_text(
         encoding="utf-8"
     )
 
     assert "skill_router" in service
+    assert "routing_dependencies.skill_router_dependencies(" in service
+    assert "routing_dependencies.skill_execution_dependencies(" in service
+    assert "routing_dependencies.message_preflight_dependencies(" in service
     assert "def _skill_router_dependencies(" in service
     assert "skill_router.route_skill_with_llm(" in service
     assert "skill_router.fallback_skill_route(" in service
@@ -5693,6 +5726,18 @@ def test_agent_service_skill_routing_uses_router_module() -> None:
         "async_session_factory",
     ]:
         assert forbidden not in router
+        assert forbidden not in routing_dependencies
+    for marker in [
+        "class RoutingDependencyContext",
+        "def skill_router_dependencies(",
+        "def skill_execution_dependencies(",
+        "def message_preflight_dependencies(",
+        "decision_factory=SkillRoutingDecision",
+        "route_outsource_manager_message",
+        "is_outsource_query_repeat_request",
+        "skill_tool_calls.decision_from_tool_calls",
+    ]:
+        assert marker in routing_dependencies
 
 
 def test_agent_service_warehouse_query_access_uses_role_runtime() -> None:
@@ -5878,6 +5923,9 @@ def test_agent_service_warehouse_query_presentation_uses_adapter() -> None:
 
 def test_agent_service_warehouse_query_intent_uses_adapter() -> None:
     service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    routing_dependencies = (
+        BACKEND_APP / "agent" / "routing" / "dependencies.py"
+    ).read_text(encoding="utf-8")
     adapter = (
         BACKEND_APP
         / "modules"
@@ -5887,7 +5935,8 @@ def test_agent_service_warehouse_query_intent_uses_adapter() -> None:
     ).read_text(encoding="utf-8")
 
     assert "query_intent as warehouse_query_intent" in service
-    assert service.count("warehouse_query_intent.") >= 8
+    assert "query_intent as warehouse_query_intent" in routing_dependencies
+    assert (service + routing_dependencies).count("warehouse_query_intent.") >= 8
     for marker in [
         "def _warehouse_context(",
         "def _warehouse_result_matches(",
@@ -5937,6 +5986,9 @@ def test_agent_service_warehouse_query_intent_uses_adapter() -> None:
 
 def test_agent_service_warehouse_query_routing_uses_adapter() -> None:
     service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    routing_dependencies = (
+        BACKEND_APP / "agent" / "routing" / "dependencies.py"
+    ).read_text(encoding="utf-8")
     tool_calls = (BACKEND_APP / "agent" / "routing" / "tool_calls.py").read_text(
         encoding="utf-8"
     )
@@ -5949,8 +6001,10 @@ def test_agent_service_warehouse_query_routing_uses_adapter() -> None:
     ).read_text(encoding="utf-8")
 
     assert "query_routing as warehouse_query_routing" in service
+    assert "query_routing as warehouse_query_routing" in routing_dependencies
     assert "warehouse_query_routing.tool_call_route(arguments, content)" in tool_calls
-    assert "warehouse_query_routing.fallback_skill_route(" in service
+    assert "warehouse_query_routing.fallback_skill_route(" not in service
+    assert "warehouse_query_routing.fallback_skill_route(" in routing_dependencies
     assert "warehouse_query_routing.decision_from_context_skill(" in service
     for marker in [
         "def _warehouse_route_decision(",
@@ -6152,6 +6206,9 @@ def test_agent_service_outsource_action_flow_uses_handler() -> None:
 
 def test_agent_service_outsource_query_intent_uses_adapter() -> None:
     service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    routing_dependencies = (
+        BACKEND_APP / "agent" / "routing" / "dependencies.py"
+    ).read_text(encoding="utf-8")
     handler = (
         BACKEND_APP
         / "modules"
@@ -6167,14 +6224,17 @@ def test_agent_service_outsource_query_intent_uses_adapter() -> None:
         / "query_intent.py"
     ).read_text(encoding="utf-8")
 
-    assert "query_intent as outsource_query_intent" in service
-    assert service.count("outsource_query_intent.") >= 5
+    assert "query_intent as outsource_query_intent" not in service
+    assert "query_intent as outsource_query_intent" in routing_dependencies
+    assert routing_dependencies.count("outsource_query_intent.") >= 5
     assert "def _extract_outsource_query(" not in service
     assert "def _should_rerun_outsource_query(" not in service
     assert "def _resolve_outsource_repeat_question(" not in service
     assert "def _last_user_outsource_query(" not in service
-    assert "outsource_query_intent.should_rerun_outsource_query_for_snapshot(" in service
-    assert "outsource_query_intent.resolve_outsource_repeat_question_for_snapshot(" in service
+    assert "outsource_query_intent.should_rerun_outsource_query_for_snapshot(" not in service
+    assert "outsource_query_intent.should_rerun_outsource_query_for_snapshot(" in routing_dependencies
+    assert "outsource_query_intent.resolve_outsource_repeat_question_for_snapshot(" not in service
+    assert "outsource_query_intent.resolve_outsource_repeat_question_for_snapshot(" in routing_dependencies
     assert "query_intent.outsource_query_context_patch(content, result)" in handler
     assert "query_intent.extract_outsource_query(content)" in handler
     for marker in [
@@ -6254,6 +6314,9 @@ def test_agent_service_outsource_query_flow_uses_handler() -> None:
 
 def test_outsource_action_payloads_are_owned_by_adapter() -> None:
     service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    routing_dependencies = (
+        BACKEND_APP / "agent" / "routing" / "dependencies.py"
+    ).read_text(encoding="utf-8")
     tool_calls = (BACKEND_APP / "agent" / "routing" / "tool_calls.py").read_text(
         encoding="utf-8"
     )
@@ -6281,8 +6344,10 @@ def test_outsource_action_payloads_are_owned_by_adapter() -> None:
         encoding="utf-8"
     )
 
-    assert "action_payloads as outsource_action_payloads" in service
-    assert "extract_outsource_project_no=outsource_action_payloads.extract_project_no" in service
+    assert "action_payloads as outsource_action_payloads" not in service
+    assert "action_payloads as outsource_action_payloads" in routing_dependencies
+    assert "extract_outsource_project_no=outsource_action_payloads.extract_project_no" not in service
+    assert "extract_outsource_project_no=outsource_action_payloads.extract_project_no" in routing_dependencies
     assert "deps.extract_outsource_project_no(clean_content)" in preflight
     assert "outsource_action_payloads.tool_action_request(arguments)" in tool_calls
     assert "action_payloads.sequence_actions(payload)" in handler
@@ -6334,6 +6399,9 @@ def test_outsource_action_payloads_are_owned_by_adapter() -> None:
 
 def test_agent_service_scheduling_query_intent_uses_adapter() -> None:
     service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    routing_dependencies = (
+        BACKEND_APP / "agent" / "routing" / "dependencies.py"
+    ).read_text(encoding="utf-8")
     adapter = (
         BACKEND_APP
         / "modules"
@@ -6343,7 +6411,8 @@ def test_agent_service_scheduling_query_intent_uses_adapter() -> None:
     ).read_text(encoding="utf-8")
 
     assert "query_intent as scheduling_query_intent" in service
-    assert service.count("scheduling_query_intent.") >= 4
+    assert "query_intent as scheduling_query_intent" in routing_dependencies
+    assert (service + routing_dependencies).count("scheduling_query_intent.") >= 4
     assert "def _fallback_has_scheduling_query_intent(" not in service
     assert "def _infer_scheduling_query_intent(" not in service
     for marker in [
@@ -6472,6 +6541,9 @@ def test_agent_service_scheduling_query_flow_uses_handler() -> None:
 
 def test_agent_service_scheduling_action_payloads_use_adapter() -> None:
     service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    routing_dependencies = (
+        BACKEND_APP / "agent" / "routing" / "dependencies.py"
+    ).read_text(encoding="utf-8")
     handler = (
         BACKEND_APP
         / "modules"
@@ -6490,8 +6562,10 @@ def test_agent_service_scheduling_action_payloads_use_adapter() -> None:
         encoding="utf-8"
     )
 
-    assert "action_payloads as scheduling_action_payloads" in service
-    assert service.count("scheduling_action_payloads.") <= 5
+    assert "action_payloads as scheduling_action_payloads" not in service
+    assert "action_payloads as scheduling_action_payloads" in routing_dependencies
+    assert service.count("scheduling_action_payloads.") == 0
+    assert routing_dependencies.count("scheduling_action_payloads.") <= 2
     assert "SUPPORTED_ACTIONS = action_payloads.SUPPORTED_ACTIONS" in skill
     assert "action_payloads.write_payload(payload)" in skill
     assert "action_payloads.action_values(payload)" in handler

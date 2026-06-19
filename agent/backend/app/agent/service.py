@@ -19,8 +19,9 @@ from backend.app.agent.policy import (
     policy_for_role,
 )
 from backend.app.agent.role_profiles import AgentRoleProfile
+from backend.app.agent.routing import dependencies as routing_dependencies
 from backend.app.agent.routing import message_preflight, skill_execution, skill_router
-from backend.app.agent.routing import tool_calls as skill_tool_calls
+from backend.app.agent.routing.types import SkillRoutingDecision
 from backend.app.agent.skills import (
     apply_account_permission_change,
     run_account_permission_query_skill,
@@ -36,24 +37,15 @@ from backend.app.agent.skills import (
     run_scheduling_query_skill,
     run_warehouse_query_skill,
 )
-from backend.app.agent.skills.outsource_l1_router import (
-    classify_outsource_l1,
-    is_outsource_query_repeat_request,
-    route_outsource_manager_message,
-)
 from backend.app.agent.skills.scheduling_action import run_scheduling_action_skill
 from backend.app.config.settings import get_settings
 from backend.app.core.tracing import new_trace_id
 from backend.app.db.session import async_session_factory
 from backend.app.events import EventBus, EventLayer
 from backend.app.llm import LLMAdapter
-from backend.app.modules.account.adapters import permission_intent as account_permission_intent
 from backend.app.modules.account.handlers import permission as account_permission_handler
-from backend.app.modules.outsource.adapters import action_payloads as outsource_action_payloads
-from backend.app.modules.outsource.adapters import query_intent as outsource_query_intent
 from backend.app.modules.outsource.handlers import actions as outsource_action_handler
 from backend.app.modules.outsource.handlers import query as outsource_query_handler
-from backend.app.modules.part_status.adapters import query_intent as part_status_query_intent
 from backend.app.modules.part_status.handlers import (
     conversation_query as part_status_conversation_query,
 )
@@ -78,7 +70,6 @@ from backend.app.modules.procurement.handlers import (
     supplier_order_query,
     supplier_sessions,
 )
-from backend.app.modules.scheduling.adapters import action_payloads as scheduling_action_payloads
 from backend.app.modules.scheduling.adapters import query_intent as scheduling_query_intent
 from backend.app.modules.scheduling.adapters import runtime_context as scheduling_runtime_context
 from backend.app.modules.scheduling.handlers import actions as scheduling_action_handler
@@ -117,17 +108,6 @@ class AttachmentRef(BaseModel):
     file_id: str | None = None
     relative_path: str | None = None
     original_filename: str | None = None
-
-
-@dataclass(slots=True)
-class SkillRoutingDecision:
-    """LLM tool routing result for one user turn."""
-
-    skill_name: str | None = None
-    query: str | None = None
-    payload: dict[str, Any] | None = None
-    source: str = "none"
-    error: str | None = None
 
 
 @dataclass(slots=True)
@@ -421,78 +401,13 @@ class AgentService:
             action_deps=self._scheduling_action_dependencies(),
         )
 
-    def _skill_router_dependencies(self) -> skill_router.SkillRouterDependencies:
-        return skill_router.SkillRouterDependencies(
+    def _routing_dependency_context(self) -> routing_dependencies.RoutingDependencyContext:
+        return routing_dependencies.RoutingDependencyContext(
             llm=getattr(self, "llm", None),
+            assistant_only=self._assistant_only,
             publish=self._publish,
             next_turn_id=self._next_turn_id,
-            decision_factory=SkillRoutingDecision,
-            explicit_procurement_followup_action_route=lambda content: (
-                procurement_query_intent.explicit_procurement_followup_action_route(
-                    content,
-                    decision_factory=SkillRoutingDecision,
-                )
-            ),
-            can_use_warehouse_query=self._can_use_warehouse_query,
-            fallback_warehouse_skill_route=lambda content, reason, snapshot=None, context_only=False: (
-                warehouse_query_routing.fallback_skill_route(
-                    content,
-                    reason=reason,
-                    snapshot=snapshot,
-                    context_only=context_only,
-                    decision_factory=SkillRoutingDecision,
-                )
-            ),
-            fallback_part_status_skill_route=lambda content, reason, snapshot=None: (
-                part_status_query_intent.fallback_skill_route(
-                    content,
-                    reason=reason,
-                    snapshot=snapshot,
-                    decision_factory=SkillRoutingDecision,
-                )
-            ),
-            fallback_account_permission_skill_route=lambda content, reason: (
-                account_permission_intent.fallback_skill_route(
-                    content,
-                    reason=reason,
-                    decision_factory=SkillRoutingDecision,
-                )
-            ),
-            fallback_has_procurement_query_intent=lambda content: (
-                procurement_query_intent.fallback_has_procurement_query_intent(
-                    content,
-                    scheduling_order_code_re=scheduling_query_intent.SCHEDULING_ORDER_CODE_RE,
-                )
-            ),
-            extract_procurement_query=procurement_query_intent.extract_procurement_query,
-            fallback_has_scheduling_query_intent=lambda content: (
-                scheduling_query_intent.fallback_has_scheduling_query_intent(
-                    content,
-                    has_procurement_query_intent=(
-                        procurement_query_intent.fallback_has_procurement_query_intent(
-                            content,
-                            scheduling_order_code_re=scheduling_query_intent.SCHEDULING_ORDER_CODE_RE,
-                        )
-                    ),
-                )
-            ),
-            infer_scheduling_query_intent=scheduling_query_intent.infer_scheduling_query_intent,
-            extract_warehouse_mold_no=warehouse_query_intent.extract_warehouse_mold_no,
-            is_bare_warehouse_mold_no=warehouse_query_intent.is_bare_warehouse_mold_no,
-            route_outsource_manager_message=route_outsource_manager_message,
-            extract_outsource_query=outsource_query_intent.extract_outsource_query,
-            extract_outsource_project_no=outsource_action_payloads.extract_project_no,
-            production_planner_should_query_scheduling=(
-                scheduling_query_intent.production_planner_should_query_scheduling
-            ),
-            decision_from_tool_calls=skill_tool_calls.decision_from_tool_calls,
             can_use_skill=self._can_use_skill,
-        )
-
-    def _skill_execution_dependencies(self) -> skill_execution.SkillExecutionDependencies:
-        return skill_execution.SkillExecutionDependencies(
-            can_use_skill=self._can_use_skill,
-            assistant_only=self._assistant_only,
             role_skill_denied_message=self._role_skill_denied_message,
             can_use_warehouse_query=self._can_use_warehouse_query,
             query_part_status=self._query_part_status,
@@ -504,71 +419,30 @@ class AgentService:
             run_outsource_action=self._run_outsource_action,
             query_scheduling_status=self._query_scheduling_status,
             scheduling_action_confirmation=self._scheduling_action_confirmation,
-            scheduling_action_type_for_skill=scheduling_action_payloads.action_type_for_skill,
             query_procurement_status=self._query_procurement_status,
             run_procurement_action=self._run_procurement_action,
-            has_procurement_intent=procurement_query_intent.has_procurement_intent,
             chat_with_llm=self._chat_with_llm,
-            is_outsource_query_repeat_request=is_outsource_query_repeat_request,
-            resolve_outsource_repeat_question=lambda snapshot, content: (
-                outsource_query_intent.resolve_outsource_repeat_question_for_snapshot(
-                    snapshot,
-                    content,
-                    history_reader=session_runtime.conversation_history,
-                    is_repeat_request=is_outsource_query_repeat_request,
-                    classify_query=classify_outsource_l1,
-                )
+            run_scheduling_action_from_pending=self._run_scheduling_action_from_pending,
+            scheduling_action_confirmation_from_text=(
+                self._scheduling_action_confirmation_from_text
             ),
+        )
+
+    def _skill_router_dependencies(self) -> skill_router.SkillRouterDependencies:
+        return routing_dependencies.skill_router_dependencies(
+            self._routing_dependency_context()
+        )
+
+    def _skill_execution_dependencies(self) -> skill_execution.SkillExecutionDependencies:
+        return routing_dependencies.skill_execution_dependencies(
+            self._routing_dependency_context()
         )
 
     def _message_preflight_dependencies(
         self,
     ) -> message_preflight.MessagePreflightDependencies:
-        return message_preflight.MessagePreflightDependencies(
-            assistant_only=self._assistant_only,
-            run_scheduling_action_from_pending=self._run_scheduling_action_from_pending,
-            scheduling_action_confirmation_from_text=(
-                self._scheduling_action_confirmation_from_text
-            ),
-            query_scheduling_status=self._query_scheduling_status,
-            scheduling_context=scheduling_runtime_context.scheduling_context,
-            infer_scheduling_query_intent=scheduling_query_intent.infer_scheduling_query_intent,
-            scheduling_is_text_confirmation=scheduling_query_intent.is_scheduling_text_confirmation,
-            scheduling_should_write=(
-                scheduling_query_intent.production_planner_should_write_scheduling
-            ),
-            scheduling_should_query=(
-                scheduling_query_intent.production_planner_should_query_scheduling
-            ),
-            scheduling_should_continue=(
-                scheduling_query_intent.production_planner_should_continue_scheduling
-            ),
-            scheduling_filters_from_text=scheduling_query_intent.scheduling_filters_from_text,
-            scheduling_extract_part_no=scheduling_query_intent.extract_scheduling_part_no,
-            route_outsource_manager_message=route_outsource_manager_message,
-            should_rerun_outsource_query=lambda snapshot, content: (
-                outsource_query_intent.should_rerun_outsource_query_for_snapshot(
-                    snapshot,
-                    content,
-                    history_reader=session_runtime.conversation_history,
-                    is_repeat_request=is_outsource_query_repeat_request,
-                    classify_query=classify_outsource_l1,
-                )
-            ),
-            resolve_outsource_repeat_question=lambda snapshot, content: (
-                outsource_query_intent.resolve_outsource_repeat_question_for_snapshot(
-                    snapshot,
-                    content,
-                    history_reader=session_runtime.conversation_history,
-                    is_repeat_request=is_outsource_query_repeat_request,
-                    classify_query=classify_outsource_l1,
-                )
-            ),
-            query_outsource_status=self._query_outsource_status,
-            chat_with_llm=self._chat_with_llm,
-            extract_outsource_query=outsource_query_intent.extract_outsource_query,
-            extract_outsource_project_no=outsource_action_payloads.extract_project_no,
-            decision_factory=SkillRoutingDecision,
+        return routing_dependencies.message_preflight_dependencies(
+            self._routing_dependency_context()
         )
 
     async def _publish_local_purchase_order_from_file(self, **kwargs: Any) -> dict[str, Any]:
