@@ -6055,6 +6055,13 @@ def test_agent_service_procurement_query_presentation_uses_adapter() -> None:
     order_widgets = (
         BACKEND_APP / "modules" / "procurement" / "adapters" / "query_order_widgets.py"
     ).read_text(encoding="utf-8")
+    order_widget_rows = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "query_order_widget_rows.py"
+    ).read_text(encoding="utf-8")
     widget_rules = (
         BACKEND_APP / "modules" / "procurement" / "adapters" / "query_widget_rules.py"
     ).read_text(encoding="utf-8")
@@ -6086,7 +6093,16 @@ def test_agent_service_procurement_query_presentation_uses_adapter() -> None:
         "def status_widget_row(",
     ]:
         assert marker not in adapter
-        assert marker in (order_widgets + widget_utils)
+        assert marker in (order_widgets + order_widget_rows + widget_utils)
+    for marker in [
+        "def order_list_widget_row(",
+        "def order_widget_sections(",
+        "def order_widget_stats(",
+        "def append_status_section(",
+    ]:
+        assert marker in order_widget_rows
+        assert marker not in order_widgets
+        assert marker not in adapter
     for marker in [
         "def query_widgets(",
         "PROCUREMENT_QUERY_WIDGET_ORDER_LIMIT",
