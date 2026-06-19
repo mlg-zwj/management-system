@@ -18,11 +18,30 @@ from backend.app.db.models import ExternalCallbackOutbox
 from backend.app.db.session import async_session_factory
 from backend.app.dependencies import (
     get_event_store,
-    get_procurement_order_service,
+    get_buyer_order_workflow,
+    get_external_order_workflow,
+    get_procurement_maintenance_workflow,
     get_session_state_service,
+    get_supplier_order_query,
+    get_supplier_order_workflow,
 )
-from backend.app.routers.external_procurement import _notify_supplier_resident_sessions
-from backend.app.services import EventStore, ProcurementOrderService, SessionStateService
+from backend.app.modules.procurement.handlers.buyer_order_workflow import (
+    BuyerOrderWorkflow,
+)
+from backend.app.modules.procurement.handlers.external_order_workflow import (
+    ExternalOrderWorkflow,
+)
+from backend.app.modules.procurement.handlers.maintenance_workflow import (
+    ProcurementMaintenanceWorkflow,
+)
+from backend.app.modules.procurement.handlers.supplier_order_query import SupplierOrderQuery
+from backend.app.modules.procurement.handlers.supplier_sessions import (
+    notify_supplier_resident_orders,
+)
+from backend.app.modules.procurement.handlers.supplier_order_workflow import (
+    SupplierOrderWorkflow,
+)
+from backend.app.services import EventStore, SessionStateService
 
 router = APIRouter(prefix="/api/debug/procurement", tags=["debug-procurement"])
 
@@ -94,7 +113,7 @@ async def get_debug_procurement_scenario(scenario: str) -> dict[str, Any]:
 
 @router.post("/quote-task")
 async def create_debug_quote_task(
-    service: Annotated[ProcurementOrderService, Depends(get_procurement_order_service)],
+    external_orders: Annotated[ExternalOrderWorkflow, Depends(get_external_order_workflow)],
     session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
     event_store: Annotated[EventStore, Depends(get_event_store)],
     body: DebugQuoteTaskBody | None = None,
@@ -103,10 +122,10 @@ async def create_debug_quote_task(
     body = body or DebugQuoteTaskBody()
     payload = build_debug_quote_task_payload(body)
     try:
-        result = await service.create_external_procurement_order(payload)
+        result = await external_orders.create_external_procurement_order(payload)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    await _notify_supplier_resident_sessions(
+    await notify_supplier_resident_orders(
         session_state=session_state,
         event_store=event_store,
         assignments=result.get("assignments"),
@@ -123,12 +142,12 @@ async def create_debug_quote_task(
 
 @router.get("/purchase-orders")
 async def list_debug_purchase_orders(
-    service: Annotated[ProcurementOrderService, Depends(get_procurement_order_service)],
+    buyer_workflow: Annotated[BuyerOrderWorkflow, Depends(get_buyer_order_workflow)],
     debugOnly: bool = Query(default=True),
     limit: int = Query(default=20, ge=1, le=100),
 ) -> dict[str, Any]:
     _require_dev()
-    orders = await service.list_purchase_orders()
+    orders = await buyer_workflow.list_purchase_orders()
     if debugOnly:
         orders = [
             item
@@ -142,11 +161,11 @@ async def list_debug_purchase_orders(
 @router.get("/supplier-orders/{supplier_external_id}")
 async def list_debug_supplier_orders(
     supplier_external_id: int,
-    service: Annotated[ProcurementOrderService, Depends(get_procurement_order_service)],
+    supplier_orders: Annotated[SupplierOrderQuery, Depends(get_supplier_order_query)],
     activeOnly: bool = Query(default=True),
 ) -> dict[str, Any]:
     _require_dev()
-    items = await service.list_supplier_orders_for_supplier(
+    items = await supplier_orders.list_supplier_orders_for_supplier(
         supplier_external_id=supplier_external_id,
         active_only=activeOnly,
     )
@@ -182,16 +201,19 @@ async def list_debug_callbacks(
 
 @router.post("/maintenance-tick")
 async def run_debug_maintenance_tick(
-    service: Annotated[ProcurementOrderService, Depends(get_procurement_order_service)],
+    maintenance: Annotated[
+        ProcurementMaintenanceWorkflow,
+        Depends(get_procurement_maintenance_workflow),
+    ],
 ) -> dict[str, int]:
     _require_dev()
-    return await service.run_maintenance_tick(get_settings())
+    return await maintenance.run_maintenance_tick(get_settings())
 
 
 @router.post("/supplier-orders/{order_supplier_id}/quote")
 async def submit_debug_supplier_quote(
     order_supplier_id: str,
-    service: Annotated[ProcurementOrderService, Depends(get_procurement_order_service)],
+    supplier_workflow: Annotated[SupplierOrderWorkflow, Depends(get_supplier_order_workflow)],
     body: DebugSupplierQuoteBody | None = None,
 ) -> dict[str, Any]:
     _require_dev()
@@ -205,7 +227,7 @@ async def submit_debug_supplier_quote(
         }
     )
     try:
-        result = await service.record_supplier_reply(
+        result = await supplier_workflow.record_supplier_reply(
             order_supplier_id=order_supplier_id,
             supplier_external_id=body.supplierExternalId,
             supplier_code=body.supplierCode,
@@ -221,7 +243,7 @@ async def submit_debug_supplier_quote(
 @router.post("/supplier-orders/{order_supplier_id}/accept")
 async def accept_debug_supplier_order(
     order_supplier_id: str,
-    service: Annotated[ProcurementOrderService, Depends(get_procurement_order_service)],
+    supplier_workflow: Annotated[SupplierOrderWorkflow, Depends(get_supplier_order_workflow)],
     body: DebugSupplierAcceptBody | None = None,
 ) -> dict[str, Any]:
     _require_dev()
@@ -233,7 +255,7 @@ async def accept_debug_supplier_order(
         }
     )
     try:
-        result = await service.record_supplier_reply(
+        result = await supplier_workflow.record_supplier_reply(
             order_supplier_id=order_supplier_id,
             supplier_external_id=body.supplierExternalId,
             supplier_code=body.supplierCode,
@@ -249,7 +271,7 @@ async def accept_debug_supplier_order(
 @router.post("/purchase-orders/{order_id}/award")
 async def award_debug_purchase_order(
     order_id: str,
-    service: Annotated[ProcurementOrderService, Depends(get_procurement_order_service)],
+    buyer_workflow: Annotated[BuyerOrderWorkflow, Depends(get_buyer_order_workflow)],
     session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
     event_store: Annotated[EventStore, Depends(get_event_store)],
     body: DebugAwardBody | None = None,
@@ -258,12 +280,12 @@ async def award_debug_purchase_order(
     body = body or DebugAwardBody()
     payload = build_debug_award_payload(order_id=order_id, body=body)
     try:
-        result = await service.award_external_procurement_order(order_id, payload)
+        result = await buyer_workflow.award_external_procurement_order(order_id, payload)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if result is None:
         raise HTTPException(status_code=404, detail="采购订单不存在。")
-    await _notify_supplier_resident_sessions(
+    await notify_supplier_resident_orders(
         session_state=session_state,
         event_store=event_store,
         assignments=result.get("assignments"),

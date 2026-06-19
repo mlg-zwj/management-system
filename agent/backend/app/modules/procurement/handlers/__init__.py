@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from backend.app.modules.procurement.core.dispatcher import ProcurementEventDispatcher
 
-from . import buyer_notifications, erp_callbacks, followup, supplier_sessions, supplier_tasks
+from . import (
+    buyer_notifications,
+    erp_callbacks,
+    followup,
+    supplier_sessions,
+    supplier_tasks,
+    warehouse_notifications,
+)
 
 
 def build_procurement_event_dispatcher() -> ProcurementEventDispatcher:
@@ -37,6 +44,10 @@ def build_procurement_event_dispatcher() -> ProcurementEventDispatcher:
     )
     dispatcher.register("SupplierShipmentRecorded", supplier_tasks.handle_supplier_order_changed)
     dispatcher.register("SupplierShipmentRecorded", followup.handle_supplier_shipment_recorded)
+    dispatcher.register(
+        "SupplierShipmentRecorded",
+        warehouse_notifications.handle_supplier_shipment_recorded,
+    )
     dispatcher.register(
         "SupplierExceptionReported",
         buyer_notifications.handle_supplier_exception_reported,

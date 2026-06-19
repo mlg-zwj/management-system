@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from backend.app.agent.role_profiles import (
@@ -13,7 +13,9 @@ from backend.app.agent.role_profiles import (
     role_state_payload,
 )
 from backend.app.events import StandardEvent
-from backend.app.services import EventStore, SessionSnapshot, SessionStateService
+
+if TYPE_CHECKING:
+    from backend.app.services import EventStore, SessionSnapshot, SessionStateService
 
 ROLE_MESSAGE_LIMIT = 100
 

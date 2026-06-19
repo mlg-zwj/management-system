@@ -13,80 +13,19 @@ import {
   streamSessionEvents,
   updateSessionActiveRole,
 } from "@/lib/api";
+import {
+  shouldOpenPurchaseWorkbenchForSessionState,
+} from "@/modules/procurement/workbench/access";
+import {
+  buildSnapshotEvents,
+  getRecord,
+  mergeSessionStateFromEvent,
+  supplierOrderSessionFromEvent,
+  supplierOrderSessionsFromState,
+} from "@/modules/procurement/session/procurementSessionEvents";
 import { sessionSummaryUpdatedAt } from "@/lib/sessionSummary";
 import { useEventStore, type StandardEvent } from "@/stores/events";
 import { useSessionStore, type SessionStatusPatch } from "@/stores/session";
-
-function getRecordList(value: unknown): Record<string, unknown>[] {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  return value.filter(
-    (item): item is Record<string, unknown> =>
-      Boolean(item) && typeof item === "object" && !Array.isArray(item),
-  );
-}
-
-function eventFromState(
-  type: string,
-  seq: number,
-  sessionId: string,
-  payload: Record<string, unknown>,
-): StandardEvent {
-  return {
-    type,
-    seq,
-    layer: "agent",
-    trace_id: null,
-    session_id: sessionId,
-    error_code: null,
-    payload,
-  };
-}
-
-function buildSnapshotEvents(sessionId: string, state: Record<string, unknown>): StandardEvent[] {
-  // 将旧版状态字段转换为合成事件，让历史会话在真实事件行到达前
-  // 也能渲染连贯时间线。
-  let seq = -10_000;
-  const events: StandardEvent[] = [];
-  for (const message of getRecordList(state.messages)) {
-    const role = message.role === "user" ? "user" : "assistant";
-    events.push(eventFromState(`message.${role}.created`, seq++, sessionId, message));
-  }
-  const workflow = state.procurement_workflow;
-  if (workflow && typeof workflow === "object" && !Array.isArray(workflow)) {
-    const record = workflow as Record<string, unknown>;
-    if (
-      state.status === "procurement_waiting_receive_site" &&
-      record.receiveSiteSelection &&
-      typeof record.receiveSiteSelection === "object"
-    ) {
-      events.push(
-        eventFromState(
-          "workflow.procurement.receive_site_required",
-          seq++,
-          sessionId,
-          record.receiveSiteSelection as Record<string, unknown>,
-        ),
-      );
-    }
-    if (
-      state.status === "procurement_waiting_supplier" &&
-      record.supplierInquiry &&
-      typeof record.supplierInquiry === "object"
-    ) {
-      events.push(
-        eventFromState(
-          "workflow.procurement.supplier_inquiry_sent",
-          seq++,
-          sessionId,
-          record.supplierInquiry as Record<string, unknown>,
-        ),
-      );
-    }
-  }
-  return events;
-}
 
 function mergePersistedAndSnapshotEvents(
   persistedEvents: StandardEvent[],
@@ -107,179 +46,6 @@ function mergePersistedAndSnapshotEvents(
     return !persistedKeys.has(key);
   });
   return [...missingSnapshotEvents, ...persistedEvents].sort((left, right) => left.seq - right.seq);
-}
-
-function getRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
-function approvalStateKeyFromEventType(type: string) {
-  if (type.startsWith("workflow.procurement.purchase_approval.")) {
-    return "purchase_manager_approval";
-  }
-  if (type.startsWith("workflow.procurement.design_order_transfer.")) {
-    return "design_order_transfer";
-  }
-  return "";
-}
-
-function mergeSessionStateFromEvent(current: Record<string, unknown>, event: StandardEvent) {
-  const approvalStateKey = approvalStateKeyFromEventType(event.type);
-  const payload = getRecord(event.payload);
-  if (!payload) {
-    return current;
-  }
-  if (approvalStateKey) {
-    const nextState = getRecord(payload.approvalState) ?? payload;
-    return {
-      ...current,
-      status: typeof nextState.status === "string" ? nextState.status : current.status,
-      [approvalStateKey]: nextState,
-    };
-  }
-  if (event.type === "session.state.patched") {
-    return {
-      ...current,
-      ...payload,
-    };
-  }
-  if (
-    event.type === "workflow.buyer.procurement_intake_received" ||
-    event.type === "workflow.buyer.procurement_task_updated" ||
-    event.type === "workflow.buyer.inquiry_publish_confirmed"
-  ) {
-    const task = getRecord(payload.task);
-    if (!task || typeof task.id !== "string") {
-      return current;
-    }
-    const currentTasks = getRecordList(current.buyer_procurement_tasks);
-    const nextTasks =
-      task.status === "pending_split"
-        ? [task, ...currentTasks.filter((item) => item.id !== task.id)]
-        : currentTasks.filter((item) => item.id !== task.id);
-    return {
-      ...current,
-      status: typeof payload.status === "string" ? payload.status : current.status,
-      buyer_procurement_tasks: nextTasks,
-    };
-  }
-  if (event.type === "workflow.buyer.quote_received") {
-    const notification = getRecord(payload.notification);
-    if (!notification || typeof notification.id !== "string") {
-      return current;
-    }
-    const currentNotifications = getRecordList(current.buyer_quote_notifications);
-    return {
-      ...current,
-      buyer_quote_notifications: [
-        notification,
-        ...currentNotifications.filter((item) => item.id !== notification.id),
-      ],
-    };
-  }
-  if (event.type === "workflow.buyer.supplier_reply_received") {
-    const notification = getRecord(payload.notification);
-    if (!notification || typeof notification.id !== "string") {
-      return current;
-    }
-    const currentNotifications = getRecordList(current.buyer_supplier_reply_notifications);
-    return {
-      ...current,
-      buyer_supplier_reply_notifications: [
-        notification,
-        ...currentNotifications.filter((item) => item.id !== notification.id),
-      ],
-    };
-  }
-  if (event.type === "session.active_role.updated") {
-    return {
-      ...current,
-      ...payload,
-    };
-  }
-  if (event.type === "workflow.role.proactive_message_created") {
-    const roleProfile = getRecord(payload.roleProfile);
-    if (!roleProfile || typeof roleProfile.key !== "string") {
-      return current;
-    }
-    const capabilities = getRecord(roleProfile.capabilities);
-    const allowedSkills = Array.isArray(roleProfile.allowedSkills)
-      ? roleProfile.allowedSkills
-      : current.allowedSkills;
-    const proactiveTopics = Array.isArray(roleProfile.proactiveTopics)
-      ? roleProfile.proactiveTopics
-      : current.proactiveTopics;
-    return {
-      ...current,
-      activeRole: {
-        key: roleProfile.key,
-        label: typeof roleProfile.label === "string" ? roleProfile.label : roleProfile.key,
-        source: "system_proactive",
-        templateVersion:
-          typeof roleProfile.templateVersion === "string"
-            ? roleProfile.templateVersion
-            : undefined,
-      },
-      roleProfile,
-      roleCapabilities: capabilities ?? current.roleCapabilities,
-      allowedSkills,
-      proactiveTopics,
-    };
-  }
-  return current;
-}
-
-function supplierOrderSessionFromEvent(event: StandardEvent) {
-  if (
-    event.type !== "workflow.buyer.supplier_order_session.updated" &&
-    event.type !== "workflow.supplier.order_followup_session.updated"
-  ) {
-    return null;
-  }
-  const payload = getRecord(event.payload);
-  const session = getRecord(payload?.session);
-  if (!session || typeof session.sessionId !== "string") {
-    return null;
-  }
-  return {
-    sessionId: session.sessionId,
-    title: typeof session.title === "string" && session.title.trim() ? session.title : "供应商订单跟单",
-    roleResidentKey:
-      typeof session.roleResidentKey === "string" && session.roleResidentKey.trim()
-        ? session.roleResidentKey
-        : event.type === "workflow.supplier.order_followup_session.updated"
-          ? "supplier"
-          : "purchase_user",
-    conversationKind: "supplier_order" as const,
-    hasUnread: session.hasUnread !== false,
-    updatedAt: typeof session.updatedAt === "string" ? session.updatedAt : null,
-  };
-}
-
-function supplierOrderSessionsFromState(state: Record<string, unknown>) {
-  return getRecordList(state.supplier_order_sessions).flatMap((session) => {
-    if (typeof session.sessionId !== "string") {
-      return [];
-    }
-    return [
-      {
-        sessionId: session.sessionId,
-        title:
-          typeof session.title === "string" && session.title.trim()
-            ? session.title
-            : "采购跟单",
-        roleResidentKey:
-          typeof session.roleResidentKey === "string" && session.roleResidentKey.trim()
-            ? session.roleResidentKey
-            : "supplier",
-        conversationKind: "supplier_order" as const,
-        hasUnread: session.hasUnread !== false,
-        updatedAt: typeof session.updatedAt === "string" ? session.updatedAt : null,
-      },
-    ];
-  });
 }
 
 function deriveSessionStatusPatch(): SessionStatusPatch {
@@ -312,20 +78,6 @@ function sessionBoundRoleKey(state: Record<string, unknown>) {
     normalizedRoleKey(activeRole?.key)
   );
 }
-
-const BUYER_WORKBENCH_ROLE_KEYS = new Set([
-  "purchase_user",
-  "buyer",
-  "purchaser",
-  "purchase_staff",
-  "entrust_purchaser",
-  "entrust_purchase_user",
-  "purchase_manager",
-  "purchase_approver",
-  "purchase_supervisor",
-  "procurement_manager",
-  "entrust_purchase_manager",
-]);
 
 export default function SessionPage() {
   const params = useParams<{ id: string }>();
@@ -519,17 +271,7 @@ export default function SessionPage() {
     return events.filter((event) => event.seq > visibleEventStartSeq);
   }, [events, visibleEventStartSeq]);
   const shouldOpenPurchaseWorkbench = useMemo(() => {
-    const sessionKind = typeof sessionState.sessionKind === "string" ? sessionState.sessionKind : "";
-    const roleResidentKey =
-      typeof sessionState.roleResidentKey === "string"
-        ? sessionState.roleResidentKey
-        : typeof sessionState.roleContextKey === "string"
-          ? sessionState.roleContextKey
-          : "";
-    return (
-      sessionKind.endsWith("_resident") &&
-      BUYER_WORKBENCH_ROLE_KEYS.has(roleResidentKey)
-    );
+    return shouldOpenPurchaseWorkbenchForSessionState(sessionState);
   }, [sessionState]);
 
   return (

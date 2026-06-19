@@ -1,0 +1,375 @@
+"""采购/设计审批会话编排。"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any
+
+from backend.app.core.tracing import new_trace_id
+from backend.app.modules.procurement.adapters import approval_payloads
+from backend.app.services.session_state import SessionSnapshot
+
+DESIGN_MANAGER_APPROVAL_PROFILE = "design_manager_approval"
+PURCHASE_MANAGER_APPROVAL_PROFILE = "purchase_manager_approval"
+
+
+@dataclass(slots=True)
+class ApprovalConversationDependencies:
+    session_state: Any
+    assistant_only: Callable[..., Awaitable[Any]]
+    publish: Callable[..., Awaitable[None]]
+    procurement_token: Callable[[str | None, str | None], str | None]
+    procurement_failure_message: Callable[[Exception], str]
+    approval_context_reader: Callable[[str], Callable[..., Any]]
+    approval_query_runner: Callable[[str], Callable[..., Any]]
+    approval_action_runner: Callable[[str], Callable[..., Any]]
+    approval_state_key: Callable[[str], str]
+    approval_event_prefix: Callable[[str], str]
+    approval_status: Callable[[str, str], str]
+    approval_state: Callable[[SessionSnapshot, str], dict[str, Any]]
+    load_current_approval_todos: Callable[[str, str, str], dict[str, Any]]
+    approval_rows: Callable[[Any], list[dict[str, Any]]]
+    current_approval_rows: Callable[[str, list[dict[str, Any]]], list[dict[str, Any]]]
+    approval_selected_row: Callable[[dict[str, Any], int], dict[str, Any]]
+    approval_permission_message: Callable[[str], str]
+    approval_list_message: Callable[[str, list[dict[str, Any]]], str]
+    approval_detail_widget: Callable[[str, dict[str, Any]], dict[str, Any]]
+    approval_action_interaction: Callable[[str, dict[str, Any], dict[str, Any]], dict[str, Any]]
+    approval_result_message: Callable[[str, dict[str, Any]], str]
+    load_purchase_split_detail: Callable[..., Awaitable[dict[str, Any] | None]]
+    project_purchase_approval_to_buyer_task: Callable[..., Awaitable[dict[str, Any]]]
+    buyer_projection_summary: Callable[[dict[str, Any] | None], dict[str, Any] | None]
+    json_snapshot: Callable[[Any], Any]
+    list_dicts: Callable[[Any], list[dict[str, Any]]]
+    int_or_none: Callable[[Any], int | None]
+    first_non_empty: Callable[..., Any]
+
+
+async def bootstrap_approval_flow(
+    *,
+    snapshot: SessionSnapshot,
+    trace_id: str | None,
+    bearer_token: str | None,
+    profile: str,
+    settings: Any,
+    deps: ApprovalConversationDependencies,
+) -> Any:
+    trace_id = trace_id or new_trace_id()
+    token = deps.procurement_token(bearer_token, settings.procurement_token)
+    if not token:
+        return await deps.assistant_only(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            decision=f"{deps.approval_event_prefix(profile)}.missing_token",
+            assistant_message="读取主管审批待办需要 ERP token，请重新登录 ERP 后再进入审批会话。",
+            status=str(snapshot.state.get("status") or "created"),
+        )
+    context_result = await asyncio.to_thread(
+        deps.approval_context_reader(profile),
+        base_url=settings.procurement_base_url.strip(),
+        token=token,
+        timeout=settings.llm_timeout_seconds,
+    )
+    if context_result.get("canApprove") is not True:
+        return await deps.assistant_only(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            decision=f"{deps.approval_event_prefix(profile)}.permission_denied",
+            assistant_message=deps.approval_permission_message(profile),
+            status=str(snapshot.state.get("status") or "created"),
+        )
+    rows_payload = await asyncio.to_thread(
+        deps.load_current_approval_todos,
+        profile,
+        settings.procurement_base_url.strip(),
+        token,
+    )
+    rows = deps.current_approval_rows(profile, deps.approval_rows(rows_payload))
+    state = {
+        "status": "listed",
+        "profile": profile,
+        "context": context_result.get("context") or {},
+        "rows": rows,
+        "total": len(rows),
+        "updatedAt": datetime.now(timezone.utc).isoformat(),
+    }
+    await deps.session_state.patch_state(
+        str(snapshot.id),
+        {
+            "status": deps.approval_status(profile, "listed"),
+            deps.approval_state_key(profile): state,
+        },
+    )
+    fresh_snapshot = await deps.session_state.get_session(str(snapshot.id))
+    await deps.publish(
+        f"{deps.approval_event_prefix(profile)}.listed",
+        snapshot=fresh_snapshot,
+        trace_id=trace_id,
+        payload=state,
+    )
+    return await deps.assistant_only(
+        snapshot=fresh_snapshot,
+        trace_id=trace_id,
+        decision=f"{deps.approval_event_prefix(profile)}.listed",
+        assistant_message=deps.approval_list_message(profile, rows),
+        status=deps.approval_status(profile, "listed"),
+    )
+
+
+async def open_approval_detail(
+    *,
+    snapshot: SessionSnapshot,
+    payload: dict[str, Any],
+    trace_id: str | None,
+    bearer_token: str | None,
+    profile: str,
+    settings: Any,
+    deps: ApprovalConversationDependencies,
+) -> Any:
+    trace_id = trace_id or new_trace_id()
+    request_id = deps.int_or_none(payload.get("requestId") or payload.get("request_id"))
+    if request_id is None:
+        return await deps.assistant_only(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            decision=f"{deps.approval_event_prefix(profile)}.detail_missing_request",
+            assistant_message="请选择一条包含 requestId 的审批待办后再查看详情。",
+            status=str(snapshot.state.get("status") or deps.approval_status(profile, "listed")),
+        )
+    token = deps.procurement_token(bearer_token, settings.procurement_token)
+    if not token:
+        return await deps.assistant_only(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            decision=f"{deps.approval_event_prefix(profile)}.missing_token",
+            assistant_message="读取审批详情需要 ERP token，请重新登录 ERP 后再试。",
+            status=str(snapshot.state.get("status") or deps.approval_status(profile, "listed")),
+        )
+    detail = await asyncio.to_thread(
+        deps.approval_query_runner(profile),
+        base_url=settings.procurement_base_url.strip(),
+        token=token,
+        query_type="request_detail",
+        request_id=request_id,
+    )
+    current = deps.approval_state(snapshot, profile)
+    selected = {**deps.approval_selected_row(current, request_id), **payload}
+    state = {
+        **current,
+        "status": "detail_loaded",
+        "selectedRequestId": request_id,
+        "selected": selected,
+        "detail": detail,
+        "updatedAt": datetime.now(timezone.utc).isoformat(),
+    }
+    await deps.session_state.patch_state(
+        str(snapshot.id),
+        {
+            "status": deps.approval_status(profile, "detail"),
+            deps.approval_state_key(profile): state,
+        },
+    )
+    fresh_snapshot = await deps.session_state.get_session(str(snapshot.id))
+    await deps.publish(
+        f"{deps.approval_event_prefix(profile)}.detail_loaded",
+        snapshot=fresh_snapshot,
+        trace_id=trace_id,
+        payload=state,
+    )
+    return await deps.assistant_only(
+        snapshot=fresh_snapshot,
+        trace_id=trace_id,
+        decision=f"{deps.approval_event_prefix(profile)}.detail_loaded",
+        assistant_message="",
+        status=deps.approval_status(profile, "detail"),
+        widgets=[deps.approval_detail_widget(profile, detail)],
+        interaction=deps.approval_action_interaction(profile, detail, selected),
+    )
+
+
+async def submit_approval_action(
+    *,
+    snapshot: SessionSnapshot,
+    payload: dict[str, Any],
+    trace_id: str | None,
+    bearer_token: str | None,
+    profile: str,
+    settings: Any,
+    deps: ApprovalConversationDependencies,
+) -> Any:
+    trace_id = trace_id or new_trace_id()
+    action = approval_payloads.approval_action(payload)
+    current_state = deps.approval_state(snapshot, profile)
+    detail = current_state.get("detail") if isinstance(current_state.get("detail"), dict) else {}
+    selected = current_state.get("selected") if isinstance(current_state.get("selected"), dict) else {}
+    request_id = approval_payloads.approval_action_request_id(payload, detail, selected)
+    if request_id is None:
+        return await deps.assistant_only(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            decision=f"{deps.approval_event_prefix(profile)}.action_missing_request",
+            assistant_message="当前没有可提交审批动作的 requestId，请先打开审批详情。",
+            status=str(snapshot.state.get("status") or deps.approval_status(profile, "detail")),
+        )
+    token = deps.procurement_token(bearer_token, settings.procurement_token)
+    if not token:
+        return await deps.assistant_only(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            decision=f"{deps.approval_event_prefix(profile)}.missing_token",
+            assistant_message="提交审批需要 ERP token，请重新登录 ERP 后再试。",
+            status=str(snapshot.state.get("status") or deps.approval_status(profile, "detail")),
+        )
+    scope = approval_payloads.approval_action_task_scope(payload, detail, selected)
+    task_id = scope.get("taskId")
+    source_mode = scope.get("sourceMode")
+    if profile == PURCHASE_MANAGER_APPROVAL_PROFILE and task_id in (None, ""):
+        try:
+            refreshed_detail = await asyncio.to_thread(
+                deps.approval_query_runner(profile),
+                base_url=settings.procurement_base_url.strip(),
+                token=token,
+                query_type="request_detail",
+                request_id=request_id,
+            )
+        except Exception:
+            refreshed_detail = None
+        if isinstance(refreshed_detail, dict):
+            detail = refreshed_detail
+            refreshed_scope = approval_payloads.approval_action_task_scope(
+                {},
+                detail,
+                selected,
+                fallback_source_mode=source_mode,
+            )
+            task_id = refreshed_scope.get("taskId")
+            source_mode = refreshed_scope.get("sourceMode")
+            request_id = approval_payloads.approval_action_request_id(
+                {},
+                detail,
+                selected,
+                fallback=request_id,
+            )
+    idempotency_key = approval_payloads.approval_idempotency_key(
+        payload,
+        profile=profile,
+        request_id=request_id,
+        action=action,
+    )
+    erp_payload = approval_payloads.approval_erp_payload(
+        payload,
+        request_id=request_id,
+        task_id=task_id,
+        source_mode=source_mode,
+        action=action,
+        idempotency_key=idempotency_key,
+    )
+    try:
+        result = await asyncio.to_thread(
+            deps.approval_action_runner(profile),
+            base_url=settings.procurement_base_url.strip(),
+            token=token,
+            action=action,
+            payload=erp_payload,
+        )
+    except Exception as exc:
+        return await deps.assistant_only(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            decision=f"{deps.approval_event_prefix(profile)}.action_failed",
+            assistant_message=deps.procurement_failure_message(exc),
+            status=str(snapshot.state.get("status") or deps.approval_status(profile, "detail")),
+        )
+    success = approval_payloads.approval_success_payload(
+        profile=profile,
+        action=action,
+        request_id=request_id,
+        detail=detail,
+        result=result,
+        selected=selected,
+        idempotency_key=idempotency_key,
+        erp_payload=erp_payload,
+        submitted_at=datetime.now(timezone.utc).isoformat(),
+    )
+    if profile == PURCHASE_MANAGER_APPROVAL_PROFILE and action == "approve":
+        split_detail = await deps.load_purchase_split_detail(
+            base_url=settings.procurement_base_url.strip(),
+            token=token,
+            request_id=request_id,
+        )
+        if isinstance(split_detail, dict):
+            success["splitDetail"] = split_detail
+        buyer_projection = await deps.project_purchase_approval_to_buyer_task(
+            approval=success,
+            trace_id=trace_id,
+        )
+        success["buyerProjection"] = deps.buyer_projection_summary(buyer_projection)
+    try:
+        refreshed_rows_payload = await asyncio.to_thread(
+            deps.load_current_approval_todos,
+            profile,
+            settings.procurement_base_url.strip(),
+            token,
+        )
+    except Exception as exc:
+        fallback_rows = [
+            row
+            for row in deps.list_dicts(current_state.get("rows"))
+            if deps.int_or_none(deps.first_non_empty(row, "requestId", "id")) != request_id
+        ]
+        refreshed_rows_payload = {"rows": fallback_rows, "total": len(fallback_rows)}
+        success["refreshError"] = str(exc)
+    refreshed_rows = deps.current_approval_rows(
+        profile,
+        deps.approval_rows(refreshed_rows_payload),
+    )
+    refreshed_rows = [
+        row
+        for row in refreshed_rows
+        if deps.int_or_none(deps.first_non_empty(row, "requestId", "id")) != request_id
+    ]
+    latest_action_for_state = deps.json_snapshot(
+        {
+            key: value
+            for key, value in success.items()
+            if key not in {"approvalState", "detail"}
+        }
+    )
+    refreshed_state = {
+        **current_state,
+        "status": "listed",
+        "profile": profile,
+        "rows": refreshed_rows,
+        "total": len(refreshed_rows),
+        "selectedRequestId": None,
+        "selected": None,
+        "detail": None,
+        "latestAction": latest_action_for_state,
+        "updatedAt": datetime.now(timezone.utc).isoformat(),
+    }
+    refreshed_state = deps.json_snapshot(refreshed_state)
+    success["approvalState"] = refreshed_state
+    await deps.session_state.patch_state(
+        str(snapshot.id),
+        {
+            "status": deps.approval_status(profile, "listed"),
+            deps.approval_state_key(profile): refreshed_state,
+        },
+    )
+    fresh_snapshot = await deps.session_state.get_session(str(snapshot.id))
+    await deps.publish(
+        f"{deps.approval_event_prefix(profile)}.submitted",
+        snapshot=fresh_snapshot,
+        trace_id=trace_id,
+        payload=success,
+    )
+    return await deps.assistant_only(
+        snapshot=fresh_snapshot,
+        trace_id=trace_id,
+        decision=f"{deps.approval_event_prefix(profile)}.submitted",
+        assistant_message=deps.approval_result_message(profile, success),
+        status=deps.approval_status(profile, "submitted"),
+    )

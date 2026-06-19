@@ -1,0 +1,66 @@
+"""侧边栏会话摘要与角色可见性规则。"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from backend.app.erp_identity import role_resident_profile
+
+
+def sidebar_conversation_kind(state: Mapping[str, Any]) -> str:
+    session_kind = str(state.get("sessionKind") or "")
+    if session_kind.endswith("_resident"):
+        return "todo"
+    if session_kind in {"buyer_supplier_order", "supplier_order_followup", "supplier_order_session"}:
+        return "supplier_order"
+    return "chat"
+
+
+def sidebar_role_key(state: Mapping[str, Any]) -> str | None:
+    role_key = _first_non_empty_str(state, "roleResidentKey", "roleContextKey")
+    return role_key.strip().lower() if role_key else None
+
+
+def sidebar_summary_payload(snapshot: Any) -> dict[str, Any]:
+    state = dict(snapshot.state or {})
+    updated_at = snapshot.updated_at or snapshot.created_at
+    return {
+        "sessionId": str(snapshot.id),
+        "title": snapshot.title or "会话",
+        "roleResidentKey": sidebar_role_key(state),
+        "conversationKind": sidebar_conversation_kind(state),
+        "hasUnread": bool(state.get("hasUnread") or state.get("unread")),
+        "updatedAt": updated_at.isoformat() if updated_at else None,
+    }
+
+
+def sidebar_session_visible_for_role(snapshot: Any, role_key: str) -> bool:
+    state = dict(snapshot.state or {})
+    session_kind = str(state.get("sessionKind") or "")
+    session_role = sidebar_role_key(state)
+    normalized_role = _normalize_role_key(role_key)
+    normalized_session_role = _normalize_role_key(session_role or "")
+    if normalized_role == "supplier":
+        return session_role == "supplier" or session_kind in {
+            "supplier_resident",
+            "supplier_order_followup",
+            "supplier_order_session",
+        }
+    if normalized_role in {"purchase_user", "purchase_manager"}:
+        return normalized_session_role in {"purchase_user", "purchase_manager"} or session_kind == "buyer_supplier_order"
+    return normalized_session_role == normalized_role or session_kind == f"{normalized_role}_resident"
+
+
+def _first_non_empty_str(source: Mapping[str, Any], *keys: str) -> str | None:
+    for key in keys:
+        value = source.get(key)
+        if value is not None and str(value).strip():
+            return str(value).strip()
+    return None
+
+
+def _normalize_role_key(role_key: str) -> str:
+    normalized = str(role_key or "").strip().lower()
+    profile = role_resident_profile(normalized)
+    return profile.key if profile is not None else normalized

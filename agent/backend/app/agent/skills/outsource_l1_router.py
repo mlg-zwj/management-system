@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable, Literal
 
-from backend.app.agent.skills.outsource_actions import (
+from backend.app.modules.outsource.adapters.action_payloads import (
     DECISION_KEYWORDS,
     INQUIRY_KEYWORDS,
     ORDER_NO_RE,

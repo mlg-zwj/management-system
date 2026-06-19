@@ -8,62 +8,10 @@ from typing import Any
 
 import httpx
 
+from backend.app.modules.scheduling.adapters import action_payloads
 from backend.app.workflow.scheduling.client import SchedulingApiClient, SchedulingApiError
 
-SUPPORTED_ACTIONS = {
-    "formal_schedule_part": {
-        "path": "/scheduling/api/order-scheduling/action/",
-        "required_groups": (
-            ("order", "orderNo", "workOrderNo", "gongdan_id", "mo_ref"),
-            ("part", "item", "item_id", "partNo", "partName", "steelMaterial"),
-            ("action", "operation", "scheduleAction"),
-        ),
-    },
-    "formal_schedule_batch": {
-        "path": "/scheduling/api/order-scheduling/batch-action/",
-        "required_groups": (
-            ("orders", "parts", "items", "selectedItems", "selected_parts"),
-            ("action", "operation", "scheduleAction"),
-        ),
-    },
-    "outsource_operation": {
-        "path": "/scheduling/api/machine-schedule/outsource/",
-        "required_groups": (
-            ("order", "orderNo", "workOrderNo", "gongdan_id", "mo_ref"),
-            ("part", "item", "item_id", "partNo", "partName", "steelMaterial"),
-            ("operation", "operationId", "operation_id", "process", "taskId", "task_id"),
-            ("supplier", "supplierId", "supplier_id", "processorId", "processor_id", "vendorId"),
-        ),
-    },
-    "apply_route_adjustment": {
-        "path": "/scheduling/api/route-adjustment/apply/",
-        "required_groups": (
-            ("order", "orderNo", "workOrderNo", "gongdan_id", "mo_ref"),
-            ("part", "item", "item_id", "partNo", "partName", "steelMaterial"),
-            ("operation", "operationId", "operation_id", "process", "taskId", "task_id"),
-            ("targetResource", "target_resource", "resource", "machine", "machine_id"),
-        ),
-    },
-    "move_gantt_item": {
-        "path": "/scheduling/api/gantt/move/",
-        "required_groups": (
-            ("ganttItemId", "gantt_item_id", "taskId", "task_id", "operationId", "operation_id"),
-            ("targetStart", "target_start", "start", "startTime", "start_time"),
-        ),
-    },
-    "create_exception": {
-        "path": "/scheduling/api/exceptions/",
-        "required_groups": (
-            ("machine", "resource", "machineId", "device"),
-        ),
-    },
-    "schedule_urgent_order": {
-        "path": "/scheduling/api/urgent-order/schedule/",
-        "required_groups": (
-            ("order", "orderNo", "workOrderNo", "gongdan_id", "mo_ref"),
-        ),
-    },
-}
+SUPPORTED_ACTIONS = action_payloads.SUPPORTED_ACTIONS
 
 
 def run_scheduling_action_skill(
@@ -263,26 +211,7 @@ def _dispatch_action(
     payload: dict[str, Any],
     idempotency_key: str,
 ) -> dict[str, Any]:
-    clean_payload = {
-        key: value
-        for key, value in payload.items()
-        if key
-        not in {
-            "confirmed",
-            "idempotencyKey",
-            "idempotency_key",
-            "actionType",
-            "autoSelectedOrders",
-            "autoSelectedPart",
-            "batchScope",
-            "batch_scope",
-            "confirmationSource",
-            "query",
-            "selectedValue",
-            "status",
-        }
-        and value not in (None, "")
-    }
+    clean_payload = action_payloads.write_payload(payload)
     if action == "formal_schedule_part":
         return client.run_order_action(clean_payload, idempotency_key=idempotency_key)
     if action == "formal_schedule_batch":
@@ -299,32 +228,7 @@ def _dispatch_action(
 
 
 def _normalize_payload(action: str, payload: dict[str, Any]) -> dict[str, Any]:
-    normalized = dict(payload)
-    if "idempotencyKey" not in normalized and normalized.get("idempotency_key"):
-        normalized["idempotencyKey"] = normalized.get("idempotency_key")
-    if "preplanSessionId" not in normalized:
-        normalized["preplanSessionId"] = (
-            normalized.get("preplan_session_id")
-            or normalized.get("session_id")
-            or normalized.get("sessionId")
-        )
-    if action in {"formal_schedule_part", "formal_schedule_batch"} and "action" not in normalized:
-        normalized["action"] = normalized.get("scheduleAction") or normalized.get("operation") or "run"
-    if action == "apply_route_adjustment":
-        work_id = str(
-            normalized.get("work_id")
-            or normalized.get("workId")
-            or normalized.get("order")
-            or normalized.get("orderNo")
-            or normalized.get("workOrderNo")
-            or normalized.get("gongdan_id")
-            or normalized.get("mo_ref")
-            or ""
-        ).strip()
-        if work_id:
-            normalized["work_id"] = work_id
-            normalized.setdefault("workId", work_id)
-    return normalized
+    return action_payloads.normalize_action_payload(action, payload)
 
 
 def _enrich_formal_schedule_part_payload(
@@ -372,26 +276,7 @@ def _enrich_formal_schedule_batch_payload(
 
 
 def _validate_action_payload(action: str, payload: dict[str, Any]) -> list[dict[str, Any]]:
-    errors: list[dict[str, Any]] = []
-    if payload.get("confirmed") is not True:
-        errors.append(
-            {
-                "step": f"validate.scheduling.{action}",
-                "field": "confirmed",
-                "error": "confirmed=true from a user confirmation is required",
-            }
-        )
-    spec = SUPPORTED_ACTIONS[action]
-    for group in spec["required_groups"]:
-        if not _has_any(payload, group):
-            errors.append(
-                {
-                    "step": f"validate.scheduling.{action}",
-                    "field": "|".join(group),
-                    "error": "business scope field is required",
-                }
-            )
-    return errors
+    return action_payloads.action_validation_errors(action, payload)
 
 
 def _has_any(payload: dict[str, Any], keys: tuple[str, ...]) -> bool:

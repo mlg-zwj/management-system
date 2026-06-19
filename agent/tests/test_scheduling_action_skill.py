@@ -10,6 +10,7 @@ import httpx
 import pytest
 
 from backend.app.agent.service import AgentService
+from backend.app.modules.scheduling.adapters import action_payloads
 from backend.app.services.session_state import SessionSnapshot
 from backend.app.workflow.scheduling.client import SchedulingApiClient
 
@@ -513,10 +514,7 @@ def test_route_adjustment_action_normalizes_order_to_work_id(monkeypatch: Any) -
 
 
 def test_route_adjustment_scope_accepts_work_id_alias() -> None:
-    snapshot = _planner_snapshot()
-    service = AgentService(_FakeSessionState(snapshot), _FakeEventBus())
-
-    missing = service._scheduling_missing_action_scope(
+    missing = action_payloads.missing_action_scope(
         "apply_route_adjustment",
         {
             "work_id": "WO202606110001",

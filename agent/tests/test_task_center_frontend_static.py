@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 FRONTEND_ROOT = Path(__file__).resolve().parents[1] / "frontend" / "src"
@@ -32,27 +33,198 @@ def test_tasks_route_and_sidebar_entry_exist() -> None:
     assert 'pathname === "/tasks"' in sidebar
 
 
+def test_app_sidebar_reuses_procurement_role_access_for_supplier_order_visibility() -> None:
+    sidebar = (FRONTEND_ROOT / "components" / "AppSidebar.tsx").read_text(encoding="utf-8")
+
+    assert "@/modules/procurement/workbench/access" in sidebar
+    assert "isPurchaseWorkbenchRole(roleResidentKey)" in sidebar
+    assert "isPurchaseWorkbenchRole(sessionRole)" in sidebar
+    assert "purchaseConversationRoleKeys" not in sidebar
+
+
+def test_session_conversation_uses_shared_role_profile_capabilities() -> None:
+    conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8",
+    )
+    role_profiles = (FRONTEND_ROOT / "lib" / "roleProfiles.ts").read_text(encoding="utf-8")
+
+    assert 'from "@/lib/roleProfiles"' in conversation
+    assert "roleCapabilities(effectiveRoleResidentKey)" in conversation
+    for marker in (
+        "type RoleCapabilities =",
+        "DEFAULT_ROLE_CAPABILITIES",
+        "ROLE_CAPABILITIES",
+        "SCHEDULING_CONVERSATION_ROLE_KEYS",
+        "OUTSOURCE_CONVERSATION_ROLE_KEYS",
+        "function roleCapabilities(",
+        "function isSchedulingConversationRole(",
+        "function isOutsourceConversationRole(",
+    ):
+        assert marker not in conversation
+
+    assert "const FALLBACK_ROLE_CAPABILITIES" in role_profiles
+    assert "export function roleCapabilities(" in role_profiles
+    assert "export function isSchedulingConversationRole(" in role_profiles
+    assert "export function isOutsourceConversationRole(" in role_profiles
+
+    for role_key in (
+        "purchase_user",
+        "purchase_manager",
+        "entrust_purchaser",
+        "entrust_production_user",
+        "scheduling_planner",
+        "planner",
+    ):
+        assert role_key in role_profiles
+
+
+def test_procurement_session_event_projection_is_shared_by_todo_and_session_pages() -> None:
+    todo_page = (FRONTEND_ROOT / "app" / "todo" / "page.tsx").read_text(encoding="utf-8")
+    session_page = (
+        FRONTEND_ROOT / "app" / "session" / "[id]" / "page.tsx"
+    ).read_text(encoding="utf-8")
+    shared_projection = (
+        FRONTEND_ROOT
+        / "modules"
+        / "procurement"
+        / "session"
+        / "procurementSessionEvents.ts"
+    ).read_text(encoding="utf-8")
+
+    shared_import = "@/modules/procurement/session/procurementSessionEvents"
+    assert shared_import in todo_page
+    assert shared_import in session_page
+    for marker in (
+        "function buildSnapshotEvents(",
+        "function mergeSessionStateFromEvent(",
+        "function supplierOrderSessionFromEvent(",
+        "function supplierOrderSessionsFromState(",
+        "function queueRecordFingerprint(",
+    ):
+        assert marker not in todo_page
+        assert marker not in session_page
+        assert f"export {marker}" in shared_projection
+
+
 def test_default_task_cards_are_registered_by_business_module() -> None:
     registry = (FRONTEND_ROOT / "modules" / "taskCards" / "registerDefaultTaskCards.ts").read_text(
         encoding="utf-8",
     )
+    procurement = (
+        FRONTEND_ROOT
+        / "modules"
+        / "procurement"
+        / "taskCards"
+        / "registerProcurementTaskCards.ts"
+    ).read_text(encoding="utf-8")
+    supplier = (
+        FRONTEND_ROOT
+        / "modules"
+        / "supplier"
+        / "taskCards"
+        / "registerSupplierTaskCards.ts"
+    ).read_text(encoding="utf-8")
+    warehouse = (
+        FRONTEND_ROOT
+        / "modules"
+        / "warehouse"
+        / "taskCards"
+        / "registerWarehouseTaskCards.ts"
+    ).read_text(encoding="utf-8")
+    approval = (
+        FRONTEND_ROOT
+        / "modules"
+        / "approval"
+        / "taskCards"
+        / "registerApprovalTaskCards.ts"
+    ).read_text(encoding="utf-8")
+    quality = (
+        FRONTEND_ROOT
+        / "modules"
+        / "quality"
+        / "taskCards"
+        / "registerQualityTaskCards.ts"
+    ).read_text(encoding="utf-8")
+    outsource = (
+        FRONTEND_ROOT
+        / "modules"
+        / "outsource"
+        / "taskCards"
+        / "registerOutsourceTaskCards.ts"
+    ).read_text(encoding="utf-8")
 
-    assert "ProcurementIntakeTaskCard" in registry
-    assert "SupplierOrderTaskCard" in registry
-    assert "WarehouseTaskCard" in registry
-    assert "ApprovalStepTaskCard" in registry
-    assert "QualityIssueTaskCard" in registry
-    assert "OutsourceExceptionTaskCard" in registry
-    assert 'taskType: "procurement_intake"' in registry
-    assert 'taskType: "supplier_order_response"' in registry
-    assert 'taskType: "warehouse_inbound_confirm"' in registry
-    assert 'taskType: "warehouse_inventory_check"' in registry
-    assert 'taskType: "approval_step"' in registry
-    assert 'taskType: "procurement_exception_approval"' in registry
-    assert 'taskType: "quality_issue"' in registry
-    assert 'taskType: "quality_inspection"' in registry
-    assert 'taskType: "outsource_exception"' in registry
-    assert 'taskType: "outsource_followup"' in registry
+    for marker in (
+        "/ProcurementIntakeTaskCard",
+        "/SupplierOrderTaskCard",
+        "/WarehouseTaskCard",
+        "/ApprovalStepTaskCard",
+        "/QualityIssueTaskCard",
+        "/OutsourceExceptionTaskCard",
+        'taskType: "procurement_intake"',
+        'taskType: "supplier_order_response"',
+        'taskType: "warehouse_inbound_confirm"',
+        'taskType: "warehouse_inventory_check"',
+        'taskType: "approval_step"',
+        'taskType: "procurement_exception_approval"',
+        'taskType: "quality_issue"',
+        'taskType: "quality_inspection"',
+        'taskType: "outsource_exception"',
+        'taskType: "outsource_followup"',
+        "taskCardRegistry.register(",
+    ):
+        assert marker not in registry
+
+    for marker in (
+        "registerProcurementTaskCards",
+        "registerSupplierTaskCards",
+        "registerWarehouseTaskCards",
+        "registerApprovalTaskCards",
+        "registerQualityTaskCards",
+        "registerOutsourceTaskCards",
+        "DEFAULT_TASK_CARD_REGISTRARS",
+    ):
+        assert marker in registry
+
+    assert "ProcurementIntakeTaskCard" in procurement
+    assert 'taskType: "procurement_intake"' in procurement
+    assert "SupplierOrderTaskCard" in supplier
+    assert 'taskType: "supplier_order_response"' in supplier
+    assert "WarehouseTaskCard" in warehouse
+    assert 'taskType: "warehouse_inbound_confirm"' in warehouse
+    assert 'taskType: "warehouse_inventory_check"' in warehouse
+    assert "ApprovalStepTaskCard" in approval
+    assert 'taskType: "approval_step"' in approval
+    assert 'taskType: "procurement_exception_approval"' in approval
+    assert "QualityIssueTaskCard" in quality
+    assert 'taskType: "quality_issue"' in quality
+    assert 'taskType: "quality_inspection"' in quality
+    assert "OutsourceExceptionTaskCard" in outsource
+    assert 'taskType: "outsource_exception"' in outsource
+    assert 'taskType: "outsource_followup"' in outsource
+
+    registration_keys = [
+        (match.group("domain"), match.group("task_type"))
+        for source in (procurement, supplier, warehouse, approval, quality, outsource)
+        for match in re.finditer(
+            r'domain: "(?P<domain>[^"]+)".*?taskType: "(?P<task_type>[^"]+)"',
+            source,
+            flags=re.S,
+        )
+    ]
+    registrations = set(registration_keys)
+    assert len(registration_keys) == len(registrations)
+    assert registrations == {
+        ("procurement", "procurement_intake"),
+        ("procurement", "supplier_order_response"),
+        ("warehouse", "warehouse_inbound_confirm"),
+        ("warehouse", "warehouse_inventory_check"),
+        ("approval", "approval_step"),
+        ("procurement", "procurement_exception_approval"),
+        ("quality", "quality_issue"),
+        ("quality", "quality_inspection"),
+        ("outsource", "outsource_exception"),
+        ("outsource", "outsource_followup"),
+    }
 
 
 def test_task_card_templates_keep_business_cards_out_of_task_center_shell() -> None:
@@ -103,3 +275,67 @@ def test_approval_card_submits_workflow_step_actions() -> None:
     assert "transitionWorkflowStep" in approval_card
     assert 'submit("approved")' in approval_card
     assert 'submit("rejected")' in approval_card
+
+
+def test_production_upload_contract_is_shared_by_entry_and_conversation() -> None:
+    chat_page = (FRONTEND_ROOT / "app" / "chat" / "page.tsx").read_text(encoding="utf-8")
+    conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    contract = (
+        FRONTEND_ROOT
+        / "modules"
+        / "production"
+        / "upload"
+        / "productionUploadTypes.ts"
+    ).read_text(encoding="utf-8")
+
+    for source in (chat_page, conversation):
+        assert "@/modules/production/upload/productionUploadTypes" in source
+        assert "productionUploadValidationMessage(" in source
+        assert 'type ProductionUploadType = "mold_zip" | "cost_sheet";' not in source
+        assert "const PRODUCTION_UPLOAD_TYPES" not in source
+    assert 'export type ProductionUploadType = "mold_zip" | "cost_sheet";' in contract
+    assert "export const PRODUCTION_UPLOAD_TYPES" in contract
+    assert "export function productionUploadValidationMessage" in contract
+
+
+def test_mold_zip_import_controller_is_owned_by_production_hook() -> None:
+    conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    hook = (
+        FRONTEND_ROOT
+        / "modules"
+        / "production"
+        / "session"
+        / "useProductionMoldZipImport.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/modules/production/session/useProductionMoldZipImport" in conversation
+    assert "useProductionMoldZipImport({" in conversation
+    for marker in (
+        "moldZipPollTimerRef",
+        "moldZipProgressAnimationTimerRef",
+        "getProductionMoldZipImportTask",
+        "importProductionMoldZip",
+        "moldZipPollInterval",
+        "moldZipProgressPercent",
+        "normalizeMoldZipProgress(",
+    ):
+        assert marker not in conversation
+
+    assert "export function useProductionMoldZipImport" in hook
+    for marker in (
+        "const pollTimerRef",
+        "const progressAnimationTimerRef",
+        "completionNotifiedRef",
+        "schedulePollRef",
+        "pollTaskRef",
+        "getProductionMoldZipImportTask",
+        "importProductionMoldZip",
+        "moldZipPollInterval",
+        "moldZipProgressPercent",
+        "normalizeMoldZipProgress(",
+    ):
+        assert marker in hook

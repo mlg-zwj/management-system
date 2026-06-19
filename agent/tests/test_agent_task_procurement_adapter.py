@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from backend.app.platform.tasks.adapters.procurement import (
+from backend.app.modules.procurement.adapters.task_projection import (
     buyer_procurement_task_to_agent_task,
     normalize_procurement_task_status,
     supplier_order_to_agent_task,

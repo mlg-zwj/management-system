@@ -8,31 +8,39 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from backend.app.agent.role_profiles import role_profile_for_key, role_state_payload
+from backend.app.agent.role_profiles import role_state_payload
 from backend.app.auth_db.models import AuthUser
 from backend.app.config.settings import get_settings
 from backend.app.dependencies import (
     ErpUserContext,
+    get_agent_task_service,
     get_audit_log_writer,
+    get_buyer_order_workflow,
     get_current_auth_user_optional,
     get_current_erp_user_optional,
     get_effective_user,
     get_event_store,
-    get_procurement_order_service,
     get_session_state_service,
+    get_supplier_order_query,
     require_session_owner,
 )
 from backend.app.erp_identity import (
     RoleResidentProfile,
     role_resident_profile,
     role_resident_title,
-    user_can_access_role_resident,
 )
 from backend.app.events.schemas import StandardEvent
+from backend.app.modules.approval.adapters.role_queue import resident_state_queue_items
+from backend.app.modules.procurement.handlers import role_queue_summary, role_resident_sync
+from backend.app.modules.procurement.handlers.buyer_order_workflow import BuyerOrderWorkflow
+from backend.app.modules.procurement.handlers.supplier_order_query import SupplierOrderQuery
+from backend.app.platform.sessions import role_access as session_role_access
+from backend.app.platform.sessions import sidebar as session_sidebar
+from backend.app.platform.tasks.role_queue import RoleQueueTaskItem
+from backend.app.platform.tasks.service import AgentTaskService
 from backend.app.services import (
     AuditLogWriter,
     EventStore,
-    ProcurementOrderService,
     SessionSnapshot,
     SessionStateService,
 )
@@ -98,6 +106,15 @@ class SidebarSessionSummaryResponse(BaseModel):
     updatedAt: str | None = None
 
 
+def _role_queue_response_item(item: RoleQueueTaskItem) -> RoleQueueItem:
+    return RoleQueueItem(
+        id=item.id,
+        kind=item.kind,
+        title=item.title,
+        subtitle=item.subtitle,
+    )
+
+
 def _session_response(snapshot: SessionSnapshot) -> SessionResponse:
     return SessionResponse(
         session_id=str(snapshot.id),
@@ -109,46 +126,8 @@ def _session_response(snapshot: SessionSnapshot) -> SessionResponse:
     )
 
 
-def _sidebar_conversation_kind(state: dict[str, Any]) -> str:
-    session_kind = str(state.get("sessionKind") or "")
-    if session_kind.endswith("_resident"):
-        return "todo"
-    if session_kind in {"buyer_supplier_order", "supplier_order_followup", "supplier_order_session"}:
-        return "supplier_order"
-    return "chat"
-
-
-def _sidebar_role_key(state: dict[str, Any]) -> str | None:
-    role_key = _first_non_empty_str(state, "roleResidentKey", "roleContextKey")
-    return role_key.strip().lower() if role_key else None
-
-
 def _sidebar_summary(snapshot: SessionSnapshot) -> SidebarSessionSummaryResponse:
-    state = dict(snapshot.state or {})
-    updated_at = snapshot.updated_at or snapshot.created_at
-    return SidebarSessionSummaryResponse(
-        sessionId=str(snapshot.id),
-        title=snapshot.title or "会话",
-        roleResidentKey=_sidebar_role_key(state),
-        conversationKind=_sidebar_conversation_kind(state),
-        hasUnread=bool(state.get("hasUnread") or state.get("unread")),
-        updatedAt=updated_at.isoformat() if updated_at else None,
-    )
-
-
-def _sidebar_session_visible_for_role(snapshot: SessionSnapshot, role_key: str) -> bool:
-    state = dict(snapshot.state or {})
-    session_kind = str(state.get("sessionKind") or "")
-    session_role = _sidebar_role_key(state)
-    if role_key == "supplier":
-        return session_role == "supplier" or session_kind in {
-            "supplier_resident",
-            "supplier_order_followup",
-            "supplier_order_session",
-        }
-    if role_key in {"purchase_user", "purchase_manager"}:
-        return session_role in {"purchase_user", "purchase_manager", "buyer"} or session_kind == "buyer_supplier_order"
-    return session_role == role_key or session_kind == f"{role_key}_resident"
+    return SidebarSessionSummaryResponse(**session_sidebar.sidebar_summary_payload(snapshot))
 
 
 @router.post("", response_model=SessionResponse)
@@ -158,9 +137,9 @@ async def create_session(
     session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
     audit_log: Annotated[AuditLogWriter, Depends(get_audit_log_writer)],
     event_store: Annotated[EventStore, Depends(get_event_store)],
-    procurement_orders: Annotated[
-        ProcurementOrderService,
-        Depends(get_procurement_order_service),
+    supplier_order_query: Annotated[
+        SupplierOrderQuery,
+        Depends(get_supplier_order_query),
     ],
     user: Annotated[Any, Depends(get_effective_user)],
     current_user: Annotated[AuthUser | None, Depends(get_current_auth_user_optional)],
@@ -179,12 +158,12 @@ async def create_session(
         if not body.supplierOrderId:
             raise HTTPException(status_code=400, detail="供应商新建会话前必须选择绑定订单。")
         if erp_user is not None and erp_user.is_supplier:
-            supplier_order = await procurement_orders.get_supplier_order_for_supplier(
+            supplier_order = await supplier_order_query.get_supplier_order_for_supplier(
                 order_supplier_id=body.supplierOrderId,
                 supplier_external_id=erp_user.partner_id_int,
             )
         elif current_user is not None and current_user.role == "supplier":
-            supplier_order = await procurement_orders.get_supplier_order(
+            supplier_order = await supplier_order_query.get_supplier_order(
                 auth_user_id=current_user.id,
                 order_supplier_id=body.supplierOrderId,
             )
@@ -341,9 +320,9 @@ def _first_str(source: Any, key: str) -> str | None:
 @router.get("/supplier-resident", response_model=SessionResponse)
 async def ensure_supplier_resident_session(
     session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
-    procurement_orders: Annotated[
-        ProcurementOrderService,
-        Depends(get_procurement_order_service),
+    supplier_order_query: Annotated[
+        SupplierOrderQuery,
+        Depends(get_supplier_order_query),
     ],
     user: Annotated[Any, Depends(get_effective_user)],
     current_user: Annotated[AuthUser | None, Depends(get_current_auth_user_optional)],
@@ -368,11 +347,13 @@ async def ensure_supplier_resident_session(
     )
     supplier_orders: list[dict[str, Any]] = []
     if erp_user is not None and erp_user.is_supplier:
-        supplier_orders = await procurement_orders.list_supplier_orders_for_supplier(
+        supplier_orders = await supplier_order_query.list_supplier_orders_for_supplier(
             supplier_external_id=erp_user.partner_id_int,
         )
     elif current_user is not None and current_user.role == "supplier":
-        supplier_orders = await procurement_orders.list_supplier_orders(auth_user_id=current_user.id)
+        supplier_orders = await supplier_order_query.list_supplier_orders(
+            auth_user_id=current_user.id
+        )
     snapshot = await _sync_supplier_resident_orders(
         session_state=session_state,
         snapshot=snapshot,
@@ -385,9 +366,9 @@ async def ensure_supplier_resident_session(
 @router.get("/buyer-resident", response_model=SessionResponse)
 async def ensure_buyer_resident_session(
     session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
-    procurement_orders: Annotated[
-        ProcurementOrderService,
-        Depends(get_procurement_order_service),
+    buyer_orders: Annotated[
+        BuyerOrderWorkflow,
+        Depends(get_buyer_order_workflow),
     ],
     user: Annotated[Any, Depends(get_effective_user)],
     current_user: Annotated[AuthUser | None, Depends(get_current_auth_user_optional)],
@@ -407,7 +388,7 @@ async def ensure_buyer_resident_session(
         str(snapshot.id),
         role_state_payload("purchase_user"),
     )
-    purchase_orders = await procurement_orders.list_purchase_orders()
+    purchase_orders = await buyer_orders.list_purchase_orders()
     snapshot = await _sync_buyer_resident_quotes(
         session_state=session_state,
         snapshot=snapshot,
@@ -422,9 +403,14 @@ async def ensure_buyer_resident_session(
 async def get_role_queue_summary(
     role_key: str,
     session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
-    procurement_orders: Annotated[
-        ProcurementOrderService,
-        Depends(get_procurement_order_service),
+    agent_tasks: Annotated[AgentTaskService, Depends(get_agent_task_service)],
+    supplier_order_query: Annotated[
+        SupplierOrderQuery,
+        Depends(get_supplier_order_query),
+    ],
+    buyer_orders: Annotated[
+        BuyerOrderWorkflow,
+        Depends(get_buyer_order_workflow),
     ],
     current_user: Annotated[AuthUser | None, Depends(get_current_auth_user_optional)],
     erp_user: Annotated[ErpUserContext | None, Depends(get_current_erp_user_optional)],
@@ -441,44 +427,34 @@ async def get_role_queue_summary(
     elif not _can_open_role_resident(normalized, current_user, erp_user):
         raise HTTPException(status_code=403, detail="当前 ERP 身份不能查看该角色待办。")
 
-    items: list[RoleQueueItem] = []
-    if normalized == "purchase_user":
-        items.extend(
-            await _purchase_user_queue_items(
-                session_state=session_state,
-                procurement_orders=procurement_orders,
-            )
-        )
-    elif normalized == "purchase_manager":
+    resident_items: list[RoleQueueTaskItem] = []
+    if normalized == "purchase_manager":
         snapshot = await session_state.find_role_resident_session(normalized)
         if snapshot is not None:
-            items.extend(_resident_state_queue_items(normalized, snapshot.state))
-        items.extend(
-            await _purchase_user_queue_items(
-                session_state=session_state,
-                procurement_orders=procurement_orders,
-            )
-        )
-    elif normalized == "supplier":
-        items.extend(
-            await _supplier_queue_items(
-                procurement_orders=procurement_orders,
-                current_user=current_user,
-                erp_user=erp_user,
-            )
-        )
-    else:
+            resident_items.extend(resident_state_queue_items(normalized, snapshot.state))
+    elif normalized not in {"purchase_user", "supplier"}:
         snapshot = await session_state.find_role_resident_session(normalized)
         if snapshot is not None:
-            items.extend(_resident_state_queue_items(normalized, snapshot.state))
+            resident_items.extend(resident_state_queue_items(normalized, snapshot.state))
 
     label = profile.label if profile is not None else normalized
-    return RoleQueueSummaryResponse(
-        roleKey=normalized,
+    summary = await role_queue_summary.build_role_queue_summary(
+        role_key=normalized,
         label=label,
-        pendingCount=len(items),
-        hasPending=bool(items),
-        items=items[:3],
+        initial_items=resident_items,
+        find_role_resident_session=session_state.find_role_resident_session,
+        list_purchase_orders=buyer_orders.list_purchase_orders,
+        supplier_order_query=supplier_order_query,
+        agent_tasks=agent_tasks,
+        current_user=current_user,
+        erp_user=erp_user,
+    )
+    return RoleQueueSummaryResponse(
+        roleKey=summary.role_key,
+        label=summary.label,
+        pendingCount=summary.pending_count,
+        hasPending=summary.has_pending,
+        items=[_role_queue_response_item(item) for item in summary.items[:3]],
     )
 
 
@@ -517,7 +493,7 @@ async def list_sidebar_session_summaries(
         session_id = str(snapshot.id)
         if session_id in seen_session_ids:
             continue
-        if not _sidebar_session_visible_for_role(snapshot, normalized):
+        if not session_sidebar.sidebar_session_visible_for_role(snapshot, normalized):
             continue
         seen_session_ids.add(session_id)
         summaries.append(_sidebar_summary(snapshot))
@@ -528,9 +504,9 @@ async def list_sidebar_session_summaries(
 async def ensure_role_resident_session(
     role_key: str,
     session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
-    procurement_orders: Annotated[
-        ProcurementOrderService,
-        Depends(get_procurement_order_service),
+    buyer_orders: Annotated[
+        BuyerOrderWorkflow,
+        Depends(get_buyer_order_workflow),
     ],
     current_user: Annotated[AuthUser | None, Depends(get_current_auth_user_optional)],
     erp_user: Annotated[ErpUserContext | None, Depends(get_current_erp_user_optional)],
@@ -554,7 +530,7 @@ async def ensure_role_resident_session(
         },
     )
     if normalized == "purchase_user":
-        purchase_orders = await procurement_orders.list_purchase_orders()
+        purchase_orders = await buyer_orders.list_purchase_orders()
         snapshot = await _sync_buyer_resident_quotes(
             session_state=session_state,
             snapshot=snapshot,
@@ -594,228 +570,22 @@ def _role_resident_welcome(
     return f"这里是 {title}。后续{role_focus}会集中投射到这里。"
 
 
-_PURCHASE_MANAGER_EXECUTION_STATE_KEYS = (
-    "buyer_procurement_tasks",
-    "buyer_procurement_task_history",
-    "buyer_quote_notifications",
-    "buyer_supplier_reply_notifications",
-)
-
-
 async def _sync_purchase_manager_execution_state(
     *,
     session_state: SessionStateService,
     snapshot: SessionSnapshot,
 ) -> SessionSnapshot:
-    buyer_snapshot = await session_state.find_role_resident_session("purchase_user")
-    if buyer_snapshot is None:
-        return snapshot
-
-    source_state = dict(buyer_snapshot.state)
-    target_state = dict(snapshot.state)
-    patch: dict[str, Any] = {}
-    for key in _PURCHASE_MANAGER_EXECUTION_STATE_KEYS:
-        if key not in source_state and key not in target_state:
-            continue
-        source_value = source_state.get(key, [])
-        if target_state.get(key) != source_value:
-            patch[key] = source_value
-
-    if not patch:
-        return snapshot
-    return await session_state.patch_state(snapshot.id, patch)
-
-
-async def _purchase_user_queue_items(
-    *,
-    session_state: SessionStateService,
-    procurement_orders: ProcurementOrderService,
-) -> list[RoleQueueItem]:
-    items: list[RoleQueueItem] = []
-    snapshot = await session_state.find_role_resident_session("purchase_user")
-    if snapshot is not None:
-        for task in _list_dict_records(snapshot.state.get("buyer_procurement_tasks")):
-            if _is_visible_buyer_procurement_task(task):
-                title = _first_non_empty_str(task, "requestNo", "orderNo", "title") or "待拆单任务"
-                detail_count = _record_list_len(task.get("details"))
-                items.append(
-                    RoleQueueItem(
-                        id=_first_non_empty_str(task, "id"),
-                        kind="buyer_procurement_task",
-                        title=f"待拆单：{title}",
-                        subtitle=f"{detail_count} 条明细" if detail_count else None,
-                    )
-                )
-
-    purchase_orders = await procurement_orders.list_purchase_orders()
-    for order in purchase_orders:
-        for notification in _buyer_quote_notifications_from_order(order):
-            if not _is_actionable_buyer_quote_notification(notification):
-                continue
-            order_no = _first_non_empty_str(notification, "orderNo", "requestNo") or "当前订单"
-            supplier_name = _first_non_empty_str(notification, "supplierName", "supplierCode") or "供应商"
-            items.append(
-                RoleQueueItem(
-                    id=_first_non_empty_str(notification, "id"),
-                    kind="buyer_quote_notification",
-                    title=f"报价确认：{order_no}",
-                    subtitle=f"{supplier_name} 已提交报价",
-                )
-            )
-    return items
-
-
-async def _supplier_queue_items(
-    *,
-    procurement_orders: ProcurementOrderService,
-    current_user: AuthUser | None,
-    erp_user: ErpUserContext | None,
-) -> list[RoleQueueItem]:
-    supplier_orders: list[dict[str, Any]] = []
-    if erp_user is not None and erp_user.is_supplier:
-        supplier_orders = await procurement_orders.list_supplier_orders_for_supplier(
-            supplier_external_id=erp_user.partner_id_int,
-        )
-    elif current_user is not None and current_user.role == "supplier":
-        supplier_orders = await procurement_orders.list_supplier_orders(auth_user_id=current_user.id)
-
-    items: list[RoleQueueItem] = []
-    for order in supplier_orders:
-        if not _is_actionable_supplier_order(order):
-            continue
-        payload = order.get("payload") if isinstance(order.get("payload"), dict) else {}
-        parent_order = order.get("order") if isinstance(order.get("order"), dict) else {}
-        order_no = (
-            _first_non_empty_str(payload, "orderNo")
-            or _first_non_empty_str(parent_order, "orderNo", "requestNo")
-            or "当前订单"
-        )
-        requires_price = payload.get("requiresPrice") is not False
-        items.append(
-            RoleQueueItem(
-                id=_first_non_empty_str(order, "id"),
-                kind="supplier_order",
-                title=f"{'报价' if requires_price else '接单'}：{order_no}",
-                subtitle=_supplier_order_queue_hint(str(order.get("status") or ""), requires_price),
-            )
-        )
-    return items
-
-
-def _resident_state_queue_items(role_key: str, state: dict[str, Any]) -> list[RoleQueueItem]:
-    if role_key == "purchase_manager":
-        return _approval_queue_items(state.get("purchase_manager_approval"), "采购审批")
-    if role_key == "design_manager":
-        return _approval_queue_items(state.get("design_order_transfer"), "设计审批", design_todo_only=True)
-    return []
-
-
-def _approval_queue_items(value: Any, label: str, *, design_todo_only: bool = False) -> list[RoleQueueItem]:
-    state = value if isinstance(value, dict) else {}
-    rows = _list_dict_records(state.get("rows"))
-    items: list[RoleQueueItem] = []
-    for row in rows:
-        if design_todo_only and not _is_design_approval_queue_row(row):
-            continue
-        request_id = _first_non_empty_str(row, "requestId", "id", "businessId")
-        request_no = _first_non_empty_str(row, "requestNo", "businessNo", "orderNo") or (
-            f"审批 {request_id}" if request_id else "当前审批"
-        )
-        title = _first_non_empty_str(row, "title", "moldCode", "moldNo", "applyUserName")
-        items.append(
-            RoleQueueItem(
-                id=request_id,
-                kind="approval_todo",
-                title=f"{label}：{request_no}",
-                subtitle=title,
-            )
-        )
-    return items
-
-
-def _is_design_approval_queue_row(row: dict[str, Any]) -> bool:
-    can_approve = _bool_or_none(row.get("canDesignApprove", row.get("can_design_approve")))
-    if can_approve is not None:
-        return can_approve
-    approval_status = str(row.get("approvalStatus") or row.get("approval_status") or "").strip().lower()
-    return approval_status in {"design_pending", "pending_design"}
-
-
-def _bool_or_none(value: Any) -> bool | None:
-    if isinstance(value, bool):
-        return value
-    text = str(value or "").strip().lower()
-    if text in {"true", "1", "yes", "y"}:
-        return True
-    if text in {"false", "0", "no", "n"}:
-        return False
-    return None
-
-
-def _list_dict_records(value: Any) -> list[dict[str, Any]]:
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, dict)]
-
-
-def _record_list_len(value: Any) -> int:
-    return len(value) if isinstance(value, list) else 0
-
-
-def _first_non_empty_str(source: Any, *keys: str) -> str | None:
-    if not isinstance(source, dict):
-        return None
-    for key in keys:
-        value = source.get(key)
-        if value is not None and str(value).strip():
-            return str(value).strip()
-    return None
-
-
-def _is_visible_buyer_procurement_task(task: dict[str, Any]) -> bool:
-    if task.get("status") != "pending_split":
-        return False
-    return bool(
-        _first_non_empty_str(
-            task,
-            "requestNo",
-            "orderNo",
-            "externalRequestId",
-            "externalOrderId",
-            "requestKey",
-        )
+    return await role_resident_sync.sync_purchase_manager_execution_state(
+        session_state=session_state,
+        snapshot=snapshot,
     )
-
-
-def _is_actionable_buyer_quote_notification(notification: dict[str, Any]) -> bool:
-    return str(notification.get("status") or "") in {
-        "quote_collecting",
-        "awaiting_backend_order",
-        "quote_expired",
-    }
-
-
-def _is_actionable_supplier_order(order: dict[str, Any]) -> bool:
-    return str(order.get("status") or "") in {"published", "accepted", "exception_reported"}
-
-
-def _supplier_order_queue_hint(status: str, requires_price: bool) -> str:
-    if status == "published":
-        return "请提交报价和交期" if requires_price else "请确认是否接单"
-    if status == "accepted":
-        return "可登记发货或上报异常"
-    if status == "exception_reported":
-        return "异常已上报，关注后续处理"
-    return "待处理"
 
 
 def _is_supplier_actor(
     current_user: AuthUser | None,
     erp_user: ErpUserContext | None,
 ) -> bool:
-    if erp_user is not None:
-        return erp_user.is_supplier
-    return current_user is not None and current_user.role == "supplier"
+    return session_role_access.is_supplier_actor(current_user, erp_user)
 
 
 @router.delete("/{session_id}", response_model=DeleteSessionResponse)
@@ -875,67 +645,12 @@ async def _sync_supplier_resident_orders(
     supplier_orders: list[dict[str, Any]],
     erp_user: ErpUserContext | None,
 ) -> SessionSnapshot:
-    state = dict(snapshot.state)
-    current_orders = [
-        item
-        for item in state.get("supplier_orders", [])
-        if isinstance(item, dict) and item.get("id")
-    ]
-    merged_by_id = {str(item.get("id")): item for item in current_orders}
-    new_orders = []
-    for order in supplier_orders:
-        order_id = str(order.get("id") or "")
-        if not order_id:
-            continue
-        if order_id not in merged_by_id:
-            new_orders.append(order)
-        merged_by_id[order_id] = order
-
-    ordered_ids = [str(item.get("id")) for item in supplier_orders if item.get("id")]
-    next_orders = [merged_by_id[item_id] for item_id in ordered_ids if item_id in merged_by_id]
-
-    active_order_ids = {str(item.get("id")) for item in supplier_orders if item.get("id")}
-    messages = [
-        item
-        for item in state.get("messages", [])
-        if isinstance(item, dict)
-        and (
-            not item.get("supplierOrderId")
-            or str(item.get("supplierOrderId")) in active_order_ids
-        )
-    ]
-    existing_message_order_ids = {
-        str(item.get("supplierOrderId"))
-        for item in messages
-        if item.get("supplierOrderId")
-    }
-    for order in reversed(new_orders):
-        order_id = str(order.get("id") or "")
-        if not order_id or order_id in existing_message_order_ids:
-            continue
-        messages.append(
-            {
-                "role": "assistant",
-                "content": _supplier_resident_order_message(order),
-                "supplierOrderId": order_id,
-            }
-        )
-
-    patch: dict[str, Any] = {
-        "supplier_orders": next_orders[:50],
-        "messages": messages[-80:],
-    }
-    if next_orders:
-        patch["status"] = "supplier_resident_active"
-    elif state.get("status") == "supplier_resident_active":
-        patch["status"] = "supplier_resident_idle"
-    if erp_user is not None and erp_user.partner_id_int is not None:
-        patch["erpPartnerId"] = erp_user.partner_id_int
-        patch["erpPartnerName"] = erp_user.partner_name
-
-    if all(state.get(key) == value for key, value in patch.items()):
-        return snapshot
-    return await session_state.patch_state(snapshot.id, patch)
+    return await role_resident_sync.sync_supplier_resident_orders(
+        session_state=session_state,
+        snapshot=snapshot,
+        supplier_orders=supplier_orders,
+        erp_user=erp_user,
+    )
 
 
 async def _sync_buyer_resident_quotes(
@@ -946,144 +661,20 @@ async def _sync_buyer_resident_quotes(
     buyer_user_id: str,
     include_all: bool,
 ) -> SessionSnapshot:
-    state = dict(snapshot.state)
-    current_notifications = [
-        item
-        for item in state.get("buyer_quote_notifications", [])
-        if isinstance(item, dict) and item.get("id")
-    ]
-    current_ids = {str(item.get("id")) for item in current_notifications}
-    merged_by_id: dict[str, dict[str, Any]] = {}
-    new_notifications: list[dict[str, Any]] = []
-
-    for order in purchase_orders:
-        if not include_all and str(order.get("buyerUserId") or "") != buyer_user_id:
-            continue
-        for notification in _buyer_quote_notifications_from_order(order):
-            if not _is_actionable_buyer_quote_notification(notification):
-                continue
-            notification_id = str(notification.get("id") or "")
-            if not notification_id:
-                continue
-            if notification_id not in current_ids:
-                new_notifications.append(notification)
-            merged_by_id[notification_id] = notification
-
-    ordered_ids = [
-        str(item.get("id"))
-        for item in sorted(
-            merged_by_id.values(),
-            key=lambda item: str(item.get("quotedAt") or item.get("createdAt") or ""),
-            reverse=True,
-        )
-        if item.get("id")
-    ]
-    next_notifications = [
-        merged_by_id[item_id] for item_id in ordered_ids if item_id in merged_by_id
-    ]
-
-    messages = [item for item in state.get("messages", []) if isinstance(item, dict)]
-    existing_message_quote_ids = {
-        str(item.get("buyerQuoteNotificationId"))
-        for item in messages
-        if item.get("buyerQuoteNotificationId")
-    }
-    for notification in reversed(new_notifications):
-        notification_id = str(notification.get("id") or "")
-        if not notification_id or notification_id in existing_message_quote_ids:
-            continue
-        messages.append(
-            {
-                "role": "assistant",
-                "content": _buyer_quote_notification_message(notification),
-                "buyerQuoteNotificationId": notification_id,
-            }
-        )
-
-    patch: dict[str, Any] = {
-        "buyer_quote_notifications": next_notifications[:80],
-        "messages": messages[-100:],
-    }
-    if next_notifications:
-        patch["status"] = "buyer_resident_active"
-    if patch["buyer_quote_notifications"] == state.get(
-        "buyer_quote_notifications"
-    ) and patch["messages"] == state.get("messages"):
-        return snapshot
-    return await session_state.patch_state(snapshot.id, patch)
-
-
-def _buyer_quote_notifications_from_order(order: dict[str, Any]) -> list[dict[str, Any]]:
-    payload = order.get("payload") if isinstance(order.get("payload"), dict) else {}
-    business_stage = order.get("businessStage") or payload.get("businessStage")
-    if business_stage != "quote":
-        return []
-    quote_results = payload.get("quoteResults")
-    if not isinstance(quote_results, list):
-        return []
-    assignments = order.get("assignments")
-    assignment_items = assignments if isinstance(assignments, list) else []
-    assignments_by_id = {
-        str(item.get("id")): item
-        for item in assignment_items
-        if isinstance(item, dict) and item.get("id")
-    }
-    details = payload.get("details")
-    candidate_suppliers = payload.get("candidateSuppliers")
-    notifications = []
-    for quote in quote_results:
-        if not isinstance(quote, dict):
-            continue
-        order_supplier_id = str(quote.get("orderSupplierId") or "")
-        if not order_supplier_id:
-            continue
-        assignment = assignments_by_id.get(order_supplier_id) or {}
-        supplier_name = (
-            quote.get("supplierName")
-            or assignment.get("supplierName")
-            or quote.get("supplierCode")
-            or "供应商"
-        )
-        quoted_at = quote.get("quotedAt") or assignment.get("repliedAt")
-        notifications.append(
-            {
-                "id": f"{order.get('id')}:{order_supplier_id}",
-                "purchaseOrderId": order.get("id"),
-                "orderSupplierId": order_supplier_id,
-                "orderNo": payload.get("orderNo") or order.get("orderNo"),
-                "requestNo": payload.get("requestNo") or order.get("requestNo"),
-                "status": order.get("status"),
-                "supplierCode": quote.get("supplierCode") or assignment.get("supplierCode"),
-                "supplierName": supplier_name,
-                "detailCount": len(details) if isinstance(details, list) else 0,
-                "supplierCount": len(candidate_suppliers)
-                if isinstance(candidate_suppliers, list)
-                else len(assignments) if isinstance(assignments, list) else 0,
-                "quoteCount": len([item for item in quote_results if isinstance(item, dict)]),
-                "quotedAt": quoted_at,
-                "quoteExpiresAt": order.get("quoteExpiresAt") or payload.get("quoteExpiresAt"),
-                "quoteResult": quote,
-                "order": order,
-            }
-        )
-    return notifications
-
-
-def _buyer_quote_notification_message(notification: dict[str, Any]) -> str:
-    supplier_name = notification.get("supplierName") or "供应商"
-    order_no = notification.get("orderNo") or "当前订单"
-    detail_count = notification.get("detailCount") or 0
-    quoted_at = notification.get("quotedAt") or "未返回时间"
-    return f"{supplier_name} 已提交报价：{order_no}，共 {detail_count} 条明细，提交时间 {quoted_at}。"
+    return await role_resident_sync.sync_buyer_resident_quotes(
+        session_state=session_state,
+        snapshot=snapshot,
+        purchase_orders=purchase_orders,
+        buyer_user_id=buyer_user_id,
+        include_all=include_all,
+    )
 
 
 def _is_admin_actor(
     current_user: AuthUser | None,
     erp_user: ErpUserContext | None,
 ) -> bool:
-    if erp_user is not None:
-        return erp_user.is_admin
-    return current_user is not None and current_user.role == "admin"
+    return session_role_access.is_admin_actor(current_user, erp_user)
 
 
 def _can_open_role_resident(
@@ -1091,24 +682,7 @@ def _can_open_role_resident(
     current_user: AuthUser | None,
     erp_user: ErpUserContext | None,
 ) -> bool:
-    profile = role_resident_profile(role_key)
-    normalized_role_key = profile.key if profile is not None else role_key
-    if erp_user is not None:
-        return user_can_access_role_resident(
-            normalized_role_key,
-            role_keys=erp_user.role_keys,
-            permissions=erp_user.permissions,
-            scope_type=erp_user.scope_type,
-            is_admin=erp_user.is_admin,
-            is_supplier=erp_user.is_supplier,
-        )
-    if current_user is None:
-        return False
-    return user_can_access_role_resident(
-        normalized_role_key,
-        is_admin=current_user.role == "admin",
-        current_auth_role=current_user.role,
-    )
+    return session_role_access.can_open_role_resident(role_key, current_user, erp_user)
 
 
 def _active_role_state_patch(
@@ -1120,57 +694,14 @@ def _active_role_state_patch(
     current_user: AuthUser | None,
     erp_user: ErpUserContext | None,
 ) -> dict[str, Any]:
-    raw_role = requested_role.strip().lower()
-    agent_profile = role_profile_for_key(raw_role)
-    resident_profile = role_resident_profile(raw_role)
-    normalized_role = (
-        agent_profile.key
-        if agent_profile is not None
-        else resident_profile.key if resident_profile is not None else raw_role
+    return session_role_access.active_role_state_patch(
+        snapshot=snapshot,
+        requested_role=requested_role,
+        requested_label=requested_label,
+        requested_title=requested_title,
+        current_user=current_user,
+        erp_user=erp_user,
     )
-    if not normalized_role:
-        raise HTTPException(status_code=400, detail="activeRoleKey 不能为空。")
-
-    existing_resident = str(snapshot.state.get("roleResidentKey") or "").strip().lower()
-    if existing_resident and existing_resident != normalized_role:
-        raise HTTPException(status_code=409, detail="角色常驻会话不能切换为其他 activeRole。")
-
-    if not _can_select_active_role(normalized_role, current_user, erp_user):
-        raise HTTPException(status_code=403, detail="当前身份不能切换到该 activeRole。")
-
-    role_label = (
-        requested_label.strip()
-        if isinstance(requested_label, str) and requested_label.strip()
-        else resident_profile.label if resident_profile is not None
-        else agent_profile.label if agent_profile is not None
-        else normalized_role
-    )
-    role_title = (
-        requested_title.strip()
-        if isinstance(requested_title, str) and requested_title.strip()
-        else resident_profile.title if resident_profile is not None
-        else agent_profile.title if agent_profile is not None
-        else f"{role_label}对话"
-    )
-    patch = role_state_payload(normalized_role, source="user_selected")
-    if existing_resident:
-        patch.update(
-            {
-                "roleResidentKey": normalized_role,
-                "roleResidentLabel": role_label,
-                "roleResidentTitle": role_title,
-            }
-        )
-        return patch
-    patch.update(
-        {
-            "agent_profile": normalized_role,
-            "roleContextKey": normalized_role,
-            "roleContextLabel": role_label,
-            "roleContextTitle": role_title,
-        }
-    )
-    return patch
 
 
 def _can_select_active_role(
@@ -1178,50 +709,15 @@ def _can_select_active_role(
     current_user: AuthUser | None,
     erp_user: ErpUserContext | None,
 ) -> bool:
-    if erp_user is not None and erp_user.is_supplier:
-        return role_key == "supplier"
-    return _can_open_role_resident(role_key, current_user, erp_user)
+    return session_role_access.can_select_active_role(role_key, current_user, erp_user)
 
 
 def _role_resident_key_for_auth_user(user: AuthUser) -> str:
-    profile = role_resident_profile(user.role)
-    return profile.key if profile is not None else user.role
+    return session_role_access.role_resident_key_for_auth_user(user)
 
 
 def _is_buyer_actor(
     current_user: AuthUser | None,
     erp_user: ErpUserContext | None,
 ) -> bool:
-    if erp_user is not None:
-        if erp_user.is_admin:
-            return True
-        buyer_role_keys = {
-            "buyer",
-            "purchase_user",
-            "purchase_staff",
-            "entrust_purchaser",
-            "entrust_purchase_user",
-        }
-        if erp_user.role_keys:
-            return bool(set(erp_user.role_keys) & buyer_role_keys)
-        return erp_user.scope_type in {"buyer", "purchase", "procurement"} and not erp_user.is_supplier
-    return current_user is not None and current_user.role in {"admin", "buyer"}
-
-
-def _supplier_resident_order_message(order_assignment: dict[str, Any]) -> str:
-    payload = order_assignment.get("payload")
-    payload = payload if isinstance(payload, dict) else {}
-    order = order_assignment.get("order")
-    order = order if isinstance(order, dict) else {}
-    order_no = _first_str(payload, "orderNo") or _first_str(order, "orderNo") or "当前订单"
-    details = payload.get("details")
-    detail_count = len(details) if isinstance(details, list) else 0
-    if payload.get("requiresPrice") is False:
-        return (
-            f"收到新的下单确认：{order_no}，共 {detail_count} 条明细。"
-            "请在下方订单卡核对订单交期后确认是否接单。"
-        )
-    return (
-        f"收到新的询价：{order_no}，共 {detail_count} 条明细。"
-        "请在下方订单卡提交报价，交期按订单要求执行。"
-    )
+    return session_role_access.is_buyer_actor(current_user, erp_user)

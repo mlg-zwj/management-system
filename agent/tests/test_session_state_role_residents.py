@@ -7,13 +7,15 @@ from typing import Any
 from uuid import uuid4
 
 from backend.app.db.models import AgentSession
-from backend.app.routers.sessions import (
-    _is_actionable_buyer_quote_notification,
-    _is_actionable_supplier_order,
-    _resident_state_queue_items,
-    _sync_buyer_resident_quotes,
-    _sync_purchase_manager_execution_state,
-    _sync_supplier_resident_orders,
+from backend.app.modules.approval.adapters.role_queue import resident_state_queue_items
+from backend.app.modules.procurement.adapters.role_queue import (
+    is_actionable_buyer_quote_notification,
+    is_actionable_supplier_order,
+)
+from backend.app.modules.procurement.handlers.role_resident_sync import (
+    sync_buyer_resident_quotes as _sync_buyer_resident_quotes,
+    sync_purchase_manager_execution_state as _sync_purchase_manager_execution_state,
+    sync_supplier_resident_orders as _sync_supplier_resident_orders,
 )
 from backend.app.services.session_state import SessionStateService
 from backend.app.services.session_state import SessionSnapshot
@@ -226,15 +228,15 @@ def test_find_role_resident_session_returns_existing_shared_session() -> None:
 
 
 def test_role_queue_helpers_only_mark_actionable_items() -> None:
-    assert _is_actionable_buyer_quote_notification({"status": "quote_collecting"})
-    assert not _is_actionable_buyer_quote_notification({"status": "quote_submitted_to_erp"})
-    assert _is_actionable_supplier_order({"status": "published"})
-    assert _is_actionable_supplier_order({"status": "accepted"})
-    assert not _is_actionable_supplier_order({"status": "expired"})
+    assert is_actionable_buyer_quote_notification({"status": "quote_collecting"})
+    assert not is_actionable_buyer_quote_notification({"status": "quote_submitted_to_erp"})
+    assert is_actionable_supplier_order({"status": "published"})
+    assert is_actionable_supplier_order({"status": "accepted"})
+    assert not is_actionable_supplier_order({"status": "expired"})
 
 
 def test_role_queue_reads_existing_approval_inbox_by_role() -> None:
-    items = _resident_state_queue_items(
+    items = resident_state_queue_items(
         "purchase_manager",
         {
             "purchase_manager_approval": {
@@ -353,7 +355,7 @@ def test_buyer_quote_sync_removes_stale_submitted_quote_notification() -> None:
 
 
 def test_role_queue_filters_design_approval_rows_by_actionable_flag() -> None:
-    items = _resident_state_queue_items(
+    items = resident_state_queue_items(
         "design_manager",
         {
             "design_order_transfer": {

@@ -63,12 +63,14 @@ def test_debug_award_payload_uses_default_misumi_supplier() -> None:
     assert payload["selectedSuppliers"][0]["supplierCode"] == "S03.0071"
 
 
-def test_debug_maintenance_tick_delegates_to_service() -> None:
-    class FakeService:
+def test_debug_maintenance_tick_delegates_to_maintenance_workflow() -> None:
+    class FakeMaintenanceWorkflow:
         async def run_maintenance_tick(self, settings: object) -> dict[str, int]:
             assert settings is not None
             return {"followupCreated": 1, "callbacksSent": 2}
 
-    result = asyncio.run(run_debug_maintenance_tick(FakeService()))  # type: ignore[arg-type]
+    result = asyncio.run(
+        run_debug_maintenance_tick(FakeMaintenanceWorkflow())  # type: ignore[arg-type]
+    )
 
     assert result == {"followupCreated": 1, "callbacksSent": 2}

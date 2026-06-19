@@ -124,8 +124,34 @@ class ProcurementMockApi {
       return;
     }
 
+    if (request.method === "GET" && url.pathname.startsWith("/api/sessions/role-resident/")) {
+      const roleKey = decodeURIComponent(url.pathname.split("/").pop() ?? "");
+      this.json(response, this.ensureRoleResidentSession(roleKey));
+      return;
+    }
+
     if (request.method === "GET" && sessionId && url.pathname === `/api/sessions/${sessionId}`) {
       this.json(response, this.sessions.get(sessionId) ?? null, this.sessions.has(sessionId) ? 200 : 404);
+      return;
+    }
+
+    if (request.method === "GET" && url.pathname.startsWith("/api/sessions/sidebar-summaries/")) {
+      const roleKey = decodeURIComponent(url.pathname.split("/").pop() ?? "");
+      this.json(response, this.sidebarSummaries(roleKey));
+      return;
+    }
+
+    if (request.method === "GET" && url.pathname.startsWith("/api/sessions/role-queue/")) {
+      const roleKey = decodeURIComponent(url.pathname.split("/").pop() ?? "");
+      this.json(response, {
+        roleKey,
+        label: roleKey,
+        pendingCount: roleKey.includes("purchase") || roleKey === "buyer" ? 1 : 0,
+        hasPending: roleKey.includes("purchase") || roleKey === "buyer",
+        items: roleKey.includes("purchase") || roleKey === "buyer"
+          ? [{ id: "purchase-staff-task-e2e", kind: "buyer_procurement_task", title: "待拆单：REQ-E2E-STAFF" }]
+          : [],
+      });
       return;
     }
 
@@ -386,6 +412,56 @@ class ProcurementMockApi {
     }
   }
 
+  private sidebarSummaries(roleKey: string) {
+    const normalized = roleKey.trim().toLowerCase();
+    return [...this.sessions.values()]
+      .filter((session) => this.sidebarSessionVisibleForRole(session, normalized))
+      .map((session) => {
+        const state = session.state;
+        return {
+          sessionId: session.session_id,
+          title: session.title || "会话",
+          roleResidentKey: typeof state.roleResidentKey === "string" ? state.roleResidentKey : null,
+          conversationKind: sidebarConversationKind(state),
+          hasUnread: Boolean(state.hasUnread || state.unread),
+          updatedAt: typeof state.updatedAt === "string" ? state.updatedAt : "2026-06-19T12:00:00.000Z",
+        };
+      });
+  }
+
+  private sidebarSessionVisibleForRole(session: SessionFixture, roleKey: string) {
+    const state = session.state;
+    const sessionKind = typeof state.sessionKind === "string" ? state.sessionKind : "";
+    const sessionRole = typeof state.roleResidentKey === "string" ? state.roleResidentKey : "";
+    if (!roleKey) {
+      return true;
+    }
+    if (normalizedPurchaseRole(roleKey) && sessionKind === "buyer_supplier_order") {
+      return true;
+    }
+    if (normalizedPurchaseRole(roleKey) && normalizedPurchaseRole(sessionRole)) {
+      return true;
+    }
+    return sessionRole === roleKey || sessionKind === `${roleKey}_resident`;
+  }
+
+  private ensureRoleResidentSession(roleKey: string) {
+    const normalized = roleKey.trim().toLowerCase();
+    const existing = [...this.sessions.values()].find((session) => {
+      const state = session.state;
+      return state.roleResidentKey === normalized || state.sessionKind === `${normalized}_resident`;
+    });
+    if (existing) {
+      return existing;
+    }
+    const session = sessionFixture(`${normalized}-resident-e2e`, normalized, {
+      sessionKind: `${normalized}_resident`,
+      messages: [],
+    });
+    this.setSession(session);
+    return session;
+  }
+
   private publishList(sessionId: string) {
     const state = this.sessions.get(sessionId)?.state ?? {};
     const profile = approvalProfileForState(state);
@@ -549,6 +625,33 @@ function sessionFixture(sessionId: string, roleResidentKey: string, state: Recor
   };
 }
 
+function sidebarConversationKind(state: Record<string, unknown>) {
+  const sessionKind = typeof state.sessionKind === "string" ? state.sessionKind : "";
+  if (sessionKind.endsWith("_resident")) {
+    return "todo";
+  }
+  if (["buyer_supplier_order", "supplier_order_followup", "supplier_order_session"].includes(sessionKind)) {
+    return "supplier_order";
+  }
+  return "chat";
+}
+
+function normalizedPurchaseRole(roleKey: string) {
+  return [
+    "buyer",
+    "purchase_user",
+    "purchaser",
+    "purchase_staff",
+    "entrust_purchaser",
+    "entrust_purchase_user",
+    "purchase_manager",
+    "purchase_approver",
+    "purchase_supervisor",
+    "procurement_manager",
+    "entrust_purchase_manager",
+  ].includes(roleKey.trim().toLowerCase());
+}
+
 function approvalState(row: Record<string, unknown>) {
   return {
     status: "listed",
@@ -665,6 +768,16 @@ test.describe("ERP 当前状态轻量审批壳", () => {
         ],
       }),
     );
+    const supplierFollowupSession = sessionFixture("buyer-supplier-order-e2e", "purchase_user", {
+      sessionKind: "buyer_supplier_order",
+      roleResidentKey: "purchase_user",
+      hasUnread: true,
+      updatedAt: "2026-06-19T12:05:00.000Z",
+      orderSupplierId: "supplier-assignment-e2e",
+      messages: [{ role: "assistant", content: "供应商A已接单，请跟进交付。" }],
+    });
+    supplierFollowupSession.title = "供应商A跟单";
+    mockApi.setSession(supplierFollowupSession);
     mockApi.setSession(
       sessionFixture("production-planner-e2e", "production_planner", {
         sessionKind: "chat",
@@ -768,10 +881,11 @@ test.describe("ERP 当前状态轻量审批壳", () => {
     expect(mockApi.uploadBodies[0]).toContain("steel");
   });
 
-  test("排产入口上传模具 ZIP 时创建本次新会话，不进入常驻历史对话", async ({ page }) => {
+  test("排产入口上传模具 ZIP 时进入排产常驻会话", async ({ page }) => {
     await page.goto("/chat?embedded=erp&token=e2e-token&roleResident=production_planner&roleLabel=排产人员&roleTitle=排产人员AI对话");
 
-    await expect(page.getByPlaceholder("可直接上传模具 ZIP，也可以输入排产问题...")).toBeVisible();
+    await expect(page.getByLabel("新对话内容")).toHaveAttribute("placeholder", /模具 ZIP.*核算清单/);
+    await expect(page.getByLabel("上传模具 ZIP")).toBeVisible();
 
     const chooserPromise = page.waitForEvent("filechooser");
     await page.getByLabel("上传模具 ZIP").click();
@@ -782,13 +896,9 @@ test.describe("ERP 当前状态轻量审批壳", () => {
       buffer: Buffer.from("e2e-mold-zip"),
     });
 
-    await expect.poll(() => mockApi.moldZipUploadSessionIds).toEqual(["created-chat-e2e"]);
-    await expect(page).toHaveURL(/\/session\/created-chat-e2e\?.*embedded=erp/);
-    expect(mockApi.sessionBodies[0]).toEqual(expect.objectContaining({
-      roleContextKey: "production_planner",
-      roleContextLabel: "排产人员",
-      roleContextTitle: "排产人员AI对话",
-    }));
+    await expect.poll(() => mockApi.moldZipUploadSessionIds).toEqual(["production-planner-e2e"]);
+    await expect(page).toHaveURL(/\/session\/production-planner-e2e\?.*embedded=erp/);
+    expect(mockApi.sessionBodies).toEqual([]);
   });
 
   test("排产人员查询可下达工单后显示候选卡片", async ({ page }) => {
@@ -869,18 +979,15 @@ test.describe("ERP 当前状态轻量审批壳", () => {
     await expect(buyerTaskGroup).toContainText("2个固定分组");
     await expect(buyerTaskGroup).toContainText("4条明细");
     await buyerTaskGroup.getByRole("button", { name: /^明细$/ }).click();
-    const splitDetailTree = buyerTaskGroup.locator(".purchase-workbench-split-detail-tree");
-    await expect(splitDetailTree).toBeVisible();
-    const splitDetailGroups = splitDetailTree.locator(".purchase-workbench-split-detail-group");
-    await expect(splitDetailGroups).toHaveCount(2);
-    await expect(splitDetailTree).toContainText("ERP原始分组");
-    await expect(splitDetailTree).toContainText("requestDetailId");
-    await expect(splitDetailTree).toContainText("materialNo");
-    await expect(splitDetailTree).toContainText("materialName");
-    await expect(splitDetailGroups.filter({ hasText: /模架/ })).toContainText("DIE-01");
-    await expect(splitDetailGroups.filter({ hasText: /模架/ })).toContainText("DIE-02");
-    await expect(splitDetailGroups.filter({ hasText: /零件/ })).toContainText("PU-01");
-    await expect(splitDetailGroups.filter({ hasText: /零件/ })).toContainText("PU-02");
+    const detailContent = buyerTaskGroup.locator(".purchase-workbench-detail-content");
+    await expect(detailContent).toBeVisible();
+    await expect(detailContent.locator(".purchase-workbench-focus")).toContainText("拆单关注");
+    const detailTable = detailContent.locator(".purchase-workbench-detail-table");
+    await expect(detailTable).toBeVisible();
+    await expect(detailTable).toContainText("冲头");
+    await expect(detailTable).toContainText("PU-01");
+    await expect(detailTable).toContainText("未同步规则类别");
+    await expect(detailTable).toContainText("待确认");
     await buyerTaskGroup.getByRole("button", { name: /拆单处理/ }).click();
     const splitCard = buyerTaskGroup.locator(".purchase-workbench-split-card");
     await expect(splitCard).toBeVisible();
@@ -900,6 +1007,18 @@ test.describe("ERP 当前状态轻量审批壳", () => {
     await expect(page.locator(".procurement-toast")).toContainText("拆单已提交");
     await expect(page.locator(".procurement-toast")).toContainText("当前进入步骤：自动询价/供应商报价");
     await expect(page.locator(".buyer-task-card")).toHaveCount(0);
+  });
+
+  test("采购人员别名刷新后预加载供应商跟单会话小蓝点", async ({ page }) => {
+    await gotoRoleSession(page.goto.bind(page), "purchase-staff-e2e", "purchase_staff");
+
+    const followupItem = page.locator(".sidebar-session-item").filter({ hasText: "供应商A跟单" });
+    await expect(followupItem).toBeVisible();
+    await expect(followupItem.locator(".sidebar-session-indicator-dot")).toBeVisible();
+
+    await followupItem.getByRole("link", { name: /供应商A跟单/ }).click();
+    await expect(page).toHaveURL(/\/session\/buyer-supplier-order-e2e/);
+    await expect(followupItem.locator(".sidebar-session-indicator-dot")).toHaveCount(0);
   });
 
   test("采购订单供应商列表按询价、截单和接单阶段收敛", async ({ page }) => {
@@ -1116,6 +1235,7 @@ test.describe("ERP 当前状态轻量审批壳", () => {
     await expect(acceptedStatus).not.toContainText("未中标供应商B");
     await expect(acceptedStatus).toContainText("接单供应商与发货明细");
     await expect(acceptedStatus.getByRole("button", { name: "跟单" })).toHaveCount(1);
+    await expect(acceptedStatus.getByRole("button", { name: "异常上报" })).toHaveCount(1);
     await expect(acceptedOrder.locator(".purchase-workbench-order-delivery")).toContainText("发货件");
     await expect(acceptedOrder.locator(".purchase-workbench-order-delivery")).toContainText("已发");
   });

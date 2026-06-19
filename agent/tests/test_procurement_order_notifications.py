@@ -12,10 +12,17 @@ from backend.app.modules.procurement.core import (
     ProcurementEventContext,
     supplier_order_accepted_event,
 )
+from backend.app.modules.procurement.handlers.buyer_notification_sessions import (
+    buyer_notification_target_user_ids,
+    notify_buyer_supplier_order_for_user,
+)
 from backend.app.modules.procurement.handlers.buyer_notifications import (
     _buyer_supplier_reply_message,
     _buyer_supplier_reply_notification,
     handle_supplier_reply_received,
+)
+from backend.app.modules.procurement.handlers.supplier_followup_notifications import (
+    notify_supplier_followup_request,
 )
 from backend.app.services.session_state import SessionSnapshot
 
@@ -107,6 +114,7 @@ class _FakeSupplierFollowupSessionState:
     def __init__(self, assignment: dict[str, Any]) -> None:
         self.user = SimpleNamespace(id=uuid4())
         self.assignment = assignment
+        self.partner_lookup_ids: list[int] = []
         self.resident = SessionSnapshot(
             id=uuid4(),
             user_id=self.user.id,
@@ -140,6 +148,13 @@ class _FakeSupplierFollowupSessionState:
     async def ensure_supplier_resident_session(self, *, user_id: Any) -> SessionSnapshot:
         assert user_id == self.user.id
         return self.resident
+
+    async def find_supplier_resident_sessions_by_partner_id(
+        self,
+        partner_id: int,
+    ) -> list[SessionSnapshot]:
+        self.partner_lookup_ids.append(partner_id)
+        return [self.resident]
 
     async def ensure_supplier_order_followup_session(
         self,
@@ -263,6 +278,66 @@ def test_supplier_exception_message_includes_reason_and_requested_delivery() -> 
 
 
 @pytest.mark.anyio
+async def test_buyer_notification_target_users_deduplicate_and_fallback_to_role_owner() -> None:
+    session_state = _FakeSessionState()
+
+    assert await buyer_notification_target_user_ids(
+        session_state=session_state,
+        buyer_user_id=session_state.owner.id,
+    ) == [session_state.owner.id]
+    assert await buyer_notification_target_user_ids(
+        session_state=session_state,
+        buyer_user_id="not-a-uuid",
+    ) == [session_state.owner.id]
+
+
+@pytest.mark.anyio
+async def test_buyer_supplier_order_session_notification_is_idempotent() -> None:
+    session_state = _FakeSessionState()
+    event_store = _FakeEventStore()
+    assignment = _accepted_assignment(str(session_state.owner.id))
+    notification = {
+        "id": "notification-1",
+        "eventAt": "2026-06-12T10:00:00+08:00",
+        "orderSupplierId": assignment["id"],
+        "purchaseOrderId": assignment["purchaseOrderId"],
+        "orderNo": "PO-001",
+        "supplierCode": "S-001",
+        "supplierName": "测试供应商",
+    }
+
+    await notify_buyer_supplier_order_for_user(
+        session_state=session_state,
+        event_store=event_store,
+        user_id=session_state.owner.id,
+        assignment=assignment,
+        notification=notification,
+        message_content="供应商已更新订单。",
+    )
+    await notify_buyer_supplier_order_for_user(
+        session_state=session_state,
+        event_store=event_store,
+        user_id=session_state.owner.id,
+        assignment=assignment,
+        notification=notification,
+        message_content="供应商已更新订单。",
+    )
+
+    assert session_state.order_snapshot is not None
+    assert len(session_state.order_snapshot.state["messages"]) == 1
+    assert len(session_state.order_snapshot.state["buyer_supplier_order_notifications"]) == 1
+    assert session_state.order_snapshot.state["unread"] is True
+    assert [event.type for event in event_store.events] == [
+        "message.assistant.created",
+        "workflow.buyer.supplier_order_session.updated",
+        "workflow.buyer.supplier_order_session.updated",
+    ]
+    updated_payload = event_store.events[-1].payload
+    assert updated_payload["session"]["hasUnread"] is True
+    assert updated_payload["session"]["conversationKind"] == "supplier_order"
+
+
+@pytest.mark.anyio
 async def test_buyer_followup_creates_supplier_order_session(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -271,7 +346,7 @@ async def test_buyer_followup_creates_supplier_order_session(
     session_state = _FakeSupplierFollowupSessionState(assignment)
     event_bus = _FakeEventBus()
 
-    class FakeProcurementOrderService:
+    class FakeSupplierOrderQuery:
         def __init__(self, _session_factory: Any) -> None:
             pass
 
@@ -286,9 +361,9 @@ async def test_buyer_followup_creates_supplier_order_session(
             return assignment
 
     monkeypatch.setattr(
-        agent_service_module,
-        "ProcurementOrderService",
-        FakeProcurementOrderService,
+        agent_service_module.supplier_order_query,
+        "SupplierOrderQuery",
+        FakeSupplierOrderQuery,
     )
     service = AgentService(session_state=session_state, event_bus=event_bus)
 
@@ -320,3 +395,98 @@ async def test_buyer_followup_creates_supplier_order_session(
         "workflow.supplier.order_followup_session.updated",
         "workflow.supplier.followup_requested",
     ]
+
+
+@pytest.mark.anyio
+async def test_supplier_followup_handler_is_idempotent() -> None:
+    assignment = _accepted_assignment(str(uuid4()))
+    assignment["supplierAuthUserId"] = str(uuid4())
+    session_state = _FakeSupplierFollowupSessionState(assignment)
+    published: list[Any] = []
+
+    async def get_supplier_order_by_id(
+        *,
+        order_supplier_id: Any,
+        active_only: bool = False,
+    ) -> dict[str, Any] | None:
+        assert str(order_supplier_id) == assignment["id"]
+        assert active_only is True
+        return assignment
+
+    async def publish(event_type: str, **kwargs: Any) -> None:
+        published.append(SimpleNamespace(type=event_type, **kwargs))
+
+    payload = {
+        "orderSupplierId": assignment["id"],
+        "orderNo": "PO-001",
+        "message": "请反馈当前进度。",
+    }
+    result = {"idempotencyKey": "followup:PO-001"}
+
+    await notify_supplier_followup_request(
+        action_payload=payload,
+        result=result,
+        trace_id="trace-1",
+        session_state=session_state,
+        get_supplier_order_by_id=get_supplier_order_by_id,
+        publish=publish,
+    )
+    await notify_supplier_followup_request(
+        action_payload=payload,
+        result=result,
+        trace_id="trace-1",
+        session_state=session_state,
+        get_supplier_order_by_id=get_supplier_order_by_id,
+        publish=publish,
+    )
+
+    assert len(session_state.order_session.state["messages"]) == 1
+    assert len(session_state.resident.state["messages"]) == 1
+    assert [event.type for event in published] == [
+        "message.assistant.created",
+        "message.assistant.created",
+        "workflow.supplier.order_followup_session.updated",
+        "workflow.supplier.followup_requested",
+    ]
+
+
+@pytest.mark.anyio
+async def test_supplier_followup_handler_falls_back_to_partner_resident() -> None:
+    assignment = _accepted_assignment(str(uuid4()))
+    assignment.pop("supplierAuthUserId", None)
+    assignment["payload"] = {
+        "orderNo": "PO-001",
+        "supplier": {"partnerId": "920208"},
+    }
+    session_state = _FakeSupplierFollowupSessionState(assignment)
+    published: list[Any] = []
+
+    async def get_supplier_order_by_id(
+        *,
+        order_supplier_id: Any,
+        active_only: bool = False,
+    ) -> dict[str, Any] | None:
+        assert str(order_supplier_id) == assignment["id"]
+        assert active_only is True
+        return assignment
+
+    async def publish(event_type: str, **kwargs: Any) -> None:
+        published.append(SimpleNamespace(type=event_type, **kwargs))
+
+    await notify_supplier_followup_request(
+        action_payload={
+            "orderSupplierId": assignment["id"],
+            "orderNo": "PO-001",
+            "message": "请反馈当前进度。",
+        },
+        result={"idempotencyKey": "followup:PO-001"},
+        trace_id="trace-1",
+        session_state=session_state,
+        get_supplier_order_by_id=get_supplier_order_by_id,
+        publish=publish,
+    )
+
+    assert session_state.partner_lookup_ids == [920208]
+    assert len(session_state.resident.state["messages"]) == 1
+    assert len(session_state.order_session.state["messages"]) == 1
+    assert published[-1].type == "workflow.supplier.followup_requested"

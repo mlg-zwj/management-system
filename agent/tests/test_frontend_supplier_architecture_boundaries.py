@@ -1,0 +1,139 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+
+AGENT_ROOT = Path(__file__).resolve().parents[1]
+FRONTEND_SRC = AGENT_ROOT / "frontend" / "src"
+
+
+def test_supplier_order_timeline_model_is_owned_by_supplier_module() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    timeline_model = (
+        FRONTEND_SRC / "modules" / "supplier" / "supplierOrderTimelineModel.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/modules/supplier/supplierOrderTimelineModel" in session_conversation
+    assert "@/modules/procurement/" not in timeline_model
+    for marker in [
+        "type SupplierOrderTimelineItem =",
+        "type ConversationTimelineItem =",
+        "function getSupplierOrderSession(",
+        "function getSupplierResidentOrderTimelineItems(",
+        "function buildTimelineItems(",
+        "function supplierExceptionMessageSeq(",
+        "function supplierExceptionTimelineOffset(",
+        "function supplierOrderTimelineOrderNo(",
+    ]:
+        assert marker not in session_conversation
+    for marker in [
+        "export type SupplierOrderTimelineItem =",
+        "export function getSupplierOrderSession(",
+        "export function getSupplierResidentOrderTimelineItems(",
+        "export function buildTimelineItems<",
+        "export function supplierExceptionMessageSeq(",
+        "export function supplierExceptionTimelineOffset(",
+        "export function supplierOrderTimelineOrderNo(",
+    ]:
+        assert marker in timeline_model
+
+
+def test_supplier_inquiry_response_form_is_owned_by_supplier_module() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    supplier_panel = (
+        FRONTEND_SRC / "modules" / "supplier" / "SupplierInquiryResponsePanel.tsx"
+    ).read_text(encoding="utf-8")
+    supplier_model = (
+        FRONTEND_SRC / "modules" / "supplier" / "supplierInquiryModel.ts"
+    ).read_text(encoding="utf-8")
+    supplier_hook = (
+        FRONTEND_SRC / "modules" / "supplier" / "useSupplierInquiryResponse.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/modules/supplier/SupplierInquiryResponsePanel" in session_conversation
+    assert "@/modules/supplier/useSupplierInquiryResponse" in session_conversation
+    assert "function SupplierInquiryResponsePanel" not in session_conversation
+    assert "export function SupplierInquiryResponsePanel" in supplier_panel
+    for marker in [
+        "type SupplierCandidate =",
+        "type SupplierGroupDetail =",
+        "type SupplierPrompt =",
+        "function getSupplierPrompt(",
+        "function latestSupplierPrompt(",
+        "setSupplierForm",
+        "function updateSupplierForm(",
+        "function submitSupplierResponse(",
+    ]:
+        assert marker not in session_conversation
+    for marker in [
+        "export type SupplierCandidate =",
+        "export type SupplierInquiryDetail =",
+        "export type SupplierInquiryPrompt =",
+        "export function latestSupplierPrompt(",
+        "export function initialSupplierResponseForm(",
+        "export function supplierPromptRequiresPrice(",
+    ]:
+        assert marker in supplier_model
+    for marker in [
+        "export function useSupplierInquiryResponse(",
+        "submitProcurementSupplierResponse",
+        "const [form, setForm]",
+        "function updateForm(",
+        "function submit(",
+    ]:
+        assert marker in supplier_hook
+
+
+def test_supplier_order_session_models_are_owned_by_supplier_module() -> None:
+    panel = (
+        FRONTEND_SRC
+        / "modules"
+        / "supplier"
+        / "SupplierOrderSessionPanel.tsx"
+    ).read_text(encoding="utf-8")
+    session_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "supplier"
+        / "supplierOrderSessionModel.ts"
+    ).read_text(encoding="utf-8")
+    shipment_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "supplier"
+        / "supplierOrderShipmentModel.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "./supplierOrderSessionModel" in panel
+    assert "./supplierOrderShipmentModel" in panel
+    assert "@/modules/procurement/" not in session_model
+    assert "@/modules/procurement/" not in shipment_model
+    for marker in [
+        "function detailDisplayRecord(",
+        "function detailColumns(",
+        "function detailTotals(",
+        "function orderTaskHint(",
+        "function existingLinePrices(",
+        "function shipmentSelectionDefaults(",
+        "function shipmentQtyDefaults(",
+        "function shipmentRecordNo(",
+    ]:
+        assert marker not in panel
+    for marker in [
+        "export function detailDisplayRecord(",
+        "export function detailColumns(",
+        "export function detailTotals(",
+        "export function orderTaskHint(",
+        "export function existingLinePrices(",
+    ]:
+        assert marker in session_model
+    for marker in [
+        "export function shipmentSelectionDefaults(",
+        "export function shipmentQtyDefaults(",
+        "export function shipmentRecordNo(",
+    ]:
+        assert marker in shipment_model

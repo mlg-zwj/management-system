@@ -2,13 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from backend.app.platform.tasks.adapters.business import (
-    approval_payload_to_agent_task,
-    normalize_business_task_status,
-    outsource_payload_to_agent_task,
-    quality_payload_to_agent_task,
-    warehouse_payload_to_agent_task,
-)
+from backend.app.modules.approval.adapters.task_projection import approval_payload_to_agent_task
+from backend.app.modules.outsource.adapters.task_projection import outsource_payload_to_agent_task
+from backend.app.modules.quality.adapters.task_projection import quality_payload_to_agent_task
+from backend.app.modules.warehouse.adapters.task_projection import warehouse_payload_to_agent_task
+from backend.app.platform.tasks.projection import normalize_task_status
 from backend.app.platform.tasks.schemas import AgentTaskCreate
 
 
@@ -80,6 +78,17 @@ def test_quality_payload_maps_issue_to_quality_user() -> None:
     assert task.payload["quality"]["severity"] == "high"
 
 
+def test_quality_inspection_pending_status_stays_pending() -> None:
+    task = quality_payload_to_agent_task(
+        {
+            "inspectionNo": "QI-1",
+            "inspectionStatus": "inspection_pending",
+        }
+    )
+
+    assert task.status == "pending"
+
+
 def test_outsource_payload_maps_exception_to_outsource_manager() -> None:
     task = outsource_payload_to_agent_task(
         {
@@ -105,9 +114,9 @@ def test_outsource_payload_maps_exception_to_outsource_manager() -> None:
 
 
 def test_business_status_normalization_covers_common_values() -> None:
-    assert normalize_business_task_status("处理中") == "in_progress"
-    assert normalize_business_task_status("已通过") == "approved"
-    assert normalize_business_task_status("supplier_timeout") == "waiting_external"
-    assert normalize_business_task_status("unknown", default="waiting_external") == (
+    assert normalize_task_status("处理中") == "in_progress"
+    assert normalize_task_status("已通过") == "approved"
+    assert normalize_task_status("supplier_timeout") == "waiting_external"
+    assert normalize_task_status("unknown", default="waiting_external") == (
         "waiting_external"
     )

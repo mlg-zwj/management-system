@@ -19,7 +19,7 @@ from backend.app.auth_db.schema import init_auth_database
 from backend.app.config.settings import get_settings
 from backend.app.core.logging import configure_logging, make_logger
 from backend.app.core.tracing import configure_tracing, new_trace_id
-from backend.app.dependencies import get_procurement_order_service
+from backend.app.dependencies import get_procurement_maintenance_workflow
 from backend.app.errors import AppError
 from backend.app.routers import (
     agent_tasks_router,
@@ -33,6 +33,7 @@ from backend.app.routers import (
     files_router,
     messages_router,
     procurement_orders_router,
+    procurement_supplier_orders_router,
     procurement_router,
     scheduling_router,
     sessions_router,
@@ -64,11 +65,11 @@ async def lifespan(_app: FastAPI):
 
 
 async def _procurement_worker_loop() -> None:
-    service = get_procurement_order_service()
+    maintenance = get_procurement_maintenance_workflow()
     interval = max(settings.procurement_worker_interval_seconds, 5)
     while True:
         try:
-            result = await service.run_maintenance_tick(settings)
+            result = await maintenance.run_maintenance_tick(settings)
             if any(result.values()):
                 logger.info("procurement_worker_tick", **result)
         except Exception:
@@ -97,6 +98,7 @@ app.include_router(files_router)
 app.include_router(messages_router)
 app.include_router(buyer_procurement_tasks_router)
 app.include_router(procurement_orders_router)
+app.include_router(procurement_supplier_orders_router)
 app.include_router(procurement_router)
 app.include_router(scheduling_router)
 app.include_router(sessions_router)

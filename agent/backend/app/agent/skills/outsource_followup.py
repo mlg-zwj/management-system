@@ -7,10 +7,12 @@ from typing import Any
 import httpx
 
 from backend.app.agent.skills.outsource_actions import (
+    run_outsource_action_skill,
+)
+from backend.app.modules.outsource.adapters.action_payloads import (
     ORDER_NO_RE,
     PROJECT_NO_RE,
     build_outsource_action_payload,
-    run_outsource_action_skill,
 )
 from backend.app.agent.skills.outsource_query import (
     _error_result,

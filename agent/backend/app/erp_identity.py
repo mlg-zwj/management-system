@@ -174,6 +174,13 @@ ROLE_RESIDENT_PROFILE_BY_KEY = {profile.key: profile for profile in ROLE_RESIDEN
 ROLE_RESIDENT_ALIASES = {
     "buyer": "purchase_user",
     "purchaser": "purchase_user",
+    "purchase_staff": "purchase_user",
+    "entrust_purchaser": "purchase_user",
+    "entrust_purchase_user": "purchase_user",
+    "purchase_approver": "purchase_manager",
+    "purchase_supervisor": "purchase_manager",
+    "procurement_manager": "purchase_manager",
+    "entrust_purchase_manager": "purchase_manager",
     "design_approver": "design_manager",
     "warehouse": "warehouse_user",
     "warehouse-user": "warehouse_user",

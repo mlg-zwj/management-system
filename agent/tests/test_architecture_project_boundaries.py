@@ -1,0 +1,423 @@
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+
+AGENT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = AGENT_ROOT.parent
+BACKEND_APP = AGENT_ROOT / "backend" / "app"
+FRONTEND_SRC = AGENT_ROOT / "frontend" / "src"
+DEVELOPER_DOCS = PROJECT_ROOT / "docs" / "开发者"
+
+
+def test_developer_docs_are_indexed_and_cover_current_targets() -> None:
+    required_files = [
+        "README.md",
+        "2026-06-18_最终目标与阶段验收路线.md",
+        "2026-06-18_多人并行开发规则.md",
+        "2026-06-18_大文件迁移与事件化协作计划.md",
+        "2026-06-18_模块分工与Ownership.md",
+        "2026-06-18_任务与Workflow开发模板.md",
+    ]
+
+    for file_name in required_files:
+        assert (DEVELOPER_DOCS / file_name).exists(), file_name
+
+    docs_index = (PROJECT_ROOT / "docs" / "README.md").read_text(encoding="utf-8")
+    docs_rules = (PROJECT_ROOT / "docs" / "2026-06-18_文档结构与维护流程.md").read_text(
+        encoding="utf-8"
+    )
+    roadmap = (DEVELOPER_DOCS / "2026-06-18_最终目标与阶段验收路线.md").read_text(
+        encoding="utf-8"
+    )
+
+    assert "开发者/README.md" in docs_index
+    assert "docs/开发者/" in docs_index
+    assert "开发者/" in docs_rules
+    assert "旧能力完整运行" in roadmap
+    assert "多人员并行开发" in roadmap
+
+
+def test_controlled_files_are_declared_in_developer_rules() -> None:
+    rules = (DEVELOPER_DOCS / "2026-06-18_多人并行开发规则.md").read_text(
+        encoding="utf-8"
+    )
+
+    controlled_files = [
+        "agent/frontend/src/components/SessionConversation.tsx",
+        "agent/frontend/src/components/TaskCenter.tsx",
+        "agent/backend/app/agent/service.py",
+        "agent/backend/app/services/procurement_orders.py",
+        "agent/backend/app/services/buyer_procurement_tasks.py",
+        "agent/backend/app/routers/procurement_orders.py",
+        "agent/backend/app/routers/procurement_supplier_orders.py",
+    ]
+    for file_name in controlled_files:
+        assert file_name in rules
+
+
+def test_task_center_shell_does_not_import_business_module_cards_directly() -> None:
+    task_center = (FRONTEND_SRC / "components" / "TaskCenter.tsx").read_text(
+        encoding="utf-8"
+    )
+
+    direct_business_imports = [
+        "@/modules/procurement/",
+        "@/modules/supplier/",
+        "@/modules/warehouse/",
+        "@/modules/approval/",
+        "@/modules/outsource/",
+        "@/modules/quality/",
+    ]
+    for import_path in direct_business_imports:
+        assert import_path not in task_center
+    assert "@/modules/taskCards/registerDefaultTaskCards" in task_center
+
+
+def test_frontend_business_modules_do_not_cross_import_each_other() -> None:
+    modules_root = FRONTEND_SRC / "modules"
+    business_modules = {
+        path.name
+        for path in modules_root.iterdir()
+        if path.is_dir() and path.name not in {"platform", "taskCards"}
+    }
+    import_pattern = re.compile(r"@/modules/([A-Za-z0-9_-]+)/")
+
+    for module_dir in modules_root.iterdir():
+        if not module_dir.is_dir() or module_dir.name in {"platform", "taskCards"}:
+            continue
+        for source_file in module_dir.rglob("*"):
+            if source_file.suffix not in {".ts", ".tsx"}:
+                continue
+            content = source_file.read_text(encoding="utf-8")
+            imported_modules = set(import_pattern.findall(content))
+            illegal_imports = sorted(
+                item
+                for item in imported_modules
+                if item in business_modules and item != module_dir.name
+            )
+            assert illegal_imports == [], f"{source_file} imports {illegal_imports}"
+
+
+def test_frontend_platform_conversation_does_not_import_business_modules() -> None:
+    platform_conversation = FRONTEND_SRC / "modules" / "platform" / "conversation"
+    forbidden_imports = [
+        "@/modules/procurement/",
+        "@/modules/scheduling/",
+        "@/modules/account/",
+        "@/modules/outsource/",
+        "@/modules/production/",
+        "@/modules/supplier/",
+        "confirmProcurementDesignImport",
+        "submitProcurementApprovalAction",
+        "submitAccountPermissionApply",
+        "runSchedulingPreplan",
+        "submitSchedulingInteraction",
+    ]
+
+    for source_file in platform_conversation.rglob("*"):
+        if source_file.suffix not in {".ts", ".tsx"}:
+            continue
+        content = source_file.read_text(encoding="utf-8")
+        for marker in forbidden_imports:
+            assert marker not in content, source_file
+
+
+def test_frontend_interaction_router_does_not_own_business_action_types() -> None:
+    interaction_router = (
+        FRONTEND_SRC / "modules" / "platform" / "conversation" / "interactionRouter.ts"
+    ).read_text(encoding="utf-8")
+
+    business_action_markers = [
+        "warehouse.query",
+        "embedded.preplan",
+        "embedded.outsource",
+        "scheduling.",
+        "management.exception_report",
+        "management.mold_outsource",
+        "procurement.",
+        "account.permission",
+    ]
+    for marker in business_action_markers:
+        assert marker not in interaction_router
+
+
+def test_session_conversation_delegates_interaction_requests_to_domain_modules() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+
+    for marker in [
+        "confirmProcurementDesignImport",
+        "submitProcurementApprovalAction",
+        "submitAccountPermissionApply",
+        "runSchedulingPreplan",
+        "submitSchedulingInteraction(sessionId",
+        "launchManagementMoldOutsource",
+        "listManagementMolds",
+        "function hasRecentMoldOutsourcePrompt",
+        "function isBareMoldNoText",
+        "function hasRecentMoldWholeOutsourceContext",
+    ]:
+        assert marker not in session_conversation
+    for marker in [
+        "@/modules/platform/conversation/interactionRouter",
+        "@/modules/procurement/conversationInteractionActions",
+        "@/modules/account/permissionInteractionActions",
+        "@/modules/scheduling/interactionActions",
+        "submitConversationInteraction(submission,",
+        "resolveStandardInteractionRequest",
+    ]:
+        assert marker in session_conversation
+
+
+def test_backend_business_modules_do_not_import_services_barrel() -> None:
+    modules_root = AGENT_ROOT / "backend" / "app" / "modules"
+    direct_services_import = re.compile(r"(^|\n)\s*import\s+backend\.app\.services(\s|$|,|#)")
+
+    for source_file in modules_root.rglob("*.py"):
+        content = source_file.read_text(encoding="utf-8")
+        assert "from backend.app.services import" not in content, source_file
+        assert direct_services_import.search(content) is None, source_file
+
+
+def test_workflow_platform_service_delegates_access_state_and_task_projection() -> None:
+    service = (BACKEND_APP / "platform" / "workflows" / "service.py").read_text(
+        encoding="utf-8"
+    )
+    access = (BACKEND_APP / "platform" / "workflows" / "access.py").read_text(
+        encoding="utf-8"
+    )
+    state = (BACKEND_APP / "platform" / "workflows" / "state.py").read_text(
+        encoding="utf-8"
+    )
+    task_projection = (
+        BACKEND_APP / "platform" / "workflows" / "task_projection.py"
+    ).read_text(encoding="utf-8")
+
+    assert "from backend.app.platform.workflows import access as workflow_access" in service
+    assert "from backend.app.platform.workflows import state as workflow_state" in service
+    assert (
+        "from backend.app.platform.workflows import task_projection as workflow_task_projection"
+        in service
+    )
+    assert "AgentTaskCreate" not in service
+    assert "AgentTaskCreate" in task_projection
+    for marker in (
+        "def _task_from_workflow_step(",
+        "def _workflow_step_title(",
+        "def _task_status_from_workflow_status(",
+        "def _apply_step_transition(",
+        "def _derive_instance_status(",
+    ):
+        assert marker not in service
+
+    for marker in (
+        "def workflow_visibility_clause(",
+        "def can_view_instance(",
+        "def can_transition_step(",
+    ):
+        assert marker in access
+    for marker in (
+        "def instance_from_create(",
+        "def step_from_create(",
+        "def apply_step_transition(",
+        "def apply_instance_transition(",
+        "def derive_instance_status(",
+    ):
+        assert marker in state
+    for marker in (
+        "def project_steps_to_tasks(",
+        "def task_from_workflow_step(",
+        "def task_status_from_workflow_status(",
+    ):
+        assert marker in task_projection
+    for source in (access, state, task_projection):
+        assert "backend.app.platform.workflows.service" not in source
+
+
+def test_task_platform_keeps_business_projection_in_domain_modules() -> None:
+    platform_tasks = BACKEND_APP / "platform" / "tasks"
+    platform_adapter_sources = [
+        source_file.read_text(encoding="utf-8")
+        for source_file in (platform_tasks / "adapters").rglob("*.py")
+    ]
+    platform_projection = (platform_tasks / "projection.py").read_text(encoding="utf-8")
+    domain_projection_files = [
+        BACKEND_APP / "modules" / "procurement" / "adapters" / "task_projection.py",
+        BACKEND_APP / "modules" / "warehouse" / "adapters" / "task_projection.py",
+        BACKEND_APP / "modules" / "approval" / "adapters" / "task_projection.py",
+        BACKEND_APP / "modules" / "quality" / "adapters" / "task_projection.py",
+        BACKEND_APP / "modules" / "outsource" / "adapters" / "task_projection.py",
+    ]
+    domain_sources = [path.read_text(encoding="utf-8") for path in domain_projection_files]
+
+    for marker in (
+        "warehouse_payload_to_agent_task",
+        "approval_payload_to_agent_task",
+        "quality_payload_to_agent_task",
+        "outsource_payload_to_agent_task",
+        "buyer_procurement_task_to_agent_task",
+        "supplier_order_to_agent_task",
+    ):
+        assert marker not in platform_projection
+        for source in platform_adapter_sources:
+            assert marker not in source
+        assert any(marker in source for source in domain_sources), marker
+
+    assert "def payload_to_agent_task(" in platform_projection
+    assert "def normalize_task_status(" in platform_projection
+    for source in platform_adapter_sources + [platform_projection]:
+        assert "backend.app.modules." not in source
+
+
+def test_task_platform_keeps_business_role_queue_in_domain_modules() -> None:
+    platform_role_queue = (
+        BACKEND_APP / "platform" / "tasks" / "role_queue.py"
+    ).read_text(encoding="utf-8")
+    procurement_role_queue = (
+        BACKEND_APP / "modules" / "procurement" / "adapters" / "role_queue.py"
+    ).read_text(encoding="utf-8")
+    approval_role_queue = (
+        BACKEND_APP / "modules" / "approval" / "adapters" / "role_queue.py"
+    ).read_text(encoding="utf-8")
+
+    for marker in (
+        "purchase_user_queue_items",
+        "supplier_queue_items",
+        "buyer_quote_notifications_from_order",
+        "is_actionable_supplier_order",
+        "procurement_intake",
+        "supplier_order_response",
+        "quote_collecting",
+        "pending_split",
+        "requestKey",
+        "orderSupplierId",
+    ):
+        assert marker not in platform_role_queue
+        assert marker in procurement_role_queue, marker
+
+    for marker in (
+        "resident_state_queue_items",
+        "approval_queue_items",
+        "purchase_manager_approval",
+        "design_order_transfer",
+        "design_pending",
+    ):
+        assert marker not in platform_role_queue
+        assert marker in approval_role_queue, marker
+
+
+def test_sessions_router_delegates_procurement_resident_sync_to_domain_handler() -> None:
+    sessions_router = (BACKEND_APP / "routers" / "sessions.py").read_text(
+        encoding="utf-8"
+    )
+    handler = (
+        BACKEND_APP / "modules" / "procurement" / "handlers" / "role_resident_sync.py"
+    ).read_text(encoding="utf-8")
+
+    for marker in (
+        "role_resident_sync.sync_purchase_manager_execution_state(",
+        "role_resident_sync.sync_supplier_resident_orders(",
+        "role_resident_sync.sync_buyer_resident_quotes(",
+    ):
+        assert marker in sessions_router
+
+    for marker in (
+        "PURCHASE_MANAGER_EXECUTION_STATE_KEYS",
+        "def buyer_quote_notification_message(",
+        "def supplier_resident_order_message(",
+        "buyer_quote_notifications_from_order(",
+        "is_actionable_buyer_quote_notification(",
+    ):
+        assert marker not in sessions_router
+        assert marker in handler, marker
+
+
+def test_sessions_router_delegates_sidebar_projection_to_platform_module() -> None:
+    sessions_router = (BACKEND_APP / "routers" / "sessions.py").read_text(
+        encoding="utf-8"
+    )
+    sidebar = (BACKEND_APP / "platform" / "sessions" / "sidebar.py").read_text(
+        encoding="utf-8"
+    )
+
+    assert "from backend.app.platform.sessions import sidebar as session_sidebar" in sessions_router
+    assert "session_sidebar.sidebar_summary_payload(snapshot)" in sessions_router
+    assert "session_sidebar.sidebar_session_visible_for_role(snapshot, normalized)" in sessions_router
+    for marker in (
+        "def _sidebar_conversation_kind(",
+        "def _sidebar_role_key(",
+        "def _sidebar_session_visible_for_role(",
+    ):
+        assert marker not in sessions_router
+    for marker in (
+        "def sidebar_conversation_kind(",
+        "def sidebar_role_key(",
+        "def sidebar_session_visible_for_role(",
+        "supplier_order_followup",
+        "buyer_supplier_order",
+    ):
+        assert marker in sidebar, marker
+
+
+def test_sessions_router_delegates_role_access_to_platform_module() -> None:
+    sessions_router = (BACKEND_APP / "routers" / "sessions.py").read_text(
+        encoding="utf-8"
+    )
+    role_access = (BACKEND_APP / "platform" / "sessions" / "role_access.py").read_text(
+        encoding="utf-8"
+    )
+
+    for marker in (
+        "session_role_access.can_open_role_resident(",
+        "session_role_access.active_role_state_patch(",
+        "session_role_access.is_buyer_actor(",
+        "session_role_access.is_supplier_actor(",
+    ):
+        assert marker in sessions_router
+
+    for marker in (
+        "def can_open_role_resident(",
+        "def active_role_state_patch(",
+        "def is_buyer_actor(",
+        "def can_select_active_role(",
+        "BUYER_ROLE_KEYS",
+        "role_profile_for_key(",
+        "user_can_access_role_resident(",
+        "角色常驻会话不能切换为其他 activeRole",
+    ):
+        assert marker not in sessions_router
+        assert marker in role_access, marker
+
+
+def test_session_conversation_erp_bridge_uses_platform_module() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    bridge = (
+        FRONTEND_SRC / "modules" / "platform" / "conversation" / "erpBridge.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/modules/platform/conversation/erpBridge" in session_conversation
+    assert "requestErpNavigation(action)" in session_conversation
+    assert "requestSchedulingView(values)" in session_conversation
+    for marker in [
+        "window.parent.postMessage",
+        'type: "agent.erpNavigate"',
+        'type: "agent.schedulingViewRequest"',
+        "function normalizeOutsourceRoutePath(",
+        "function buildOutsourceNavigateFromPrompt(",
+        "const MATERIAL_SHIP_KEYWORDS",
+        "const OUTSOURCE_IN_CHAT_KEYWORDS",
+    ]:
+        assert marker not in session_conversation
+        assert marker in bridge
+    for marker in [
+        "export const ERP_PAGE_OPEN_ACTION",
+        "export function requestErpNavigation(",
+        "export function requestSchedulingView(",
+        "export function deriveErpNavigateFromSuggestedAction(",
+    ]:
+        assert marker in bridge

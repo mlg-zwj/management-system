@@ -52,19 +52,19 @@ import {
 import { sessionSummaryUpdatedAt } from "@/lib/sessionSummary";
 import { createSessionTitle } from "@/lib/settingsBehavior";
 import { useLocalSettings } from "@/lib/useLocalSettings";
+import {
+  PRODUCTION_UPLOAD_TYPES,
+  productionUploadAccept,
+  productionUploadActionLabel,
+  productionUploadValidationMessage,
+  type ProductionUploadType,
+} from "@/modules/production/upload/productionUploadTypes";
 import { useSessionStore } from "@/stores/session";
 
 const DESIGN_UPLOAD_SHEET_TYPES: Array<{ value: DesignUploadSheetType; label: string }> = [
   { value: "hardware", label: "五金" },
   { value: "steel", label: "钢料" },
   { value: "mold_repair", label: "修模改模" },
-];
-
-type ProductionUploadType = "mold_zip" | "cost_sheet";
-
-const PRODUCTION_UPLOAD_TYPES: Array<{ value: ProductionUploadType; label: string }> = [
-  { value: "mold_zip", label: "模具 ZIP" },
-  { value: "cost_sheet", label: "核算清单" },
 ];
 
 function designUploadSheetTypeLabel(value: DesignUploadSheetType) {
@@ -85,14 +85,6 @@ function designUploadAccept(value: DesignUploadSheetType) {
 
 function designUploadSheetTypeForFile(file: File | null, fallback: DesignUploadSheetType) {
   return file?.name.toLowerCase().endsWith(".dxf") ? "mold_repair" : fallback;
-}
-
-function productionUploadActionLabel(value: ProductionUploadType) {
-  return value === "cost_sheet" ? "上传核算清单" : "上传模具 ZIP";
-}
-
-function productionUploadAccept(value: ProductionUploadType) {
-  return value === "cost_sheet" ? ".xlsx,.xls" : ".zip,application/zip,application/x-zip-compressed";
 }
 
 function localRoleResident(
@@ -828,17 +820,9 @@ export default function ChatPage() {
       setStatus("当前角色不支持上传排产附件。");
       return;
     }
-    const normalizedName = file.name.toLowerCase();
-    if (productionUploadType === "mold_zip" && !normalizedName.endsWith(".zip")) {
-      setStatus("模具 ZIP 仅支持上传 .zip 文件。");
-      return;
-    }
-    if (
-      productionUploadType === "cost_sheet" &&
-      !normalizedName.endsWith(".xlsx") &&
-      !normalizedName.endsWith(".xls")
-    ) {
-      setStatus("核算清单仅支持上传 .xlsx 或 .xls 文件。");
+    const validationMessage = productionUploadValidationMessage(productionUploadType, file.name);
+    if (validationMessage) {
+      setStatus(validationMessage);
       return;
     }
     if (!requireActionCredential()) {

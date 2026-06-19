@@ -143,7 +143,22 @@ const FALLBACK_ROLE_CAPABILITIES: Record<string, Partial<NormalizedRoleCapabilit
     proactiveConversation: true,
     workbenchLayout: "outsource_management",
   },
+  "outsource-supervisor": {
+    outsourceManagement: true,
+    proactiveConversation: true,
+    workbenchLayout: "outsource_management",
+  },
   production_outsource_manager: {
+    outsourceManagement: true,
+    proactiveConversation: true,
+    workbenchLayout: "outsource_management",
+  },
+  "production-outsource-manager": {
+    outsourceManagement: true,
+    proactiveConversation: true,
+    workbenchLayout: "outsource_management",
+  },
+  entrust_outsource_manager: {
     outsourceManagement: true,
     proactiveConversation: true,
     workbenchLayout: "outsource_management",
@@ -178,6 +193,30 @@ const FALLBACK_ROLE_CAPABILITIES: Record<string, Partial<NormalizedRoleCapabilit
     proactiveConversation: true,
     workbenchLayout: "planning_overview",
   },
+  entrust_production_user: {
+    moldZipUpload: true,
+    workOrderGeneration: true,
+    proactiveConversation: true,
+    workbenchLayout: "planning_overview",
+  },
+  scheduling_planner: {
+    moldZipUpload: true,
+    workOrderGeneration: true,
+    proactiveConversation: true,
+    workbenchLayout: "planning_overview",
+  },
+  "scheduling-planner": {
+    moldZipUpload: true,
+    workOrderGeneration: true,
+    proactiveConversation: true,
+    workbenchLayout: "planning_overview",
+  },
+  planner: {
+    moldZipUpload: true,
+    workOrderGeneration: true,
+    proactiveConversation: true,
+    workbenchLayout: "planning_overview",
+  },
 };
 
 const ROLE_LABELS: Record<string, string> = {
@@ -195,7 +234,10 @@ const ROLE_LABELS: Record<string, string> = {
   outsource_manager: "委外主管",
   "outsource-manager": "委外主管",
   outsource_supervisor: "委外主管",
+  "outsource-supervisor": "委外主管",
   production_outsource_manager: "委外主管",
+  "production-outsource-manager": "委外主管",
+  entrust_outsource_manager: "委外主管",
   design_user: "设计人员",
   design_manager: "设计主管",
   design_approver: "设计主管",
@@ -209,7 +251,35 @@ const ROLE_LABELS: Record<string, string> = {
   production_user: "排产人员",
   scheduling_user: "排产人员",
   scheduler: "排产人员",
+  entrust_production_user: "排产人员",
+  scheduling_planner: "排产人员",
+  "scheduling-planner": "排产人员",
+  planner: "排产人员",
 };
+
+const SCHEDULING_CONVERSATION_ROLE_KEYS = new Set([
+  "production_planner",
+  "production-planner",
+  "production_user",
+  "production-user",
+  "scheduling_user",
+  "scheduling-user",
+  "scheduler",
+  "scheduling_planner",
+  "scheduling-planner",
+  "planner",
+  "entrust_production_user",
+]);
+
+const OUTSOURCE_CONVERSATION_ROLE_KEYS = new Set([
+  "outsource_manager",
+  "outsource-manager",
+  "outsource_supervisor",
+  "outsource-supervisor",
+  "production_outsource_manager",
+  "production-outsource-manager",
+  "entrust_outsource_manager",
+]);
 
 const WORKBENCH_LAYOUTS: Record<string, Omit<RoleWorkbenchView, "title" | "featureLabels">> = {
   chat: {
@@ -337,6 +407,16 @@ const WORKBENCH_LAYOUTS: Record<string, Omit<RoleWorkbenchView, "title" | "featu
 
 export function normalizeRoleResidentKey(value: unknown) {
   return typeof value === "string" ? value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "") : "";
+}
+
+export function isSchedulingConversationRole(roleKey: unknown): boolean {
+  const normalized = normalizeRoleResidentKey(roleKey);
+  return normalized ? SCHEDULING_CONVERSATION_ROLE_KEYS.has(normalized) : false;
+}
+
+export function isOutsourceConversationRole(roleKey: unknown): boolean {
+  const normalized = normalizeRoleResidentKey(roleKey);
+  return normalized ? OUTSOURCE_CONVERSATION_ROLE_KEYS.has(normalized) : false;
 }
 
 function normalizeApprovalProfile(value: unknown): ApprovalProfile | null {

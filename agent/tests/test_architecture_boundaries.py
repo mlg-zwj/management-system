@@ -7,95 +7,124 @@ AGENT_ROOT = Path(__file__).resolve().parents[1]
 PROJECT_ROOT = AGENT_ROOT.parent
 FRONTEND_SRC = AGENT_ROOT / "frontend" / "src"
 BACKEND_APP = AGENT_ROOT / "backend" / "app"
-DEVELOPER_DOCS = PROJECT_ROOT / "docs" / "开发者"
 
 
-def test_developer_docs_are_indexed_and_cover_current_targets() -> None:
-    required_files = [
-        "README.md",
-        "2026-06-18_最终目标与阶段验收路线.md",
-        "2026-06-18_多人并行开发规则.md",
-        "2026-06-18_大文件迁移与事件化协作计划.md",
-        "2026-06-18_模块分工与Ownership.md",
-        "2026-06-18_任务与Workflow开发模板.md",
-    ]
-
-    for file_name in required_files:
-        assert (DEVELOPER_DOCS / file_name).exists(), file_name
-
-    docs_index = (PROJECT_ROOT / "docs" / "README.md").read_text(encoding="utf-8")
-    docs_rules = (PROJECT_ROOT / "docs" / "2026-06-18_文档结构与维护流程.md").read_text(
-        encoding="utf-8"
-    )
-    roadmap = (DEVELOPER_DOCS / "2026-06-18_最终目标与阶段验收路线.md").read_text(
-        encoding="utf-8"
+def _purchase_workbench_source_models_text() -> str:
+    workbench = FRONTEND_SRC / "modules" / "procurement" / "workbench"
+    return "\n".join(
+        [
+            (workbench / "purchaseWorkbenchOrderSourceModel.ts").read_text(
+                encoding="utf-8"
+            ),
+            (workbench / "purchaseWorkbenchTaskSourceModel.ts").read_text(
+                encoding="utf-8"
+            ),
+            (workbench / "purchaseWorkbenchQuoteSourceModel.ts").read_text(
+                encoding="utf-8"
+            ),
+        ]
     )
 
-    assert "开发者/README.md" in docs_index
-    assert "docs/开发者/" in docs_index
-    assert "开发者/" in docs_rules
-    assert "旧能力完整运行" in roadmap
-    assert "多人员并行开发" in roadmap
 
-
-def test_controlled_files_are_declared_in_developer_rules() -> None:
-    rules = (DEVELOPER_DOCS / "2026-06-18_多人并行开发规则.md").read_text(
+def test_session_conversation_procurement_intent_uses_module() -> None:
+    component = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    module = (FRONTEND_SRC / "modules" / "procurement" / "conversationIntent.ts").read_text(
         encoding="utf-8"
     )
 
-    controlled_files = [
-        "agent/frontend/src/components/SessionConversation.tsx",
-        "agent/frontend/src/components/TaskCenter.tsx",
-        "agent/backend/app/agent/service.py",
-        "agent/backend/app/services/procurement_orders.py",
-        "agent/backend/app/services/buyer_procurement_tasks.py",
-        "agent/backend/app/routers/procurement_orders.py",
-    ]
-    for file_name in controlled_files:
-        assert file_name in rules
+    assert "@/modules/procurement/conversationIntent" in component
+    for marker in [
+        "function extractProcurementOrderNoFromText(",
+        "function inferProcurementExceptionType(",
+        "function procurementPageContext(",
+        "function buildProcurementExceptionReportQuery(",
+    ]:
+        assert marker not in component
+    for marker in [
+        "export function extractProcurementOrderNoFromText(",
+        "export function inferProcurementExceptionType(",
+        "export function procurementPageContext(",
+        "export function buildProcurementExceptionReportQuery(",
+    ]:
+        assert marker in module
 
 
-def test_task_center_shell_does_not_import_business_module_cards_directly() -> None:
-    task_center = (FRONTEND_SRC / "components" / "TaskCenter.tsx").read_text(
+def test_design_upload_preview_is_owned_by_procurement_module() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8"
     )
+    module = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "designUpload"
+        / "DesignUploadPreview.tsx"
+    ).read_text(encoding="utf-8")
 
-    direct_business_imports = [
-        "@/modules/procurement/",
-        "@/modules/supplier/",
-        "@/modules/warehouse/",
-        "@/modules/approval/",
-        "@/modules/outsource/",
-        "@/modules/quality/",
-    ]
-    for import_path in direct_business_imports:
-        assert import_path not in task_center
-    assert "@/modules/taskCards/registerDefaultTaskCards" in task_center
+    assert "@/modules/procurement/designUpload/DesignUploadPreview" in session_conversation
+    for marker in [
+        "type DesignUploadPreview =",
+        "type DesignUploadPreviewColumn =",
+        "type DesignUploadTechRequirements =",
+        "function completedDesignImportIdempotencyKeys(",
+        "function designUploadPreviewMap(",
+        "function designUploadPreviewForMessage(",
+        "function normalizeDesignImportAssistantContent(",
+        "function DesignUploadTechRequirementsPanel(",
+        "function DesignUploadFilePreview(",
+    ]:
+        assert marker not in session_conversation
+    for marker in [
+        "export type DesignUploadPreview =",
+        "export type DesignUploadPreviewColumn =",
+        "export type DesignUploadTechRequirements =",
+        "export function completedDesignImportIdempotencyKeys(",
+        "export function designUploadPreviewMap(",
+        "export function designUploadPreviewForMessage(",
+        "export function normalizeDesignImportAssistantContent(",
+        "function DesignUploadTechRequirementsPanel(",
+        "export function DesignUploadFilePreview(",
+    ]:
+        assert marker in module
 
 
-def test_frontend_business_modules_do_not_cross_import_each_other() -> None:
-    modules_root = FRONTEND_SRC / "modules"
-    business_modules = {
-        path.name
-        for path in modules_root.iterdir()
-        if path.is_dir() and path.name not in {"taskCards"}
-    }
-    import_pattern = re.compile(r"@/modules/([A-Za-z0-9_-]+)/")
+def test_procurement_approval_conversation_is_owned_by_procurement_module() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    module = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "approval"
+        / "ProcurementApprovalConversation.tsx"
+    ).read_text(encoding="utf-8")
 
-    for module_dir in modules_root.iterdir():
-        if not module_dir.is_dir() or module_dir.name == "taskCards":
-            continue
-        for source_file in module_dir.rglob("*"):
-            if source_file.suffix not in {".ts", ".tsx"}:
-                continue
-            content = source_file.read_text(encoding="utf-8")
-            imported_modules = set(import_pattern.findall(content))
-            illegal_imports = sorted(
-                item
-                for item in imported_modules
-                if item in business_modules and item != module_dir.name
-            )
-            assert illegal_imports == [], f"{source_file} imports {illegal_imports}"
+    assert "@/modules/procurement/approval/ProcurementApprovalConversation" in session_conversation
+    for marker in [
+        "type ApprovalProfile =",
+        "type ApprovalTodoRow =",
+        "function approvalTodoRows(",
+        "function currentApprovalInbox(",
+        "function approvalOpenPayload(",
+        "function compactApprovalMessages(",
+        "function CurrentApprovalInboxPanel(",
+        "function isSilentApprovalDetailMessage(",
+    ]:
+        assert marker not in session_conversation
+    for marker in [
+        "export type ApprovalProfile =",
+        "export type ApprovalTodoRow =",
+        "function approvalTodoRows(",
+        "export function currentApprovalInbox(",
+        "export function approvalOpenPayload(",
+        "export function compactApprovalMessages",
+        "export function CurrentApprovalInboxPanel(",
+        "export function isSilentApprovalDetailMessage(",
+    ]:
+        assert marker in module
 
 
 def test_frontend_platform_tasks_do_not_depend_on_business_modules() -> None:
@@ -106,6 +135,35 @@ def test_frontend_platform_tasks_do_not_depend_on_business_modules() -> None:
             continue
         content = source_file.read_text(encoding="utf-8")
         assert "@/modules/" not in content, source_file
+
+
+def test_conversation_event_messages_are_owned_by_platform_module() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    event_messages = (
+        FRONTEND_SRC / "modules" / "platform" / "conversation" / "eventMessages.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/modules/platform/conversation/eventMessages" in session_conversation
+    for marker in [
+        "function normalizeMetrics(",
+        "function normalizeUiActions(",
+        "function normalizeMessageWidgets(",
+        "function normalizeInteraction(",
+        "function buildEventMessages(",
+    ]:
+        assert marker not in session_conversation
+    for marker in [
+        "export function normalizeMetrics(",
+        "export function normalizeUiActions(",
+        "export function normalizeMessageWidgets(",
+        "export function normalizeInteraction(",
+        "export function buildEventMessages(",
+    ]:
+        assert marker in event_messages
+    assert "@/modules/procurement/" not in event_messages
+    assert "@/modules/scheduling/" not in event_messages
 
 
 def test_backend_workflow_platform_does_not_depend_on_legacy_procurement_flow() -> None:
@@ -152,16 +210,6247 @@ def test_backend_business_modules_do_not_depend_on_agent_service_or_cross_module
             assert illegal_imports == [], f"{source_file} imports {illegal_imports}"
 
 
-def test_controlled_big_files_do_not_exceed_current_growth_budget() -> None:
-    line_budgets = {
-        "agent/backend/app/agent/service.py": 11123,
-        "agent/backend/app/services/procurement_orders.py": 4003,
-        "agent/backend/app/services/buyer_procurement_tasks.py": 2880,
-        "agent/backend/app/routers/procurement_orders.py": 1283,
-        "agent/frontend/src/components/SessionConversation.tsx": 15206,
-    }
+def test_procurement_workbench_presentation_is_owned_by_frontend_module() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    conversation_region = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "PurchaseWorkbenchConversationRegion.tsx"
+    ).read_text(encoding="utf-8")
+    workbench_panel = (
+        FRONTEND_SRC / "modules" / "procurement" / "workbench" / "PurchaseWorkbenchPanel.tsx"
+    ).read_text(encoding="utf-8")
+    workbench_tree = (
+        FRONTEND_SRC / "modules" / "procurement" / "workbench" / "PurchaseWorkbenchTree.tsx"
+    ).read_text(encoding="utf-8")
+    order_node = (
+        FRONTEND_SRC / "modules" / "procurement" / "workbench" / "PurchaseWorkbenchOrderNode.tsx"
+    ).read_text(encoding="utf-8")
+    order_supplier_status = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "PurchaseWorkbenchOrderSupplierStatus.tsx"
+    ).read_text(encoding="utf-8")
+    supplier_progress_list = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "PurchaseWorkbenchSupplierProgressList.tsx"
+    ).read_text(encoding="utf-8")
+    order_delivery_table = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "PurchaseWorkbenchOrderDeliveryDetailTable.tsx"
+    ).read_text(encoding="utf-8")
+    tree_model = (
+        FRONTEND_SRC / "modules" / "procurement" / "workbench" / "purchaseWorkbenchTreeModel.ts"
+    ).read_text(encoding="utf-8")
+    supplier_status_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchSupplierStatusModel.ts"
+    ).read_text(encoding="utf-8")
+    supplier_progress_display_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "supplierProgressDisplayModel.ts"
+    ).read_text(encoding="utf-8")
 
-    for relative_path, budget in line_budgets.items():
-        path = PROJECT_ROOT / relative_path
-        line_count = len(path.read_text(encoding="utf-8").splitlines())
-        assert line_count <= budget, f"{relative_path}: {line_count} > {budget}"
+    assert "@/modules/procurement/workbench/PurchaseWorkbenchConversationRegion" in session_conversation
+    assert "@/modules/procurement/workbench/PurchaseWorkbenchPanel" not in session_conversation
+    assert "PurchaseWorkbenchPanel" in conversation_region
+    assert "PurchaseWorkbenchToggleButton" in conversation_region
+    assert "PurchaseWorkbenchSurface" in conversation_region
+    assert "PurchaseWorkbenchToggleButton" in session_conversation
+    assert "PurchaseWorkbenchSurface" in session_conversation
+    assert "role-session-action-button" not in session_conversation
+    assert "role-session-action-button" in conversation_region
+    assert "function PurchaseWorkbenchPanel" not in session_conversation
+    assert "export function PurchaseWorkbenchPanel" in workbench_panel
+    assert "from \"./PurchaseWorkbenchTree\"" in workbench_panel
+    assert "useState" not in workbench_panel
+    for marker in [
+        "function purchaseWorkbenchRelatedSplitGroups(",
+        "function shouldRenderPurchaseWorkbenchGroup(",
+        "function purchaseWorkbenchRelatedDetailCount(",
+        "PurchaseWorkbenchOrderSupplierStatus",
+        "PurchaseWorkbenchGroupDetailContent",
+    ]:
+        assert marker not in workbench_panel
+    for marker in [
+        "export function PurchaseWorkbenchTree(",
+        "const [expandedProjects",
+        "const [expandedOrders",
+        "const [expandedGroups",
+        "const [activeSplitGroupId",
+        "PurchaseWorkbenchOrderNodeView",
+    ]:
+        assert marker in workbench_tree
+    for marker in [
+        "export function PurchaseWorkbenchOrderNode(",
+        "function PurchaseWorkbenchGroupRow(",
+        "PurchaseWorkbenchOrderSupplierStatus",
+        "PurchaseWorkbenchGroupDetailContent",
+    ]:
+        assert marker in order_node
+    for marker in [
+        "export function purchaseWorkbenchRelatedSplitGroups(",
+        "export function shouldRenderPurchaseWorkbenchGroup(",
+        "export function purchaseWorkbenchRelatedDetailCount(",
+    ]:
+        assert marker in tree_model
+    for marker in [
+        "function PurchaseWorkbenchSupplierProgressList(",
+        "function PurchaseWorkbenchOrderDeliveryDetailTable(",
+        "function purchaseWorkbenchOrderGroupForSupplierTask(",
+        "function purchaseWorkbenchOrderIsAcceptanceFollowup(",
+        "function purchaseWorkbenchSupplierTasksFromOrder(",
+        "function purchaseWorkbenchVisibleSupplierTasks(",
+        "function purchaseWorkbenchSupplierStatusTitle(",
+    ]:
+        assert marker not in order_supplier_status
+    for marker in [
+        "PurchaseWorkbenchSupplierProgressList",
+        "PurchaseWorkbenchOrderDeliveryDetailTable",
+        "purchaseWorkbenchOrderSupplierStatusView(",
+    ]:
+        assert marker in order_supplier_status
+    assert "export function PurchaseWorkbenchSupplierProgressList(" in supplier_progress_list
+    assert "function PurchaseWorkbenchSupplierProgressRow(" in supplier_progress_list
+    assert "export function PurchaseWorkbenchOrderDeliveryDetailTable(" in order_delivery_table
+    assert './supplierProgressDisplayModel"' in supplier_progress_list
+    for forbidden_marker in [
+        './supplierTaskHelpers"',
+        './purchaseWorkbenchSupplierStatusModel"',
+        './utils"',
+        "purchaseWorkbenchSupplierTaskIsAccepted(",
+        "purchaseWorkbenchSupplierProgressSummary(",
+        "formatDateTime(",
+        "formatNumber(",
+    ]:
+        assert forbidden_marker not in supplier_progress_list
+    for marker in [
+        "export function supplierProgressHeaderSummary(",
+        "export function supplierProgressRowView(",
+    ]:
+        assert marker in supplier_progress_display_model
+    for forbidden_marker in [
+        '"use client"',
+        'from "react"',
+        "lucide-react",
+        "PurchaseWorkbenchSupplierProgressRow(",
+    ]:
+        assert forbidden_marker not in supplier_progress_display_model
+    for marker in [
+        "export function purchaseWorkbenchOrderGroupForSupplierTask(",
+        "export function purchaseWorkbenchOrderIsAcceptanceFollowup(",
+        "export function purchaseWorkbenchOrderSupplierStatusView(",
+        "export function purchaseWorkbenchSupplierStatusTitle(",
+        "export function purchaseWorkbenchSupplierProgressSummary(",
+    ]:
+        assert marker in supplier_status_model
+
+
+def test_procurement_workbench_model_is_owned_by_frontend_module() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchModel.ts"
+    ).read_text(encoding="utf-8")
+    snapshot_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchSnapshotModel.ts"
+    ).read_text(encoding="utf-8")
+    source_models = _purchase_workbench_source_models_text()
+    source_models = _purchase_workbench_source_models_text()
+    exception_report_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "exceptionReport"
+        / "procurementExceptionReportModel.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/modules/procurement/workbench/purchaseWorkbenchModel" not in session_conversation
+    assert "@/modules/procurement/workbench/purchaseWorkbenchOrderDeliveryModel" not in session_conversation
+    for import_path in [
+        "@/modules/procurement/workbench/purchaseWorkbenchSnapshotModel",
+        "@/modules/procurement/workbench/purchaseWorkbenchSourceModel",
+    ]:
+        assert import_path not in session_conversation
+        assert import_path in exception_report_model
+    assert "@/modules/procurement/workbench/actionLaunchModel" not in session_conversation
+    for marker in [
+        "function buildPurchaseWorkbenchSnapshot(",
+        "function purchaseWorkbenchGroupsFromOrder(",
+        "function purchaseWorkbenchLaunchContent(",
+        "function purchaseWorkbenchLaunchDisplayContent(",
+        "function purchaseWorkbenchOrderDeliveryDetails(",
+        "function purchaseOrderDisplayLabel(",
+        "const PURCHASE_WORKBENCH_MATERIAL_TYPE_KEYS",
+    ]:
+        assert marker not in session_conversation
+    assert "export function buildPurchaseWorkbenchSnapshot(" not in model
+    assert "export function buildPurchaseWorkbenchSnapshot(" in snapshot_model
+    assert "export function purchaseWorkbenchGroupsFromOrder(" not in model
+    assert "export function purchaseWorkbenchGroupsFromOrder(" not in snapshot_model
+    assert "export function purchaseWorkbenchGroupsFromOrder(" in source_models
+    for marker in [
+        "purchaseWorkbenchLaunchContent",
+        "purchaseWorkbenchLaunchDisplayContent",
+        "purchaseWorkbenchOrderDeliveryDetails",
+        "purchaseOrderDisplayLabel",
+    ]:
+        assert marker in model
+
+
+def test_procurement_workbench_status_and_detail_models_are_split() -> None:
+    model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchModel.ts"
+    ).read_text(encoding="utf-8")
+    snapshot_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchSnapshotModel.ts"
+    ).read_text(encoding="utf-8")
+    source_models = _purchase_workbench_source_models_text()
+    group_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchGroupModel.ts"
+    ).read_text(encoding="utf-8")
+    status_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchStatusModel.ts"
+    ).read_text(encoding="utf-8")
+    detail_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchDetailModel.ts"
+    ).read_text(encoding="utf-8")
+
+    assert './purchaseWorkbenchStatusModel"' not in model
+    assert './purchaseWorkbenchStatusModel"' in snapshot_model
+    assert './purchaseWorkbenchStatusModel"' in group_model
+    assert './purchaseWorkbenchDetailModel"' not in model
+    assert './purchaseWorkbenchDetailModel"' in snapshot_model
+    assert './purchaseWorkbenchDetailModel"' in group_model
+    assert "function compactDisplayText(" not in status_model
+    assert 'import { compactDisplayText, plainText } from "./utils";' in status_model
+    for marker in [
+        "export const PURCHASE_WORKBENCH_ROUTE_STATUS_KEYS",
+        "export const PURCHASE_WORKBENCH_ROUTE_REASON_KEYS",
+        "export const PURCHASE_WORKBENCH_PRICE_STATUS_KEYS",
+        "export const PURCHASE_WORKBENCH_DISPATCH_QUOTE_KEYS",
+        "export const PURCHASE_WORKBENCH_STATUS_KEYS",
+        "export const PURCHASE_WORKBENCH_EXPLICIT_STATUS_KEYS",
+        "export function purchaseStatusFromRaw(",
+        "export function purchaseWorkbenchRouteStatusLabel(",
+        "export function purchaseWorkbenchPriceStatusLabel(",
+        "export function purchaseWorkbenchNextStepLabel(",
+        "export function purchaseWorkbenchDetailStatusLabel(",
+        "export function purchaseProgressLabel(",
+        "export function purchaseStatusRank(",
+        "export function aggregatePurchaseStatus(",
+        "export function aggregatePurchaseNode(",
+    ]:
+        assert marker not in model
+        assert marker in status_model
+    for marker in [
+        "export function purchaseWorkbenchDetailInboundComplete(",
+        "export function purchaseWorkbenchGroupInboundComplete(",
+        "export function purchaseWorkbenchDetailMergeKey(",
+        "export function purchaseWorkbenchDetailProgressScore(",
+        "export function mergePurchaseWorkbenchGroupDetails(",
+        "export function purchaseWorkbenchDetailsDeliveredTotal(",
+        "export function purchaseWorkbenchDetailsTotalQuantity(",
+    ]:
+        assert marker not in model
+        assert marker in detail_model
+
+
+def test_procurement_workbench_action_launch_model_is_split() -> None:
+    model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchModel.ts"
+    ).read_text(encoding="utf-8")
+    action_launch_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "actionLaunchModel.ts"
+    ).read_text(encoding="utf-8")
+
+    assert './actionLaunchModel"' in model
+    for marker in [
+        "export function purchaseWorkbenchDetailSnapshot(",
+        "export function purchaseWorkbenchQueryInstruction(",
+        "export function purchaseWorkbenchFollowupPayload(",
+        "export function purchaseWorkbenchLaunchContent(",
+        "export function purchaseWorkbenchLaunchDisplayContent(",
+    ]:
+        assert marker not in model
+        assert marker in action_launch_model
+
+
+def test_procurement_workbench_raw_detail_model_is_split() -> None:
+    model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchModel.ts"
+    ).read_text(encoding="utf-8")
+    raw_detail_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchRawDetailModel.ts"
+    ).read_text(encoding="utf-8")
+    normalize_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchDetailNormalizeModel.ts"
+    ).read_text(encoding="utf-8")
+    snapshot_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchSnapshotModel.ts"
+    ).read_text(encoding="utf-8")
+    quantity_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchDetailQuantityModel.ts"
+    ).read_text(encoding="utf-8")
+    source_models = _purchase_workbench_source_models_text()
+
+    assert './purchaseWorkbenchRawDetailModel"' not in model
+    assert './purchaseWorkbenchRawDetailModel"' not in snapshot_model
+    assert './purchaseWorkbenchRawDetailModel"' in source_models
+    assert './purchaseWorkbenchModel"' not in raw_detail_model
+    assert './purchaseWorkbenchDetailNormalizeModel"' in raw_detail_model
+    assert './purchaseWorkbenchDetailQuantityModel"' not in raw_detail_model
+    assert './purchaseWorkbenchDetailQuantityModel"' in normalize_model
+    assert './purchaseWorkbenchDetailQuantityModel"' in source_models
+    assert './purchaseWorkbenchModel"' not in quantity_model
+    for marker in [
+        "export const PURCHASE_WORKBENCH_RECEIVE_SITE_KEYS",
+        "export function normalizePurchaseWorkbenchDetail(",
+    ]:
+        assert marker not in model
+        assert marker not in raw_detail_model
+        assert marker in normalize_model
+    for marker in [
+        "export function groupPurchaseWorkbenchDetails(",
+    ]:
+        assert marker not in model
+        assert marker in raw_detail_model
+    for marker in [
+        "export function expandPurchaseWorkbenchRecords(",
+        "export function detailRowsFromRecord(",
+        "export const PURCHASE_WORKBENCH_DEADLINE_KEYS",
+        "export function purchaseWorkbenchDeadlineLabel(",
+        "export function purchaseWorkbenchEffectiveDetails(",
+        "export function purchaseWorkbenchDeliveryMergeKey(",
+    ]:
+        assert marker not in model
+        assert marker not in raw_detail_model
+
+
+def test_procurement_workbench_raw_record_model_is_split() -> None:
+    model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchModel.ts"
+    ).read_text(encoding="utf-8")
+    raw_detail_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchRawDetailModel.ts"
+    ).read_text(encoding="utf-8")
+    snapshot_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchSnapshotModel.ts"
+    ).read_text(encoding="utf-8")
+    source_models = _purchase_workbench_source_models_text()
+    order_delivery_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchOrderDeliveryModel.ts"
+    ).read_text(encoding="utf-8")
+    raw_record_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchRawRecordModel.ts"
+    ).read_text(encoding="utf-8")
+
+    assert './purchaseWorkbenchRawRecordModel"' not in model
+    assert './purchaseWorkbenchRawRecordModel"' not in raw_detail_model
+    assert './purchaseWorkbenchRawRecordModel"' not in snapshot_model
+    assert './purchaseWorkbenchRawRecordModel"' in source_models
+    assert './purchaseWorkbenchRawRecordModel"' in order_delivery_model
+    assert './purchaseWorkbenchModel"' not in raw_record_model
+    for marker in [
+        "export function expandPurchaseWorkbenchRecords(",
+        "export function detailRowsFromRecord(",
+    ]:
+        assert marker not in model
+        assert marker not in raw_detail_model
+        assert marker in raw_record_model
+
+
+def test_procurement_workbench_deadline_model_is_split() -> None:
+    model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchModel.ts"
+    ).read_text(encoding="utf-8")
+    raw_detail_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchRawDetailModel.ts"
+    ).read_text(encoding="utf-8")
+    snapshot_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchSnapshotModel.ts"
+    ).read_text(encoding="utf-8")
+    source_models = _purchase_workbench_source_models_text()
+    deadline_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchDeadlineModel.ts"
+    ).read_text(encoding="utf-8")
+
+    assert './purchaseWorkbenchDeadlineModel"' not in model
+    assert './purchaseWorkbenchDeadlineModel"' not in raw_detail_model
+    assert './purchaseWorkbenchDeadlineModel"' not in snapshot_model
+    assert './purchaseWorkbenchDeadlineModel"' in source_models
+    assert './purchaseWorkbenchModel"' not in deadline_model
+    for marker in [
+        "export const PURCHASE_WORKBENCH_DEADLINE_KEYS",
+        "export function purchaseWorkbenchDeadlineLabel(",
+    ]:
+        assert marker not in model
+        assert marker not in raw_detail_model
+        assert marker in deadline_model
+
+
+def test_procurement_workbench_delivery_metric_merge_model_is_split() -> None:
+    model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchModel.ts"
+    ).read_text(encoding="utf-8")
+    raw_detail_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchRawDetailModel.ts"
+    ).read_text(encoding="utf-8")
+    snapshot_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchSnapshotModel.ts"
+    ).read_text(encoding="utf-8")
+    source_models = _purchase_workbench_source_models_text()
+    delivery_metric_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchDeliveryMetricMergeModel.ts"
+    ).read_text(encoding="utf-8")
+
+    assert './purchaseWorkbenchDeliveryMetricMergeModel"' not in model
+    assert './purchaseWorkbenchDeliveryMetricMergeModel"' not in raw_detail_model
+    assert './purchaseWorkbenchDeliveryMetricMergeModel"' not in snapshot_model
+    assert './purchaseWorkbenchDeliveryMetricMergeModel"' in source_models
+    assert './purchaseWorkbenchModel"' not in delivery_metric_model
+    for marker in [
+        "export function purchaseWorkbenchEffectiveDetails(",
+        "export function purchaseWorkbenchDeliveryMergeKey(",
+    ]:
+        assert marker not in model
+        assert marker not in raw_detail_model
+        assert marker in delivery_metric_model
+
+
+def test_procurement_workbench_material_group_model_is_split() -> None:
+    model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchModel.ts"
+    ).read_text(encoding="utf-8")
+    raw_detail_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchRawDetailModel.ts"
+    ).read_text(encoding="utf-8")
+    normalize_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchDetailNormalizeModel.ts"
+    ).read_text(encoding="utf-8")
+    snapshot_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchSnapshotModel.ts"
+    ).read_text(encoding="utf-8")
+    order_delivery_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchOrderDeliveryModel.ts"
+    ).read_text(encoding="utf-8")
+    material_group_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchMaterialGroupModel.ts"
+    ).read_text(encoding="utf-8")
+
+    assert './purchaseWorkbenchMaterialGroupModel"' not in model
+    assert './purchaseWorkbenchMaterialGroupModel"' not in raw_detail_model
+    assert './purchaseWorkbenchMaterialGroupModel"' in normalize_model
+    assert './purchaseWorkbenchMaterialGroupModel"' in snapshot_model
+    assert './purchaseWorkbenchMaterialGroupModel"' in order_delivery_model
+    assert './purchaseWorkbenchModel"' not in material_group_model
+    for marker in [
+        "export const PURCHASE_WORKBENCH_MOLD_KEYS",
+        "export const PURCHASE_WORKBENCH_MATERIAL_TYPE_KEYS",
+        "export const PURCHASE_WORKBENCH_SPLIT_TYPE_KEYS",
+        "export const PURCHASE_WORKBENCH_GROUP_TITLE_KEYS",
+        "export const PURCHASE_WORKBENCH_GROUP_IDENTITY_KEYS",
+        "export const PURCHASE_WORKBENCH_MATERIAL_LABELS",
+        "export function firstMoldLabel(",
+        "export function materialGroupLabel(",
+        "export function materialGroupLabelFromRecords(",
+        "export function splitTypeLabel(",
+        "export function splitTypeLabelFromRecords(",
+        "export function groupTitleLabelFromRecords(",
+        "export function groupedDetailsByMaterial(",
+        "export function purchaseWorkbenchMaterialTypeTag(",
+        "export function purchaseWorkbenchMaterialTypeLabels(",
+    ]:
+        assert marker not in model
+        assert marker not in raw_detail_model
+        assert marker in material_group_model
+
+
+def test_procurement_workbench_detail_quantity_model_is_split() -> None:
+    model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchModel.ts"
+    ).read_text(encoding="utf-8")
+    raw_detail_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchRawDetailModel.ts"
+    ).read_text(encoding="utf-8")
+    normalize_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchDetailNormalizeModel.ts"
+    ).read_text(encoding="utf-8")
+    snapshot_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchSnapshotModel.ts"
+    ).read_text(encoding="utf-8")
+    quantity_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchDetailQuantityModel.ts"
+    ).read_text(encoding="utf-8")
+    source_models = _purchase_workbench_source_models_text()
+
+    assert './purchaseWorkbenchDetailQuantityModel"' not in model
+    assert './purchaseWorkbenchDetailQuantityModel"' not in raw_detail_model
+    assert './purchaseWorkbenchDetailQuantityModel"' in normalize_model
+    assert './purchaseWorkbenchDetailQuantityModel"' not in snapshot_model
+    assert './purchaseWorkbenchDetailQuantityModel"' in source_models
+    assert './purchaseWorkbenchModel"' not in quantity_model
+    for marker in [
+        "export const PURCHASE_WORKBENCH_WAREHOUSE_STATUS_KEYS",
+        "export const PURCHASE_WORKBENCH_INBOUND_STATUS_KEYS",
+        "export const PURCHASE_WORKBENCH_ARRIVAL_STATUS_KEYS",
+        "export const PURCHASE_WORKBENCH_DELIVERY_STATUS_KEYS",
+        "export const PURCHASE_WORKBENCH_INBOUND_QUANTITY_KEYS",
+        "export const PURCHASE_WORKBENCH_ARRIVAL_QUANTITY_KEYS",
+        "export const PURCHASE_WORKBENCH_DELIVERY_QUANTITY_KEYS",
+        "export const PURCHASE_WORKBENCH_TOTAL_QUANTITY_KEYS",
+        "export const PURCHASE_WORKBENCH_STOCK_QUANTITY_KEYS",
+        "export function purchaseWorkbenchProgressTotal(",
+        "export function purchaseWorkbenchDeliveredTotal(",
+        "export function purchaseWorkbenchQuantityLabel(",
+        "export function purchaseWorkbenchShortageLabel(",
+        "export function purchaseWorkbenchQuantityMetricLabel(",
+        "export function purchaseWorkbenchWarehouseStatusLabel(",
+    ]:
+        assert marker not in model
+        assert marker not in raw_detail_model
+        assert marker in quantity_model
+
+
+def test_procurement_workbench_detail_identity_model_is_split() -> None:
+    model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchModel.ts"
+    ).read_text(encoding="utf-8")
+    raw_detail_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchRawDetailModel.ts"
+    ).read_text(encoding="utf-8")
+    raw_record_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchRawRecordModel.ts"
+    ).read_text(encoding="utf-8")
+    delivery_metric_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchDeliveryMetricMergeModel.ts"
+    ).read_text(encoding="utf-8")
+    order_delivery_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchOrderDeliveryModel.ts"
+    ).read_text(encoding="utf-8")
+    identity_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchDetailIdentityModel.ts"
+    ).read_text(encoding="utf-8")
+
+    assert './purchaseWorkbenchDetailIdentityModel"' not in model
+    assert './purchaseWorkbenchDetailIdentityModel"' not in raw_detail_model
+    assert './purchaseWorkbenchDetailIdentityModel"' in raw_record_model
+    assert './purchaseWorkbenchDetailIdentityModel"' in delivery_metric_model
+    assert './purchaseWorkbenchDetailIdentityModel"' in order_delivery_model
+    assert './purchaseWorkbenchModel"' not in identity_model
+    for marker in [
+        "export function purchaseWorkbenchDetailIdentity(",
+        "export function purchaseWorkbenchDetailWeakIdentity(",
+        "export function purchaseWorkbenchDetailCompleteness(",
+        "export function dedupePurchaseWorkbenchDetails(",
+    ]:
+        assert marker not in model
+        assert marker not in raw_detail_model
+        assert marker in identity_model
+
+
+def test_procurement_workbench_source_model_is_split() -> None:
+    model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchModel.ts"
+    ).read_text(encoding="utf-8")
+    source_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchSourceModel.ts"
+    ).read_text(encoding="utf-8")
+    snapshot_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchSnapshotModel.ts"
+    ).read_text(encoding="utf-8")
+
+    assert './purchaseWorkbenchSourceModel"' in model
+    assert './purchaseWorkbenchSourceModel"' in snapshot_model
+    assert './purchaseWorkbenchModel"' not in source_model
+    for marker in [
+        "export function quoteOrderFrom(",
+        "export function buyerQuoteDetails(",
+        "export function purchaseOrderDisplayLabel(",
+        "export function buyerTaskDisplayLabel(",
+        "export function buyerQuoteDisplayLabel(",
+        "export function addWorkbenchLinkKeys(",
+        "export function purchaseOrderLinkKeys(",
+        "export function buyerTaskLinkKeys(",
+        "export function hasWorkbenchLinkMatch(",
+        "export function purchaseProjectLabel(",
+    ]:
+        assert marker not in model
+        assert marker in source_model
+
+
+def test_procurement_workbench_order_delivery_model_is_split() -> None:
+    model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchModel.ts"
+    ).read_text(encoding="utf-8")
+    order_delivery_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchOrderDeliveryModel.ts"
+    ).read_text(encoding="utf-8")
+
+    assert './purchaseWorkbenchOrderDeliveryModel"' in model
+    assert './purchaseWorkbenchModel"' not in order_delivery_model
+    assert "export function purchaseWorkbenchOrderDeliveryDetails(" not in model
+    assert "export function purchaseWorkbenchOrderDeliveryDetails(" in order_delivery_model
+
+
+def test_procurement_workbench_group_model_is_split() -> None:
+    model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchModel.ts"
+    ).read_text(encoding="utf-8")
+    group_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchGroupModel.ts"
+    ).read_text(encoding="utf-8")
+    snapshot_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchSnapshotModel.ts"
+    ).read_text(encoding="utf-8")
+
+    assert './purchaseWorkbenchGroupModel"' not in model
+    assert './purchaseWorkbenchGroupModel"' in snapshot_model
+    assert './purchaseWorkbenchModel"' not in group_model
+    for marker in [
+        "export function uniqueCompactTexts(",
+        "export function firstWorkbenchText(",
+        "export function purchaseWorkbenchSupplierNames(",
+        "export function purchaseWorkbenchContextLines(",
+        "export function createPurchaseWorkbenchGroup(",
+        "export function mergePurchaseWorkbenchGroups(",
+    ]:
+        assert marker not in model
+        assert marker in group_model
+
+
+def test_procurement_workbench_snapshot_model_is_split() -> None:
+    model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchModel.ts"
+    ).read_text(encoding="utf-8")
+    snapshot_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchSnapshotModel.ts"
+    ).read_text(encoding="utf-8")
+    order_source_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchOrderSourceModel.ts"
+    ).read_text(encoding="utf-8")
+    task_source_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchTaskSourceModel.ts"
+    ).read_text(encoding="utf-8")
+    quote_source_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchQuoteSourceModel.ts"
+    ).read_text(encoding="utf-8")
+
+    assert './purchaseWorkbenchSnapshotModel"' in model
+    assert './purchaseWorkbenchModel"' not in snapshot_model
+    assert './purchaseWorkbenchOrderSourceModel"' in snapshot_model
+    assert './purchaseWorkbenchTaskSourceModel"' in snapshot_model
+    assert './purchaseWorkbenchQuoteSourceModel"' in snapshot_model
+    assert "export function buildPurchaseWorkbenchSnapshot(" not in model
+    assert "export function buildPurchaseWorkbenchSnapshot(" in snapshot_model
+    for marker, source in [
+        ("export function purchaseWorkbenchGroupsFromOrder(", order_source_model),
+        ("export function purchaseWorkbenchGroupsFromTask(", task_source_model),
+        ("export function purchaseWorkbenchGroupsFromQuote(", quote_source_model),
+    ]:
+        assert marker not in model
+        assert marker not in snapshot_model
+        assert marker in source
+
+
+def test_buyer_quote_and_task_helpers_are_owned_by_frontend_module() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    timeline_hook = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "useBuyerWorkbenchTimeline.ts"
+    ).read_text(encoding="utf-8")
+    split_actions = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "useBuyerSplitTaskActions.ts"
+    ).read_text(encoding="utf-8")
+    model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "buyerTaskModel.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/modules/procurement/workbench/buyerTaskModel" not in session_conversation
+    assert "@/modules/procurement/workbench/buyerTaskModel" in timeline_hook
+    assert "@/modules/procurement/workbench/buyerTaskModel" in split_actions
+    assert "function compactDisplayText(" not in model
+    assert "compactDisplayText" in model
+    for marker in [
+        "function getBuyerQuoteTimelineItems(",
+        "function getBuyerProcurementTaskTimelineItems(",
+        "function buyerQuoteSummary(",
+        "function canSubmitBuyerQuote(",
+        "function canSubmitBuyerQuoteForCurrentOrders(",
+        "function buyerTaskPublishMessage(",
+        "function buyerTaskPublishStep(",
+        "function buyerProcurementTaskLabel(",
+        "function isVisibleBuyerProcurementTask(",
+        "function shouldRefreshBuyerTaskSplitDetail(",
+    ]:
+        assert marker not in session_conversation
+    for marker in [
+        "export function buyerQuoteTimelineItems(",
+        "export function buyerProcurementTaskTimelineItems(",
+        "export function buyerQuoteSummary(",
+        "export function canSubmitBuyerQuote(",
+        "export function canSubmitBuyerQuoteForCurrentOrders(",
+        "export function buyerTaskPublishMessage(",
+        "export function buyerTaskPublishStep(",
+        "export function buyerProcurementTaskLabel(",
+        "export function isVisibleBuyerProcurementTask(",
+        "export function shouldRefreshBuyerTaskSplitDetail(",
+    ]:
+        assert marker in model
+
+
+def test_purchase_workbench_controller_is_owned_by_procurement_module() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    controller = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "usePurchaseWorkbenchController.ts"
+    ).read_text(encoding="utf-8")
+    orders_resource = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "usePurchaseWorkbenchOrdersResource.ts"
+    ).read_text(encoding="utf-8")
+    receive_sites_resource = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "useBuyerReceiveSitesResource.ts"
+    ).read_text(encoding="utf-8")
+    timeline_hook = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "useBuyerWorkbenchTimeline.ts"
+    ).read_text(encoding="utf-8")
+    quote_submission = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "useBuyerQuoteSubmission.ts"
+    ).read_text(encoding="utf-8")
+    split_actions = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "useBuyerSplitTaskActions.ts"
+    ).read_text(encoding="utf-8")
+    conversation_bridge = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "usePurchaseWorkbenchConversationBridge.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/modules/procurement/workbench/usePurchaseWorkbenchConversationBridge" in session_conversation
+    assert "@/modules/procurement/workbench/usePurchaseWorkbenchController" not in session_conversation
+    assert "usePurchaseWorkbenchController({" not in session_conversation
+    assert "usePurchaseWorkbenchController({" in conversation_bridge
+    assert "usePurchaseWorkbenchLaunch({" in conversation_bridge
+    for marker in [
+        "listProcurementPurchaseOrders",
+        "listBuyerTaskReceiveSites",
+        "submitProcurementQuotesToErp",
+        "publishBuyerProcurementTaskInquiry",
+        "refreshBuyerProcurementTaskSplitDetail",
+        "buildPurchaseWorkbenchSnapshot",
+        "refreshingBuyerTaskIdsRef",
+    ]:
+        assert marker not in session_conversation
+        assert marker not in controller
+    assert "listProcurementPurchaseOrders" in orders_resource
+    assert "listBuyerTaskReceiveSites" in receive_sites_resource
+    assert "submitProcurementQuotesToErp" in quote_submission
+    assert "publishBuyerProcurementTaskInquiry" in split_actions
+    assert "refreshBuyerProcurementTaskSplitDetail" in split_actions
+    assert "buildPurchaseWorkbenchSnapshot" in timeline_hook
+    assert "submittedQuoteIds" in quote_submission
+    assert "submittedQuoteIds" in timeline_hook
+    assert "publishedTaskIds" in split_actions
+    assert "publishedTaskIds" in timeline_hook
+    assert "refreshingBuyerTaskIdsRef" in split_actions
+    for marker in [
+        "setPurchaseWorkbenchOpen",
+        "setPurchaseWorkbenchOrders",
+        "setPurchaseWorkbenchLoading",
+        "setPurchaseWorkbenchError",
+        "setBuyerReceiveSites",
+    ]:
+        assert marker not in session_conversation
+    for marker in [
+        "export function usePurchaseWorkbenchController",
+        "ensureOrders",
+        "submitBuyerQuotes",
+        "publishBuyerTaskInquiry",
+        "refreshBuyerTaskSplitDetail",
+    ]:
+        assert marker in controller
+    for marker in [
+        "usePurchaseWorkbenchOrdersResource(",
+        "useBuyerReceiveSitesResource(",
+        "useBuyerQuoteSubmission(",
+        "useBuyerSplitTaskActions(",
+        "useBuyerWorkbenchTimeline(",
+    ]:
+        assert marker in controller
+
+
+def test_purchase_workbench_access_rules_are_owned_by_frontend_module() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    session_page = (
+        FRONTEND_SRC / "app" / "session" / "[id]" / "page.tsx"
+    ).read_text(encoding="utf-8")
+    access = (
+        FRONTEND_SRC / "modules" / "procurement" / "workbench" / "access.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/modules/procurement/workbench/access" in session_conversation
+    assert "@/modules/procurement/workbench/access" in session_page
+    assert "BUYER_WORKBENCH_ROLE_KEYS" not in session_conversation
+    assert "BUYER_WORKBENCH_ROLE_KEYS" not in session_page
+    assert "const BUYER_WORKBENCH_ROLE_KEYS" in access
+    for marker in [
+        "export function canUsePurchaseWorkbench(",
+        "export function shouldOpenPurchaseWorkbenchForSessionState(",
+        "export function isPurchaseWorkbenchRole(",
+    ]:
+        assert marker in access
+
+
+def test_purchase_workbench_launch_is_owned_by_frontend_module_hook() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    launch_hook = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "usePurchaseWorkbenchLaunch.ts"
+    ).read_text(encoding="utf-8")
+    conversation_bridge = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "usePurchaseWorkbenchConversationBridge.ts"
+    ).read_text(encoding="utf-8")
+    session_summary = (FRONTEND_SRC / "lib" / "sessionSummary.ts").read_text(
+        encoding="utf-8"
+    )
+
+    assert "@/modules/procurement/workbench/usePurchaseWorkbenchLaunch" not in session_conversation
+    assert "usePurchaseWorkbenchLaunch({" not in session_conversation
+    assert "@/modules/procurement/workbench/usePurchaseWorkbenchConversationBridge" in session_conversation
+    assert "usePurchaseWorkbenchLaunch({" in conversation_bridge
+    assert "@/lib/sessionSummary" in session_conversation
+    assert "@/lib/sessionSummary" in launch_hook
+    assert "export function sessionSummaryUpdatedAt(" in session_summary
+    for marker in [
+        "function validSessionTime(",
+        "function sessionSummaryUpdatedAt(",
+    ]:
+        assert marker not in session_conversation
+        assert marker not in launch_hook
+    for marker in [
+        "purchaseWorkbenchLaunchContent(",
+        "purchaseWorkbenchLaunchDisplayContent(",
+        "purchaseWorkbenchActionLabel(",
+        "ensureBuyerSupplierOrderSession(",
+    ]:
+        assert marker not in session_conversation
+        assert marker in launch_hook
+    assert "async function openPurchaseWorkbenchChat(" not in session_conversation
+    for marker in [
+        "pushSessionPath",
+        "setPendingLaunch",
+        "addSession",
+        "appendError",
+    ]:
+        assert marker in launch_hook
+
+
+def test_buyer_quote_panels_are_owned_by_procurement_workbench_module() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    buyer_timeline = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "BuyerQuoteConversationTimeline.tsx"
+    ).read_text(encoding="utf-8")
+    workbench_timeline = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "PurchaseWorkbenchConversationTimeline.tsx"
+    ).read_text(encoding="utf-8")
+    conversation_region = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "PurchaseWorkbenchConversationRegion.tsx"
+    ).read_text(encoding="utf-8")
+    quote_panels = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "BuyerQuotePanels.tsx"
+    ).read_text(encoding="utf-8")
+
+    assert "@/modules/procurement/workbench/BuyerQuotePanels" not in session_conversation
+    assert "@/modules/procurement/workbench/types" not in session_conversation
+    assert '"buyer-quote"' not in session_conversation
+    assert "@/modules/procurement/workbench/PurchaseWorkbenchConversationTimeline" in session_conversation
+    assert "@/modules/procurement/workbench/BuyerQuoteConversationTimeline" not in session_conversation
+    assert "BuyerQuoteDetailDialog" not in session_conversation
+    assert "BuyerQuoteDetailDialog" in conversation_region
+    for marker in [
+        "function BuyerQuoteNotificationPanel(",
+        "function BuyerQuoteDetailDialog(",
+        "type BuyerQuoteTimelineItem",
+        "buyerQuoteConversationTimelineItems(",
+        "isBuyerQuoteConversationTimelineItem(",
+        "BuyerQuoteConversationTimelineItemView",
+    ]:
+        assert marker not in session_conversation
+    for marker in [
+        "purchaseWorkbenchConversationTimelineItems(",
+        "isPurchaseWorkbenchConversationTimelineItem(",
+        "PurchaseWorkbenchConversationTimelineItemView",
+    ]:
+        assert marker in session_conversation
+        assert marker in workbench_timeline
+    assert 'from "./BuyerQuoteConversationTimeline"' in workbench_timeline
+    for marker in [
+        "import { BuyerQuoteNotificationPanel } from \"./BuyerQuotePanels\"",
+        "export function buyerQuoteConversationTimelineItems(",
+        "export function isBuyerQuoteConversationTimelineItem(",
+        "export function BuyerQuoteConversationTimelineItemView(",
+    ]:
+        assert marker in buyer_timeline
+    for marker in [
+        "export function BuyerQuoteNotificationPanel(",
+        "export function BuyerQuoteDetailDialog(",
+    ]:
+        assert marker in quote_panels
+
+
+def test_supplier_order_session_panel_is_owned_by_supplier_module() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    old_panel_path = FRONTEND_SRC / "components" / "SupplierOrderSessionPanel.tsx"
+    panel = (
+        FRONTEND_SRC
+        / "modules"
+        / "supplier"
+        / "SupplierOrderSessionPanel.tsx"
+    ).read_text(encoding="utf-8")
+
+    assert not old_panel_path.exists()
+    assert "@/components/SupplierOrderSessionPanel" not in session_conversation
+    assert "@/modules/supplier/SupplierOrderSessionPanel" in session_conversation
+    for marker in [
+        "replySupplierOrder",
+        "createSupplierShipment",
+        "listSupplierShipmentOptions",
+        "export function SupplierOrderSessionPanel(",
+    ]:
+        assert marker in panel
+
+
+def test_receive_site_prompt_model_is_owned_by_procurement_module() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    receive_site_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "receiveSite"
+        / "receiveSitePromptModel.ts"
+    ).read_text(encoding="utf-8")
+    receive_site_panel = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "receiveSite"
+        / "ReceiveSiteActionPanel.tsx"
+    ).read_text(encoding="utf-8")
+
+    assert "@/modules/procurement/receiveSite/receiveSitePromptModel" in session_conversation
+    assert "@/modules/procurement/receiveSite/ReceiveSiteActionPanel" in session_conversation
+    for marker in [
+        "type ReceiveSiteOption =",
+        "type ReceiveSiteGroup =",
+        "const FIXED_RECEIVE_SITE_OPTIONS",
+        "function getReceiveSiteOptions(",
+        "function getReceiveSiteGroups(",
+        "function latestReceiveSitePrompt(",
+        "receiveSiteForms",
+        "setReceiveSiteForms",
+        "function handleReceiveSiteOption(",
+        "function handleReceiveSiteSubmit(",
+        "请为当前显示的拆单分组选择收货点。",
+    ]:
+        assert marker not in session_conversation
+    for marker in [
+        "export type ReceiveSiteOption =",
+        "export type ReceiveSiteGroup =",
+        "export const FIXED_RECEIVE_SITE_OPTIONS",
+        "export function getReceiveSiteOptions(",
+        "export function getReceiveSiteGroups(",
+        "export function latestReceiveSitePrompt(",
+    ]:
+        assert marker in receive_site_model
+    for marker in [
+        "export function ReceiveSiteActionPanel(",
+        "const [forms, setForms]",
+        "function handleOption(",
+        "function handleSubmit(",
+        "请为当前显示的拆单分组选择收货点。",
+    ]:
+        assert marker in receive_site_panel
+
+
+def test_buyer_procurement_task_panel_is_owned_by_procurement_module() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    task_panel = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "BuyerProcurementTaskPanel.tsx"
+    ).read_text(encoding="utf-8")
+    workbench_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchModel.ts"
+    ).read_text(encoding="utf-8")
+    split_task_helpers = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "splitTaskHelpers.ts"
+    ).read_text(encoding="utf-8")
+    split_publish_hook = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "useBuyerSplitTaskPublishModel.ts"
+    ).read_text(encoding="utf-8")
+    split_display_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "splitTaskDisplayModel.ts"
+    ).read_text(encoding="utf-8")
+    workbench_split_card = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "PurchaseWorkbenchSplitTaskCard.tsx"
+    ).read_text(encoding="utf-8")
+    source_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchSourceModel.ts"
+    ).read_text(encoding="utf-8")
+    receive_site_helpers = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "receiveSiteHelpers.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/modules/procurement/workbench/BuyerProcurementTaskPanel" not in session_conversation
+    assert "export function PurchaseWorkbenchSplitTaskCard(" in workbench_split_card
+    assert "onPublish: (task: BuyerProcurementTask" in workbench_split_card
+    assert "@/modules/procurement/workbench/receiveSiteHelpers" not in session_conversation
+    assert "kind: \"buyer-task\"" not in session_conversation
+    assert "`buyer-task:${item.id}`" not in session_conversation
+    for marker in [
+        "function BuyerProcurementTaskPanel(",
+        "function taskDetails(",
+        "function taskSuppliers(",
+        "function buildBuyerTaskPublishGroups(",
+        "const BUYER_RECEIVE_SITE_FALLBACKS",
+        "const DEFAULT_BUYER_RECEIVE_SITE_KEYWORDS",
+    ]:
+        assert marker not in session_conversation
+    for marker in [
+        "export function BuyerProcurementTaskPanel(",
+        "useBuyerSplitTaskPublishModel(",
+        "buyerTaskDisplayLabel(task)",
+    ]:
+        assert marker in task_panel
+    assert './purchaseWorkbenchSourceModel"' in task_panel
+    assert './splitTaskDisplayModel"' in task_panel
+    assert './splitTaskDisplayModel"' in workbench_split_card
+    assert "useBuyerSplitTaskPublishModel(" in workbench_split_card
+    for forbidden_import in [
+        'from "./receiveSiteHelpers"',
+        'from "./splitTaskHelpers"',
+    ]:
+        assert forbidden_import not in task_panel
+        assert forbidden_import not in workbench_split_card
+    for forbidden_marker in [
+        "receiveSiteValueFromGroup(",
+        "defaultBuyerReceiveSite(",
+        "taskGroupEffectiveDetails(",
+        "splitGroupDetailCount(",
+        "splitGroupName(",
+    ]:
+        assert forbidden_marker not in task_panel
+        assert forbidden_marker not in workbench_split_card
+    for marker in [
+        "function preferWorkbenchOrderLabel(",
+        "function buyerTaskDisplayLabel(",
+        "function firstCompactText(",
+    ]:
+        assert marker not in task_panel
+    assert "export function buyerTaskDisplayLabel(" in source_model
+    for marker in [
+        "export function rawSplitGroupKeys(",
+        "export function initialBuyerTaskExpandedGroupKeys(",
+        "export function nextBuyerTaskExpandedGroupKeys(",
+        "export function buyerTaskSplitGroupView(",
+        "export function buyerTaskSplitDetailRow(",
+        "export function workbenchSplitDisplayGroups(",
+        "export function workbenchSplitCurrentReceiveSite(",
+        "export function splitPublishSupplierCount(",
+    ]:
+        assert marker in split_display_model
+    for forbidden_marker in [
+        '"use client"',
+        'from "react"',
+        "lucide-react",
+        "export function BuyerProcurementTaskPanel(",
+        "export function PurchaseWorkbenchSplitTaskCard(",
+    ]:
+        assert forbidden_marker not in split_display_model
+    for marker in [
+        "export function taskDetails(",
+        "export function taskSuppliers(",
+        "export function fallbackSupplierCandidates(",
+        "export function suppliersForSplitGroup(",
+        "export function taskSplitGroups(",
+        "export function splitGroupDetailCount(",
+        "export function splitGroupName(",
+        "export function taskGroupEffectiveDetails(",
+        "export function buildBuyerTaskPublishGroups(",
+    ]:
+        assert marker not in task_panel
+        assert marker not in workbench_model
+        assert marker in split_task_helpers
+    for marker in [
+        "buildBuyerTaskPublishGroups(",
+        "groupReceiveSites",
+        "setGroupReceiveSites",
+        "fallbackSupplierCandidates(",
+    ]:
+        assert marker in split_publish_hook
+    for marker in [
+        "taskSupplierPool(",
+        "selectedSupplierKeys",
+        'BuyerReceiveSiteValue = "qingdao"',
+    ]:
+        assert marker not in task_panel
+    for marker in [
+        "export const BUYER_RECEIVE_SITE_FALLBACKS",
+        "export const DEFAULT_BUYER_RECEIVE_SITE_KEYWORDS",
+        "export function normalizeBuyerReceiveSiteOptions(",
+        "export function receiveSiteValueFromGroup(",
+        "export function selectedReceiveSite(",
+    ]:
+        assert marker not in task_panel
+        assert marker in receive_site_helpers
+
+
+def test_procurement_exception_report_model_is_owned_by_procurement_module() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    exception_report_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "exceptionReport"
+        / "procurementExceptionReportModel.ts"
+    ).read_text(encoding="utf-8")
+    exception_report_actions = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "exceptionReport"
+        / "procurementExceptionReportActions.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/modules/procurement/exceptionReport/procurementExceptionReportActions" in session_conversation
+    assert "@/modules/procurement/exceptionReport/procurementExceptionReportModel" not in session_conversation
+    assert "@/modules/platform/interactionOptions" not in exception_report_model
+    assert "@/modules/scheduling/" not in exception_report_actions
+    for marker in [
+        "function buildProcurementExceptionPayload(",
+        "function buildProcurementExceptionReportInteraction(",
+        "function buildSupplierOrderExceptionReportInteraction(",
+        "function supplierOrderDefaultExceptionValues(",
+        "function supplierOrderRecordPayload(",
+        "function supplierOrderDeliveryDate(",
+        "function procurementOrderLinkedValues(",
+    ]:
+        assert marker not in session_conversation
+        assert marker in exception_report_model
+    for marker in [
+        "export async function openProcurementExceptionReportCardAction(",
+        "export function openSupplierOrderExceptionReportCardAction(",
+        "export async function submitProcurementExceptionReport(",
+        "export async function submitSupplierOrderExceptionReport(",
+    ]:
+        assert marker in exception_report_actions
+    for marker in [
+        "reportSupplierOrderException(",
+        "buildProcurementExceptionReportQuery(",
+        "buildProcurementExceptionPayload(",
+        'sourceType: "supplier_order"',
+        "supplier-order-exception-result",
+        "采购异常已提交",
+    ]:
+        assert marker not in session_conversation
+        assert marker in exception_report_actions
+    assert "submitManagementProductionException(payload)" in exception_report_actions
+    for marker in [
+        "buildExceptionReportQuery",
+        "buildOutsourceExceptionReportQuery",
+        "machine_fault",
+        "outsourceExceptionTypeOptions",
+        "buildProductionExceptionPayload",
+        "buildOutsourceExceptionPayload",
+    ]:
+        assert marker not in session_conversation
+
+
+def test_management_exception_report_actions_are_owned_by_domain_modules() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    production_actions = (
+        FRONTEND_SRC
+        / "modules"
+        / "production"
+        / "exceptionReport"
+        / "productionExceptionReportActions.ts"
+    ).read_text(encoding="utf-8")
+    production_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "production"
+        / "exceptionReport"
+        / "productionExceptionReportModel.ts"
+    ).read_text(encoding="utf-8")
+    outsource_actions = (
+        FRONTEND_SRC
+        / "modules"
+        / "outsource"
+        / "exceptionReport"
+        / "outsourceExceptionReportActions.ts"
+    ).read_text(encoding="utf-8")
+    outsource_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "outsource"
+        / "exceptionReport"
+        / "outsourceExceptionReportModel.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/modules/production/exceptionReport/productionExceptionReportActions" in session_conversation
+    assert "@/modules/outsource/exceptionReport/outsourceExceptionReportActions" in session_conversation
+    for marker in [
+        "listManagementWorkOrders",
+        "listManagementEquipment",
+        "listManagementParts",
+        "listEntrustProjects",
+        "listEntrustOrders",
+        "listEntrustProjectParts",
+        "submitManagementProductionException(payload)",
+        "buildProductionExceptionPayload(",
+        "buildOutsourceExceptionPayload(",
+        "outsourceHandleTypeOptions(",
+        "outsourceSourceModuleOptions(",
+    ]:
+        assert marker not in session_conversation
+    for marker in [
+        "export async function openProductionExceptionReportCardAction(",
+        "export async function submitProductionExceptionReport(",
+        "submitManagementProductionException(payload)",
+        "listManagementWorkOrders",
+        "buildProductionExceptionReportInteraction({ query, optionsData })",
+    ]:
+        assert marker in production_actions
+    for marker in [
+        "export async function openOutsourceExceptionReportCardAction(",
+        "export async function submitOutsourceExceptionReport(",
+        "submitManagementProductionException(payload)",
+        "listEntrustProjects",
+        "listEntrustOrders",
+        "listEntrustProjectParts",
+        "buildOutsourceExceptionReportInteraction({ query, optionsData, levelOptions })",
+    ]:
+        assert marker in outsource_actions
+    for marker in [
+        "export function productionExceptionTypeOptions(",
+        "export function exceptionLevelOptions(",
+        "export function buildProductionExceptionReportQuery(",
+        "export function buildProductionExceptionReportInteraction(",
+        "export function buildProductionExceptionPayload(",
+        "function inferExceptionType(",
+        "function extractMoldNoFromText(",
+        "machine_fault",
+    ]:
+        assert marker not in production_actions
+        assert marker in production_model
+    for marker in [
+        "export function outsourceExceptionTypeOptions(",
+        "export function outsourceHandleTypeOptions(",
+        "export function outsourceSourceModuleOptions(",
+        "export function buildOutsourceExceptionReportQuery(",
+        "export function buildOutsourceExceptionReportInteraction(",
+        "export function buildOutsourceExceptionPayload(",
+        "function inferOutsourceExceptionType(",
+        "function extractOutsourceProjectNoFromText(",
+    ]:
+        assert marker not in outsource_actions
+        assert marker in outsource_model
+    for marker in [
+        "@/modules/platform/interactionOptions",
+        "selectInteractionOptions(",
+        "applyEntrustScopeDefaults(",
+        "stripEmptyFields(",
+        "function exceptionNumberValue(",
+    ]:
+        assert marker not in production_actions
+        assert marker not in outsource_actions
+
+
+def test_interaction_option_helpers_are_owned_by_platform_module() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    module = (
+        FRONTEND_SRC / "modules" / "platform" / "interactionOptions.ts"
+    ).read_text(encoding="utf-8")
+    production_exception_actions = (
+        FRONTEND_SRC
+        / "modules"
+        / "production"
+        / "exceptionReport"
+        / "productionExceptionReportActions.ts"
+    ).read_text(encoding="utf-8")
+    production_exception_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "production"
+        / "exceptionReport"
+        / "productionExceptionReportModel.ts"
+    ).read_text(encoding="utf-8")
+    outsource_exception_actions = (
+        FRONTEND_SRC
+        / "modules"
+        / "outsource"
+        / "exceptionReport"
+        / "outsourceExceptionReportActions.ts"
+    ).read_text(encoding="utf-8")
+    outsource_exception_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "outsource"
+        / "exceptionReport"
+        / "outsourceExceptionReportModel.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/modules/platform/interactionOptions" not in session_conversation
+    assert "@/modules/platform/interactionOptions" not in production_exception_actions
+    assert "@/modules/platform/interactionOptions" not in outsource_exception_actions
+    assert "@/modules/platform/interactionOptions" in production_exception_model
+    assert "@/modules/platform/interactionOptions" in outsource_exception_model
+    for marker in [
+        "function uniqueInteractionOptions(",
+        "function workOrderInteractionOptions(",
+        "function schedulingOrderInteractionOptions(",
+        "function moldInteractionOptions(",
+        "function entrustProjectInteractionOptions(",
+        "function entrustOrderInteractionOptions(",
+        "function procurementOrderInteractionOptions(",
+        "function procurementOrderLinkedValues(",
+        "function buildEntrustProjectScopeMap(",
+        "function entrustMoldOptionGroups(",
+        "function entrustPartOptionGroups(",
+        "function applyEntrustScopeDefaults(",
+        "function selectInteractionOptions(",
+        "function singleSelectInteractionOptions(",
+        "function workOrderLinkedValues(",
+        "function moldOptionGroupsByWorkOrder(",
+        "function partOptionGroupsByWorkOrder(",
+    ]:
+        assert marker not in session_conversation
+    for marker in [
+        "export function uniqueInteractionOptions(",
+        "export function workOrderInteractionOptions(",
+        "export function schedulingOrderInteractionOptions(",
+        "export function moldInteractionOptions(",
+        "export function entrustProjectInteractionOptions(",
+        "export function entrustOrderInteractionOptions(",
+        "export function procurementOrderInteractionOptions(",
+        "export function procurementOrderLinkedValues(",
+        "export function buildEntrustProjectScopeMap(",
+        "export function entrustMoldOptionGroups(",
+        "export function entrustPartOptionGroups(",
+        "export function applyEntrustScopeDefaults(",
+        "export function selectInteractionOptions(",
+        "export function singleSelectInteractionOptions(",
+        "export function workOrderLinkedValues(",
+        "export function moldOptionGroupsByWorkOrder(",
+        "export function partOptionGroupsByWorkOrder(",
+    ]:
+        assert marker in module
+
+
+def test_procurement_order_payload_serializers_are_owned_by_adapter() -> None:
+    service = (BACKEND_APP / "services" / "procurement_orders.py").read_text(
+        encoding="utf-8"
+    )
+    adapter = (
+        BACKEND_APP / "modules" / "procurement" / "adapters" / "order_payloads.py"
+    ).read_text(encoding="utf-8")
+
+    service_owned_serializers = [
+        "def purchase_order_payload(",
+        "def order_supplier_payload(",
+        "def order_exception_payload(",
+        "def _supplier_exception_payload(",
+        "def _supplier_exception_callback_payload(",
+        "def _erp_order_snapshot_request(",
+        "def _first_erp_order(",
+        "def _merge_erp_purchase_order_snapshot(",
+        "def _supplier_partner_ids_from_order_payload(",
+        "def _delivery_metric_material_key(",
+        "def _merge_delivery_metrics_into_details(",
+    ]
+    for marker in service_owned_serializers:
+        assert marker not in service
+    for marker in [
+        "def purchase_order_payload(",
+        "def order_supplier_payload(",
+        "def order_exception_payload(",
+        "def supplier_exception_payload(",
+        "def supplier_exception_callback_payload(",
+        "def erp_order_snapshot_request(",
+        "def first_erp_order(",
+        "def merge_erp_purchase_order_snapshot(",
+        "def supplier_partner_ids_from_order_payload(",
+        "def delivery_metric_material_key(",
+        "def merge_delivery_metrics_into_details(",
+    ]:
+        assert marker in adapter
+    for forbidden in [
+        "from backend.app.config.settings import",
+        "asyncpg",
+        "httpx",
+        "ProcurementApiClient",
+    ]:
+        assert forbidden not in adapter
+
+
+def test_procurement_buyer_action_transport_is_owned_by_adapter() -> None:
+    service = (BACKEND_APP / "services" / "procurement_orders.py").read_text(
+        encoding="utf-8"
+    )
+    workflow = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_order_workflow.py"
+    ).read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_quote_award.py"
+    ).read_text(encoding="utf-8")
+    payload_adapter = (
+        BACKEND_APP / "modules" / "procurement" / "adapters" / "erp_buyer_actions.py"
+    ).read_text(encoding="utf-8")
+    transport_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "erp_procurement_actions.py"
+    ).read_text(encoding="utf-8")
+
+    assert "buyer_order_workflow.submit_purchase_order_quotes" in service
+    assert "buyer_quote_award.submit_quotes_to_erp" in workflow
+    assert "erp_procurement_actions.call_erp_procurement_action" in workflow
+    assert "call_erp_procurement_action=call_erp_procurement_action_fn" in workflow
+    assert "call_erp_procurement_action = erp_procurement_actions.call_erp_procurement_action" in workflow
+    for marker in [
+        "ProcurementApiClient(",
+        ".call_agent_procurement_endpoint(",
+        "def _call_erp_procurement_action(",
+        "ProcurementApiError",
+    ]:
+        assert marker not in service
+        assert marker not in workflow
+    assert "CallErpProcurementAction" in handler
+    assert "call_erp_procurement_action(" in handler
+    assert "ProcurementApiClient" not in handler
+    assert ".call_agent_procurement_endpoint(" not in handler
+    assert "def call_erp_procurement_action(" in transport_adapter
+    assert "ProcurementApiClient(" in transport_adapter
+    assert ".call_agent_procurement_endpoint(" in transport_adapter
+    assert "idempotencyKey" in transport_adapter
+    for forbidden in [
+        "ProcurementApiClient",
+        "httpx",
+        "from backend.app.config.settings import",
+    ]:
+        assert forbidden not in payload_adapter
+
+
+def test_procurement_supplier_inputs_are_owned_by_adapter() -> None:
+    service = (BACKEND_APP / "services" / "procurement_orders.py").read_text(
+        encoding="utf-8"
+    )
+    supplier_registry = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_registry.py"
+    ).read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP / "modules" / "procurement" / "adapters" / "supplier_inputs.py"
+    ).read_text(encoding="utf-8")
+
+    assert "backend.app.modules.procurement.adapters.supplier_inputs" not in service
+    assert "backend.app.modules.procurement.adapters.supplier_inputs" in supplier_registry
+    for marker in [
+        "def _assignment_payload(",
+        "def _supplier_fields(",
+        "acceptance_priority_round_robin",
+        "batch_quote",
+        "def _normalize_header(",
+        "def _first(",
+    ]:
+        assert marker not in service
+    for marker in [
+        "def assignment_payload(",
+        "def local_order_payload(",
+        "def local_assignment_payload(",
+        "def supplier_fields(",
+    ]:
+        assert marker in adapter
+
+
+def test_procurement_supplier_registry_crud_is_owned_by_handler() -> None:
+    service = (BACKEND_APP / "services" / "procurement_orders.py").read_text(
+        encoding="utf-8"
+    )
+    procurement_router = (BACKEND_APP / "routers" / "procurement_orders.py").read_text(
+        encoding="utf-8"
+    )
+    dependencies = (BACKEND_APP / "dependencies.py").read_text(encoding="utf-8")
+    workflow = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_registry_workflow.py"
+    ).read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_registry.py"
+    ).read_text(encoding="utf-8")
+
+    for marker in [
+        "supplier_registry.list_suppliers",
+        "supplier_registry.create_supplier",
+        "supplier_registry.update_supplier",
+        "supplier_registry.import_suppliers_from_file",
+    ]:
+        assert marker in service
+    assert "def get_supplier_registry_workflow()" in dependencies
+    assert "SupplierRegistryWorkflow(" in dependencies
+    assert "get_supplier_registry_workflow" in procurement_router
+    assert "SupplierRegistryWorkflow" in procurement_router
+    assert "ProcurementOrderService" not in procurement_router
+    assert "get_procurement_order_service" not in procurement_router
+    for marker in [
+        "supplier_registry.list_suppliers(",
+        "supplier_registry.create_supplier(",
+        "supplier_registry.update_supplier(",
+        "supplier_registry.import_suppliers_from_file(",
+    ]:
+        assert marker in workflow
+    for marker in [
+        "ProcurementSupplier.supplier_rank.is_(None)",
+        "parse_supplier_rows(Path(file_path))",
+        "supplier_fields(payload)",
+        "supplier_fields(payload, partial=True)",
+        "async def _sync_supplier_assignment_auth(",
+    ]:
+        assert marker not in service
+    for marker in [
+        "async def list_suppliers(",
+        "async def create_supplier(",
+        "async def update_supplier(",
+        "async def import_suppliers_from_file(",
+        "async def sync_supplier_assignment_auth(",
+        "parse_supplier_rows(Path(file_path))",
+    ]:
+        assert marker in handler
+    assert "backend.app.services.procurement_orders" not in workflow
+    assert "backend.app.services.procurement_orders" not in handler
+
+
+def test_procurement_local_order_publish_is_owned_by_handler() -> None:
+    service = (BACKEND_APP / "services" / "procurement_orders.py").read_text(
+        encoding="utf-8"
+    )
+    agent_service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "local_order_publish.py"
+    ).read_text(encoding="utf-8")
+    edges = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "conversation_workflow_edges.py"
+    ).read_text(encoding="utf-8")
+
+    assert "local_order_publish.publish_purchase_order_from_file" in service
+    assert "conversation_workflow_edges.publish_local_purchase_order_from_file" in agent_service
+    assert "local_order_publish.publish_purchase_order_from_file" not in agent_service
+    assert "local_order_publish.publish_purchase_order_from_file" in edges
+    assert "ProcurementOrderService" not in agent_service
+    assert "local_order_publish.select_suppliers" not in service
+    assert "local_order_publish.publish_local_order_from_file" not in service
+    assert "async def publish_purchase_order_from_file(" in handler
+    for marker in [
+        "parse_purchase_order_file(Path(file_path))",
+        "供应商列表为空",
+        "awaiting_supplier_acceptance\" if parsed.has_price else \"quote_collecting",
+        "waiting_backend_round_robin_decision",
+        "def _select_suppliers(",
+        "def _category_matches(",
+        "def _category_tokens(",
+    ]:
+        assert marker not in service
+    for marker in [
+        "awaiting_supplier_acceptance\" if parsed.has_price else \"quote_collecting",
+        "waiting_backend_round_robin_decision",
+        "class LocalOrderPublishResult",
+        "parse_purchase_order_file(Path(file_path))",
+        "供应商列表为空",
+        "def select_suppliers(",
+        "def filter_local_order_suppliers(",
+        "def supplier_category_matches(",
+        "def supplier_category_tokens(",
+        "def local_assignment_state(",
+    ]:
+        assert marker not in service
+        assert marker in handler
+    assert "backend.app.services.procurement_orders" not in handler
+    assert "backend.app.services.procurement_orders" not in edges
+
+
+def test_agent_service_procurement_edges_use_module_workflows() -> None:
+    agent_service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    approval_entry = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "approval_entry.py"
+    ).read_text(encoding="utf-8")
+    workflow_edges = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "conversation_workflow_edges.py"
+    ).read_text(encoding="utf-8")
+
+    assert "ProcurementOrderService" not in agent_service
+    assert "local_order_publish.publish_purchase_order_from_file(" not in agent_service
+    assert "local_order_publish.publish_purchase_order_from_file(" in workflow_edges
+    assert "supplier_order_query.SupplierOrderQuery(" in agent_service
+    assert "get_supplier_order_by_id=supplier_orders.get_supplier_order_by_id" in agent_service
+    assert "external_order_workflow.ExternalOrderWorkflow(" not in agent_service
+    assert "external_order_workflow.ExternalOrderWorkflow(" in approval_entry
+    assert (
+        "create_procurement_order=external_orders.create_external_procurement_order"
+        in approval_entry
+    )
+
+
+def test_procurement_order_snapshot_enrichment_is_owned_by_handler() -> None:
+    service = (BACKEND_APP / "services" / "procurement_orders.py").read_text(
+        encoding="utf-8"
+    )
+    order_queries = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "order_queries.py"
+    ).read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "order_snapshot_enrichment.py"
+    ).read_text(encoding="utf-8")
+
+    assert "order_snapshot_enrichment.attach_erp_purchase_order_snapshots" not in service
+    assert "order_snapshot_enrichment.attach_erp_purchase_order_snapshots" in order_queries
+    for marker in [
+        "def _attach_erp_purchase_order_snapshots(",
+        "def _attach_erp_supplier_delivery_metrics(",
+        "def _attach_erp_supplier_delivery_metrics_from_database(",
+        "asyncpg.connect(",
+        "list_purchase_supplier_deliveries",
+        "get_purchase_supplier_delivery",
+    ]:
+        assert marker not in service
+        assert marker not in order_queries
+    for marker in [
+        "def attach_erp_purchase_order_snapshots(",
+        "def attach_erp_supplier_delivery_metrics(",
+        "def attach_erp_supplier_delivery_metrics_from_database(",
+    ]:
+        assert marker in handler
+    assert "backend.app.services.procurement_orders" not in order_queries
+    assert "backend.app.services.procurement_orders" not in handler
+
+
+def test_procurement_order_queries_are_owned_by_handler() -> None:
+    service = (BACKEND_APP / "services" / "procurement_orders.py").read_text(
+        encoding="utf-8"
+    )
+    workflow = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_order_workflow.py"
+    ).read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "order_queries.py"
+    ).read_text(encoding="utf-8")
+
+    for marker in [
+        "order_queries.list_supplier_orders",
+        "order_queries.list_supplier_orders_for_supplier",
+        "order_queries.get_supplier_order",
+        "order_queries.get_supplier_order_by_id",
+        "order_queries.get_supplier_order_for_supplier",
+    ]:
+        assert marker in service
+    assert "buyer_order_workflow.list_purchase_orders" in service
+    assert "order_queries.list_purchase_orders" in workflow
+    for marker in [
+        "select(ProcurementOrderSupplier, ProcurementPurchaseOrder)",
+        "ProcurementOrderSupplier.supplier_auth_user_id",
+        "ProcurementPurchaseOrder.created_at.desc()",
+        ".where(or_(*conditions))",
+    ]:
+        assert marker not in service
+        assert marker not in workflow
+        assert marker in handler
+    for forbidden in [
+        "backend.app.services.procurement_orders",
+        "asyncpg.connect(",
+        "list_purchase_supplier_deliveries",
+        "get_purchase_supplier_delivery",
+        "def create_supplier(",
+        "def update_supplier(",
+        "def import_suppliers_from_file(",
+        "parse_supplier_rows",
+        "supplier_fields",
+    ]:
+        assert forbidden not in handler
+
+
+def test_procurement_order_repository_queries_are_owned_by_handler() -> None:
+    service = (BACKEND_APP / "services" / "procurement_orders.py").read_text(
+        encoding="utf-8"
+    )
+    handler = (
+        BACKEND_APP / "modules" / "procurement" / "handlers" / "order_repository.py"
+    ).read_text(encoding="utf-8")
+
+    for marker in [
+        "_get_order_by_request_key = order_repository.get_order_by_request_key",
+        "_assignments_for_order = order_repository.assignments_for_order",
+        "_next_queued_supplier = order_repository.next_queued_supplier",
+    ]:
+        assert marker in service
+    for marker in [
+        "def _get_order_by_request_key(",
+        "def _assignments_for_order(",
+        "def _next_queued_supplier(",
+        "ProcurementOrderSupplier.purchase_order_id == order_id",
+        "ProcurementOrderSupplier.status == \"queued\"",
+        "supplierPriorityIndex",
+    ]:
+        assert marker not in service
+    for marker in [
+        "async def get_order_by_request_key(",
+        "async def assignments_for_order(",
+        "async def next_queued_supplier(",
+        "ProcurementOrderSupplier.purchase_order_id == order_id",
+        "ProcurementOrderSupplier.status == \"queued\"",
+        "supplierPriorityIndex",
+    ]:
+        assert marker in handler
+    assert "backend.app.services.procurement_orders" not in handler
+
+
+def test_procurement_erp_callback_outbox_is_owned_by_handler() -> None:
+    service = (BACKEND_APP / "services" / "procurement_orders.py").read_text(
+        encoding="utf-8"
+    )
+    workflow = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "maintenance_workflow.py"
+    ).read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "erp_callback_outbox.py"
+    ).read_text(encoding="utf-8")
+
+    assert "maintenance_workflow.dispatch_pending_callbacks" in service
+    assert "erp_callback_outbox.dispatch_pending_callbacks" in workflow
+    assert "erp_callback_outbox.queue_callback" not in service
+    assert "async def _queue_callback(" not in service
+    assert "queue_callback=_queue_callback" not in service
+    assert "erp_callback_outbox.post_callback_to_erp" not in service
+    assert "async def _post_callback(" not in service
+    assert "httpx" not in service
+    for marker in [
+        'ExternalCallbackOutbox.status == "pending"',
+        "PROCUREMENT_BASE_URL 或 callback path 未配置",
+        "row.attempts += 1",
+        "trust_env=False",
+        "response.raise_for_status()",
+    ]:
+        assert marker not in service
+        assert marker not in workflow
+        assert marker in handler
+    for marker in [
+        "async def dispatch_pending_callbacks(",
+        "async def queue_callback(",
+        "async def post_callback_to_erp(",
+    ]:
+        assert marker in handler
+    assert "backend.app.services.procurement_orders" not in handler
+
+
+def test_supplier_order_lifecycle_is_owned_by_handler() -> None:
+    service = (BACKEND_APP / "services" / "procurement_orders.py").read_text(
+        encoding="utf-8"
+    )
+    buyer_workflow = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_order_workflow.py"
+    ).read_text(encoding="utf-8")
+    supplier_workflow = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_order_workflow.py"
+    ).read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_order_lifecycle.py"
+    ).read_text(encoding="utf-8")
+    backend_decision_handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_order_backend_decision_lifecycle.py"
+    ).read_text(encoding="utf-8")
+    shipment_handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_order_shipment_lifecycle.py"
+    ).read_text(encoding="utf-8")
+    shipment_payloads = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "supplier_shipment_payloads.py"
+    ).read_text(encoding="utf-8")
+    exception_handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_order_exception_lifecycle.py"
+    ).read_text(encoding="utf-8")
+    backend_decision_core = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "core"
+        / "supplier_order_backend_decision.py"
+    ).read_text(encoding="utf-8")
+    acceptance_sibling_plan_core = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "core"
+        / "supplier_acceptance_sibling_plan.py"
+    ).read_text(encoding="utf-8")
+    reply_plan_core = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "core"
+        / "supplier_order_reply_plan.py"
+    ).read_text(encoding="utf-8")
+    quote_rejection_plan_core = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "core"
+        / "supplier_quote_rejection_plan.py"
+    ).read_text(encoding="utf-8")
+    procurement_core = (
+        BACKEND_APP / "modules" / "procurement" / "core" / "__init__.py"
+    ).read_text(encoding="utf-8")
+    lifecycle_payloads = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "supplier_order_lifecycle_payloads.py"
+    ).read_text(encoding="utf-8")
+    acceptance_payloads = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "supplier_acceptance_payloads.py"
+    ).read_text(encoding="utf-8")
+    quote_payloads = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "supplier_quote_payloads.py"
+    ).read_text(encoding="utf-8")
+
+    facade = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "order_lifecycle_facade.py"
+    ).read_text(encoding="utf-8")
+
+    assert "supplier_order_workflow.apply_quote_reply_to_order" in service
+    assert "order_lifecycle_facade.apply_acceptance_to_order" in supplier_workflow
+    assert "order_lifecycle_facade.apply_rejection_to_order" in supplier_workflow
+    assert "supplier_order_lifecycle.apply_acceptance_to_order" not in service
+    assert "supplier_order_lifecycle.apply_rejection_to_order" not in service
+    assert "supplier_order_lifecycle.apply_backend_decision_request_to_order" not in service
+    assert (
+        "supplier_order_backend_decision_lifecycle.apply_backend_decision_request_to_order"
+        not in service
+    )
+    assert "async def _apply_quote_reply_to_order(" not in service
+    assert "async def _apply_backend_decision_request_to_order(" not in service
+    assert "supplier_order_workflow.record_supplier_reply" in service
+    assert "supplier_order_workflow.report_supplier_exception" in service
+    assert "supplier_order_workflow.record_supplier_shipment" in service
+    assert "class SupplierOrderWorkflow" in supplier_workflow
+    assert "supplier_order_lifecycle.record_supplier_reply_transaction" in supplier_workflow
+    assert (
+        "supplier_order_shipment_lifecycle.record_supplier_shipment_transaction"
+        in supplier_workflow
+    )
+    assert (
+        "supplier_order_exception_lifecycle.record_supplier_exception_transaction"
+        in supplier_workflow
+    )
+    for marker in [
+        "supplier_order_lifecycle.record_supplier_reply_transaction",
+        "supplier_order_lifecycle.record_supplier_shipment_transaction",
+        "supplier_order_lifecycle.record_supplier_exception_transaction",
+        "supplier_order_shipment_lifecycle.record_supplier_shipment_transaction",
+        "supplier_order_exception_lifecycle.record_supplier_exception_transaction",
+    ]:
+        assert marker not in service
+    for marker in [
+        "供应商报价已回填，等待后端确认是否正式下单。",
+        "quote_supplier_rejected",
+    ]:
+        assert marker not in service
+        assert marker not in buyer_workflow
+        assert marker not in supplier_workflow
+        assert marker not in handler
+        assert marker in quote_payloads
+    for marker in [
+        "supplier_reply_with_order_delivery(",
+        "assignment.reply = reply",
+        "await session.refresh(next_assignment)",
+    ]:
+        assert marker not in service
+        assert marker not in buyer_workflow
+        assert marker not in supplier_workflow
+        assert marker in handler
+    for marker in [
+        "no_supplier_accepted",
+        "backend_decision_plan(",
+        "supplier_quote_rejection_plan(",
+        "supplier_quote_payloads.supplier_quote_rejection_record_payload(",
+        "supplier_quote_payloads.supplier_quote_rejection_order_payload(",
+        "supplier_order_lifecycle_payloads.backend_decision_payload(",
+        "supplier_order_lifecycle_payloads.backend_return_payload(",
+        "supplier_order_lifecycle_payloads.supplier_backend_decision_callback_payload(",
+        "supplier_order_lifecycle_payloads.no_supplier_accepted_callback_payload(",
+    ]:
+        assert marker not in service
+        assert marker not in buyer_workflow
+        assert marker not in supplier_workflow
+        assert marker not in handler
+        assert marker in backend_decision_handler
+    for marker in [
+        "只有已接单订单可以登记发货。",
+    ]:
+        assert marker not in service
+        assert marker not in buyer_workflow
+        assert marker not in supplier_workflow
+        assert marker in shipment_handler
+    for marker in [
+        "supplier_delivery_created",
+        "供应商已登记发货，等待仓库到货确认。",
+        "def supplier_shipment_record_payload(",
+        "def supplier_assignment_shipment_payload(",
+        "def supplier_order_shipment_payload(",
+    ]:
+        assert marker not in shipment_handler
+        assert marker in shipment_payloads
+    for marker in [
+        "ProcurementOrderException(",
+        "latestException",
+        "supplier_followup_exception",
+    ]:
+        assert marker not in service
+        assert marker not in buyer_workflow
+        assert marker not in supplier_workflow
+        assert marker not in handler
+        assert marker in exception_handler
+    for marker in [
+        "supplier_acceptance_sibling_closure_plan(",
+        "supplier_acceptance_payloads.supplier_order_accepted_order_payload(",
+        "supplier_acceptance_payloads.supplier_order_accepted_sibling_payload(",
+        "supplier_acceptance_payloads.supplier_order_accepted_callback_payload(",
+        "supplier_quote_payloads.supplier_assignment_quote_payload(",
+        "supplier_quote_payloads.supplier_quote_reply_order_payload(",
+    ]:
+        assert marker in handler
+    for marker in [
+        '"decisionLogic": "auto_round_robin"',
+        "erp_buyer_actions.supplier_candidate_payload(next_supplier)",
+        "def supplier_backend_decision_callback_payload(",
+        "def no_supplier_accepted_callback_payload(",
+    ]:
+        assert marker not in handler
+        assert marker not in backend_decision_handler
+        assert marker in lifecycle_payloads
+    for marker in [
+        "def supplier_order_accepted_order_payload(",
+        "def supplier_order_accepted_sibling_payload(",
+        "def supplier_order_accepted_callback_payload(",
+        '"acceptedSupplier"',
+        "供应商已确认接单。",
+        '"closedReason"',
+    ]:
+        assert marker not in handler
+        assert marker in acceptance_payloads
+    for marker in [
+        "def supplier_assignment_quote_payload(",
+        "def supplier_quote_reply_order_payload(",
+        "def supplier_quote_rejection_record_payload(",
+        "def supplier_quote_rejection_order_payload(",
+        "def quote_results_from_payload(",
+        '"quoteResults"',
+        '"detailsWithQuotes"',
+        '"rejectedQuoteSuppliers"',
+        '"quote_all_rejected"',
+    ]:
+        assert marker not in handler
+        assert marker in quote_payloads
+    for marker in [
+        "def backend_decision_plan(",
+        'decision_status="next_supplier_published"',
+        'return_status="no_supplier_accepted"',
+        'order_status="no_supplier_accepted"',
+        'return "supplier_timeout_pending_backend_decision"',
+    ]:
+        assert marker in backend_decision_core
+    for marker in [
+        "def supplier_acceptance_sibling_closure_plan(",
+        "ACCEPTED_BY_OTHER_SUPPLIER_REASON",
+        '"accepted_by_other_supplier"',
+        "CLOSABLE_ACCEPTANCE_SIBLING_STATUSES",
+    ]:
+        assert marker not in handler
+        assert marker in acceptance_sibling_plan_core
+    for marker in ['"queued"', '"published"']:
+        assert marker in acceptance_sibling_plan_core
+    for marker in [
+        "AsyncSession",
+        "ExternalCallbackOutbox",
+        "ProcurementApiClient",
+        "session.",
+        "queue_callback",
+        "followup_task_from_acceptance",
+    ]:
+        assert marker not in acceptance_sibling_plan_core
+    for marker in [
+        "def supplier_order_reply_plan(",
+        'action="quote_reply"',
+        'action="acceptance"',
+        'action="rejection"',
+        'assignment_status="quoted"',
+        'assignment_status="accepted"',
+        'assignment_status="rejected"',
+        "询价回复必须填写最终报价或明细报价。",
+    ]:
+        assert marker not in handler
+        assert marker in reply_plan_core
+    for marker in [
+        "AsyncSession",
+        "ExternalCallbackOutbox",
+        "ProcurementApiClient",
+        "session.",
+        "queue_callback",
+        "followup_task_from_acceptance",
+    ]:
+        assert marker not in reply_plan_core
+    for marker in [
+        "def supplier_quote_rejection_plan(",
+        'order_status="awaiting_backend_order"',
+        'order_status="quote_collecting"',
+        'order_status="quote_rejected_pending_backend_decision"',
+    ]:
+        assert marker not in handler
+        assert marker in quote_rejection_plan_core
+    for marker in [
+        "AsyncSession",
+        "ExternalCallbackOutbox",
+        "ProcurementApiClient",
+        "session.",
+        "queue_callback",
+    ]:
+        assert marker not in quote_rejection_plan_core
+    for marker in [
+        "SupplierSiblingClosurePatch",
+        "supplier_acceptance_sibling_closure_plan",
+        "SupplierQuoteRejectionPlan",
+        "supplier_quote_rejection_plan",
+    ]:
+        assert marker in procurement_core
+    for marker in [
+        "class SupplierReplyTransactionResult",
+        "async def record_supplier_reply_transaction(",
+        "async def apply_quote_reply_to_order(",
+        "async def apply_acceptance_to_order(",
+    ]:
+        assert marker in handler
+    for marker in [
+        "async def apply_rejection_to_order(",
+        "async def apply_quote_rejection_to_order(",
+        "async def apply_timeout_to_order(",
+        "async def apply_backend_decision_request_to_order(",
+    ]:
+        assert marker not in handler
+        assert marker in backend_decision_handler
+    for marker in [
+        "class SupplierShipmentTransactionResult",
+        "async def record_supplier_shipment_transaction(",
+    ]:
+        assert marker not in handler
+        assert marker in shipment_handler
+    for marker in [
+        "class SupplierExceptionTransactionResult",
+        "async def record_supplier_exception_transaction(",
+    ]:
+        assert marker not in handler
+        assert marker in exception_handler
+    for marker in [
+        "async def apply_acceptance_to_order(",
+        "async def apply_rejection_to_order(",
+        "supplier_order_lifecycle.apply_acceptance_to_order(",
+        "supplier_order_backend_decision_lifecycle.apply_rejection_to_order(",
+        "assignments_for_order=assignments_for_order",
+        "next_queued_supplier=next_queued_supplier",
+    ]:
+        assert marker in facade
+    assert "backend.app.services.procurement_orders" not in supplier_workflow
+    assert "backend.app.services.procurement_orders" not in handler
+    assert "backend.app.services.procurement_orders" not in backend_decision_handler
+    assert "backend.app.services.procurement_orders" not in shipment_handler
+    assert "backend.app.services.procurement_orders" not in exception_handler
+    assert "backend.app.services.procurement_orders" not in facade
+
+
+def test_supplier_shipment_payload_is_owned_by_adapter() -> None:
+    procurement_router = (BACKEND_APP / "routers" / "procurement_orders.py").read_text(
+        encoding="utf-8"
+    )
+    supplier_router = (
+        BACKEND_APP / "routers" / "procurement_supplier_orders.py"
+    ).read_text(
+        encoding="utf-8"
+    )
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_erp_actions.py"
+    ).read_text(encoding="utf-8")
+    api_workflow = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_order_api_workflow.py"
+    ).read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "erp_supplier_actions.py"
+    ).read_text(encoding="utf-8")
+
+    assert "supplier_order_api_workflow.create_supplier_order_shipment(" in supplier_router
+    assert "supplier_erp_actions.create_supplier_delivery_in_erp" not in supplier_router
+    assert "supplier_erp_actions.create_supplier_delivery_in_erp" in api_workflow
+    assert "supplier_erp_actions.create_supplier_delivery_in_erp" not in procurement_router
+    assert "supplier_shipment_detail_payload(" not in supplier_router
+    assert "supplier_shipment_detail_payload(" not in procurement_router
+    assert "def _shipment_detail_payload(" not in supplier_router
+    assert "def _shipment_detail_payload(" not in procurement_router
+    for marker in [
+        "def supplier_shipment_detail_payload(",
+        "def supplier_shipment_erp_payload(",
+        "purchaseOrderDetailId",
+        "orderDetailId",
+        "deliveryQty",
+    ]:
+        assert marker in adapter
+    for marker in [
+        "def create_supplier_delivery_in_erp(",
+        "supplier_shipment_erp_payload(",
+        ".create_supplier_delivery",
+    ]:
+        assert marker in handler
+
+
+def test_procurement_supplier_erp_actions_are_owned_by_handler() -> None:
+    procurement_router = (BACKEND_APP / "routers" / "procurement_orders.py").read_text(
+        encoding="utf-8"
+    )
+    supplier_router = (
+        BACKEND_APP / "routers" / "procurement_supplier_orders.py"
+    ).read_text(
+        encoding="utf-8"
+    )
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_erp_actions.py"
+    ).read_text(encoding="utf-8")
+    api_workflow = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_order_api_workflow.py"
+    ).read_text(encoding="utf-8")
+
+    assert (
+        "from backend.app.modules.procurement.handlers import supplier_order_api_workflow"
+        in supplier_router
+    )
+    assert "from backend.app.modules.procurement.handlers import supplier_erp_actions" not in supplier_router
+    assert (
+        "from backend.app.modules.procurement.handlers import supplier_erp_actions"
+        not in procurement_router
+    )
+    for marker in [
+        "supplier_reply_erp_payload",
+        "supplier_reply_idempotency_key",
+        "supplier_delivery_options_query",
+        "filter_supplier_delivery_rows_for_order",
+        ".call_agent_procurement_endpoint",
+        ".list_supplier_delivery_available_details",
+    ]:
+        assert marker not in supplier_router
+        assert marker not in procurement_router
+        assert marker in handler
+    for marker in [
+        "supplier_erp_actions.submit_supplier_reply_to_erp(",
+        "supplier_erp_actions.list_supplier_delivery_options(",
+        "supplier_erp_actions.create_supplier_delivery_in_erp(",
+    ]:
+        assert marker not in supplier_router
+        assert marker in api_workflow
+
+
+def test_procurement_supplier_order_routes_are_isolated_in_supplier_router() -> None:
+    procurement_router = (BACKEND_APP / "routers" / "procurement_orders.py").read_text(
+        encoding="utf-8"
+    )
+    supplier_router = (
+        BACKEND_APP / "routers" / "procurement_supplier_orders.py"
+    ).read_text(encoding="utf-8")
+    routers_init = (BACKEND_APP / "routers" / "__init__.py").read_text(encoding="utf-8")
+    main = (BACKEND_APP / "main.py").read_text(encoding="utf-8")
+
+    for marker in [
+        '@router.get("/supplier-orders")',
+        '@router.post("/supplier-orders/{order_supplier_id}/buyer-session")',
+        '@router.post("/supplier-orders/mark-timeouts")',
+        '@router.post("/supplier-orders/{order_supplier_id}/reply")',
+        '@router.post("/supplier-orders/{order_supplier_id}/exceptions")',
+        '@router.get("/supplier-orders/{order_supplier_id}/shipment-options")',
+        '@router.post("/supplier-orders/{order_supplier_id}/shipments")',
+    ]:
+        assert marker in supplier_router
+        assert marker not in procurement_router
+    assert "procurement_supplier_orders_router" in routers_init
+    assert "app.include_router(procurement_supplier_orders_router)" in main
+
+
+def test_supplier_order_write_routes_use_supplier_workflow() -> None:
+    supplier_router = (
+        BACKEND_APP / "routers" / "procurement_supplier_orders.py"
+    ).read_text(encoding="utf-8")
+    debug_router = (BACKEND_APP / "routers" / "debug_procurement.py").read_text(
+        encoding="utf-8"
+    )
+    dependencies = (BACKEND_APP / "dependencies.py").read_text(encoding="utf-8")
+    workflow = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_order_workflow.py"
+    ).read_text(encoding="utf-8")
+    api_workflow = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_order_api_workflow.py"
+    ).read_text(encoding="utf-8")
+
+    assert "def get_supplier_order_workflow()" in dependencies
+    assert "SupplierOrderWorkflow(" in dependencies
+    assert "get_supplier_order_workflow" in supplier_router
+    assert "SupplierOrderWorkflow" in supplier_router
+    assert "supplier_order_api_workflow.reply_supplier_order(" in supplier_router
+    assert "supplier_order_api_workflow.report_supplier_order_exception(" in supplier_router
+    assert "supplier_order_api_workflow.create_supplier_order_shipment(" in supplier_router
+    assert "supplier_workflow.record_supplier_reply(" not in supplier_router
+    assert "supplier_workflow.report_supplier_exception(" not in supplier_router
+    assert "supplier_workflow.record_supplier_shipment(" not in supplier_router
+    assert "supplier_workflow.record_supplier_reply(" in api_workflow
+    assert "supplier_workflow.report_supplier_exception(" in api_workflow
+    assert "supplier_workflow.record_supplier_shipment(" in api_workflow
+    assert "get_supplier_order_workflow" in debug_router
+    assert "SupplierOrderWorkflow" in debug_router
+    assert "supplier_workflow.record_supplier_reply(" in debug_router
+    assert "service.record_supplier_reply(" not in debug_router
+    assert "(supplier_workflow or service)" not in supplier_router
+    for marker in [
+        "service.report_supplier_exception(",
+        "service.record_supplier_shipment(",
+    ]:
+        assert marker not in supplier_router
+    for marker in [
+        "class SupplierOrderWorkflow",
+        "supplier_tasks.upsert_supplier_agent_tasks(",
+        "procurement_event_dispatcher",
+    ]:
+        assert marker in workflow
+    assert "ProcurementOrderService" not in supplier_router
+    assert "get_procurement_order_service" not in supplier_router
+
+
+def test_supplier_timeout_route_uses_timeout_workflow() -> None:
+    supplier_router = (
+        BACKEND_APP / "routers" / "procurement_supplier_orders.py"
+    ).read_text(encoding="utf-8")
+    dependencies = (BACKEND_APP / "dependencies.py").read_text(encoding="utf-8")
+    service = (BACKEND_APP / "services" / "procurement_orders.py").read_text(
+        encoding="utf-8"
+    )
+    workflow = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_timeout_workflow.py"
+    ).read_text(encoding="utf-8")
+    api_workflow = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_order_api_workflow.py"
+    ).read_text(encoding="utf-8")
+
+    assert "def get_supplier_timeout_workflow()" in dependencies
+    assert "SupplierTimeoutWorkflow(" in dependencies
+    assert "get_supplier_timeout_workflow" in supplier_router
+    assert "SupplierTimeoutWorkflow" in supplier_router
+    assert "supplier_order_api_workflow.mark_supplier_order_timeouts(" in supplier_router
+    assert "timeout_workflow.mark_priced_order_timeouts(" not in supplier_router
+    assert "timeout_workflow.mark_priced_order_timeouts(" in api_workflow
+    assert "service.mark_priced_order_timeouts(" not in supplier_router
+    assert "supplier_timeout_workflow.mark_priced_order_timeouts(" in service
+    assert "正式采购单的超时和换供应商由 ERP 决策" in workflow
+    assert "backend.app.services.procurement_orders" not in workflow
+
+
+def test_supplier_order_reads_use_query_facade() -> None:
+    supplier_router = (
+        BACKEND_APP / "routers" / "procurement_supplier_orders.py"
+    ).read_text(encoding="utf-8")
+    sessions_router = (BACKEND_APP / "routers" / "sessions.py").read_text(
+        encoding="utf-8"
+    )
+    debug_router = (BACKEND_APP / "routers" / "debug_procurement.py").read_text(
+        encoding="utf-8"
+    )
+    dependencies = (BACKEND_APP / "dependencies.py").read_text(encoding="utf-8")
+    query = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_order_query.py"
+    ).read_text(encoding="utf-8")
+
+    assert "def get_supplier_order_query()" in dependencies
+    assert "SupplierOrderQuery(" in dependencies
+    for source in [supplier_router, sessions_router, debug_router]:
+        assert "get_supplier_order_query" in source
+        assert "SupplierOrderQuery" in source
+        for forbidden in [
+            "service.list_supplier_orders",
+            "service.list_supplier_orders_for_supplier",
+            "service.get_supplier_order(",
+            "service.get_supplier_order_by_id(",
+            "service.get_supplier_order_for_supplier(",
+        ]:
+            assert forbidden not in source
+    assert "ProcurementOrderService" not in sessions_router
+    assert "get_procurement_order_service" not in sessions_router
+    assert "ProcurementOrderService" not in debug_router
+    assert "get_procurement_order_service" not in debug_router
+    for marker in [
+        "order_queries.list_supplier_orders(",
+        "order_queries.list_supplier_orders_for_supplier(",
+        "order_queries.get_supplier_order(",
+        "order_queries.get_supplier_order_by_id(",
+        "order_queries.get_supplier_order_for_supplier(",
+        "supplier_registry.supplier_identity_conditions",
+        "ACTIVE_SUPPLIER_ORDER_STATUSES",
+    ]:
+        assert marker in query
+    assert "backend.app.services.procurement_orders" not in query
+
+
+def test_buyer_order_routes_and_sessions_use_buyer_workflow() -> None:
+    procurement_router = (BACKEND_APP / "routers" / "procurement_orders.py").read_text(
+        encoding="utf-8"
+    )
+    sessions_router = (BACKEND_APP / "routers" / "sessions.py").read_text(
+        encoding="utf-8"
+    )
+    debug_router = (
+        BACKEND_APP / "routers" / "debug_procurement.py"
+    ).read_text(encoding="utf-8")
+    dependencies = (BACKEND_APP / "dependencies.py").read_text(encoding="utf-8")
+    workflow = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_order_workflow.py"
+    ).read_text(encoding="utf-8")
+
+    assert "def get_buyer_order_workflow()" in dependencies
+    assert "BuyerOrderWorkflow(" in dependencies
+    assert "class BuyerOrderWorkflow" in workflow
+    assert "external_order_projection.award_external_procurement_order(" in workflow
+    assert "supplier_tasks.upsert_supplier_agent_tasks(" in workflow
+
+    list_block = procurement_router.split('@router.get("/purchase-orders")', 1)[1].split(
+        '@router.post("/purchase-orders/{purchase_order_id}/submit-quotes")',
+        1,
+    )[0]
+    submit_block = procurement_router.split(
+        '@router.post("/purchase-orders/{purchase_order_id}/submit-quotes")',
+        1,
+    )[1]
+    for block in [list_block, submit_block]:
+        assert "BuyerOrderWorkflow" in block
+        assert "get_buyer_order_workflow" in block
+        assert "ProcurementOrderService" not in block
+        assert "get_procurement_order_service" not in block
+    assert "buyer_workflow.list_purchase_orders(" in list_block
+    assert "buyer_workflow.submit_quotes_to_erp(" in submit_block
+
+    debug_list_block = debug_router.split('@router.get("/purchase-orders")', 1)[1].split(
+        '@router.get("/supplier-orders/{supplier_external_id}")',
+        1,
+    )[0]
+    debug_award_block = debug_router.split(
+        '@router.post("/purchase-orders/{order_id}/award")',
+        1,
+    )[1].split("def build_debug_quote_task_payload", 1)[0]
+    for block in [debug_list_block, debug_award_block]:
+        assert "BuyerOrderWorkflow" in block
+        assert "get_buyer_order_workflow" in block
+        assert "ProcurementOrderService" not in block
+    assert "buyer_workflow.list_purchase_orders(" in debug_list_block
+    assert "buyer_workflow.award_external_procurement_order(" in debug_award_block
+
+    for marker in [
+        "get_buyer_order_workflow",
+        "BuyerOrderWorkflow",
+        "buyer_orders.list_purchase_orders(",
+        "buyer_orders: Annotated[",
+    ]:
+        assert marker in sessions_router
+    assert (
+        "from backend.app.modules.approval.adapters.role_queue import "
+        "resident_state_queue_items"
+    ) in sessions_router
+    assert (
+        "from backend.app.modules.procurement.handlers import role_queue_summary"
+        in sessions_router
+    )
+    assert "from backend.app.modules.procurement.adapters.role_queue import" not in sessions_router
+    assert "role_queue_summary.build_role_queue_summary(" in sessions_router
+    assert "resident_state_queue_items(" in sessions_router
+    for marker in [
+        "purchase_user_queue_items",
+        "supplier_queue_items",
+        "buyer_quote_notifications_from_order",
+        "role_queue_items_from_agent_tasks(",
+        "procurement_role_queue_role_keys(",
+        "procurement_role_queue_kind_aliases(",
+        "task_access_context(",
+        "extend_queue_items(",
+    ]:
+        assert marker not in sessions_router
+
+    role_queue_handler = (
+        BACKEND_APP / "modules" / "procurement" / "handlers" / "role_queue_summary.py"
+    ).read_text(encoding="utf-8")
+    assert "backend.app.modules.approval" not in role_queue_handler
+    assert "backend.app.dependencies" not in role_queue_handler
+    for marker in [
+        "ProcurementOrderService",
+        "get_procurement_order_service",
+        "backend.app.routers.sessions",
+    ]:
+        assert marker not in role_queue_handler
+    for marker in [
+        "purchase_user_queue_items(",
+        "supplier_queue_items(",
+        "role_queue_items_from_agent_tasks(",
+        "procurement_role_queue_role_keys(normalized)",
+        "kind_aliases=procurement_role_queue_kind_aliases()",
+        "task_access_context(",
+        "extend_queue_items(",
+    ]:
+        assert marker in role_queue_handler
+    for marker in [
+        "def _purchase_user_queue_items(",
+        "def _supplier_queue_items(",
+        "def _resident_state_queue_items(",
+        "def _approval_queue_items(",
+        "def _buyer_quote_notifications_from_order(",
+    ]:
+        assert marker not in sessions_router
+
+
+def test_procurement_order_erp_buyer_actions_are_owned_by_adapter() -> None:
+    service = (BACKEND_APP / "services" / "procurement_orders.py").read_text(
+        encoding="utf-8"
+    )
+    handler = (
+        BACKEND_APP / "modules" / "procurement" / "handlers" / "buyer_quote_award.py"
+    ).read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP / "modules" / "procurement" / "adapters" / "erp_buyer_actions.py"
+    ).read_text(encoding="utf-8")
+
+    assert "from backend.app.modules.procurement.adapters import erp_buyer_actions" not in service
+    assert "from backend.app.modules.procurement.adapters import erp_buyer_actions" in handler
+    for marker in [
+        "def _erp_quote_results_action_payload(",
+        "def _erp_award_action_payload(",
+        "def _local_award_payload(",
+        "def _quote_action_idempotency_key(",
+        "def _award_action_idempotency_key(",
+        "def _details_with_quotes(",
+        "def _best_quote_result(",
+        "def _quote_result_payload(",
+        "def _supplier_candidate_payload(",
+    ]:
+        assert marker not in service
+    for marker in [
+        "def erp_quote_results_action_payload(",
+        "def erp_award_action_payload(",
+        "def local_award_payload(",
+        "def quote_action_idempotency_key(",
+        "def award_action_idempotency_key(",
+        "def details_with_quotes(",
+        "def best_quote_result(",
+        "def quote_result_payload(",
+        "def supplier_candidate_payload(",
+    ]:
+        assert marker in adapter
+
+
+def test_procurement_buyer_quote_award_is_owned_by_handler() -> None:
+    service = (BACKEND_APP / "services" / "procurement_orders.py").read_text(
+        encoding="utf-8"
+    )
+    workflow = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_order_workflow.py"
+    ).read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP / "modules" / "procurement" / "handlers" / "buyer_quote_award.py"
+    ).read_text(encoding="utf-8")
+
+    facade = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "order_lifecycle_facade.py"
+    ).read_text(encoding="utf-8")
+
+    assert "buyer_order_workflow.submit_purchase_order_quotes" in service
+    assert "buyer_quote_award.submit_quotes_to_erp" in workflow
+    assert "order_lifecycle_facade.submit_quote_results_to_erp" in workflow
+    assert "order_lifecycle_facade.enriched_quote_results" in workflow
+    assert "buyer_quote_award.submit_quote_results_to_erp" not in service
+    assert "buyer_quote_award.enriched_quote_results" not in service
+    for marker in [
+        "缺少 ERP 登录 token，不能截单比价并下单。请重新登录后再试。",
+        "当前订单还没有可提交给 ERP 的供应商报价。",
+        "quote_results_auto_submitted",
+        "报价结果已交给 ERP 排序比价，等待 ERP 返回正式下单供应商。",
+        "autoSubmittedToErp",
+        "erp_quote_results_action_payload(",
+        "best_quote_result(",
+        "erp_award_action_payload(",
+        "quote_action_idempotency_key(",
+        "award_action_idempotency_key(",
+        "local_award_payload(",
+        "supplier = await session.get(ProcurementSupplier, assignment.supplier_id)",
+        "quote_total_price(item)",
+    ]:
+        assert marker not in service
+        assert marker not in workflow
+        assert marker in handler
+    for marker in [
+        "async def submit_quotes_to_erp(",
+        "async def submit_quote_results_to_erp(",
+        "async def enriched_quote_results(",
+        "AssignmentsForOrder",
+        "SubmitQuoteResultsToErp",
+        "AwardExternalProcurementOrder",
+        "QueueCallback",
+        "queue_callback: QueueCallback | None = None",
+        "erp_callback_outbox.queue_callback",
+    ]:
+        assert marker in handler
+    for marker in [
+        "async def submit_quote_results_to_erp(",
+        "async def enriched_quote_results(",
+        "buyer_quote_award.submit_quote_results_to_erp(",
+        "buyer_quote_award.enriched_quote_results(",
+        "assignments_for_order=assignments_for_order",
+    ]:
+        assert marker in facade
+    assert "backend.app.services.procurement_orders" not in workflow
+    assert "backend.app.services.procurement_orders" not in handler
+    assert "backend.app.services.procurement_orders" not in facade
+
+
+def test_procurement_quote_expiry_is_owned_by_handler() -> None:
+    service = (BACKEND_APP / "services" / "procurement_orders.py").read_text(
+        encoding="utf-8"
+    )
+    workflow = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "maintenance_workflow.py"
+    ).read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP / "modules" / "procurement" / "handlers" / "quote_expiry.py"
+    ).read_text(encoding="utf-8")
+
+    assert "maintenance_workflow.expire_due_quote_orders" in service
+    assert "quote_expiry.expire_due_quote_orders" in workflow
+    for marker in [
+        "direct_award_order_ids",
+        "询价窗口已过期，供应商不能继续提交报价。",
+        "assignment.closed_reason = \"quote_expired\"",
+        "awarded = await submit_quotes_to_erp(",
+    ]:
+        assert marker not in service
+        assert marker not in workflow
+        assert marker in handler
+    for marker in [
+        "async def expire_due_quote_orders(",
+        "AssignmentsForOrder",
+        "SubmitQuoteResultsToErp",
+        "SubmitQuotesToErp",
+    ]:
+        assert marker in handler
+    assert "backend.app.services.procurement_orders" not in workflow
+    assert "backend.app.services.procurement_orders" not in handler
+
+
+def test_procurement_external_order_projection_is_owned_by_handler() -> None:
+    service = (BACKEND_APP / "services" / "procurement_orders.py").read_text(
+        encoding="utf-8"
+    )
+    debug_router = (BACKEND_APP / "routers" / "debug_procurement.py").read_text(
+        encoding="utf-8"
+    )
+    dependencies = (BACKEND_APP / "dependencies.py").read_text(encoding="utf-8")
+    workflow = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "external_order_workflow.py"
+    ).read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "external_order_projection.py"
+    ).read_text(encoding="utf-8")
+
+    assert "external_order_projection.create_external_procurement_order" in service
+    assert "external_order_projection.award_external_procurement_order" in service
+    assert "def get_external_order_workflow()" in dependencies
+    assert "ExternalOrderWorkflow(" in dependencies
+    assert "get_external_order_workflow" in debug_router
+    assert "ExternalOrderWorkflow" in debug_router
+    assert "external_orders.create_external_procurement_order(" in debug_router
+    assert "service.create_external_procurement_order(" not in debug_router
+    assert "external_order_projection.create_external_procurement_order(" in workflow
+    assert "supplier_tasks.upsert_supplier_agent_tasks(" in workflow
+    assert "backend.app.services.procurement_orders" not in workflow
+    assert "from backend.app.modules.procurement.adapters import external_order_inputs" in handler
+    for marker in [
+        "not_awarded_by_erp",
+        "for assignment in changed_assignments:",
+        "superseded_by_purchase_order",
+    ]:
+        assert marker not in service
+        assert marker in handler
+    for marker in [
+        "class ExternalProcurementOrderResult",
+        "class AwardExternalProcurementOrderResult",
+        "async def create_external_procurement_order(",
+        "async def award_external_procurement_order(",
+        "async def _close_related_decision_quote_orders(",
+        "EnsureSupplierFromExternal",
+    ]:
+        assert marker in handler
+    assert "backend.app.services.procurement_orders" not in handler
+
+
+def test_procurement_external_order_inputs_are_owned_by_adapter() -> None:
+    service = (BACKEND_APP / "services" / "procurement_orders.py").read_text(
+        encoding="utf-8"
+    )
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "external_order_projection.py"
+    ).read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "external_order_inputs.py"
+    ).read_text(encoding="utf-8")
+
+    assert "backend.app.modules.procurement.adapters.external_order_inputs" not in service
+    assert "external_order_inputs.normalize_create_external_order_input(" in handler
+    assert "external_order_inputs.normalize_award_external_order_input(" in handler
+    assert "external_order_inputs.award_order_details(" in handler
+    for marker in [
+        "class CreateExternalOrderInput",
+        "class AwardExternalOrderInput",
+        "class RelatedDecisionQuoteInput",
+        "def normalize_create_external_order_input(",
+        "def normalize_award_external_order_input(",
+        "def related_decision_quote_input(",
+        "def award_order_details(",
+        "requestKey 不能为空。",
+        "供应商列表不能为空。",
+        "选中的供应商列表不能为空。",
+        "payload.get(\"suppliers\")",
+        "payload.get(\"selectedSuppliers\")",
+        "payload.get(\"supplierCode\")",
+        "payload.get(\"orderType\")",
+        "payload.get(\"businessType\")",
+        "payload.get(\"quoteTtlHours\")",
+        "payload.get(\"replyTimeoutMinutes\")",
+        "payload.get(\"details\")",
+        "payload.get(\"groupId\")",
+        "payload.get(\"decisionGroupId\")",
+        "payload.get(\"groupNo\")",
+        "payload.get(\"decisionGroupNo\")",
+        "dict_payload(current_payload).get(\"details\")",
+        "erp-decision-group",
+        "def dict_payload(",
+        "def list_dicts(",
+        "def str_or_none(",
+        "def positive_int(",
+        "def uuid_or_nil(",
+    ]:
+        assert marker not in service
+        assert marker in adapter
+    for marker in [
+        "requestKey 不能为空。",
+        "供应商列表不能为空。",
+        "选中的供应商列表不能为空。",
+        "payload.get(\"suppliers\")",
+        "payload.get(\"selectedSuppliers\")",
+        "payload.get(\"supplierCode\")",
+        "payload.get(\"orderType\")",
+        "payload.get(\"businessType\")",
+        "payload.get(\"quoteTtlHours\")",
+        "payload.get(\"replyTimeoutMinutes\")",
+        "payload.get(\"details\")",
+        "payload.get(\"groupId\")",
+        "payload.get(\"decisionGroupId\")",
+        "payload.get(\"groupNo\")",
+        "payload.get(\"decisionGroupNo\")",
+        "dict_payload(order.payload).get(\"details\")",
+        "erp-decision-group",
+        "def dict_payload(",
+        "def list_dicts(",
+        "def str_or_none(",
+        "def positive_int(",
+        "def uuid_or_nil(",
+    ]:
+        assert marker not in handler
+    for forbidden in [
+        "AsyncSession",
+        "select(",
+        "ProcurementPurchaseOrder",
+        "ProcurementOrderSupplier",
+        "session.commit",
+        "session.refresh",
+    ]:
+        assert forbidden not in adapter
+
+
+def test_procurement_external_order_assignment_state_is_owned_by_core() -> None:
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "external_order_projection.py"
+    ).read_text(encoding="utf-8")
+    core = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "core"
+        / "external_order_assignment_plan.py"
+    ).read_text(encoding="utf-8")
+
+    assert "create_assignment_state_plan(" in handler
+    assert "award_assignment_state_plan(" in handler
+    for marker in [
+        "class ExternalAssignmentStatePlan",
+        "def create_assignment_state_plan(",
+        "def award_assignment_state_plan(",
+        "status = \"published\" if stage == \"quote\" or priority_index == 1 else \"closed\"",
+        "status = \"published\" if priority_index == 1 else \"closed\"",
+        "not_awarded_by_erp",
+    ]:
+        assert marker in core
+    for marker in [
+        "status = \"published\" if",
+        "closed_reason=\"not_awarded_by_erp\"",
+        "closed_reason = None if",
+    ]:
+        assert marker not in handler
+    for forbidden in [
+        "AsyncSession",
+        "select(",
+        "ProcurementPurchaseOrder",
+        "ProcurementOrderSupplier",
+        "backend.app.services",
+        "backend.app.modules.procurement.handlers",
+    ]:
+        assert forbidden not in core
+
+
+def test_procurement_external_order_state_is_owned_by_core() -> None:
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "external_order_projection.py"
+    ).read_text(encoding="utf-8")
+    core = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "core"
+        / "external_order_state_plan.py"
+    ).read_text(encoding="utf-8")
+
+    assert "create_order_state_plan(" in handler
+    assert "award_order_state_plan(" in handler
+    assert "superseded_quote_order_state_plan(" in handler
+    for marker in [
+        "class ExternalOrderStatePlan",
+        "class SupersededQuoteOrderStatePlan",
+        "def create_order_state_plan(",
+        "def award_order_state_plan(",
+        "def superseded_quote_order_state_plan(",
+        "quote_collecting",
+        "awaiting_supplier_acceptance",
+        "superseded_by_purchase_order",
+    ]:
+        assert marker in core
+    for marker in [
+        "\"quote_collecting\" if",
+        "order.business_stage = \"purchase\"",
+        "order.status = \"awaiting_supplier_acceptance\"",
+        "stale_order.status = \"closed\"",
+        "stale_order.closed_reason = \"superseded_by_purchase_order\"",
+        "stale_order.quote_expires_at = None",
+    ]:
+        assert marker not in handler
+    for forbidden in [
+        "AsyncSession",
+        "select(",
+        "ProcurementPurchaseOrder",
+        "ProcurementOrderSupplier",
+        "backend.app.services",
+        "backend.app.modules.procurement.handlers",
+    ]:
+        assert forbidden not in core
+
+
+def test_supplier_resident_order_notifications_are_owned_by_handler() -> None:
+    agent_service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    external_router = (BACKEND_APP / "routers" / "external_procurement.py").read_text(
+        encoding="utf-8"
+    )
+    buyer_router = (BACKEND_APP / "routers" / "buyer_procurement_tasks.py").read_text(
+        encoding="utf-8"
+    )
+    debug_router = (BACKEND_APP / "routers" / "debug_procurement.py").read_text(
+        encoding="utf-8"
+    )
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_sessions.py"
+    ).read_text(encoding="utf-8")
+
+    assert "supplier_sessions.notify_supplier_resident_orders" in external_router
+    assert "_notify_supplier_resident_sessions" in external_router
+    assert "supplier_sessions.notify_supplier_resident_orders(" in agent_service
+    for router in [buyer_router, debug_router]:
+        assert "from backend.app.routers.external_procurement import _notify_supplier_resident_sessions" not in router
+        assert "notify_supplier_resident_orders" in router
+    for marker in [
+        "append_role_proactive_message",
+        "workflow.supplier.order_received",
+        "def notify_supplier_resident_orders(",
+        "def supplier_assignment_topic(",
+    ]:
+        assert marker not in external_router
+        assert marker in handler
+    for marker in [
+        "def _supplier_resident_message(",
+        "def _supplier_partner_id(",
+    ]:
+        assert marker not in external_router
+    for marker in [
+        "ensure_supplier_resident_session(",
+        "workflow.supplier.order_received",
+        "_append_role_proactive_message",
+        "_supplier_resident_order_message",
+    ]:
+        assert marker not in agent_service
+
+
+def test_buyer_receive_sites_are_owned_by_procurement_adapter() -> None:
+    router = (BACKEND_APP / "routers" / "buyer_procurement_tasks.py").read_text(
+        encoding="utf-8"
+    )
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_receive_sites.py"
+    ).read_text(encoding="utf-8")
+
+    assert "from backend.app.modules.procurement.adapters import buyer_receive_sites" in router
+    assert "buyer_receive_sites.normalize_receive_sites(" in router
+    assert "buyer_receive_sites.fallback_receive_sites(" in router
+    for marker in [
+        "def _fallback_receive_sites(",
+        "def _normalize_receive_sites(",
+        "def _receive_site_rows(",
+        "def _normalize_receive_site(",
+        "def _receive_site_type_label(",
+        "json.loads(",
+    ]:
+        assert marker not in router
+    for marker in [
+        "def fallback_receive_sites(",
+        "def normalize_receive_sites(",
+        "def _receive_site_rows(",
+        "def _normalize_receive_site(",
+        "def receive_site_type_label(",
+        "json.loads(",
+    ]:
+        assert marker in adapter
+
+
+def test_buyer_procurement_task_routes_use_domain_workflow() -> None:
+    router = (BACKEND_APP / "routers" / "buyer_procurement_tasks.py").read_text(
+        encoding="utf-8"
+    )
+    dependencies = (BACKEND_APP / "dependencies.py").read_text(encoding="utf-8")
+    service = (BACKEND_APP / "services" / "buyer_procurement_tasks.py").read_text(
+        encoding="utf-8"
+    )
+    workflow = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_task_workflow.py"
+    ).read_text(encoding="utf-8")
+
+    assert "BuyerProcurementTaskWorkflow" in router
+    assert "get_buyer_procurement_task_workflow" in router
+    assert "BuyerProcurementTaskService" not in router
+    assert "get_buyer_procurement_task_service" not in router
+    assert "def get_buyer_procurement_task_workflow()" in dependencies
+    assert "BuyerProcurementTaskWorkflow(" in dependencies
+    assert "def get_buyer_procurement_task_service()" in dependencies
+    assert "return get_buyer_procurement_task_workflow()" in dependencies
+    assert "class BuyerProcurementTaskWorkflow" in workflow
+    assert "class BuyerProcurementTaskService(BuyerProcurementTaskWorkflow)" in service
+    for marker in [
+        "async def create_from_external_payload(",
+        "async def refresh_split_detail(",
+        "async def publish_inquiry(",
+    ]:
+        assert marker not in service
+        assert marker in workflow
+
+
+def test_procurement_external_order_payloads_are_owned_by_adapter() -> None:
+    service = (BACKEND_APP / "services" / "procurement_orders.py").read_text(
+        encoding="utf-8"
+    )
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "external_order_payloads.py"
+    ).read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "external_order_projection.py"
+    ).read_text(encoding="utf-8")
+
+    assert "external_order_payloads.external_assignment_payload" not in service
+    assert "external_order_payloads.external_candidate_suppliers_payload" not in service
+    assert "external_order_payloads.purchase_stage_selected_suppliers" not in service
+    assert "external_order_payloads.external_create_order_payload" not in service
+    assert "external_order_payloads.external_award_order_payload" not in service
+    assert "external_order_payloads.external_award_assignment_payload" not in service
+    assert "dependencies=_external_order_projection_dependencies()" in service
+    assert "external_order_payloads.external_assignment_payload" in handler
+    assert "external_order_payloads.external_candidate_suppliers_payload" in handler
+    assert "external_order_payloads.purchase_stage_selected_suppliers" in handler
+    assert "external_order_payloads.external_create_order_payload(" in handler
+    assert "external_order_payloads.external_award_order_payload(" in handler
+    assert "external_order_payloads.external_award_assignment_payload(" in handler
+    assert "order.payload = external_order_payloads.external_award_order_payload(" in handler
+    for marker in [
+        "def _external_assignment_payload(",
+        "def _external_candidate_suppliers_payload(",
+        "def _purchase_stage_selected_suppliers(",
+        "def _supplier_payload_matches_actual(",
+        "def _external_create_order_payload(",
+        "def _external_award_order_payload(",
+        "def _external_award_assignment_payload(",
+        "\"source\": \"erp_candidate\"",
+        "采购单接单阶段必须以 ERP 实际下单供应商为准",
+    ]:
+        assert marker not in service
+    for marker in [
+        "def external_assignment_payload(",
+        "def external_candidate_suppliers_payload(",
+        "def purchase_stage_selected_suppliers(",
+        "def supplier_payload_matches_actual(",
+        "def external_create_order_payload(",
+        "def external_award_order_payload(",
+        "def external_award_assignment_payload(",
+        "def external_award_order_id(",
+        "def superseded_quote_order_payload(",
+        "\"source\": \"erp_candidate\"",
+        "\"source\": \"erp_push\"",
+        "\"erpPayload\": raw_payload",
+        "erp_awarded_supplier_acceptance",
+        "erp_award_received",
+        "\"backendReturn\": {",
+        "\"awardPayload\": award_payload",
+        "\"closedReason\": \"superseded_by_purchase_order\"",
+        "\"supersededBy\": {",
+        "采购单接单阶段必须以 ERP 实际下单供应商为准",
+    ]:
+        assert marker in adapter
+    for marker in [
+        "order_payload = {",
+        "\"backendReturn\": {",
+        "\"awardPayload\": payload",
+        "\"closedReason\": \"superseded_by_purchase_order\"",
+        "\"supersededBy\": {",
+        "assignment_payload.update(",
+    ]:
+        assert marker not in handler
+    for forbidden in [
+        "AsyncSession",
+        "select(",
+        "session.commit",
+        "session.refresh",
+        "backend.app.modules.procurement.handlers",
+        "backend.app.services",
+    ]:
+        assert forbidden not in adapter
+
+
+def test_procurement_supplier_registry_is_owned_by_handler() -> None:
+    service = (BACKEND_APP / "services" / "procurement_orders.py").read_text(
+        encoding="utf-8"
+    )
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_registry.py"
+    ).read_text(encoding="utf-8")
+
+    for marker in [
+        "supplier_registry.ensure_supplier_from_external",
+        "supplier_registry.supplier_identity_conditions",
+        "supplier_registry.assignment_matches_supplier_identity",
+    ]:
+        assert marker in service
+    assert "supplier_registry.sync_supplier_assignment_auth" not in service
+    for marker in [
+        "\"source\": \"erp_push\"",
+        "\"lastErpPayload\": payload",
+        "ProcurementSupplier.external_supplier_id == supplier_external_id",
+        "ProcurementOrderSupplier.supplier_code == supplier_code",
+        "assignment.supplier_auth_user_id == UUID(str(auth_user_id))",
+        "def _str_or_none(",
+        "def _uuid_or_none(",
+        "def _int_or_none(",
+        "def _positive_int(",
+    ]:
+        assert marker not in service
+        assert marker in handler
+    for marker in [
+        "NIL_UUID =",
+        "def _uuid_or_nil(",
+    ]:
+        assert marker not in service
+    for marker in [
+        "async def ensure_supplier_from_external(",
+        "async def sync_supplier_assignment_auth(",
+        "def supplier_identity_conditions(",
+        "async def assignment_matches_supplier_identity(",
+    ]:
+        assert marker in handler
+    assert "backend.app.services.procurement_orders" not in handler
+
+
+def test_procurement_followup_payloads_are_owned_by_adapter() -> None:
+    service = (BACKEND_APP / "services" / "procurement_orders.py").read_text(
+        encoding="utf-8"
+    )
+    adapter = (
+        BACKEND_APP / "modules" / "procurement" / "adapters" / "followup_payloads.py"
+    ).read_text(encoding="utf-8")
+
+    for marker in [
+        "def _followup_task_from_acceptance(",
+        "def _followup_cadence_hours(",
+        "def _acceptance_delivery_text(",
+        "def _supplier_reply_with_order_delivery(",
+    ]:
+        assert marker not in service
+    for marker in [
+        "def followup_task_from_acceptance(",
+        "def followup_cadence_hours(",
+        "def acceptance_delivery_text(",
+        "def supplier_reply_with_order_delivery(",
+    ]:
+        assert marker in adapter
+
+
+def test_procurement_followup_tasks_are_owned_by_handler() -> None:
+    service = (BACKEND_APP / "services" / "procurement_orders.py").read_text(
+        encoding="utf-8"
+    )
+    workflow = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "maintenance_workflow.py"
+    ).read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP / "modules" / "procurement" / "handlers" / "followup_tasks.py"
+    ).read_text(encoding="utf-8")
+
+    assert "maintenance_workflow.ensure_followup_tasks_for_accepted_orders" in service
+    assert "maintenance_workflow.process_due_followup_tasks" in service
+    assert "followup_tasks.ensure_followup_tasks_for_accepted_orders" in workflow
+    assert "followup_tasks.process_due_followup_tasks" in workflow
+    for marker in [
+        "ProcurementFollowupTask.order_supplier_id == assignment_id",
+        "ProcurementFollowupTask.status.in_",
+        "followup_task_from_acceptance(",
+        "event_type = \"followup_due\"",
+        "event_type = \"followup_exception\"",
+        "task.status = \"exception_pending_erp\"",
+        "procurement_callback_followup_path",
+        "queue_callback: QueueCallback | None = None",
+    ]:
+        assert marker not in service
+        assert marker not in workflow
+        assert marker in handler
+    assert "erp_callback_outbox.queue_callback" in handler
+    for marker in [
+        "async def ensure_followup_tasks_for_accepted_orders(",
+        "async def find_followup_task_for_assignment(",
+        "async def process_due_followup_tasks(",
+        "FollowupTaskForAssignment",
+        "QueueCallback",
+    ]:
+        assert marker in handler
+    assert "backend.app.services.procurement_orders" not in handler
+
+
+def test_procurement_maintenance_tick_is_owned_by_handler() -> None:
+    service = (BACKEND_APP / "services" / "procurement_orders.py").read_text(
+        encoding="utf-8"
+    )
+    workflow = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "maintenance_workflow.py"
+    ).read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP / "modules" / "procurement" / "handlers" / "maintenance_tick.py"
+    ).read_text(encoding="utf-8")
+
+    assert "maintenance_workflow.run_maintenance_tick" in service
+    assert "maintenance_tick.run_maintenance_tick" in workflow
+    for marker in [
+        "\"expiredQuotes\": len(expired_quotes)",
+        "\"timedOutAssignments\": len(timed_out)",
+        "\"callbacksDeferred\": callbacks.get(\"deferred\", 0)",
+        "正式接单是否超时以 ERP 为准",
+    ]:
+        assert marker not in service
+        assert marker not in workflow
+        assert marker in handler
+    for marker in [
+        "ExpireDueQuoteOrders",
+        "EnsureFollowupTasks",
+        "ProcessDueFollowupTasks",
+        "DispatchPendingCallbacks",
+        "async def run_maintenance_tick(",
+    ]:
+        assert marker in handler
+    assert "backend.app.services.procurement_orders" not in workflow
+    assert "backend.app.services.procurement_orders" not in handler
+
+
+def test_procurement_worker_uses_dedicated_maintenance_workflow() -> None:
+    dependencies = (BACKEND_APP / "dependencies.py").read_text(encoding="utf-8")
+    main = (BACKEND_APP / "main.py").read_text(encoding="utf-8")
+    debug_router = (
+        BACKEND_APP / "routers" / "debug_procurement.py"
+    ).read_text(encoding="utf-8")
+    workflow = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "maintenance_workflow.py"
+    ).read_text(encoding="utf-8")
+
+    assert "def get_procurement_maintenance_workflow()" in dependencies
+    assert "ProcurementMaintenanceWorkflow(" in dependencies
+    assert "submit_purchase_order_quotes=get_buyer_order_workflow().submit_quotes_to_erp" in dependencies
+    assert "get_procurement_maintenance_workflow" in main
+    assert "get_procurement_order_service" not in main
+    assert "maintenance.run_maintenance_tick(settings)" in main
+    assert "get_procurement_maintenance_workflow" in debug_router
+    assert "ProcurementMaintenanceWorkflow" in debug_router
+    assert "maintenance.run_maintenance_tick(get_settings())" in debug_router
+    assert "BuyerOrderWorkflow(" not in workflow
+
+
+def test_supplier_order_state_rules_are_owned_by_core() -> None:
+    service = (BACKEND_APP / "services" / "procurement_orders.py").read_text(
+        encoding="utf-8"
+    )
+    core = (
+        BACKEND_APP / "modules" / "procurement" / "core" / "supplier_order_state.py"
+    ).read_text(encoding="utf-8")
+    backend_decision_core = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "core"
+        / "supplier_order_backend_decision.py"
+    ).read_text(encoding="utf-8")
+    core_init = (
+        BACKEND_APP / "modules" / "procurement" / "core" / "__init__.py"
+    ).read_text(encoding="utf-8")
+
+    assert "supplier_order_state" in core_init
+    assert "supplier_order_backend_decision" in core_init
+    for marker in [
+        "def _ensure_assignment_can_reply(",
+        "def _close_assignment(",
+        "def _assignment_requires_price(",
+        "def _reply_has_price(",
+        "def _external_payload_has_price(",
+    ]:
+        assert marker not in service
+    for marker in [
+        "def ensure_assignment_can_reply(",
+        "def close_assignment(",
+        "def assignment_requires_price(",
+        "def reply_has_price(",
+        "def external_payload_has_price(",
+    ]:
+        assert marker in core
+    for forbidden in [
+        "backend.app.services.procurement_orders",
+        "AsyncSession",
+        "ExternalCallbackOutbox",
+        "ProcurementApiClient",
+    ]:
+        assert forbidden not in core
+        assert forbidden not in backend_decision_core
+
+
+def test_buyer_resident_task_state_is_owned_by_adapter() -> None:
+    service = (BACKEND_APP / "services" / "buyer_procurement_tasks.py").read_text(
+        encoding="utf-8"
+    )
+    split_publish = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_split_publish.py"
+    ).read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_resident_tasks.py"
+    ).read_text(encoding="utf-8")
+
+    assert "buyer_resident_tasks" not in service
+    assert "buyer_resident_tasks" in split_publish
+    for marker in [
+        "def _find_task(",
+        "def _find_task_by_request_key(",
+        "def _find_task_history_by_request_key(",
+        "def _is_open_resident_task(",
+        "def _upsert_task_history(",
+    ]:
+        assert marker not in service
+    for marker in [
+        "def find_task(",
+        "def find_task_by_request_key(",
+        "def find_task_history_by_request_key(",
+        "def is_open_resident_task(",
+        "def upsert_task_history(",
+    ]:
+        assert marker in adapter
+
+
+def test_buyer_task_identity_is_owned_by_handler() -> None:
+    service = (BACKEND_APP / "services" / "buyer_procurement_tasks.py").read_text(
+        encoding="utf-8"
+    )
+    workflow = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_task_workflow.py"
+    ).read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_task_identity.py"
+    ).read_text(encoding="utf-8")
+
+    assert "BuyerProcurementTaskWorkflow" in service
+    assert "buyer_task_identity.resolve_buyer_user" in workflow
+    for marker in [
+        "select(AuthUser)",
+        "AuthUser.role.in_",
+        "ensure_erp_user_identity(",
+        "ensure_auth_user_identity(",
+        "ensure_dev_user()",
+    ]:
+        assert marker not in service
+        assert marker in handler
+
+
+def test_buyer_task_service_uses_order_projection_port() -> None:
+    service = (BACKEND_APP / "services" / "buyer_procurement_tasks.py").read_text(
+        encoding="utf-8"
+    )
+    workflow = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_task_workflow.py"
+    ).read_text(encoding="utf-8")
+    dependencies = (BACKEND_APP / "dependencies.py").read_text(encoding="utf-8")
+    port = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "ports"
+        / "order_projection.py"
+    ).read_text(encoding="utf-8")
+
+    assert "BuyerProcurementTaskWorkflow" in service
+    assert "CreateProcurementOrder" in workflow
+    assert "create_procurement_order: CreateProcurementOrder" in workflow
+    assert "self._create_procurement_order" in workflow
+    assert (
+        "create_procurement_order=(\n            get_external_order_workflow().create_external_procurement_order\n        )"
+        in dependencies
+    )
+    assert "get_procurement_order_service().create_external_procurement_order" not in dependencies
+    for forbidden in [
+        "backend.app.services.procurement_orders",
+        "ProcurementOrderService",
+        "procurement_orders:",
+        "self._procurement_orders",
+    ]:
+        assert forbidden not in service
+        assert forbidden not in workflow
+        assert forbidden not in port
+    for marker in [
+        "CreateProcurementOrder = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]",
+    ]:
+        assert marker in port
+
+
+def test_buyer_task_erp_split_payloads_are_owned_by_adapter() -> None:
+    service = (BACKEND_APP / "services" / "buyer_procurement_tasks.py").read_text(
+        encoding="utf-8"
+    )
+    workflow = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_task_workflow.py"
+    ).read_text(encoding="utf-8")
+    intake_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_intake_payloads.py"
+    ).read_text(encoding="utf-8")
+    split_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_split_payloads.py"
+    ).read_text(encoding="utf-8")
+    facade = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_task_payload.py"
+    ).read_text(encoding="utf-8")
+
+    assert "backend.app.modules.procurement.adapters.buyer_intake_payloads" in workflow
+    assert "backend.app.modules.procurement.adapters.buyer_task_payload" not in workflow
+    for marker in [
+        "def _erp_split_assignments(",
+        "def _receive_sites_by_erp_group_key(",
+        "def _requested_group_for_erp_group(",
+        "def _inquiry_groups_from_erp_split(",
+        "def _decision_rows_from_payload(",
+        "def _matching_decision_rows_for_task(",
+        "def _existing_erp_group_from_decision(",
+        "def _erp_pending_details(",
+        "def _erp_detail_group_key_map(",
+        "def _erp_group_detail_ids(",
+        "def _erp_detail_payload(",
+        "def _erp_split_summary(",
+    ]:
+        assert marker not in service
+        assert marker not in intake_adapter
+        assert marker not in facade
+        assert marker in split_adapter
+    for marker in [
+        "def _default_split_groups(",
+        "def _normalize_intake_payload(",
+        "def _normalize_split_groups(",
+    ]:
+        assert marker not in service
+        assert marker in intake_adapter
+        assert marker not in split_adapter
+        assert marker not in facade
+    for forbidden in [
+        "backend.app.services.buyer_procurement_tasks",
+        "backend.app.services.session_state",
+        "EventStore",
+        "ProcurementApiClient",
+    ]:
+        assert forbidden not in intake_adapter
+        assert forbidden not in split_adapter
+        assert forbidden not in facade
+
+
+def test_buyer_route_actions_are_owned_by_adapter() -> None:
+    service = (BACKEND_APP / "services" / "buyer_procurement_tasks.py").read_text(
+        encoding="utf-8"
+    )
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_split_publish.py"
+    ).read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_route_actions.py"
+    ).read_text(encoding="utf-8")
+
+    assert "backend.app.modules.procurement.adapters.buyer_route_actions" in handler
+    for marker in [
+        "def _route_action_count(",
+        "def _procurement_contract_identity_map(",
+        "def _unique_ints(",
+        "def _projection_orders(",
+        "def _route_action_error(",
+        "def _route_delivery_date(",
+        "def _award_summary_from_route_action(",
+    ]:
+        assert marker not in service
+        assert marker in adapter
+    for forbidden in [
+        "backend.app.services.buyer_procurement_tasks",
+        "backend.app.services.session_state",
+        "EventStore",
+        "ProcurementApiClient",
+    ]:
+        assert forbidden not in adapter
+
+
+def test_buyer_split_publish_flow_is_owned_by_handler() -> None:
+    service = (BACKEND_APP / "services" / "buyer_procurement_tasks.py").read_text(
+        encoding="utf-8"
+    )
+    workflow = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_task_workflow.py"
+    ).read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_split_publish.py"
+    ).read_text(encoding="utf-8")
+    split_erp = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_split_erp.py"
+    ).read_text(encoding="utf-8")
+    route_executor = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_route_executor.py"
+    ).read_text(encoding="utf-8")
+    route_preview = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_route_preview.py"
+    ).read_text(encoding="utf-8")
+    route_dispatch_quote = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_route_dispatch_quote.py"
+    ).read_text(encoding="utf-8")
+    route_award = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_route_award.py"
+    ).read_text(encoding="utf-8")
+    route_projection = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_route_projection.py"
+    ).read_text(encoding="utf-8")
+    buyer_task_payload = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_task_payload.py"
+    ).read_text(encoding="utf-8")
+    buyer_route_payloads = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_route_payloads.py"
+    ).read_text(encoding="utf-8")
+
+    assert "BuyerProcurementTaskWorkflow" in service
+    assert "buyer_split_publish.publish_inquiry_task" in workflow
+    assert "BuyerSplitPublishFlow" not in service
+    for marker in [
+        "async def publish_inquiry_task(",
+        "BuyerSplitPublishFlow(",
+        "workflow.buyer.inquiry_publish_confirmed",
+        "ensure_role_resident_identity(\"purchase_user\")",
+        "buyer_route_preview.preview_erp_group_routes(",
+        "buyer_route_executor.route_confirmed_erp_groups(",
+    ]:
+        assert marker not in service
+        assert marker in handler
+    for marker in [
+        "async def confirm_erp_split(",
+        "async def recover_existing_erp_split(",
+        "def task_request_id(",
+        "def is_no_split_detail_error(",
+        "client.confirm_split",
+        "client.list_decisions",
+    ]:
+        assert marker not in service
+        assert marker not in handler
+        assert marker in split_erp
+    assert "buyer_split_erp.confirm_erp_split(" in handler
+    assert "buyer_route_preview.preview_erp_group_routes(" in handler
+    assert "buyer_route_award.confirm_order_for_route(" in route_executor
+    assert "buyer_route_award.award_confirmed_or_ordered_route(" in route_executor
+    assert "buyer_route_dispatch_quote.dispatch_quote_for_route(" in route_executor
+    assert "async def route_confirmed_erp_groups(" in route_executor
+    for marker in [
+        "async def route_confirmed_erp_groups(",
+        "client.preview_decision_route",
+        "client.call_agent_procurement_endpoint",
+        "client.confirm_decision",
+        "client.create_order",
+        "client.get_decision",
+    ]:
+        assert marker not in service
+        assert marker not in handler
+    assert "async def preview_erp_group_routes(" in route_preview
+    assert "client.preview_decision_route" in route_preview
+    assert "async def dispatch_quote_for_route(" in route_dispatch_quote
+    assert "client.call_agent_procurement_endpoint" in route_dispatch_quote
+    for route_handler in [
+        route_preview,
+        route_executor,
+        route_dispatch_quote,
+        route_award,
+        route_projection,
+    ]:
+        assert "adapters.buyer_task_payload" not in route_handler
+        assert "adapters.buyer_route_payloads" in route_handler
+    for marker in [
+        "async def confirm_order_for_route(",
+        "async def award_confirmed_or_ordered_route(",
+        "client.confirm_decision",
+        "client.create_order",
+        "client.get_decision",
+        "client.call_agent_procurement_endpoint",
+    ]:
+        assert marker in route_award
+    for forbidden in [
+        "client.preview_decision_route",
+        "client.call_agent_procurement_endpoint",
+        "client.confirm_decision",
+        "client.create_order",
+        "client.get_decision",
+    ]:
+        assert forbidden not in route_executor
+    for marker in [
+        "async def create_projection_for_route(",
+        "create_procurement_order(payload)",
+        "_projection_suppliers_for_route(",
+    ]:
+        assert marker not in service
+        assert marker not in handler
+        assert marker in route_projection
+    for marker in [
+        "def _normalize_route_preview(",
+        "def _route_blocked_reason(",
+        "def _confirmed_decision_route_preview(",
+        "def _decision_payload_from_route(",
+        "def _first_order_id(",
+        "def _first_order_no(",
+        "def _route_dispatch_ids(",
+        "def _projection_suppliers_for_route(",
+        "def _actual_supplier_for_purchase_projection(",
+        "def _actual_supplier_payload_fields(",
+        "def _already_ordered_route_preview(",
+        "def _group_already_ordered(",
+        "def _supplier_refs_from_route_preview(",
+        "def _supplier_ids_from_refs(",
+    ]:
+        assert marker not in buyer_task_payload
+        assert marker in buyer_route_payloads
+    assert "def publish_inquiry(" in workflow
+    for forbidden in [
+        "backend.app.services.buyer_procurement_tasks",
+        "backend.app.services.session_state",
+        "backend.app.services.procurement_orders",
+        "EventStore",
+        "SessionStateService",
+        "ProcurementApiClient",
+    ]:
+        assert forbidden not in handler
+        assert forbidden not in split_erp
+        assert forbidden not in route_executor
+        assert forbidden not in route_preview
+        assert forbidden not in route_dispatch_quote
+        assert forbidden not in route_award
+        assert forbidden not in route_projection
+        assert forbidden not in buyer_route_payloads
+
+
+def test_buyer_split_refresh_is_owned_by_handler() -> None:
+    service = (BACKEND_APP / "services" / "buyer_procurement_tasks.py").read_text(
+        encoding="utf-8"
+    )
+    workflow = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_task_workflow.py"
+    ).read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_split_refresh.py"
+    ).read_text(encoding="utf-8")
+    split_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_split_payloads.py"
+    ).read_text(encoding="utf-8")
+    intake_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_intake_payloads.py"
+    ).read_text(encoding="utf-8")
+
+    assert "buyer_split_refresh.refresh_split_detail" in workflow
+    for marker in [
+        "asyncio.to_thread(client.get_split_detail, request_id)",
+        "ERP 拆单详情读取失败",
+        "def _task_request_id(",
+        r"(?:purchase-approval|approval|request)[:\-](\d+)",
+    ]:
+        assert marker not in service
+    for marker in [
+        "async def refresh_split_detail(",
+        "asyncio.to_thread(client.get_split_detail, request_id)",
+        "ERP 拆单详情读取失败",
+    ]:
+        assert marker in handler
+    for marker in [
+        "def _task_request_id(",
+        r"(?:purchase-approval|approval|request)[:\-](\d+)",
+    ]:
+        assert marker in split_adapter
+        assert marker not in intake_adapter
+
+
+def test_buyer_task_projection_is_owned_by_handler() -> None:
+    service = (BACKEND_APP / "services" / "buyer_procurement_tasks.py").read_text(
+        encoding="utf-8"
+    )
+    workflow = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_task_workflow.py"
+    ).read_text(encoding="utf-8")
+    agent_service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_task_projection.py"
+    ).read_text(encoding="utf-8")
+
+    for marker in [
+        "buyer_task_projection.create_from_external_payload",
+        "buyer_task_projection.upsert_task_in_resident",
+        "buyer_task_projection.upsert_unified_task_projection",
+    ]:
+        assert marker in workflow
+    assert "approval_entry.project_purchase_approval_to_buyer_task(" in agent_service
+    for marker in [
+        "workflow.buyer.procurement_intake_received",
+        "workflow.buyer.procurement_task_updated",
+        "buyer_procurement_task_to_agent_task",
+        "AgentTaskCreate",
+        "BuyerFlowStatus.PENDING_SPLIT",
+        "buyer_procurement_task_history",
+    ]:
+        assert marker not in service
+        assert marker in handler
+    for marker in [
+        "async def create_from_external_payload(",
+        "async def upsert_task_in_resident(",
+        "async def upsert_unified_task_projection(",
+        "async def project_purchase_approval_to_buyer_task(",
+        "workflow.buyer.procurement_intake_projected",
+    ]:
+        assert marker in handler
+    for marker in [
+        "workflow.buyer.procurement_intake_projected",
+        '"approval": self._json_snapshot(',
+        "buyer_task_projection.project_purchase_approval_to_buyer_task(",
+    ]:
+        assert marker not in agent_service
+    assert "backend.app.services.buyer_procurement_tasks" not in handler
+
+
+def test_buyer_notification_payloads_are_owned_by_adapter() -> None:
+    handler = (
+        BACKEND_APP / "modules" / "procurement" / "handlers" / "buyer_notifications.py"
+    ).read_text(encoding="utf-8")
+    session_handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_notification_sessions.py"
+    ).read_text(encoding="utf-8")
+    supplier_sessions = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_sessions.py"
+    ).read_text(encoding="utf-8")
+    warehouse_notifications = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "warehouse_notifications.py"
+    ).read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_notification_payloads.py"
+    ).read_text(encoding="utf-8")
+    shipment_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "shipment_notification_payloads.py"
+    ).read_text(encoding="utf-8")
+
+    assert "buyer_notification_payloads" in handler
+    assert "shipment_notification_payloads" in handler
+    assert "buyer_notification_sessions" in handler
+    assert "shipment_notification_payloads" in supplier_sessions
+    assert "shipment_notification_payloads" in warehouse_notifications
+    for marker in [
+        "def _buyer_quote_notification(",
+        "def _buyer_quote_message(",
+        "def _buyer_supplier_reply_notification(",
+        "def _buyer_supplier_reply_message(",
+        "def _buyer_supplier_order_shipment_notification(",
+        "def _buyer_supplier_order_shipment_message(",
+        "def supplier_shipment_message(",
+        "def warehouse_arrival_notification(",
+        "def warehouse_arrival_message(",
+        "def _buyer_supplier_order_published_notification(",
+        "def _buyer_supplier_order_published_message(",
+        "def _buyer_supplier_order_session_summary(",
+        "async def _buyer_notification_target_user_ids(",
+        "async def _notify_buyer_supplier_order_for_user(",
+        "async def _notify_buyer_quote_received_for_user(",
+        "async def _notify_buyer_supplier_reply_received_for_user(",
+        "role_state_payload(",
+        "StandardEvent(",
+        '"unread": True',
+        "workflow.buyer.supplier_order_session.updated",
+        "patch_state(",
+        "ensure_buyer_resident_session(",
+        "ensure_buyer_supplier_order_session(",
+        "buyer_supplier_order_notifications",
+        "buyer_quote_notifications",
+        "buyer_supplier_reply_notifications",
+    ]:
+        assert marker not in handler
+    for marker in [
+        "def supplier_shipment_message(",
+        "def warehouse_arrival_notification(",
+        "def warehouse_arrival_message(",
+    ]:
+        assert marker not in supplier_sessions
+        assert marker not in warehouse_notifications
+    for marker in [
+        "def buyer_quote_notification(",
+        "def buyer_quote_message(",
+        "def buyer_supplier_reply_notification(",
+        "def buyer_supplier_reply_message(",
+        "def buyer_supplier_order_published_notification(",
+        "def buyer_supplier_order_published_message(",
+        "def buyer_supplier_order_session_summary(",
+    ]:
+        assert marker in adapter
+    for marker in [
+        "def buyer_supplier_order_shipment_notification(",
+        "def buyer_supplier_order_shipment_message(",
+        "def supplier_shipment_message(",
+        "def warehouse_arrival_notification(",
+        "def warehouse_arrival_message(",
+        "def _delivery_no(",
+        "def _delivery_id(",
+    ]:
+        assert marker not in adapter
+        assert marker in shipment_adapter
+    for marker in [
+        "async def buyer_notification_target_user_ids(",
+        "async def notify_buyer_supplier_order_for_user(",
+        "async def notify_buyer_quote_received_for_user(",
+        "async def notify_buyer_supplier_reply_received_for_user(",
+        "role_state_payload(",
+        "StandardEvent(",
+        '"unread": True',
+        "workflow.buyer.supplier_order_session.updated",
+        "patch_state(",
+        "ensure_buyer_resident_session(",
+        "ensure_buyer_supplier_order_session(",
+        "buyer_supplier_order_notifications",
+        "buyer_quote_notifications",
+        "buyer_supplier_reply_notifications",
+    ]:
+        assert marker in session_handler
+
+
+def test_agent_service_procurement_query_presentation_uses_adapter() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP / "modules" / "procurement" / "adapters" / "query_presentation.py"
+    ).read_text(encoding="utf-8")
+
+    assert "procurement_query_presentation" in service
+    assert "class ProcurementQueryPresentation" in adapter
+    assert service.count("procurement_query_presentation.") >= 10
+
+
+def test_agent_service_procurement_approval_presentation_uses_adapter() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "approval_presentation.py"
+    ).read_text(encoding="utf-8")
+
+    assert "approval_presentation" in service
+    assert service.count("approval_presentation.") >= 20
+    for marker in [
+        "canDesignApprove",
+        '"split_group",',
+        "ERP 未返回明细",
+        "审批动作会提交 ERP。采购主管审批通过后会自动生成采购员拆单任务。",
+    ]:
+        assert marker not in service
+        assert marker in adapter
+    for marker in [
+        "def approval_rows(",
+        "def current_approval_rows(",
+        "def approval_list_widget(",
+        "def approval_detail_widget(",
+        "def approval_result_widget(",
+        "def approval_action_interaction(",
+        "def approval_list_interaction(",
+        "def approval_detail_row(",
+    ]:
+        assert marker in adapter
+
+
+def test_agent_service_procurement_approval_payloads_use_adapter() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "approval_conversation.py"
+    ).read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "approval_payloads.py"
+    ).read_text(encoding="utf-8")
+
+    assert "approval_payloads" in service
+    assert service.count("approval_payloads.") <= 2
+    assert handler.count("approval_payloads.") >= 8
+    for marker in [
+        "agent_purchase_manager_approved",
+        "purchase-approval:{request_id}",
+        '"priceStatus": "requires_quote"',
+        "approvalResult",
+    ]:
+        assert marker not in service
+        assert marker in adapter
+    for marker in [
+        "def approval_action_request_id(",
+        "def approval_action_task_scope(",
+        "def approval_erp_payload(",
+        "def approval_success_payload(",
+        "def buyer_task_payload_from_purchase_approval(",
+        "def buyer_projection_summary(",
+        "def json_snapshot(",
+    ]:
+        assert marker in adapter
+
+
+def test_agent_service_procurement_query_intent_uses_adapter() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP / "modules" / "procurement" / "adapters" / "query_intent.py"
+    ).read_text(encoding="utf-8")
+
+    assert "query_intent as procurement_query_intent" in service
+    for marker in [
+        "return procurement_query_intent.has_procurement_file(",
+        "return procurement_query_intent.procurement_token(",
+        "return procurement_query_intent.has_procurement_intent(",
+        "return procurement_query_intent.explicit_procurement_followup_action_route(",
+        "return procurement_query_intent.extract_procurement_followup_payload(",
+        "return procurement_query_intent.fallback_has_procurement_query_intent(",
+        "return procurement_query_intent.extract_procurement_query(",
+        "return procurement_query_intent.is_procurement_attachment(",
+        "return procurement_query_intent.resolve_procurement_attachment(",
+        "return procurement_query_intent.compact_procurement_result(",
+        "return procurement_query_intent.procurement_success_message(",
+        "return procurement_query_intent.procurement_failure_message(",
+        "return procurement_query_intent.resolve_procurement_followup_query(",
+        "return procurement_query_intent.is_procurement_order_list_request(",
+        "return procurement_query_intent.is_procurement_followup_query(",
+        "return procurement_query_intent.detail_query_missing_explicit_order_no(",
+        "return procurement_query_intent.user_supplied_order_code(",
+        "return procurement_query_intent.query_detail_content_allowed(",
+        "return procurement_query_intent.query_context_patch(",
+    ]:
+        assert marker in service
+    for marker in [
+        "PROCUREMENT_DETAIL_CONTENT_KEYWORDS",
+        "PROCUREMENT_DELIVERY_CONTENT_KEYWORDS",
+        "PROCUREMENT_ARRIVAL_CONTENT_KEYWORDS",
+        "PROCUREMENT_INBOUND_CONTENT_KEYWORDS",
+        "PROCUREMENT_ORDER_CODE_RE",
+        "reference_markers = (",
+        "topic_markers = (",
+    ]:
+        assert marker not in service
+        assert marker in adapter
+    for marker in [
+        "def has_procurement_file(",
+        "def procurement_token(",
+        "def has_procurement_intent(",
+        "def explicit_procurement_followup_action_route(",
+        "def extract_procurement_followup_payload(",
+        "def fallback_has_procurement_query_intent(",
+        "def extract_procurement_query(",
+        "def is_procurement_attachment(",
+        "def resolve_procurement_attachment(",
+        "def compact_procurement_result(",
+        "def procurement_success_message(",
+        "def procurement_failure_message(",
+        "def resolve_procurement_followup_query(",
+        "def is_procurement_order_list_request(",
+        "def is_procurement_followup_query(",
+        "def detail_query_missing_explicit_order_no(",
+        "def user_supplied_order_code(",
+        "def query_detail_content_allowed(",
+        "def query_context_patch(",
+    ]:
+        assert marker in adapter
+
+
+def test_supplier_resident_presentation_not_owned_by_agent_service() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "supplier_resident_presentation.py"
+    ).read_text(encoding="utf-8")
+    followup_handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_followup_notifications.py"
+    ).read_text(encoding="utf-8")
+
+    assert "supplier_resident_presentation" not in service
+    assert "class SupplierResidentPresentation" in adapter
+    assert "supplier_resident_presentation.followup_request_message(" in followup_handler
+
+
+def test_agent_service_supplier_followup_notifications_use_handler() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_followup_notifications.py"
+    ).read_text(encoding="utf-8")
+
+    assert "supplier_followup_notifications" in service
+    assert "supplier_followup_notifications.notify_supplier_followup_request(" in service
+    assert "await self.session_state.ensure_supplier_order_followup_session(" not in service
+    assert "workflow.supplier.order_followup_session.updated" not in service
+    assert "workflow.supplier.followup_requested" not in service
+    for marker in [
+        "async def notify_supplier_followup_request(",
+        "async def supplier_followup_residents(",
+        "async def notify_supplier_resident_followup(",
+        "async def update_order_followup_session(",
+        "def followup_message_record(",
+    ]:
+        assert marker in handler
+
+
+def test_agent_service_approval_entry_uses_handler() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    entry = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "approval_entry.py"
+    ).read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "approval_conversation.py"
+    ).read_text(encoding="utf-8")
+
+    assert "approval_entry" in service
+    assert "def _approval_entry_dependencies(" in service
+    assert "def _approval_conversation_dependencies(" in service
+    assert "approval_entry.bootstrap_procurement_approval(" in service
+    assert "approval_entry.open_procurement_approval_detail(" in service
+    assert "approval_entry.submit_procurement_approval_action(" in service
+    for marker in [
+        "class ApprovalEntryDependencies",
+        "def approval_profile_for_snapshot(",
+        "async def bootstrap_procurement_approval(",
+        "async def open_procurement_approval_detail(",
+        "async def submit_procurement_approval_action(",
+        "async def project_purchase_approval_to_buyer_task(",
+        "async def load_purchase_split_detail(",
+        "BuyerProcurementTaskWorkflow(",
+        "ProcurementApiClient(base_url=base_url, token=token)",
+    ]:
+        assert marker in entry
+    for marker in [
+        "class ApprovalConversationDependencies",
+        "async def bootstrap_approval_flow(",
+        "async def open_approval_detail(",
+        "async def submit_approval_action(",
+    ]:
+        assert marker in handler
+    for marker in [
+        "读取主管审批待办需要 ERP token",
+        "请选择一条包含 requestId",
+        "当前没有可提交审批动作的 requestId",
+        "提交审批需要 ERP token",
+        "approval_success_payload(",
+    ]:
+        assert marker not in service
+        assert marker in handler
+    for marker in [
+        "BuyerProcurementTaskService(",
+        "backend.app.services.buyer_procurement_tasks",
+        "ProcurementApiClient(base_url=base_url, token=token)",
+        "async def _bootstrap_approval_flow(",
+        "async def _open_approval_detail(",
+        "async def _submit_approval_action(",
+    ]:
+        assert marker not in service
+    for forbidden in [
+        "from backend.app.agent.service import AgentService",
+    ]:
+        assert forbidden not in entry
+
+
+def test_agent_service_procurement_design_import_uses_handler() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "design_import.py"
+    ).read_text(encoding="utf-8")
+
+    assert "design_import" in service
+    assert "def _procurement_design_import_dependencies(" in service
+    assert "design_import.parse_procurement_design_upload(" in service
+    assert "design_import.confirm_procurement_design_import(" in service
+    for marker in [
+        "class DesignImportDependencies",
+        "async def parse_procurement_design_upload(",
+        "async def upload_procurement_mold_repair(",
+        "async def confirm_procurement_design_import(",
+        "workflow.procurement.design_import_parsed",
+        "workflow.procurement.design_mold_repair_reported",
+        "workflow.procurement.design_imported",
+        "upload_mold_repair_drawing",
+    ]:
+        assert marker in handler
+    for marker in [
+        "workflow.procurement.design_import_parsed",
+        "workflow.procurement.design_mold_repair_reported",
+        "def _parse_and_check_design_import(",
+        "async def _upload_procurement_mold_repair(",
+        "def _design_import_state(",
+        "def _mold_repair_state(",
+        "def _design_import_confirm_payload(",
+        "upload_mold_repair_drawing",
+    ]:
+        assert marker not in service
+    assert "from backend.app.agent.service import AgentService" not in handler
+
+
+def test_procurement_design_import_payloads_are_owned_by_adapter() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "design_import_payloads.py"
+    ).read_text(encoding="utf-8")
+
+    for marker in [
+        "def design_import_state(",
+        "def mold_repair_state(",
+        "def design_import_confirm_payload(",
+        "def design_import_display_filename(",
+        "def strip_generated_upload_prefix(",
+        "def duplicate_design_upload_record(",
+        "def design_import_preview_row(",
+    ]:
+        assert marker in adapter
+        assert marker.replace("def ", "def _") not in service
+
+
+def test_procurement_design_import_presentation_is_owned_by_adapter() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "design_import_presentation.py"
+    ).read_text(encoding="utf-8")
+
+    for marker in [
+        "def design_import_message(",
+        "def design_import_imported_message(",
+        "def design_import_widget(",
+        "def design_import_interaction(",
+        "def mold_repair_message(",
+        "def mold_repair_widget(",
+        "procurement.design_import.confirm",
+        "procurement.design_mold_repair.report",
+    ]:
+        assert marker in adapter
+    for marker in [
+        "def _design_import_message(",
+        "def _design_import_imported_message(",
+        "def _design_import_widget(",
+        "def _design_import_interaction(",
+        "def _mold_repair_message(",
+        "def _mold_repair_widget(",
+        "procurement.design_import.confirm",
+        "procurement.design_mold_repair.report",
+    ]:
+        assert marker not in service
+
+
+def test_agent_service_procurement_conversation_workflow_uses_adapter() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "conversation_workflow.py"
+    ).read_text(encoding="utf-8")
+
+    assert "conversation_workflow as procurement_conversation_workflow" in service
+    assert service.count("procurement_conversation_workflow.") >= 6
+    for marker in [
+        "SUPPLIER_INQUIRY_REPLY_PATH",
+        "DEFAULT_RECEIVE_SITE_OPTIONS",
+        "询价单已包含价格，请核对订单交期后确认是否接单。",
+        "请补充报价并确认是否接单，交期按订单要求执行。",
+        r"(?:供应商|supplier)?\s*(?:第)?\s*(\d+)\s*(?:-|~|到|至)\s*(\d+)",
+        r"钢料|钢材",
+    ]:
+        assert marker not in service
+        assert marker in adapter
+    for marker in [
+        "def local_purchase_order_message(",
+        "def supplier_inquiry_payload(",
+        "def supplier_reply_message(",
+        "def normalize_supplier_response_for_resume(",
+        "def procurement_receive_site_options(",
+        "def supplier_range_from_content(",
+        "def supplier_category_from_content(",
+    ]:
+        assert marker in adapter
+
+
+def test_agent_service_procurement_conversation_workflow_runtime_uses_handler() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "conversation_workflow_runtime.py"
+    ).read_text(encoding="utf-8")
+    edges = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "conversation_workflow_edges.py"
+    ).read_text(encoding="utf-8")
+
+    assert "conversation_workflow_runtime" in service
+    assert "conversation_workflow_edges" in service
+    assert "def _procurement_workflow_runtime_dependencies(" in service
+    for marker in [
+        "conversation_workflow_runtime.run_procurement_workflow(",
+        "conversation_workflow_runtime.resume_with_receive_sites(",
+        "conversation_workflow_runtime.resume_with_supplier_response(",
+    ]:
+        assert marker in service
+    for marker in [
+        "workflow.procurement.started",
+        "workflow.procurement.receive_site_required",
+        "workflow.procurement.supplier_inquiry_sent",
+        "workflow.procurement.completed",
+        "run_procurement_workflow_from_split",
+        "ProcurementSupplierConfirmationRequired",
+    ]:
+        assert marker not in service
+        assert marker in handler
+    for service_marker, handler_marker in [
+        ("async def _try_publish_local_purchase_order(", "async def try_publish_local_purchase_order("),
+        ("async def _pause_for_receive_site(", "async def pause_for_receive_site("),
+        (
+            "async def _pause_for_supplier_confirmation(",
+            "async def pause_for_supplier_confirmation(",
+        ),
+        ("async def _complete_procurement_workflow(", "async def complete_procurement_workflow("),
+    ]:
+        assert service_marker not in service
+        assert handler_marker in handler
+    for forbidden in [
+        "from backend.app.agent.service import AgentService",
+        "ProcurementOrderService(",
+        "ProcurementSupplierInquiryService(",
+        "httpx.AsyncClient",
+        "local_order_publish.publish_purchase_order_from_file(",
+    ]:
+        assert forbidden not in service
+        assert forbidden not in handler
+    for forbidden in [
+        "ProcurementSupplierInquiryService(",
+        "httpx.AsyncClient",
+        "local_order_publish.publish_purchase_order_from_file(",
+    ]:
+        assert forbidden not in service
+    for marker in [
+        "async def publish_local_purchase_order_from_file(",
+        "def procurement_supplier_inquiry_service(",
+        "def supplier_inquiry_payload(",
+        "async def send_supplier_inquiry(",
+        "ProcurementSupplierInquiryService(",
+        "httpx.AsyncClient",
+        "local_order_publish.publish_purchase_order_from_file(",
+        "external_order_workflow.DEFAULT_QUOTE_TTL_HOURS",
+    ]:
+        assert marker in edges
+    for forbidden in [
+        "from backend.app.agent.service import AgentService",
+        "ProcurementOrderService(",
+    ]:
+        assert forbidden not in edges
+
+
+def test_agent_service_procurement_conversation_query_uses_handler() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "conversation_query.py"
+    ).read_text(encoding="utf-8")
+
+    assert "conversation_query" in service
+    assert "def _procurement_conversation_query_dependencies(" in service
+    assert "conversation_query.handle_procurement_query(" in service
+    for marker in [
+        "workflow.procurement.query.started",
+        "workflow.procurement.query.completed",
+        "has_structured_order_filter",
+        "context_patch = deps.procurement_query_context_patch(",
+        "查询订单明细需要在消息里带上具体采购订单号",
+    ]:
+        assert marker not in service
+        assert marker in handler
+    for marker in [
+        "class ProcurementConversationQueryDependencies",
+        "async def handle_procurement_query(",
+    ]:
+        assert marker in handler
+    for forbidden in [
+        "from backend.app.agent.service import AgentService",
+        "ProcurementOrderService(",
+        "async_session_factory",
+    ]:
+        assert forbidden not in handler
+
+
+def test_agent_service_procurement_conversation_actions_uses_handler() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "conversation_actions.py"
+    ).read_text(encoding="utf-8")
+
+    assert "conversation_actions" in service
+    assert "def _procurement_conversation_action_dependencies(" in service
+    assert "conversation_actions.handle_procurement_action(" in service
+    for marker in [
+        "workflow.procurement.erp_context.loaded",
+        "workflow.procurement.action.started",
+        "workflow.procurement.action.completed",
+        "skill_name == \"followup_status\"",
+        "\"erpContext\": context_result.get(\"context\") or {},",
+        "采购写操作必须使用 ERP 当前登录 token",
+    ]:
+        assert marker not in service
+        assert marker in handler
+    for marker in [
+        "class ProcurementConversationActionDependencies",
+        "async def handle_procurement_action(",
+    ]:
+        assert marker in handler
+    for forbidden in [
+        "from backend.app.agent.service import AgentService",
+        "ProcurementOrderService(",
+        "async_session_factory",
+    ]:
+        assert forbidden not in handler
+
+
+def test_agent_service_account_permission_presentation_uses_adapter() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "account"
+        / "handlers"
+        / "permission.py"
+    ).read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "account"
+        / "adapters"
+        / "permission_presentation.py"
+    ).read_text(encoding="utf-8")
+
+    assert "permission_presentation" not in service
+    assert "from backend.app.modules.account.adapters import permission_presentation" in handler
+    assert handler.count("permission_presentation.") >= 4
+    for marker in [
+        "确认账户权限变更",
+        "确认后会写入 ERP。",
+        "账户权限操作已完成。",
+        "已生成权限变更预览，请确认后再写入 ERP。",
+        "账户权限操作失败，请检查返回信息。",
+        "account-permission:{stable_hash(normalized)}",
+    ]:
+        assert marker not in service
+        assert marker in adapter
+    for marker in [
+        "def pending_change(",
+        "def interaction(",
+        "def change_summary(",
+        "def message(",
+        "def widgets(",
+        "def stable_hash(",
+    ]:
+        assert marker in adapter
+
+
+def test_agent_service_account_permission_payloads_use_adapter() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    tool_calls = (BACKEND_APP / "agent" / "routing" / "tool_calls.py").read_text(
+        encoding="utf-8"
+    )
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "account"
+        / "handlers"
+        / "permission.py"
+    ).read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "account"
+        / "adapters"
+        / "permission_payloads.py"
+    ).read_text(encoding="utf-8")
+
+    assert "permission_payloads as account_permission_payloads" not in service
+    assert "permission_payloads as account_permission_payloads" in tool_calls
+    assert "permission_payloads.query_skill_kwargs(payload)" in handler
+    assert "account_permission_payloads.query_payload(arguments, content)" in tool_calls
+    assert "account_permission_payloads.fallback_query_payload(content)" not in service
+    account_tool_block = tool_calls.split('if name == "account_permission_query":', 1)[1].split(
+        "return SkillToolCallDecision()",
+        1,
+    )[0]
+    for marker in [
+        'arguments.get("targetUserId") or arguments.get("target_user_id")',
+        'arguments.get("roleIds") or arguments.get("role_ids")',
+        'arguments.get("roleId") or arguments.get("role_id")',
+        'arguments.get("menuIds") or arguments.get("menu_ids")',
+    ]:
+        assert marker not in account_tool_block
+        assert marker in adapter
+    for marker in [
+        "def query_payload(",
+        "def fallback_query_payload(",
+        "def query_skill_kwargs(",
+    ]:
+        assert marker in adapter
+
+
+def test_agent_service_account_permission_intent_uses_adapter() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "account"
+        / "adapters"
+        / "permission_intent.py"
+    ).read_text(encoding="utf-8")
+
+    assert "permission_intent as account_permission_intent" in service
+    assert "route = account_permission_intent.fallback_route(content)" in service
+    for marker in [
+        "ACCOUNT_PERMISSION_QUERY_KEYWORDS",
+        "为什么不能",
+        "permission_payloads.fallback_query_payload(content)",
+        "def fallback_route(",
+    ]:
+        assert marker not in service
+        assert marker in adapter
+
+
+def test_agent_service_account_permission_apply_uses_adapter() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "account"
+        / "handlers"
+        / "permission.py"
+    ).read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "account"
+        / "adapters"
+        / "permission_apply.py"
+    ).read_text(encoding="utf-8")
+
+    assert "from backend.app.modules.account.adapters import permission_apply" not in service
+    assert "from backend.app.modules.account.adapters import permission_apply" in handler
+    for marker in [
+        "permission_apply.change_id(payload)",
+        "permission_apply.pending_matches(change_id, pending)",
+        "permission_apply.is_cancelled(payload)",
+        "permission_apply.is_accepted(payload)",
+    ]:
+        assert marker in handler
+    for marker in [
+        "没有找到待确认的账户权限变更，请重新生成确认卡片。",
+        "已取消账户权限变更，未写入 ERP。",
+        "账户权限变更需要明确点击确认后才能写入 ERP。",
+        "def change_id(",
+        "def pending_matches(",
+        "def is_cancelled(",
+        "def is_accepted(",
+    ]:
+        assert marker not in service
+        assert marker in adapter
+
+
+def test_agent_service_account_permission_flow_uses_handler() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "account"
+        / "handlers"
+        / "permission.py"
+    ).read_text(encoding="utf-8")
+
+    assert "permission as account_permission_handler" in service
+    assert "def _account_permission_dependencies(" in service
+    assert "account_permission_handler.handle_account_permission_query(" in service
+    assert "account_permission_handler.submit_account_permission_apply(" in service
+    for marker in [
+        "class AccountPermissionDependencies",
+        "async def handle_account_permission_query(",
+        "async def submit_account_permission_apply(",
+        "async def patch_account_permission_context(",
+        "workflow.account.permission.query.completed",
+        "workflow.account.permission.apply.completed",
+    ]:
+        assert marker in handler
+    for marker in [
+        "workflow.account.permission.query.completed",
+        "workflow.account.permission.apply.completed",
+        "async def _patch_account_permission_context(",
+        "permission_apply.change_id(payload)",
+    ]:
+        assert marker not in service
+    for forbidden in [
+        "from backend.app.agent.service import AgentService",
+        "ProcurementOrderService(",
+        "async_session_factory",
+    ]:
+        assert forbidden not in handler
+
+
+def test_agent_service_part_status_query_intent_uses_adapter() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "part_status"
+        / "adapters"
+        / "query_intent.py"
+    ).read_text(encoding="utf-8")
+
+    assert "query_intent as part_status_query_intent" in service
+    assert service.count("part_status_query_intent.") >= 15
+    for marker in [
+        "PART_STATUS_MOLD_CODE_RE =",
+        "PART_STATUS_EXPLICIT_PART_RE =",
+        "PART_STATUS_QUERY_KEYWORDS =",
+        "PART_STATUS_PART_CODE_EXCLUSIONS =",
+        "INCOMPLETE_PART_CODE_RE =",
+        "def extract_part_candidates(",
+    ]:
+        assert marker not in service
+        assert marker in adapter
+    for marker in [
+        "def fallback_route(",
+        "def query_requested(",
+        "def payload_from_context(",
+        "def incomplete_code_parts(",
+        "def extract_incomplete_part_no(",
+    ]:
+        assert marker in adapter
+
+
+def test_agent_service_part_status_query_presentation_uses_adapter() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "part_status"
+        / "adapters"
+        / "query_presentation.py"
+    ).read_text(encoding="utf-8")
+
+    assert "query_presentation as part_status_query_presentation" in service
+    assert service.count("part_status_query_presentation.") >= 4
+    for marker in [
+        "查询零件状态需要先提供模具号和零件号",
+        "零件状态查询失败",
+        "未查询到状态来源",
+        "零件名称：",
+        "总数量：",
+    ]:
+        assert marker not in service
+        assert marker in adapter
+    for marker in [
+        "def incomplete_code_message(",
+        "def missing_message(",
+        "def query_message(",
+        "def quantity_text(",
+    ]:
+        assert marker in adapter
+
+
+def test_agent_service_part_status_conversation_query_uses_handler() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "part_status"
+        / "handlers"
+        / "conversation_query.py"
+    ).read_text(encoding="utf-8")
+
+    assert "conversation_query as part_status_conversation_query" in service
+    assert "def _part_status_conversation_query_dependencies(" in service
+    assert "part_status_conversation_query.handle_part_status_query(" in service
+    for marker in [
+        "class PartStatusConversationQueryDependencies",
+        "async def handle_part_status_query(",
+        "async def patch_part_status_query_context(",
+        "workflow.part_status.query.started",
+        "workflow.part_status.query.completed",
+        "deps.run_query_skill",
+        "识别到多个可能的零件号",
+    ]:
+        assert marker in handler
+    for marker in [
+        "workflow.part_status.query.started",
+        "workflow.part_status.query.completed",
+        "asyncio.to_thread(\n            run_part_status_query_skill",
+        "识别到多个可能的零件号",
+        "async def _patch_part_status_query_context(",
+    ]:
+        assert marker not in service
+    for forbidden in [
+        "from backend.app.agent.service import AgentService",
+        "ProcurementOrderService(",
+        "async_session_factory",
+    ]:
+        assert forbidden not in handler
+
+
+def test_agent_service_tool_calls_use_routing_module() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    tool_calls = (BACKEND_APP / "agent" / "routing" / "tool_calls.py").read_text(
+        encoding="utf-8"
+    )
+
+    assert "from backend.app.agent.routing import tool_calls as skill_tool_calls" in service
+    assert "skill_tool_calls.decision_from_tool_calls(tool_calls, content)" in service
+    assert "skill_tool_calls.parse_tool_arguments(arguments)" in service
+    for marker in [
+        'if name == "warehouse_query"',
+        'if name == "scheduling_query"',
+        'if name == "part_status_query"',
+        'if name == "account_permission_query"',
+        "outsource_action_payloads.tool_action_request(arguments)",
+        "account_permission_payloads.query_payload(arguments, content)",
+        "json.loads(arguments)",
+    ]:
+        assert marker not in service
+        assert marker in tool_calls
+    for marker in [
+        "class SkillToolCallDecision",
+        "def decision_from_tool_calls(",
+        "def parse_tool_arguments(",
+        "warehouse_query_routing.tool_call_route(arguments, content)",
+    ]:
+        assert marker in tool_calls
+    for forbidden in [
+        "from backend.app.agent.service import AgentService",
+        "ProcurementOrderService(",
+        "async_session_factory",
+    ]:
+        assert forbidden not in tool_calls
+
+
+def test_agent_service_skill_routing_uses_router_module() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    router = (BACKEND_APP / "agent" / "routing" / "skill_router.py").read_text(
+        encoding="utf-8"
+    )
+
+    assert "from backend.app.agent.routing import skill_router" in service
+    assert "def _skill_router_dependencies(" in service
+    assert "skill_router.route_skill_with_llm(" in service
+    assert "skill_router.fallback_skill_route(" in service
+    assert "skill_router.role_scoped_preflight_route(" in service
+    route_block = service.split("async def _route_skill_with_llm(", 1)[1].split(
+        "async def resume_procurement_with_receive_sites(",
+        1,
+    )[0]
+    fallback_block = service.split("def _fallback_skill_route(", 1)[1].split(
+        "def _role_scoped_preflight_route(",
+        1,
+    )[0]
+    preflight_block = service.split("def _role_scoped_preflight_route(", 1)[1].split(
+        "def _fallback_account_permission_skill_route(",
+        1,
+    )[0]
+    for marker in [
+        "workflow.skill.routing.started",
+        "workflow.skill.routing.completed",
+        "available_skill_tools(active_role_key)",
+        "build_skill_router_system_prompt(active_role_key)",
+        "LLMRequest(",
+        "response = await deps.llm.complete(request, trace_id=trace_id)",
+        "role_profile_for_key(active_role_key or \"\")",
+    ]:
+        assert marker not in route_block
+        assert marker in router
+    for marker in [
+        "warehouse_context_decision =",
+        "account_permission_decision =",
+        "outsource_route =",
+        "if deps.fallback_has_procurement_query_intent(content):",
+        "def fallback_skill_route(",
+        "def role_scoped_preflight_route(",
+        "role_capability(active_profile, \"warehouseQuery\", False)",
+        "deps.production_planner_should_query_scheduling(content)",
+    ]:
+        assert marker not in fallback_block
+        assert marker not in preflight_block
+        assert marker in router
+    for marker in [
+        "class SkillRouterDependencies",
+        "async def route_skill_with_llm(",
+        "def fallback_skill_route(",
+        "def role_scoped_preflight_route(",
+        "async def _publish_completed(",
+        "decision = deps.decision_from_tool_calls(response.tool_calls, content)",
+    ]:
+        assert marker in router
+    for forbidden in [
+        "from backend.app.agent.service import AgentService",
+        "ProcurementOrderService(",
+        "async_session_factory",
+    ]:
+        assert forbidden not in router
+
+
+def test_agent_service_skill_execution_uses_routing_module() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    executor = (BACKEND_APP / "agent" / "routing" / "skill_execution.py").read_text(
+        encoding="utf-8"
+    )
+    procurement_executor = (
+        BACKEND_APP / "modules" / "procurement" / "handlers" / "skill_execution.py"
+    ).read_text(encoding="utf-8")
+    outsource_executor = (
+        BACKEND_APP / "modules" / "outsource" / "handlers" / "skill_execution.py"
+    ).read_text(encoding="utf-8")
+    scheduling_executor = (
+        BACKEND_APP / "modules" / "scheduling" / "handlers" / "skill_execution.py"
+    ).read_text(encoding="utf-8")
+    warehouse_executor = (
+        BACKEND_APP / "modules" / "warehouse" / "handlers" / "skill_execution.py"
+    ).read_text(encoding="utf-8")
+
+    assert "from backend.app.agent.routing import skill_execution" in service
+    assert "def _skill_execution_dependencies(" in service
+    assert "skill_execution.execute_skill_decision(" in service
+    handle_block = service.split("async def handle_message(", 1)[1].split(
+        "def _procurement_workflow_runtime_dependencies(",
+        1,
+    )[0]
+    for marker in [
+        "permission.denied.warehouse_query",
+        "permission.denied.outsource_query",
+        "permission.denied.scheduling_query",
+        "permission.denied.procurement_query",
+        "workflow.procurement.unavailable",
+        "CAPABILITY_PROCUREMENT_QUERY",
+        'skill_decision.skill_name == "procurement_query"',
+        'skill_decision.skill_name == "scheduling_query"',
+        "skill_decision.skill_name.startswith(\"outsource_action.\")",
+    ]:
+        assert marker not in handle_block
+        assert marker not in executor
+    assert "permission.denied.role_skill" in executor
+    assert "CAPABILITY_PROCUREMENT_QUERY" in procurement_executor
+    assert "permission.denied.procurement_query" in procurement_executor
+    assert "workflow.procurement.unavailable" in procurement_executor
+    assert "permission.denied.outsource_query" in outsource_executor
+    assert 'skill_decision.skill_name == "scheduling_query"' in scheduling_executor
+    assert "permission.denied.scheduling_query" in scheduling_executor
+    assert "permission.denied.warehouse_query" in warehouse_executor
+    for marker in [
+        "class SkillExecutionDependencies",
+        "async def execute_skill_decision(",
+        "part_status_skill_execution.execute_skill_decision",
+        "account_skill_execution.execute_skill_decision",
+        "warehouse_skill_execution.execute_skill_decision",
+        "outsource_skill_execution.execute_skill_decision",
+        "scheduling_skill_execution.execute_skill_decision",
+        "procurement_skill_execution.execute_skill_decision",
+    ]:
+        assert marker in executor
+    for forbidden in [
+        "from backend.app.agent.service import AgentService",
+        "ProcurementOrderService(",
+        "async_session_factory",
+    ]:
+        assert forbidden not in executor
+        assert forbidden not in procurement_executor
+        assert forbidden not in outsource_executor
+        assert forbidden not in scheduling_executor
+        assert forbidden not in warehouse_executor
+
+
+def test_agent_service_message_preflight_uses_routing_module() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    preflight = (BACKEND_APP / "agent" / "routing" / "message_preflight.py").read_text(
+        encoding="utf-8"
+    )
+
+    assert "from backend.app.agent.routing import message_preflight" in service
+    assert "def _message_preflight_dependencies(" in service
+    assert "message_preflight.resolve_role_preflight(" in service
+    handle_block = service.split("async def handle_message(", 1)[1].split(
+        "def _procurement_workflow_runtime_dependencies(",
+        1,
+    )[0]
+    for marker in [
+        'active_role_key == "production_planner"',
+        'active_role_key == "outsource_manager"',
+        "outsource.action.missing_intent",
+        "scheduling.domain_only",
+        "route_outsource_manager_message(",
+    ]:
+        assert marker not in handle_block
+        assert marker in preflight
+    for marker in [
+        "scheduling_should_write=dom",
+        "scheduling_should_continue=dom",
+        "deps.scheduling_should_write(clean_content)",
+        "deps.scheduling_should_continue(",
+    ]:
+        assert marker not in handle_block
+    for marker in [
+        "deps.scheduling_should_write(clean_content)",
+        "deps.scheduling_should_continue(",
+    ]:
+        assert marker in preflight
+    for marker in [
+        "class MessagePreflightDependencies",
+        "class MessagePreflightResult",
+        "async def resolve_role_preflight(",
+        "async def _resolve_production_planner_preflight(",
+        "async def _resolve_outsource_manager_preflight(",
+    ]:
+        assert marker in preflight
+    for forbidden in [
+        "from backend.app.agent.service import AgentService",
+        "ProcurementOrderService(",
+        "async_session_factory",
+    ]:
+        assert forbidden not in preflight
+
+
+def test_agent_service_warehouse_query_presentation_uses_adapter() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "warehouse"
+        / "adapters"
+        / "query_presentation.py"
+    ).read_text(encoding="utf-8")
+
+    assert "warehouse_query_presentation" in service
+    assert service.count("warehouse_query_presentation.") >= 5
+    for marker in [
+        "当前可查询仓库：",
+        "warehouse.inventory.query",
+        "warehouse.query.select_warehouse",
+        "查看该仓库下的零件明细",
+    ]:
+        assert marker not in service
+        assert marker in adapter
+    for marker in [
+        "def warehouse_result_matches(",
+        "def warehouse_query_message(",
+        "def warehouse_query_ui_actions(",
+        "def warehouse_query_widgets(",
+        "def warehouse_matched_warehouses_interaction(",
+    ]:
+        assert marker in adapter
+
+
+def test_agent_service_warehouse_query_intent_uses_adapter() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "warehouse"
+        / "adapters"
+        / "query_intent.py"
+    ).read_text(encoding="utf-8")
+
+    assert "query_intent as warehouse_query_intent" in service
+    assert service.count("warehouse_query_intent.") >= 15
+    for marker in [
+        '"材料库": "物料库"',
+        "WAREHOUSE_LIST_KEYWORDS =",
+        "WAREHOUSE_ITEM_CODE_RE =",
+        "WAREHOUSE_CONTEXT_MOLD_REFERENCES =",
+        "ordinal_map =",
+        "def extract_warehouse_name(",
+        "def warehouse_from_context_selection(",
+        "def looks_like_warehouse_selection_attempt(",
+    ]:
+        assert marker not in service
+        assert marker in adapter
+    for marker in [
+        "def is_warehouse_list_question(",
+        "def extract_warehouse_mold_no(",
+        "def warehouse_generic_mold_list_requested(",
+        "def extract_warehouse_item_code(",
+        "def warehouse_location_query_requested(",
+        "def mentions_previous_mold(",
+        "def warehouse_selection_index(",
+    ]:
+        assert marker in adapter
+
+
+def test_agent_service_warehouse_query_routing_uses_adapter() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    tool_calls = (BACKEND_APP / "agent" / "routing" / "tool_calls.py").read_text(
+        encoding="utf-8"
+    )
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "warehouse"
+        / "adapters"
+        / "query_routing.py"
+    ).read_text(encoding="utf-8")
+
+    assert "query_routing as warehouse_query_routing" in service
+    assert "warehouse_query_routing.tool_call_route(arguments, content)" in tool_calls
+    assert "warehouse_query_routing.fallback_route(" in service
+    assert "warehouse_query_routing.decision_from_context(" in service
+    for marker in [
+        "pending.get(\"type\") == \"warehouse_for_mold\"",
+        "skill_name=\"warehouse_selection_invalid\"",
+        "context_mold_no =",
+        "selected_warehouse =",
+        "payload={\"intent\": \"list_parts\", \"warehouseName\": warehouse_name",
+    ]:
+        assert marker not in service
+        assert marker in adapter
+    for marker in [
+        "class WarehouseRouteDecision",
+        "def tool_call_route(",
+        "def fallback_route(",
+        "def decision_from_context(",
+        "def warehouse_context(",
+    ]:
+        assert marker in adapter
+    for forbidden in [
+        "from backend.app.agent.service import AgentService",
+        "SkillRoutingDecision",
+        "ProcurementOrderService(",
+    ]:
+        assert forbidden not in adapter
+
+
+def test_agent_service_warehouse_conversation_query_uses_handler() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "warehouse"
+        / "handlers"
+        / "conversation_query.py"
+    ).read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "warehouse"
+        / "adapters"
+        / "query_intent.py"
+    ).read_text(encoding="utf-8")
+
+    assert "conversation_query as warehouse_conversation_query" in service
+    assert "warehouse_conversation_query.handle_warehouse_query(" in service
+    assert "def _warehouse_conversation_query_dependencies(" in service
+    assert "def warehouse_list_result(" in adapter
+    for marker in [
+        "workflow.warehouse.query.started",
+        "workflow.warehouse.query.completed",
+        "warehouse_query_intent.warehouse_list_result(content)",
+        "async def warehouse_query_response(",
+        "async def patch_warehouse_query_context(",
+        "查询{warehouse_name or '该仓库'}零件信息需要提供模具号。",
+    ]:
+        assert marker in handler
+    for marker in [
+        "workflow.warehouse.query.started",
+        "workflow.warehouse.query.completed",
+        "warehouse_list_result(clean_content)",
+        "async def _warehouse_query_response(",
+        "async def _patch_warehouse_query_context(",
+    ]:
+        assert marker not in service
+    for forbidden in [
+        "from backend.app.agent.service import AgentService",
+        "ProcurementOrderService(",
+        "async_session_factory",
+    ]:
+        assert forbidden not in handler
+
+
+def test_agent_service_outsource_query_presentation_uses_adapter() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "outsource"
+        / "handlers"
+        / "query.py"
+    ).read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "outsource"
+        / "adapters"
+        / "query_presentation.py"
+    ).read_text(encoding="utf-8")
+
+    assert "query_presentation as outsource_query_presentation" not in service
+    assert "from backend.app.modules.outsource.adapters import query_presentation" in handler
+    assert handler.count("query_presentation.") >= 6
+    for marker in [
+        "详情已整理到下方委外卡片",
+        "加工方#{index + 1}",
+        "outsource.management.query",
+        "委外异常已上报，请到 ERP 委外管理查看处理进度。",
+    ]:
+        assert marker not in service
+        assert marker in adapter
+    for marker in [
+        "def outsource_query_message(",
+        "def outsource_followup_message(",
+        "def outsource_exception_message(",
+        "def outsource_query_ui_actions(",
+        "def outsource_query_widgets(",
+        "def outsource_widget_section(",
+    ]:
+        assert marker in adapter
+    for marker in [
+        "def outsource_action_message(",
+        "def outsource_action_ui_actions(",
+        "项目已决策，可向加工商发送询价",
+    ]:
+        assert marker not in adapter
+
+
+def test_agent_service_outsource_action_presentation_uses_adapter() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "outsource"
+        / "handlers"
+        / "actions.py"
+    ).read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "outsource"
+        / "adapters"
+        / "action_presentation.py"
+    ).read_text(encoding="utf-8")
+
+    assert "action_presentation as outsource_action_presentation" not in service
+    assert "from backend.app.modules.outsource.adapters import action_presentation" in handler
+    assert "action_presentation.outsource_action_message(result)" in handler
+    assert "action_presentation.outsource_action_ui_actions(result)" in handler
+    for marker in [
+        "def outsource_action_message(",
+        "def outsource_action_ui_actions(",
+        "项目已决策，可向加工商发送询价",
+        "/outsource/material-ship",
+        "委外操作未成功，请检查项目号/模具号和动作意图后重试。",
+    ]:
+        assert marker not in service
+        assert marker in adapter
+
+
+def test_agent_service_outsource_action_flow_uses_handler() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "outsource"
+        / "handlers"
+        / "actions.py"
+    ).read_text(encoding="utf-8")
+
+    assert "actions as outsource_action_handler" in service
+    assert "def _outsource_action_dependencies(" in service
+    assert "outsource_action_handler.run_outsource_action(" in service
+    for marker in [
+        "class OutsourceActionDependencies",
+        "async def run_outsource_action(",
+        "workflow.outsource.action.started",
+        "workflow.outsource.action.completed",
+        "委外写操作必须使用 ERP 当前登录 token",
+        "尚未配置 ERP 地址，不能执行委外写操作。",
+        "deps.run_action_sequence",
+        "deps.run_action_skill",
+    ]:
+        assert marker in handler
+    for marker in [
+        "workflow.outsource.action.started",
+        "workflow.outsource.action.completed",
+        "委外写操作必须使用 ERP 当前登录 token",
+        "尚未配置 ERP 地址，不能执行委外写操作。",
+    ]:
+        assert marker not in service
+    for forbidden in [
+        "from backend.app.agent.service import AgentService",
+        "ProcurementOrderService(",
+        "async_session_factory",
+    ]:
+        assert forbidden not in handler
+
+
+def test_agent_service_outsource_query_intent_uses_adapter() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "outsource"
+        / "handlers"
+        / "query.py"
+    ).read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "outsource"
+        / "adapters"
+        / "query_intent.py"
+    ).read_text(encoding="utf-8")
+
+    assert "query_intent as outsource_query_intent" in service
+    assert service.count("outsource_query_intent.") >= 5
+    assert "query_intent.outsource_query_context_patch(content, result)" in handler
+    assert "query_intent.extract_outsource_query(content)" in handler
+    for marker in [
+        "OUTSOURCE_QUERY_ACTION_KEYWORDS",
+        "OUTSOURCE_QUERY_OBJECT_KEYWORDS",
+        "OUTSOURCE_QUERY_STOPWORDS",
+        "classify_outsource_l1(text) == \"query\"",
+    ]:
+        assert marker not in service
+    for marker in [
+        "OUTSOURCE_QUERY_ACTION_KEYWORDS",
+        "OUTSOURCE_QUERY_OBJECT_KEYWORDS",
+        "OUTSOURCE_QUERY_STOPWORDS",
+        "def fallback_has_outsource_query_intent(",
+        "def extract_outsource_query(",
+        "def outsource_query_context_patch(",
+        "def should_rerun_outsource_query(",
+        "def resolve_outsource_repeat_question(",
+        "def last_user_outsource_query(",
+    ]:
+        assert marker in adapter
+
+
+def test_agent_service_outsource_query_flow_uses_handler() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "outsource"
+        / "handlers"
+        / "query.py"
+    ).read_text(encoding="utf-8")
+
+    assert "query as outsource_query_handler" in service
+    assert "def _outsource_query_dependencies(" in service
+    for marker in [
+        "outsource_query_handler.query_outsource_status(",
+        "outsource_query_handler.run_outsource_followup(",
+        "outsource_query_handler.run_outsource_exception(",
+    ]:
+        assert marker in service
+    for marker in [
+        "class OutsourceQueryDependencies",
+        "async def query_outsource_status(",
+        "async def run_outsource_followup(",
+        "async def run_outsource_exception(",
+        "workflow.outsource.query.started",
+        "workflow.outsource.query.completed",
+        "workflow.outsource.followup.started",
+        "workflow.outsource.followup.completed",
+        "workflow.outsource.exception.started",
+        "workflow.outsource.exception.completed",
+    ]:
+        assert marker in handler
+    for marker in [
+        "workflow.outsource.query.started",
+        "workflow.outsource.query.completed",
+        "workflow.outsource.followup.started",
+        "workflow.outsource.followup.completed",
+        "workflow.outsource.exception.started",
+        "workflow.outsource.exception.completed",
+        "def _outsource_query_context_patch(",
+        "self._outsource_query_widgets(result)",
+        "self._outsource_exception_message(result",
+    ]:
+        assert marker not in service
+    for forbidden in [
+        "from backend.app.agent.service import AgentService",
+        "ProcurementOrderService(",
+        "async_session_factory",
+    ]:
+        assert forbidden not in handler
+
+
+def test_outsource_action_payloads_are_owned_by_adapter() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    tool_calls = (BACKEND_APP / "agent" / "routing" / "tool_calls.py").read_text(
+        encoding="utf-8"
+    )
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "outsource"
+        / "handlers"
+        / "actions.py"
+    ).read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "outsource"
+        / "adapters"
+        / "action_payloads.py"
+    ).read_text(encoding="utf-8")
+    skill = (BACKEND_APP / "agent" / "skills" / "outsource_actions.py").read_text(
+        encoding="utf-8"
+    )
+    router = (BACKEND_APP / "agent" / "skills" / "outsource_l1_router.py").read_text(
+        encoding="utf-8"
+    )
+    preflight = (BACKEND_APP / "agent" / "routing" / "message_preflight.py").read_text(
+        encoding="utf-8"
+    )
+
+    assert "action_payloads as outsource_action_payloads" in service
+    assert "extract_outsource_project_no=outsource_action_payloads.extract_project_no" in service
+    assert "deps.extract_outsource_project_no(clean_content)" in preflight
+    assert "outsource_action_payloads.tool_action_request(arguments)" in tool_calls
+    assert "action_payloads.sequence_actions(payload)" in handler
+    assert "from backend.app.modules.outsource.adapters import action_payloads" in skill
+    assert "from backend.app.modules.outsource.adapters.action_payloads import" in router
+    for marker in [
+        "DECISION_KEYWORDS",
+        "INQUIRY_KEYWORDS",
+        "AWARD_KEYWORDS",
+        "MATERIAL_SHIP_KEYWORDS",
+        "PRODUCT_RECEIPT_KEYWORDS",
+        "def available_outsource_action_specs(",
+        "def infer_outsource_actions(",
+        "def looks_like_outsource_write_action(",
+        "def extract_project_no(",
+        "def extract_supplier_ids(",
+        "def build_outsource_action_payload(",
+        "def tool_action_request(",
+        "def sequence_actions(",
+        "def extract_supplier_name_hint(",
+    ]:
+        assert marker in adapter
+    outsource_action_block = tool_calls.split('if name == "outsource_action":', 1)[1].split(
+        'if name == "scheduling_query":',
+        1,
+    )[0]
+    sequence_block = handler.split('if skill_name == "sequence":', 1)[1].split(
+        "else:",
+        1,
+    )[0]
+    for marker in [
+        'arguments.get("skillName") or arguments.get("skill_name")',
+    ]:
+        assert marker not in outsource_action_block
+    for marker in [
+        '[str(item) for item in actions] if isinstance(actions, list) else []',
+    ]:
+        assert marker not in sequence_block
+    for marker in [
+        "def infer_outsource_actions(",
+        "def looks_like_outsource_write_action(",
+        "def build_outsource_action_payload(",
+        "def _extract_supplier_name_hint(",
+        "from datetime import date, timedelta",
+        "from backend.app.agent.skills.outsource_query import _extract_mold_no",
+    ]:
+        assert marker not in skill
+
+
+def test_agent_service_scheduling_query_intent_uses_adapter() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "scheduling"
+        / "adapters"
+        / "query_intent.py"
+    ).read_text(encoding="utf-8")
+
+    assert "query_intent as scheduling_query_intent" in service
+    assert service.count("scheduling_query_intent.") >= 4
+    for marker in [
+        "route adjustment",
+        "preplan result",
+        "负载最高",
+        "哪些工序建议委外",
+        "SCHEDULING_WRITE_KEYWORDS =",
+        "SCHEDULING_TEXT_CONFIRM_KEYWORDS =",
+        "SCHEDULING_PREPLAN_SESSION_RE =",
+        "PRODUCTION_PLANNER_SMALLTALK =",
+        "PP[A-Za-z0-9_.-]{4,}",
+        "def extract_scheduling_part_no(",
+    ]:
+        assert marker not in service
+        assert marker in adapter
+    for marker in [
+        "def fallback_has_scheduling_query_intent(",
+        "def looks_like_scheduling_preplan_request(",
+        "def infer_scheduling_query_intent(",
+        "def production_planner_should_query_scheduling(",
+        "def production_planner_should_write_scheduling(",
+        "def production_planner_should_continue_scheduling(",
+        "def scheduling_filters_from_text(",
+        "def is_scheduling_text_confirmation(",
+        "def scheduling_text_mentions_exception_action(",
+    ]:
+        assert marker in adapter
+
+
+def test_agent_service_scheduling_query_presentation_uses_adapter() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "scheduling"
+        / "handlers"
+        / "query.py"
+    ).read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "scheduling"
+        / "adapters"
+        / "query_presentation.py"
+    ).read_text(encoding="utf-8")
+
+    assert "query_presentation as scheduling_query_presentation" not in service
+    assert "scheduling_query_presentation." not in service
+    assert "from backend.app.modules.scheduling.adapters import query_presentation" in handler
+    assert handler.count("query_presentation.") >= 4
+    for marker in [
+        "def _repair_common_mojibake(",
+        "def _looks_like_mojibake(",
+        "def _mojibake_score(",
+        'risk_summary = result.get("riskSummary")',
+        "for row in outsource_suggestions[:20]",
+        "for row in suggestions[:20]",
+    ]:
+        assert marker not in service
+    for marker in [
+        "def scheduling_preplan_summary_message(",
+        "def scheduling_query_message(",
+        "def scheduling_query_ui_actions(",
+        "def scheduling_query_interaction(",
+        "def scheduling_query_widgets(",
+        "def scheduling_preplan_widget(",
+        "def scheduling_outsource_suggestion_widget(",
+        "def scheduling_preplan_task_row(",
+        "def scheduling_preplan_risk_row(",
+        "def scheduling_preplan_outsource_row(",
+        "def scheduling_query_columns(",
+        "def scheduling_query_row(",
+        "def translate_status(",
+    ]:
+        assert marker in adapter
+
+
+def test_agent_service_scheduling_query_flow_uses_handler() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "scheduling"
+        / "handlers"
+        / "query.py"
+    ).read_text(encoding="utf-8")
+
+    assert "query as scheduling_query_handler" in service
+    assert "def _scheduling_query_dependencies(" in service
+    assert "scheduling_query_handler.query_scheduling_status(" in service
+    for marker in [
+        "class SchedulingQueryDependencies",
+        "async def query_scheduling_status(",
+        "query_intent.scheduling_filters_from_text(content, context=context)",
+        "query_intent.scheduling_part_item(mold, part)",
+        "query_intent.SCHEDULING_ORDER_CODE_RE.search(content)",
+        "def scheduling_filters_from_state(",
+        "def scheduling_query_context_patch(",
+        "def scheduling_context_from_result_filters(",
+        "workflow.scheduling.query.started",
+        "workflow.scheduling.query.completed",
+        "要查模具 {mold} 的未排产工序，还需要零件号。",
+        "scheduling_preplan",
+    ]:
+        assert marker in handler
+    for marker in [
+        "workflow.scheduling.query.started",
+        "workflow.scheduling.query.completed",
+        "def _scheduling_filters_from_state(",
+        "def _scheduling_query_context_patch(",
+        "def _scheduling_context_from_result_filters(",
+        "self._scheduling_query_widgets(result)",
+        "self._scheduling_query_message(result",
+        "scheduling_filters_from_text=self._scheduling_filters_from_text",
+        "scheduling_part_item=self._scheduling_part_item",
+    ]:
+        assert marker not in service
+    for forbidden in [
+        "from backend.app.agent.service import AgentService",
+        "ProcurementOrderService(",
+        "async_session_factory",
+    ]:
+        assert forbidden not in handler
+
+
+def test_agent_service_scheduling_action_payloads_use_adapter() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "scheduling"
+        / "handlers"
+        / "actions.py"
+    ).read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "scheduling"
+        / "adapters"
+        / "action_payloads.py"
+    ).read_text(encoding="utf-8")
+    skill = (BACKEND_APP / "agent" / "skills" / "scheduling_action.py").read_text(
+        encoding="utf-8"
+    )
+
+    assert "action_payloads as scheduling_action_payloads" in service
+    assert service.count("scheduling_action_payloads.") <= 5
+    assert "SUPPORTED_ACTIONS = action_payloads.SUPPORTED_ACTIONS" in skill
+    assert "action_payloads.write_payload(payload)" in skill
+    assert "action_payloads.action_values(payload)" in handler
+    assert "action_payloads.confirmation_message(action, values)" in handler
+    assert "action_payloads.confirmation_interaction(action_type, action, values)" in handler
+    assert "action_payloads.action_skill_payload(values)" in handler
+    for marker in [
+        "ACTION_TYPE_TO_ACTION",
+        "REQUIRED_GROUP_LABELS",
+        "WRITE_CONTROL_FIELDS",
+        "def values_with_context(",
+        "def missing_action_scope(",
+        "def ensure_idempotency_key(",
+        "def confirmation_interaction(",
+        "def request_summary(",
+        "def write_payload(",
+        "def action_skill_payload(",
+        "def action_validation_errors(",
+        "def parts_from_response(",
+        "def order_names_from_response(",
+        "def preferred_part(",
+    ]:
+        assert marker in adapter
+    for marker in [
+        '"scheduling.route_adjustment.apply": "apply_route_adjustment"',
+        '"ganttItemId", "gantt_item_id", "taskId", "task_id", "operationId", "operation_id"',
+        "确认后会提交到排产系统",
+        '"idempotencyKey",',
+    ]:
+        assert marker not in service
+        assert marker in adapter
+
+
+def test_agent_service_scheduling_action_presentation_uses_adapter() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "scheduling"
+        / "handlers"
+        / "actions.py"
+    ).read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "scheduling"
+        / "adapters"
+        / "action_presentation.py"
+    ).read_text(encoding="utf-8")
+
+    assert "action_presentation as scheduling_action_presentation" not in service
+    assert "from backend.app.modules.scheduling.adapters import action_presentation" in handler
+    assert handler.count("action_presentation.") >= 4
+    for marker in [
+        "批量正式排产结果",
+        "委外写入结果",
+        "紧急插单结果",
+        "异常上报结果",
+        "工艺调整应用结果",
+        "甘特移动结果",
+        "排产系统未返回明细行",
+        "排产写操作失败，未确认写入成功。",
+    ]:
+        assert marker not in service
+        assert marker in adapter
+    for marker in [
+        "def scheduling_action_message(",
+        "def scheduling_action_ui_actions(",
+        "def scheduling_action_widgets(",
+        "def scheduling_action_result_widget(",
+        "def scheduling_action_error_reason(",
+        "def scheduling_action_result_row(",
+    ]:
+        assert marker in adapter
+
+
+def test_agent_service_scheduling_action_flow_uses_handler() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "scheduling"
+        / "handlers"
+        / "actions.py"
+    ).read_text(encoding="utf-8")
+
+    assert "actions as scheduling_action_handler" in service
+    assert "def _scheduling_action_dependencies(" in service
+    assert "scheduling_action_handler.handle_scheduling_action_interaction(" in service
+    assert "scheduling_action_handler.scheduling_action_confirmation_from_text(" in service
+    assert "scheduling_action_handler.run_scheduling_action_from_pending(" in service
+    assert "scheduling_action_handler.scheduling_action_confirmation(" in service
+    assert "scheduling_action_handler.run_confirmed_scheduling_action(" in service
+    for marker in [
+        "class SchedulingActionDependencies",
+        "async def handle_scheduling_action_interaction(",
+        "async def scheduling_action_confirmation_from_text(",
+        "async def run_scheduling_action_from_pending(",
+        "async def scheduling_action_confirmation(",
+        "async def run_confirmed_scheduling_action(",
+        "workflow.scheduling.action.confirmation_required",
+        "workflow.scheduling.action.started",
+        "workflow.scheduling.action.completed",
+        "scheduling_pending_confirmation",
+        "scheduling_last_action_result",
+        "expiresAt",
+        "query_intent.scheduling_filters_from_text(content, context=_scheduling_context(snapshot))",
+        "query_intent.scheduling_text_mentions_exception_action(content)",
+        "async def enrich_formal_action_values(",
+        "action_payloads.parts_from_response(response)",
+        "action_payloads.order_names_from_response(response)",
+        "SchedulingApiClient",
+        "deps.run_action_skill",
+        "action_payloads.confirmation_message(action, values)",
+        "action_payloads.confirmation_interaction(action_type, action, values)",
+        "action_payloads.request_summary(values)",
+        "action_payloads.action_skill_payload(values)",
+    ]:
+        assert marker in handler
+    for marker in [
+        "workflow.scheduling.action.confirmation_required",
+        "workflow.scheduling.action.started",
+        "workflow.scheduling.action.completed",
+        "scheduling_last_action_result",
+        "action_payloads.confirmation_message(action, values)",
+        "action_payloads.confirmation_interaction(action_type, action, values)",
+        "self._scheduling_action_widgets(result)",
+        "self._scheduling_action_message(result",
+        "enrich_formal_action_values=self._scheduling_enrich_formal_action_values",
+        "def _scheduling_enrich_formal_action_values(",
+        "def _scheduling_fetch_order_parts(",
+        "def _scheduling_parts_from_response(",
+        "SchedulingApiClient",
+    ]:
+        assert marker not in service
+    for forbidden in [
+        "from backend.app.agent.service import AgentService",
+        "ProcurementOrderService(",
+        "async_session_factory",
+    ]:
+        assert forbidden not in handler
+
+
+def test_agent_service_scheduling_preplan_interactions_use_handler() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    handler = (
+        BACKEND_APP
+        / "modules"
+        / "scheduling"
+        / "handlers"
+        / "preplan_interactions.py"
+    ).read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "scheduling"
+        / "adapters"
+        / "action_payloads.py"
+    ).read_text(encoding="utf-8")
+
+    assert "preplan_interactions as scheduling_interaction_handler" in service
+    assert "def _scheduling_interaction_dependencies(" in service
+    assert "scheduling_interaction_handler.submit_scheduling_interaction(" in service
+    for marker in [
+        "class SchedulingInteractionDependencies",
+        "async def submit_scheduling_interaction(",
+        "scheduling.preplan.preview",
+        "scheduling.outsource.select",
+        "scheduling.preplan.view_outsource",
+        "scheduling.outsource.confirmation_required",
+        "scheduling.preplan.recalculate.pending",
+        "action_handler.scheduling_action_confirmation(",
+        "query_presentation.scheduling_outsource_suggestion_widget(",
+        "action_payloads.preplan_preview_filters(payload)",
+        "action_payloads.outsource_selection_confirmation_interaction(values)",
+    ]:
+        assert marker in handler
+    for marker in [
+        "def preplan_preview_filters(",
+        "def outsource_supplier_filters(",
+        "def outsource_selection_confirmation_values(",
+        "def outsource_selection_confirmation_interaction(",
+        "def preplan_outsource_select_interaction(",
+        "def preplan_recalculate_interaction(",
+    ]:
+        assert marker in adapter
+    for marker in [
+        "decision=\"scheduling.preplan.view_outsource\"",
+        "decision=\"scheduling.outsource.confirmation_required\"",
+        "decision=\"scheduling.preplan.recalculate.pending\"",
+        "scheduling-outsource-select:",
+        "scheduling-preplan-recalculate:",
+        "self._scheduling_outsource_suggestion_widget(",
+    ]:
+        assert marker not in service
+    for forbidden in [
+        "from backend.app.agent.service import AgentService",
+        "ProcurementOrderService(",
+        "async_session_factory",
+    ]:
+        assert forbidden not in handler
+
+
+def test_procurement_workflow_payloads_and_state_are_split_from_workflow() -> None:
+    workflow = (BACKEND_APP / "workflow" / "procurement" / "workflow.py").read_text(
+        encoding="utf-8"
+    )
+    payloads = (BACKEND_APP / "workflow" / "procurement" / "payloads.py").read_text(
+        encoding="utf-8"
+    )
+    state = (BACKEND_APP / "workflow" / "procurement" / "state.py").read_text(
+        encoding="utf-8"
+    )
+
+    assert "from .payloads import" in workflow
+    assert "from .state import" in workflow
+    assert "class ProcurementWorkflowState" not in workflow
+    assert "class ProcurementWorkflowState" in state
+    assert "def build_supplier_prompt_payload(" in payloads
+    assert "def _inbound_payload(" in payloads

@@ -1,9 +1,9 @@
 from backend.app.services.ai_conversation_writer import AIConversationWriter
 from backend.app.services.audit_log import AuditLogWriter
 from backend.app.services.event_store import EventStore
+from backend.app.modules.procurement.adapters.order_payloads import order_exception_payload
 from backend.app.services.procurement_orders import (
     ProcurementOrderService,
-    order_exception_payload,
     order_supplier_payload,
     purchase_order_payload,
     supplier_payload,

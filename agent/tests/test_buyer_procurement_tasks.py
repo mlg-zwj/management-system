@@ -7,11 +7,18 @@ import pytest
 
 from backend.app.config.settings import Settings
 from backend.app.db.models.user import User
-from backend.app.services.buyer_procurement_tasks import (
-    BuyerProcurementTaskService,
+from backend.app.modules.procurement.adapters.buyer_intake_payloads import (
     _normalize_intake_payload,
+)
+from backend.app.modules.procurement.adapters.buyer_split_payloads import (
     _receive_sites_by_erp_group_key,
     _suppliers_for_inquiry_group,
+)
+from backend.app.modules.procurement.handlers.buyer_task_workflow import (
+    BuyerProcurementTaskWorkflow,
+)
+from backend.app.services.buyer_procurement_tasks import (
+    BuyerProcurementTaskService,
 )
 from backend.app.services.session_state import SessionSnapshot
 from backend.app.workflow.procurement.client import ProcurementApiError
@@ -363,7 +370,7 @@ class _FakeExecuteResult:
 
 
 class _FakeAuthSession:
-    async def __aenter__(self) -> "_FakeAuthSession":
+    async def __aenter__(self) -> _FakeAuthSession:
         return self
 
     async def __aexit__(self, *args: object) -> None:
@@ -380,18 +387,22 @@ def _service(
     procurement_orders: _FakeProcurementOrders | None = None,
     agent_tasks: _FakeAgentTasks | None = None,
     erp_client: _FakeErpClient | None = None,
-) -> BuyerProcurementTaskService:
+) -> BuyerProcurementTaskWorkflow:
     procurement_orders = procurement_orders or _FakeProcurementOrders()
     erp_client = erp_client or _FakeErpClient()
-    return BuyerProcurementTaskService(
+    return BuyerProcurementTaskWorkflow(
         session_factory=lambda: None,  # type: ignore[arg-type]
         auth_session_factory=lambda: _FakeAuthSession(),  # type: ignore[arg-type]
         session_state=session_state,  # type: ignore[arg-type]
         event_store=event_store,  # type: ignore[arg-type]
-        procurement_orders=procurement_orders,  # type: ignore[arg-type]
+        create_procurement_order=procurement_orders.create_external_procurement_order,
         agent_tasks=agent_tasks,  # type: ignore[arg-type]
         erp_client_factory=lambda _base_url, _token, _timeout: erp_client,
     )
+
+
+def test_legacy_buyer_procurement_task_service_is_workflow_facade() -> None:
+    assert issubclass(BuyerProcurementTaskService, BuyerProcurementTaskWorkflow)
 
 
 def test_normalize_lzm_purchase_approval_payload_to_buyer_task_contract() -> None:
@@ -471,7 +482,9 @@ def test_multi_split_group_does_not_reuse_global_supplier_candidates() -> None:
         _suppliers_for_inquiry_group(
             task=task,
             erp_group={"groupKey": "erp-steel"},
-            requested_group={"suppliers": [{"externalSupplierId": 303, "supplierName": "前端供应商"}]},
+            requested_group={
+                "suppliers": [{"externalSupplierId": 303, "supplierName": "前端供应商"}]
+            },
             allow_task_fallback=True,
         )
         == []
@@ -587,7 +600,10 @@ async def test_refresh_split_detail_repairs_existing_default_group_task() -> Non
     assert [group["groupName"] for group in task["splitGroups"]] == ["模架", "零件"]
     assert task["splitGroups"][0]["detailIndexes"] == [0]
     assert task["splitGroups"][1]["detailIndexes"] == [1]
-    assert session_state.snapshot.state["buyer_procurement_tasks"][0]["splitGroups"] == task["splitGroups"]
+    assert (
+        session_state.snapshot.state["buyer_procurement_tasks"][0]["splitGroups"]
+        == task["splitGroups"]
+    )
 
 
 @pytest.mark.anyio

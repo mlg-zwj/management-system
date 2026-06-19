@@ -13,7 +13,7 @@ from backend.app.dependencies import (
     get_current_auth_user_optional,
     get_current_erp_user_optional,
 )
-from backend.app.erp_identity import available_role_resident_payloads, role_resident_profile
+from backend.app.platform.tasks.access import task_access_context
 from backend.app.platform.tasks.schemas import (
     AgentTaskEventCreate,
     AgentTaskEventRead,
@@ -116,54 +116,7 @@ def _task_access_context(
     current_user: AuthUser | None,
     erp_user: ErpUserContext | None,
 ) -> AgentTaskAccessContext:
-    if erp_user is not None:
-        if erp_user.is_admin:
-            return AgentTaskAccessContext(
-                is_admin=True,
-                actor_user_id=erp_user.user_id,
-                actor_role_key="admin",
-            )
-        if erp_user.is_supplier:
-            return AgentTaskAccessContext(
-                is_supplier=True,
-                partner_id=erp_user.partner_id,
-                allowed_role_keys=("supplier",),
-                actor_user_id=erp_user.user_id,
-                actor_role_key="supplier",
-            )
-        payloads = available_role_resident_payloads(
-            role_keys=erp_user.role_keys,
-            permissions=erp_user.permissions,
-            scope_type=erp_user.scope_type,
-            is_admin=False,
-            is_supplier=False,
-        )
-        allowed = tuple(str(item.get("key") or "").strip().lower() for item in payloads)
-        return AgentTaskAccessContext(
-            allowed_role_keys=allowed,
-            actor_user_id=erp_user.user_id,
-            actor_role_key=erp_user.role_resident_key,
-        )
-    if current_user is not None:
-        if current_user.role == "admin":
-            return AgentTaskAccessContext(
-                is_admin=True,
-                actor_user_id=str(current_user.id),
-                actor_role_key="admin",
-            )
-        profile = role_resident_profile(current_user.role)
-        role_key = profile.key if profile is not None else current_user.role
-        if role_key == "supplier":
-            return AgentTaskAccessContext(
-                is_supplier=True,
-                partner_id=None,
-                allowed_role_keys=("supplier",),
-                actor_user_id=str(current_user.id),
-                actor_role_key="supplier",
-            )
-        return AgentTaskAccessContext(
-            allowed_role_keys=(role_key,),
-            actor_user_id=str(current_user.id),
-            actor_role_key=role_key,
-        )
+    access = task_access_context(current_user=current_user, erp_user=erp_user)
+    if access is not None:
+        return access
     raise HTTPException(status_code=401, detail="请先登录。")

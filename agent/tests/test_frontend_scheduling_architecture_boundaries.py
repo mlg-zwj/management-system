@@ -1,0 +1,169 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+
+AGENT_ROOT = Path(__file__).resolve().parents[1]
+FRONTEND_SRC = AGENT_ROOT / "frontend" / "src"
+
+
+def test_scheduling_conversation_intent_helpers_are_owned_by_scheduling_module() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    intent_module = (
+        FRONTEND_SRC / "modules" / "scheduling" / "conversationIntent.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/modules/scheduling/conversationIntent" in session_conversation
+    for marker in [
+        "function embeddedPreplanIntent(",
+        "function formalSchedulingIntent(",
+        "function batchSchedulingIntent(",
+        "function embeddedOutsourceSuggestionIntent(",
+        "function moldWholeOutsourceIntent(",
+        "function schedulingOutsourceModalIntent(",
+        "function schedulingOutsourceScopeFromText(",
+        "function inferExceptionType(",
+        "function inferExceptionLevel(",
+        "function extractExceptionAffectedResource(",
+        "function extractExceptionAffectedQty(",
+        "function extractExceptionEstHours(",
+        "function buildExceptionReportQuery(",
+        "function buildOutsourceExceptionReportQuery(",
+        "function extractMoldNoFromText(",
+        "function splitMoldPartCode(",
+        "function extractPartNoFromText(",
+        "function resolvePartProcessingQuery(",
+        "function extractSchedulingOrderFromText(",
+        "function extractSchedulingMachineFromText(",
+        "function schedulingPageContext(",
+        "function outsourcePageContext(",
+    ]:
+        assert marker not in session_conversation
+    for marker in [
+        "export function embeddedPreplanIntent(",
+        "export function formalSchedulingIntent(",
+        "export function batchSchedulingIntent(",
+        "export function embeddedOutsourceSuggestionIntent(",
+        "export function moldWholeOutsourceIntent(",
+        "export function schedulingOutsourceModalIntent(",
+        "export function schedulingOutsourceScopeFromText(",
+        "export function inferExceptionType(",
+        "export function inferExceptionLevel(",
+        "export function extractExceptionAffectedResource(",
+        "export function extractExceptionAffectedQty(",
+        "export function extractExceptionEstHours(",
+        "export function buildExceptionReportQuery(",
+        "export function buildOutsourceExceptionReportQuery(",
+        "export function extractMoldNoFromText(",
+        "export function splitMoldPartCode(",
+        "export function extractPartNoFromText(",
+        "export function resolvePartProcessingQuery(",
+        "export function extractSchedulingOrderFromText(",
+        "export function extractSchedulingMachineFromText(",
+        "export function schedulingPageContext(",
+        "export function outsourcePageContext(",
+    ]:
+        assert marker in intent_module
+
+
+def test_scheduling_conversation_actions_are_owned_by_scheduling_module() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    actions_module = (
+        FRONTEND_SRC / "modules" / "scheduling" / "conversationActions.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/modules/scheduling/conversationActions" in session_conversation
+    for marker in [
+        "const SUGGESTED_QUESTION_ACTION =",
+        "function schedulingViewIntent(",
+        "function extractSchedulingOrdersFromText(",
+        "function extractSchedulingModeFromText(",
+        "function schedulingSuggestedQuestionActions(",
+        "function mergeUiActionsWithSuggestions(",
+    ]:
+        assert marker not in session_conversation
+    for marker in [
+        "export const SUGGESTED_QUESTION_ACTION",
+        "export function schedulingViewIntent(",
+        "export function extractSchedulingOrdersFromText(",
+        "export function extractSchedulingModeFromText(",
+        "export function schedulingSuggestedQuestionActions(",
+        "export function mergeUiActionsWithSuggestions(",
+    ]:
+        assert marker in actions_module
+
+
+def test_embedded_preplan_presentation_is_owned_by_scheduling_module() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    presentation_module = (
+        FRONTEND_SRC / "modules" / "scheduling" / "embeddedPreplanPresentation.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/modules/scheduling/embeddedPreplanPresentation" in session_conversation
+    for marker in [
+        "function parsePreplanDateTime(",
+        "function formatPreplanDateTime(",
+        "function formatPreplanFullMinute(",
+        "function formatPreplanTimeRange(",
+        "function formatPreplanDuration(",
+        "function formatRiskLevel(",
+        "function buildEmbeddedPreplanWidget(",
+        "function buildEmbeddedPreplanInteraction(",
+        "function embeddedPreplanAnalysisMessage(",
+    ]:
+        assert marker not in session_conversation
+    for marker in [
+        "export function parsePreplanDateTime(",
+        "export function formatPreplanDateTime(",
+        "export function formatPreplanFullMinute(",
+        "export function formatPreplanTimeRange(",
+        "export function formatPreplanDuration(",
+        "export function formatRiskLevel(",
+        "export function buildEmbeddedPreplanWidget(",
+        "export function buildEmbeddedPreplanInteraction(",
+        "export function embeddedPreplanAnalysisMessage(",
+    ]:
+        assert marker in presentation_module
+
+
+def test_scheduling_query_presentation_is_owned_by_scheduling_module() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    query_presentation = (
+        FRONTEND_SRC / "modules" / "scheduling" / "queryPresentation.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/modules/scheduling/queryPresentation" in session_conversation
+    for marker in [
+        "function partProcessingValue(",
+        "function partProcessingText(",
+        "function partProcessingDateTimeText(",
+        "function partProcessingOutsourceText(",
+        "function partProcessingProgressText(",
+        "function partProcessingOperationText(",
+        "function partProcessingTimeRange(",
+        "function partProcessingTimeValue(",
+        "function buildPartProcessingWidget(",
+        "function buildSchedulingOrderPartsWidget(",
+    ]:
+        assert marker not in session_conversation
+    for marker in [
+        "export function partProcessingValue(",
+        "export function partProcessingText(",
+        "export function partProcessingDateTimeText(",
+        "export function partProcessingOutsourceText(",
+        "export function partProcessingProgressText(",
+        "export function partProcessingOperationText(",
+        "export function partProcessingTimeRange(",
+        "export function partProcessingTimeValue(",
+        "export function buildPartProcessingWidget(",
+        "export function buildSchedulingOrderPartsWidget(",
+    ]:
+        assert marker in query_presentation

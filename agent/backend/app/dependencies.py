@@ -27,6 +27,28 @@ from backend.app.events import event_bus
 from backend.app.llm import DeepSeekLLM, LLMAdapter, LocalQwenLLM, MockLLM
 from backend.app.platform.tasks.service import AgentTaskService
 from backend.app.platform.workflows.service import WorkflowService
+from backend.app.modules.procurement.handlers.buyer_order_workflow import (
+    BuyerOrderWorkflow,
+)
+from backend.app.modules.procurement.handlers.buyer_task_workflow import (
+    BuyerProcurementTaskWorkflow,
+)
+from backend.app.modules.procurement.handlers.external_order_workflow import (
+    ExternalOrderWorkflow,
+)
+from backend.app.modules.procurement.handlers.maintenance_workflow import (
+    ProcurementMaintenanceWorkflow,
+)
+from backend.app.modules.procurement.handlers.supplier_order_query import SupplierOrderQuery
+from backend.app.modules.procurement.handlers.supplier_order_workflow import (
+    SupplierOrderWorkflow,
+)
+from backend.app.modules.procurement.handlers.supplier_registry_workflow import (
+    SupplierRegistryWorkflow,
+)
+from backend.app.modules.procurement.handlers.supplier_timeout_workflow import (
+    SupplierTimeoutWorkflow,
+)
 from backend.app.services import (
     AIConversationWriter,
     AuditLogWriter,
@@ -36,7 +58,6 @@ from backend.app.services import (
     SessionStateService,
     UserService,
 )
-from backend.app.services.buyer_procurement_tasks import BuyerProcurementTaskService
 from backend.app.services.session_state import SessionSnapshot
 
 
@@ -422,15 +443,68 @@ def get_procurement_order_service() -> ProcurementOrderService:
 
 
 @lru_cache
-def get_buyer_procurement_task_service() -> BuyerProcurementTaskService:
-    return BuyerProcurementTaskService(
+def get_buyer_order_workflow() -> BuyerOrderWorkflow:
+    return BuyerOrderWorkflow(
+        async_session_factory,
+        agent_tasks=get_agent_task_service(),
+    )
+
+
+@lru_cache
+def get_external_order_workflow() -> ExternalOrderWorkflow:
+    return ExternalOrderWorkflow(
+        async_session_factory,
+        agent_tasks=get_agent_task_service(),
+    )
+
+
+@lru_cache
+def get_procurement_maintenance_workflow() -> ProcurementMaintenanceWorkflow:
+    return ProcurementMaintenanceWorkflow(
+        async_session_factory,
+        submit_purchase_order_quotes=get_buyer_order_workflow().submit_quotes_to_erp,
+    )
+
+
+@lru_cache
+def get_supplier_order_workflow() -> SupplierOrderWorkflow:
+    return SupplierOrderWorkflow(
+        async_session_factory,
+        agent_tasks=get_agent_task_service(),
+    )
+
+
+@lru_cache
+def get_supplier_order_query() -> SupplierOrderQuery:
+    return SupplierOrderQuery(async_session_factory)
+
+
+@lru_cache
+def get_supplier_registry_workflow() -> SupplierRegistryWorkflow:
+    return SupplierRegistryWorkflow(async_session_factory)
+
+
+@lru_cache
+def get_supplier_timeout_workflow() -> SupplierTimeoutWorkflow:
+    return SupplierTimeoutWorkflow()
+
+
+@lru_cache
+def get_buyer_procurement_task_workflow() -> BuyerProcurementTaskWorkflow:
+    return BuyerProcurementTaskWorkflow(
         async_session_factory,
         auth_session_factory,
         session_state=get_session_state_service(),
         event_store=get_event_store(),
-        procurement_orders=get_procurement_order_service(),
+        create_procurement_order=(
+            get_external_order_workflow().create_external_procurement_order
+        ),
         agent_tasks=get_agent_task_service(),
     )
+
+
+def get_buyer_procurement_task_service() -> BuyerProcurementTaskWorkflow:
+    return get_buyer_procurement_task_workflow()
 
 
 @lru_cache

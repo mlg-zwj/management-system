@@ -8,14 +8,13 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import Select, and_, false, or_, select, true
+from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.db.models import WorkflowEvent, WorkflowInstance, WorkflowStep
-from backend.app.platform.tasks.schemas import AgentTaskCreate
 from backend.app.platform.tasks.service import AgentTaskAccessContext, AgentTaskService
+from backend.app.platform.workflows import access as workflow_access
 from backend.app.platform.workflows.schemas import (
-    TERMINAL_WORKFLOW_STATUSES,
     WorkflowEventCreate,
     WorkflowEventRead,
     WorkflowInstanceCreate,
@@ -24,6 +23,13 @@ from backend.app.platform.workflows.schemas import (
     WorkflowStepCreate,
     WorkflowStepRead,
     WorkflowStepTransition,
+)
+from backend.app.platform.workflows import state as workflow_state
+from backend.app.platform.workflows import task_projection as workflow_task_projection
+from backend.app.platform.workflows.utils import (
+    coerce_payload as _coerce_payload,
+    normalize_role_key_or_none as _normalize_role_key_or_none,
+    str_or_none as _str_or_none,
 )
 
 UTC = timezone.utc
@@ -59,10 +65,10 @@ class WorkflowService:
     ) -> WorkflowInstanceRead:
         if access is not None and not access.is_admin:
             raise WorkflowAccessDenied()
-        instance = _instance_from_create(body)
-        steps = [_step_from_create(instance.id, item) for item in body.steps]
+        instance = workflow_state.instance_from_create(body)
+        steps = [workflow_state.step_from_create(instance.id, item) for item in body.steps]
         if instance.current_step_key is None:
-            instance.current_step_key = _first_active_step_key(steps)
+            instance.current_step_key = workflow_state.first_active_step_key(steps)
         async with self._session_factory() as session:
             session.add(instance)
             for step in steps:
@@ -164,7 +170,7 @@ class WorkflowService:
             instance = await session.get(WorkflowInstance, _uuid(workflow_id))
             if instance is None:
                 raise WorkflowNotFound()
-            step = _step_from_create(instance.id, body)
+            step = workflow_state.step_from_create(instance.id, body)
             if instance.current_step_key is None and step.status in {"pending", "in_progress"}:
                 instance.current_step_key = step.step_key
                 instance.updated_at = datetime.now(UTC)
@@ -207,8 +213,8 @@ class WorkflowService:
                 raise WorkflowAccessDenied()
             now = datetime.now(UTC)
             from_status = step.status
-            _apply_step_transition(step, body, now)
-            _apply_instance_transition(instance, step, steps, body, now)
+            workflow_state.apply_step_transition(step, body, now)
+            workflow_state.apply_instance_transition(instance, step, steps, body, now)
             session.add(
                 self._event_for_workflow(
                     instance,
@@ -296,29 +302,34 @@ class WorkflowService:
         access: AgentTaskAccessContext,
         steps: Iterable[WorkflowStep] = (),
     ) -> bool:
-        if access.is_admin:
-            return True
-        if self._can_view_owner(instance, access):
-            return True
-        return any(self.can_view_step(step, access) for step in steps)
+        return workflow_access.can_view_instance(instance, access, steps)
 
     def can_view_step(self, step: WorkflowStep, access: AgentTaskAccessContext) -> bool:
-        if access.is_admin:
-            return True
-        role_key = _normalize_role_key(step.role_key)
-        if access.is_supplier:
-            return (
-                role_key == "supplier"
-                and access.partner_id is not None
-                and _str_or_none(step.assignee_partner_id) == access.partner_id
-            )
-        if role_key not in access.normalized_allowed_role_keys:
-            return False
-        assignee_user_id = _str_or_none(step.assignee_user_id)
-        return assignee_user_id is None or assignee_user_id == access.actor_user_id
+        return workflow_access.can_view_step(step, access)
 
     def can_transition_step(self, step: WorkflowStep, access: AgentTaskAccessContext) -> bool:
-        return self.can_view_step(step, access)
+        return workflow_access.can_transition_step(step, access)
+
+    def _can_view_owner(
+        self,
+        instance: WorkflowInstance,
+        access: AgentTaskAccessContext,
+    ) -> bool:
+        return workflow_access.can_view_owner(instance, access)
+
+    def _visibility_clause(self, access: AgentTaskAccessContext) -> Any:
+        return workflow_access.workflow_visibility_clause(access)
+
+    async def _project_steps_to_tasks(
+        self,
+        instance: WorkflowInstance,
+        steps: Iterable[WorkflowStep],
+    ) -> None:
+        await workflow_task_projection.project_steps_to_tasks(
+            agent_tasks=self._agent_tasks,
+            instance=instance,
+            steps=steps,
+        )
 
     async def _steps_for_instance(
         self,
@@ -349,85 +360,6 @@ class WorkflowService:
         for step in result.scalars().all():
             grouped[step.workflow_instance_id].append(step)
         return grouped
-
-    def _can_view_owner(
-        self,
-        instance: WorkflowInstance,
-        access: AgentTaskAccessContext,
-    ) -> bool:
-        role_key = _normalize_role_key(instance.owner_role_key)
-        if access.is_supplier:
-            return (
-                role_key == "supplier"
-                and access.partner_id is not None
-                and _str_or_none(instance.owner_partner_id) == access.partner_id
-            )
-        if role_key not in access.normalized_allowed_role_keys:
-            return False
-        owner_user_id = _str_or_none(instance.owner_user_id)
-        return owner_user_id is None or owner_user_id == access.actor_user_id
-
-    def _visibility_clause(self, access: AgentTaskAccessContext) -> Any:
-        if access.is_admin:
-            return true()
-        if access.is_supplier:
-            if not access.partner_id:
-                return false()
-            owner_clause = and_(
-                WorkflowInstance.owner_role_key == "supplier",
-                WorkflowInstance.owner_partner_id == access.partner_id,
-            )
-            step_clause = (
-                select(WorkflowStep.id)
-                .where(
-                    WorkflowStep.workflow_instance_id == WorkflowInstance.id,
-                    WorkflowStep.role_key == "supplier",
-                    WorkflowStep.assignee_partner_id == access.partner_id,
-                )
-                .exists()
-            )
-            return or_(owner_clause, step_clause)
-        allowed = access.normalized_allowed_role_keys
-        if not allowed:
-            return false()
-        owner_assignee = WorkflowInstance.owner_user_id.is_(None)
-        step_assignee = WorkflowStep.assignee_user_id.is_(None)
-        if access.actor_user_id is not None:
-            owner_assignee = or_(
-                owner_assignee,
-                WorkflowInstance.owner_user_id == access.actor_user_id,
-            )
-            step_assignee = or_(
-                step_assignee,
-                WorkflowStep.assignee_user_id == access.actor_user_id,
-            )
-        owner_clause = and_(WorkflowInstance.owner_role_key.in_(allowed), owner_assignee)
-        step_clause = (
-            select(WorkflowStep.id)
-            .where(
-                WorkflowStep.workflow_instance_id == WorkflowInstance.id,
-                WorkflowStep.role_key.in_(allowed),
-                step_assignee,
-            )
-            .exists()
-        )
-        return or_(owner_clause, step_clause)
-
-    async def _project_steps_to_tasks(
-        self,
-        instance: WorkflowInstance,
-        steps: Iterable[WorkflowStep],
-    ) -> None:
-        if self._agent_tasks is None:
-            return
-        for step in steps:
-            role_key = _normalize_role_key_or_none(step.role_key or instance.owner_role_key)
-            if role_key is None:
-                continue
-            await self._agent_tasks.upsert_task_by_source(
-                _task_from_workflow_step(instance, step, role_key),
-                event_type="workflow.step.projected",
-            )
 
     def _event_for_workflow(
         self,
@@ -523,221 +455,6 @@ def event_to_read(row: WorkflowEvent) -> WorkflowEventRead:
     )
 
 
-def _task_from_workflow_step(
-    instance: WorkflowInstance,
-    step: WorkflowStep,
-    role_key: str,
-) -> AgentTaskCreate:
-    task_domain = "approval" if step.step_type == "approval" else instance.domain
-    task_type = "approval_step" if step.step_type == "approval" else f"workflow_{step.step_type}"
-    title = _workflow_step_title(instance, step)
-    payload = {
-        "workflow": {
-            "id": str(instance.id),
-            "key": instance.workflow_key,
-            "version": instance.workflow_version,
-            "status": instance.status,
-            "domain": instance.domain,
-            "currentStepKey": instance.current_step_key,
-        },
-        "approval": {
-            "workflowKey": instance.workflow_key,
-            "workflowName": instance.workflow_key,
-            "stepId": str(step.id),
-            "stepKey": step.step_key,
-            "stepLabel": step.step_key,
-            "stepType": step.step_type,
-            "subject": _coerce_payload(instance.payload),
-            "details": _workflow_subject_details(instance),
-            "comment": _workflow_step_comment(step),
-        },
-        "step": {
-            "id": str(step.id),
-            "key": step.step_key,
-            "type": step.step_type,
-            "status": step.status,
-            "input": _coerce_payload(step.input_payload),
-            "output": _coerce_payload(step.output_payload),
-            "error": _coerce_payload(step.error),
-        },
-    }
-    return AgentTaskCreate(
-        domain=task_domain,
-        task_type=task_type,
-        source_system="agent_workflow",
-        source_biz_type="workflow_step",
-        source_biz_id=str(step.id),
-        role_key=role_key,
-        assignee_user_id=_str_or_none(step.assignee_user_id),
-        assignee_partner_id=_str_or_none(step.assignee_partner_id),
-        status=_task_status_from_workflow_status(step.status),
-        title=title,
-        summary=f"{instance.workflow_key} / {step.step_key}",
-        payload=payload,
-        correlation_id=instance.correlation_id,
-    )
-
-
-def _workflow_step_title(instance: WorkflowInstance, step: WorkflowStep) -> str:
-    payload = _coerce_payload(instance.payload)
-    biz_no = first_non_empty(
-        payload.get("approvalNo"),
-        payload.get("requestNo"),
-        payload.get("orderNo"),
-        instance.source_biz_id,
-    )
-    if step.step_type == "approval":
-        return f"审批任务：{biz_no}" if biz_no else "审批任务"
-    return f"流程任务：{biz_no}" if biz_no else "流程任务"
-
-
-def _workflow_subject_details(instance: WorkflowInstance) -> list[Any]:
-    payload = _coerce_payload(instance.payload)
-    for key in ("details", "detailList", "items"):
-        value = payload.get(key)
-        if isinstance(value, list):
-            return value
-    return []
-
-
-def _workflow_step_comment(step: WorkflowStep) -> str:
-    output = _coerce_payload(step.output_payload)
-    error = _coerce_payload(step.error)
-    return str(
-        first_non_empty(
-            output.get("comment"),
-            output.get("reason"),
-            error.get("message"),
-            error.get("reason"),
-            "",
-        )
-    )
-
-
-def _task_status_from_workflow_status(status: str) -> str:
-    if status == "failed":
-        return "cancelled"
-    if status in {
-        "pending",
-        "in_progress",
-        "waiting_external",
-        "approved",
-        "rejected",
-        "done",
-        "cancelled",
-    }:
-        return status
-    return "pending"
-
-
-def _instance_from_create(body: WorkflowInstanceCreate) -> WorkflowInstance:
-    now = datetime.now(UTC)
-    started_at = now if body.status in {"in_progress", "waiting_external"} else None
-    completed_at = now if body.status in TERMINAL_WORKFLOW_STATUSES else None
-    return WorkflowInstance(
-        id=uuid4(),
-        workflow_key=body.workflow_key,
-        workflow_version=body.workflow_version,
-        domain=body.domain,
-        source_system=body.source_system,
-        source_biz_type=body.source_biz_type,
-        source_biz_id=body.source_biz_id,
-        status=body.status,
-        current_step_key=body.current_step_key,
-        owner_role_key=_normalize_role_key_or_none(body.owner_role_key),
-        owner_user_id=_str_or_none(body.owner_user_id),
-        owner_partner_id=_str_or_none(body.owner_partner_id),
-        payload=dict(body.payload),
-        result=dict(body.result),
-        correlation_id=body.correlation_id,
-        started_at=started_at,
-        completed_at=completed_at,
-        created_at=now,
-        updated_at=now,
-    )
-
-
-def _step_from_create(instance_id: UUID, body: WorkflowStepCreate) -> WorkflowStep:
-    now = datetime.now(UTC)
-    started_at = now if body.status in {"in_progress", "waiting_external"} else None
-    completed_at = now if body.status in TERMINAL_WORKFLOW_STATUSES else None
-    return WorkflowStep(
-        id=uuid4(),
-        workflow_instance_id=instance_id,
-        step_key=body.step_key,
-        step_type=body.step_type,
-        role_key=_normalize_role_key_or_none(body.role_key),
-        assignee_user_id=_str_or_none(body.assignee_user_id),
-        assignee_partner_id=_str_or_none(body.assignee_partner_id),
-        status=body.status,
-        input_payload=dict(body.input_payload),
-        output_payload=dict(body.output_payload),
-        error=dict(body.error),
-        started_at=started_at,
-        completed_at=completed_at,
-        created_at=now,
-        updated_at=now,
-    )
-
-
-def _apply_step_transition(
-    step: WorkflowStep,
-    body: WorkflowStepTransition,
-    now: datetime,
-) -> None:
-    step.status = body.status
-    step.output_payload = dict(body.output_payload)
-    step.error = dict(body.error)
-    if step.started_at is None and body.status in {"in_progress", "waiting_external"}:
-        step.started_at = now
-    if body.status in TERMINAL_WORKFLOW_STATUSES:
-        step.completed_at = now
-    step.updated_at = now
-
-
-def _apply_instance_transition(
-    instance: WorkflowInstance,
-    step: WorkflowStep,
-    steps: Iterable[WorkflowStep],
-    body: WorkflowStepTransition,
-    now: datetime,
-) -> None:
-    instance.current_step_key = body.current_step_key or step.step_key
-    if instance.started_at is None:
-        instance.started_at = now
-    if body.instance_status is not None:
-        instance.status = body.instance_status
-    else:
-        instance.status = _derive_instance_status(step, steps)
-    if instance.status in TERMINAL_WORKFLOW_STATUSES:
-        instance.completed_at = now
-    instance.updated_at = now
-
-
-def _derive_instance_status(step: WorkflowStep, steps: Iterable[WorkflowStep]) -> str:
-    if step.status in {"rejected", "cancelled", "failed"}:
-        return step.status
-    materialized = list(steps)
-    if materialized and all(item.status in TERMINAL_WORKFLOW_STATUSES for item in materialized):
-        if any(item.status == "rejected" for item in materialized):
-            return "rejected"
-        if any(item.status == "failed" for item in materialized):
-            return "failed"
-        if any(item.status == "cancelled" for item in materialized):
-            return "cancelled"
-        return "done"
-    if step.status == "waiting_external":
-        return "waiting_external"
-    return "in_progress"
-
-
-def _first_active_step_key(steps: Iterable[WorkflowStep]) -> str | None:
-    for step in steps:
-        if step.status in {"pending", "in_progress", "waiting_external"}:
-            return step.step_key
-    return None
-
-
 def _uuid(value: str | UUID) -> UUID:
     if isinstance(value, UUID):
         return value
@@ -745,32 +462,6 @@ def _uuid(value: str | UUID) -> UUID:
         return UUID(str(value))
     except (TypeError, ValueError) as exc:
         raise WorkflowNotFound() from exc
-
-
-def _normalize_role_key(value: str | None) -> str:
-    return str(value or "").strip().lower()
-
-
-def _normalize_role_key_or_none(value: str | None) -> str | None:
-    normalized = _normalize_role_key(value)
-    return normalized or None
-
-
-def _str_or_none(value: Any) -> str | None:
-    if value in (None, ""):
-        return None
-    return str(value)
-
-
-def _coerce_payload(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
-def first_non_empty(*values: Any) -> Any:
-    for value in values:
-        if value not in (None, ""):
-            return value
-    return ""
 
 
 def _bounded_limit(value: int) -> int:

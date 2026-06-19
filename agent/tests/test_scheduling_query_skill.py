@@ -11,6 +11,7 @@ from backend.app.agent.skills.scheduling_query import (
     run_scheduling_query_skill,
 )
 from backend.app.llm import LLMResponse, MockLLM
+from backend.app.modules.scheduling.adapters import query_presentation
 from backend.app.services.session_state import SessionSnapshot
 from backend.app.workflow.scheduling.client import SchedulingApiClient
 
@@ -189,9 +190,7 @@ def test_scheduling_client_calls_preplan_preview_endpoint(monkeypatch: Any) -> N
 
 
 def test_scheduling_operation_widget_row_uses_pending_status_and_duration_display() -> None:
-    service = object.__new__(AgentService)
-
-    row = service._scheduling_query_row(
+    row = query_presentation.scheduling_query_row(
         "part_operations",
         {
             "sequence": 1,
@@ -214,9 +213,7 @@ def test_scheduling_operation_widget_row_uses_pending_status_and_duration_displa
 
 
 def test_scheduling_operation_widget_row_keeps_order_from_query_result() -> None:
-    service = object.__new__(AgentService)
-
-    row = service._scheduling_query_row(
+    row = query_presentation.scheduling_query_row(
         "part_operations",
         {
             "order": "WO202606130003",
@@ -890,27 +887,13 @@ def test_agent_treats_schedule_this_order_as_preplan_preview(monkeypatch: Any) -
 
 
 def test_preplan_message_uses_structured_summary_when_returned_summary_is_mojibake() -> None:
-    snapshot = _planner_snapshot()
-    service = AgentService(
-        _FakeSessionState(snapshot),
-        _FakeEventBus(),
-        llm=MockLLM(
-            response=LLMResponse(
-                raw_output='{"message":"ok"}',
-                parsed_text="ok",
-                tool_calls=[],
-                finish_reason="stop",
-            )
-        ),
-    )
-
     mojibake_summary = (
         "\u8def\u9e3d\u6d63\u7eda\u56fe  \u9ca4\u89c4\u53e3\uff1a"
         "\u9884\u6392\u5df2\u7ed9\u51fa\u5012\u6392\u65f6\u95f4\u8981\u6c42\uff0c"
         "\u53ef\u7528\u4e8e\u50ac\u6599\u4e0e\u5230\u6599\u627f\u8bfa"
     )
 
-    message = service._scheduling_query_message(
+    message = query_presentation.scheduling_query_message(
         {
             "status": "ok",
             "intent": "preplan_preview",

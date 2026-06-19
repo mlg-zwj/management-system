@@ -6,7 +6,11 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
+from backend.app.agent.role_proactive_messages import append_role_proactive_message
 from backend.app.events import StandardEvent
+from backend.app.modules.procurement.adapters.shipment_notification_payloads import (
+    supplier_shipment_message,
+)
 from backend.app.modules.procurement.core.dispatcher import ProcurementEventContext
 from backend.app.modules.procurement.core.events import DomainEvent
 
@@ -22,6 +26,7 @@ async def handle_order_published(
         session_state=context.session_state,
         event_store=context.event_store,
         assignment=assignment,
+        actor=event.actor,
     )
 
 
@@ -83,23 +88,36 @@ async def handle_supplier_shipment_recorded(
     )
 
 
+async def notify_supplier_resident_orders(
+    *,
+    session_state: Any,
+    event_store: Any,
+    assignments: Any,
+) -> None:
+    if not isinstance(assignments, list):
+        return
+    for assignment in [item for item in assignments if isinstance(item, dict)]:
+        await notify_supplier_resident_order(
+            session_state=session_state,
+            event_store=event_store,
+            assignment=assignment,
+        )
+
+
 async def notify_supplier_resident_order(
     *,
     session_state: Any,
     event_store: Any,
     assignment: dict[str, Any],
+    actor: dict[str, Any] | None = None,
 ) -> None:
     if session_state is None or event_store is None or assignment.get("status") != "published":
         return
-    residents: list[Any] = []
-    supplier_auth_user_id = assignment.get("supplierAuthUserId")
-    if supplier_auth_user_id:
-        user = await session_state.ensure_auth_user_identity(UUID(str(supplier_auth_user_id)))
-        residents.append(await session_state.ensure_supplier_resident_session(user_id=user.id))
-    elif supplier_partner_id := _supplier_partner_id(assignment):
-        finder = getattr(session_state, "find_supplier_resident_sessions_by_partner_id", None)
-        if callable(finder):
-            residents.extend(await finder(supplier_partner_id))
+    residents = await _supplier_resident_sessions(
+        session_state=session_state,
+        assignment=assignment,
+        actor=actor or {},
+    )
     if not residents:
         return
 
@@ -116,35 +134,24 @@ async def notify_supplier_resident_order(
         next_orders = [item for item in current_orders if str(item.get("id")) != assignment_id]
         next_orders.insert(0, assignment)
 
-        messages = [item for item in state.get("messages", []) if isinstance(item, dict)]
-        message = {
-            "id": str(uuid4()),
-            "role": "assistant",
-            "content": supplier_received_message(assignment),
-            "created_at": datetime.now(timezone.utc).isoformat(),
-        }
-        messages.append(message)
-        await session_state.patch_state(
-            resident.id,
-            {
+        updated = await append_role_proactive_message(
+            session_state=session_state,
+            event_store=event_store,
+            snapshot=resident,
+            role_key="supplier",
+            topic=supplier_assignment_topic(assignment),
+            content=supplier_received_message(assignment),
+            payload={"assignment": assignment},
+            state_patch={
                 "status": "supplier_resident_active",
                 "supplier_orders": next_orders[:50],
-                "messages": messages[-80:],
             },
-        )
-        await event_store.publish(
-            StandardEvent(
-                type="message.assistant.created",
-                layer="agent",
-                session_id=str(resident.id),
-                payload=message,
-            )
         )
         await event_store.publish(
             StandardEvent(
                 type="workflow.supplier.order_received",
                 layer="agent",
-                session_id=str(resident.id),
+                session_id=str(updated.id),
                 payload={"assignment": assignment},
             )
         )
@@ -263,6 +270,13 @@ def supplier_received_message(assignment: dict[str, Any]) -> str:
     )
 
 
+def supplier_assignment_topic(assignment: dict[str, Any]) -> str:
+    payload = assignment.get("payload") if isinstance(assignment.get("payload"), dict) else {}
+    if payload.get("requiresPrice") is False:
+        return "award_received"
+    return "supplier_inquiry_received"
+
+
 def supplier_reply_message(assignment: dict[str, Any]) -> str:
     order_no = _order_no(assignment)
     reply = assignment.get("reply") if isinstance(assignment.get("reply"), dict) else {}
@@ -321,30 +335,6 @@ def supplier_exception_message(assignment: dict[str, Any], exception: dict[str, 
     return f"{supplier_name} 已提交订单异常：{_order_no(assignment)}，原因：{reason}。"
 
 
-def supplier_shipment_message(
-    assignment: dict[str, Any],
-    shipment_payload: dict[str, Any],
-    erp_result: dict[str, Any],
-) -> str:
-    detail_list = shipment_payload.get("detailList")
-    detail_count = len(detail_list) if isinstance(detail_list, list) else 0
-    quantity = 0.0
-    if isinstance(detail_list, list):
-        for item in detail_list:
-            if isinstance(item, dict):
-                quantity += _float_or_zero(item.get("deliveryQty"))
-    delivery_no = (
-        erp_result.get("deliveryNo")
-        or erp_result.get("delivery_no")
-        or _first_delivery_no(erp_result)
-        or "ERP 发货单"
-    )
-    return (
-        f"已登记发货：{_order_no(assignment)}，{delivery_no}，"
-        f"{detail_count} 条明细，数量 {quantity:g}。等待仓库到货确认。"
-    )
-
-
 def _order_no(assignment: dict[str, Any]) -> str:
     payload = assignment.get("payload") if isinstance(assignment.get("payload"), dict) else {}
     purchase_order = assignment.get("order") if isinstance(assignment.get("order"), dict) else {}
@@ -356,23 +346,6 @@ def _first_text(payload: dict[str, Any], keys: tuple[str, ...]) -> str | None:
         value = payload.get(key)
         if value not in (None, ""):
             return str(value).strip()
-    return None
-
-
-def _float_or_zero(value: Any) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return 0.0
-
-
-def _first_delivery_no(payload: dict[str, Any]) -> str | None:
-    for key in ("delivery", "data"):
-        value = payload.get(key)
-        if isinstance(value, dict):
-            delivery_no = value.get("deliveryNo") or value.get("delivery_no")
-            if delivery_no not in (None, ""):
-                return str(delivery_no)
     return None
 
 

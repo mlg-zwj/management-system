@@ -35,24 +35,13 @@ import {
 import { withEmbeddedErpParams } from "@/lib/auth";
 import { t, term } from "@/lib/localization";
 import { isSessionWithinRetention } from "@/lib/settingsBehavior";
+import { isPurchaseWorkbenchRole } from "@/modules/procurement/workbench/access";
 import { useSessionStore } from "@/stores/session";
 
 type ChatEntry = "new";
 
 const roleParamKeys = ["roleResident", "aiRole", "roleKey", "roleLabel", "roleTitle"];
 const embeddedParamKeys = ["embedded", "handoff", "erpHandoff"];
-const purchaseConversationRoleKeys = new Set([
-  "buyer",
-  "purchase_user",
-  "purchase_staff",
-  "purchase_manager",
-  "purchase_approver",
-  "purchase_supervisor",
-  "procurement_manager",
-  "entrust_purchaser",
-  "entrust_purchase_user",
-  "entrust_purchase_manager",
-]);
 
 function formatDeleteSessionError(error: unknown, settings: LocalSettings) {
   if (!(error instanceof Error)) {
@@ -251,8 +240,8 @@ function isSessionVisibleForRole(
   }
   return (
     session.conversationKind === "supplier_order" &&
-    purchaseConversationRoleKeys.has(roleResidentKey) &&
-    purchaseConversationRoleKeys.has(sessionRole)
+    isPurchaseWorkbenchRole(roleResidentKey) &&
+    isPurchaseWorkbenchRole(sessionRole)
   );
 }
 

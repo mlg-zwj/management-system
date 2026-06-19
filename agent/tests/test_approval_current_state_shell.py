@@ -12,6 +12,8 @@ from backend.app.agent.skills.procurement_approval import run_procurement_approv
 from backend.app.services.session_state import SessionSnapshot
 from backend.app.workflow.procurement.client import ProcurementApiClient
 
+AGENT_ROOT = Path(__file__).resolve().parents[1]
+
 
 class _FakeSessionState:
     def __init__(self, snapshot: SessionSnapshot) -> None:
@@ -349,7 +351,7 @@ def test_design_approval_detail_widget_keeps_material_identity_fields() -> None:
 
 
 def test_frontend_approval_api_uses_agent_proxy() -> None:
-    source = Path("frontend/src/lib/api.ts").read_text(encoding="utf-8")
+    source = (AGENT_ROOT / "frontend" / "src" / "lib" / "api.ts").read_text(encoding="utf-8")
 
     assert 'path.startsWith("/api/") ? path.slice("/api".length) : path' in source
     for function_name in [
