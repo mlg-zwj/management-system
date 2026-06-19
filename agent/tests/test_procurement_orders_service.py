@@ -18,6 +18,7 @@ from backend.app.db.models import (
     ProcurementPurchaseOrder,
     ProcurementSupplier,
 )
+from backend.app.modules.procurement.adapters import order_delivery_metrics
 from backend.app.modules.procurement.adapters.erp_supplier_actions import (
     filter_supplier_delivery_rows_for_order,
 )
@@ -848,7 +849,7 @@ def test_db_delivery_fallback_connection_error_keeps_local_payload(
     async def fake_connect(**_kwargs: Any) -> Any:
         raise OSError("database unavailable")
 
-    monkeypatch.setattr(order_snapshot_enrichment.asyncpg, "connect", fake_connect)
+    monkeypatch.setattr(order_delivery_metrics.asyncpg, "connect", fake_connect)
 
     _run(
         order_snapshot_enrichment.attach_erp_supplier_delivery_metrics_from_database(

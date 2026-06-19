@@ -58,6 +58,8 @@ def test_controlled_big_files_do_not_exceed_current_growth_budget() -> None:
         "agent/backend/app/modules/procurement/handlers/order_lifecycle_facade.py": 94,
         "agent/backend/app/modules/procurement/handlers/order_repository.py": 87,
         "agent/backend/app/modules/procurement/handlers/order_queries.py": 230,
+        "agent/backend/app/modules/procurement/handlers/order_snapshot_enrichment.py": 70,
+        "agent/backend/app/modules/procurement/adapters/order_delivery_metrics.py": 310,
         "agent/backend/app/modules/procurement/handlers/external_order_projection.py": 70,
         "agent/backend/app/modules/procurement/handlers/external_order_projection_common.py": 115,
         "agent/backend/app/modules/procurement/handlers/external_order_create.py": 260,

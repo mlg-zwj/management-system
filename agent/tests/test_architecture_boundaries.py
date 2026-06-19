@@ -2354,6 +2354,13 @@ def test_procurement_order_snapshot_enrichment_is_owned_by_handler() -> None:
         / "handlers"
         / "order_snapshot_enrichment.py"
     ).read_text(encoding="utf-8")
+    delivery_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "order_delivery_metrics.py"
+    ).read_text(encoding="utf-8")
 
     assert "order_snapshot_enrichment.attach_erp_purchase_order_snapshots" not in service
     assert "order_snapshot_enrichment.attach_erp_purchase_order_snapshots" in order_queries
@@ -2369,10 +2376,23 @@ def test_procurement_order_snapshot_enrichment_is_owned_by_handler() -> None:
         assert marker not in order_queries
     for marker in [
         "def attach_erp_purchase_order_snapshots(",
-        "def attach_erp_supplier_delivery_metrics(",
-        "def attach_erp_supplier_delivery_metrics_from_database(",
     ]:
         assert marker in handler
+    assert "adapters.order_delivery_metrics import" in handler
+    for marker in [
+        "def attach_erp_supplier_delivery_metrics(",
+        "def attach_erp_supplier_delivery_metrics_from_database(",
+        "asyncpg.connect(",
+        "list_purchase_supplier_deliveries",
+        "get_purchase_supplier_delivery",
+    ]:
+        assert marker not in handler
+        assert marker in delivery_adapter
+    for forbidden in [
+        "backend.app.modules.procurement.handlers",
+        "backend.app.services",
+    ]:
+        assert forbidden not in delivery_adapter
     assert "backend.app.services.procurement_orders" not in order_queries
     assert "backend.app.services.procurement_orders" not in handler
 
