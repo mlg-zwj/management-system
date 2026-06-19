@@ -62,6 +62,7 @@ from module_admin.entity.vo.purchase_supplier_ai_conversation_vo import (
     ProcurementAiSupplierOrderConfirmModel,
     PurchaseSupplierAiConversationModel,
 )
+from module_admin.service.purchase_supplier_ai_decision_sync_service import PurchaseSupplierAiDecisionSyncService
 from module_admin.service.purchase_supplier_ai_conversation_service import PurchaseSupplierAiConversationService
 
 
@@ -134,6 +135,56 @@ class PurchaseSupplierAiConversationServiceTestCase(unittest.IsolatedAsyncioTest
         ]:
             self.assertNotIn(marker, conversation_service)
             self.assertIn(marker, index_service)
+
+    def test_supplier_ai_decision_sync_logic_is_owned_by_decision_sync_service(self):
+        conversation_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_service.py'
+        ).read_text(encoding='utf-8')
+        decision_sync_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_decision_sync_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSupplierAiDecisionSyncService.sync_decision_order_from_callback_services',
+            'PurchaseSupplierAiDecisionSyncService._sync_decision_order_after_supplier_confirm',
+            'PurchaseSupplierAiDecisionSyncService._sync_decision_order_from_external_payload',
+        ]:
+            self.assertIn(marker, conversation_service)
+
+        for marker in [
+            'class PurchaseSupplierAiDecisionSyncService:',
+            'async def sync_decision_order_from_callback_services',
+            'async def sync_pending_decision_ai_orders_services',
+            'async def _sync_decision_accepted',
+            'async def _sync_decision_rejected',
+            'async def _sync_decision_order_from_external_payload',
+            'PurchaseRequestSplitGroupDao.update_group',
+        ]:
+            self.assertIn(marker, decision_sync_service)
+
+        for marker in [
+            "message='external status does not require local decision sync'",
+            "pricing_remark='AI supplier accepted; auto-created purchase order'",
+            "PurchaseRequestSplitGroupDao.update_group(",
+        ]:
+            self.assertNotIn(marker, conversation_service)
+            self.assertIn(marker, decision_sync_service)
+
+        self.assertIn('async def confirm_buyer_order_services', conversation_service)
+        self.assertNotIn('async def confirm_buyer_order_services', decision_sync_service)
+
+    def test_supplier_ai_decision_sync_parses_external_payload_directly(self):
+        self.assertEqual(
+            PurchaseSupplierAiDecisionSyncService._normalize_external_status('procurement.order_accepted'),
+            'order_accepted',
+        )
+        external_order = {
+            'externalOrderId': 'EO-1',
+            'requestKey': 'PG202606050527-QDHX-direct',
+        }
+
+        self.assertEqual(PurchaseSupplierAiDecisionSyncService._external_order_id(external_order), 'EO-1')
+        self.assertEqual(PurchaseSupplierAiDecisionSyncService._external_group_no(external_order, None), 'PG202606050527')
 
     async def test_ensure_supplier_user_returns_existing_bound_user(self):
         existing_user = SimpleNamespace(user_id=10012, partner_id=920208)
