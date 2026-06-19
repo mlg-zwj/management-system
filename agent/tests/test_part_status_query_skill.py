@@ -47,6 +47,10 @@ class _FakeEventBus:
         return event
 
 
+def _decision(**kwargs: Any) -> dict[str, Any]:
+    return kwargs
+
+
 def _run(awaitable: Any) -> Any:
     return asyncio.run(awaitable)
 
@@ -172,6 +176,22 @@ def test_agent_fallback_routes_part_status_with_mold_and_part() -> None:
 
     assert decision.skill_name == "part_status_query"
     assert decision.payload == {"moldNo": "M250238-P4", "partNo": "UB-08", "projectNo": ""}
+
+
+def test_part_status_fallback_skill_route_builds_decision() -> None:
+    decision = part_status_query_intent.fallback_skill_route(
+        "查 M250238-P4 UB-08 零件状态",
+        reason="test",
+        decision_factory=_decision,
+    )
+
+    assert decision == {
+        "skill_name": "part_status_query",
+        "query": "M250238-P4 UB-08",
+        "payload": {"moldNo": "M250238-P4", "partNo": "UB-08", "projectNo": ""},
+        "source": "fallback",
+        "error": "test",
+    }
 
 
 def test_agent_fallback_routes_part_status_with_letter_digit_part_no() -> None:

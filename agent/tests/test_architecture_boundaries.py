@@ -5324,12 +5324,14 @@ def test_agent_service_account_permission_intent_uses_adapter() -> None:
     ).read_text(encoding="utf-8")
 
     assert "permission_intent as account_permission_intent" in service
-    assert "route = account_permission_intent.fallback_route(content)" in service
+    assert "account_permission_intent.fallback_skill_route(" in service
+    assert "def _fallback_account_permission_skill_route(" not in service
     for marker in [
         "ACCOUNT_PERMISSION_QUERY_KEYWORDS",
         "为什么不能",
         "permission_payloads.fallback_query_payload(content)",
         "def fallback_route(",
+        "def fallback_skill_route(",
     ]:
         assert marker not in service
         assert marker in adapter
@@ -5423,7 +5425,8 @@ def test_agent_service_part_status_query_intent_uses_adapter() -> None:
     ).read_text(encoding="utf-8")
 
     assert "query_intent as part_status_query_intent" in service
-    assert "part_status_query_intent.fallback_route(" in service
+    assert "part_status_query_intent.fallback_skill_route(" in service
+    assert "def _fallback_part_status_skill_route(" not in service
     for marker in [
         "def _part_status_query_requested(",
         "def _part_status_payload_from_context(",
@@ -5447,6 +5450,7 @@ def test_agent_service_part_status_query_intent_uses_adapter() -> None:
         assert marker in adapter
     for marker in [
         "def fallback_route(",
+        "def fallback_skill_route(",
         "def query_requested(",
         "def payload_from_context(",
         "def incomplete_code_parts(",
@@ -5623,7 +5627,7 @@ def test_agent_service_skill_routing_uses_router_module() -> None:
         1,
     )[0]
     preflight_block = service.split("def _role_scoped_preflight_route(", 1)[1].split(
-        "def _fallback_account_permission_skill_route(",
+        "def _can_run_scheduling_action(",
         1,
     )[0]
     for marker in [

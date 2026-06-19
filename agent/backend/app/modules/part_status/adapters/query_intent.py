@@ -86,6 +86,29 @@ def fallback_route(
     }
 
 
+def fallback_skill_route(
+    content: str,
+    *,
+    reason: str,
+    decision_factory: Any,
+    snapshot: Any | None = None,
+) -> Any:
+    route = fallback_route(
+        content,
+        snapshot=snapshot,
+        error=reason,
+    )
+    if not route:
+        return decision_factory(source="fallback", error=reason)
+    return decision_factory(
+        skill_name=str(route.get("skillName") or ""),
+        query=str(route.get("query") or ""),
+        payload=route.get("payload") if isinstance(route.get("payload"), dict) else {},
+        source=str(route.get("source") or "fallback"),
+        error=str(route.get("error") or reason),
+    )
+
+
 def query_requested(content: str, snapshot: Any | None = None) -> bool:
     if has_pending(snapshot):
         return True

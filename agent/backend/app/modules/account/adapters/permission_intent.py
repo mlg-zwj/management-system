@@ -29,3 +29,21 @@ def fallback_route(content: str) -> dict[str, Any]:
         "query": content,
         "payload": permission_payloads.fallback_query_payload(content),
     }
+
+
+def fallback_skill_route(
+    content: str,
+    *,
+    reason: str,
+    decision_factory: Any,
+) -> Any:
+    route = fallback_route(content)
+    if not route:
+        return decision_factory(source="fallback", error=reason)
+    return decision_factory(
+        skill_name=str(route.get("skillName") or ""),
+        query=str(route.get("query") or content),
+        payload=route.get("payload") if isinstance(route.get("payload"), dict) else {},
+        source="fallback",
+        error=reason,
+    )

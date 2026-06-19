@@ -446,9 +446,20 @@ class AgentService:
                     decision_factory=SkillRoutingDecision,
                 )
             ),
-            fallback_part_status_skill_route=self._fallback_part_status_skill_route,
-            fallback_account_permission_skill_route=(
-                self._fallback_account_permission_skill_route
+            fallback_part_status_skill_route=lambda content, reason, snapshot=None: (
+                part_status_query_intent.fallback_skill_route(
+                    content,
+                    reason=reason,
+                    snapshot=snapshot,
+                    decision_factory=SkillRoutingDecision,
+                )
+            ),
+            fallback_account_permission_skill_route=lambda content, reason: (
+                account_permission_intent.fallback_skill_route(
+                    content,
+                    reason=reason,
+                    decision_factory=SkillRoutingDecision,
+                )
             ),
             fallback_has_procurement_query_intent=lambda content: (
                 procurement_query_intent.fallback_has_procurement_query_intent(
@@ -1456,45 +1467,6 @@ class AgentService:
             reason=reason,
             snapshot=snapshot,
             deps=self._skill_router_dependencies(),
-        )
-
-    def _fallback_account_permission_skill_route(
-        self,
-        content: str,
-        *,
-        reason: str,
-    ) -> SkillRoutingDecision:
-        route = account_permission_intent.fallback_route(content)
-        if not route:
-            return SkillRoutingDecision(source="fallback", error=reason)
-        return SkillRoutingDecision(
-            skill_name=str(route.get("skillName") or ""),
-            query=str(route.get("query") or content),
-            payload=route.get("payload") if isinstance(route.get("payload"), dict) else {},
-            source="fallback",
-            error=reason,
-        )
-
-    def _fallback_part_status_skill_route(
-        self,
-        content: str,
-        *,
-        reason: str,
-        snapshot: SessionSnapshot | None = None,
-    ) -> SkillRoutingDecision:
-        route = part_status_query_intent.fallback_route(
-            content,
-            snapshot=snapshot,
-            error=reason,
-        )
-        if not route:
-            return SkillRoutingDecision(source="fallback", error=reason)
-        return SkillRoutingDecision(
-            skill_name=str(route.get("skillName") or ""),
-            query=str(route.get("query") or ""),
-            payload=route.get("payload") if isinstance(route.get("payload"), dict) else {},
-            source=str(route.get("source") or "fallback"),
-            error=str(route.get("error") or reason),
         )
 
     def _can_run_scheduling_action(self, snapshot: SessionSnapshot) -> bool:
