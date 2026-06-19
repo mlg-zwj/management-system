@@ -6890,10 +6890,23 @@ def test_procurement_design_import_payloads_are_owned_by_adapter() -> None:
         / "adapters"
         / "design_import_payloads.py"
     ).read_text(encoding="utf-8")
+    mold_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "design_import_mold_repair_payloads.py"
+    ).read_text(encoding="utf-8")
+    utils = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "design_import_payload_utils.py"
+    ).read_text(encoding="utf-8")
 
     for marker in [
         "def design_import_state(",
-        "def mold_repair_state(",
         "def design_import_confirm_payload(",
         "def design_import_display_filename(",
         "def strip_generated_upload_prefix(",
@@ -6902,6 +6915,27 @@ def test_procurement_design_import_payloads_are_owned_by_adapter() -> None:
     ]:
         assert marker in adapter
         assert marker.replace("def ", "def _") not in service
+        assert marker not in mold_adapter
+    assert "design_import_mold_repair_payloads import" in adapter
+    for marker in [
+        "def mold_repair_state(",
+        "def mold_repair_display_filename(",
+        "def mold_repair_factory_model(",
+    ]:
+        assert marker not in service
+        assert marker not in adapter
+        assert marker in mold_adapter
+    for marker in [
+        "def list_any(",
+        "def list_dicts(",
+        "def int_or_none(",
+        "def first_non_empty(",
+        "def stable_hash(",
+        "def json_snapshot(",
+    ]:
+        assert marker not in service
+        assert marker not in adapter
+        assert marker in utils
 
 
 def test_procurement_design_import_presentation_is_owned_by_adapter() -> None:
