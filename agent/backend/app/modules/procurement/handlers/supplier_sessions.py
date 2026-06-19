@@ -4,10 +4,14 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from backend.app.agent.role_proactive_messages import append_role_proactive_message
 from backend.app.events import StandardEvent
+from backend.app.modules.procurement.adapters import (
+    supplier_resident_messages,
+    supplier_resident_targets,
+)
 from backend.app.modules.procurement.adapters.supplier_shipment_notification_payloads import (
     supplier_shipment_message,
 )
@@ -41,7 +45,7 @@ async def handle_supplier_order_changed(
         session_state=context.session_state,
         event_store=context.event_store,
         assignment=assignment,
-        message=supplier_reply_message(assignment),
+        message=supplier_resident_messages.supplier_reply_message(assignment),
         actor=event.actor,
     )
 
@@ -58,7 +62,7 @@ async def handle_supplier_exception_reported(
         session_state=context.session_state,
         event_store=context.event_store,
         assignment=assignment,
-        message=supplier_exception_message(
+        message=supplier_resident_messages.supplier_exception_message(
             assignment,
             exception if isinstance(exception, dict) else {},
         ),
@@ -113,7 +117,7 @@ async def notify_supplier_resident_order(
 ) -> None:
     if session_state is None or event_store is None or assignment.get("status") != "published":
         return
-    residents = await _supplier_resident_sessions(
+    residents = await supplier_resident_targets.supplier_resident_sessions(
         session_state=session_state,
         assignment=assignment,
         actor=actor or {},
@@ -139,8 +143,8 @@ async def notify_supplier_resident_order(
             event_store=event_store,
             snapshot=resident,
             role_key="supplier",
-            topic=supplier_assignment_topic(assignment),
-            content=supplier_received_message(assignment),
+            topic=supplier_resident_messages.supplier_assignment_topic(assignment),
+            content=supplier_resident_messages.supplier_received_message(assignment),
             payload={"assignment": assignment},
             state_patch={
                 "status": "supplier_resident_active",
@@ -167,7 +171,7 @@ async def sync_supplier_resident_order(
 ) -> None:
     if session_state is None:
         return
-    residents = await _supplier_resident_sessions(
+    residents = await supplier_resident_targets.supplier_resident_sessions(
         session_state=session_state,
         assignment=assignment,
         actor=actor or {},
@@ -221,146 +225,3 @@ async def sync_supplier_resident_order(
                     payload=next_message,
                 )
             )
-
-
-async def _supplier_resident_sessions(
-    *,
-    session_state: Any,
-    assignment: dict[str, Any],
-    actor: dict[str, Any],
-) -> list[Any]:
-    residents: list[Any] = []
-    resident_user_id = actor.get("residentUserId")
-    if resident_user_id:
-        user = await session_state.ensure_auth_user_identity(UUID(str(resident_user_id)))
-        residents.append(await session_state.ensure_supplier_resident_session(user_id=user.id))
-        return residents
-
-    supplier_auth_user_id = assignment.get("supplierAuthUserId")
-    if supplier_auth_user_id:
-        user = await session_state.ensure_auth_user_identity(UUID(str(supplier_auth_user_id)))
-        residents.append(await session_state.ensure_supplier_resident_session(user_id=user.id))
-    elif supplier_partner_id := _supplier_partner_id(assignment):
-        finder = getattr(session_state, "find_supplier_resident_sessions_by_partner_id", None)
-        if callable(finder):
-            residents.extend(await finder(supplier_partner_id))
-    return residents
-
-
-def supplier_received_message(assignment: dict[str, Any]) -> str:
-    payload = assignment.get("payload") if isinstance(assignment.get("payload"), dict) else {}
-    order = assignment.get("order") if isinstance(assignment.get("order"), dict) else {}
-    order_no = payload.get("orderNo") or order.get("orderNo") or "当前订单"
-    details = payload.get("details")
-    detail_count = len(details) if isinstance(details, list) else 0
-    priority_index = payload.get("supplierPriorityIndex") or assignment.get("priorityIndex")
-    candidate_suppliers = payload.get("candidateSuppliers")
-    candidate_count = len(candidate_suppliers) if isinstance(candidate_suppliers, list) else 0
-    candidate_text = f"，候选供应商 {candidate_count} 家" if candidate_count else ""
-    if payload.get("requiresPrice") is False:
-        priority_text = f"，当前接单优先级第 {priority_index} 位" if priority_index else ""
-        return (
-            f"收到新的下单确认：{order_no}，共 {detail_count} 条明细"
-            f"{candidate_text}{priority_text}。"
-            "请在下方订单卡核对订单交期后确认是否接单。"
-        )
-    return (
-        f"收到新的询价：{order_no}，共 {detail_count} 条明细{candidate_text}。"
-        "请在下方订单卡提交报价，交期按订单要求执行。"
-    )
-
-
-def supplier_assignment_topic(assignment: dict[str, Any]) -> str:
-    payload = assignment.get("payload") if isinstance(assignment.get("payload"), dict) else {}
-    if payload.get("requiresPrice") is False:
-        return "award_received"
-    return "supplier_inquiry_received"
-
-
-def supplier_reply_message(assignment: dict[str, Any]) -> str:
-    order_no = _order_no(assignment)
-    reply = assignment.get("reply") if isinstance(assignment.get("reply"), dict) else {}
-    payload = assignment.get("payload") if isinstance(assignment.get("payload"), dict) else {}
-    purchase_order = assignment.get("order") if isinstance(assignment.get("order"), dict) else {}
-    purchase_payload = (
-        purchase_order.get("payload") if isinstance(purchase_order.get("payload"), dict) else {}
-    )
-    supplier_name = assignment.get("supplierName") or "当前供应商"
-    if assignment.get("status") == "quoted":
-        price = reply.get("finalConfirmedPrice")
-        price_text = f"，报价：{price}" if price is not None else ""
-        return (
-            f"{supplier_name} 已提交报价：{order_no}{price_text}，"
-            "等待采购员截单或询价截止后统一比价。"
-        )
-    if assignment.get("status") == "submitted_to_erp":
-        price = reply.get("finalConfirmedPrice")
-        price_text = f"，报价：{price}" if price is not None else ""
-        return f"{supplier_name} 已提交报价：{order_no}{price_text}，报价结果已提交 ERP 排序比价。"
-    if assignment.get("status") == "accepted":
-        delivery = reply.get("deliveryDate")
-        if not delivery and reply.get("deliveryDays") is not None:
-            delivery = f"{reply.get('deliveryDays')} 天"
-        if not delivery:
-            delivery = _first_text(
-                payload,
-                (
-                    "deliveryDate",
-                    "delivery_date",
-                    "deliveryDueAt",
-                    "delivery_due_at",
-                    "expectedDate",
-                    "expected_date",
-                ),
-            ) or _first_text(
-                purchase_payload,
-                (
-                    "deliveryDate",
-                    "delivery_date",
-                    "deliveryDueAt",
-                    "delivery_due_at",
-                    "expectedDate",
-                    "expected_date",
-                ),
-            )
-        return f"{supplier_name} 已接单：{order_no}，预计交期：{delivery or '未填写'}。"
-    if assignment.get("status") == "rejected":
-        return f"{supplier_name} 已拒单：{order_no}。"
-    return f"{supplier_name} 已拒单：{order_no}。"
-
-
-def supplier_exception_message(assignment: dict[str, Any], exception: dict[str, Any]) -> str:
-    reason = exception.get("reason") or exception.get("payload", {}).get("reason") or "未填写原因"
-    supplier_name = assignment.get("supplierName") or "当前供应商"
-    return f"{supplier_name} 已提交订单异常：{_order_no(assignment)}，原因：{reason}。"
-
-
-def _order_no(assignment: dict[str, Any]) -> str:
-    payload = assignment.get("payload") if isinstance(assignment.get("payload"), dict) else {}
-    purchase_order = assignment.get("order") if isinstance(assignment.get("order"), dict) else {}
-    return str(payload.get("orderNo") or purchase_order.get("orderNo") or "未返回单号")
-
-
-def _first_text(payload: dict[str, Any], keys: tuple[str, ...]) -> str | None:
-    for key in keys:
-        value = payload.get(key)
-        if value not in (None, ""):
-            return str(value).strip()
-    return None
-
-
-def _supplier_partner_id(assignment: dict[str, Any]) -> int | None:
-    payload = assignment.get("payload") if isinstance(assignment.get("payload"), dict) else {}
-    supplier = payload.get("supplier") if isinstance(payload.get("supplier"), dict) else {}
-    for value in (
-        supplier.get("partnerId"),
-        supplier.get("externalSupplierId"),
-        assignment.get("partnerId"),
-        assignment.get("externalSupplierId"),
-    ):
-        try:
-            if value not in (None, ""):
-                return int(str(value))
-        except (TypeError, ValueError):
-            continue
-    return None

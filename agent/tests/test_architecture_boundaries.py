@@ -3814,6 +3814,20 @@ def test_supplier_resident_order_notifications_are_owned_by_handler() -> None:
         / "handlers"
         / "supplier_sessions.py"
     ).read_text(encoding="utf-8")
+    messages_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "supplier_resident_messages.py"
+    ).read_text(encoding="utf-8")
+    targets_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "supplier_resident_targets.py"
+    ).read_text(encoding="utf-8")
 
     assert "supplier_sessions.notify_supplier_resident_orders" in external_router
     assert "_notify_supplier_resident_sessions" in external_router
@@ -3825,15 +3839,41 @@ def test_supplier_resident_order_notifications_are_owned_by_handler() -> None:
         "append_role_proactive_message",
         "workflow.supplier.order_received",
         "def notify_supplier_resident_orders(",
-        "def supplier_assignment_topic(",
+        "supplier_resident_messages.supplier_assignment_topic(",
+        "supplier_resident_messages.supplier_received_message(",
+        "supplier_resident_targets.supplier_resident_sessions(",
     ]:
         assert marker not in external_router
         assert marker in handler
     for marker in [
-        "def _supplier_resident_message(",
-        "def _supplier_partner_id(",
+        "def supplier_received_message(",
+        "def supplier_assignment_topic(",
+        "def supplier_reply_message(",
+        "def supplier_exception_message(",
+        "def _order_no(",
+        "def _first_text(",
+        "def supplier_resident_sessions(",
+        "def supplier_partner_id_from_assignment(",
+        "UUID(",
     ]:
         assert marker not in external_router
+        assert marker not in handler
+    for marker in [
+        "def supplier_received_message(",
+        "def supplier_assignment_topic(",
+        "def supplier_reply_message(",
+        "def supplier_exception_message(",
+        "def _order_no(",
+        "def _first_text(",
+    ]:
+        assert marker in messages_adapter
+    for marker in [
+        "def supplier_resident_sessions(",
+        "def supplier_partner_id_from_assignment(",
+        "UUID(",
+        "find_supplier_resident_sessions_by_partner_id",
+    ]:
+        assert marker in targets_adapter
     for marker in [
         "ensure_supplier_resident_session(",
         "workflow.supplier.order_received",
