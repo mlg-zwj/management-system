@@ -4494,6 +4494,20 @@ def test_buyer_task_erp_split_payloads_are_owned_by_adapter() -> None:
         / "adapters"
         / "buyer_intake_payloads.py"
     ).read_text(encoding="utf-8")
+    intake_split_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_intake_split_groups.py"
+    ).read_text(encoding="utf-8")
+    intake_suppliers_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_intake_suppliers.py"
+    ).read_text(encoding="utf-8")
     split_adapter = (
         BACKEND_APP
         / "modules"
@@ -4625,9 +4639,42 @@ def test_buyer_task_erp_split_payloads_are_owned_by_adapter() -> None:
         "def _default_split_groups(",
         "def _normalize_intake_payload(",
         "def _normalize_split_groups(",
+        "def _detail_index_by_id(",
+        "def _detail_indexes_from_group_ids(",
+        "def _group_detail_ids(",
+        "def _normalize_detail_indexes(",
+        "def _suppliers_from_split_groups(",
     ]:
         assert marker not in service
+        assert marker not in split_adapter
+        assert marker not in facade
+    assert "def _normalize_intake_payload(" in intake_adapter
+    for marker in [
+        "def _default_split_groups(",
+        "def _normalize_split_groups(",
+        "def _detail_index_by_id(",
+        "def _detail_indexes_from_group_ids(",
+        "def _group_detail_ids(",
+        "def _normalize_detail_indexes(",
+    ]:
+        assert marker not in intake_adapter
+        assert marker in intake_split_adapter
+    assert "def _suppliers_from_split_groups(" not in intake_adapter
+    assert "def _suppliers_from_split_groups(" in intake_suppliers_adapter
+    for marker in [
+        "buyer_intake_split_groups",
+        "buyer_intake_suppliers",
+    ]:
         assert marker in intake_adapter
+    for marker in [
+        "def _default_split_groups(",
+        "def _normalize_split_groups(",
+        "def _detail_index_by_id(",
+        "def _detail_indexes_from_group_ids(",
+        "def _group_detail_ids(",
+        "def _normalize_detail_indexes(",
+        "def _suppliers_from_split_groups(",
+    ]:
         assert marker not in split_adapter
         assert marker not in facade
     for forbidden in [
@@ -4637,6 +4684,8 @@ def test_buyer_task_erp_split_payloads_are_owned_by_adapter() -> None:
         "ProcurementApiClient",
     ]:
         assert forbidden not in intake_adapter
+        assert forbidden not in intake_split_adapter
+        assert forbidden not in intake_suppliers_adapter
         assert forbidden not in split_adapter
         assert forbidden not in split_assignment_adapter
         assert forbidden not in split_receive_site_adapter

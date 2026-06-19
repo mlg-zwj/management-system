@@ -7,9 +7,13 @@ buyer_payload_utils.py。本文件只保留旧私有名导入兼容，不承载�
 from __future__ import annotations
 
 from backend.app.modules.procurement.adapters.buyer_intake_payloads import (
-    _default_split_groups,
     _normalize_intake_payload,
+)
+from backend.app.modules.procurement.adapters.buyer_intake_split_groups import (
+    _default_split_groups,
     _normalize_split_groups,
+)
+from backend.app.modules.procurement.adapters.buyer_intake_suppliers import (
     _suppliers_from_split_groups,
 )
 from backend.app.modules.procurement.adapters.buyer_payload_utils import (

@@ -11,8 +11,10 @@ from uuid import UUID
 from backend.app.config.settings import Settings
 from backend.app.modules.procurement.adapters import buyer_resident_tasks
 from backend.app.modules.procurement.adapters.buyer_intake_payloads import (
-    _default_split_groups,
     _normalize_intake_payload,
+)
+from backend.app.modules.procurement.adapters.buyer_intake_split_groups import (
+    _default_split_groups,
 )
 from backend.app.modules.procurement.adapters.buyer_payload_utils import (
     _dict,
