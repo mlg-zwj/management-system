@@ -155,6 +155,11 @@ import {
   notificationToUiActions,
   persistAgentNotificationMessage,
 } from "@/components/sessionConversationNotifications";
+import {
+  createSessionConversation,
+  sessionConversationRoleContext,
+  sessionConversationSessionPath,
+} from "@/components/sessionConversationNavigation";
 import { SessionConversationTimeline } from "@/components/SessionConversationTimeline";
 import {
   sessionConversationGeneratedWorkOrderAnchorKey,
@@ -186,7 +191,6 @@ import {
 import {
   sendMessage,
   bootstrapProcurementApproval,
-  createSession,
   ensureRoleResidentSession,
   getPartProcessingStatus,
   listEmbeddedSchedulingOrderParts,
@@ -206,8 +210,6 @@ import {
   type ProcurementPurchaseOrder,
   type StandardEvent,
 } from "@/lib/api";
-import { withEmbeddedErpParams } from "@/lib/auth";
-import { sessionSummaryUpdatedAt } from "@/lib/sessionSummary";
 import { useLocalSettings } from "@/lib/useLocalSettings";
 import {
   isOutsourceConversationRole,
@@ -305,6 +307,15 @@ export function SessionConversation({
     () => roleWorkbenchForRole(effectiveRoleResidentKey, capability, effectiveRoleLabel),
     [capability, effectiveRoleLabel, effectiveRoleResidentKey],
   );
+  const conversationRoleContext = useMemo(
+    () =>
+      sessionConversationRoleContext({
+        roleLabel: effectiveRoleLabel,
+        roleResidentKey: effectiveRoleResidentKey,
+        sessionState: effectiveSessionState,
+      }),
+    [effectiveRoleLabel, effectiveRoleResidentKey, effectiveSessionState],
+  );
   const designUploadEnabled = capability.designUpload;
   const moldZipUploadEnabled = capability.moldZipUpload === true;
   const outsourceConversationEnabled = isOutsourceConversationRole(effectiveRoleResidentKey);
@@ -364,9 +375,9 @@ export function SessionConversation({
     (capability.buyerTasks === true || approvalProfile === "purchase_manager" || canShowPurchaseWorkbench);
   const pushPurchaseWorkbenchSessionPath = useCallback(
     (targetSessionId: string) => {
-      router.push(currentRoleSessionPath(targetSessionId));
+      router.push(sessionConversationSessionPath(targetSessionId, conversationRoleContext));
     },
-    [effectiveRoleLabel, effectiveRoleResidentKey, effectiveSessionState, router],
+    [conversationRoleContext, router],
   );
   const {
     workbench: purchaseWorkbench,
@@ -386,8 +397,8 @@ export function SessionConversation({
     setPendingLaunch,
     pushSessionPath: pushPurchaseWorkbenchSessionPath,
     roleContext: {
-      roleResidentKey: effectiveRoleResidentKey,
-      roleLabel: effectiveRoleLabel,
+      roleResidentKey: conversationRoleContext?.roleResidentKey ?? "",
+      roleLabel: conversationRoleContext?.roleLabel ?? null,
     },
   });
   const purchaseWorkbenchOpen = purchaseWorkbench.open;
@@ -705,55 +716,20 @@ export function SessionConversation({
     return focused;
   }
 
-  function currentRoleSessionPath(targetSessionId: string) {
-    const path = withEmbeddedErpParams(`/session/${targetSessionId}`);
-    if (typeof window === "undefined" || !effectiveRoleResidentKey) {
-      return path;
-    }
-    const url = new URL(path, window.location.origin);
-    url.searchParams.set("roleResident", effectiveRoleResidentKey);
-    if (effectiveRoleLabel) {
-      url.searchParams.set("roleLabel", effectiveRoleLabel);
-    }
-    const roleTitle =
-      getString(effectiveSessionState?.roleResidentTitle) ??
-      getString(effectiveSessionState?.roleContextTitle) ??
-      null;
-    if (roleTitle) {
-      url.searchParams.set("roleTitle", roleTitle);
-    }
-    return `${url.pathname}${url.search}${url.hash}`;
-  }
-
   async function openTodoInputInChat(cleanContent: string, attachments: AttachmentRef[]) {
     if (busy) {
       return;
     }
     setBusy(true);
     try {
-      const session = await createSession(
-        cleanContent,
-        effectiveRoleResidentKey
-          ? {
-              roleContextKey: effectiveRoleResidentKey,
-              roleContextLabel: effectiveRoleLabel,
-              roleContextTitle:
-                getString(effectiveSessionState?.roleResidentTitle) ??
-                getString(effectiveSessionState?.roleContextTitle) ??
-                undefined,
-            }
-          : {},
-      );
-      addSession({
-        sessionId: session.session_id,
-        title: session.title ?? cleanContent,
-        roleResidentKey: effectiveRoleResidentKey || undefined,
-        conversationKind: "chat",
-        updatedAt: sessionSummaryUpdatedAt(session) ?? new Date().toISOString(),
+      const session = await createSessionConversation({
+        addSession,
+        roleContext: conversationRoleContext,
+        title: cleanContent,
       });
       setPendingLaunch(session.session_id, { content: cleanContent, attachments });
       setPendingAttachments([]);
-      router.push(currentRoleSessionPath(session.session_id));
+      router.push(sessionConversationSessionPath(session.session_id, conversationRoleContext));
     } catch (error) {
       appendLocalAssistantMessage(
         error instanceof Error ? error.message : "普通会话创建失败。",
@@ -1409,29 +1385,14 @@ export function SessionConversation({
     const uploadSheetType = designUploadSheetTypeForFile(file, designSheetType);
     if (todoOnly) {
       const uploadTitle = `${designUploadActionLabel(uploadSheetType)}: ${file.name}`;
-      const session = await createSession(
-        uploadTitle,
-        effectiveRoleResidentKey
-          ? {
-              roleContextKey: effectiveRoleResidentKey,
-              roleContextLabel: effectiveRoleLabel,
-              roleContextTitle:
-                getString(effectiveSessionState?.roleResidentTitle) ??
-                getString(effectiveSessionState?.roleContextTitle) ??
-                undefined,
-            }
-          : {},
-      );
-      addSession({
-        sessionId: session.session_id,
-        title: session.title ?? uploadTitle,
-        roleResidentKey: effectiveRoleResidentKey || undefined,
-        conversationKind: "chat",
-        updatedAt: sessionSummaryUpdatedAt(session) ?? new Date().toISOString(),
+      const session = await createSessionConversation({
+        addSession,
+        roleContext: conversationRoleContext,
+        title: uploadTitle,
       });
       await parseProcurementDesignUpload(session.session_id, file, uploadSheetType);
       touchSession(session.session_id);
-      router.push(currentRoleSessionPath(session.session_id));
+      router.push(sessionConversationSessionPath(session.session_id, conversationRoleContext));
       return;
     }
 

@@ -171,6 +171,44 @@ def test_session_conversation_timeline_model_owns_scroll_and_anchor_keys() -> No
         assert marker in model
 
 
+def test_session_conversation_navigation_owns_role_context_session_creation() -> None:
+    conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8",
+    )
+    navigation = (FRONTEND_ROOT / "components" / "sessionConversationNavigation.ts").read_text(
+        encoding="utf-8",
+    )
+
+    assert "@/components/sessionConversationNavigation" in conversation
+    for marker in (
+        "createSessionConversation(",
+        "sessionConversationRoleContext(",
+        "sessionConversationSessionPath(",
+    ):
+        assert marker in conversation
+    for marker in (
+        "export function sessionConversationRoleContext(",
+        "export function sessionConversationCreateOptions(",
+        "export function sessionConversationSessionPath(",
+        "export async function createSessionConversation(",
+        "withEmbeddedErpParams",
+        "sessionSummaryUpdatedAt",
+        "roleContextTitle",
+        "roleResident",
+        "roleTitle",
+    ):
+        assert marker in navigation
+    for marker in (
+        "function currentRoleSessionPath(",
+        "withEmbeddedErpParams",
+        "sessionSummaryUpdatedAt",
+        "roleContextTitle:",
+        "roleContextKey: effectiveRoleResidentKey",
+        "createSession(",
+    ):
+        assert marker not in conversation
+
+
 def test_procurement_session_event_projection_is_shared_by_todo_and_session_pages() -> None:
     todo_page = (FRONTEND_ROOT / "app" / "todo" / "page.tsx").read_text(encoding="utf-8")
     session_page = (
