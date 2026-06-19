@@ -440,7 +440,6 @@ def test_procurement_workbench_status_and_detail_models_are_split() -> None:
         / "workbench"
         / "purchaseWorkbenchSnapshotModel.ts"
     ).read_text(encoding="utf-8")
-    source_models = _purchase_workbench_source_models_text()
     group_model = (
         FRONTEND_SRC
         / "modules"
@@ -5448,6 +5447,24 @@ def test_agent_service_tool_calls_use_routing_module() -> None:
         "async_session_factory",
     ]:
         assert forbidden not in tool_calls
+
+
+def test_agent_service_active_role_runtime_uses_helper_module() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    role_runtime = (BACKEND_APP / "agent" / "role_runtime.py").read_text(encoding="utf-8")
+
+    assert "from backend.app.agent import role_runtime, session_runtime" in service
+    assert "role_runtime.ensure_explicit_active_role(" in service
+    assert "role_runtime.system_prompt(" in service
+    for marker in [
+        "build_agent_system_prompt(",
+        "resolve_active_role_profile(",
+        "active_role_key_from_state(",
+        "role_state_payload(",
+        "role_profile_payload(",
+    ]:
+        assert marker not in service
+        assert marker in role_runtime
 
 
 def test_agent_service_skill_routing_uses_router_module() -> None:
