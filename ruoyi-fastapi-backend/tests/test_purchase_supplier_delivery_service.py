@@ -140,6 +140,44 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(marker, delivery_service)
             self.assertIn(marker, quantity_service)
 
+    def test_supplier_order_lifecycle_is_owned_by_order_service(self):
+        delivery_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_service.py'
+        ).read_text(encoding='utf-8')
+        order_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_order_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSupplierDeliveryOrderService.get_supplier_order_list_services',
+            'PurchaseSupplierDeliveryOrderService.get_supplier_order_detail_services',
+            'PurchaseSupplierDeliveryOrderService.accept_supplier_order_services',
+            'PurchaseSupplierDeliveryOrderService.reject_supplier_order_services',
+            'PurchaseSupplierDeliveryOrderService.update_supplier_progress_services',
+        ]:
+            self.assertIn(marker, delivery_service)
+
+        for marker in [
+            'class PurchaseSupplierDeliveryOrderService:',
+            'async def _get_order_for_partner',
+            'async def get_supplier_order_list_services',
+            'async def get_supplier_order_detail_services',
+            'async def _accept_supplier_order_no_commit',
+            'async def _reject_supplier_order_no_commit',
+            'async def update_supplier_progress_services',
+        ]:
+            self.assertIn(marker, order_service)
+
+        for marker in [
+            'SupplierProcessConfirmDao.get_pending_by_sources(',
+            'PurchaseRejectTransferService.create_task_from_rejected_order(',
+            "raise ValueError('拒单必须填写原因')",
+            "'supplier_confirm_status': 2",
+            "'delay_flag': delay_flag",
+        ]:
+            self.assertNotIn(marker, delivery_service)
+            self.assertIn(marker, order_service)
+
     def test_delivery_tracking_logic_is_owned_by_tracking_service(self):
         delivery_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_service.py'
