@@ -8787,6 +8787,21 @@ def test_procurement_workflow_payloads_and_state_are_split_from_workflow() -> No
     client = (BACKEND_APP / "workflow" / "procurement" / "client.py").read_text(
         encoding="utf-8"
     )
+    client_transport = (
+        BACKEND_APP / "workflow" / "procurement" / "client_transport.py"
+    ).read_text(encoding="utf-8")
+    client_design = (
+        BACKEND_APP / "workflow" / "procurement" / "client_design_production.py"
+    ).read_text(encoding="utf-8")
+    client_purchase = (
+        BACKEND_APP / "workflow" / "procurement" / "client_purchase_flow.py"
+    ).read_text(encoding="utf-8")
+    client_query = (
+        BACKEND_APP / "workflow" / "procurement" / "client_query_context.py"
+    ).read_text(encoding="utf-8")
+    client_fulfillment = (
+        BACKEND_APP / "workflow" / "procurement" / "client_fulfillment.py"
+    ).read_text(encoding="utf-8")
     node_common = (
         BACKEND_APP / "workflow" / "procurement" / "nodes" / "common.py"
     ).read_text(encoding="utf-8")
@@ -8815,8 +8830,23 @@ def test_procurement_workflow_payloads_and_state_are_split_from_workflow() -> No
     assert "class ProcurementApiClient" not in workflow
     assert "ProcurementApiClient(" not in workflow
     assert "class ProcurementApiClient" in client
+    assert "ProcurementApiError" in client
+    assert "ProcurementHttpTransport" in client
     assert "def client_from_state(" in node_common
-    assert "def list_split_requests(" in client
+    assert "def list_split_requests(" not in client
+    assert "def list_split_requests(" in client_purchase
+    assert "import httpx" not in client
+    assert "def _request(" not in client
+    assert "import httpx" in client_transport
+    assert "def _request(" in client_transport
+    for endpoint_client in [
+        client_design,
+        client_purchase,
+        client_query,
+        client_fulfillment,
+    ]:
+        assert "import httpx" not in endpoint_client
+        assert "def _request(" not in endpoint_client
     assert "class ProcurementWorkflowState" not in workflow
     assert "class ProcurementWorkflowState" in state
     for marker, owner in [
