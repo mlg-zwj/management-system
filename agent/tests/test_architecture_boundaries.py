@@ -586,6 +586,13 @@ def test_procurement_workbench_status_and_detail_models_are_split() -> None:
         / "workbench"
         / "purchaseWorkbenchStatusModel.ts"
     ).read_text(encoding="utf-8")
+    route_status_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchRouteStatusModel.ts"
+    ).read_text(encoding="utf-8")
     detail_model = (
         FRONTEND_SRC
         / "modules"
@@ -597,22 +604,18 @@ def test_procurement_workbench_status_and_detail_models_are_split() -> None:
     assert './purchaseWorkbenchStatusModel"' not in model
     assert './purchaseWorkbenchStatusModel"' in snapshot_model
     assert './purchaseWorkbenchStatusModel"' in group_model
+    assert './purchaseWorkbenchRouteStatusModel"' not in model
+    assert './purchaseWorkbenchRouteStatusModel"' not in snapshot_model
+    assert './purchaseWorkbenchRouteStatusModel"' in group_model
     assert './purchaseWorkbenchDetailModel"' not in model
     assert './purchaseWorkbenchDetailModel"' in snapshot_model
     assert './purchaseWorkbenchDetailModel"' in group_model
     assert "function compactDisplayText(" not in status_model
     assert 'import { compactDisplayText, plainText } from "./utils";' in status_model
     for marker in [
-        "export const PURCHASE_WORKBENCH_ROUTE_STATUS_KEYS",
-        "export const PURCHASE_WORKBENCH_ROUTE_REASON_KEYS",
-        "export const PURCHASE_WORKBENCH_PRICE_STATUS_KEYS",
-        "export const PURCHASE_WORKBENCH_DISPATCH_QUOTE_KEYS",
         "export const PURCHASE_WORKBENCH_STATUS_KEYS",
         "export const PURCHASE_WORKBENCH_EXPLICIT_STATUS_KEYS",
         "export function purchaseStatusFromRaw(",
-        "export function purchaseWorkbenchRouteStatusLabel(",
-        "export function purchaseWorkbenchPriceStatusLabel(",
-        "export function purchaseWorkbenchNextStepLabel(",
         "export function purchaseWorkbenchDetailStatusLabel(",
         "export function purchaseProgressLabel(",
         "export function purchaseStatusRank(",
@@ -621,6 +624,19 @@ def test_procurement_workbench_status_and_detail_models_are_split() -> None:
     ]:
         assert marker not in model
         assert marker in status_model
+        assert marker not in route_status_model
+    for marker in [
+        "export const PURCHASE_WORKBENCH_ROUTE_STATUS_KEYS",
+        "export const PURCHASE_WORKBENCH_ROUTE_REASON_KEYS",
+        "export const PURCHASE_WORKBENCH_PRICE_STATUS_KEYS",
+        "export const PURCHASE_WORKBENCH_DISPATCH_QUOTE_KEYS",
+        "export function purchaseWorkbenchRouteStatusLabel(",
+        "export function purchaseWorkbenchPriceStatusLabel(",
+        "export function purchaseWorkbenchNextStepLabel(",
+    ]:
+        assert marker not in model
+        assert marker not in status_model
+        assert marker in route_status_model
     for marker in [
         "export function purchaseWorkbenchDetailInboundComplete(",
         "export function purchaseWorkbenchGroupInboundComplete(",

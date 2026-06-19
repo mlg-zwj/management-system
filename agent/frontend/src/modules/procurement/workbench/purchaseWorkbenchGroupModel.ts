@@ -11,12 +11,11 @@ import {
 } from "./purchaseWorkbenchDetailModel";
 import {
   PURCHASE_WORKBENCH_ROUTE_REASON_KEYS,
-  purchaseProgressLabel,
-  purchaseStatusRank,
   purchaseWorkbenchNextStepLabel,
   purchaseWorkbenchPriceStatusLabel,
   purchaseWorkbenchRouteStatusLabel,
-} from "./purchaseWorkbenchStatusModel";
+} from "./purchaseWorkbenchRouteStatusModel";
+import { purchaseProgressLabel, purchaseStatusRank } from "./purchaseWorkbenchStatusModel";
 import {
   compactDisplayText,
   firstCompactText,

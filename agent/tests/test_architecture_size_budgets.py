@@ -254,6 +254,8 @@ def test_controlled_big_files_do_not_exceed_current_growth_budget() -> None:
         "agent/frontend/src/modules/procurement/workbench/PurchaseWorkbenchOrderSupplierStatus.tsx": 110,
         "agent/frontend/src/modules/procurement/workbench/PurchaseWorkbenchSupplierProgressList.tsx": 140,
         "agent/frontend/src/modules/procurement/workbench/PurchaseWorkbenchOrderDeliveryDetailTable.tsx": 50,
+        "agent/frontend/src/modules/procurement/workbench/purchaseWorkbenchStatusModel.ts": 220,
+        "agent/frontend/src/modules/procurement/workbench/purchaseWorkbenchRouteStatusModel.ts": 175,
         "agent/frontend/src/modules/procurement/workbench/purchaseWorkbenchSupplierStatusModel.ts": 130,
         "agent/frontend/src/modules/procurement/workbench/supplierProgressDisplayModel.ts": 90,
         "agent/frontend/src/modules/procurement/workbench/BuyerProcurementTaskPanel.tsx": 175,
