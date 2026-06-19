@@ -11,11 +11,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.app.config.settings import get_settings
 from backend.app.dependencies import (
     get_event_store,
-    get_procurement_order_service,
+    get_external_order_workflow,
     get_session_state_service,
 )
 from backend.app.modules.procurement.handlers import supplier_sessions
-from backend.app.services import EventStore, ProcurementOrderService, SessionStateService
+from backend.app.modules.procurement.handlers.external_order_workflow import ExternalOrderWorkflow
+from backend.app.services import EventStore, SessionStateService
 
 router = APIRouter(prefix="/api/external/procurement-orders", tags=["external-procurement"])
 
@@ -86,7 +87,7 @@ async def require_external_procurement_token(
 @router.post("", dependencies=[Depends(require_external_procurement_token)])
 async def create_external_procurement_order(
     body: ExternalProcurementOrderBody,
-    service: Annotated[ProcurementOrderService, Depends(get_procurement_order_service)],
+    external_orders: Annotated[ExternalOrderWorkflow, Depends(get_external_order_workflow)],
     session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
     event_store: Annotated[EventStore, Depends(get_event_store)],
 ) -> dict[str, Any]:
@@ -94,7 +95,7 @@ async def create_external_procurement_order(
     payload["suppliers"] = [_model_payload(item) for item in body.suppliers]
     payload["erpPayload"] = dict(payload)
     try:
-        result = await service.create_external_procurement_order(payload)
+        result = await external_orders.create_external_procurement_order(payload)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     await _notify_supplier_resident_sessions(
@@ -109,7 +110,7 @@ async def create_external_procurement_order(
 async def award_external_procurement_order(
     order_id: str,
     body: ExternalAwardBody,
-    service: Annotated[ProcurementOrderService, Depends(get_procurement_order_service)],
+    external_orders: Annotated[ExternalOrderWorkflow, Depends(get_external_order_workflow)],
     session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
     event_store: Annotated[EventStore, Depends(get_event_store)],
 ) -> dict[str, Any]:
@@ -118,7 +119,7 @@ async def award_external_procurement_order(
     payload["selectedSuppliers"] = [_model_payload(item) for item in body.selectedSuppliers]
     payload["erpPayload"] = dict(payload)
     try:
-        result = await service.award_external_procurement_order(order_id, payload)
+        result = await external_orders.award_external_procurement_order(order_id, payload)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if result is None:

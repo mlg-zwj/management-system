@@ -3400,6 +3400,9 @@ def test_procurement_external_order_projection_is_owned_by_handler() -> None:
     service = (BACKEND_APP / "services" / "procurement_orders.py").read_text(
         encoding="utf-8"
     )
+    external_router = (BACKEND_APP / "routers" / "external_procurement.py").read_text(
+        encoding="utf-8"
+    )
     debug_router = (BACKEND_APP / "routers" / "debug_procurement.py").read_text(
         encoding="utf-8"
     )
@@ -3423,11 +3426,22 @@ def test_procurement_external_order_projection_is_owned_by_handler() -> None:
     assert "external_order_projection.award_external_procurement_order" in service
     assert "def get_external_order_workflow()" in dependencies
     assert "ExternalOrderWorkflow(" in dependencies
+    assert "get_external_order_workflow" in external_router
+    assert "ExternalOrderWorkflow" in external_router
+    assert "external_orders.create_external_procurement_order(" in external_router
+    assert "external_orders.award_external_procurement_order(" in external_router
+    assert "get_procurement_order_service" not in external_router
+    assert "ProcurementOrderService" not in external_router
+    assert "backend.app.services.procurement_orders" not in external_router
+    assert "service.create_external_procurement_order(" not in external_router
+    assert "service.award_external_procurement_order(" not in external_router
     assert "get_external_order_workflow" in debug_router
     assert "ExternalOrderWorkflow" in debug_router
     assert "external_orders.create_external_procurement_order(" in debug_router
     assert "service.create_external_procurement_order(" not in debug_router
     assert "external_order_projection.create_external_procurement_order(" in workflow
+    assert "external_order_projection.award_external_procurement_order(" in workflow
+    assert "async def award_external_procurement_order(" in workflow
     assert "supplier_tasks.upsert_supplier_agent_tasks(" in workflow
     assert "backend.app.services.procurement_orders" not in workflow
     assert "from backend.app.modules.procurement.adapters import external_order_inputs" in handler
