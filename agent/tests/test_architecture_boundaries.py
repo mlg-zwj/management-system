@@ -6857,6 +6857,13 @@ def test_agent_service_procurement_design_import_uses_handler() -> None:
         / "handlers"
         / "design_import.py"
     ).read_text(encoding="utf-8")
+    transitions = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "design_import_transitions.py"
+    ).read_text(encoding="utf-8")
     erp_actions = (
         BACKEND_APP
         / "modules"
@@ -6874,12 +6881,27 @@ def test_agent_service_procurement_design_import_uses_handler() -> None:
         "async def parse_procurement_design_upload(",
         "async def upload_procurement_mold_repair(",
         "async def confirm_procurement_design_import(",
-        "workflow.procurement.design_import_parsed",
-        "workflow.procurement.design_mold_repair_reported",
-        "workflow.procurement.design_imported",
+        "design_import_transitions.record_design_import_parsed(",
+        "design_import_transitions.record_mold_repair_reported(",
+        "design_import_transitions.record_design_import_cancelled(",
+        "design_import_transitions.record_design_imported(",
         "upload_mold_repair_drawing",
     ]:
         assert marker in handler
+    for marker in [
+        "async def record_design_import_parsed(",
+        "async def record_mold_repair_reported(",
+        "async def record_design_import_cancelled(",
+        "async def record_design_imported(",
+        "workflow.procurement.design_import_parsed",
+        "workflow.procurement.design_mold_repair_reported",
+        "workflow.procurement.design_imported",
+        '"status": "procurement_design_import_parsed"',
+        '"status": "procurement_design_mold_repair_reported"',
+        '"status": "procurement_design_imported"',
+    ]:
+        assert marker not in handler
+        assert marker in transitions
     for marker in [
         "workflow.procurement.design_import_parsed",
         "workflow.procurement.design_mold_repair_reported",
@@ -6892,7 +6914,15 @@ def test_agent_service_procurement_design_import_uses_handler() -> None:
     ]:
         assert marker not in service
     assert "from backend.app.agent.service import AgentService" not in handler
+    assert "from backend.app.agent.service import AgentService" not in transitions
     assert "ProcurementApiClient" not in handler
+    assert "ProcurementApiClient" not in transitions
+    for forbidden in [
+        "design_import_erp_actions",
+        "design_import_payloads",
+        "design_import_presentation",
+    ]:
+        assert forbidden not in transitions
     for marker in [
         "def parse_and_check_design_import(",
         "def upload_mold_repair_drawing(",

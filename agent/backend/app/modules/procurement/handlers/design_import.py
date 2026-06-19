@@ -13,6 +13,7 @@ from backend.app.core.tracing import new_trace_id
 from backend.app.modules.procurement.adapters import design_import_erp_actions
 from backend.app.modules.procurement.adapters import design_import_payloads
 from backend.app.modules.procurement.adapters import design_import_presentation
+from backend.app.modules.procurement.handlers import design_import_transitions
 from backend.app.services.session_state import SessionSnapshot
 
 
@@ -113,19 +114,12 @@ async def parse_procurement_design_upload(
         sheet_type=normalized_sheet_type or sheet_type,
         created_at=datetime.now(timezone.utc).isoformat(),
     )
-    await deps.session_state.patch_state(
-        str(snapshot.id),
-        {
-            "status": "procurement_design_import_parsed",
-            "procurement_design_import": state,
-        },
-    )
-    fresh_snapshot = await deps.session_state.get_session(str(snapshot.id))
-    await deps.publish(
-        "workflow.procurement.design_import_parsed",
-        snapshot=fresh_snapshot,
+    fresh_snapshot = await design_import_transitions.record_design_import_parsed(
+        session_state=deps.session_state,
+        publish=deps.publish,
+        snapshot=snapshot,
         trace_id=trace_id,
-        payload=state,
+        state=state,
     )
     return await deps.assistant_only(
         snapshot=fresh_snapshot,
@@ -172,19 +166,12 @@ async def upload_procurement_mold_repair(
         result=result,
         created_at=datetime.now(timezone.utc).isoformat(),
     )
-    await deps.session_state.patch_state(
-        str(snapshot.id),
-        {
-            "status": "procurement_design_mold_repair_reported",
-            "procurement_design_mold_repair": state,
-        },
-    )
-    fresh_snapshot = await deps.session_state.get_session(str(snapshot.id))
-    await deps.publish(
-        "workflow.procurement.design_mold_repair_reported",
-        snapshot=fresh_snapshot,
+    fresh_snapshot = await design_import_transitions.record_mold_repair_reported(
+        session_state=deps.session_state,
+        publish=deps.publish,
+        snapshot=snapshot,
         trace_id=trace_id,
-        payload=state,
+        state=state,
     )
     return await deps.assistant_only(
         snapshot=fresh_snapshot,
@@ -228,9 +215,13 @@ async def confirm_procurement_design_import(
             current,
             datetime.now(timezone.utc).isoformat(),
         )
-        await deps.session_state.patch_state(str(snapshot.id), {"procurement_design_import": cancelled})
+        fresh_snapshot = await design_import_transitions.record_design_import_cancelled(
+            session_state=deps.session_state,
+            snapshot=snapshot,
+            state=cancelled,
+        )
         return await deps.assistant_only(
-            snapshot=await deps.session_state.get_session(str(snapshot.id)),
+            snapshot=fresh_snapshot,
             trace_id=trace_id,
             decision="workflow.procurement.design_import.cancelled",
             assistant_message="已取消导入设计文件，未生成采购申请。",
@@ -269,16 +260,12 @@ async def confirm_procurement_design_import(
         result=result,
         updated_at=datetime.now(timezone.utc).isoformat(),
     )
-    await deps.session_state.patch_state(
-        str(snapshot.id),
-        {"status": "procurement_design_imported", "procurement_design_import": imported},
-    )
-    fresh_snapshot = await deps.session_state.get_session(str(snapshot.id))
-    await deps.publish(
-        "workflow.procurement.design_imported",
-        snapshot=fresh_snapshot,
+    fresh_snapshot = await design_import_transitions.record_design_imported(
+        session_state=deps.session_state,
+        publish=deps.publish,
+        snapshot=snapshot,
         trace_id=trace_id,
-        payload=imported,
+        state=imported,
     )
     return await deps.assistant_only(
         snapshot=fresh_snapshot,
