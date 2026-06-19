@@ -6864,6 +6864,13 @@ def test_agent_service_procurement_design_import_uses_handler() -> None:
         / "handlers"
         / "design_import_transitions.py"
     ).read_text(encoding="utf-8")
+    mold_repair = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "design_import_mold_repair.py"
+    ).read_text(encoding="utf-8")
     erp_actions = (
         BACKEND_APP
         / "modules"
@@ -6882,12 +6889,23 @@ def test_agent_service_procurement_design_import_uses_handler() -> None:
         "async def upload_procurement_mold_repair(",
         "async def confirm_procurement_design_import(",
         "design_import_transitions.record_design_import_parsed(",
-        "design_import_transitions.record_mold_repair_reported(",
         "design_import_transitions.record_design_import_cancelled(",
         "design_import_transitions.record_design_imported(",
+        "design_import_mold_repair.upload_procurement_mold_repair(",
         "upload_mold_repair_drawing",
     ]:
         assert marker in handler
+    for marker in [
+        "deps.upload_mold_repair_drawing",
+        "design_import_payloads.mold_repair_state(",
+        "design_import_transitions.record_mold_repair_reported(",
+        "design_import_presentation.mold_repair_message(",
+        "design_import_presentation.mold_repair_widget(",
+        "workflow.procurement.design_mold_repair.report_failed",
+        "workflow.procurement.design_mold_repair.reported",
+    ]:
+        assert marker not in handler
+        assert marker in mold_repair
     for marker in [
         "async def record_design_import_parsed(",
         "async def record_mold_repair_reported(",
@@ -6915,8 +6933,10 @@ def test_agent_service_procurement_design_import_uses_handler() -> None:
         assert marker not in service
     assert "from backend.app.agent.service import AgentService" not in handler
     assert "from backend.app.agent.service import AgentService" not in transitions
+    assert "from backend.app.agent.service import AgentService" not in mold_repair
     assert "ProcurementApiClient" not in handler
     assert "ProcurementApiClient" not in transitions
+    assert "ProcurementApiClient" not in mold_repair
     for forbidden in [
         "design_import_erp_actions",
         "design_import_payloads",
