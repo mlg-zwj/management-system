@@ -75,6 +75,7 @@ import {
   embeddedPreplanOpenDecision,
   type EmbeddedPreplanModalState,
 } from "@/modules/scheduling/embeddedPreplanModalModel";
+import { schedulingPreplanSelectionConfirmation } from "@/modules/scheduling/preplanSelectionConfirmation";
 import {
   schedulingWriteConfirmationAssistantMessage,
   schedulingWriteConfirmationInteraction,
@@ -2118,24 +2119,12 @@ export function SessionConversation({
   }
 
   function maybeOpenSchedulingSelectionConfirmation(submission: InteractionSubmission, values: Record<string, unknown>) {
-    const selectedValue = String(values.selectedValue ?? submission.value ?? "").trim();
-    if (selectedValue === "formal_schedule") {
-      openSchedulingWriteConfirmationCard("scheduling.formal_schedule.confirm", {
-        ...values,
-        selectedValue,
-        action: values.action ?? "run",
-      });
-      return true;
+    const confirmation = schedulingPreplanSelectionConfirmation(values, submission.value);
+    if (!confirmation) {
+      return false;
     }
-    if (selectedValue === "batch_schedule") {
-      openSchedulingWriteConfirmationCard("scheduling.batch_schedule.confirm", {
-        ...values,
-        selectedValue,
-        action: values.action ?? "run",
-      });
-      return true;
-    }
-    return false;
+    openSchedulingWriteConfirmationCard(confirmation.actionType, confirmation.values);
+    return true;
   }
 
   function handleEmbeddedOutsourceChoice(values: Record<string, unknown>, interactionKey: string) {

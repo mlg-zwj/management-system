@@ -22,6 +22,9 @@ SCHEDULING_WRITE_CONFIRMATION_INTERACTION = (
 SCHEDULING_FORMAL_SCHEDULE_FROM_PREPLAN = (
     AGENT_ROOT / "frontend" / "src" / "modules" / "scheduling" / "formalScheduleFromPreplan.ts"
 )
+SCHEDULING_PREPLAN_SELECTION_CONFIRMATION = (
+    AGENT_ROOT / "frontend" / "src" / "modules" / "scheduling" / "preplanSelectionConfirmation.ts"
+)
 PLATFORM_EVENT_MESSAGES = (
     AGENT_ROOT / "frontend" / "src" / "modules" / "platform" / "conversation" / "eventMessages.ts"
 )
@@ -499,6 +502,26 @@ def test_stage4_outsource_confirmation_keeps_supplier_identity() -> None:
     assert "supplierName" in confirmation_source
     assert "supplierId" in confirmation_source
     assert "供应商" in confirmation_source
+
+
+def test_embedded_preplan_selection_confirmation_maps_to_write_cards() -> None:
+    frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+    selection_source = SCHEDULING_PREPLAN_SELECTION_CONFIRMATION.read_text(encoding="utf-8")
+
+    frontend_block = frontend_source.split("function maybeOpenSchedulingSelectionConfirmation", 1)[1].split(
+        "function handleEmbeddedOutsourceChoice",
+        1,
+    )[0]
+    assert "schedulingPreplanSelectionConfirmation(values, submission.value)" in frontend_block
+    assert "openSchedulingWriteConfirmationCard(confirmation.actionType, confirmation.values)" in frontend_block
+    assert "selectedValue === \"formal_schedule\"" not in frontend_block
+    assert "selectedValue === \"batch_schedule\"" not in frontend_block
+
+    assert "selectedValue === \"formal_schedule\"" in selection_source
+    assert "selectedValue === \"batch_schedule\"" in selection_source
+    assert "scheduling.formal_schedule.confirm" in selection_source
+    assert "scheduling.batch_schedule.confirm" in selection_source
+    assert "action: values.action ?? \"run\"" in selection_source
 
 
 def test_embedded_preplan_formal_schedule_uses_full_part_code() -> None:

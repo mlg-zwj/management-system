@@ -148,6 +148,49 @@ def test_scheduling_write_confirmation_interaction_is_owned_by_scheduling_module
         assert marker not in write_confirmation_module
 
 
+def test_scheduling_selection_confirmation_is_owned_by_scheduling_module() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    selection_module = (
+        FRONTEND_SRC / "modules" / "scheduling" / "preplanSelectionConfirmation.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/modules/scheduling/preplanSelectionConfirmation" in session_conversation
+    wrapper_block = session_conversation.split("function maybeOpenSchedulingSelectionConfirmation", 1)[1].split(
+        "function handleEmbeddedOutsourceChoice",
+        1,
+    )[0]
+    assert "schedulingPreplanSelectionConfirmation(values, submission.value)" in wrapper_block
+    assert "openSchedulingWriteConfirmationCard(confirmation.actionType, confirmation.values)" in wrapper_block
+
+    for marker in [
+        "selectedValue === \"formal_schedule\"",
+        "selectedValue === \"batch_schedule\"",
+        "scheduling.formal_schedule.confirm",
+        "scheduling.batch_schedule.confirm",
+        "action: values.action ?? \"run\"",
+    ]:
+        assert marker not in wrapper_block
+        assert marker in selection_module
+
+    for marker in [
+        "export type SchedulingPreplanSelectionConfirmation",
+        "export function schedulingPreplanSelectionConfirmation(",
+    ]:
+        assert marker in selection_module
+
+    for marker in [
+        "openSchedulingWriteConfirmationCard",
+        "appendLocalAssistantMessage",
+        "setEmbeddedPreplanModal",
+        "useEffect(",
+        "useState(",
+        "window.",
+    ]:
+        assert marker not in selection_module
+
+
 def test_embedded_preplan_presentation_is_owned_by_scheduling_module() -> None:
     session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8"
