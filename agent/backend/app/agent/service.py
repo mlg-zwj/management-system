@@ -7,15 +7,13 @@ Agent 负责判断用户消息是普通聊天还是采购意图，记录会话�
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 from pydantic import BaseModel
 
 from backend.app.agent import attachments as attachment_runtime
-from backend.app.agent import role_runtime, session_runtime
+from backend.app.agent import chat_runtime, role_runtime, session_runtime
 from backend.app.agent.policy import (
     CAPABILITY_CHAT,
     policy_for_role,
@@ -48,7 +46,7 @@ from backend.app.config.settings import get_settings
 from backend.app.core.tracing import new_trace_id
 from backend.app.db.session import async_session_factory
 from backend.app.events import EventBus, EventLayer
-from backend.app.llm import LLMAdapter, LLMRequest
+from backend.app.llm import LLMAdapter
 from backend.app.modules.account.adapters import permission_intent as account_permission_intent
 from backend.app.modules.account.handlers import permission as account_permission_handler
 from backend.app.modules.outsource.adapters import action_payloads as outsource_action_payloads
@@ -98,7 +96,6 @@ from backend.app.modules.warehouse.handlers import (
 )
 from backend.app.services.session_state import SessionSnapshot, SessionStateService
 
-UTC = timezone.utc
 WAREHOUSE_NAMES = warehouse_query_intent.WAREHOUSE_NAMES
 WAREHOUSE_CONTEXT_STATE_KEY = "warehouse_query_context"
 ACCOUNT_PERMISSION_CONTEXT_STATE_KEY = "account_permission_query_context"
@@ -1000,146 +997,17 @@ class AgentService:
         trace_id: str,
         actor_role: str | None = None,
     ) -> AgentMessageResponse:
-        if self.llm is None:
-            return await self._assistant_only(
-                snapshot=snapshot,
-                trace_id=trace_id,
-                decision="chat",
-                assistant_message="我已收到。当前后端未配置真实 LLM，只能记录这轮对话。",
-                status=str(snapshot.state.get("status") or "created"),
-            )
-
-        request = LLMRequest(
-            session_id=snapshot.id,
-            user_id=snapshot.user_id,
-            conversation_id=snapshot.id,
-            turn_id=self._next_turn_id(snapshot),
-            system=self._system_prompt(snapshot, actor_role=actor_role),
-            messages=self._conversation_history(snapshot),
-            temperature=0.4,
-            max_tokens=2048,
-        )
-        assistant_message_id = str(uuid4())
-        assistant_created_at = datetime.now(UTC).isoformat()
-        await self._publish(
-            "message.assistant.started",
+        return await chat_runtime.chat_with_llm(
             snapshot=snapshot,
             trace_id=trace_id,
-            layer="llm",
-            payload={
-                "id": assistant_message_id,
-                "role": "assistant",
-                "content": "",
-                "created_at": assistant_created_at,
-            },
-        )
-        reasoning_content = "正在处理你的请求，整理回复内容。\n"
-        await self._publish(
-            "message.assistant.reasoning_delta",
-            snapshot=snapshot,
-            trace_id=trace_id,
-            layer="agent",
-            payload={
-                "id": assistant_message_id,
-                "role": "assistant",
-                "delta": reasoning_content,
-            },
-        )
-
-        response = None
-        content_parts: list[str] = []
-        async for chunk in self.llm.stream_complete(request, trace_id=trace_id):
-            if chunk.delta:
-                content_parts.append(chunk.delta)
-                await self._publish(
-                    "message.assistant.delta",
-                    snapshot=snapshot,
-                    trace_id=trace_id,
-                    layer="llm",
-                    payload={
-                        "id": assistant_message_id,
-                        "role": "assistant",
-                        "delta": chunk.delta,
-                        "content": "".join(content_parts),
-                    },
-                )
-            if chunk.response is not None:
-                response = chunk.response
-
-        assistant_message = ""
-        if response is not None:
-            assistant_message = (response.parsed_text or "").strip()
-        if not assistant_message:
-            assistant_message = "".join(content_parts).strip()
-        if not assistant_message:
-            error_message = "UNKNOWN_ERROR"
-            if response is not None:
-                error_message = response.error_message or response.error_class or "UNKNOWN_ERROR"
-            assistant_message = f"LLM 调用失败：{error_message}"
-
-        metrics_payload: dict[str, Any] | None = None
-        if response is not None:
-            metrics_payload = {
-                "model": response.model or request.model,
-                "modelVersion": response.model_version or request.model_version,
-                "latencyMs": response.latency_ms,
-                "promptTokens": response.usage.prompt_tokens,
-                "completionTokens": response.usage.completion_tokens,
-                "totalTokens": response.usage.total_tokens,
-                "finishReason": response.finish_reason,
-                "errorClass": response.error_class,
-            }
-            await self._publish(
-                "message.assistant.metrics",
-                snapshot=snapshot,
-                trace_id=trace_id,
-                layer="llm",
-                payload={
-                    "id": assistant_message_id,
-                    **metrics_payload,
-                },
-            )
-
-        reasoning_done_delta = "回复已生成。\n"
-        final_reasoning_content = f"{reasoning_content}{reasoning_done_delta}"
-        await self._publish(
-            "message.assistant.reasoning_delta",
-            snapshot=snapshot,
-            trace_id=trace_id,
-            layer="agent",
-            payload={
-                "id": assistant_message_id,
-                "role": "assistant",
-                "delta": reasoning_done_delta,
-                "content": final_reasoning_content,
-            },
-        )
-        await self._publish(
-            "message.assistant.completed",
-            snapshot=snapshot,
-            trace_id=trace_id,
-            layer="llm",
-            payload={
-                "id": assistant_message_id,
-                "role": "assistant",
-                "content": assistant_message,
-                "finish_reason": response.finish_reason if response else "unknown",
-                "error_class": response.error_class if response else "unknown",
-                "reasoningContent": final_reasoning_content,
-                "reasoning_content": final_reasoning_content,
-            },
-        )
-
-        return await self._assistant_only(
-            snapshot=await self.session_state.get_session(str(snapshot.id)),
-            trace_id=trace_id,
-            decision="chat",
-            assistant_message=assistant_message,
-            status=str(snapshot.state.get("status") or "created"),
-            message_id=assistant_message_id,
-            created_at=assistant_created_at,
-            reasoning_content=final_reasoning_content,
-            metrics=metrics_payload,
+            llm=self.llm,
+            actor_role=actor_role,
+            assistant_only=self._assistant_only,
+            publish=self._publish,
+            get_session=self.session_state.get_session,
+            system_prompt=self._system_prompt,
+            conversation_history=self._conversation_history,
+            next_turn_id=self._next_turn_id,
         )
 
     async def parse_procurement_design_upload(

@@ -5568,11 +5568,35 @@ def test_agent_service_tool_calls_use_routing_module() -> None:
         assert forbidden not in tool_calls
 
 
+def test_agent_service_chat_runtime_uses_helper_module() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    chat_runtime = (BACKEND_APP / "agent" / "chat_runtime.py").read_text(encoding="utf-8")
+
+    assert "from backend.app.agent import chat_runtime, role_runtime, session_runtime" in service
+    assert "chat_runtime.chat_with_llm(" in service
+    for marker in [
+        "LLMRequest(",
+        "llm.stream_complete(",
+        "message.assistant.metrics",
+        "message.assistant.reasoning_delta",
+        "LLM 调用失败",
+        "def chat_with_llm(",
+    ]:
+        assert marker not in service
+        assert marker in chat_runtime
+    for forbidden in [
+        "from backend.app.agent.service import AgentService",
+        "AgentService(",
+        "ProcurementOrderService(",
+    ]:
+        assert forbidden not in chat_runtime
+
+
 def test_agent_service_active_role_runtime_uses_helper_module() -> None:
     service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
     role_runtime = (BACKEND_APP / "agent" / "role_runtime.py").read_text(encoding="utf-8")
 
-    assert "from backend.app.agent import role_runtime, session_runtime" in service
+    assert "from backend.app.agent import chat_runtime, role_runtime, session_runtime" in service
     assert "role_runtime.ensure_explicit_active_role(" in service
     assert "role_runtime.system_prompt(" in service
     assert "role_runtime.can_run_scheduling_action(" in service
