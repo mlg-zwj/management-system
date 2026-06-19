@@ -31,7 +31,7 @@ common_util_stub.bytes2human = lambda value: value
 sys.modules['utils.common_util'] = common_util_stub
 
 from module_admin.entity.vo.purchase_order_detail_vo import PurchaseOrderDetailModel
-from module_admin.entity.vo.purchase_order_vo import PurchaseOrderModel
+from module_admin.entity.vo.purchase_order_vo import PurchaseOrderModel, PurchaseOrderSplitRequestModel
 from module_admin.service.purchase_order_service import PurchaseOrderService
 
 
@@ -72,6 +72,97 @@ class PurchaseOrderServiceTestCase(unittest.TestCase):
         self.assertIn('async def sync_order_execution_snapshot_services', order_service)
         self.assertIn("PurchaseOrderDao.edit_purchase_order_dao(db, {'id': order_id, 'status': order_status})", order_service)
         self.assertNotIn('async def sync_order_execution_snapshot_services', snapshot_service)
+
+    def test_split_preview_logic_is_owned_by_split_preview_service(self):
+        order_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_service.py'
+        ).read_text(encoding='utf-8')
+        split_preview_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_split_preview_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseOrderSplitPreviewService._collect_split_candidates',
+            'PurchaseOrderSplitPreviewService._build_purchase_order_groups',
+            'PurchaseOrderSplitPreviewService.preview_split_purchase_orders_services',
+        ]:
+            self.assertIn(marker, order_service)
+
+        for marker in [
+            'class PurchaseOrderSplitPreviewService:',
+            'async def _collect_split_candidates',
+            'def _build_split_groups',
+            'async def preview_split_purchase_orders_services',
+        ]:
+            self.assertIn(marker, split_preview_service)
+
+        for marker in [
+            'ordered_map = {int(row[0]): float(row[1] or 0)',
+            "'不拆单模式要求所有采购明细属于同一个供应商，请改用自动拆单'",
+            'PurchaseOrderSplitPreviewResultModel(',
+        ]:
+            self.assertNotIn(marker, order_service)
+            self.assertIn(marker, split_preview_service)
+
+        self.assertIn('async def create_purchase_orders_from_split_services', order_service)
+        self.assertNotIn('async def create_purchase_orders_from_split_services', split_preview_service)
+
+    def test_build_purchase_order_groups_supports_auto_and_no_split_modes(self):
+        candidates = [
+            {
+                'request_detail_id': 2,
+                'request_id': 9,
+                'request_no': 'PR-9',
+                'supplier_id': 20,
+                'supplier_name': 'B',
+                'mold_id': 100,
+                'mold_no': 'M-100',
+                'receive_mode': 'company_warehouse',
+                'remaining_quantity': 1.25,
+                'total_price': 12.5,
+            },
+            {
+                'request_detail_id': 1,
+                'request_id': 9,
+                'request_no': 'PR-9',
+                'supplier_id': 20,
+                'supplier_name': 'B',
+                'mold_id': 100,
+                'mold_no': 'M-100',
+                'receive_mode': 'company_warehouse',
+                'remaining_quantity': 2,
+                'total_price': 20,
+            },
+            {
+                'request_detail_id': 3,
+                'request_id': 10,
+                'request_no': 'PR-10',
+                'supplier_id': 21,
+                'supplier_name': 'A',
+                'mold_id': 101,
+                'mold_no': 'M-101',
+                'receive_mode': 'company_warehouse',
+                'remaining_quantity': 3,
+                'total_price': 30,
+            },
+        ]
+
+        groups = PurchaseOrderService._build_purchase_order_groups(
+            candidates,
+            PurchaseOrderSplitRequestModel(split_mode='auto_split'),
+        )
+
+        self.assertEqual(len(groups), 2)
+        self.assertEqual(groups[0]['supplier_name'], 'A')
+        self.assertEqual(groups[1]['detail_count'], 2)
+        self.assertEqual(groups[1]['total_quantity'], 3.25)
+        self.assertEqual([item['request_detail_id'] for item in groups[1]['details']], [1, 2])
+
+        with self.assertRaisesRegex(ValueError, '同一个供应商'):
+            PurchaseOrderService._build_purchase_order_groups(
+                candidates,
+                PurchaseOrderSplitRequestModel(split_mode='no_split'),
+            )
 
     def test_build_order_execution_fields_uses_stage3_quantity_chain(self):
         row = {'status': 1, 'supplier_confirm_status': 1, 'receive_mode': 'company_warehouse'}
