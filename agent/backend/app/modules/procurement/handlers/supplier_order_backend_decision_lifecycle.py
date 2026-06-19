@@ -15,17 +15,14 @@ from backend.app.db.models import (
     ProcurementOrderSupplier,
     ProcurementPurchaseOrder,
 )
-from backend.app.modules.procurement.adapters import (
-    supplier_order_lifecycle_payloads,
-    supplier_quote_payloads,
-)
+from backend.app.modules.procurement.adapters import supplier_order_lifecycle_payloads
 from backend.app.modules.procurement.core.supplier_order_backend_decision import (
     backend_decision_plan,
 )
-from backend.app.modules.procurement.core.supplier_quote_rejection_plan import (
-    supplier_quote_rejection_plan,
+from backend.app.modules.procurement.handlers import (
+    erp_callback_outbox,
+    supplier_order_quote_rejection_lifecycle,
 )
-from backend.app.modules.procurement.handlers import erp_callback_outbox
 
 AssignmentsForOrder = Callable[
     [AsyncSession, UUID],
@@ -79,30 +76,13 @@ async def apply_quote_rejection_to_order(
     now: datetime,
     assignments_for_order: AssignmentsForOrder,
 ) -> None:
-    payload = supplier_quote_payloads.supplier_quote_rejection_record_payload(
-        order.payload,
+    await supplier_order_quote_rejection_lifecycle.apply_quote_rejection_to_order(
+        session,
+        order=order,
         assignment=assignment,
         now=now,
+        assignments_for_order=assignments_for_order,
     )
-    quote_results = supplier_quote_payloads.quote_results_from_payload(payload)
-    has_published_assignments = False
-    if not quote_results:
-        await session.flush()
-        assignments = await assignments_for_order(session, order.id)
-        has_published_assignments = any(item.status == "published" for item in assignments)
-    plan = supplier_quote_rejection_plan(
-        has_quote_results=bool(quote_results),
-        has_published_assignments=has_published_assignments,
-    )
-    order.status = plan.order_status
-    order.payload = supplier_quote_payloads.supplier_quote_rejection_order_payload(
-        payload,
-        assignment=assignment,
-        order_status=plan.order_status,
-        needs_backend_decision=plan.needs_backend_decision,
-        now=now,
-    )
-    await session.flush()
 
 
 async def apply_timeout_to_order(
