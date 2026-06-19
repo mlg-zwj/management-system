@@ -1238,6 +1238,13 @@ def test_procurement_workbench_group_model_is_split() -> None:
         / "workbench"
         / "purchaseWorkbenchGroupModel.ts"
     ).read_text(encoding="utf-8")
+    group_context_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchGroupContextModel.ts"
+    ).read_text(encoding="utf-8")
     snapshot_model = (
         FRONTEND_SRC
         / "modules"
@@ -1253,12 +1260,21 @@ def test_procurement_workbench_group_model_is_split() -> None:
         "export function uniqueCompactTexts(",
         "export function firstWorkbenchText(",
         "export function purchaseWorkbenchSupplierNames(",
-        "export function purchaseWorkbenchContextLines(",
         "export function createPurchaseWorkbenchGroup(",
         "export function mergePurchaseWorkbenchGroups(",
     ]:
         assert marker not in model
         assert marker in group_model
+    assert "export function purchaseWorkbenchContextLines(" not in model
+    assert "export function purchaseWorkbenchContextLines(" not in group_model
+    assert "export function purchaseWorkbenchContextLines(" in group_context_model
+    assert './purchaseWorkbenchGroupContextModel"' in group_model
+    for forbidden_marker in [
+        '"use client"',
+        'from "react"',
+        "lucide-react",
+    ]:
+        assert forbidden_marker not in group_context_model
 
 
 def test_procurement_workbench_snapshot_model_is_split() -> None:
