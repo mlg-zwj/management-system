@@ -1312,10 +1312,18 @@ def test_buyer_quote_and_task_helpers_are_owned_by_frontend_module() -> None:
         / "workbench"
         / "buyerTaskModel.ts"
     ).read_text(encoding="utf-8")
+    publish_feedback_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "buyerTaskPublishFeedbackModel.ts"
+    ).read_text(encoding="utf-8")
 
     assert "@/modules/procurement/workbench/buyerTaskModel" not in session_conversation
     assert "@/modules/procurement/workbench/buyerTaskModel" in timeline_hook
     assert "@/modules/procurement/workbench/buyerTaskModel" in split_actions
+    assert "@/modules/procurement/workbench/buyerTaskPublishFeedbackModel" in split_actions
     assert "function compactDisplayText(" not in model
     assert "compactDisplayText" in model
     for marker in [
@@ -1332,18 +1340,28 @@ def test_buyer_quote_and_task_helpers_are_owned_by_frontend_module() -> None:
     ]:
         assert marker not in session_conversation
     for marker in [
+        "export function buyerTaskPublishMessage(",
+        "export function buyerTaskPublishStep(",
+    ]:
+        assert marker not in model
+        assert marker in publish_feedback_model
+    for marker in [
         "export function buyerQuoteTimelineItems(",
         "export function buyerProcurementTaskTimelineItems(",
         "export function buyerQuoteSummary(",
         "export function canSubmitBuyerQuote(",
         "export function canSubmitBuyerQuoteForCurrentOrders(",
-        "export function buyerTaskPublishMessage(",
-        "export function buyerTaskPublishStep(",
         "export function buyerProcurementTaskLabel(",
         "export function isVisibleBuyerProcurementTask(",
         "export function shouldRefreshBuyerTaskSplitDetail(",
     ]:
         assert marker in model
+    for forbidden_marker in [
+        '"use client"',
+        'from "react"',
+        "lucide-react",
+    ]:
+        assert forbidden_marker not in publish_feedback_model
 
 
 def test_purchase_workbench_controller_is_owned_by_procurement_module() -> None:
