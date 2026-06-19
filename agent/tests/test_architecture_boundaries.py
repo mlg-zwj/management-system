@@ -2330,6 +2330,20 @@ def test_procurement_local_order_publish_is_owned_by_handler() -> None:
         / "handlers"
         / "local_order_publish.py"
     ).read_text(encoding="utf-8")
+    projection_handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "local_order_projection.py"
+    ).read_text(encoding="utf-8")
+    supplier_selection_handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "local_order_supplier_selection.py"
+    ).read_text(encoding="utf-8")
     edges = (
         BACKEND_APP
         / "modules"
@@ -2356,21 +2370,38 @@ def test_procurement_local_order_publish_is_owned_by_handler() -> None:
         "def _category_tokens(",
     ]:
         assert marker not in service
+        assert marker not in agent_service
+        assert marker not in edges
+    for marker in [
+        "parse_purchase_order_file(Path(file_path))",
+        "供应商列表为空",
+        "async def publish_purchase_order_from_file(",
+        "publish_local_order_from_file(",
+        "select_suppliers(",
+    ]:
+        assert marker in handler
     for marker in [
         "awaiting_supplier_acceptance\" if parsed.has_price else \"quote_collecting",
         "waiting_backend_round_robin_decision",
         "class LocalOrderPublishResult",
-        "parse_purchase_order_file(Path(file_path))",
-        "供应商列表为空",
-        "def select_suppliers(",
-        "def filter_local_order_suppliers(",
-        "def supplier_category_matches(",
-        "def supplier_category_tokens(",
+        "async def publish_local_order_from_file(",
         "def local_assignment_state(",
     ]:
         assert marker not in service
-        assert marker in handler
+        assert marker not in handler
+        assert marker in projection_handler
+    for marker in [
+        "async def select_suppliers(",
+        "def filter_local_order_suppliers(",
+        "def supplier_category_matches(",
+        "def supplier_category_tokens(",
+    ]:
+        assert marker not in service
+        assert marker not in handler
+        assert marker in supplier_selection_handler
     assert "backend.app.services.procurement_orders" not in handler
+    assert "backend.app.services.procurement_orders" not in projection_handler
+    assert "backend.app.services.procurement_orders" not in supplier_selection_handler
     assert "backend.app.services.procurement_orders" not in edges
 
 
