@@ -7,9 +7,11 @@ from collections.abc import Callable
 from typing import Any
 
 from backend.app.config.settings import Settings
-from backend.app.modules.procurement.adapters.buyer_route_preview_payloads import (
+from backend.app.modules.procurement.adapters.buyer_route_decision_payloads import (
     _already_ordered_route_preview,
     _group_already_ordered,
+)
+from backend.app.modules.procurement.adapters.buyer_route_preview_payloads import (
     _normalize_route_preview,
 )
 from backend.app.modules.procurement.handlers.buyer_route_fields import (

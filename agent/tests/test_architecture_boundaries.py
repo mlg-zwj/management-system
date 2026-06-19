@@ -5490,6 +5490,13 @@ def test_buyer_split_publish_flow_is_owned_by_handler() -> None:
         / "adapters"
         / "buyer_route_preview_payloads.py"
     ).read_text(encoding="utf-8")
+    buyer_route_decision_payloads = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_route_decision_payloads.py"
+    ).read_text(encoding="utf-8")
     buyer_route_projection_payloads = (
         BACKEND_APP
         / "modules"
@@ -5570,8 +5577,9 @@ def test_buyer_split_publish_flow_is_owned_by_handler() -> None:
         assert "adapters.buyer_route_payloads" not in route_handler
     assert "adapters.buyer_route_preview_payloads" in route_preview
     assert "adapters import buyer_route_preview_payloads" in route_executor
-    assert "adapters.buyer_route_preview_payloads" in route_award
-    assert "adapters.buyer_route_preview_payloads" in route_award_existing
+    assert "adapters.buyer_route_decision_payloads" in route_preview
+    assert "adapters.buyer_route_decision_payloads" in route_award
+    assert "adapters.buyer_route_decision_payloads" in route_award_existing
     assert "adapters.buyer_route_supplier_refs" in route_dispatch_quote
     assert "adapters.buyer_route_projection_payloads" in route_award
     assert "adapters.buyer_route_projection_payloads" in route_award_existing
@@ -5617,6 +5625,14 @@ def test_buyer_split_publish_flow_is_owned_by_handler() -> None:
     for marker in [
         "def _normalize_route_preview(",
         "def _route_blocked_reason(",
+    ]:
+        assert marker not in buyer_task_payload
+        assert marker not in buyer_route_payloads
+        assert marker in buyer_route_preview_payloads
+        assert marker not in buyer_route_decision_payloads
+        assert marker not in buyer_route_projection_payloads
+        assert marker not in buyer_route_supplier_refs
+    for marker in [
         "def _confirmed_decision_route_preview(",
         "def _decision_payload_from_route(",
         "def _already_ordered_route_preview(",
@@ -5624,7 +5640,8 @@ def test_buyer_split_publish_flow_is_owned_by_handler() -> None:
     ]:
         assert marker not in buyer_task_payload
         assert marker not in buyer_route_payloads
-        assert marker in buyer_route_preview_payloads
+        assert marker not in buyer_route_preview_payloads
+        assert marker in buyer_route_decision_payloads
         assert marker not in buyer_route_projection_payloads
         assert marker not in buyer_route_supplier_refs
     for marker in [
@@ -5638,6 +5655,7 @@ def test_buyer_split_publish_flow_is_owned_by_handler() -> None:
         assert marker not in buyer_task_payload
         assert marker not in buyer_route_payloads
         assert marker not in buyer_route_preview_payloads
+        assert marker not in buyer_route_decision_payloads
         assert marker in buyer_route_projection_payloads
         assert marker not in buyer_route_supplier_refs
     for marker in [
@@ -5651,10 +5669,12 @@ def test_buyer_split_publish_flow_is_owned_by_handler() -> None:
         assert marker not in buyer_task_payload
         assert marker not in buyer_route_payloads
         assert marker not in buyer_route_preview_payloads
+        assert marker not in buyer_route_decision_payloads
         assert marker not in buyer_route_projection_payloads
         assert marker in buyer_route_supplier_refs
     for marker in [
         "_normalize_route_preview",
+        "_decision_payload_from_route",
         "_projection_suppliers_for_route",
         "_supplier_refs_from_route_preview",
     ]:
@@ -5677,6 +5697,7 @@ def test_buyer_split_publish_flow_is_owned_by_handler() -> None:
         assert forbidden not in route_projection
         assert forbidden not in buyer_route_payloads
         assert forbidden not in buyer_route_preview_payloads
+        assert forbidden not in buyer_route_decision_payloads
         assert forbidden not in buyer_route_projection_payloads
         assert forbidden not in buyer_route_supplier_refs
 

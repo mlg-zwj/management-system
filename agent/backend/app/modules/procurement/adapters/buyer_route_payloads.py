@@ -1,16 +1,19 @@
 """采购员 route payload 兼容 facade。
 
 新代码应直接依赖 buyer_route_preview_payloads.py、
-buyer_route_projection_payloads.py 或 buyer_route_supplier_refs.py。
+buyer_route_decision_payloads.py、buyer_route_projection_payloads.py
+或 buyer_route_supplier_refs.py。
 """
 
 from __future__ import annotations
 
-from backend.app.modules.procurement.adapters.buyer_route_preview_payloads import (
+from backend.app.modules.procurement.adapters.buyer_route_decision_payloads import (
     _already_ordered_route_preview,
     _confirmed_decision_route_preview,
     _decision_payload_from_route,
     _group_already_ordered,
+)
+from backend.app.modules.procurement.adapters.buyer_route_preview_payloads import (
     _normalize_route_preview,
     _route_blocked_reason,
 )
