@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-
 AGENT_ROOT = Path(__file__).resolve().parents[1]
 FRONTEND_SRC = AGENT_ROOT / "frontend" / "src"
 
@@ -95,6 +94,58 @@ def test_scheduling_conversation_actions_are_owned_by_scheduling_module() -> Non
         "export function mergeUiActionsWithSuggestions(",
     ]:
         assert marker in actions_module
+
+
+def test_scheduling_write_confirmation_interaction_is_owned_by_scheduling_module() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    session_model = (FRONTEND_SRC / "components" / "sessionConversationModel.ts").read_text(
+        encoding="utf-8"
+    )
+    write_confirmation_module = (
+        FRONTEND_SRC / "modules" / "scheduling" / "writeConfirmationInteraction.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/modules/scheduling/writeConfirmationInteraction" in session_conversation
+    wrapper_block = session_conversation.split("function openSchedulingWriteConfirmationCard", 1)[1].split(
+        "function maybeOpenSchedulingSelectionConfirmation",
+        1,
+    )[0]
+    assert "schedulingWriteConfirmationAssistantMessage()" in wrapper_block
+    assert "schedulingWriteConfirmationInteraction(actionType, values)" in wrapper_block
+
+    for marker in [
+        "const scopeItems",
+        "confirmationSource",
+        "supplierName",
+        "supplierId",
+        "确认后会提交委外处理。",
+    ]:
+        assert marker not in wrapper_block
+        assert marker in write_confirmation_module
+
+    assert "schedulingIdempotencyKey(" not in session_model
+    for marker in [
+        "export function schedulingIdempotencyKey(",
+        "export function schedulingWriteConfirmationAssistantMessage(",
+        "export function schedulingWriteConfirmationInteraction(",
+        "confirmationSource: \"frontend_interaction_card\"",
+        "确认正式排产",
+        "确认批量正式排产",
+        "确认委外处理",
+        "供应商",
+    ]:
+        assert marker in write_confirmation_module
+
+    for marker in [
+        "appendLocalAssistantMessage",
+        "setEmbeddedPreplanModal",
+        "useEffect(",
+        "useState(",
+        "window.",
+    ]:
+        assert marker not in write_confirmation_module
 
 
 def test_embedded_preplan_presentation_is_owned_by_scheduling_module() -> None:

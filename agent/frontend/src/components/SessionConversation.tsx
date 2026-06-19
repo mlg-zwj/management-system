@@ -71,6 +71,11 @@ import {
 } from "@/modules/scheduling/conversationActions";
 import { schedulingConversationInteractionRequest } from "@/modules/scheduling/interactionActions";
 import {
+  schedulingWriteConfirmationAssistantMessage,
+  schedulingWriteConfirmationInteraction,
+  type SchedulingWriteConfirmationActionType,
+} from "@/modules/scheduling/writeConfirmationInteraction";
+import {
   buildEmbeddedPreplanInteraction,
   buildEmbeddedPreplanWidget,
   embeddedPreplanAnalysisMessage,
@@ -170,7 +175,6 @@ import {
   readStoredMoldOutsourcePrompt,
   readStoredPartProcessingPrompt,
   replaceSessionIdInCurrentUrl,
-  schedulingIdempotencyKey,
   writeStoredMoldOutsourcePrompt,
   writeStoredPartProcessingPrompt,
 } from "@/components/sessionConversationModel";
@@ -2105,77 +2109,14 @@ export function SessionConversation({
   }
 
   function openSchedulingWriteConfirmationCard(
-    actionType: "scheduling.formal_schedule.confirm" | "scheduling.batch_schedule.confirm" | "scheduling.outsource.confirm",
+    actionType: SchedulingWriteConfirmationActionType,
     values: Record<string, unknown>,
   ) {
-    const idempotencyKey = schedulingIdempotencyKey(actionType, values);
-    const order = getString(values.order) ?? getString(values.orderNo) ?? getString(values.order_no);
-    const part = getString(values.part) ?? getString(values.partNo) ?? getString(values.part_no);
-    const orders = Array.isArray(values.orders) ? values.orders.filter((item) => item) : [];
-    const batchScope = getString(values.batchScope);
-    const selectedOutsource = getRecord(values.selectedOutsource);
-    const target = getString(values.target) ?? getString(selectedOutsource?.target);
-    const supplier =
-      getString(values.supplier) ??
-      getString(values.supplierName) ??
-      getString(values.supplierId) ??
-      getString(values.supplier_id);
-    const scopeItems = [
-      actionType === "scheduling.batch_schedule.confirm" && orders.length > 0 ? `工单 ${orders.length} 张` : null,
-      actionType === "scheduling.batch_schedule.confirm" && orders.length === 0 && batchScope === "pending_orders"
-        ? "当前待排产工单"
-        : null,
-      order ? `工单 ${order}` : null,
-      part ? `零件 ${part}` : null,
-      target ? `委外目标 ${target}` : null,
-      actionType === "scheduling.outsource.confirm" && supplier ? `供应商 ${supplier}` : null,
-    ].filter(Boolean);
-    const title =
-      actionType === "scheduling.outsource.confirm"
-        ? "确认委外处理"
-        : actionType === "scheduling.batch_schedule.confirm"
-          ? "确认批量正式排产"
-          : "确认正式排产";
-    const submitLabel =
-      actionType === "scheduling.outsource.confirm"
-        ? "确认委外处理"
-        : actionType === "scheduling.batch_schedule.confirm"
-          ? "确认批量正式排产"
-          : "确认正式排产";
-    const actionHint =
-      actionType === "scheduling.outsource.confirm"
-        ? "确认后会提交委外处理。"
-        : actionType === "scheduling.batch_schedule.confirm"
-          ? "确认后会把选中的工单提交到正式排产。"
-          : "确认后会把该工单提交到正式排产。";
-    const interaction: InteractionRequest = {
-      id: `${actionType}-${Date.now()}`,
-      type: "approval",
-      actionType,
-      title,
-      message: [
-        actionHint,
-        "未确认前不会写入排产结果。",
-        scopeItems.length ? `请核对：${scopeItems.join(" / ")}。` : "请核对下方排产信息。",
-      ].join("\n"),
-      riskLevel: "high",
-      submitLabel,
-      values: {
-        ...values,
-        actionType,
-        idempotencyKey,
-        confirmationSource: "frontend_interaction_card",
-      },
-      options: [{ label: submitLabel, value: "confirm", description: "确认无误后提交" }],
-    };
     appendLocalAssistantMessage(
-      [
-        "请核对下方排产信息。",
-        "确认无误后点击按钮；如果信息不对，可以直接忽略这张卡片。",
-      ].join("\n"),
+      schedulingWriteConfirmationAssistantMessage(),
       "排产确认",
       undefined,
-      interaction,
+      schedulingWriteConfirmationInteraction(actionType, values),
     );
   }
 

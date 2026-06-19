@@ -16,6 +16,9 @@ SCHEDULING_CONVERSATION_INTENT = (
 SCHEDULING_CONVERSATION_ACTIONS = (
     AGENT_ROOT / "frontend" / "src" / "modules" / "scheduling" / "conversationActions.ts"
 )
+SCHEDULING_WRITE_CONFIRMATION_INTERACTION = (
+    AGENT_ROOT / "frontend" / "src" / "modules" / "scheduling" / "writeConfirmationInteraction.ts"
+)
 PLATFORM_EVENT_MESSAGES = (
     AGENT_ROOT / "frontend" / "src" / "modules" / "platform" / "conversation" / "eventMessages.ts"
 )
@@ -473,6 +476,7 @@ def test_work_order_generation_panel_is_dismissed_for_unrelated_chat_input() -> 
 def test_stage4_outsource_confirmation_keeps_supplier_identity() -> None:
     action_payloads_source = SCHEDULING_ACTION_PAYLOADS.read_text(encoding="utf-8")
     frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+    confirmation_source = SCHEDULING_WRITE_CONFIRMATION_INTERACTION.read_text(encoding="utf-8")
 
     backend_select_block = action_payloads_source.split("def outsource_selection_confirmation_values", 1)[1].split(
         "def outsource_selection_confirmation_interaction",
@@ -486,9 +490,12 @@ def test_stage4_outsource_confirmation_keeps_supplier_identity() -> None:
         "function maybeOpenSchedulingSelectionConfirmation",
         1,
     )[0]
-    assert "supplierName" in frontend_confirm_block
-    assert "supplierId" in frontend_confirm_block
-    assert "供应商" in frontend_confirm_block
+    assert "schedulingWriteConfirmationInteraction(actionType, values)" in frontend_confirm_block
+    assert "supplierName" not in frontend_confirm_block
+    assert "supplierId" not in frontend_confirm_block
+    assert "supplierName" in confirmation_source
+    assert "supplierId" in confirmation_source
+    assert "供应商" in confirmation_source
 
 
 def test_embedded_preplan_formal_schedule_uses_full_part_code() -> None:

@@ -150,25 +150,6 @@ export function writeStoredMoldOutsourcePrompt(sessionId: string, pending: boole
   }
 }
 
-export function schedulingIdempotencyKey(actionType: string, values: Record<string, unknown>) {
-  const existing = getString(values.idempotencyKey) ?? getString(values.idempotency_key);
-  if (existing) {
-    return existing;
-  }
-  const scope = [
-    getString(values.order) ?? getString(values.orderNo) ?? getString(values.order_no),
-    getString(values.part) ?? getString(values.partNo) ?? getString(values.part_no),
-    getString(values.outsourceKey) ?? getString(values.target),
-  ]
-    .filter(Boolean)
-    .join(":");
-  const nonce =
-    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-      ? crypto.randomUUID()
-      : `${Date.now()}:${Math.random().toString(36).slice(2)}`;
-  return `scheduling:${actionType}:${scope || "conversation"}:${nonce}`;
-}
-
 export const CONVERSATION_FOCUS_ACTION = "agent.conversation.focus";
 
 export function formatDateOnly(value: unknown) {
