@@ -71,7 +71,7 @@ class DesignUploadImportService:
     async def _load_session(cls, db: AsyncSession, session_id: int) -> DesignUploadSession:
         session = await db.get(DesignUploadSession, session_id)
         if not session:
-            raise ServiceException("Design upload session not found.")
+            raise ServiceException(message="Design upload session not found.")
         return session
 
     @classmethod
@@ -148,10 +148,10 @@ class DesignUploadImportService:
                 missing.append(material_mark)
         if invalid_specs:
             raise ServiceException(
-                f"规格格式异常：{'; '.join(invalid_specs)}，请检查长宽厚标识，例如 100L*50W*10T"
+                message=f"规格格式异常：{'; '.join(invalid_specs)}，请检查长宽厚标识，例如 100L*50W*10T"
             )
         if missing:
-            raise ServiceException(f"未维护密度材质：{', '.join(missing)}，请先在设计管理 > 材质密度维护后再下单")
+            raise ServiceException(message=f"未维护密度材质：{', '.join(missing)}，请先在设计管理 > 材质密度维护后再下单")
 
     @classmethod
     def _build_expected_date(cls, preview_rows: list[dict]) -> datetime:
@@ -169,7 +169,7 @@ class DesignUploadImportService:
                     return datetime.strptime(normalized, fmt)
                 except ValueError:
                     continue
-            raise ServiceException("交期格式异常，请使用 YYYY-MM-DD")
+            raise ServiceException(message="交期格式异常，请使用 YYYY-MM-DD")
         return cls._build_expected_date(preview_rows)
 
     @classmethod
@@ -200,14 +200,14 @@ class DesignUploadImportService:
     ) -> dict:
         session = await cls._load_session(db, session_id)
         if import_mode == "change_submit":
-            raise ServiceException("Use /design/upload/change-submit for change-submit imports.")
+            raise ServiceException(message="Use /design/upload/change-submit for change-submit imports.")
         if import_mode not in {"new_request", "append_request"}:
-            raise ServiceException(f"Unsupported design upload import mode: {import_mode}")
+            raise ServiceException(message=f"Unsupported design upload import mode: {import_mode}")
         del has_existing_purchase_context
 
         duplicate_context = await cls._get_duplicate_upload_context(db, sheet_type, mold_code, preview_rows)
         if duplicate_context.get("isDuplicate"):
-            raise ServiceException(f"duplicate upload: {duplicate_context.get('requestNo')}")
+            raise ServiceException(message=f"duplicate upload: {duplicate_context.get('requestNo')}")
         preview_rows = await cls._prepare_preview_rows_for_import(db, sheet_type, preview_rows)
         cls._validate_required_density(sheet_type, preview_rows)
 

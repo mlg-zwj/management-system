@@ -132,6 +132,74 @@ class WorkflowServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertCountEqual([task.assignee_id for task in todo_tasks], [7, 8])
         self.assertCountEqual([task.assignee_name for task in todo_tasks], ['alice', 'bob'])
 
+    async def test_start_process_rejects_approval_node_without_candidates(self):
+        db = SimpleNamespace()
+        process_definition = SimpleNamespace(
+            id=10,
+            process_code='design_order_approval',
+            process_name='Design Order Approval',
+            status='active',
+        )
+        start_node = SimpleNamespace(id=100, node_type='start', node_name='Start')
+        approval_node = SimpleNamespace(
+            id=101,
+            node_type='approval',
+            node_name='Design Joint Approval',
+            approver_type='role',
+            role_ids='5',
+            approver_ids=None,
+        )
+
+        async def _add_process_instance(_db, instance):
+            instance.id = 501
+            return instance
+
+        with (
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.get_process_instance_by_business',
+                AsyncMock(return_value=None),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.get_process_definition_by_code',
+                AsyncMock(return_value=process_definition),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.get_node_definitions_by_process_id',
+                AsyncMock(return_value=[start_node, approval_node]),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.add_process_instance',
+                AsyncMock(side_effect=_add_process_instance),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.add_approval_record',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.add_todo_task',
+                AsyncMock(),
+            ) as add_todo_task,
+            patch(
+                'module_admin.dao.user_dao.UserDao.get_user_list_by_role_id',
+                AsyncMock(return_value=[]),
+            ),
+        ):
+            with self.assertRaisesRegex(ValueError, '未找到候选审批人'):
+                await WorkflowService.start_process_services(
+                    db,
+                    StartProcessModel(
+                        process_code='design_order_approval',
+                        business_type='design_order',
+                        business_id=3001,
+                        business_no='DO3001',
+                        title='Design order',
+                    ),
+                    user_id=12,
+                    user_name='initiator',
+                )
+
+        add_todo_task.assert_not_awaited()
+
     async def test_admin_can_approve_task_assigned_to_other_user(self):
         db = SimpleNamespace()
         task = SimpleNamespace(
@@ -244,6 +312,48 @@ class WorkflowServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         cancel_todo_tasks_by_instance_node.assert_awaited_once_with(db, 502, 102)
         handle_approve.assert_awaited_once_with(db, instance, task, 7, 'alice')
+
+    def test_workflow_service_uses_business_hook_registry(self):
+        service_source = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'workflow_service.py'
+        ).read_text(encoding='utf-8')
+        hook_source = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'workflow_business_hooks.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('WorkflowBusinessHookRegistry.ensure_todo_valid', service_source)
+        self.assertIn('WorkflowBusinessHookRegistry.on_approved', service_source)
+        self.assertIn('WorkflowBusinessHookRegistry.on_rejected', service_source)
+        self.assertNotIn('DesignOrderService', service_source)
+        self.assertNotIn('PurchaseApprovalHookService', service_source)
+        self.assertNotIn('PurchaseRequestDao', service_source)
+        self.assertIn("'purchase_request': PurchaseRequestWorkflowHook()", hook_source)
+        self.assertIn("'design_order': DesignOrderWorkflowHook()", hook_source)
+
+    async def test_handle_business_approved_delegates_to_registered_hook(self):
+        db = SimpleNamespace()
+        instance = SimpleNamespace(id=502, business_type='design_order', business_id=3002)
+        last_record = SimpleNamespace(comment='同意')
+
+        with (
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.get_approval_records_by_instance_id',
+                AsyncMock(return_value=[last_record]),
+            ) as get_records,
+            patch(
+                'module_admin.service.workflow_service.WorkflowBusinessHookRegistry.on_approved',
+                AsyncMock(),
+            ) as on_approved,
+        ):
+            await WorkflowService._handle_business_approved(
+                db,
+                instance,
+                user_id=7,
+                user_name='alice',
+            )
+
+        get_records.assert_awaited_once_with(db, 502)
+        on_approved.assert_awaited_once_with(db, instance, last_record, 7, 'alice')
 
 
 if __name__ == '__main__':
