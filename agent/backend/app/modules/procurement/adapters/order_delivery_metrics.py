@@ -5,10 +5,10 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-import asyncpg
 import httpx
 
 from backend.app.config.settings import Settings
+from backend.app.modules.procurement.adapters import order_delivery_metrics_db
 from backend.app.modules.procurement.adapters.order_snapshot_payloads import (
     delivery_metric_material_key,
     erp_page_rows,
@@ -77,145 +77,14 @@ async def attach_erp_supplier_delivery_metrics_from_database(
     settings: Settings,
 ) -> None:
     payload = _dict(order_payload.get("payload"))
-    erp_payload = _dict(payload.get("erpPayload"))
     details = _list_dicts(payload.get("details"))
-    if not details or not settings.erp_db_host.strip():
-        return
-
-    partner_ids = supplier_partner_ids_from_order_payload(order_payload)
-    if not partner_ids:
-        return
-    material_keys = {delivery_metric_material_key(detail) for detail in details}
-    material_keys.discard(None)
-    if not material_keys:
-        return
-    order_no = _str_or_none(
-        order_payload.get("orderNo")
-        or payload.get("orderNo")
-        or payload.get("externalOrderNo")
-        or erp_payload.get("orderNo")
-        or erp_payload.get("externalOrderNo")
-    )
-    erp_order_id = _int_or_none(
-        erp_payload.get("orderId")
-        or erp_payload.get("id")
-        or order_payload.get("externalOrderId")
-        or payload.get("externalOrderId")
-    )
-    mold_nos = sorted(
-        {
-            mold_no
-            for detail in details
-            if (mold_no := _str_or_none(detail.get("moldNo") or detail.get("mold_no")))
-        }
-    )
-
-    conn: asyncpg.Connection | None = None
-    try:
-        conn = await asyncpg.connect(
-            host=settings.erp_db_host,
-            port=settings.erp_db_port,
-            user=settings.erp_db_username,
-            password=settings.erp_db_password,
-            database=settings.erp_db_database,
-            timeout=5.0,
+    delivery_details = (
+        await order_delivery_metrics_db.fetch_erp_supplier_delivery_metric_details_from_database(
+            order_payload,
+            details,
+            settings,
         )
-        rows = await conn.fetch(
-            """
-            WITH candidate_orders AS (
-                SELECT
-                    po.id AS order_id,
-                    MAX(
-                        CASE
-                            WHEN $4::text <> '' AND po.order_no = $4::text
-                            THEN 1 ELSE 0
-                        END
-                    ) AS order_no_matched,
-                    MAX(
-                        CASE
-                            WHEN $5::bigint IS NOT NULL AND po.id = $5::bigint
-                            THEN 1 ELSE 0
-                        END
-                    ) AS order_id_matched,
-                    COUNT(DISTINCT (
-                        lower(trim(coalesce(pod.material_no, pod.specification, ''))) ||
-                        '|' ||
-                        lower(trim(coalesce(pod.mold_no, '')))
-                    )) AS matched_count,
-                    MAX(po.created_at) AS latest_created_at
-                FROM purchase_order po
-                JOIN purchase_order_detail pod ON pod.order_id = po.id
-                WHERE po.partner_id = ANY($1::bigint[])
-                  AND coalesce(po.is_deleted, 0) = 0
-                  AND (
-                    ($4::text <> '' AND po.order_no = $4::text)
-                    OR ($5::bigint IS NOT NULL AND po.id = $5::bigint)
-                    OR (
-                      cardinality($2::text[]) = 0
-                      OR po.mold_no = ANY($2::text[])
-                      OR pod.mold_no = ANY($2::text[])
-                    )
-                  )
-                  AND (
-                    lower(trim(coalesce(pod.material_no, pod.specification, ''))) ||
-                    '|' ||
-                    lower(trim(coalesce(pod.mold_no, '')))
-                  ) = ANY($3::text[])
-                GROUP BY po.id
-                ORDER BY
-                    order_no_matched DESC,
-                    order_id_matched DESC,
-                    matched_count DESC,
-                    latest_created_at DESC
-                LIMIT 1
-            )
-            SELECT
-                lower(trim(coalesce(psdd.material_no, pod.material_no, pod.specification, ''))) ||
-                '|' ||
-                lower(trim(coalesce(psdd.mold_no, pod.mold_no, ''))) AS material_key,
-                SUM(
-                    GREATEST(
-                        coalesce(psdd.delivery_qty, 0) - coalesce(psdd.return_qty, 0),
-                        0
-                    )
-                ) AS delivered,
-                SUM(coalesce(psdd.arrival_confirmed_qty, 0)) AS arrived,
-                SUM(coalesce(psdd.received_qty, 0)) AS received
-            FROM candidate_orders co
-            JOIN purchase_order_detail pod ON pod.order_id = co.order_id
-            JOIN purchase_supplier_delivery_detail psdd ON psdd.purchase_order_detail_id = pod.id
-            JOIN purchase_supplier_delivery psd ON psd.id = psdd.delivery_id
-            WHERE coalesce(psd.is_deleted, 0) = 0
-              AND psd.partner_id = ANY($1::bigint[])
-              AND (
-                lower(trim(coalesce(psdd.material_no, pod.material_no, pod.specification, ''))) ||
-                '|' ||
-                lower(trim(coalesce(psdd.mold_no, pod.mold_no, '')))
-              ) = ANY($3::text[])
-            GROUP BY material_key
-            """,
-            partner_ids,
-            mold_nos,
-            sorted(material_keys),
-            order_no or "",
-            erp_order_id,
-        )
-    except (OSError, TimeoutError, asyncpg.PostgresError):
-        return
-    finally:
-        if conn is not None:
-            await conn.close()
-
-    delivery_details = [
-        {
-            "materialKey": _str_or_none(row["material_key"]),
-            "deliveryQty": _float_or_none(row["delivered"]) or 0.0,
-            "arrivalConfirmedQty": _float_or_none(row["arrived"]) or 0.0,
-            "receivedQty": _float_or_none(row["received"]) or 0.0,
-        }
-        for row in rows
-        if _str_or_none(row["material_key"])
-    ]
+    )
     _merge_delivery_details(order_payload, details, delivery_details)
 
 
