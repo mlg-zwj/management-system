@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 
 from backend.app.agent.role_profiles import role_state_payload
 from backend.app.events import StandardEvent
-from backend.app.modules.procurement.adapters.buyer_notification_payloads import (
+from backend.app.modules.procurement.adapters.buyer_supplier_order_notification_payloads import (
     buyer_supplier_order_session_summary,
 )
 

@@ -8,6 +8,10 @@ import pytest
 
 import backend.app.agent.service as agent_service_module
 from backend.app.agent.service import AgentService
+from backend.app.modules.procurement.adapters.buyer_supplier_reply_notification_payloads import (
+    buyer_supplier_reply_message,
+    buyer_supplier_reply_notification,
+)
 from backend.app.modules.procurement.core import (
     ProcurementEventContext,
     supplier_order_accepted_event,
@@ -17,8 +21,6 @@ from backend.app.modules.procurement.handlers.buyer_notification_sessions import
     notify_buyer_supplier_order_for_user,
 )
 from backend.app.modules.procurement.handlers.buyer_notifications import (
-    _buyer_supplier_reply_message,
-    _buyer_supplier_reply_notification,
     handle_supplier_reply_received,
 )
 from backend.app.modules.procurement.handlers.supplier_followup_notifications import (
@@ -268,10 +270,10 @@ def test_supplier_exception_message_includes_reason_and_requested_delivery() -> 
         "requestedDeliveryDate": "2026-06-28",
     }
 
-    notification = _buyer_supplier_reply_notification(assignment, exception=exception)
+    notification = buyer_supplier_reply_notification(assignment, exception=exception)
 
     assert notification is not None
-    message = _buyer_supplier_reply_message(notification)
+    message = buyer_supplier_reply_message(notification)
     assert "已反馈交付异常：PO-001" in message
     assert "设备故障" in message
     assert "2026-06-28" in message

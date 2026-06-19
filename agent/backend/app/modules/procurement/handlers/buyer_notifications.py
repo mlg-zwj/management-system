@@ -4,23 +4,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from backend.app.modules.procurement.adapters.buyer_notification_payloads import (
-    buyer_quote_message as _buyer_quote_message,
+from backend.app.modules.procurement.adapters import (
+    buyer_quote_notification_payloads as quote_payloads,
 )
-from backend.app.modules.procurement.adapters.buyer_notification_payloads import (
-    buyer_quote_notification as _buyer_quote_notification,
+from backend.app.modules.procurement.adapters import (
+    buyer_supplier_order_notification_payloads as order_payloads,
 )
-from backend.app.modules.procurement.adapters.buyer_notification_payloads import (
-    buyer_supplier_order_published_message as _buyer_supplier_order_published_message,
-)
-from backend.app.modules.procurement.adapters.buyer_notification_payloads import (
-    buyer_supplier_order_published_notification as _buyer_supplier_order_published_notification,
-)
-from backend.app.modules.procurement.adapters.buyer_notification_payloads import (
-    buyer_supplier_reply_message as _buyer_supplier_reply_message,
-)
-from backend.app.modules.procurement.adapters.buyer_notification_payloads import (
-    buyer_supplier_reply_notification as _buyer_supplier_reply_notification,
+from backend.app.modules.procurement.adapters import (
+    buyer_supplier_reply_notification_payloads as reply_payloads,
 )
 from backend.app.modules.procurement.adapters.shipment_notification_payloads import (
     buyer_supplier_order_shipment_message as _buyer_supplier_order_shipment_message,
@@ -128,7 +119,7 @@ async def notify_buyer_supplier_order_published(
 ) -> None:
     if session_state is None or event_store is None or assignment.get("status") != "published":
         return
-    notification = _buyer_supplier_order_published_notification(assignment)
+    notification = order_payloads.buyer_supplier_order_published_notification(assignment)
     if notification is None:
         return
     for target_user_id in await _buyer_notification_target_user_ids(
@@ -141,8 +132,10 @@ async def notify_buyer_supplier_order_published(
             user_id=target_user_id,
             assignment=assignment,
             notification=notification,
-            message_content=_buyer_supplier_order_published_message(notification),
+            message_content=order_payloads.buyer_supplier_order_published_message(notification),
         )
+
+
 async def notify_buyer_quote_received(
     *,
     session_state: Any,
@@ -151,7 +144,7 @@ async def notify_buyer_quote_received(
 ) -> None:
     if session_state is None or event_store is None:
         return
-    notification = _buyer_quote_notification(assignment)
+    notification = quote_payloads.buyer_quote_notification(assignment)
     if notification is None:
         return
     for target_user_id in await _buyer_notification_target_user_ids(
@@ -163,7 +156,7 @@ async def notify_buyer_quote_received(
             event_store=event_store,
             user_id=target_user_id,
             notification=notification,
-            message_content=_buyer_quote_message(notification),
+            message_content=quote_payloads.buyer_quote_message(notification),
         )
 
 
@@ -176,9 +169,13 @@ async def notify_buyer_supplier_reply_received(
 ) -> None:
     if session_state is None or event_store is None:
         return
-    notification = _buyer_supplier_reply_notification(assignment, exception=exception)
+    notification = reply_payloads.buyer_supplier_reply_notification(
+        assignment,
+        exception=exception,
+    )
     if notification is None:
         return
+    message_content = reply_payloads.buyer_supplier_reply_message(notification)
     for target_user_id in await _buyer_notification_target_user_ids(
         session_state=session_state,
         buyer_user_id=notification.get("buyerUserId"),
@@ -188,7 +185,7 @@ async def notify_buyer_supplier_reply_received(
             event_store=event_store,
             user_id=target_user_id,
             notification=notification,
-            message_content=_buyer_supplier_reply_message(notification),
+            message_content=message_content,
         )
         await _notify_buyer_supplier_order_for_user(
             session_state=session_state,
@@ -196,7 +193,7 @@ async def notify_buyer_supplier_reply_received(
             user_id=target_user_id,
             assignment=assignment,
             notification=notification,
-            message_content=_buyer_supplier_reply_message(notification),
+            message_content=message_content,
         )
 
 
