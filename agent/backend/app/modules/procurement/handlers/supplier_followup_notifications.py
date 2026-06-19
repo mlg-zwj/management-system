@@ -14,6 +14,7 @@ from backend.app.modules.procurement.adapters import (
 from backend.app.modules.procurement.adapters.supplier_resident_presentation import (
     supplier_resident_presentation,
 )
+from backend.app.modules.procurement.handlers import supplier_followup_order_sessions
 from backend.app.services.session_state import SessionSnapshot
 
 GetSupplierOrderById = Callable[..., Awaitable[dict[str, Any] | None]]
@@ -119,31 +120,20 @@ async def notify_supplier_resident_followup(
 ) -> None:
     state = dict(resident.state or {})
     event_at = datetime.now(timezone.utc).isoformat()
-    order_session_summary: dict[str, Any] | None = None
-    order_session_message_recorded = False
-    try:
-        order_session = await session_state.ensure_supplier_order_followup_session(
-            user_id=resident.user_id,
-            assignment=assignment,
-            extra_state={
-                **role_state_payload("supplier"),
-                **supplier_resident_presentation.partner_state_from_resident(state),
-            },
-        )
-    except ValueError:
-        order_session = None
-    if order_session is not None:
-        order_session_summary, order_session_message_recorded = await update_order_followup_session(
-            order_session=order_session,
-            assignment=assignment,
-            action_payload=action_payload,
-            idempotency_key=idempotency_key,
-            content=content,
-            event_at=event_at,
-            trace_id=trace_id,
-            session_state=session_state,
-            publish=publish,
-        )
+    (
+        order_session_summary,
+        order_session_message_recorded,
+    ) = await supplier_followup_order_sessions.upsert_supplier_order_followup_session(
+        resident=resident,
+        assignment=assignment,
+        action_payload=action_payload,
+        idempotency_key=idempotency_key,
+        content=content,
+        event_at=event_at,
+        trace_id=trace_id,
+        session_state=session_state,
+        publish=publish,
+    )
 
     current_messages = supplier_followup_notification_payloads.list_dicts(
         state.get("messages"),
@@ -217,42 +207,14 @@ async def update_order_followup_session(
     session_state: Any,
     publish: PublishEvent,
 ) -> tuple[dict[str, Any], bool]:
-    order_state = dict(order_session.state or {})
-    order_messages = supplier_followup_notification_payloads.list_dicts(
-        order_state.get("messages"),
-    )
-    order_already_recorded = supplier_followup_notification_payloads.has_followup_message(
-        order_messages,
-        idempotency_key,
-    )
-    order_message = supplier_followup_notification_payloads.followup_message_record(
-        assignment_id=str(assignment.get("id") or ""),
+    return await supplier_followup_order_sessions.update_order_followup_session(
+        order_session=order_session,
+        assignment=assignment,
         action_payload=action_payload,
         idempotency_key=idempotency_key,
         content=content,
         event_at=event_at,
+        trace_id=trace_id,
+        session_state=session_state,
+        publish=publish,
     )
-    projection = supplier_followup_notification_payloads.order_followup_projection(
-        state=order_state,
-        assignment=assignment,
-        message=order_message,
-        already_recorded=order_already_recorded,
-    )
-    updated_order_session = await session_state.patch_state(
-        str(order_session.id),
-        projection,
-    )
-    summary = supplier_resident_presentation.order_followup_session_summary(
-        session_id=updated_order_session.id,
-        title=updated_order_session.title,
-        assignment=assignment,
-        event_at=event_at,
-    )
-    if not order_already_recorded:
-        await publish(
-            "message.assistant.created",
-            snapshot=updated_order_session,
-            trace_id=trace_id,
-            payload=order_message,
-        )
-    return summary, not order_already_recorded

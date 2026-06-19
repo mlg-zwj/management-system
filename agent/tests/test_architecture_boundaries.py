@@ -6555,6 +6555,13 @@ def test_agent_service_supplier_followup_notifications_use_handler() -> None:
         / "handlers"
         / "supplier_followup_notifications.py"
     ).read_text(encoding="utf-8")
+    order_sessions = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_followup_order_sessions.py"
+    ).read_text(encoding="utf-8")
     payloads = (
         BACKEND_APP
         / "modules"
@@ -6569,6 +6576,7 @@ def test_agent_service_supplier_followup_notifications_use_handler() -> None:
     assert "await self.session_state.ensure_supplier_order_followup_session(" not in service
     assert "workflow.supplier.order_followup_session.updated" not in service
     assert "workflow.supplier.followup_requested" not in service
+    assert "supplier_followup_order_sessions.upsert_supplier_order_followup_session(" in handler
     for marker in [
         "async def notify_supplier_followup_request(",
         "async def supplier_followup_residents(",
@@ -6576,6 +6584,15 @@ def test_agent_service_supplier_followup_notifications_use_handler() -> None:
         "async def update_order_followup_session(",
     ]:
         assert marker in handler
+    for marker in [
+        "async def upsert_supplier_order_followup_session(",
+        "async def update_order_followup_session(",
+        "ensure_supplier_order_followup_session(",
+        "order_followup_projection(",
+        "order_followup_session_summary(",
+    ]:
+        assert marker not in service
+        assert marker in order_sessions
     for marker in [
         "def followup_order_supplier_id(",
         "def followup_message_record(",
