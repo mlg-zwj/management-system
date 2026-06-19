@@ -4698,26 +4698,31 @@ def test_agent_service_procurement_query_intent_uses_adapter() -> None:
 
     assert "query_intent as procurement_query_intent" in service
     for marker in [
-        "return procurement_query_intent.has_procurement_file(",
-        "return procurement_query_intent.procurement_token(",
-        "return procurement_query_intent.has_procurement_intent(",
+        "procurement_query_intent.procurement_token",
+        "procurement_query_intent.has_procurement_intent",
         "procurement_query_intent.explicit_procurement_followup_action_route(",
         "procurement_query_intent.fallback_has_procurement_query_intent(",
         "procurement_query_intent.extract_procurement_query",
         "return procurement_query_intent.resolve_procurement_attachment(",
-        "return procurement_query_intent.compact_procurement_result(",
-        "return procurement_query_intent.procurement_success_message(",
-        "return procurement_query_intent.procurement_failure_message(",
+        "procurement_query_intent.compact_procurement_result",
+        "procurement_query_intent.procurement_success_message",
+        "procurement_query_intent.procurement_failure_message",
         "procurement_query_intent.resolve_procurement_followup_query(",
         "procurement_query_intent.detail_query_missing_explicit_order_no",
         "procurement_query_intent.query_context_patch",
     ]:
         assert marker in service
     for marker in [
+        "def _has_procurement_file(",
+        "def _procurement_token(",
+        "def _has_procurement_intent(",
         "def _explicit_procurement_followup_action_route(",
         "def _extract_procurement_followup_payload(",
         "def _fallback_has_procurement_query_intent(",
         "def _extract_procurement_query(",
+        "def _compact_procurement_result(",
+        "def _procurement_success_message(",
+        "def _procurement_failure_message(",
         "def _resolve_procurement_followup_query(",
         "def _is_procurement_order_list_request(",
         "def _is_procurement_followup_query(",
@@ -5419,8 +5424,7 @@ def test_agent_service_part_status_query_presentation_uses_adapter() -> None:
         / "query_presentation.py"
     ).read_text(encoding="utf-8")
 
-    assert "query_presentation as part_status_query_presentation" in service
-    assert 1 <= service.count("part_status_query_presentation.") <= 2
+    assert "query_presentation as part_status_query_presentation" not in service
     for marker in [
         "查询零件状态需要先提供模具号和零件号",
         "零件状态查询失败",
@@ -5748,16 +5752,20 @@ def test_agent_service_warehouse_query_presentation_uses_adapter() -> None:
     ).read_text(encoding="utf-8")
 
     assert "warehouse_query_presentation" in service
-    assert 4 <= service.count("warehouse_query_presentation.") <= 5
+    assert 5 <= service.count("warehouse_query_presentation.") <= 7
     for marker in [
         "当前可查询仓库：",
         "warehouse.inventory.query",
         "warehouse.query.select_warehouse",
         "查看该仓库下的零件明细",
+        "识别到{field_text}可能不完整",
+        "没有匹配到你选择的仓库。",
     ]:
         assert marker not in service
         assert marker in adapter
     for marker in [
+        "def incomplete_code_message(",
+        "def warehouse_selection_invalid_message(",
         "def warehouse_result_matches(",
         "def warehouse_query_message(",
         "def warehouse_query_ui_actions(",
@@ -5797,6 +5805,11 @@ def test_agent_service_warehouse_query_intent_uses_adapter() -> None:
         "def _is_bare_warehouse_mold_no(",
         "def _warehouse_generic_mold_list_requested(",
         "def _extract_warehouse_item_code(",
+        "def _warehouse_incomplete_code_parts(",
+        "def _is_complete_mold_no(",
+        "def _extract_incomplete_mold_no(",
+        "def _incomplete_code_message(",
+        "def _warehouse_selection_invalid_message(",
     ]:
         assert marker not in service
     for marker in [
@@ -5804,7 +5817,11 @@ def test_agent_service_warehouse_query_intent_uses_adapter() -> None:
         "WAREHOUSE_LIST_KEYWORDS =",
         "WAREHOUSE_ITEM_CODE_RE =",
         "WAREHOUSE_CONTEXT_MOLD_REFERENCES =",
+        "COMPLETE_MOLD_CODE_RE =",
+        "INCOMPLETE_MOLD_CODE_RE =",
         "ordinal_map =",
+        "def warehouse_incomplete_code_parts(",
+        "def extract_incomplete_mold_no(",
         "def extract_warehouse_name(",
         "def warehouse_from_context_selection(",
         "def looks_like_warehouse_selection_attempt(",
@@ -5842,7 +5859,7 @@ def test_agent_service_warehouse_query_routing_uses_adapter() -> None:
     assert "warehouse_query_routing.decision_from_context(" in service
     for marker in [
         "pending.get(\"type\") == \"warehouse_for_mold\"",
-        "skill_name=\"warehouse_selection_invalid\"",
+        "payload={\"intent\": \"selection_invalid\", \"moldNo\": context_mold_no}",
         "context_mold_no =",
         "selected_warehouse =",
         "payload={\"intent\": \"list_parts\", \"warehouseName\": warehouse_name",
@@ -5890,6 +5907,8 @@ def test_agent_service_warehouse_conversation_query_uses_handler() -> None:
         "workflow.warehouse.query.started",
         "workflow.warehouse.query.completed",
         "warehouse_query_intent.warehouse_list_result(content)",
+        "intent == \"selection_invalid\"",
+        "warehouse_query_presentation.warehouse_selection_invalid_message(",
         "async def warehouse_query_response(",
         "async def patch_warehouse_query_context(",
         "查询{warehouse_name or '该仓库'}零件信息需要提供模具号。",

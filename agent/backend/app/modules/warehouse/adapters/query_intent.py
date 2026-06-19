@@ -9,6 +9,14 @@ WAREHOUSE_MOLD_CODE_RE = re.compile(
     r"(?<![A-Za-z0-9_.-])M[A-Za-z0-9_.-]{2,}(?![A-Za-z0-9_.-])",
     re.I,
 )
+COMPLETE_MOLD_CODE_RE = re.compile(
+    r"^M[A-Za-z0-9]+(?:[-_.][A-Za-z]+\d+)+$",
+    re.I,
+)
+INCOMPLETE_MOLD_CODE_RE = re.compile(
+    r"(?<![A-Za-z0-9_.-])M\d{4,}(?:[-_.][A-Za-z]*)?(?![A-Za-z0-9_.-])",
+    re.I,
+)
 WAREHOUSE_NAMES = ("物料库", "半成品库", "成品库", "闲置库", "车间临时库")
 WAREHOUSE_ALIASES = {
     "材料库": "物料库",
@@ -95,6 +103,25 @@ def warehouse_list_result(question: str) -> dict[str, Any]:
 def extract_warehouse_mold_no(content: str) -> str:
     match = WAREHOUSE_MOLD_CODE_RE.search(content)
     return match.group(0) if match else ""
+
+
+def warehouse_incomplete_code_parts(content: str, mold_no: str) -> list[str]:
+    if (mold_no and not is_complete_mold_no(mold_no)) or (
+        not mold_no and extract_incomplete_mold_no(content)
+    ):
+        return ["模具号"]
+    return []
+
+
+def is_complete_mold_no(value: str) -> bool:
+    code = str(value or "").strip()
+    return bool(COMPLETE_MOLD_CODE_RE.fullmatch(code))
+
+
+def extract_incomplete_mold_no(content: str) -> str:
+    masked = WAREHOUSE_MOLD_CODE_RE.sub(lambda match: " " * len(match.group(0)), content)
+    match = INCOMPLETE_MOLD_CODE_RE.search(masked)
+    return match.group(0).strip() if match else ""
 
 
 def is_bare_warehouse_mold_no(content: str, mold_no: str) -> bool:

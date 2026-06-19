@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-
 WAREHOUSE_SKILLS = {
     "warehouse_list",
     "warehouse_mold_query",

@@ -174,8 +174,8 @@ def decision_from_context(
             )
         if query_intent.looks_like_warehouse_selection_attempt(content, context):
             return WarehouseRouteDecision(
-                skill_name="warehouse_selection_invalid",
-                payload={"moldNo": context_mold_no},
+                skill_name="warehouse_query",
+                payload={"intent": "selection_invalid", "moldNo": context_mold_no},
                 source="context",
             )
     if not mold_no and query_intent.mentions_previous_mold(content) and context_mold_no:

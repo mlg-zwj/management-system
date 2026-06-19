@@ -37,6 +37,43 @@ def warehouse_result_matches(result: dict[str, Any]) -> list[dict[str, Any]]:
     return normalized
 
 
+def incomplete_code_message(fields: list[str], *, query_type: str | None = None) -> str:
+    del query_type
+    unique_fields: list[str] = []
+    for field in fields:
+        if field not in unique_fields:
+            unique_fields.append(field)
+    field_text = "和".join(unique_fields) or "编号"
+    examples: list[str] = []
+    if "模具号" in unique_fields:
+        examples.append("模具号 M250238-P4")
+    example_text = "，例如：" + "，".join(examples) if examples else ""
+    return f"识别到{field_text}可能不完整，请补全后再查库{example_text}。"
+
+
+def warehouse_selection_invalid_message(context: dict[str, Any]) -> str:
+    pending_selection = (
+        context.get("pendingSelection")
+        if isinstance(context.get("pendingSelection"), dict)
+        else {}
+    )
+    mold_no = str(
+        pending_selection.get("moldNo") or context.get("lastMoldNo") or ""
+    ).strip()
+    matches = _list_dicts(context.get("matchedWarehouses"))
+    names = "、".join(
+        f"{index + 1}. {str(item.get('warehouseName') or '').strip()}"
+        for index, item in enumerate(matches)
+        if item.get("warehouseName")
+    )
+    if names:
+        return (
+            f"没有匹配到你选择的仓库。{mold_no or '该模具'} 可选仓库是：{names}。"
+            "请回复仓库名或序号继续查看零件明细。"
+        )
+    return "没有匹配到你选择的仓库。请重新查询模具号所在仓库后再选择。"
+
+
 def warehouse_query_message(
     result: dict[str, Any],
     *,

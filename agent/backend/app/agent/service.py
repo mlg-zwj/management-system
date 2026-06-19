@@ -6,7 +6,6 @@ Agent 负责判断用户消息是普通聊天还是采购意图，记录会话�
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -60,9 +59,6 @@ from backend.app.modules.outsource.adapters import query_intent as outsource_que
 from backend.app.modules.outsource.handlers import actions as outsource_action_handler
 from backend.app.modules.outsource.handlers import query as outsource_query_handler
 from backend.app.modules.part_status.adapters import query_intent as part_status_query_intent
-from backend.app.modules.part_status.adapters import (
-    query_presentation as part_status_query_presentation,
-)
 from backend.app.modules.part_status.handlers import (
     conversation_query as part_status_conversation_query,
 )
@@ -107,14 +103,6 @@ from backend.app.services.session_state import SessionSnapshot, SessionStateServ
 UTC = timezone.utc
 PROCUREMENT_KEYWORDS = procurement_query_intent.PROCUREMENT_KEYWORDS
 PROCUREMENT_CODE_RE = procurement_query_intent.PROCUREMENT_CODE_RE
-COMPLETE_MOLD_CODE_RE = re.compile(
-    r"^M[A-Za-z0-9]+(?:[-_.][A-Za-z]+\d+)+$",
-    re.I,
-)
-INCOMPLETE_MOLD_CODE_RE = re.compile(
-    r"(?<![A-Za-z0-9_.-])M\d{4,}(?:[-_.][A-Za-z]*)?(?![A-Za-z0-9_.-])",
-    re.I,
-)
 WAREHOUSE_NAMES = warehouse_query_intent.WAREHOUSE_NAMES
 WAREHOUSE_ROLE_KEYS = {
     "warehouse_user",
@@ -282,11 +270,11 @@ class AgentService:
             notify_supplier_resident_sessions=self._notify_supplier_resident_sessions,
             supplier_inquiry_service_factory=self._procurement_supplier_inquiry_service,
             send_supplier_inquiry=self._send_supplier_inquiry,
-            procurement_token=self._procurement_token,
+            procurement_token=procurement_query_intent.procurement_token,
             procurement_receive_site_options=self._procurement_receive_site_options,
-            procurement_failure_message=self._procurement_failure_message,
-            compact_procurement_result=self._compact_procurement_result,
-            procurement_success_message=self._procurement_success_message,
+            procurement_failure_message=procurement_query_intent.procurement_failure_message,
+            compact_procurement_result=procurement_query_intent.compact_procurement_result,
+            procurement_success_message=procurement_query_intent.procurement_success_message,
             local_purchase_order_message=self._local_purchase_order_message,
             supplier_inquiry_payload=self._supplier_inquiry_payload,
             supplier_reply_message=self._supplier_reply_message,
@@ -304,7 +292,7 @@ class AgentService:
             assistant_only=self._assistant_only,
             publish=self._publish,
             get_settings=get_settings,
-            procurement_token=self._procurement_token,
+            procurement_token=procurement_query_intent.procurement_token,
             run_query_skill=run_procurement_query_skill,
             extract_procurement_query=procurement_query_intent.extract_procurement_query,
             procurement_detail_query_missing_explicit_order_no=(
@@ -330,7 +318,7 @@ class AgentService:
             assistant_only=self._assistant_only,
             publish=self._publish,
             get_settings=get_settings,
-            procurement_token=self._procurement_token,
+            procurement_token=procurement_query_intent.procurement_token,
             run_erp_context_skill=run_erp_context_skill,
             run_action_skill=run_procurement_action_skill,
             notify_supplier_followup_request=self._notify_supplier_followup_request,
@@ -346,15 +334,15 @@ class AgentService:
             assistant_only=self._assistant_only,
             publish=self._publish,
             get_settings=get_settings,
-            procurement_token=self._procurement_token,
+            procurement_token=procurement_query_intent.procurement_token,
             run_query_skill=run_warehouse_query_skill,
             warehouse_decision_from_context=self._warehouse_decision_from_context,
             normalize_warehouse_name=warehouse_query_intent.normalize_warehouse_name,
             extract_warehouse_name=warehouse_query_intent.extract_warehouse_name,
             extract_warehouse_mold_no=warehouse_query_intent.extract_warehouse_mold_no,
             extract_warehouse_item_code=warehouse_query_intent.extract_warehouse_item_code,
-            warehouse_incomplete_code_parts=self._warehouse_incomplete_code_parts,
-            incomplete_code_message=self._incomplete_code_message,
+            warehouse_incomplete_code_parts=warehouse_query_intent.warehouse_incomplete_code_parts,
+            incomplete_code_message=warehouse_query_presentation.incomplete_code_message,
             warehouse_context=warehouse_query_routing.warehouse_context,
             warehouse_result_matches=warehouse_query_presentation.warehouse_result_matches,
             warehouse_query_message=lambda result: (
@@ -379,7 +367,7 @@ class AgentService:
             assistant_only=self._assistant_only,
             publish=self._publish,
             get_settings=get_settings,
-            procurement_token=self._procurement_token,
+            procurement_token=procurement_query_intent.procurement_token,
             run_query_skill=run_part_status_query_skill,
         )
 
@@ -392,7 +380,7 @@ class AgentService:
             publish=self._publish,
             get_settings=get_settings,
             new_trace_id=new_trace_id,
-            procurement_token=self._procurement_token,
+            procurement_token=procurement_query_intent.procurement_token,
             run_query_skill=run_account_permission_query_skill,
             apply_permission_change=apply_account_permission_change,
             context_state_key=ACCOUNT_PERMISSION_CONTEXT_STATE_KEY,
@@ -404,7 +392,7 @@ class AgentService:
             assistant_only=self._assistant_only,
             publish=self._publish,
             get_settings=get_settings,
-            procurement_token=self._procurement_token,
+            procurement_token=procurement_query_intent.procurement_token,
             run_query_skill=run_outsource_query_skill,
             run_followup_skill=run_outsource_followup_skill,
             run_exception_skill=run_outsource_exception_skill,
@@ -415,7 +403,7 @@ class AgentService:
             assistant_only=self._assistant_only,
             publish=self._publish,
             get_settings=get_settings,
-            procurement_token=self._procurement_token,
+            procurement_token=procurement_query_intent.procurement_token,
             run_action_skill=run_outsource_action_skill,
             run_action_sequence=run_outsource_action_sequence,
         )
@@ -426,7 +414,7 @@ class AgentService:
             assistant_only=self._assistant_only,
             publish=self._publish,
             get_settings=get_settings,
-            procurement_token=self._procurement_token,
+            procurement_token=procurement_query_intent.procurement_token,
             run_query_skill=run_scheduling_query_skill,
             infer_query_intent=self._infer_scheduling_query_intent,
             scheduling_context=self._scheduling_context,
@@ -508,7 +496,7 @@ class AgentService:
             scheduling_action_type_for_skill=self._scheduling_action_type_for_skill,
             query_procurement_status=self._query_procurement_status,
             run_procurement_action=self._run_procurement_action,
-            has_procurement_intent=self._has_procurement_intent,
+            has_procurement_intent=procurement_query_intent.has_procurement_intent,
             chat_with_llm=self._chat_with_llm,
             is_outsource_query_repeat_request=is_outsource_query_repeat_request,
             resolve_outsource_repeat_question=self._resolve_outsource_repeat_question,
@@ -1275,8 +1263,8 @@ class AgentService:
             session_state=self.session_state,
             assistant_only=self._assistant_only,
             publish=self._publish,
-            procurement_token=self._procurement_token,
-            procurement_failure_message=self._procurement_failure_message,
+            procurement_token=procurement_query_intent.procurement_token,
+            procurement_failure_message=procurement_query_intent.procurement_failure_message,
             approval_context_reader=approval_runtime.context_reader,
             approval_query_runner=approval_runtime.query_runner,
             approval_action_runner=approval_runtime.action_runner,
@@ -1309,8 +1297,8 @@ class AgentService:
             session_state=self.session_state,
             assistant_only=self._assistant_only,
             publish=self._publish,
-            procurement_token=self._procurement_token,
-            procurement_failure_message=self._procurement_failure_message,
+            procurement_token=procurement_query_intent.procurement_token,
+            procurement_failure_message=procurement_query_intent.procurement_failure_message,
         )
 
     def _first_list_dicts(self, source: dict[str, Any], *keys: str) -> list[dict[str, Any]]:
@@ -1474,23 +1462,6 @@ class AgentService:
     def _system_prompt(self, snapshot: SessionSnapshot, *, actor_role: str | None = None) -> str:
         return role_runtime.system_prompt(snapshot, actor_role=actor_role)
 
-    def _has_procurement_file(
-        self,
-        attachments: list[AttachmentRef],
-        snapshot: SessionSnapshot,
-    ) -> bool:
-        return procurement_query_intent.has_procurement_file(attachments, snapshot)
-
-    def _procurement_token(
-        self,
-        primary_token: str | None,
-        fallback_token: str | None,
-    ) -> str | None:
-        return procurement_query_intent.procurement_token(primary_token, fallback_token)
-
-    def _has_procurement_intent(self, content: str) -> bool:
-        return procurement_query_intent.has_procurement_intent(content)
-
     def _decision_from_tool_calls(
         self,
         tool_calls: list[dict[str, Any]],
@@ -1573,41 +1544,6 @@ class AgentService:
             source=str(route.get("source") or "fallback"),
             error=str(route.get("error") or reason),
         )
-
-    def _warehouse_incomplete_code_parts(self, content: str, mold_no: str) -> list[str]:
-        if (mold_no and not self._is_complete_mold_no(mold_no)) or (
-            not mold_no and self._extract_incomplete_mold_no(content)
-        ):
-            return ["模具号"]
-        return []
-
-    def _is_complete_mold_no(self, value: str) -> bool:
-        code = str(value or "").strip()
-        return bool(COMPLETE_MOLD_CODE_RE.fullmatch(code))
-
-    def _extract_incomplete_mold_no(self, content: str) -> str:
-        masked = warehouse_query_intent.WAREHOUSE_MOLD_CODE_RE.sub(
-            lambda match: " " * len(match.group(0)),
-            content,
-        )
-        match = INCOMPLETE_MOLD_CODE_RE.search(masked)
-        return match.group(0).strip() if match else ""
-
-    def _incomplete_code_message(self, fields: list[str], *, query_type: str) -> str:
-        if query_type == "part_status":
-            return part_status_query_presentation.incomplete_code_message(fields)
-        unique_fields: list[str] = []
-        for field in fields:
-            if field not in unique_fields:
-                unique_fields.append(field)
-        field_text = "和".join(unique_fields) or "编号"
-        examples: list[str] = []
-        if "模具号" in unique_fields:
-            examples.append("模具号 M250238-P4")
-        if "零件号" in unique_fields:
-            examples.append("零件号 U2-13")
-        example_text = "，例如：" + "，".join(examples) if examples else ""
-        return f"识别到{field_text}可能不完整，请补全后再查库{example_text}。"
 
     def _can_run_scheduling_action(self, snapshot: SessionSnapshot) -> bool:
         profile = self._active_role_profile(snapshot)
@@ -1742,15 +1678,6 @@ class AgentService:
             workspace_root=get_settings().workspace_root,
         )
 
-    def _compact_procurement_result(self, result: dict[str, Any]) -> dict[str, Any]:
-        return procurement_query_intent.compact_procurement_result(result)
-
-    def _procurement_success_message(self, result: dict[str, Any]) -> str:
-        return procurement_query_intent.procurement_success_message(result)
-
-    def _procurement_failure_message(self, exc: Exception) -> str:
-        return procurement_query_intent.procurement_failure_message(exc)
-
     def _local_purchase_order_message(self, result: dict[str, Any]) -> str:
         return procurement_conversation_workflow.local_purchase_order_message(result)
 
@@ -1785,23 +1712,6 @@ class AgentService:
 
     def _supplier_reply_message(self, response: dict[str, Any]) -> str:
         return procurement_conversation_workflow.supplier_reply_message(response)
-
-    def _warehouse_selection_invalid_message(self, snapshot: SessionSnapshot) -> str:
-        context = warehouse_query_routing.warehouse_context(snapshot)
-        mold_no = str(
-            (context.get("pendingSelection") if isinstance(context.get("pendingSelection"), dict) else {}).get("moldNo")
-            or context.get("lastMoldNo")
-            or ""
-        ).strip()
-        matches = self._list_dicts(context.get("matchedWarehouses"))
-        names = "、".join(
-            f"{index + 1}. {str(item.get('warehouseName') or '').strip()}"
-            for index, item in enumerate(matches)
-            if item.get("warehouseName")
-        )
-        if names:
-            return f"没有匹配到你选择的仓库。{mold_no or '该模具'} 可选仓库是：{names}。请回复仓库名或序号继续查看零件明细。"
-        return "没有匹配到你选择的仓库。请重新查询模具号所在仓库后再选择。"
 
     def _first_non_empty(self, source: dict[str, Any], *keys: str) -> Any:
         for key in keys:

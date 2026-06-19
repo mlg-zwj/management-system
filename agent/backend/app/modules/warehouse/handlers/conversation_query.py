@@ -9,6 +9,9 @@ from datetime import datetime, timezone
 from typing import Any
 
 from backend.app.modules.warehouse.adapters import query_intent as warehouse_query_intent
+from backend.app.modules.warehouse.adapters import (
+    query_presentation as warehouse_query_presentation,
+)
 from backend.app.services.session_state import SessionSnapshot
 
 UTC = timezone.utc
@@ -58,6 +61,16 @@ async def handle_warehouse_query(
     )
     payload = context_decision.payload or payload
     intent = str(payload.get("intent") or "").strip()
+    if intent == "selection_invalid":
+        return await deps.assistant_only(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            decision="warehouse.selection.invalid",
+            assistant_message=warehouse_query_presentation.warehouse_selection_invalid_message(
+                deps.warehouse_context(snapshot)
+            ),
+            status=str(snapshot.state.get("status") or "created"),
+        )
     if not intent:
         if skill_name == "warehouse_mold_query":
             intent = "list_molds"

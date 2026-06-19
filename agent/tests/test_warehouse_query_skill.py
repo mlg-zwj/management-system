@@ -834,7 +834,6 @@ def test_incomplete_warehouse_mold_no_asks_for_full_code(monkeypatch: Any) -> No
 
 
 def test_agent_context_invalid_warehouse_selection_prompts_again() -> None:
-    service = object.__new__(AgentService)
     snapshot = _warehouse_snapshot_with_context(
         {
             "lastIntent": "find_mold_warehouses",
@@ -846,12 +845,27 @@ def test_agent_context_invalid_warehouse_selection_prompts_again() -> None:
             "pendingSelection": {"type": "warehouse_for_mold", "moldNo": "M250238-P4"},
         }
     )
-
-    decision = service._fallback_skill_route(
-        "查第九个仓库",
-        reason="test",
-        snapshot=snapshot,
+    service = AgentService(
+        _FakeSessionState(snapshot),
+        _FakeEventBus(),
+        llm=MockLLM(
+            response=LLMResponse(
+                raw_output='{"message":"普通回复"}',
+                parsed_text="普通回复",
+                tool_calls=[],
+                finish_reason="stop",
+            )
+        ),
     )
 
-    assert decision.skill_name == "warehouse_selection_invalid"
-    assert "M250238-P4" in service._warehouse_selection_invalid_message(snapshot)
+    response = _run(
+        service.handle_message(
+            session_id=str(snapshot.id),
+            content="查第九个仓库",
+            bearer_token="erp-token",
+            actor_role="warehouse_user",
+        )
+    )
+
+    assert response.decision == "warehouse.selection.invalid"
+    assert "M250238-P4" in response.assistant_message
