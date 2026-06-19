@@ -3028,6 +3028,13 @@ def test_supplier_order_write_routes_use_supplier_workflow() -> None:
         / "handlers"
         / "supplier_order_api_workflow.py"
     ).read_text(encoding="utf-8")
+    api_events = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_order_api_events.py"
+    ).read_text(encoding="utf-8")
 
     assert "def get_supplier_order_workflow()" in dependencies
     assert "SupplierOrderWorkflow(" in dependencies
@@ -3042,6 +3049,16 @@ def test_supplier_order_write_routes_use_supplier_workflow() -> None:
     assert "supplier_workflow.record_supplier_reply(" in api_workflow
     assert "supplier_workflow.report_supplier_exception(" in api_workflow
     assert "supplier_workflow.record_supplier_shipment(" in api_workflow
+    assert "supplier_order_api_events.dispatch_supplier_reply_events(" in api_workflow
+    for marker in [
+        "supplier_quote_submitted_event(",
+        "supplier_order_accepted_event(",
+        "supplier_order_rejected_event(",
+        "dispatch_next_assignment_published(",
+    ]:
+        assert marker not in supplier_router
+        assert marker not in api_workflow
+        assert marker in api_events
     assert "get_supplier_order_workflow" in debug_router
     assert "SupplierOrderWorkflow" in debug_router
     assert "supplier_workflow.record_supplier_reply(" in debug_router
@@ -3084,6 +3101,13 @@ def test_supplier_timeout_route_uses_timeout_workflow() -> None:
         / "handlers"
         / "supplier_order_api_workflow.py"
     ).read_text(encoding="utf-8")
+    api_timeout = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_order_api_timeout.py"
+    ).read_text(encoding="utf-8")
 
     assert "def get_supplier_timeout_workflow()" in dependencies
     assert "SupplierTimeoutWorkflow(" in dependencies
@@ -3091,7 +3115,10 @@ def test_supplier_timeout_route_uses_timeout_workflow() -> None:
     assert "SupplierTimeoutWorkflow" in supplier_router
     assert "supplier_order_api_workflow.mark_supplier_order_timeouts(" in supplier_router
     assert "timeout_workflow.mark_priced_order_timeouts(" not in supplier_router
-    assert "timeout_workflow.mark_priced_order_timeouts(" in api_workflow
+    assert "supplier_order_api_timeout.mark_supplier_order_timeouts(" in api_workflow
+    assert "timeout_workflow.mark_priced_order_timeouts(" not in api_workflow
+    assert "timeout_workflow.mark_priced_order_timeouts(" in api_timeout
+    assert "dispatch_next_assignment_published(" in api_timeout
     assert "service.mark_priced_order_timeouts(" not in supplier_router
     assert "supplier_timeout_workflow.mark_priced_order_timeouts(" in service
     assert "正式采购单的超时和换供应商由 ERP 决策" in workflow

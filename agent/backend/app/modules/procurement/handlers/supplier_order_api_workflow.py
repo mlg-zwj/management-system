@@ -6,20 +6,21 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from backend.app.agent.policy import CAPABILITY_PROCUREMENT, CAPABILITY_SUPPLIER_REPLY
+from backend.app.agent.policy import CAPABILITY_SUPPLIER_REPLY
 from backend.app.modules.procurement import api_context
 from backend.app.modules.procurement.adapters.erp_supplier_actions import model_payload
 from backend.app.modules.procurement.core import (
     supplier_exception_reported_event,
-    supplier_order_accepted_event,
-    supplier_order_rejected_event,
     supplier_order_shipment_recorded_event,
-    supplier_quote_submitted_event,
 )
-from backend.app.modules.procurement.handlers import supplier_erp_actions
+from backend.app.modules.procurement.handlers import (
+    supplier_erp_actions,
+    supplier_order_api_events,
+    supplier_order_api_timeout,
+)
 from backend.app.workflow.procurement.client import ProcurementApiError
 
-SUPPLIER_API_EVENT_SOURCE = "api.procurement_orders"
+SUPPLIER_API_EVENT_SOURCE = supplier_order_api_events.SUPPLIER_API_EVENT_SOURCE
 
 
 async def mark_supplier_order_timeouts(
@@ -30,19 +31,13 @@ async def mark_supplier_order_timeouts(
     event_store: Any,
     current_user: Any,
 ) -> dict[str, Any]:
-    api_context.require_capability(current_user, CAPABILITY_PROCUREMENT, "当前角色不能处理供应商超时。")
-    items = await timeout_workflow.mark_priced_order_timeouts(timeout_minutes=timeout_minutes)
-    for item in items:
-        next_assignment = item.get("nextAssignment") if isinstance(item, dict) else None
-        if isinstance(next_assignment, dict):
-            await api_context.dispatch_order_published(
-                session_state=session_state,
-                event_store=event_store,
-                assignment=next_assignment,
-                actor=api_context.actor_payload(current_user, None),
-                source=SUPPLIER_API_EVENT_SOURCE,
-            )
-    return {"count": len(items), "items": items}
+    return await supplier_order_api_timeout.mark_supplier_order_timeouts(
+        timeout_minutes=timeout_minutes,
+        timeout_workflow=timeout_workflow,
+        session_state=session_state,
+        event_store=event_store,
+        current_user=current_user,
+    )
 
 
 async def reply_supplier_order(
@@ -125,45 +120,13 @@ async def dispatch_supplier_reply_events(
     current_user: Any | None,
     erp_user: Any | None,
 ) -> None:
-    actor = api_context.actor_payload(current_user, erp_user)
-    if result.get("status") == "quoted":
-        await api_context.dispatch_supplier_status_event(
-            supplier_quote_submitted_event(
-                result,
-                source=SUPPLIER_API_EVENT_SOURCE,
-                actor=actor,
-            ),
-            session_state=session_state,
-            event_store=event_store,
-        )
-    elif result.get("status") in {"accepted", "rejected"}:
-        event = (
-            supplier_order_accepted_event(
-                result,
-                source=SUPPLIER_API_EVENT_SOURCE,
-                actor=actor,
-            )
-            if result.get("status") == "accepted"
-            else supplier_order_rejected_event(
-                result,
-                source=SUPPLIER_API_EVENT_SOURCE,
-                actor=actor,
-            )
-        )
-        await api_context.dispatch_supplier_status_event(
-            event,
-            session_state=session_state,
-            event_store=event_store,
-        )
-    next_assignment = result.get("nextAssignment")
-    if isinstance(next_assignment, dict):
-        await api_context.dispatch_order_published(
-            session_state=session_state,
-            event_store=event_store,
-            assignment=next_assignment,
-            actor=actor,
-            source=SUPPLIER_API_EVENT_SOURCE,
-        )
+    await supplier_order_api_events.dispatch_supplier_reply_events(
+        result=result,
+        session_state=session_state,
+        event_store=event_store,
+        current_user=current_user,
+        erp_user=erp_user,
+    )
 
 
 async def report_supplier_order_exception(
