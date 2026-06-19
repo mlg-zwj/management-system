@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 
 from backend.app.agent.role_proactive_messages import append_role_proactive_message
 from backend.app.events import StandardEvent
-from backend.app.modules.procurement.adapters.shipment_notification_payloads import (
+from backend.app.modules.procurement.adapters.supplier_shipment_notification_payloads import (
     supplier_shipment_message,
 )
 from backend.app.modules.procurement.core.dispatcher import ProcurementEventContext

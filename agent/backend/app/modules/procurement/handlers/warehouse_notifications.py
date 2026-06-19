@@ -7,7 +7,7 @@ from typing import Any
 from uuid import uuid4
 
 from backend.app.events import StandardEvent
-from backend.app.modules.procurement.adapters.shipment_notification_payloads import (
+from backend.app.modules.procurement.adapters.warehouse_arrival_notification_payloads import (
     warehouse_arrival_message,
     warehouse_arrival_notification,
 )
@@ -31,6 +31,7 @@ async def handle_supplier_shipment_recorded(
         shipment_payload=shipment_payload if isinstance(shipment_payload, dict) else {},
         erp_result=erp_result if isinstance(erp_result, dict) else {},
     )
+
 
 async def notify_warehouse_arrival_pending(
     *,

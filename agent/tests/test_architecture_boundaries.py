@@ -5017,24 +5017,55 @@ def test_buyer_notification_payloads_are_owned_by_adapter() -> None:
         / "adapters"
         / "buyer_supplier_order_notification_payloads.py"
     ).read_text(encoding="utf-8")
-    shipment_adapter = (
+    shipment_facade = (
         BACKEND_APP
         / "modules"
         / "procurement"
         / "adapters"
         / "shipment_notification_payloads.py"
     ).read_text(encoding="utf-8")
+    buyer_shipment_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_shipment_notification_payloads.py"
+    ).read_text(encoding="utf-8")
+    supplier_shipment_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "supplier_shipment_notification_payloads.py"
+    ).read_text(encoding="utf-8")
+    warehouse_arrival_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "warehouse_arrival_notification_payloads.py"
+    ).read_text(encoding="utf-8")
+    shipment_utils = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "shipment_notification_utils.py"
+    ).read_text(encoding="utf-8")
 
     assert "buyer_notification_payloads" not in handler
     assert "buyer_quote_notification_payloads" in handler
     assert "buyer_supplier_reply_notification_payloads" in handler
     assert "buyer_supplier_order_notification_payloads" in handler
-    assert "shipment_notification_payloads" in handler
+    assert "adapters.shipment_notification_payloads" not in handler
+    assert "buyer_shipment_notification_payloads" in handler
     assert "buyer_notification_sessions" in handler
     assert "buyer_notification_payloads" not in session_handler
     assert "buyer_supplier_order_notification_payloads" in session_handler
-    assert "shipment_notification_payloads" in supplier_sessions
-    assert "shipment_notification_payloads" in warehouse_notifications
+    assert "adapters.shipment_notification_payloads" not in supplier_sessions
+    assert "supplier_shipment_notification_payloads" in supplier_sessions
+    assert "adapters.shipment_notification_payloads" not in warehouse_notifications
+    assert "warehouse_arrival_notification_payloads" in warehouse_notifications
     for marker in [
         "def _buyer_quote_notification(",
         "def _buyer_quote_message(",
@@ -5101,19 +5132,43 @@ def test_buyer_notification_payloads_are_owned_by_adapter() -> None:
         assert marker not in facade
         assert marker in order_adapter
     for marker in [
+        "buyer_shipment_notification_payloads",
+        "supplier_shipment_notification_payloads",
+        "warehouse_arrival_notification_payloads",
+        "__all__",
+    ]:
+        assert marker in shipment_facade
+    for marker in [
         "def buyer_supplier_order_shipment_notification(",
         "def buyer_supplier_order_shipment_message(",
-        "def supplier_shipment_message(",
-        "def warehouse_arrival_notification(",
-        "def warehouse_arrival_message(",
-        "def _delivery_no(",
-        "def _delivery_id(",
     ]:
         assert marker not in facade
         assert marker not in quote_adapter
         assert marker not in reply_adapter
         assert marker not in order_adapter
-        assert marker in shipment_adapter
+        assert marker not in shipment_facade
+        assert marker in buyer_shipment_adapter
+    for marker in [
+        "def supplier_shipment_message(",
+    ]:
+        assert marker not in shipment_facade
+        assert marker in supplier_shipment_adapter
+    for marker in [
+        "def warehouse_arrival_notification(",
+        "def warehouse_arrival_message(",
+    ]:
+        assert marker not in shipment_facade
+        assert marker in warehouse_arrival_adapter
+    for marker in [
+        "def shipment_details(",
+        "def shipment_quantity(",
+        "def order_no(",
+        "def float_or_zero(",
+        "def delivery_no(",
+        "def delivery_id(",
+    ]:
+        assert marker not in shipment_facade
+        assert marker in shipment_utils
     for marker in [
         "async def buyer_notification_target_user_ids(",
         "async def notify_buyer_supplier_order_for_user(",

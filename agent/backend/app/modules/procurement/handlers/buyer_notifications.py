@@ -8,16 +8,13 @@ from backend.app.modules.procurement.adapters import (
     buyer_quote_notification_payloads as quote_payloads,
 )
 from backend.app.modules.procurement.adapters import (
+    buyer_shipment_notification_payloads as buyer_shipment_payloads,
+)
+from backend.app.modules.procurement.adapters import (
     buyer_supplier_order_notification_payloads as order_payloads,
 )
 from backend.app.modules.procurement.adapters import (
     buyer_supplier_reply_notification_payloads as reply_payloads,
-)
-from backend.app.modules.procurement.adapters.shipment_notification_payloads import (
-    buyer_supplier_order_shipment_message as _buyer_supplier_order_shipment_message,
-)
-from backend.app.modules.procurement.adapters.shipment_notification_payloads import (
-    buyer_supplier_order_shipment_notification as _buyer_supplier_order_shipment_notification,
 )
 from backend.app.modules.procurement.core.dispatcher import ProcurementEventContext
 from backend.app.modules.procurement.core.events import DomainEvent
@@ -207,7 +204,7 @@ async def notify_buyer_supplier_order_shipment(
 ) -> None:
     if session_state is None or event_store is None:
         return
-    notification = _buyer_supplier_order_shipment_notification(
+    notification = buyer_shipment_payloads.buyer_supplier_order_shipment_notification(
         order,
         shipment_payload,
         erp_result,
@@ -224,5 +221,7 @@ async def notify_buyer_supplier_order_shipment(
             user_id=target_user_id,
             assignment=order,
             notification=notification,
-            message_content=_buyer_supplier_order_shipment_message(notification),
+            message_content=buyer_shipment_payloads.buyer_supplier_order_shipment_message(
+                notification
+            ),
         )
