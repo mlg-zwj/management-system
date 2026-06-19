@@ -236,6 +236,41 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(marker, workbench_service)
             self.assertIn(marker, split_workbench_service)
 
+    def test_split_workbench_submit_logic_is_owned_by_submit_service(self):
+        workbench_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_service.py'
+        ).read_text(encoding='utf-8')
+        submit_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_split_workbench_submit_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSplitWorkbenchSubmitService._persist_group_supplier_candidates',
+            'PurchaseSplitWorkbenchSubmitService._apply_group_assignments',
+            'PurchaseSplitWorkbenchSubmitService.confirm_split_workbench_services',
+        ]:
+            self.assertIn(marker, workbench_service)
+
+        for marker in [
+            'class PurchaseSplitWorkbenchSubmitService:',
+            'async def _persist_group_supplier_candidates',
+            'def _apply_group_assignments',
+            'def _validate_split_groups_have_receive_sites',
+            'async def confirm_split_workbench_services',
+        ]:
+            self.assertIn(marker, submit_service)
+
+        for marker in [
+            'supplier_candidate_dao.delete_group_candidates_by_split_group_id',
+            'group_supplier_candidate_service.build_payloads(',
+            'split_group_dao.create_group(',
+            'PurchaseDecisionSubmitGroupModel(',
+            'await db.commit()',
+            '五金有价格和无价格明细不能合并到同一拆单组',
+        ]:
+            self.assertNotIn(marker, workbench_service)
+            self.assertIn(marker, submit_service)
+
     def test_workbench_summary_logic_is_owned_by_summary_service(self):
         workbench_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_service.py'
