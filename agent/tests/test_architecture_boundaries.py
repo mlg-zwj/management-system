@@ -5030,6 +5030,15 @@ def test_agent_service_procurement_conversation_workflow_uses_adapter() -> None:
     assert "conversation_workflow as procurement_conversation_workflow" in service
     assert service.count("procurement_conversation_workflow.") >= 6
     for marker in [
+        "procurement_conversation_workflow.procurement_receive_site_options",
+        "procurement_conversation_workflow.local_purchase_order_message",
+        "supplier_reply_message=procurement_conversation_workflow.supplier_reply_message",
+        "procurement_conversation_workflow.supplier_range_from_content",
+        "procurement_conversation_workflow.supplier_category_from_content",
+        "list_dicts=procurement_conversation_workflow.list_dicts",
+    ]:
+        assert marker in service
+    for marker in [
         "SUPPLIER_INQUIRY_REPLY_PATH",
         "DEFAULT_RECEIVE_SITE_OPTIONS",
         "询价单已包含价格，请核对订单交期后确认是否接单。",
@@ -5047,8 +5056,17 @@ def test_agent_service_procurement_conversation_workflow_uses_adapter() -> None:
         "def procurement_receive_site_options(",
         "def supplier_range_from_content(",
         "def supplier_category_from_content(",
+        "def list_dicts(",
     ]:
         assert marker in adapter
+    for marker in [
+        "def _local_purchase_order_message(",
+        "def _supplier_reply_message(",
+        "def _procurement_receive_site_options(",
+        "def _supplier_range_from_content(",
+        "def _supplier_category_from_content(",
+    ]:
+        assert marker not in service
 
 
 def test_agent_service_procurement_conversation_workflow_runtime_uses_handler() -> None:
@@ -5071,6 +5089,8 @@ def test_agent_service_procurement_conversation_workflow_runtime_uses_handler() 
     assert "conversation_workflow_runtime" in service
     assert "conversation_workflow_edges" in service
     assert "def _procurement_workflow_runtime_dependencies(" in service
+    assert "supplier_inquiry_payload=conversation_workflow_edges.supplier_inquiry_payload" in service
+    assert "def _supplier_inquiry_payload(" not in service
     for marker in [
         "conversation_workflow_runtime.run_procurement_workflow(",
         "conversation_workflow_runtime.resume_with_receive_sites(",

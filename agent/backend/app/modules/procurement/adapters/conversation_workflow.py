@@ -26,7 +26,7 @@ DEFAULT_RECEIVE_SITE_OPTIONS = [
 def local_purchase_order_message(result: dict[str, Any]) -> str:
     order = result.get("order")
     order = order if isinstance(order, dict) else {}
-    assignments = _list_dicts(result.get("assignments"))
+    assignments = list_dicts(result.get("assignments"))
     supplier_names = [
         str(item.get("supplierName"))
         for item in assignments[:5]
@@ -66,7 +66,7 @@ def supplier_inquiry_payload(
         "groupName": payload.get("groupName"),
         "supplierId": supplier.get("supplierId"),
         "supplierName": supplier.get("supplierName"),
-        "details": _list_dicts(payload.get("groupDetails")),
+        "details": list_dicts(payload.get("groupDetails")),
         "replyApi": SUPPLIER_INQUIRY_REPLY_PATH.format(inquiry_id=inquiry_id),
         "question": question,
         "requiresPrice": requires_price,
@@ -183,7 +183,7 @@ def supplier_category_from_content(content: str) -> str | None:
     return unique[0] if len(unique) == 1 else None
 
 
-def _list_dicts(value: Any) -> list[dict[str, Any]]:
+def list_dicts(value: Any) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         return []
     return [item for item in value if isinstance(item, dict)]

@@ -271,17 +271,25 @@ class AgentService:
             supplier_inquiry_service_factory=self._procurement_supplier_inquiry_service,
             send_supplier_inquiry=self._send_supplier_inquiry,
             procurement_token=procurement_query_intent.procurement_token,
-            procurement_receive_site_options=self._procurement_receive_site_options,
+            procurement_receive_site_options=(
+                procurement_conversation_workflow.procurement_receive_site_options
+            ),
             procurement_failure_message=procurement_query_intent.procurement_failure_message,
             compact_procurement_result=procurement_query_intent.compact_procurement_result,
             procurement_success_message=procurement_query_intent.procurement_success_message,
-            local_purchase_order_message=self._local_purchase_order_message,
-            supplier_inquiry_payload=self._supplier_inquiry_payload,
-            supplier_reply_message=self._supplier_reply_message,
+            local_purchase_order_message=(
+                procurement_conversation_workflow.local_purchase_order_message
+            ),
+            supplier_inquiry_payload=conversation_workflow_edges.supplier_inquiry_payload,
+            supplier_reply_message=procurement_conversation_workflow.supplier_reply_message,
             normalize_supplier_response_for_resume=self._normalize_supplier_response_for_resume,
-            supplier_range_from_content=self._supplier_range_from_content,
-            supplier_category_from_content=self._supplier_category_from_content,
-            list_dicts=self._list_dicts,
+            supplier_range_from_content=(
+                procurement_conversation_workflow.supplier_range_from_content
+            ),
+            supplier_category_from_content=(
+                procurement_conversation_workflow.supplier_category_from_content
+            ),
+            list_dicts=procurement_conversation_workflow.list_dicts,
         )
 
     def _procurement_conversation_query_dependencies(
@@ -1655,24 +1663,10 @@ class AgentService:
             workspace_root=get_settings().workspace_root,
         )
 
-    def _local_purchase_order_message(self, result: dict[str, Any]) -> str:
-        return procurement_conversation_workflow.local_purchase_order_message(result)
-
     def _list_dicts(self, value: Any) -> list[dict[str, Any]]:
         if not isinstance(value, list):
             return []
         return [item for item in value if isinstance(item, dict)]
-
-    def _supplier_inquiry_payload(
-        self,
-        *,
-        inquiry_id: str,
-        payload: dict[str, Any],
-    ) -> dict[str, Any]:
-        return conversation_workflow_edges.supplier_inquiry_payload(
-            inquiry_id=inquiry_id,
-            payload=payload,
-        )
 
     async def _send_supplier_inquiry(
         self,
@@ -1686,18 +1680,6 @@ class AgentService:
             payload=payload,
             webhook_url=settings.procurement_supplier_inquiry_webhook_url,
         )
-
-    def _supplier_reply_message(self, response: dict[str, Any]) -> str:
-        return procurement_conversation_workflow.supplier_reply_message(response)
-
-    def _procurement_receive_site_options(self, value: str) -> list[dict[str, Any]]:
-        return procurement_conversation_workflow.procurement_receive_site_options(value)
-
-    def _supplier_range_from_content(self, content: str) -> tuple[int | None, int | None]:
-        return procurement_conversation_workflow.supplier_range_from_content(content)
-
-    def _supplier_category_from_content(self, content: str) -> str | None:
-        return procurement_conversation_workflow.supplier_category_from_content(content)
 
     def _next_turn_id(self, snapshot: SessionSnapshot) -> int:
         return session_runtime.next_turn_id(snapshot)
