@@ -138,6 +138,33 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(marker, delivery_service)
             self.assertIn(marker, quantity_service)
 
+    def test_delivery_tracking_logic_is_owned_by_tracking_service(self):
+        delivery_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_service.py'
+        ).read_text(encoding='utf-8')
+        tracking_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_tracking_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('PurchaseSupplierDeliveryTrackingService.sync_delivery_tracking', delivery_service)
+        self.assertIn('PurchaseSupplierDeliveryTrackingService.build_delivery_pending_snapshot', delivery_service)
+        for marker in [
+            'class PurchaseSupplierDeliveryTrackingService:',
+            'async def sync_delivery_tracking',
+            'def build_delivery_pending_snapshot',
+            'MaterialInboundDetail.supplier_delivery_detail_id.in_(detail_ids)',
+            'PurchaseRequestService.refresh_purchase_request_flow_fields',
+        ]:
+            self.assertIn(marker, tracking_service)
+
+        for marker in [
+            'MaterialInboundDetail.supplier_delivery_detail_id.in_(detail_ids)',
+            'PurchaseSupplierDeliveryException.delivery_detail_id.in_(detail_ids)',
+            'PurchaseRequestService.refresh_purchase_request_flow_fields',
+        ]:
+            self.assertNotIn(marker, delivery_service)
+            self.assertIn(marker, tracking_service)
+
     async def test_quantity_service_calculates_remaining_after_supplier_and_direct_occupation(self):
         db = types.SimpleNamespace(
             execute=AsyncMock(
@@ -391,19 +418,19 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch(
-                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryDao.get_by_id',
+                'module_admin.service.purchase_supplier_delivery_tracking_service.PurchaseSupplierDeliveryDao.get_by_id',
                 AsyncMock(return_value=delivery),
             ),
             patch(
-                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryDetailDao.get_list_by_delivery_id',
+                'module_admin.service.purchase_supplier_delivery_tracking_service.PurchaseSupplierDeliveryDetailDao.get_list_by_delivery_id',
                 AsyncMock(return_value=[current_detail]),
             ),
             patch(
-                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryDetailDao.edit',
+                'module_admin.service.purchase_supplier_delivery_tracking_service.PurchaseSupplierDeliveryDetailDao.edit',
                 AsyncMock(),
             ) as edit_detail,
             patch(
-                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryDao.edit',
+                'module_admin.service.purchase_supplier_delivery_tracking_service.PurchaseSupplierDeliveryDao.edit',
                 AsyncMock(),
             ) as edit_delivery,
         ):
@@ -447,19 +474,19 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch(
-                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryDao.get_by_id',
+                'module_admin.service.purchase_supplier_delivery_tracking_service.PurchaseSupplierDeliveryDao.get_by_id',
                 AsyncMock(return_value=delivery),
             ),
             patch(
-                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryDetailDao.get_list_by_delivery_id',
+                'module_admin.service.purchase_supplier_delivery_tracking_service.PurchaseSupplierDeliveryDetailDao.get_list_by_delivery_id',
                 AsyncMock(return_value=[current_detail]),
             ),
             patch(
-                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryDetailDao.edit',
+                'module_admin.service.purchase_supplier_delivery_tracking_service.PurchaseSupplierDeliveryDetailDao.edit',
                 AsyncMock(),
             ),
             patch(
-                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryDao.edit',
+                'module_admin.service.purchase_supplier_delivery_tracking_service.PurchaseSupplierDeliveryDao.edit',
                 AsyncMock(),
             ),
             patch(
@@ -467,11 +494,11 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(),
             ) as sync_order_execution,
             patch(
-                'module_admin.service.purchase_supplier_delivery_service.PurchaseRequestService.sync_status_by_detail_services',
+                'module_admin.service.purchase_supplier_delivery_tracking_service.PurchaseRequestService.sync_status_by_detail_services',
                 AsyncMock(),
             ),
             patch(
-                'module_admin.service.purchase_supplier_delivery_service.PurchaseRequestService.refresh_purchase_request_flow_fields',
+                'module_admin.service.purchase_supplier_delivery_tracking_service.PurchaseRequestService.refresh_purchase_request_flow_fields',
                 AsyncMock(),
             ),
         ):
