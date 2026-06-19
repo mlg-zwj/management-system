@@ -166,10 +166,10 @@ import {
 import { appendSessionConversationLocalMessage } from "@/components/sessionConversationLocalMessages";
 import {
   createSessionConversation,
-  sessionConversationRoleContext,
   sessionConversationSessionPath,
 } from "@/components/sessionConversationNavigation";
 import { SessionConversationTimeline } from "@/components/SessionConversationTimeline";
+import { useSessionConversationRoleState } from "@/components/useSessionConversationRoleState";
 import {
   sessionConversationGeneratedWorkOrderAnchorKey,
   sessionConversationMoldZipAnchorKey,
@@ -198,7 +198,6 @@ import {
   ensureRoleResidentSession,
   getPartProcessingStatus,
   listEmbeddedSchedulingOrderParts,
-  ensureSupplierResidentSession,
   openProcurementApprovalDetail,
   parseProcurementDesignUpload,
   previewProductionCostSheet,
@@ -218,9 +217,6 @@ import { useLocalSettings } from "@/lib/useLocalSettings";
 import {
   isOutsourceConversationRole,
   isSchedulingConversationRole,
-  normalizeRoleResidentKey,
-  roleCapabilities,
-  roleWorkbenchForRole,
 } from "@/lib/roleProfiles";
 import { useSessionStore, type PendingSessionLaunch } from "@/stores/session";
 
@@ -259,7 +255,6 @@ export function SessionConversation({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messageStreamRef = useRef<HTMLDivElement | null>(null);
   const localMessageSeqRef = useRef(0);
-  const [supplierResidentState, setSupplierResidentState] = useState<Record<string, unknown> | null>(null);
   // 组件只维护输入和上传等临时状态；持久化会话状态从状态存储和
   // 后端事件快照读取。
   const settings = useLocalSettings();
@@ -272,50 +267,22 @@ export function SessionConversation({
   const setPendingLaunch = useSessionStore((state) => state.setPendingLaunch);
   const takePendingLaunch = useSessionStore((state) => state.takePendingLaunch);
   const takePendingConversationFocus = useSessionStore((state) => state.takePendingConversationFocus);
-  const roleResidentKey = useMemo(() => {
-    const activeRole = getRecord(sessionState?.activeRole);
-    return normalizeRoleResidentKey(
-      sessionState?.roleResidentKey ??
-        sessionState?.roleResident ??
-        sessionState?.roleContextKey ??
-        sessionState?.agent_profile ??
-        activeRole?.key,
-    );
-  }, [sessionState]);
-  const routeRoleResidentKey = useMemo(() => {
-    if (typeof window === "undefined") {
-      return "";
-    }
-    const params = new URLSearchParams(window.location.search);
-    return normalizeRoleResidentKey(params.get("roleResident") ?? params.get("aiRole") ?? params.get("roleKey"));
-  }, [sessionId]);
-  const effectiveRoleResidentKey = roleResidentKey || routeRoleResidentKey;
-  const effectiveSessionState = useMemo(
-    () => (supplierResidentState ? { ...(sessionState ?? {}), ...supplierResidentState } : sessionState),
-    [sessionState, supplierResidentState],
-  );
-  const capability = useMemo(() => roleCapabilities(effectiveRoleResidentKey), [effectiveRoleResidentKey]);
-  const effectiveRoleLabel = useMemo(() => {
-    return (
-      getString(effectiveSessionState?.roleResidentLabel) ??
-      getString(effectiveSessionState?.roleContextLabel) ??
-      getString((getRecord(effectiveSessionState?.roleProfile) ?? {}).label) ??
-      null
-    );
-  }, [effectiveSessionState]);
-  const roleWorkbench = useMemo(
-    () => roleWorkbenchForRole(effectiveRoleResidentKey, capability, effectiveRoleLabel),
-    [capability, effectiveRoleLabel, effectiveRoleResidentKey],
-  );
-  const conversationRoleContext = useMemo(
-    () =>
-      sessionConversationRoleContext({
-        roleLabel: effectiveRoleLabel,
-        roleResidentKey: effectiveRoleResidentKey,
-        sessionState: effectiveSessionState,
-      }),
-    [effectiveRoleLabel, effectiveRoleResidentKey, effectiveSessionState],
-  );
+  const appendSupplierSyncError = useCallback((message: ChatMessage) => {
+    setLocalMessages((current) => [...current, message]);
+  }, []);
+  const {
+    capability,
+    conversationRoleContext,
+    effectiveRoleLabel,
+    effectiveRoleResidentKey,
+    effectiveSessionState,
+    roleWorkbench,
+  } = useSessionConversationRoleState({
+    addSession,
+    appendSupplierSyncError,
+    sessionId,
+    sessionState,
+  });
   const designUploadEnabled = capability.designUpload;
   const moldZipUploadEnabled = capability.moldZipUpload === true;
   const outsourceConversationEnabled = isOutsourceConversationRole(effectiveRoleResidentKey);
@@ -440,46 +407,6 @@ export function SessionConversation({
       );
     });
   }
-
-  useEffect(() => {
-    let cancelled = false;
-    if (effectiveRoleResidentKey !== "supplier") {
-      setSupplierResidentState(null);
-      return () => {
-        cancelled = true;
-      };
-    }
-    void ensureSupplierResidentSession()
-      .then((session) => {
-        if (cancelled) {
-          return;
-        }
-        setSupplierResidentState(session.state);
-        addSession({
-          sessionId: session.session_id,
-          title: session.title ?? "供应商常驻会话",
-          roleResidentKey: "supplier",
-          conversationKind: "todo",
-        });
-      })
-      .catch((error: unknown) => {
-        if (cancelled) {
-          return;
-        }
-        setLocalMessages((current) => [
-          ...current,
-          {
-            id: `assistant:supplier-sync:${Date.now()}`,
-            role: "assistant",
-            content: error instanceof Error ? error.message : "供应商订单同步失败。",
-            meta: "供应商常驻会话",
-          },
-        ]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [addSession, effectiveRoleResidentKey, sessionId]);
 
   const messages = useMemo(() => {
     const eventMessages = buildEventMessages(events, settings, {

@@ -46,10 +46,13 @@ def test_session_conversation_uses_shared_role_profile_capabilities() -> None:
     conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8",
     )
+    role_state = (
+        FRONTEND_ROOT / "components" / "useSessionConversationRoleState.ts"
+    ).read_text(encoding="utf-8")
     role_profiles = (FRONTEND_ROOT / "lib" / "roleProfiles.ts").read_text(encoding="utf-8")
 
     assert 'from "@/lib/roleProfiles"' in conversation
-    assert "roleCapabilities(effectiveRoleResidentKey)" in conversation
+    assert "roleCapabilities(effectiveRoleResidentKey)" in role_state
     for marker in (
         "type RoleCapabilities =",
         "DEFAULT_ROLE_CAPABILITIES",
@@ -175,17 +178,17 @@ def test_session_conversation_navigation_owns_role_context_session_creation() ->
     conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8",
     )
+    role_state = (
+        FRONTEND_ROOT / "components" / "useSessionConversationRoleState.ts"
+    ).read_text(encoding="utf-8")
     navigation = (FRONTEND_ROOT / "components" / "sessionConversationNavigation.ts").read_text(
         encoding="utf-8",
     )
 
     assert "@/components/sessionConversationNavigation" in conversation
-    for marker in (
-        "createSessionConversation(",
-        "sessionConversationRoleContext(",
-        "sessionConversationSessionPath(",
-    ):
+    for marker in ("createSessionConversation(", "sessionConversationSessionPath("):
         assert marker in conversation
+    assert "sessionConversationRoleContext(" in role_state
     for marker in (
         "export function sessionConversationRoleContext(",
         "export function sessionConversationCreateOptions(",
@@ -205,6 +208,39 @@ def test_session_conversation_navigation_owns_role_context_session_creation() ->
         "roleContextTitle:",
         "roleContextKey: effectiveRoleResidentKey",
         "createSession(",
+    ):
+        assert marker not in conversation
+
+
+def test_session_conversation_role_state_is_owned_by_hook() -> None:
+    conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8",
+    )
+    role_state = (
+        FRONTEND_ROOT / "components" / "useSessionConversationRoleState.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/components/useSessionConversationRoleState" in conversation
+    assert "useSessionConversationRoleState({" in conversation
+    for marker in (
+        "supplierResidentState",
+        "routeRoleResidentKey",
+        "effectiveSessionState",
+        "roleWorkbenchForRole(",
+        "roleCapabilities(",
+        "sessionConversationRoleContext(",
+        "ensureSupplierResidentSession(",
+        "供应商订单同步失败。",
+    ):
+        assert marker in role_state
+    for marker in (
+        "const [supplierResidentState",
+        "const roleResidentKey",
+        "const routeRoleResidentKey",
+        "roleWorkbenchForRole(",
+        "roleCapabilities(",
+        "sessionConversationRoleContext(",
+        "ensureSupplierResidentSession(",
     ):
         assert marker not in conversation
 
