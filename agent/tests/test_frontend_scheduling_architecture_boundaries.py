@@ -328,6 +328,40 @@ def test_embedded_preplan_modal_state_is_owned_by_scheduling_module() -> None:
         assert marker not in modal_module
 
 
+def test_embedded_preplan_dialog_is_owned_by_scheduling_module() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    dialog = (
+        FRONTEND_SRC / "modules" / "scheduling" / "EmbeddedPreplanDialog.tsx"
+    ).read_text(encoding="utf-8")
+
+    assert "@/modules/scheduling/EmbeddedPreplanDialog" in session_conversation
+    assert "<EmbeddedPreplanDialog" in session_conversation
+    for marker in [
+        "className=\"embedded-preplan-dialog",
+        "<table className=\"embedded-preplan-table\">",
+        "预排产分析",
+    ]:
+        assert marker not in session_conversation
+        assert marker in dialog
+    for marker in [
+        "embeddedPreplanModal.stats.map",
+        "embeddedPreplanModal.sections.map",
+    ]:
+        assert marker not in session_conversation
+    for marker in [
+        "export function EmbeddedPreplanDialog(",
+        "import type { EmbeddedPreplanModalState",
+        "state.stats.map",
+        "state.sections.map",
+        "section.columns ?? []",
+        "section.rows ?? []",
+        "onClick={(event) => event.stopPropagation()}",
+    ]:
+        assert marker in dialog
+
+
 def test_embedded_outsource_choice_model_is_owned_by_scheduling_module() -> None:
     session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8"

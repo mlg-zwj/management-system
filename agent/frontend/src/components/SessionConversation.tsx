@@ -70,6 +70,7 @@ import {
   embeddedPreplanOpenDecision,
   type EmbeddedPreplanModalState,
 } from "@/modules/scheduling/embeddedPreplanModalModel";
+import { EmbeddedPreplanDialog } from "@/modules/scheduling/EmbeddedPreplanDialog";
 import {
   embeddedOutsourceChoicePrompt,
   embeddedOutsourceChoiceResult,
@@ -2163,80 +2164,10 @@ export function SessionConversation({
         />
       ) : null}
 
-      {embeddedPreplanModal ? (
-        <div className="embedded-preplan-dialog-backdrop" role="presentation" onClick={() => setEmbeddedPreplanModal(null)}>
-          <section
-            aria-modal="true"
-            className="embedded-preplan-dialog"
-            role="dialog"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <header className="embedded-preplan-dialog-header">
-              <div>
-                <span>预排产分析</span>
-                <h2>{embeddedPreplanModal.title}</h2>
-              </div>
-              <button aria-label="关闭" type="button" onClick={() => setEmbeddedPreplanModal(null)}>
-                ×
-              </button>
-            </header>
-            {embeddedPreplanModal.stats.length > 0 ? (
-              <div className="embedded-preplan-dialog-stats">
-                {embeddedPreplanModal.stats.map((stat, index) => (
-                  <div key={`${stat.label ?? index}`}>
-                    <span>{stat.label ?? ""}</span>
-                    <strong>{stat.value ?? "-"}</strong>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-            <div className="embedded-preplan-dialog-body">
-              {embeddedPreplanModal.sections.map((section, sectionIndex) => {
-                const columns = getRecordArray(section.columns);
-                const rows = getRecordArray(section.rows);
-                return (
-                  <section className="embedded-preplan-section" key={`${section.title ?? sectionIndex}`}>
-                    <div className="embedded-preplan-section-heading">
-                      <strong>{section.title ?? "明细"}</strong>
-                      <span>
-                        共 {section.total ?? rows.length} {section.unit ?? "条"}
-                        {section.truncated ? "，已截取展示" : ""}
-                      </span>
-                    </div>
-                    {rows.length > 0 && columns.length > 0 ? (
-                      <div className="embedded-preplan-table-wrap">
-                        <table className="embedded-preplan-table">
-                          <thead>
-                            <tr>
-                              {columns.map((column, columnIndex) => (
-                                <th key={getString(column.key) ?? getString(column.prop) ?? columnIndex}>
-                                  {getString(column.label) ?? getString(column.key) ?? getString(column.prop) ?? "-"}
-                                </th>
-                              ))}
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {rows.map((row, rowIndex) => (
-                              <tr key={rowIndex}>
-                                {columns.map((column, columnIndex) => {
-                                  const key = getString(column.key) ?? getString(column.prop) ?? "";
-                                  return <td key={`${key}-${columnIndex}`}>{String(row[key] ?? "-")}</td>;
-                                })}
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    ) : (
-                      <div className="embedded-preplan-empty">{section.emptyText ?? "暂无明细"}</div>
-                    )}
-                  </section>
-                );
-              })}
-            </div>
-          </section>
-        </div>
-      ) : null}
+      <EmbeddedPreplanDialog
+        state={embeddedPreplanModal}
+        onClose={() => setEmbeddedPreplanModal(null)}
+      />
 
       {!todoOnly ? (
         <form className="chat-input-bar" onSubmit={handleSubmit}>
