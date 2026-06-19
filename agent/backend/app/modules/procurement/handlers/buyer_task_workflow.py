@@ -10,7 +10,7 @@ from backend.app.config.settings import Settings, get_settings
 from backend.app.modules.procurement.adapters.buyer_intake_payloads import (
     _normalize_intake_payload,
 )
-from backend.app.modules.procurement.adapters.buyer_split_payloads import (
+from backend.app.modules.procurement.adapters.buyer_split_inquiry_groups import (
     DEFAULT_PRICED_REPLY_TIMEOUT_MINUTES,
 )
 from backend.app.modules.procurement.handlers import (

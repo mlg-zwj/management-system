@@ -15,7 +15,7 @@ from backend.app.modules.procurement.adapters.buyer_route_actions import (
     _projection_orders,
     _route_action_count,
 )
-from backend.app.modules.procurement.adapters.buyer_split_payloads import (
+from backend.app.modules.procurement.adapters.buyer_split_inquiry_groups import (
     _auto_route_results_from_split,
     _inquiry_groups_from_erp_split,
 )

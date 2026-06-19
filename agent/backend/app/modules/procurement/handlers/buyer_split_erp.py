@@ -7,6 +7,9 @@ from collections.abc import Callable
 from typing import Any
 
 from backend.app.config.settings import Settings
+from backend.app.modules.procurement.adapters.buyer_split_assignment_payloads import (
+    _erp_split_assignments,
+)
 from backend.app.modules.procurement.adapters.buyer_split_decision_rows import (
     _decision_row_request_id,
     _decision_rows_from_payload,
@@ -16,8 +19,7 @@ from backend.app.modules.procurement.adapters.buyer_split_decision_rows import (
     _matching_fallback_group,
     _task_request_id,
 )
-from backend.app.modules.procurement.adapters.buyer_split_payloads import (
-    _erp_split_assignments,
+from backend.app.modules.procurement.adapters.buyer_split_erp_details import (
     _erp_split_summary,
 )
 from backend.app.workflow.procurement.client import ProcurementApiError

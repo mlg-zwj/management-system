@@ -1,6 +1,6 @@
 """采购员任务 payload 兼容 facade。
 
-新代码应直接依赖 buyer_intake_payloads.py、buyer_split_payloads.py 或
+新代码应直接依赖 buyer_intake_payloads.py、buyer_split_* adapter 或
 buyer_payload_utils.py。本文件只保留旧私有名导入兼容，不承载新业务分支。
 """
 
@@ -25,6 +25,9 @@ from backend.app.modules.procurement.adapters.buyer_payload_utils import (
     _positive_int,
     _str_or_none,
 )
+from backend.app.modules.procurement.adapters.buyer_split_assignment_payloads import (
+    _erp_split_assignments,
+)
 from backend.app.modules.procurement.adapters.buyer_split_decision_rows import (
     _decision_row_request_id,
     _decision_rows_from_payload,
@@ -45,13 +48,16 @@ from backend.app.modules.procurement.adapters.buyer_split_erp_details import (
     _receive_site_from_group,
     _split_result_groups,
 )
-from backend.app.modules.procurement.adapters.buyer_split_payloads import (
+from backend.app.modules.procurement.adapters.buyer_split_inquiry_groups import (
     DEFAULT_PRICED_REPLY_TIMEOUT_MINUTES,
     _auto_route_results_from_split,
-    _erp_split_assignments,
     _inquiry_groups_from_erp_split,
-    _receive_sites_by_erp_group_key,
     _requested_group_for_erp_group,
+)
+from backend.app.modules.procurement.adapters.buyer_split_receive_sites import (
+    _receive_sites_by_erp_group_key,
+)
+from backend.app.modules.procurement.adapters.buyer_split_supplier_refs import (
     _supplier_ref_key,
     _supplier_refs_from_group,
     _suppliers_for_inquiry_group,

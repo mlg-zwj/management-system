@@ -4501,6 +4501,34 @@ def test_buyer_task_erp_split_payloads_are_owned_by_adapter() -> None:
         / "adapters"
         / "buyer_split_payloads.py"
     ).read_text(encoding="utf-8")
+    split_assignment_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_split_assignment_payloads.py"
+    ).read_text(encoding="utf-8")
+    split_receive_site_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_split_receive_sites.py"
+    ).read_text(encoding="utf-8")
+    split_supplier_refs_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_split_supplier_refs.py"
+    ).read_text(encoding="utf-8")
+    split_inquiry_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_split_inquiry_groups.py"
+    ).read_text(encoding="utf-8")
     split_detail_adapter = (
         BACKEND_APP
         / "modules"
@@ -4524,19 +4552,37 @@ def test_buyer_task_erp_split_payloads_are_owned_by_adapter() -> None:
     ).read_text(encoding="utf-8")
 
     assert "backend.app.modules.procurement.adapters.buyer_intake_payloads" in workflow
+    assert "backend.app.modules.procurement.adapters.buyer_split_inquiry_groups" in workflow
     assert "backend.app.modules.procurement.adapters.buyer_task_payload" not in workflow
     for marker in [
         "def _erp_split_assignments(",
         "def _receive_sites_by_erp_group_key(",
         "def _requested_group_for_erp_group(",
         "def _inquiry_groups_from_erp_split(",
+        "def _supplier_refs_from_group(",
+        "def _supplier_ref_key(",
+        "def _suppliers_for_inquiry_group(",
     ]:
         assert marker not in service
         assert marker not in intake_adapter
         assert marker not in facade
-        assert marker in split_adapter
+        assert marker not in split_adapter
         assert marker not in split_detail_adapter
         assert marker not in split_decision_adapter
+    assert "def _erp_split_assignments(" in split_assignment_adapter
+    assert "def _receive_sites_by_erp_group_key(" in split_receive_site_adapter
+    for marker in [
+        "def _requested_group_for_erp_group(",
+        "def _inquiry_groups_from_erp_split(",
+        "DEFAULT_PRICED_REPLY_TIMEOUT_MINUTES = 30",
+    ]:
+        assert marker in split_inquiry_adapter
+    for marker in [
+        "def _supplier_refs_from_group(",
+        "def _supplier_ref_key(",
+        "def _suppliers_for_inquiry_group(",
+    ]:
+        assert marker in split_supplier_refs_adapter
     for marker in [
         "def _erp_pending_details(",
         "def _erp_detail_group_key_map(",
@@ -4571,6 +4617,10 @@ def test_buyer_task_erp_split_payloads_are_owned_by_adapter() -> None:
         assert marker in split_decision_adapter
     assert "buyer_split_erp_details" in split_adapter
     assert "buyer_split_decision_rows" in split_adapter
+    assert "buyer_split_assignment_payloads" in split_adapter
+    assert "buyer_split_receive_sites" in split_adapter
+    assert "buyer_split_supplier_refs" in split_adapter
+    assert "buyer_split_inquiry_groups" in split_adapter
     for marker in [
         "def _default_split_groups(",
         "def _normalize_intake_payload(",
@@ -4588,6 +4638,10 @@ def test_buyer_task_erp_split_payloads_are_owned_by_adapter() -> None:
     ]:
         assert forbidden not in intake_adapter
         assert forbidden not in split_adapter
+        assert forbidden not in split_assignment_adapter
+        assert forbidden not in split_receive_site_adapter
+        assert forbidden not in split_supplier_refs_adapter
+        assert forbidden not in split_inquiry_adapter
         assert forbidden not in split_detail_adapter
         assert forbidden not in split_decision_adapter
         assert forbidden not in facade
