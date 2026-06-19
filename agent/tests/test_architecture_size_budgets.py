@@ -129,6 +129,7 @@ def test_controlled_big_files_do_not_exceed_current_growth_budget() -> None:
         "agent/backend/app/modules/procurement/adapters/buyer_receive_sites.py": 130,
         "agent/backend/app/modules/procurement/api_context.py": 173,
         "agent/backend/app/routers/sessions.py": 780,
+        "agent/backend/app/routers/session_role_queue.py": 80,
         "agent/backend/app/modules/procurement/handlers/role_queue_summary.py": 120,
         "agent/backend/app/routers/procurement_orders.py": 175,
         "agent/backend/app/routers/procurement_supplier_orders.py": 280,

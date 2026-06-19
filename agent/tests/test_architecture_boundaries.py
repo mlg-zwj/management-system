@@ -3446,21 +3446,26 @@ def test_buyer_order_routes_and_sessions_use_buyer_workflow() -> None:
     for marker in [
         "get_buyer_order_workflow",
         "BuyerOrderWorkflow",
-        "buyer_orders.list_purchase_orders(",
         "buyer_orders: Annotated[",
     ]:
         assert marker in sessions_router
+    role_queue_route_block = sessions_router.split('@router.get("/role-queue/{role_key}"', 1)[1].split(
+        '@router.get("/sidebar-summaries/{role_key}"',
+        1,
+    )[0]
     assert (
         "from backend.app.modules.approval.adapters.role_queue import "
         "resident_state_queue_items"
-    ) in sessions_router
+    ) not in sessions_router
     assert (
-        "from backend.app.modules.procurement.handlers import role_queue_summary"
+        "from backend.app.routers import session_role_queue"
         in sessions_router
     )
     assert "from backend.app.modules.procurement.adapters.role_queue import" not in sessions_router
-    assert "role_queue_summary.build_role_queue_summary(" in sessions_router
-    assert "resident_state_queue_items(" in sessions_router
+    assert "session_role_queue.resolve_role_queue_summary(" in role_queue_route_block
+    assert "role_queue_summary.build_role_queue_summary(" not in sessions_router
+    assert "resident_state_queue_items(" not in sessions_router
+    assert "buyer_orders.list_purchase_orders(" not in role_queue_route_block
     for marker in [
         "purchase_user_queue_items",
         "supplier_queue_items",
@@ -3475,6 +3480,9 @@ def test_buyer_order_routes_and_sessions_use_buyer_workflow() -> None:
 
     role_queue_handler = (
         BACKEND_APP / "modules" / "procurement" / "handlers" / "role_queue_summary.py"
+    ).read_text(encoding="utf-8")
+    role_queue_entry = (
+        BACKEND_APP / "routers" / "session_role_queue.py"
     ).read_text(encoding="utf-8")
     role_queue_facade = (
         BACKEND_APP / "modules" / "procurement" / "adapters" / "role_queue.py"
@@ -3497,6 +3505,11 @@ def test_buyer_order_routes_and_sessions_use_buyer_workflow() -> None:
     ).read_text(encoding="utf-8")
     assert "backend.app.modules.approval" not in role_queue_handler
     assert "backend.app.dependencies" not in role_queue_handler
+    assert "backend.app.modules.approval.adapters.role_queue" in role_queue_entry
+    assert "role_access as session_role_access" in role_queue_entry
+    assert "role_queue_summary.build_role_queue_summary(" in role_queue_entry
+    assert "resident_state_queue_items(" in role_queue_entry
+    assert "buyer_orders.list_purchase_orders" in role_queue_entry
     assert "adapters.role_queue import" not in role_queue_handler
     assert "adapters.buyer_role_queue" in role_queue_handler
     assert "adapters.supplier_role_queue" in role_queue_handler

@@ -30,14 +30,13 @@ from backend.app.erp_identity import (
     role_resident_title,
 )
 from backend.app.events.schemas import StandardEvent
-from backend.app.modules.approval.adapters.role_queue import resident_state_queue_items
-from backend.app.modules.procurement.handlers import role_queue_summary, role_resident_sync
+from backend.app.modules.procurement.handlers import role_resident_sync
 from backend.app.modules.procurement.handlers.buyer_order_workflow import BuyerOrderWorkflow
 from backend.app.modules.procurement.handlers.supplier_order_query import SupplierOrderQuery
 from backend.app.platform.sessions import role_access as session_role_access
 from backend.app.platform.sessions import sidebar as session_sidebar
-from backend.app.platform.tasks.role_queue import RoleQueueTaskItem
 from backend.app.platform.tasks.service import AgentTaskService
+from backend.app.routers import session_role_queue
 from backend.app.services import (
     AuditLogWriter,
     EventStore,
@@ -106,7 +105,7 @@ class SidebarSessionSummaryResponse(BaseModel):
     updatedAt: str | None = None
 
 
-def _role_queue_response_item(item: RoleQueueTaskItem) -> RoleQueueItem:
+def _role_queue_response_item(item: Any) -> RoleQueueItem:
     return RoleQueueItem(
         id=item.id,
         kind=item.kind,
@@ -415,36 +414,11 @@ async def get_role_queue_summary(
     current_user: Annotated[AuthUser | None, Depends(get_current_auth_user_optional)],
     erp_user: Annotated[ErpUserContext | None, Depends(get_current_erp_user_optional)],
 ) -> RoleQueueSummaryResponse:
-    requested = role_key.strip().lower()
-    profile = role_resident_profile(requested)
-    normalized = profile.key if profile is not None else requested
-    if not normalized:
-        raise HTTPException(status_code=400, detail="roleKey 不能为空。")
-
-    if normalized == "supplier":
-        if not _is_supplier_actor(current_user, erp_user):
-            raise HTTPException(status_code=403, detail="当前身份不能查看供应商待办。")
-    elif not _can_open_role_resident(normalized, current_user, erp_user):
-        raise HTTPException(status_code=403, detail="当前 ERP 身份不能查看该角色待办。")
-
-    resident_items: list[RoleQueueTaskItem] = []
-    if normalized == "purchase_manager":
-        snapshot = await session_state.find_role_resident_session(normalized)
-        if snapshot is not None:
-            resident_items.extend(resident_state_queue_items(normalized, snapshot.state))
-    elif normalized not in {"purchase_user", "supplier"}:
-        snapshot = await session_state.find_role_resident_session(normalized)
-        if snapshot is not None:
-            resident_items.extend(resident_state_queue_items(normalized, snapshot.state))
-
-    label = profile.label if profile is not None else normalized
-    summary = await role_queue_summary.build_role_queue_summary(
-        role_key=normalized,
-        label=label,
-        initial_items=resident_items,
-        find_role_resident_session=session_state.find_role_resident_session,
-        list_purchase_orders=buyer_orders.list_purchase_orders,
+    summary = await session_role_queue.resolve_role_queue_summary(
+        role_key=role_key,
+        session_state=session_state,
         supplier_order_query=supplier_order_query,
+        buyer_orders=buyer_orders,
         agent_tasks=agent_tasks,
         current_user=current_user,
         erp_user=erp_user,

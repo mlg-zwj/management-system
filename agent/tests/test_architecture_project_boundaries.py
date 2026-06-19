@@ -399,6 +399,31 @@ def test_sessions_router_delegates_sidebar_projection_to_platform_module() -> No
         assert marker in sidebar, marker
 
 
+def test_sessions_router_delegates_role_queue_entry_to_domain_handler() -> None:
+    sessions_router = (BACKEND_APP / "routers" / "sessions.py").read_text(
+        encoding="utf-8"
+    )
+    role_queue_route_block = sessions_router.split('@router.get("/role-queue/{role_key}"', 1)[1].split(
+        '@router.get("/sidebar-summaries/{role_key}"',
+        1,
+    )[0]
+    handler = (
+        BACKEND_APP / "routers" / "session_role_queue.py"
+    ).read_text(encoding="utf-8")
+
+    assert "session_role_queue.resolve_role_queue_summary(" in role_queue_route_block
+    for marker in (
+        "resident_state_queue_items(",
+        "role_queue_summary.build_role_queue_summary(",
+        "session_role_access.can_open_role_resident(",
+        "session_role_access.is_supplier_actor(",
+    ):
+        assert marker not in role_queue_route_block
+        assert marker in handler
+    assert "backend.app.platform.tasks.role_queue" not in sessions_router
+    assert "backend.app.platform.tasks.role_queue" in handler
+
+
 def test_sessions_router_delegates_role_access_to_platform_module() -> None:
     sessions_router = (BACKEND_APP / "routers" / "sessions.py").read_text(
         encoding="utf-8"
