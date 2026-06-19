@@ -136,6 +136,24 @@ def should_rerun_outsource_query(
     ) is not None
 
 
+def should_rerun_outsource_query_for_snapshot(
+    snapshot: Any,
+    content: str,
+    *,
+    history_reader: Callable[[Any], Sequence[dict[str, Any]]],
+    is_repeat_request: Callable[[str], bool],
+    classify_query: Callable[[str], str],
+) -> bool:
+    state = snapshot.state if isinstance(getattr(snapshot, "state", None), dict) else {}
+    return should_rerun_outsource_query(
+        state,
+        history_reader(snapshot),
+        content,
+        is_repeat_request=is_repeat_request,
+        classify_query=classify_query,
+    )
+
+
 def resolve_outsource_repeat_question(
     state: dict[str, Any],
     history: Sequence[dict[str, Any]],
@@ -159,6 +177,24 @@ def resolve_outsource_repeat_question(
     return "查全部委外项目"
 
 
+def resolve_outsource_repeat_question_for_snapshot(
+    snapshot: Any,
+    content: str,
+    *,
+    history_reader: Callable[[Any], Sequence[dict[str, Any]]],
+    is_repeat_request: Callable[[str], bool],
+    classify_query: Callable[[str], str],
+) -> str:
+    state = snapshot.state if isinstance(getattr(snapshot, "state", None), dict) else {}
+    return resolve_outsource_repeat_question(
+        state,
+        history_reader(snapshot),
+        content,
+        is_repeat_request=is_repeat_request,
+        classify_query=classify_query,
+    )
+
+
 def last_user_outsource_query(
     history: Sequence[dict[str, Any]],
     *,
@@ -174,6 +210,20 @@ def last_user_outsource_query(
         if classify_query(text) == "query":
             return text
     return None
+
+
+def last_user_outsource_query_for_snapshot(
+    snapshot: Any,
+    *,
+    history_reader: Callable[[Any], Sequence[dict[str, Any]]],
+    is_repeat_request: Callable[[str], bool],
+    classify_query: Callable[[str], str],
+) -> str | None:
+    return last_user_outsource_query(
+        history_reader(snapshot),
+        is_repeat_request=is_repeat_request,
+        classify_query=classify_query,
+    )
 
 
 def _list_dicts(value: Any) -> list[dict[str, Any]]:

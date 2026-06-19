@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from backend.app.modules.outsource.adapters import query_intent
 
 
@@ -69,3 +71,43 @@ def test_last_user_outsource_query_ignores_repeat_and_non_query_messages() -> No
     )
 
     assert question == "查看委外项目"
+
+
+def test_snapshot_repeat_helpers_read_state_and_history() -> None:
+    snapshot = SimpleNamespace(
+        state={"outsource_query_context": {"question": "查看 E26-0001 委外项目"}},
+        messages=[
+            {"role": "user", "content": "查看委外项目"},
+            {"role": "user", "content": "继续"},
+        ],
+    )
+
+    assert (
+        query_intent.should_rerun_outsource_query_for_snapshot(
+            snapshot,
+            "继续",
+            history_reader=lambda item: item.messages,
+            is_repeat_request=_is_repeat,
+            classify_query=_classify,
+        )
+        is True
+    )
+    assert (
+        query_intent.resolve_outsource_repeat_question_for_snapshot(
+            snapshot,
+            "继续",
+            history_reader=lambda item: item.messages,
+            is_repeat_request=_is_repeat,
+            classify_query=_classify,
+        )
+        == "查看 E26-0001 委外项目"
+    )
+    assert (
+        query_intent.last_user_outsource_query_for_snapshot(
+            snapshot,
+            history_reader=lambda item: item.messages,
+            is_repeat_request=_is_repeat,
+            classify_query=_classify,
+        )
+        == "查看委外项目"
+    )

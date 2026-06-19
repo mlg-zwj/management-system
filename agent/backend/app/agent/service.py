@@ -513,7 +513,15 @@ class AgentService:
             has_procurement_intent=procurement_query_intent.has_procurement_intent,
             chat_with_llm=self._chat_with_llm,
             is_outsource_query_repeat_request=is_outsource_query_repeat_request,
-            resolve_outsource_repeat_question=self._resolve_outsource_repeat_question,
+            resolve_outsource_repeat_question=lambda snapshot, content: (
+                outsource_query_intent.resolve_outsource_repeat_question_for_snapshot(
+                    snapshot,
+                    content,
+                    history_reader=session_runtime.conversation_history,
+                    is_repeat_request=is_outsource_query_repeat_request,
+                    classify_query=classify_outsource_l1,
+                )
+            ),
         )
 
     def _message_preflight_dependencies(
@@ -541,8 +549,24 @@ class AgentService:
             scheduling_filters_from_text=scheduling_query_intent.scheduling_filters_from_text,
             scheduling_extract_part_no=scheduling_query_intent.extract_scheduling_part_no,
             route_outsource_manager_message=route_outsource_manager_message,
-            should_rerun_outsource_query=self._should_rerun_outsource_query,
-            resolve_outsource_repeat_question=self._resolve_outsource_repeat_question,
+            should_rerun_outsource_query=lambda snapshot, content: (
+                outsource_query_intent.should_rerun_outsource_query_for_snapshot(
+                    snapshot,
+                    content,
+                    history_reader=session_runtime.conversation_history,
+                    is_repeat_request=is_outsource_query_repeat_request,
+                    classify_query=classify_outsource_l1,
+                )
+            ),
+            resolve_outsource_repeat_question=lambda snapshot, content: (
+                outsource_query_intent.resolve_outsource_repeat_question_for_snapshot(
+                    snapshot,
+                    content,
+                    history_reader=session_runtime.conversation_history,
+                    is_repeat_request=is_outsource_query_repeat_request,
+                    classify_query=classify_outsource_l1,
+                )
+            ),
             query_outsource_status=self._query_outsource_status,
             chat_with_llm=self._chat_with_llm,
             extract_outsource_query=outsource_query_intent.extract_outsource_query,
@@ -913,31 +937,6 @@ class AgentService:
             payload=payload,
             active_role_key=active_role_key,
             deps=self._procurement_conversation_action_dependencies(),
-        )
-
-    def _should_rerun_outsource_query(self, snapshot: SessionSnapshot, content: str) -> bool:
-        return outsource_query_intent.should_rerun_outsource_query(
-            snapshot.state,
-            self._conversation_history(snapshot),
-            content,
-            is_repeat_request=is_outsource_query_repeat_request,
-            classify_query=classify_outsource_l1,
-        )
-
-    def _resolve_outsource_repeat_question(self, snapshot: SessionSnapshot, content: str) -> str:
-        return outsource_query_intent.resolve_outsource_repeat_question(
-            snapshot.state,
-            self._conversation_history(snapshot),
-            content,
-            is_repeat_request=is_outsource_query_repeat_request,
-            classify_query=classify_outsource_l1,
-        )
-
-    def _last_user_outsource_query(self, snapshot: SessionSnapshot) -> str | None:
-        return outsource_query_intent.last_user_outsource_query(
-            self._conversation_history(snapshot),
-            is_repeat_request=is_outsource_query_repeat_request,
-            classify_query=classify_outsource_l1,
         )
 
     async def _route_skill_with_llm(

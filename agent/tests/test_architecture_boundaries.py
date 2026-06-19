@@ -6146,6 +6146,11 @@ def test_agent_service_outsource_query_intent_uses_adapter() -> None:
     assert "query_intent as outsource_query_intent" in service
     assert service.count("outsource_query_intent.") >= 5
     assert "def _extract_outsource_query(" not in service
+    assert "def _should_rerun_outsource_query(" not in service
+    assert "def _resolve_outsource_repeat_question(" not in service
+    assert "def _last_user_outsource_query(" not in service
+    assert "outsource_query_intent.should_rerun_outsource_query_for_snapshot(" in service
+    assert "outsource_query_intent.resolve_outsource_repeat_question_for_snapshot(" in service
     assert "query_intent.outsource_query_context_patch(content, result)" in handler
     assert "query_intent.extract_outsource_query(content)" in handler
     for marker in [
@@ -6163,8 +6168,11 @@ def test_agent_service_outsource_query_intent_uses_adapter() -> None:
         "def extract_outsource_query(",
         "def outsource_query_context_patch(",
         "def should_rerun_outsource_query(",
+        "def should_rerun_outsource_query_for_snapshot(",
         "def resolve_outsource_repeat_question(",
+        "def resolve_outsource_repeat_question_for_snapshot(",
         "def last_user_outsource_query(",
+        "def last_user_outsource_query_for_snapshot(",
     ]:
         assert marker in adapter
 
