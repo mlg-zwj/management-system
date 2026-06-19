@@ -34,12 +34,18 @@ class ProcurementAgentActionStaticTestCase(unittest.TestCase):
         buyer = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_buyer_action_service.py'
         ).read_text(encoding='utf-8')
+        supplier = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_supplier_action_service.py'
+        ).read_text(encoding='utf-8')
         support = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_action_support_service.py'
         ).read_text(encoding='utf-8')
-        combined = '\n'.join([service, buyer, support])
+        combined = '\n'.join([service, buyer, supplier, support])
 
         self.assertIn('ProcurementAgentBuyerActionService.dispatch_quote', service)
+        self.assertIn('ProcurementAgentSupplierActionService.supplier_reply', service)
+        self.assertIn('ProcurementAgentSupplierActionService.supplier_exception', service)
+        self.assertIn('ProcurementAgentSupplierActionService.followup_status', service)
         self.assertIn('ProcurementAgentActionSupportService', service)
         self.assertIn('PurchaseSupplierAiDispatch', support)
         self.assertIn('PurchaseSupplierAiMessage', support)
@@ -48,8 +54,11 @@ class ProcurementAgentActionStaticTestCase(unittest.TestCase):
         self.assertIn('partner_id', support)
         self.assertIn('PurchaseDecisionService.confirm_group_decision_services', buyer)
         self.assertIn('PurchaseDecisionService.create_purchase_order_from_group_services', buyer)
-        self.assertIn('PurchaseSupplierDeliveryService.accept_supplier_order_services', service)
-        self.assertIn('PurchaseSupplierDeliveryService.reject_supplier_order_services', service)
+        self.assertIn('PurchaseSupplierDeliveryService.accept_supplier_order_services', supplier)
+        self.assertIn('PurchaseSupplierDeliveryService.reject_supplier_order_services', supplier)
+        self.assertNotIn('PurchaseSupplierDeliveryService.accept_supplier_order_services', service)
+        self.assertNotIn('PurchaseSupplierDeliveryService.reject_supplier_order_services', service)
+        self.assertNotIn('ProcurementAgentCallbackService.handle_callback', service)
         self.assertIn('ProcurementAgentCallbackService.handle_callback', combined)
         self.assertIn("'quote_submit'", combined)
         self.assertIn("'accept_order'", combined)
@@ -116,6 +125,47 @@ class ProcurementAgentActionStaticTestCase(unittest.TestCase):
             self.assertNotIn(marker, service)
             self.assertIn(marker, support)
 
+    def test_supplier_action_logic_is_owned_by_supplier_service(self):
+        service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_action_service.py'
+        ).read_text(encoding='utf-8')
+        supplier = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_supplier_action_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'class ProcurementAgentSupplierActionService',
+            'async def supplier_reply',
+            'async def supplier_exception',
+            'async def followup_status',
+            'async def _create_supplier_delivery_exception_from_payload',
+            'async def _record_supplier_quote',
+            'def _quote_reply_payload_with_erp_delivery',
+            'async def _record_supplier_order_reply',
+            'async def _order_reply_payload_with_erp_delivery',
+            'async def _erp_order_delivery_text',
+            'def _payload_delivery_text',
+            'def _remove_delivery_fields',
+            'async def _record_supplier_shipment',
+            'def _delivery_model_from_supplier_reply',
+            'PurchaseSupplierDeliveryService.add_delivery_services',
+            'PurchaseSupplierDeliveryExceptionDao.add',
+        ]:
+            self.assertIn(marker, supplier)
+
+        for marker in [
+            'supplier_order_shipped',
+            'delivery_exception.created',
+            'message_center.warehouse_delivery_notice',
+            'PurchaseSupplierDeliveryService.add_delivery_services',
+            'PurchaseSupplierDeliveryExceptionDao.add',
+            'PurchaseSupplierDeliveryDao.get_by_id',
+            'PurchaseSupplierDeliveryDetailDao.get_by_id',
+            "default_event_type='followup_event'",
+        ]:
+            self.assertNotIn(marker, service)
+            self.assertIn(marker, supplier)
+
     def test_action_payload_helpers_are_split_from_service(self):
         service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_action_service.py'
@@ -152,6 +202,9 @@ class ProcurementAgentActionStaticTestCase(unittest.TestCase):
         service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_action_service.py'
         ).read_text(encoding='utf-8')
+        supplier = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_supplier_action_service.py'
+        ).read_text(encoding='utf-8')
         payloads = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_supplier_delivery_payloads.py'
         ).read_text(encoding='utf-8')
@@ -168,10 +221,14 @@ class ProcurementAgentActionStaticTestCase(unittest.TestCase):
             'PurchaseSupplierDeliveryModel(',
         ]:
             self.assertNotIn(forbidden, service)
+            self.assertNotIn(forbidden, supplier)
             self.assertIn(forbidden, payloads)
-        self.assertIn('procurement_agent_supplier_delivery_payloads.payload_delivery_text', service)
-        self.assertIn('procurement_agent_supplier_delivery_payloads.remove_delivery_fields', service)
-        self.assertIn('procurement_agent_supplier_delivery_payloads.delivery_model_from_supplier_reply', service)
+        self.assertIn('ProcurementAgentSupplierActionService._payload_delivery_text', service)
+        self.assertIn('ProcurementAgentSupplierActionService._remove_delivery_fields', service)
+        self.assertIn('ProcurementAgentSupplierActionService._delivery_model_from_supplier_reply', service)
+        self.assertIn('procurement_agent_supplier_delivery_payloads.payload_delivery_text', supplier)
+        self.assertIn('procurement_agent_supplier_delivery_payloads.remove_delivery_fields', supplier)
+        self.assertIn('procurement_agent_supplier_delivery_payloads.delivery_model_from_supplier_reply', supplier)
 
 
 if __name__ == '__main__':

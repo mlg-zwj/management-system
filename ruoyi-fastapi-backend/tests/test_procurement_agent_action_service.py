@@ -49,6 +49,7 @@ sys.modules['pydantic_validation_decorator'] = pydantic_validation_stub
 
 from module_admin.service.procurement_agent_action_service import ProcurementAgentActionService
 from module_admin.service.procurement_agent_buyer_action_service import ProcurementAgentBuyerActionService
+from module_admin.service.procurement_agent_supplier_action_service import ProcurementAgentSupplierActionService
 from module_admin.service import procurement_agent_supplier_delivery_payloads
 from module_admin.entity.vo.purchase_decision_vo import PurchaseDecisionRoutePreviewModel
 
@@ -82,6 +83,25 @@ class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result['actionName'], 'dispatch_quote')
         dispatch_quote.assert_awaited_once()
+
+    async def test_action_facade_delegates_supplier_actions(self):
+        current_user = SimpleNamespace(
+            roles=['supplier'],
+            user=SimpleNamespace(user_id=9, nick_name='供应商用户', user_name='supplier', admin=False, partner_id=88, role=[]),
+        )
+        with patch.object(
+            ProcurementAgentSupplierActionService,
+            'supplier_reply',
+            AsyncMock(return_value={'actionName': 'supplier_reply'}),
+        ) as supplier_reply:
+            result = await ProcurementAgentActionService.supplier_reply(
+                SimpleNamespace(),
+                payload={'dispatchId': 601},
+                current_user=current_user,
+            )
+
+        self.assertEqual(result['actionName'], 'supplier_reply')
+        supplier_reply.assert_awaited_once()
 
     async def test_dispatch_quote_auto_routes_priced_split_group_to_acceptance(self):
         current_user = SimpleNamespace(
@@ -398,25 +418,25 @@ class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         created_exception = SimpleNamespace(id=7001)
 
         with (
-            patch.object(ProcurementAgentActionService, '_assert_supplier_payload_scope', AsyncMock()),
+            patch.object(ProcurementAgentSupplierActionService, '_assert_supplier_payload_scope', AsyncMock()),
             patch(
-                'module_admin.service.procurement_agent_action_service.ProcurementAgentCallbackService.handle_callback',
+                'module_admin.service.procurement_agent_supplier_action_service.ProcurementAgentCallbackService.handle_callback',
                 AsyncMock(return_value={'updated': ['dispatch.followup_exception']}),
             ),
             patch(
-                'module_admin.service.procurement_agent_action_service.PurchaseSupplierDeliveryDao.get_by_id',
+                'module_admin.service.procurement_agent_supplier_action_service.PurchaseSupplierDeliveryDao.get_by_id',
                 AsyncMock(return_value=delivery),
             ),
             patch(
-                'module_admin.service.procurement_agent_action_service.PurchaseSupplierDeliveryDetailDao.get_by_id',
+                'module_admin.service.procurement_agent_supplier_action_service.PurchaseSupplierDeliveryDetailDao.get_by_id',
                 AsyncMock(return_value=delivery_detail),
             ),
             patch(
-                'module_admin.service.procurement_agent_action_service.PurchaseSupplierDeliveryExceptionDao.add',
+                'module_admin.service.procurement_agent_supplier_action_service.PurchaseSupplierDeliveryExceptionDao.add',
                 AsyncMock(return_value=created_exception),
             ) as add_exception,
         ):
-            result = await ProcurementAgentActionService.supplier_exception(
+            result = await ProcurementAgentSupplierActionService.supplier_exception(
                 db,
                 payload=payload,
                 current_user=current_user,
@@ -479,19 +499,19 @@ class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         created_delivery = SimpleNamespace(id=31, delivery_no='PSD202606100001')
 
         with (
-            patch.object(ProcurementAgentActionService, '_duplicate_result', AsyncMock(return_value=None)),
+            patch.object(ProcurementAgentSupplierActionService, '_duplicate_result', AsyncMock(return_value=None)),
             patch.object(
-                ProcurementAgentActionService,
+                ProcurementAgentSupplierActionService,
                 '_resolve_dispatch_for_supplier',
                 AsyncMock(return_value=dispatch),
             ),
             patch(
-                'module_admin.service.procurement_agent_action_service.PurchaseSupplierDeliveryService.add_delivery_services',
+                'module_admin.service.procurement_agent_supplier_action_service.PurchaseSupplierDeliveryService.add_delivery_services',
                 AsyncMock(return_value=created_delivery),
             ) as add_delivery,
-            patch.object(ProcurementAgentActionService, '_add_message', AsyncMock()) as add_message,
+            patch.object(ProcurementAgentSupplierActionService, '_add_message', AsyncMock()) as add_message,
         ):
-            result = await ProcurementAgentActionService.supplier_reply(
+            result = await ProcurementAgentSupplierActionService.supplier_reply(
                 db,
                 payload=payload,
                 current_user=current_user,
