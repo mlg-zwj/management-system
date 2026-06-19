@@ -151,6 +151,7 @@ import {
 import { SessionRoleContextBar, SessionTodoNotices } from "@/components/SessionConversationChrome";
 import { SessionConversationComposer } from "@/components/SessionConversationComposer";
 import { useSessionConversationFocus } from "@/components/useSessionConversationFocus";
+import { useSessionConversationPendingPrompts } from "@/components/useSessionConversationPendingPrompts";
 import {
   agentNotificationMessageId,
   notificationToUiActions,
@@ -179,11 +180,7 @@ import {
   getRecordArray,
   getString,
   isMissingSessionError,
-  readStoredMoldOutsourcePrompt,
-  readStoredPartProcessingPrompt,
   replaceSessionIdInCurrentUrl,
-  writeStoredMoldOutsourcePrompt,
-  writeStoredPartProcessingPrompt,
 } from "@/components/sessionConversationModel";
 import {
   useAgentNotifications,
@@ -251,15 +248,11 @@ export function SessionConversation({
   const [submittingInteractionKey, setSubmittingInteractionKey] = useState<string | null>(null);
   const [submittedInteractionKeys, setSubmittedInteractionKeys] = useState<Set<string>>(() => new Set());
   const [embeddedPreplanModal, setEmbeddedPreplanModal] = useState<EmbeddedPreplanModalState | null>(null);
-  const [, setPendingMoldOutsourcePrompt] = useState(false);
-  const [, setPendingPartProcessingPartNo] = useState<string | null>(null);
   const [procurementSuppliers, setProcurementSuppliers] = useState<ProcurementSupplier[]>([]);
   const [approvalBootstrapReady, setApprovalBootstrapReady] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messageStreamRef = useRef<HTMLDivElement | null>(null);
   const localMessageSeqRef = useRef(0);
-  const pendingMoldOutsourcePromptRef = useRef(false);
-  const pendingPartProcessingPartNoRef = useRef<string | null>(null);
   const [supplierResidentState, setSupplierResidentState] = useState<Record<string, unknown> | null>(null);
   // 组件只维护输入和上传等临时状态；持久化会话状态从状态存储和
   // 后端事件快照读取。
@@ -421,18 +414,12 @@ export function SessionConversation({
     () => currentApprovalInbox(effectiveSessionState, approvalProfile),
     [approvalProfile, effectiveSessionState],
   );
-  function setPendingMoldOutsourcePromptValue(next: boolean) {
-    pendingMoldOutsourcePromptRef.current = next;
-    writeStoredMoldOutsourcePrompt(sessionId, next);
-    setPendingMoldOutsourcePrompt(next);
-  }
-
-  function setPendingPartProcessingPartNoValue(next: string | null) {
-    const normalized = next?.trim().toUpperCase() || null;
-    pendingPartProcessingPartNoRef.current = normalized;
-    writeStoredPartProcessingPrompt(sessionId, normalized);
-    setPendingPartProcessingPartNo(normalized);
-  }
+  const {
+    getPendingMoldOutsourcePrompt,
+    getPendingPartProcessingPartNo,
+    setPendingMoldOutsourcePromptValue,
+    setPendingPartProcessingPartNoValue,
+  } = useSessionConversationPendingPrompts(sessionId);
 
   const latestEventSeq = useMemo(
     () => events.reduce((maxSeq, event) => Math.max(maxSeq, event.seq), 0),
@@ -1015,10 +1002,8 @@ export function SessionConversation({
       procurementExceptionReportEnabled,
       outsourceConversationEnabled,
       messages: messagesRef.current,
-      pendingMoldOutsourcePrompt:
-        pendingMoldOutsourcePromptRef.current || readStoredMoldOutsourcePrompt(sessionId),
-      pendingPartProcessingPartNo:
-        pendingPartProcessingPartNoRef.current ?? readStoredPartProcessingPrompt(sessionId),
+      pendingMoldOutsourcePrompt: getPendingMoldOutsourcePrompt(),
+      pendingPartProcessingPartNo: getPendingPartProcessingPartNo(),
     });
 
     if (inputRoute.kind === "empty") {
@@ -1206,15 +1191,6 @@ export function SessionConversation({
   }, [approvalBootstrapEnabled, effectiveRoleResidentKey, sessionId]);
 
   useEffect(() => {
-    const storedPending = readStoredMoldOutsourcePrompt(sessionId);
-    pendingMoldOutsourcePromptRef.current = storedPending;
-    setPendingMoldOutsourcePrompt(storedPending);
-    const storedPartProcessingPartNo = readStoredPartProcessingPrompt(sessionId);
-    pendingPartProcessingPartNoRef.current = storedPartProcessingPartNo;
-    setPendingPartProcessingPartNo(storedPartProcessingPartNo);
-  }, [sessionId]);
-
-  useEffect(() => {
     if (!capability.buyerTasks) {
       setProcurementSuppliers([]);
       return;
@@ -1275,8 +1251,7 @@ export function SessionConversation({
       schedulingInlineToolsEnabled,
       workOrderGenerationEnabled,
       messages: messagesRef.current,
-      pendingMoldOutsourcePrompt:
-        pendingMoldOutsourcePromptRef.current || readStoredMoldOutsourcePrompt(sessionId),
+      pendingMoldOutsourcePrompt: getPendingMoldOutsourcePrompt(),
     });
     if (submitRoute.kind === "empty") {
       return;

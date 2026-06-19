@@ -271,6 +271,41 @@ def test_session_conversation_focus_is_owned_by_focus_hook() -> None:
         assert marker not in conversation
 
 
+def test_session_conversation_pending_prompts_are_owned_by_hook() -> None:
+    conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8",
+    )
+    pending_prompts = (
+        FRONTEND_ROOT / "components" / "useSessionConversationPendingPrompts.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/components/useSessionConversationPendingPrompts" in conversation
+    assert "useSessionConversationPendingPrompts(sessionId)" in conversation
+    for marker in (
+        "export function useSessionConversationPendingPrompts(",
+        "pendingMoldOutsourcePromptRef",
+        "pendingPartProcessingPartNoRef",
+        "writeStoredMoldOutsourcePrompt(sessionId, next)",
+        "writeStoredPartProcessingPrompt(sessionId, normalized)",
+        "readStoredMoldOutsourcePrompt(sessionId)",
+        "readStoredPartProcessingPrompt(sessionId)",
+        "getPendingMoldOutsourcePrompt",
+        "getPendingPartProcessingPartNo",
+    ):
+        assert marker in pending_prompts
+    for marker in (
+        "pendingMoldOutsourcePromptRef",
+        "pendingPartProcessingPartNoRef",
+        "readStoredMoldOutsourcePrompt",
+        "readStoredPartProcessingPrompt",
+        "writeStoredMoldOutsourcePrompt",
+        "writeStoredPartProcessingPrompt",
+    ):
+        assert marker not in conversation
+    assert "pendingMoldOutsourcePrompt: getPendingMoldOutsourcePrompt()" in conversation
+    assert "pendingPartProcessingPartNo: getPendingPartProcessingPartNo()" in conversation
+
+
 def test_procurement_session_event_projection_is_shared_by_todo_and_session_pages() -> None:
     todo_page = (FRONTEND_ROOT / "app" / "todo" / "page.tsx").read_text(encoding="utf-8")
     session_page = (
