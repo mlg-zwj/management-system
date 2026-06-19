@@ -233,6 +233,58 @@ def test_embedded_preplan_formal_schedule_decision_is_owned_by_scheduling_module
         assert marker not in formal_schedule_module
 
 
+def test_embedded_preplan_modal_state_is_owned_by_scheduling_module() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    modal_module = (
+        FRONTEND_SRC / "modules" / "scheduling" / "embeddedPreplanModalModel.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/modules/scheduling/embeddedPreplanModalModel" in session_conversation
+    wrapper_block = session_conversation.split("function openEmbeddedPreplanModal", 1)[1].split(
+        "function resolveStandardInteractionRequest",
+        1,
+    )[0]
+    assert "embeddedPreplanOpenDecision(submission.value, values)" in wrapper_block
+    assert "openEmbeddedOutsourceChoiceCard(values)" in wrapper_block
+    assert "openFormalScheduleFromEmbeddedPreplan(values)" in wrapper_block
+    assert "setEmbeddedPreplanModal(decision.state)" in wrapper_block
+
+    for marker in [
+        "getRecord(values.timelineSection)",
+        "getRecord(values.outsourceSection)",
+        "getRecord(values.operationSection)",
+        "supplierSection",
+        "fallbackTitle",
+        "本次预排没有委外工序或额外委外建议",
+    ]:
+        assert marker not in wrapper_block
+        assert marker in modal_module
+
+    for marker in [
+        "export type EmbeddedPreplanModalKind",
+        "export type EmbeddedPreplanModalState",
+        "export type EmbeddedPreplanOpenDecision",
+        "export function embeddedPreplanModalState(",
+        "export function embeddedPreplanOpenDecision(",
+        "{ kind: \"outsource_choice\" }",
+        "{ kind: \"formal_schedule\" }",
+        "{ kind: \"modal\", state: embeddedPreplanModalState(selectedValue, values) }",
+    ]:
+        assert marker in modal_module
+
+    for marker in [
+        "openEmbeddedOutsourceChoiceCard",
+        "openFormalScheduleFromEmbeddedPreplan",
+        "setEmbeddedPreplanModal",
+        "useEffect(",
+        "useState(",
+        "window.",
+    ]:
+        assert marker not in modal_module
+
+
 def test_scheduling_query_presentation_is_owned_by_scheduling_module() -> None:
     session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8"

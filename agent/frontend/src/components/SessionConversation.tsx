@@ -72,6 +72,10 @@ import {
 import { schedulingConversationInteractionRequest } from "@/modules/scheduling/interactionActions";
 import { embeddedPreplanFormalScheduleDecision } from "@/modules/scheduling/formalScheduleFromPreplan";
 import {
+  embeddedPreplanOpenDecision,
+  type EmbeddedPreplanModalState,
+} from "@/modules/scheduling/embeddedPreplanModalModel";
+import {
   schedulingWriteConfirmationAssistantMessage,
   schedulingWriteConfirmationInteraction,
   type SchedulingWriteConfirmationActionType,
@@ -235,14 +239,6 @@ export type ChatMessage = {
   interaction?: InteractionRequest;
 };
 
-type EmbeddedPreplanModalKind = "operations" | "timeline" | "outsource";
-
-type EmbeddedPreplanModalState = {
-  kind: EmbeddedPreplanModalKind;
-  title: string;
-  stats: NonNullable<MessageWidget["stats"]>;
-  sections: NonNullable<MessageWidget["sections"]>;
-}
 type WorkflowToast = {
   id: string;
   title: string;
@@ -2248,44 +2244,16 @@ export function SessionConversation({
   }
 
   function openEmbeddedPreplanModal(submission: InteractionSubmission, values: Record<string, unknown>) {
-    const selectedValue = String(submission.value ?? "operations");
-    if (selectedValue === "outsourceChoice") {
+    const decision = embeddedPreplanOpenDecision(submission.value, values);
+    if (decision.kind === "outsource_choice") {
       openEmbeddedOutsourceChoiceCard(values);
       return;
     }
-    if (selectedValue === "formalSchedule") {
+    if (decision.kind === "formal_schedule") {
       openFormalScheduleFromEmbeddedPreplan(values);
       return;
     }
-    const selected = selectedValue as EmbeddedPreplanModalKind;
-    const stats = getRecordArray(values.stats);
-    const title = getString(values.title) ?? "预排产分析";
-    const section =
-      selected === "timeline"
-        ? getRecord(values.timelineSection)
-        : selected === "outsource"
-          ? getRecord(values.outsourceSection)
-          : getRecord(values.operationSection);
-    const supplierSection = selected === "outsource" ? getRecord(values.supplierSection) : null;
-    const fallbackTitle =
-      selected === "timeline" ? "预排时间线" : selected === "outsource" ? "委外判断" : "工序明细";
-    setEmbeddedPreplanModal({
-      kind: selected,
-      title: `${title} - ${fallbackTitle}`,
-      stats: stats as NonNullable<MessageWidget["stats"]>,
-      sections: section
-        ? [
-            section as NonNullable<MessageWidget["sections"]>[number],
-            ...(supplierSection ? [supplierSection as NonNullable<MessageWidget["sections"]>[number]] : []),
-          ]
-        : [
-            {
-              title: fallbackTitle,
-              rows: [],
-              emptyText: selected === "outsource" ? "本次预排没有委外工序或额外委外建议" : "暂无预排明细",
-            },
-          ],
-    });
+    setEmbeddedPreplanModal(decision.state);
   }
 
   function resolveStandardInteractionRequest(actionType: string, values: Record<string, unknown>) {
