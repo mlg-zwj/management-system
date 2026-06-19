@@ -9,7 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.db.models import ProcurementOrderSupplier, ProcurementPurchaseOrder
 from backend.app.modules.procurement.handlers import (
-    buyer_quote_award,
+    buyer_quote_enrichment,
+    buyer_quote_submission,
     order_repository,
     supplier_order_backend_decision_lifecycle,
     supplier_order_lifecycle,
@@ -28,7 +29,7 @@ async def submit_quote_results_to_erp(
     award_action_result: dict[str, Any] | None = None,
     quote_results_override: list[dict[str, Any]] | None = None,
 ) -> bool:
-    return await buyer_quote_award.submit_quote_results_to_erp(
+    return await buyer_quote_submission.submit_quote_results_to_erp(
         session,
         order=order,
         now=now,
@@ -46,7 +47,7 @@ async def enriched_quote_results(
     quote_results: list[dict[str, Any]],
     assignments: list[ProcurementOrderSupplier],
 ) -> list[dict[str, Any]]:
-    return await buyer_quote_award.enriched_quote_results(
+    return await buyer_quote_enrichment.enriched_quote_results(
         session,
         quote_results=quote_results,
         assignments=assignments,

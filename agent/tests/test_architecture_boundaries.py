@@ -3542,6 +3542,20 @@ def test_procurement_buyer_quote_award_is_owned_by_handler() -> None:
     handler = (
         BACKEND_APP / "modules" / "procurement" / "handlers" / "buyer_quote_award.py"
     ).read_text(encoding="utf-8")
+    submission_handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_quote_submission.py"
+    ).read_text(encoding="utf-8")
+    enrichment_handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_quote_enrichment.py"
+    ).read_text(encoding="utf-8")
 
     facade = (
         BACKEND_APP
@@ -3558,45 +3572,66 @@ def test_procurement_buyer_quote_award_is_owned_by_handler() -> None:
     assert "buyer_quote_award.submit_quote_results_to_erp" not in service
     assert "buyer_quote_award.enriched_quote_results" not in service
     for marker in [
-        "缺少 ERP 登录 token，不能截单比价并下单。请重新登录后再试。",
-        "当前订单还没有可提交给 ERP 的供应商报价。",
-        "quote_results_auto_submitted",
-        "报价结果已交给 ERP 排序比价，等待 ERP 返回正式下单供应商。",
-        "autoSubmittedToErp",
         "erp_quote_results_action_payload(",
         "best_quote_result(",
         "erp_award_action_payload(",
         "quote_action_idempotency_key(",
         "award_action_idempotency_key(",
         "local_award_payload(",
+    ]:
+        assert marker not in service
+        assert marker not in workflow
+        assert marker in handler
+    assert "缺少 ERP 登录 token，不能截单比价并下单。请重新登录后再试。" in handler
+    for marker in [
+        "当前订单还没有可提交给 ERP 的供应商报价。",
+        "quote_results_auto_submitted",
+        "报价结果已交给 ERP 排序比价，等待 ERP 返回正式下单供应商。",
+        "autoSubmittedToErp",
+    ]:
+        assert marker not in service
+        assert marker not in workflow
+        assert marker not in handler
+        assert marker in submission_handler
+    for marker in [
         "supplier = await session.get(ProcurementSupplier, assignment.supplier_id)",
         "quote_total_price(item)",
     ]:
         assert marker not in service
         assert marker not in workflow
-        assert marker in handler
+        assert marker not in handler
+        assert marker in enrichment_handler
     for marker in [
         "async def submit_quotes_to_erp(",
-        "async def submit_quote_results_to_erp(",
-        "async def enriched_quote_results(",
         "AssignmentsForOrder",
         "SubmitQuoteResultsToErp",
         "AwardExternalProcurementOrder",
+    ]:
+        assert marker in handler
+    assert "async def submit_quote_results_to_erp(" not in handler
+    assert "async def enriched_quote_results(" not in handler
+    for marker in [
+        "async def submit_quote_results_to_erp(",
         "QueueCallback",
         "queue_callback: QueueCallback | None = None",
         "erp_callback_outbox.queue_callback",
     ]:
-        assert marker in handler
+        assert marker in submission_handler
+    assert "async def enriched_quote_results(" in enrichment_handler
     for marker in [
         "async def submit_quote_results_to_erp(",
         "async def enriched_quote_results(",
-        "buyer_quote_award.submit_quote_results_to_erp(",
-        "buyer_quote_award.enriched_quote_results(",
         "assignments_for_order=assignments_for_order",
     ]:
         assert marker in facade
+    assert "buyer_quote_submission.submit_quote_results_to_erp(" in facade
+    assert "buyer_quote_enrichment.enriched_quote_results(" in facade
+    assert "buyer_quote_award.submit_quote_results_to_erp(" not in facade
+    assert "buyer_quote_award.enriched_quote_results(" not in facade
     assert "backend.app.services.procurement_orders" not in workflow
     assert "backend.app.services.procurement_orders" not in handler
+    assert "backend.app.services.procurement_orders" not in submission_handler
+    assert "backend.app.services.procurement_orders" not in enrichment_handler
     assert "backend.app.services.procurement_orders" not in facade
 
 
