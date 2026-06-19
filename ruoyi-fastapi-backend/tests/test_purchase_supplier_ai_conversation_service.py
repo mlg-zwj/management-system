@@ -173,6 +173,46 @@ class PurchaseSupplierAiConversationServiceTestCase(unittest.IsolatedAsyncioTest
         self.assertIn('async def confirm_buyer_order_services', conversation_service)
         self.assertNotIn('async def confirm_buyer_order_services', decision_sync_service)
 
+    def test_supplier_ai_conversation_actions_are_owned_by_action_service(self):
+        conversation_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_service.py'
+        ).read_text(encoding='utf-8')
+        action_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_action_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSupplierAiConversationActionService.list_message_services',
+            'PurchaseSupplierAiConversationActionService.send_message_services',
+            'PurchaseSupplierAiConversationActionService.award_services',
+            'PurchaseSupplierAiConversationActionService.upload_file_services',
+            'PurchaseSupplierAiConversationActionService.confirm_quote_draft_services',
+            'PurchaseSupplierAiConversationActionService.confirm_supplier_order_services',
+        ]:
+            self.assertIn(marker, conversation_service)
+
+        for marker in [
+            'class PurchaseSupplierAiConversationActionService:',
+            'async def list_message_services',
+            'async def send_message_services',
+            'async def award_services',
+            'async def upload_file_services',
+            'async def confirm_quote_draft_services',
+            'async def confirm_supplier_order_services',
+            'ProcurementAiAdapter.confirm_supplier_order(',
+        ]:
+            self.assertIn(marker, action_service)
+
+        for marker in [
+            'ProcurementAiAdapter.award_order(',
+            'ProcurementAiAdapter.upload_session_file(',
+            'ProcurementAiAdapter.confirm_quote_draft(',
+            'ProcurementAiAdapter.confirm_supplier_order(',
+            "message='拒绝接单必须填写原因'",
+        ]:
+            self.assertNotIn(marker, conversation_service)
+            self.assertIn(marker, action_service)
+
     def test_supplier_ai_decision_sync_parses_external_payload_directly(self):
         self.assertEqual(
             PurchaseSupplierAiDecisionSyncService._normalize_external_status('procurement.order_accepted'),
