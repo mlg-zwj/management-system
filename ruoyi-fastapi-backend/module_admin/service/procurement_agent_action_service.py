@@ -21,7 +21,6 @@ from module_admin.entity.do.purchase_supplier_ai_dispatch_do import (
     PurchaseSupplierAiMessage,
 )
 from module_admin.entity.vo.purchase_supplier_delivery_vo import (
-    PurchaseSupplierDeliveryDetailModel,
     PurchaseSupplierDeliveryExceptionModel,
     PurchaseSupplierDeliveryModel,
     SupplierOrderConfirmModel,
@@ -29,6 +28,7 @@ from module_admin.entity.vo.purchase_supplier_delivery_vo import (
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.procurement_agent_callback_service import ProcurementAgentCallbackService
 from module_admin.service import procurement_agent_action_payloads
+from module_admin.service import procurement_agent_supplier_delivery_payloads
 from module_admin.service.purchase_decision_service import PurchaseDecisionService
 from module_admin.service.purchase_supplier_ai_dispatch_lifecycle_service import (
     PurchaseSupplierAiDispatchLifecycleService,
@@ -960,40 +960,11 @@ class ProcurementAgentActionService:
 
     @classmethod
     def _payload_delivery_text(cls, payload: Any) -> str | None:
-        if not isinstance(payload, dict):
-            return None
-        for key in (
-            'deliveryDate',
-            'delivery_date',
-            'deliveryDueAt',
-            'delivery_due_at',
-            'expectedDate',
-            'expected_date',
-            'requiredDeliveryDate',
-            'required_delivery_date',
-            'deliveryDeadline',
-            'delivery_deadline',
-        ):
-            value = cls._text(payload.get(key))
-            if value:
-                return value
-        for key in ('awardPayload', 'erpPayload', 'payload', 'order'):
-            value = cls._payload_delivery_text(payload.get(key))
-            if value:
-                return value
-        return None
+        return procurement_agent_supplier_delivery_payloads.payload_delivery_text(payload)
 
     @staticmethod
     def _remove_delivery_fields(payload: dict[str, Any]) -> None:
-        for key in (
-            'deliveryDate',
-            'delivery_date',
-            'deliveryDays',
-            'delivery_days',
-            'expectedDate',
-            'expected_date',
-        ):
-            payload.pop(key, None)
+        procurement_agent_supplier_delivery_payloads.remove_delivery_fields(payload)
 
     @classmethod
     async def _record_supplier_shipment(
@@ -1055,129 +1026,10 @@ class ProcurementAgentActionService:
         *,
         order_id: int,
     ) -> PurchaseSupplierDeliveryModel:
-        delivery_source = cls._first_dict(
+        return procurement_agent_supplier_delivery_payloads.delivery_model_from_supplier_reply(
             payload,
-            'delivery',
-            'shipment',
-            'ship',
-            'reply.delivery',
-            'reply.shipment',
-            'reply.ship',
-        ) or payload
-        detail_values = cls._first_list(
-            delivery_source,
-            'detailList',
-            'detail_list',
-            'details',
-            'lines',
-            'items',
-        ) or cls._first_list(
-            payload,
-            'detailList',
-            'detail_list',
-            'deliveryDetails',
-            'delivery_details',
-            'shipment.detailList',
-            'shipment.details',
-            'reply.detailList',
-            'reply.deliveryDetails',
-            'reply.delivery.detailList',
-            'reply.delivery.details',
-        )
-        if not detail_values:
-            raise ServiceException(message='供应商发货必须包含发货明细 detailList')
-
-        receive_mode = (
-            cls._clean_text(
-                cls._first_path(
-                    delivery_source,
-                    'receiveMode',
-                    'receive_mode',
-                    'destination.receiveMode',
-                    'destination.receive_mode',
-                )
-            )
-            or PurchaseSupplierDeliveryService.COMPANY_WAREHOUSE
-        )
-        receive_site_id = cls._as_int(
-            cls._first_path(
-                delivery_source,
-                'receiveSiteId',
-                'receive_site_id',
-                'destination.receiveSiteId',
-                'destination.receive_site_id',
-            )
-        )
-        detail_list: list[PurchaseSupplierDeliveryDetailModel] = []
-        for item in detail_values:
-            if not isinstance(item, dict):
-                raise ServiceException(message='供应商发货明细格式不正确')
-            detail_order_id = cls._as_int(cls._value(item, 'orderId', 'order_id', 'purchaseOrderId', 'purchase_order_id'))
-            order_detail_id = cls._as_int(
-                cls._value(
-                    item,
-                    'purchaseOrderDetailId',
-                    'purchase_order_detail_id',
-                    'orderDetailId',
-                    'order_detail_id',
-                    'detailId',
-                    'detail_id',
-                    'id',
-                )
-            )
-            delivery_qty = cls._number(
-                cls._value(item, 'deliveryQty', 'delivery_qty', 'shipQty', 'ship_qty', 'quantity', 'qty')
-            )
-            if order_detail_id is None:
-                raise ServiceException(message='供应商发货明细缺少采购订单明细ID')
-            if delivery_qty is None or delivery_qty <= 0:
-                raise ServiceException(message='供应商发货明细数量必须大于0')
-            detail_list.append(
-                PurchaseSupplierDeliveryDetailModel(
-                    purchase_order_id=detail_order_id or order_id,
-                    purchase_order_detail_id=order_detail_id,
-                    receive_mode=cls._clean_text(cls._value(item, 'receiveMode', 'receive_mode')) or receive_mode,
-                    receive_site_id=cls._as_int(cls._value(item, 'receiveSiteId', 'receive_site_id')) or receive_site_id,
-                    source_direct_delivery_id=cls._as_int(
-                        cls._value(item, 'sourceDirectDeliveryId', 'source_direct_delivery_id', 'directDeliveryId', 'direct_delivery_id')
-                    ),
-                    delivery_qty=delivery_qty,
-                    remark=cls._text(cls._value(item, 'remark', 'message')),
-                )
-            )
-
-        return PurchaseSupplierDeliveryModel(
-            delivery_no=cls._text(cls._value(delivery_source, 'deliveryNo', 'delivery_no', 'shipmentNo', 'shipment_no')),
-            purchase_order_id=order_id,
-            logistics_no=cls._text(cls._value(delivery_source, 'logisticsNo', 'logistics_no', 'trackingNo', 'tracking_no')),
-            delivery_time=cls._parse_datetime(cls._value(delivery_source, 'deliveryTime', 'delivery_time', 'shippedAt', 'shipped_at')),
-            expected_arrival_time=cls._parse_datetime(
-                cls._value(delivery_source, 'expectedArrivalTime', 'expected_arrival_time', 'arrivalEta', 'arrival_eta')
-            ),
-            receive_mode=receive_mode,
-            receive_site_id=receive_site_id,
-            receive_site_name=cls._text(
-                cls._first_path(delivery_source, 'receiveSiteName', 'receive_site_name', 'destination.receiveSiteName')
-            ),
-            receive_site_type=cls._text(
-                cls._first_path(delivery_source, 'receiveSiteType', 'receive_site_type', 'destination.receiveSiteType')
-            ),
-            receiver_partner_id=cls._as_int(
-                cls._first_path(delivery_source, 'receiverPartnerId', 'receiver_partner_id', 'destination.receiverPartnerId')
-            ),
-            receiver_partner_name=cls._text(
-                cls._first_path(
-                    delivery_source,
-                    'receiverPartnerName',
-                    'receiver_partner_name',
-                    'destination.receiverPartnerName',
-                )
-            ),
-            receiver_address=cls._text(
-                cls._first_path(delivery_source, 'receiverAddress', 'receiver_address', 'destination.receiverAddress')
-            ),
-            remark=cls._text(cls._value(delivery_source, 'remark', 'message', 'note')),
-            detail_list=detail_list,
+            order_id=order_id,
+            default_receive_mode=PurchaseSupplierDeliveryService.COMPANY_WAREHOUSE,
         )
 
     @classmethod

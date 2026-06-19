@@ -48,6 +48,7 @@ pydantic_validation_stub.Xss = _passthrough_validator
 sys.modules['pydantic_validation_decorator'] = pydantic_validation_stub
 
 from module_admin.service.procurement_agent_action_service import ProcurementAgentActionService
+from module_admin.service import procurement_agent_supplier_delivery_payloads
 from module_admin.entity.vo.purchase_decision_vo import PurchaseDecisionRoutePreviewModel
 
 
@@ -536,6 +537,47 @@ class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(model.purchase_order_id, 200)
+        self.assertEqual(model.logistics_no, 'JD001')
+        self.assertEqual(model.detail_list[0].purchase_order_detail_id, 501)
+        self.assertEqual(model.detail_list[0].delivery_qty, 2.5)
+
+    def test_supplier_delivery_payload_helper_extracts_nested_delivery_date(self):
+        self.assertEqual(
+            procurement_agent_supplier_delivery_payloads.payload_delivery_text(
+                {'erpPayload': {'order': {'expected_date': '2026-06-20'}}}
+            ),
+            '2026-06-20',
+        )
+
+    def test_supplier_delivery_payload_helper_removes_agent_only_delivery_fields(self):
+        payload = {
+            'deliveryDate': '2026-06-20',
+            'delivery_days': 3,
+            'expectedDate': '2026-06-21',
+            'logisticsNo': 'SF1',
+        }
+
+        procurement_agent_supplier_delivery_payloads.remove_delivery_fields(payload)
+
+        self.assertEqual(payload, {'logisticsNo': 'SF1'})
+
+    def test_supplier_delivery_payload_helper_builds_nested_delivery_model(self):
+        model = procurement_agent_supplier_delivery_payloads.delivery_model_from_supplier_reply(
+            {
+                'reply': {
+                    'delivery': {
+                        'logisticsNo': 'JD001',
+                        'expectedArrivalTime': '2026-06-14',
+                        'detailList': [{'orderDetailId': 501, 'shipQty': '2.5'}],
+                    }
+                }
+            },
+            order_id=200,
+            default_receive_mode='company_warehouse',
+        )
+
+        self.assertEqual(model.purchase_order_id, 200)
+        self.assertEqual(model.receive_mode, 'company_warehouse')
         self.assertEqual(model.logistics_no, 'JD001')
         self.assertEqual(model.detail_list[0].purchase_order_detail_id, 501)
         self.assertEqual(model.detail_list[0].delivery_qty, 2.5)

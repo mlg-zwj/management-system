@@ -74,6 +74,31 @@ class ProcurementAgentActionStaticTestCase(unittest.TestCase):
         self.assertIn('jsonable_encoder', payloads)
         self.assertNotIn('jsonable_encoder', service)
 
+    def test_supplier_delivery_payload_helpers_are_split_from_action_service(self):
+        service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_action_service.py'
+        ).read_text(encoding='utf-8')
+        payloads = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_supplier_delivery_payloads.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'def payload_delivery_text(',
+            'def remove_delivery_fields(',
+            'def delivery_model_from_supplier_reply(',
+        ]:
+            self.assertIn(marker, payloads)
+        for forbidden in [
+            "raise ServiceException(message='供应商发货必须包含发货明细 detailList')",
+            'PurchaseSupplierDeliveryDetailModel(',
+            'PurchaseSupplierDeliveryModel(',
+        ]:
+            self.assertNotIn(forbidden, service)
+            self.assertIn(forbidden, payloads)
+        self.assertIn('procurement_agent_supplier_delivery_payloads.payload_delivery_text', service)
+        self.assertIn('procurement_agent_supplier_delivery_payloads.remove_delivery_fields', service)
+        self.assertIn('procurement_agent_supplier_delivery_payloads.delivery_model_from_supplier_reply', service)
+
 
 if __name__ == '__main__':
     unittest.main()
