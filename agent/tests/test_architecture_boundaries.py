@@ -3414,12 +3414,33 @@ def test_procurement_external_order_projection_is_owned_by_handler() -> None:
         / "handlers"
         / "external_order_workflow.py"
     ).read_text(encoding="utf-8")
-    handler = (
+    facade = (
         BACKEND_APP
         / "modules"
         / "procurement"
         / "handlers"
         / "external_order_projection.py"
+    ).read_text(encoding="utf-8")
+    create_handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "external_order_create.py"
+    ).read_text(encoding="utf-8")
+    award_handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "external_order_award.py"
+    ).read_text(encoding="utf-8")
+    common_handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "external_order_projection_common.py"
     ).read_text(encoding="utf-8")
 
     assert "external_order_projection.create_external_procurement_order" in service
@@ -3444,36 +3465,71 @@ def test_procurement_external_order_projection_is_owned_by_handler() -> None:
     assert "async def award_external_procurement_order(" in workflow
     assert "supplier_tasks.upsert_supplier_agent_tasks(" in workflow
     assert "backend.app.services.procurement_orders" not in workflow
-    assert "from backend.app.modules.procurement.adapters import external_order_inputs" in handler
+    assert "external_order_create" in facade
+    assert "external_order_award" in facade
+    assert "external_order_projection_common" in facade
+    assert "external_order_inputs" in create_handler
+    assert "external_order_inputs" in award_handler
     for marker in [
         "not_awarded_by_erp",
         "for assignment in changed_assignments:",
         "superseded_by_purchase_order",
     ]:
         assert marker not in service
-        assert marker in handler
+    assert "not_awarded_by_erp" in award_handler
+    assert "for assignment in changed_assignments:" in award_handler
+    assert "superseded_by_purchase_order" in create_handler
     for marker in [
         "class ExternalProcurementOrderResult",
         "class AwardExternalProcurementOrderResult",
-        "async def create_external_procurement_order(",
-        "async def award_external_procurement_order(",
-        "async def _close_related_decision_quote_orders(",
         "EnsureSupplierFromExternal",
     ]:
-        assert marker in handler
-    assert "backend.app.services.procurement_orders" not in handler
+        assert marker in common_handler
+    for marker in [
+        "ExternalProcurementOrderResult",
+        "AwardExternalProcurementOrderResult",
+        "ExternalOrderProjectionDependencies",
+        "default_external_order_projection_dependencies",
+    ]:
+        assert marker in facade
+    for marker in [
+        "async def create_external_procurement_order(",
+        "async def _close_related_decision_quote_orders(",
+    ]:
+        assert marker in create_handler
+    assert "async def award_external_procurement_order(" in award_handler
+    assert "backend.app.services.procurement_orders" not in facade
+    assert "backend.app.services.procurement_orders" not in create_handler
+    assert "backend.app.services.procurement_orders" not in award_handler
+    assert "backend.app.services.procurement_orders" not in common_handler
+    for marker in [
+        "external_order_payloads.external_create_order_payload(",
+        "external_order_payloads.external_award_order_payload(",
+        "ProcurementPurchaseOrder(",
+        "ProcurementOrderSupplier(",
+        "session.commit",
+        "session.refresh",
+    ]:
+        assert marker not in facade
 
 
 def test_procurement_external_order_inputs_are_owned_by_adapter() -> None:
     service = (BACKEND_APP / "services" / "procurement_orders.py").read_text(
         encoding="utf-8"
     )
-    handler = (
+    create_handler = (
         BACKEND_APP
         / "modules"
         / "procurement"
         / "handlers"
-        / "external_order_projection.py"
+        / "external_order_create.py"
+    ).read_text(encoding="utf-8")
+    award_handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "external_order_award.py"
     ).read_text(encoding="utf-8")
     adapter = (
         BACKEND_APP
@@ -3484,9 +3540,9 @@ def test_procurement_external_order_inputs_are_owned_by_adapter() -> None:
     ).read_text(encoding="utf-8")
 
     assert "backend.app.modules.procurement.adapters.external_order_inputs" not in service
-    assert "external_order_inputs.normalize_create_external_order_input(" in handler
-    assert "external_order_inputs.normalize_award_external_order_input(" in handler
-    assert "external_order_inputs.award_order_details(" in handler
+    assert "external_order_inputs.normalize_create_external_order_input(" in create_handler
+    assert "external_order_inputs.normalize_award_external_order_input(" in award_handler
+    assert "external_order_inputs.award_order_details(" in award_handler
     for marker in [
         "class CreateExternalOrderInput",
         "class AwardExternalOrderInput",
@@ -3544,7 +3600,8 @@ def test_procurement_external_order_inputs_are_owned_by_adapter() -> None:
         "def positive_int(",
         "def uuid_or_nil(",
     ]:
-        assert marker not in handler
+        assert marker not in create_handler
+        assert marker not in award_handler
     for forbidden in [
         "AsyncSession",
         "select(",
@@ -3557,12 +3614,19 @@ def test_procurement_external_order_inputs_are_owned_by_adapter() -> None:
 
 
 def test_procurement_external_order_assignment_state_is_owned_by_core() -> None:
-    handler = (
+    create_handler = (
         BACKEND_APP
         / "modules"
         / "procurement"
         / "handlers"
-        / "external_order_projection.py"
+        / "external_order_create.py"
+    ).read_text(encoding="utf-8")
+    award_handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "external_order_award.py"
     ).read_text(encoding="utf-8")
     core = (
         BACKEND_APP
@@ -3572,8 +3636,8 @@ def test_procurement_external_order_assignment_state_is_owned_by_core() -> None:
         / "external_order_assignment_plan.py"
     ).read_text(encoding="utf-8")
 
-    assert "create_assignment_state_plan(" in handler
-    assert "award_assignment_state_plan(" in handler
+    assert "create_assignment_state_plan(" in create_handler
+    assert "award_assignment_state_plan(" in award_handler
     for marker in [
         "class ExternalAssignmentStatePlan",
         "def create_assignment_state_plan(",
@@ -3588,7 +3652,8 @@ def test_procurement_external_order_assignment_state_is_owned_by_core() -> None:
         "closed_reason=\"not_awarded_by_erp\"",
         "closed_reason = None if",
     ]:
-        assert marker not in handler
+        assert marker not in create_handler
+        assert marker not in award_handler
     for forbidden in [
         "AsyncSession",
         "select(",
@@ -3601,12 +3666,19 @@ def test_procurement_external_order_assignment_state_is_owned_by_core() -> None:
 
 
 def test_procurement_external_order_state_is_owned_by_core() -> None:
-    handler = (
+    create_handler = (
         BACKEND_APP
         / "modules"
         / "procurement"
         / "handlers"
-        / "external_order_projection.py"
+        / "external_order_create.py"
+    ).read_text(encoding="utf-8")
+    award_handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "external_order_award.py"
     ).read_text(encoding="utf-8")
     core = (
         BACKEND_APP
@@ -3616,9 +3688,9 @@ def test_procurement_external_order_state_is_owned_by_core() -> None:
         / "external_order_state_plan.py"
     ).read_text(encoding="utf-8")
 
-    assert "create_order_state_plan(" in handler
-    assert "award_order_state_plan(" in handler
-    assert "superseded_quote_order_state_plan(" in handler
+    assert "create_order_state_plan(" in create_handler
+    assert "award_order_state_plan(" in award_handler
+    assert "superseded_quote_order_state_plan(" in create_handler
     for marker in [
         "class ExternalOrderStatePlan",
         "class SupersededQuoteOrderStatePlan",
@@ -3638,7 +3710,8 @@ def test_procurement_external_order_state_is_owned_by_core() -> None:
         "stale_order.closed_reason = \"superseded_by_purchase_order\"",
         "stale_order.quote_expires_at = None",
     ]:
-        assert marker not in handler
+        assert marker not in create_handler
+        assert marker not in award_handler
     for forbidden in [
         "AsyncSession",
         "select(",
@@ -3778,12 +3851,26 @@ def test_procurement_external_order_payloads_are_owned_by_adapter() -> None:
         / "adapters"
         / "external_order_payloads.py"
     ).read_text(encoding="utf-8")
-    handler = (
+    common_handler = (
         BACKEND_APP
         / "modules"
         / "procurement"
         / "handlers"
-        / "external_order_projection.py"
+        / "external_order_projection_common.py"
+    ).read_text(encoding="utf-8")
+    create_handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "external_order_create.py"
+    ).read_text(encoding="utf-8")
+    award_handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "external_order_award.py"
     ).read_text(encoding="utf-8")
 
     assert "external_order_payloads.external_assignment_payload" not in service
@@ -3793,13 +3880,13 @@ def test_procurement_external_order_payloads_are_owned_by_adapter() -> None:
     assert "external_order_payloads.external_award_order_payload" not in service
     assert "external_order_payloads.external_award_assignment_payload" not in service
     assert "dependencies=_external_order_projection_dependencies()" in service
-    assert "external_order_payloads.external_assignment_payload" in handler
-    assert "external_order_payloads.external_candidate_suppliers_payload" in handler
-    assert "external_order_payloads.purchase_stage_selected_suppliers" in handler
-    assert "external_order_payloads.external_create_order_payload(" in handler
-    assert "external_order_payloads.external_award_order_payload(" in handler
-    assert "external_order_payloads.external_award_assignment_payload(" in handler
-    assert "order.payload = external_order_payloads.external_award_order_payload(" in handler
+    assert "external_order_payloads.external_assignment_payload" in common_handler
+    assert "external_order_payloads.external_candidate_suppliers_payload" in common_handler
+    assert "external_order_payloads.purchase_stage_selected_suppliers" in common_handler
+    assert "external_order_payloads.external_create_order_payload(" in create_handler
+    assert "external_order_payloads.external_award_order_payload(" in award_handler
+    assert "external_order_payloads.external_award_assignment_payload(" in award_handler
+    assert "order.payload = external_order_payloads.external_award_order_payload(" in award_handler
     for marker in [
         "def _external_assignment_payload(",
         "def _external_candidate_suppliers_payload(",
@@ -3842,7 +3929,9 @@ def test_procurement_external_order_payloads_are_owned_by_adapter() -> None:
         "\"supersededBy\": {",
         "assignment_payload.update(",
     ]:
-        assert marker not in handler
+        assert marker not in common_handler
+        assert marker not in create_handler
+        assert marker not in award_handler
     for forbidden in [
         "AsyncSession",
         "select(",
