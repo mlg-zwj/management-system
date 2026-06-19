@@ -4785,6 +4785,33 @@ def test_buyer_task_projection_is_owned_by_handler() -> None:
         / "handlers"
         / "buyer_task_projection.py"
     ).read_text(encoding="utf-8")
+    supplier_handler = (
+        BACKEND_APP / "modules" / "procurement" / "handlers" / "supplier_tasks.py"
+    ).read_text(encoding="utf-8")
+    facade = (
+        BACKEND_APP / "modules" / "procurement" / "adapters" / "task_projection.py"
+    ).read_text(encoding="utf-8")
+    buyer_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_task_projection_payloads.py"
+    ).read_text(encoding="utf-8")
+    supplier_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "supplier_task_projection_payloads.py"
+    ).read_text(encoding="utf-8")
+    utils_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "task_projection_utils.py"
+    ).read_text(encoding="utf-8")
 
     for marker in [
         "buyer_task_projection.create_from_external_payload",
@@ -4817,7 +4844,39 @@ def test_buyer_task_projection_is_owned_by_handler() -> None:
         "buyer_task_projection.project_purchase_approval_to_buyer_task(",
     ]:
         assert marker not in agent_service
+    assert "adapters.buyer_task_projection_payloads" in handler
+    assert "adapters.task_projection import" not in handler
+    assert "adapters.supplier_task_projection_payloads" in supplier_handler
+    assert "adapters.task_projection import" not in supplier_handler
     assert "backend.app.services.buyer_procurement_tasks" not in handler
+    for marker in [
+        "def buyer_procurement_task_to_agent_task(",
+        "def buyer_procurement_tasks_to_agent_tasks(",
+    ]:
+        assert marker not in facade
+        assert marker in buyer_adapter
+        assert marker not in supplier_adapter
+        assert marker not in utils_adapter
+    for marker in [
+        "def supplier_order_to_agent_task(",
+        "def supplier_orders_to_agent_tasks(",
+        "def supplier_lifecycle_projection(",
+        "def _supplier_partner_id(",
+    ]:
+        assert marker not in facade
+        assert marker not in buyer_adapter
+        assert marker in supplier_adapter
+        assert marker not in utils_adapter
+    for marker in [
+        "def normalize_procurement_task_status(",
+        "_WAITING_EXTERNAL_STATUSES",
+        "def _first_datetime(",
+        "def _stable_legacy_id(",
+    ]:
+        assert marker not in facade
+        assert marker not in buyer_adapter
+        assert marker not in supplier_adapter
+        assert marker in utils_adapter
 
 
 def test_buyer_notification_payloads_are_owned_by_adapter() -> None:

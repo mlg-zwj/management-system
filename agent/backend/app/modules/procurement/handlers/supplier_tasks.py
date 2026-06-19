@@ -5,6 +5,9 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from backend.app.modules.procurement.adapters.supplier_task_projection_payloads import (
+    supplier_order_to_agent_task,
+)
 from backend.app.modules.procurement.core.dispatcher import (
     ProcurementEventContext,
     ProcurementEventDispatcher,
@@ -19,7 +22,6 @@ from backend.app.modules.procurement.core.events import (
     supplier_quote_submitted_event,
     supplier_reply_timed_out_event,
 )
-from backend.app.modules.procurement.adapters.task_projection import supplier_order_to_agent_task
 from backend.app.platform.tasks.schemas import AgentTaskCreate
 
 

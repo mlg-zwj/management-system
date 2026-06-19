@@ -18,7 +18,7 @@ from backend.app.modules.procurement.adapters.buyer_payload_utils import (
     _positive_int,
     _str_or_none,
 )
-from backend.app.modules.procurement.adapters.task_projection import (
+from backend.app.modules.procurement.adapters.buyer_task_projection_payloads import (
     buyer_procurement_task_to_agent_task,
 )
 from backend.app.modules.procurement.core import BuyerFlowStatus
