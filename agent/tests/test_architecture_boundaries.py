@@ -7905,6 +7905,21 @@ def test_procurement_workflow_payloads_and_state_are_split_from_workflow() -> No
     client = (BACKEND_APP / "workflow" / "procurement" / "client.py").read_text(
         encoding="utf-8"
     )
+    node_common = (
+        BACKEND_APP / "workflow" / "procurement" / "nodes" / "common.py"
+    ).read_text(encoding="utf-8")
+    design_nodes = (
+        BACKEND_APP / "workflow" / "procurement" / "nodes" / "design_import.py"
+    ).read_text(encoding="utf-8")
+    approval_split_nodes = (
+        BACKEND_APP / "workflow" / "procurement" / "nodes" / "approval_split.py"
+    ).read_text(encoding="utf-8")
+    decision_nodes = (
+        BACKEND_APP / "workflow" / "procurement" / "nodes" / "decision.py"
+    ).read_text(encoding="utf-8")
+    fulfillment_nodes = (
+        BACKEND_APP / "workflow" / "procurement" / "nodes" / "fulfillment.py"
+    ).read_text(encoding="utf-8")
     payloads = (BACKEND_APP / "workflow" / "procurement" / "payloads.py").read_text(
         encoding="utf-8"
     )
@@ -7912,13 +7927,26 @@ def test_procurement_workflow_payloads_and_state_are_split_from_workflow() -> No
         encoding="utf-8"
     )
 
-    assert "from .payloads import" in workflow
-    assert "from .client import ProcurementApiClient" in workflow
+    assert "from .nodes import" in workflow
     assert "from .state import" in workflow
+    assert "from .payloads import" not in workflow
     assert "class ProcurementApiClient" not in workflow
+    assert "ProcurementApiClient(" not in workflow
     assert "class ProcurementApiClient" in client
+    assert "def client_from_state(" in node_common
     assert "def list_split_requests(" in client
     assert "class ProcurementWorkflowState" not in workflow
     assert "class ProcurementWorkflowState" in state
+    for marker, owner in [
+        ("def parse_design_file(", design_nodes),
+        ("def confirm_import(", design_nodes),
+        ("def approve_request(", approval_split_nodes),
+        ("def confirm_split(", approval_split_nodes),
+        ("def confirm_decisions_and_create_orders(", decision_nodes),
+        ("def load_orders(", fulfillment_nodes),
+        ("def confirm_inbounds(", fulfillment_nodes),
+    ]:
+        assert marker not in workflow
+        assert marker in owner
     assert "def build_supplier_prompt_payload(" in payloads
     assert "def _inbound_payload(" in payloads
