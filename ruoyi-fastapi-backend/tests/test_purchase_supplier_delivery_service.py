@@ -167,6 +167,40 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(marker, delivery_service)
             self.assertIn(marker, tracking_service)
 
+    def test_delivery_display_logic_is_owned_by_display_service(self):
+        delivery_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_service.py'
+        ).read_text(encoding='utf-8')
+        display_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_display_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSupplierDeliveryDisplayService.get_delivery_display_map',
+            'PurchaseSupplierDeliveryDisplayService.get_inbound_display_map',
+            'PurchaseSupplierDeliveryDisplayService.enrich_delivery_detail_list',
+        ]:
+            self.assertIn(marker, delivery_service)
+
+        for marker in [
+            'class PurchaseSupplierDeliveryDisplayService:',
+            'async def get_delivery_tracking_map',
+            'async def get_order_display_map',
+            'async def get_delivery_display_map',
+            'async def get_inbound_display_map',
+            'async def enrich_delivery_detail_list',
+        ]:
+            self.assertIn(marker, display_service)
+
+        for marker in [
+            'PartDao.get_part_list_by_ids',
+            'PurchaseRequestDetailDao.get_purchase_request_detail_by_ids',
+            'PurchaseSupplierReturnDetail.inbound_detail_id.label',
+            'MaterialInboundDetail.order_detail_id.in_(order_detail_ids)',
+        ]:
+            self.assertNotIn(marker, delivery_service)
+            self.assertIn(marker, display_service)
+
     def test_delivery_modify_logic_is_owned_by_modify_service(self):
         delivery_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_service.py'
