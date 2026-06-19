@@ -88,6 +88,24 @@ def build_group(**overrides):
 
 
 class PurchaseDecisionRoutePreviewServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_route_preview_logic_is_owned_by_route_preview_service(self):
+        decision_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_service.py'
+        ).read_text(encoding='utf-8')
+        route_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_route_preview_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('PurchaseDecisionRoutePreviewService.preview_group_route_services', decision_service)
+        for marker in [
+            "route_status='direct_award'",
+            "route_status = 'inquiry_required'",
+            "blocked_reason='empty_supplier_pool'",
+            'PurchaseDecisionRouteSupplierModel(',
+        ]:
+            self.assertNotIn(marker, decision_service)
+            self.assertIn(marker, route_service)
+
     async def _preview_with_pricing(self, pricing_by_supplier, group=None):
         group = group or build_group()
         details = [
