@@ -52,24 +52,15 @@ import {
 } from "@/modules/procurement/approval/ProcurementApprovalConversation";
 import { accountPermissionInteractionRequest } from "@/modules/account/permissionInteractionActions";
 import {
-  batchSchedulingIntent,
-  embeddedOutsourceSuggestionIntent,
-  embeddedPreplanIntent,
-  exceptionReportIntent,
   extractMoldNoFromText,
   extractPartNoFromText,
   extractSchedulingMachineFromText,
   extractSchedulingOrderFromText,
-  formalSchedulingIntent,
   moldWholeOutsourceIntent,
   outsourcePageContext,
-  partProcessingStatusIntent,
   resolvePartProcessingQuery,
-  schedulingOrderPartsIntent,
-  schedulingOutsourceModalIntent,
   schedulingOutsourceScopeFromText,
   schedulingPageContext,
-  schedulingRouteAdjustmentModalIntent,
 } from "@/modules/scheduling/conversationIntent";
 import {
   SUGGESTED_QUESTION_ACTION,
@@ -77,7 +68,6 @@ import {
   extractSchedulingOrdersFromText,
   mergeUiActionsWithSuggestions,
   schedulingSuggestedQuestionActions,
-  schedulingViewIntent,
   uiActionPrompt,
 } from "@/modules/scheduling/conversationActions";
 import { schedulingConversationInteractionRequest } from "@/modules/scheduling/interactionActions";
@@ -157,6 +147,7 @@ import {
   prepareSessionConversationInteractionValues,
   resolveSessionConversationLocalAction,
 } from "@/components/sessionConversationInteractions";
+import { resolveSessionConversationInputRoute } from "@/components/sessionConversationInputRouter";
 import { SessionConversationTimeline } from "@/components/SessionConversationTimeline";
 import {
   CONVERSATION_FOCUS_ACTION,
@@ -1290,107 +1281,104 @@ export function SessionConversation({
       return;
     }
     dismissWorkOrderGenerationPanelForMessage(cleanContent);
-    if (todoOnly) {
-      void openTodoInputInChat(cleanContent, attachments);
+    const inputRoute = resolveSessionConversationInputRoute(cleanContent, {
+      attachmentsCount: attachments.length,
+      todoOnly,
+      schedulingInlineToolsEnabled,
+      procurementExceptionReportEnabled,
+      outsourceConversationEnabled,
+      messages: messagesRef.current,
+      pendingMoldOutsourcePrompt:
+        pendingMoldOutsourcePromptRef.current || readStoredMoldOutsourcePrompt(sessionId),
+      pendingPartProcessingPartNo:
+        pendingPartProcessingPartNoRef.current ?? readStoredPartProcessingPrompt(sessionId),
+    });
+
+    if (inputRoute.kind === "empty") {
       return;
     }
-    const pendingMoldOutsourceNo =
-      !attachments.length && schedulingInlineToolsEnabled
-        ? resolvePendingMoldWholeOutsourceFollowup({
-            content: cleanContent,
-            messages: messagesRef.current,
-            pendingPrompt:
-              pendingMoldOutsourcePromptRef.current || readStoredMoldOutsourcePrompt(sessionId),
-            extractMoldNo: extractMoldNoFromText,
-            moldWholeOutsourceIntent,
-          })
-        : null;
-    if (pendingMoldOutsourceNo) {
-      appendLocalMessage("user", cleanContent);
+    if (inputRoute.kind === "todo") {
+      void openTodoInputInChat(inputRoute.content, attachments);
+      return;
+    }
+    if (inputRoute.kind === "pending_mold_whole_outsource") {
+      appendLocalMessage("user", inputRoute.content);
       setPendingMoldOutsourcePromptValue(false);
-      openMoldWholeOutsourceConfirmation(pendingMoldOutsourceNo);
+      openMoldWholeOutsourceConfirmation(inputRoute.moldNo);
       return;
     }
-    if (!attachments.length && schedulingInlineToolsEnabled && moldWholeOutsourceIntent(cleanContent)) {
-      openMoldWholeOutsourceFromChat(cleanContent);
+    if (inputRoute.kind === "mold_whole_outsource") {
+      openMoldWholeOutsourceFromChat(inputRoute.content);
       return;
     }
-    if (!attachments.length && schedulingInlineToolsEnabled && embeddedOutsourceSuggestionIntent(cleanContent)) {
-      showEmbeddedOutsourceSuggestionsFromChat(cleanContent);
+    if (inputRoute.kind === "embedded_outsource_suggestions") {
+      showEmbeddedOutsourceSuggestionsFromChat(inputRoute.content);
       return;
     }
-    if (!attachments.length && schedulingInlineToolsEnabled && schedulingOutsourceModalIntent(cleanContent)) {
-      openSchedulingOutsourceModalCard(cleanContent);
+    if (inputRoute.kind === "scheduling_outsource_modal") {
+      openSchedulingOutsourceModalCard(inputRoute.content);
       return;
     }
-    if (!attachments.length && schedulingInlineToolsEnabled && schedulingRouteAdjustmentModalIntent(cleanContent)) {
-      openSchedulingRouteAdjustmentModalCard(cleanContent);
+    if (inputRoute.kind === "scheduling_route_adjustment_modal") {
+      openSchedulingRouteAdjustmentModalCard(inputRoute.content);
       return;
     }
-    if (!attachments.length && procurementExceptionReportEnabled && exceptionReportIntent(cleanContent)) {
-      void openProcurementExceptionReportCard(cleanContent);
+    if (inputRoute.kind === "procurement_exception_report") {
+      void openProcurementExceptionReportCard(inputRoute.content);
       return;
     }
-    if (!attachments.length && outsourceConversationEnabled && exceptionReportIntent(cleanContent)) {
-      void openOutsourceExceptionReportCard(cleanContent);
+    if (inputRoute.kind === "outsource_exception_report") {
+      void openOutsourceExceptionReportCard(inputRoute.content);
       return;
     }
-    if (!attachments.length && schedulingInlineToolsEnabled && exceptionReportIntent(cleanContent)) {
-      void openExceptionReportCard(cleanContent);
+    if (inputRoute.kind === "production_exception_report") {
+      void openExceptionReportCard(inputRoute.content);
       return;
     }
-    const pendingPartProcessingPartNo =
-      pendingPartProcessingPartNoRef.current ?? readStoredPartProcessingPrompt(sessionId);
-    if (!attachments.length && schedulingInlineToolsEnabled && pendingPartProcessingPartNo) {
-      const moldNo = extractMoldNoFromText(cleanContent);
-      const partNo = extractPartNoFromText(cleanContent, moldNo) ?? pendingPartProcessingPartNo;
-      if (moldNo && partNo) {
-        appendLocalMessage("user", cleanContent);
-        showPartProcessingStatusFromChat(`查看模具 ${moldNo} 零件 ${partNo} 的加工情况`, {
-          appendUser: false,
-          fallbackPartNo: partNo,
-        });
-        return;
-      }
-    }
-    if (!attachments.length && schedulingInlineToolsEnabled && schedulingOrderPartsIntent(cleanContent)) {
-      showSchedulingOrderPartsFromChat(cleanContent);
-      return;
-    }
-    if (!attachments.length && schedulingInlineToolsEnabled && partProcessingStatusIntent(cleanContent)) {
-      showPartProcessingStatusFromChat(cleanContent);
-      return;
-    }
-    const schedulingView = attachments.length || !schedulingInlineToolsEnabled ? null : schedulingViewIntent(cleanContent);
-    if (schedulingView) {
-      appendLocalMessage("user", cleanContent);
-      openSchedulingViewCard(schedulingView, cleanContent);
-      return;
-    }
-    if (!attachments.length && schedulingInlineToolsEnabled && formalSchedulingIntent(cleanContent)) {
-      appendLocalMessage("user", cleanContent);
-      const orders = extractSchedulingOrdersFromText(cleanContent);
-      if (batchSchedulingIntent(cleanContent)) {
-        openSchedulingWriteConfirmationCard("scheduling.batch_schedule.confirm", {
-          ...schedulingContext,
-          orders: orders.length > 0 ? orders : undefined,
-          batchScope: orders.length > 0 ? "explicit_orders" : "pending_orders",
-          status: "pending",
-          action: "run",
-          query: cleanContent,
-        });
-        return;
-      }
-      openSchedulingWriteConfirmationCard("scheduling.formal_schedule.confirm", {
-        ...schedulingContext,
-        order: orders[0] ?? schedulingContext.order,
-        action: "run",
-        query: cleanContent,
+    if (inputRoute.kind === "pending_part_processing") {
+      appendLocalMessage("user", inputRoute.content);
+      showPartProcessingStatusFromChat(inputRoute.query, {
+        appendUser: false,
+        fallbackPartNo: inputRoute.partNo,
       });
       return;
     }
-    if (!attachments.length && schedulingInlineToolsEnabled && embeddedPreplanIntent(cleanContent)) {
-      runEmbeddedPreplanFromChat(cleanContent);
+    if (inputRoute.kind === "scheduling_order_parts") {
+      showSchedulingOrderPartsFromChat(inputRoute.content);
+      return;
+    }
+    if (inputRoute.kind === "part_processing_status") {
+      showPartProcessingStatusFromChat(inputRoute.content);
+      return;
+    }
+    if (inputRoute.kind === "scheduling_view") {
+      appendLocalMessage("user", inputRoute.content);
+      openSchedulingViewCard(inputRoute.view, inputRoute.content);
+      return;
+    }
+    if (inputRoute.kind === "scheduling_write") {
+      appendLocalMessage("user", inputRoute.content);
+      if (inputRoute.actionType === "scheduling.batch_schedule.confirm") {
+        openSchedulingWriteConfirmationCard(inputRoute.actionType, {
+          ...schedulingContext,
+          orders: inputRoute.orders.length > 0 ? inputRoute.orders : undefined,
+          batchScope: inputRoute.batchScope,
+          status: "pending",
+          action: "run",
+          query: inputRoute.content,
+        });
+        return;
+      }
+      openSchedulingWriteConfirmationCard(inputRoute.actionType, {
+        ...schedulingContext,
+        order: inputRoute.orders[0] ?? schedulingContext.order,
+        action: "run",
+        query: inputRoute.content,
+      });
+      return;
+    }
+    if (inputRoute.kind === "embedded_preplan") {
+      runEmbeddedPreplanFromChat(inputRoute.content);
       return;
     }
     setBusy(true);

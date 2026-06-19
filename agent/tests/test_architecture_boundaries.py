@@ -90,6 +90,52 @@ def test_design_upload_preview_is_owned_by_procurement_module() -> None:
         assert marker in module
 
 
+def test_session_conversation_input_routing_is_split_to_pure_router() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    input_router = (
+        FRONTEND_SRC / "components" / "sessionConversationInputRouter.ts"
+    ).read_text(encoding="utf-8")
+    typecheck = (
+        FRONTEND_SRC / "components" / "sessionConversationInputRouter.typecheck.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/components/sessionConversationInputRouter" in session_conversation
+    assert "resolveSessionConversationInputRoute(cleanContent" in session_conversation
+    assert "export type SessionConversationInputRoute" in input_router
+    assert "export function resolveSessionConversationInputRoute(" in input_router
+    assert 'from "react"' not in input_router
+    assert "useState(" not in input_router
+    assert "useEffect(" not in input_router
+    queue_block = session_conversation.split("function queuePreparedMessage(", 1)[1].split(
+        "function handleUiActionClick(",
+        1,
+    )[0]
+    for marker in [
+        "embeddedOutsourceSuggestionIntent(",
+        "schedulingOutsourceModalIntent(",
+        "schedulingRouteAdjustmentModalIntent(",
+        "formalSchedulingIntent(",
+        "batchSchedulingIntent(",
+        "partProcessingStatusIntent(",
+        "schedulingOrderPartsIntent(",
+        "embeddedPreplanIntent(",
+        "schedulingViewIntent(",
+    ]:
+        assert marker not in queue_block
+        assert marker in input_router
+    for marker in [
+        "pending_mold_whole_outsource",
+        "procurement_exception_report",
+        "scheduling_write",
+        "embedded_preplan",
+        "Record<SessionConversationInputRoute[\"kind\"], true>",
+        "assertNever(route)",
+    ]:
+        assert marker in input_router + typecheck
+
+
 def test_procurement_approval_conversation_is_owned_by_procurement_module() -> None:
     session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8"
