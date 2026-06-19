@@ -1582,9 +1582,18 @@ def test_receive_site_prompt_model_is_owned_by_procurement_module() -> None:
         / "receiveSite"
         / "ReceiveSiteActionPanel.tsx"
     ).read_text(encoding="utf-8")
+    conversation_panel = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "receiveSite"
+        / "ProcurementReceiveSiteConversationPanel.tsx"
+    ).read_text(encoding="utf-8")
 
-    assert "@/modules/procurement/receiveSite/receiveSitePromptModel" in session_conversation
-    assert "@/modules/procurement/receiveSite/ReceiveSiteActionPanel" in session_conversation
+    assert "@/modules/procurement/receiveSite/ProcurementReceiveSiteConversationPanel" in session_conversation
+    assert "@/modules/procurement/receiveSite/receiveSitePromptModel" not in session_conversation
+    assert "@/modules/procurement/receiveSite/ReceiveSiteActionPanel" not in session_conversation
+    assert "submitProcurementReceiveSites" not in session_conversation
     for marker in [
         "type ReceiveSiteOption =",
         "type ReceiveSiteGroup =",
@@ -1599,6 +1608,13 @@ def test_receive_site_prompt_model_is_owned_by_procurement_module() -> None:
         "请为当前显示的拆单分组选择收货点。",
     ]:
         assert marker not in session_conversation
+    for marker in [
+        "@/modules/procurement/receiveSite/receiveSitePromptModel",
+        "@/modules/procurement/receiveSite/ReceiveSiteActionPanel",
+        "submitProcurementReceiveSites",
+        "latestReceiveSitePrompt(events)",
+    ]:
+        assert marker in conversation_panel
     for marker in [
         "export type ReceiveSiteOption =",
         "export type ReceiveSiteGroup =",

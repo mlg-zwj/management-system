@@ -102,8 +102,7 @@ import {
   submitProcurementExceptionReport,
   submitSupplierOrderExceptionReport,
 } from "@/modules/procurement/exceptionReport/procurementExceptionReportActions";
-import { latestReceiveSitePrompt } from "@/modules/procurement/receiveSite/receiveSitePromptModel";
-import { ReceiveSiteActionPanel } from "@/modules/procurement/receiveSite/ReceiveSiteActionPanel";
+import { ProcurementReceiveSiteConversationPanel } from "@/modules/procurement/receiveSite/ProcurementReceiveSiteConversationPanel";
 import { procurementConversationInteractionRequest } from "@/modules/procurement/conversationInteractionActions";
 import { usePurchaseWorkbenchConversationBridge } from "@/modules/procurement/workbench/usePurchaseWorkbenchConversationBridge";
 import { SupplierInquiryResponsePanel } from "@/modules/supplier/SupplierInquiryResponsePanel";
@@ -205,7 +204,6 @@ import {
   persistLocalSessionMessage,
   runEmbeddedPreplanPreview,
   listProcurementSuppliers,
-  submitProcurementReceiveSites,
   type AttachmentRef,
   type BuyerProcurementTask,
   type DesignUploadSheetType,
@@ -213,7 +211,6 @@ import {
   type ProcurementSupplier,
   type ProcurementOrderAssignment,
   type ProcurementPurchaseOrder,
-  type ReceiveSiteAssignment,
   type StandardEvent,
 } from "@/lib/api";
 import { withEmbeddedErpParams } from "@/lib/auth";
@@ -528,7 +525,6 @@ export function SessionConversation({
     () => designUploadPreviewMap(events, effectiveSessionState),
     [events, effectiveSessionState],
   );
-  const receiveSiteGroups = useMemo(() => latestReceiveSitePrompt(events), [events]);
   const {
     prompt: supplierPrompt,
     form: supplierForm,
@@ -1681,18 +1677,6 @@ export function SessionConversation({
     event.currentTarget.form?.requestSubmit();
   }
 
-  function submitReceiveSiteAssignments(assignments: ReceiveSiteAssignment[]) {
-    setWorkflowSubmitting(true);
-    void submitProcurementReceiveSites(sessionId, assignments)
-      .catch((error: unknown) => {
-        appendLocalAssistantMessage(
-          error instanceof Error ? error.message : "收货点提交失败",
-          "收货点提交失败",
-        );
-      })
-      .finally(() => setWorkflowSubmitting(false));
-  }
-
   function refreshApprovalInbox() {
     if (!approvalBootstrapEnabled) {
       return;
@@ -2215,11 +2199,12 @@ export function SessionConversation({
         {!workOrderGenerationAnchorKey ? renderWorkOrderGenerationPanel() : null}
         {!generatedWorkOrderAnchorKey ? renderGeneratedWorkOrderCard() : null}
 
-        <ReceiveSiteActionPanel
+        <ProcurementReceiveSiteConversationPanel
+          appendAssistantMessage={appendLocalAssistantMessage}
           busy={workflowSubmitting}
-          groups={receiveSiteGroups}
-          onSubmit={submitReceiveSiteAssignments}
-          onValidationError={(message) => appendLocalAssistantMessage(message, "收货点选择")}
+          events={events}
+          sessionId={sessionId}
+          setWorkflowSubmitting={setWorkflowSubmitting}
         />
 
         {supplierPrompt && supplierForm ? (
