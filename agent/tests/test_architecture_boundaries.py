@@ -5455,6 +5455,13 @@ def test_buyer_split_publish_flow_is_owned_by_handler() -> None:
         / "handlers"
         / "buyer_route_award.py"
     ).read_text(encoding="utf-8")
+    route_award_existing = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "buyer_route_award_existing.py"
+    ).read_text(encoding="utf-8")
     route_projection = (
         BACKEND_APP
         / "modules"
@@ -5556,6 +5563,7 @@ def test_buyer_split_publish_flow_is_owned_by_handler() -> None:
         route_executor,
         route_dispatch_quote,
         route_award,
+        route_award_existing,
         route_projection,
     ]:
         assert "adapters.buyer_task_payload" not in route_handler
@@ -5563,18 +5571,33 @@ def test_buyer_split_publish_flow_is_owned_by_handler() -> None:
     assert "adapters.buyer_route_preview_payloads" in route_preview
     assert "adapters import buyer_route_preview_payloads" in route_executor
     assert "adapters.buyer_route_preview_payloads" in route_award
+    assert "adapters.buyer_route_preview_payloads" in route_award_existing
     assert "adapters.buyer_route_supplier_refs" in route_dispatch_quote
     assert "adapters.buyer_route_projection_payloads" in route_award
+    assert "adapters.buyer_route_projection_payloads" in route_award_existing
     assert "adapters.buyer_route_projection_payloads" in route_projection
     for marker in [
         "async def confirm_order_for_route(",
-        "async def award_confirmed_or_ordered_route(",
         "client.confirm_decision",
         "client.create_order",
-        "client.get_decision",
         "client.call_agent_procurement_endpoint",
     ]:
         assert marker in route_award
+    assert "buyer_route_award_existing.award_confirmed_or_ordered_route(" in route_award
+    assert "async def award_confirmed_or_ordered_route(" in route_award
+    assert "async def award_confirmed_or_ordered_route(" in route_award_existing
+    for marker in [
+        "client.get_decision",
+        "_confirmed_decision_route_preview(",
+        "dict_or_empty(",
+    ]:
+        assert marker not in route_award
+        assert marker in route_award_existing
+    for marker in [
+        "client.create_order",
+        "client.call_agent_procurement_endpoint",
+    ]:
+        assert marker in route_award_existing
     for forbidden in [
         "client.preview_decision_route",
         "client.call_agent_procurement_endpoint",
