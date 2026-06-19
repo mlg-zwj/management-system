@@ -100,11 +100,23 @@ def test_session_conversation_input_routing_is_split_to_pure_router() -> None:
     typecheck = (
         FRONTEND_SRC / "components" / "sessionConversationInputRouter.typecheck.ts"
     ).read_text(encoding="utf-8")
+    work_order_intent = (
+        FRONTEND_SRC
+        / "modules"
+        / "production"
+        / "workOrders"
+        / "workOrderGenerationIntent.ts"
+    ).read_text(encoding="utf-8")
 
     assert "@/components/sessionConversationInputRouter" in session_conversation
     assert "resolveSessionConversationInputRoute(cleanContent" in session_conversation
+    assert "resolveSessionConversationSubmitRoute(content" in session_conversation
+    assert "resolveSessionConversationPendingLaunchRoute(launch.content" in session_conversation
     assert "export type SessionConversationInputRoute" in input_router
     assert "export function resolveSessionConversationInputRoute(" in input_router
+    assert "export function resolveSessionConversationSubmitRoute(" in input_router
+    assert "export function resolveSessionConversationPendingLaunchRoute(" in input_router
+    assert "export function resolveSessionConversationWorkOrderRoute(" in input_router
     assert 'from "react"' not in input_router
     assert "useState(" not in input_router
     assert "useEffect(" not in input_router
@@ -125,15 +137,34 @@ def test_session_conversation_input_routing_is_split_to_pure_router() -> None:
     ]:
         assert marker not in queue_block
         assert marker in input_router
+    submit_block = session_conversation.split("function handleSubmit(", 1)[1].split(
+        "function handleAttachClick(",
+        1,
+    )[0]
+    launch_block = session_conversation.split("function handlePendingLaunch(", 1)[1].split(
+        "useEffect(() => {\n    const pendingLaunch",
+        1,
+    )[0]
+    for marker in [
+        "resolvePendingMoldWholeOutsourceFollowup(",
+        "workOrderGenerationIntentMode(",
+    ]:
+        assert marker not in submit_block
+        assert marker not in launch_block
+        assert marker in input_router
     for marker in [
         "pending_mold_whole_outsource",
         "procurement_exception_report",
         "scheduling_write",
         "embedded_preplan",
         "Record<SessionConversationInputRoute[\"kind\"], true>",
+        "Record<SessionConversationSubmitRoute[\"kind\"], true>",
+        "Record<SessionConversationPendingLaunchRoute[\"kind\"], true>",
         "assertNever(route)",
     ]:
         assert marker in input_router + typecheck
+    assert "export function workOrderGenerationIntentMode(" in work_order_intent
+    assert "workOrderGenerationIntentMode(" not in session_conversation
 
 
 def test_procurement_approval_conversation_is_owned_by_procurement_module() -> None:

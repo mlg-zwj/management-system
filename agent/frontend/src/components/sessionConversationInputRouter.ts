@@ -1,4 +1,5 @@
 import { resolvePendingMoldWholeOutsourceFollowup } from "@/modules/outsource/moldWholeOutsource/moldWholeOutsourceConversation";
+import { workOrderGenerationIntentMode } from "@/modules/production/workOrders/workOrderGenerationIntent";
 import {
   extractSchedulingOrdersFromText,
   schedulingViewIntent,
@@ -32,6 +33,9 @@ type SchedulingWriteActionType =
   | "scheduling.formal_schedule.confirm";
 
 type SchedulingView = NonNullable<ReturnType<typeof schedulingViewIntent>>;
+type WorkOrderRoute =
+  | { kind: "work_order_direct"; content: string }
+  | { kind: "work_order_preview"; content: string };
 
 export type SessionConversationInputRoute =
   | { kind: "empty" }
@@ -69,6 +73,114 @@ export type SessionConversationInputContext = {
   pendingPartProcessingPartNo: string | null;
 };
 
+export type SessionConversationSubmitRoute =
+  | { kind: "empty" }
+  | { kind: "todo"; content: string }
+  | { kind: "pending_mold_whole_outsource"; content: string; moldNo: string }
+  | WorkOrderRoute
+  | { kind: "prepared_message"; content: string };
+
+export type SessionConversationPendingLaunchRoute =
+  | { kind: "empty" }
+  | WorkOrderRoute
+  | { kind: "prepared_message"; content: string };
+
+type PendingMoldWholeOutsourceContext = {
+  attachmentsCount: number;
+  schedulingInlineToolsEnabled: boolean;
+  messages: InputRouterMessage[];
+  pendingMoldOutsourcePrompt: boolean;
+  requireBareContent?: boolean;
+};
+
+function resolvePendingMoldWholeOutsourceRoute(
+  content: string,
+  context: PendingMoldWholeOutsourceContext,
+): Extract<SessionConversationInputRoute, { kind: "pending_mold_whole_outsource" }> | null {
+  if (context.attachmentsCount > 0 || !context.schedulingInlineToolsEnabled) {
+    return null;
+  }
+  const pendingMoldNo = resolvePendingMoldWholeOutsourceFollowup({
+    content,
+    messages: context.messages,
+    pendingPrompt: context.pendingMoldOutsourcePrompt,
+    extractMoldNo: extractMoldNoFromText,
+    moldWholeOutsourceIntent,
+    requireBareContent: context.requireBareContent,
+  });
+  return pendingMoldNo
+    ? { kind: "pending_mold_whole_outsource", content, moldNo: pendingMoldNo }
+    : null;
+}
+
+export function resolveSessionConversationWorkOrderRoute(
+  messageContent: string,
+  workOrderGenerationEnabled: boolean,
+): WorkOrderRoute | null {
+  if (!workOrderGenerationEnabled) {
+    return null;
+  }
+  const content = messageContent.trim();
+  const mode = workOrderGenerationIntentMode(content);
+  if (mode === "direct") {
+    return { kind: "work_order_direct", content };
+  }
+  if (mode === "preview") {
+    return { kind: "work_order_preview", content };
+  }
+  return null;
+}
+
+export function resolveSessionConversationSubmitRoute(
+  messageContent: string,
+  context: {
+    attachmentsCount: number;
+    todoOnly: boolean;
+    schedulingInlineToolsEnabled: boolean;
+    workOrderGenerationEnabled: boolean;
+    messages: InputRouterMessage[];
+    pendingMoldOutsourcePrompt: boolean;
+  },
+): SessionConversationSubmitRoute {
+  const content = messageContent.trim();
+  if (!content) {
+    return { kind: "empty" };
+  }
+  if (context.todoOnly) {
+    return { kind: "todo", content };
+  }
+  const pendingMoldRoute = resolvePendingMoldWholeOutsourceRoute(content, {
+    attachmentsCount: context.attachmentsCount,
+    schedulingInlineToolsEnabled: context.schedulingInlineToolsEnabled,
+    messages: context.messages,
+    pendingMoldOutsourcePrompt: context.pendingMoldOutsourcePrompt,
+    requireBareContent: true,
+  });
+  if (pendingMoldRoute) {
+    return pendingMoldRoute;
+  }
+  const workOrderRoute = resolveSessionConversationWorkOrderRoute(
+    content,
+    context.workOrderGenerationEnabled,
+  );
+  return workOrderRoute ?? { kind: "prepared_message", content };
+}
+
+export function resolveSessionConversationPendingLaunchRoute(
+  messageContent: string,
+  context: { workOrderGenerationEnabled: boolean },
+): SessionConversationPendingLaunchRoute {
+  const content = messageContent.trim();
+  if (!content) {
+    return { kind: "empty" };
+  }
+  const workOrderRoute = resolveSessionConversationWorkOrderRoute(
+    content,
+    context.workOrderGenerationEnabled,
+  );
+  return workOrderRoute ?? { kind: "prepared_message", content };
+}
+
 export function resolveSessionConversationInputRoute(
   messageContent: string,
   context: SessionConversationInputContext,
@@ -83,15 +195,14 @@ export function resolveSessionConversationInputRoute(
 
   const hasAttachments = context.attachmentsCount > 0;
   if (!hasAttachments && context.schedulingInlineToolsEnabled) {
-    const pendingMoldNo = resolvePendingMoldWholeOutsourceFollowup({
-      content,
+    const pendingMoldRoute = resolvePendingMoldWholeOutsourceRoute(content, {
+      attachmentsCount: context.attachmentsCount,
+      schedulingInlineToolsEnabled: context.schedulingInlineToolsEnabled,
       messages: context.messages,
-      pendingPrompt: context.pendingMoldOutsourcePrompt,
-      extractMoldNo: extractMoldNoFromText,
-      moldWholeOutsourceIntent,
+      pendingMoldOutsourcePrompt: context.pendingMoldOutsourcePrompt,
     });
-    if (pendingMoldNo) {
-      return { kind: "pending_mold_whole_outsource", content, moldNo: pendingMoldNo };
+    if (pendingMoldRoute) {
+      return pendingMoldRoute;
     }
     if (moldWholeOutsourceIntent(content)) {
       return { kind: "mold_whole_outsource", content };

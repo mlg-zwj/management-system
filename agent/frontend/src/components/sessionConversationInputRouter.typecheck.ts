@@ -1,4 +1,8 @@
-import type { SessionConversationInputRoute } from "./sessionConversationInputRouter";
+import type {
+  SessionConversationInputRoute,
+  SessionConversationPendingLaunchRoute,
+  SessionConversationSubmitRoute,
+} from "./sessionConversationInputRouter";
 
 const routeKinds: Record<SessionConversationInputRoute["kind"], true> = {
   empty: true,
@@ -18,6 +22,22 @@ const routeKinds: Record<SessionConversationInputRoute["kind"], true> = {
   scheduling_write: true,
   embedded_preplan: true,
   send: true,
+};
+
+const submitRouteKinds: Record<SessionConversationSubmitRoute["kind"], true> = {
+  empty: true,
+  todo: true,
+  pending_mold_whole_outsource: true,
+  work_order_direct: true,
+  work_order_preview: true,
+  prepared_message: true,
+};
+
+const pendingLaunchRouteKinds: Record<SessionConversationPendingLaunchRoute["kind"], true> = {
+  empty: true,
+  work_order_direct: true,
+  work_order_preview: true,
+  prepared_message: true,
 };
 
 function assertNever(value: never): never {
@@ -49,5 +69,35 @@ function routeKindLabel(route: SessionConversationInputRoute): string {
   }
 }
 
+function submitRouteKindLabel(route: SessionConversationSubmitRoute): string {
+  switch (route.kind) {
+    case "empty":
+    case "todo":
+    case "pending_mold_whole_outsource":
+    case "work_order_direct":
+    case "work_order_preview":
+    case "prepared_message":
+      return route.kind;
+    default:
+      return assertNever(route);
+  }
+}
+
+function pendingLaunchRouteKindLabel(route: SessionConversationPendingLaunchRoute): string {
+  switch (route.kind) {
+    case "empty":
+    case "work_order_direct":
+    case "work_order_preview":
+    case "prepared_message":
+      return route.kind;
+    default:
+      return assertNever(route);
+  }
+}
+
 void routeKinds;
+void submitRouteKinds;
+void pendingLaunchRouteKinds;
 void routeKindLabel;
+void submitRouteKindLabel;
+void pendingLaunchRouteKindLabel;

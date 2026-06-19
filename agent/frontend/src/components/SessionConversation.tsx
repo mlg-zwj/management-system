@@ -56,7 +56,6 @@ import {
   extractPartNoFromText,
   extractSchedulingMachineFromText,
   extractSchedulingOrderFromText,
-  moldWholeOutsourceIntent,
   outsourcePageContext,
   resolvePartProcessingQuery,
   schedulingOutsourceScopeFromText,
@@ -108,7 +107,6 @@ import {
 } from "@/modules/production/exceptionReport/productionExceptionReportActions";
 import { openOutsourceExceptionReportCardAction, submitOutsourceExceptionReport } from "@/modules/outsource/exceptionReport/outsourceExceptionReportActions";
 import { executeMoldWholeOutsourceAction } from "@/modules/outsource/moldWholeOutsource/moldWholeOutsourceActions";
-import { resolvePendingMoldWholeOutsourceFollowup } from "@/modules/outsource/moldWholeOutsource/moldWholeOutsourceConversation";
 import {
   moldWholeOutsourceConfirmationInteraction,
 } from "@/modules/outsource/moldWholeOutsource/moldWholeOutsourceModel";
@@ -130,7 +128,6 @@ import {
   GeneratedWorkOrdersCard,
   ProductionWorkOrderGenerationCard,
   workOrderGenerateCount,
-  workOrderGenerationIntentMode,
   workOrderNumbersFromResult,
 } from "@/modules/production/workOrders/WorkOrderGenerationCards";
 import { useProductionWorkOrderGeneration } from "@/modules/production/workOrders/useProductionWorkOrderGeneration";
@@ -147,7 +144,11 @@ import {
   prepareSessionConversationInteractionValues,
   resolveSessionConversationLocalAction,
 } from "@/components/sessionConversationInteractions";
-import { resolveSessionConversationInputRoute } from "@/components/sessionConversationInputRouter";
+import {
+  resolveSessionConversationInputRoute,
+  resolveSessionConversationPendingLaunchRoute,
+  resolveSessionConversationSubmitRoute,
+} from "@/components/sessionConversationInputRouter";
 import { SessionConversationTimeline } from "@/components/SessionConversationTimeline";
 import {
   CONVERSATION_FOCUS_ACTION,
@@ -1474,17 +1475,21 @@ export function SessionConversation({
   }, [messagesScrollKey, sessionId, takePendingConversationFocus]);
 
   function handlePendingLaunch(launch: PendingSessionLaunch) {
-    const content = launch.content.trim();
-    const workOrderMode = workOrderGenerationEnabled ? workOrderGenerationIntentMode(content) : null;
-    if (workOrderMode === "direct") {
-      void directGenerateProductionWorkOrders(content);
+    const launchRoute = resolveSessionConversationPendingLaunchRoute(launch.content, {
+      workOrderGenerationEnabled,
+    });
+    if (launchRoute.kind === "empty") {
       return;
     }
-    if (workOrderMode === "preview") {
-      openProductionWorkOrderGenerationPanel(content, "inline");
+    if (launchRoute.kind === "work_order_direct") {
+      void directGenerateProductionWorkOrders(launchRoute.content);
       return;
     }
-    queuePreparedMessage(content, launch.attachments ?? [], launch.displayContent);
+    if (launchRoute.kind === "work_order_preview") {
+      openProductionWorkOrderGenerationPanel(launchRoute.content, "inline");
+      return;
+    }
+    queuePreparedMessage(launchRoute.content, launch.attachments ?? [], launch.displayContent);
   }
 
   useEffect(() => {
@@ -1573,38 +1578,38 @@ export function SessionConversation({
       return;
     }
     setDraft("");
-    if (todoOnly) {
-      void openTodoInputInChat(content, pendingAttachments);
+    const submitRoute = resolveSessionConversationSubmitRoute(content, {
+      attachmentsCount: pendingAttachments.length,
+      todoOnly,
+      schedulingInlineToolsEnabled,
+      workOrderGenerationEnabled,
+      messages: messagesRef.current,
+      pendingMoldOutsourcePrompt:
+        pendingMoldOutsourcePromptRef.current || readStoredMoldOutsourcePrompt(sessionId),
+    });
+    if (submitRoute.kind === "empty") {
       return;
     }
-    const pendingMoldNo = !pendingAttachments.length
-      ? resolvePendingMoldWholeOutsourceFollowup({
-          content,
-          messages: messagesRef.current,
-          pendingPrompt:
-            pendingMoldOutsourcePromptRef.current || readStoredMoldOutsourcePrompt(sessionId),
-          extractMoldNo: extractMoldNoFromText,
-          moldWholeOutsourceIntent,
-          requireBareContent: true,
-        })
-      : null;
-    if (pendingMoldNo) {
-      appendLocalMessage("user", content);
+    if (submitRoute.kind === "todo") {
+      void openTodoInputInChat(submitRoute.content, pendingAttachments);
+      return;
+    }
+    if (submitRoute.kind === "pending_mold_whole_outsource") {
+      appendLocalMessage("user", submitRoute.content);
       setPendingMoldOutsourcePromptValue(false);
-      openMoldWholeOutsourceConfirmation(pendingMoldNo);
+      openMoldWholeOutsourceConfirmation(submitRoute.moldNo);
       return;
     }
-    const workOrderMode = workOrderGenerationEnabled ? workOrderGenerationIntentMode(content) : null;
-    if (workOrderMode === "direct") {
-      void directGenerateProductionWorkOrders(content);
+    if (submitRoute.kind === "work_order_direct") {
+      void directGenerateProductionWorkOrders(submitRoute.content);
       return;
     }
-    if (workOrderMode === "preview") {
-      openProductionWorkOrderGenerationPanel(content, "inline");
+    if (submitRoute.kind === "work_order_preview") {
+      openProductionWorkOrderGenerationPanel(submitRoute.content, "inline");
       return;
     }
-    dismissWorkOrderGenerationPanelForMessage(content);
-    queuePreparedMessage(content, pendingAttachments);
+    dismissWorkOrderGenerationPanelForMessage(submitRoute.content);
+    queuePreparedMessage(submitRoute.content, pendingAttachments);
   }
 
   function handleAttachClick() {
