@@ -4530,6 +4530,27 @@ def test_buyer_split_publish_flow_is_owned_by_handler() -> None:
         / "adapters"
         / "buyer_route_payloads.py"
     ).read_text(encoding="utf-8")
+    buyer_route_preview_payloads = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_route_preview_payloads.py"
+    ).read_text(encoding="utf-8")
+    buyer_route_projection_payloads = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_route_projection_payloads.py"
+    ).read_text(encoding="utf-8")
+    buyer_route_supplier_refs = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_route_supplier_refs.py"
+    ).read_text(encoding="utf-8")
 
     assert "BuyerProcurementTaskWorkflow" in service
     assert "buyer_split_publish.publish_inquiry_task" in workflow
@@ -4583,7 +4604,13 @@ def test_buyer_split_publish_flow_is_owned_by_handler() -> None:
         route_projection,
     ]:
         assert "adapters.buyer_task_payload" not in route_handler
-        assert "adapters.buyer_route_payloads" in route_handler
+        assert "adapters.buyer_route_payloads" not in route_handler
+    assert "adapters.buyer_route_preview_payloads" in route_preview
+    assert "adapters import buyer_route_preview_payloads" in route_executor
+    assert "adapters.buyer_route_preview_payloads" in route_award
+    assert "adapters.buyer_route_supplier_refs" in route_dispatch_quote
+    assert "adapters.buyer_route_projection_payloads" in route_award
+    assert "adapters.buyer_route_projection_payloads" in route_projection
     for marker in [
         "async def confirm_order_for_route(",
         "async def award_confirmed_or_ordered_route(",
@@ -4614,18 +4641,45 @@ def test_buyer_split_publish_flow_is_owned_by_handler() -> None:
         "def _route_blocked_reason(",
         "def _confirmed_decision_route_preview(",
         "def _decision_payload_from_route(",
+        "def _already_ordered_route_preview(",
+        "def _group_already_ordered(",
+    ]:
+        assert marker not in buyer_task_payload
+        assert marker not in buyer_route_payloads
+        assert marker in buyer_route_preview_payloads
+        assert marker not in buyer_route_projection_payloads
+        assert marker not in buyer_route_supplier_refs
+    for marker in [
         "def _first_order_id(",
         "def _first_order_no(",
         "def _route_dispatch_ids(",
         "def _projection_suppliers_for_route(",
         "def _actual_supplier_for_purchase_projection(",
         "def _actual_supplier_payload_fields(",
-        "def _already_ordered_route_preview(",
-        "def _group_already_ordered(",
-        "def _supplier_refs_from_route_preview(",
-        "def _supplier_ids_from_refs(",
     ]:
         assert marker not in buyer_task_payload
+        assert marker not in buyer_route_payloads
+        assert marker not in buyer_route_preview_payloads
+        assert marker in buyer_route_projection_payloads
+        assert marker not in buyer_route_supplier_refs
+    for marker in [
+        "def _supplier_refs_from_route_preview(",
+        "def _supplier_ids_from_refs(",
+        "def _supplier_ref_key(",
+        "def _normalize_supplier_refs(",
+        "def _supplier_ref_from_source(",
+        "def _supplier_matches_actual_projection(",
+    ]:
+        assert marker not in buyer_task_payload
+        assert marker not in buyer_route_payloads
+        assert marker not in buyer_route_preview_payloads
+        assert marker not in buyer_route_projection_payloads
+        assert marker in buyer_route_supplier_refs
+    for marker in [
+        "_normalize_route_preview",
+        "_projection_suppliers_for_route",
+        "_supplier_refs_from_route_preview",
+    ]:
         assert marker in buyer_route_payloads
     assert "def publish_inquiry(" in workflow
     for forbidden in [
@@ -4644,6 +4698,9 @@ def test_buyer_split_publish_flow_is_owned_by_handler() -> None:
         assert forbidden not in route_award
         assert forbidden not in route_projection
         assert forbidden not in buyer_route_payloads
+        assert forbidden not in buyer_route_preview_payloads
+        assert forbidden not in buyer_route_projection_payloads
+        assert forbidden not in buyer_route_supplier_refs
 
 
 def test_buyer_split_refresh_is_owned_by_handler() -> None:

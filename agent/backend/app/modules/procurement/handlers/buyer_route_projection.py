@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from backend.app.modules.procurement.adapters.buyer_route_actions import _route_delivery_date
-from backend.app.modules.procurement.adapters.buyer_route_payloads import (
+from backend.app.modules.procurement.adapters.buyer_route_projection_payloads import (
     _actual_supplier_for_purchase_projection,
     _actual_supplier_payload_fields,
     _first_order_id,

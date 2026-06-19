@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from backend.app.config.settings import Settings
-from backend.app.modules.procurement.adapters.buyer_route_payloads import _route_blocked_reason
+from backend.app.modules.procurement.adapters import buyer_route_preview_payloads
 from backend.app.modules.procurement.handlers import buyer_route_award, buyer_route_dispatch_quote
 from backend.app.modules.procurement.handlers.buyer_route_fields import (
     first_non_empty,
@@ -56,7 +56,7 @@ async def route_confirmed_erp_groups(
                 )
             )
             continue
-        blocked_reason = _route_blocked_reason(preview)
+        blocked_reason = buyer_route_preview_payloads._route_blocked_reason(preview)
         if status == "blocked" and blocked_reason in {"decision_confirmed", "ordered"}:
             route_actions.append(
                 await buyer_route_award.award_confirmed_or_ordered_route(

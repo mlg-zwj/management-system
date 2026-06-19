@@ -6,7 +6,7 @@ import asyncio
 from typing import Any
 
 from backend.app.modules.procurement.adapters.buyer_route_actions import _route_action_error
-from backend.app.modules.procurement.adapters.buyer_route_payloads import (
+from backend.app.modules.procurement.adapters.buyer_route_supplier_refs import (
     _supplier_ids_from_refs,
     _supplier_ref_key,
     _supplier_refs_from_route_preview,
