@@ -137,3 +137,34 @@ def test_supplier_order_session_models_are_owned_by_supplier_module() -> None:
         "export function shipmentRecordNo(",
     ]:
         assert marker in shipment_model
+
+
+def test_supplier_order_header_is_split_from_session_panel() -> None:
+    panel = (
+        FRONTEND_SRC
+        / "modules"
+        / "supplier"
+        / "SupplierOrderSessionPanel.tsx"
+    ).read_text(encoding="utf-8")
+    header = (
+        FRONTEND_SRC / "modules" / "supplier" / "SupplierOrderHeader.tsx"
+    ).read_text(encoding="utf-8")
+
+    assert "./SupplierOrderHeader" in panel
+    assert "<SupplierOrderHeader" in panel
+    for marker in [
+        "function orderInfoRows(",
+        "className=\"supplier-order-hero\"",
+        "className=\"supplier-order-info-grid\"",
+        "orderTaskTitle(requiresPrice)",
+        "orderNo(order)",
+    ]:
+        assert marker not in panel
+        assert marker in header
+    for marker in [
+        "export function SupplierOrderHeader(",
+        "candidateSuppliersFrom(order)",
+        "orderInfoRows(order, detailCount)",
+        "orderStatusLabel(order.status)",
+    ]:
+        assert marker in header
