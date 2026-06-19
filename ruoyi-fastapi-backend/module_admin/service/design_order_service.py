@@ -44,6 +44,7 @@ from module_admin.entity.vo.design_order_vo import (
     DesignOrderSummaryModel,
 )
 from module_admin.entity.vo.workflow_vo import StartProcessModel
+from module_admin.entity.vo.workflow_vo import ApproveModel
 from module_admin.service.material_service import MaterialService
 from module_admin.service.purchase_supplier_ai_dispatch_lifecycle_service import (
     PurchaseSupplierAiDispatchLifecycleService,
@@ -1715,6 +1716,7 @@ class DesignOrderService:
         db: AsyncSession,
         request_id: int,
         user_id: int | None,
+        user_name: str | None = None,
     ) -> dict:
         draft = await DesignOrderDraftDao.get_draft_by_id(db, request_id) if hasattr(db, "execute") else None
         if draft and getattr(draft, "status", None) == "pending":
@@ -1811,27 +1813,126 @@ class DesignOrderService:
         request = await db.get(PurchaseRequest, request_id)
         if not request or getattr(request, "source_system", None) != "design_upload":
             raise ServiceException(message="设计订单不存在")
+        instance = await cls._ensure_design_approval_workflow(db, request, user_id, user_name)
+        pending_tasks = await WorkflowDao.get_pending_tasks_by_instance(db, int(instance.id))
+        current_user_task = next(
+            (task for task in pending_tasks if int(getattr(task, "assignee_id", 0) or 0) == int(user_id or 0)),
+            None,
+        )
+        if not current_user_task:
+            raise ServiceException(message="当前用户没有可处理的设计审批任务")
+        await WorkflowService.approve_services(
+            db,
+            ApproveModel(task_id=int(current_user_task.id), action="approve", comment="设计审批通过"),
+            int(user_id or 0),
+            str(user_name or user_id or "系统"),
+        )
+        await db.commit()
+        return {"requestId": request_id, "approvalStatus": "pending", "workflowInstanceId": request.workflow_instance_id}
+
+    @classmethod
+    async def _ensure_design_approval_workflow(
+        cls,
+        db: AsyncSession,
+        request: PurchaseRequest,
+        user_id: int | None,
+        user_name: str | None,
+    ) -> ProcessInstance:
+        request_id = int(getattr(request, "id", 0) or 0)
+        instance = await WorkflowDao.get_process_instance_by_business(db, "design_order", request_id)
+        if instance and getattr(instance, "status", None) == "pending":
+            if getattr(request, "workflow_instance_id", None) != getattr(instance, "id", None):
+                request.workflow_instance_id = instance.id
+                request.updated_by = user_id
+                request.updated_at = datetime.now()
+            return instance
+        instance = await WorkflowService.start_process_services(
+            db,
+            StartProcessModel(
+                process_code="design_order_approval",
+                business_type="design_order",
+                business_id=request_id,
+                business_no=getattr(request, "request_no", None),
+                title=getattr(request, "title", None) or f"设计订单审批-{getattr(request, 'request_no', request_id)}",
+            ),
+            user_id or int(getattr(request, "applicant_id", 0) or 0) or 0,
+            str(user_name or getattr(request, "applicant_name", None) or user_id or "系统"),
+        )
+        request.workflow_instance_id = instance.id
+        request.updated_by = user_id
+        request.updated_at = datetime.now()
+        return instance
+
+    @classmethod
+    async def on_design_workflow_approved(
+        cls,
+        db: AsyncSession,
+        request_id: int,
+        user_id: int,
+        user_name: str,
+        comment: str | None = None,
+    ) -> None:
+        request = await db.get(PurchaseRequest, int(request_id))
+        if not request or getattr(request, "source_system", None) != "design_upload":
+            raise ValueError("设计订单不存在")
+        if not cls._can_design_approve(
+            {
+                "status": getattr(request, "status", None),
+                "approval_status": getattr(request, "approval_status", None),
+                "purchase_order_count": 0,
+            }
+        ):
+            raise ValueError("当前设计订单不能重复转采购审批")
+
         now = datetime.now()
         instance = await WorkflowService.start_process_services(
             db,
             StartProcessModel(
                 process_code="purchase_request_approval",
                 business_type="purchase_request",
-                business_id=request_id,
+                business_id=int(request_id),
                 business_no=getattr(request, "request_no", None),
                 title=getattr(request, "title", None) or f"采购申请审批-{getattr(request, 'request_no', request_id)}",
             ),
-            user_id or int(getattr(request, "applicant_id", 0) or 0) or 0,
-            str(user_id or getattr(request, "applicant_name", None) or "系统"),
+            user_id,
+            user_name,
         )
         request.approval_status = "pending"
+        request.approval_comment = comment
         request.workflow_instance_id = instance.id
         request.current_stage_code = "approval_confirm"
         request.stage_snapshot = UnifiedProcurementFlowService._build_snapshot({"upload_import"}, "approval_confirm")
         request.updated_by = user_id
         request.updated_at = now
-        await db.commit()
-        return {"requestId": request_id, "approvalStatus": "pending"}
+
+    @classmethod
+    async def on_design_workflow_rejected(
+        cls,
+        db: AsyncSession,
+        request_id: int,
+        user_id: int,
+        user_name: str,
+        comment: str | None = None,
+    ) -> None:
+        request = await db.get(PurchaseRequest, int(request_id))
+        if not request or getattr(request, "source_system", None) != "design_upload":
+            raise ValueError("设计订单不存在")
+        now = datetime.now()
+        reject_comment = (comment or "").strip() or "设计审批驳回"
+        detail_ids = await cls._query_design_order_detail_ids(db, int(request_id))
+        await cls._release_active_scrap_decisions_for_details(db, detail_ids, user_id)
+        await PurchaseRequestSplitGroupDao.delete_groups_by_request_ids(db, [int(request_id)], operator_id=user_id)
+        request.status = 4
+        request.approval_status = "rejected"
+        request.approval_comment = reject_comment
+        request.approval_id = user_id
+        request.approval_name = user_name
+        request.approval_time = now
+        request.last_approval_time = now
+        request.current_stage_code = "cancelled"
+        request.stage_snapshot = None
+        request.updated_by = user_id
+        request.updated_at = now
 
     @classmethod
     async def reject_design_order_services(
@@ -1926,7 +2027,7 @@ class DesignOrderService:
     async def _cancel_pending_workflows_for_request(cls, db: AsyncSession, request_id: int) -> int:
         result = await db.execute(
             select(ProcessInstance).where(
-                ProcessInstance.business_type == "purchase_request",
+                ProcessInstance.business_type.in_(("design_order", "purchase_request")),
                 ProcessInstance.business_id == int(request_id),
                 ProcessInstance.status == "pending",
                 ProcessInstance.is_deleted == 0,

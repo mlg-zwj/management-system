@@ -48,6 +48,23 @@ class WorkflowSeedServiceTestCase(unittest.IsolatedAsyncioTestCase):
         approval_node = next(node for node in created_nodes if node.node_code == 'PURCHASE_MANAGER_APPROVAL')
         self.assertEqual(approval_node.role_ids, '1')
 
+    async def test_ensure_design_order_approval_process_creates_joint_role_node(self):
+        db = SimpleNamespace(
+            execute=AsyncMock(return_value=_ScalarResult(None)),
+            add=Mock(),
+            flush=AsyncMock(side_effect=self._assign_ids),
+        )
+
+        await WorkflowSeedService.ensure_design_order_approval_process(db)
+
+        created_processes = [call.args[0] for call in db.add.call_args_list if hasattr(call.args[0], 'process_code')]
+        created_nodes = [call.args[0] for call in db.add.call_args_list if hasattr(call.args[0], 'node_code')]
+        process = next(item for item in created_processes if item.process_code == 'design_order_approval')
+        approval_node = next(node for node in created_nodes if node.node_code == 'DESIGN_JOINT_APPROVAL')
+        self.assertEqual(process.process_type, 'design_order')
+        self.assertEqual(approval_node.approver_type, 'role')
+        self.assertEqual(approval_node.role_ids, '1')
+
     async def _assign_ids(self):
         return None
 

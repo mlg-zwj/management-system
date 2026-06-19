@@ -133,9 +133,10 @@ async def approve_design_order(
         query_db,
         request_id,
         current_user.user.user_id if current_user and current_user.user else None,
+        current_user.user.user_name if current_user and current_user.user else None,
     )
-    logger.info("设计订单转采购审批成功")
-    return ResponseUtil.success(data=result, msg="已转采购审批")
+    logger.info("设计订单审批通过成功")
+    return ResponseUtil.success(data=result, msg="设计审批已通过")
 
 
 @design_order_controller.post(

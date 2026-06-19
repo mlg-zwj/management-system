@@ -30,7 +30,13 @@ common_util_stub.bytes2human = lambda value: value
 sys.modules['utils.common_util'] = common_util_stub
 
 purchase_request_dao_stub = types.ModuleType('module_admin.dao.purchase_request_dao')
-purchase_request_dao_stub.PurchaseRequestDao = type('PurchaseRequestDao', (), {})
+purchase_request_dao_stub.PurchaseRequestDao = type(
+    'PurchaseRequestDao',
+    (),
+    {
+        'get_purchase_request_base_by_id': AsyncMock(return_value={'status': 0}),
+    },
+)
 sys.modules['module_admin.dao.purchase_request_dao'] = purchase_request_dao_stub
 
 message_center_service_stub = types.ModuleType('module_admin.service.message_center_service')
@@ -162,6 +168,10 @@ class WorkflowServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(),
             ) as update_todo_task,
             patch(
+                'module_admin.service.workflow_service.WorkflowDao.cancel_todo_tasks_by_instance_node',
+                AsyncMock(),
+            ) as cancel_todo_tasks_by_instance_node,
+            patch(
                 'module_admin.service.workflow_service.WorkflowService._handle_approve',
                 AsyncMock(),
             ) as handle_approve,
@@ -177,7 +187,63 @@ class WorkflowServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(task.status, 'completed')
         add_approval_record.assert_awaited_once()
         update_todo_task.assert_awaited_once_with(db, task)
-        handle_approve.assert_awaited_once_with(db, instance, task)
+        cancel_todo_tasks_by_instance_node.assert_awaited_once_with(db, 501, 101)
+        handle_approve.assert_awaited_once_with(db, instance, task, 1, '超级管理员')
+
+    async def test_approve_cancels_parallel_todo_tasks_before_advancing_node(self):
+        db = SimpleNamespace()
+        task = SimpleNamespace(
+            id=701,
+            status='pending',
+            assignee_id=7,
+            assignee_name='alice',
+            instance_id=502,
+            node_id=102,
+            node_name='Joint Approval',
+        )
+        instance = SimpleNamespace(
+            id=502,
+            status='pending',
+            process_id=10,
+            business_type='purchase_request',
+            business_id=3002,
+        )
+
+        with (
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.get_todo_task_by_id',
+                AsyncMock(return_value=task),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.get_process_instance_by_id',
+                AsyncMock(return_value=instance),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.add_approval_record',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.update_todo_task',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.cancel_todo_tasks_by_instance_node',
+                AsyncMock(),
+            ) as cancel_todo_tasks_by_instance_node,
+            patch(
+                'module_admin.service.workflow_service.WorkflowService._handle_approve',
+                AsyncMock(),
+            ) as handle_approve,
+        ):
+            await WorkflowService.approve_services(
+                db,
+                ApproveModel(task_id=701, action='approve', comment='通过'),
+                user_id=7,
+                user_name='alice',
+            )
+
+        cancel_todo_tasks_by_instance_node.assert_awaited_once_with(db, 502, 102)
+        handle_approve.assert_awaited_once_with(db, instance, task, 7, 'alice')
 
 
 if __name__ == '__main__':

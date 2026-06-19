@@ -289,7 +289,7 @@
               :loading="approvingDesign"
               @click="approveCurrentDesignOrder"
             >
-              转采购审批
+              审批通过
             </el-button>
           </div>
         </template>
@@ -773,18 +773,18 @@ async function releaseIdleDecision(row = {}) {
 async function approveCurrentDesignOrder() {
   if (!detailData.value?.requestId || approvingDesign.value) return;
   try {
-    await ElMessageBox.confirm("确认转入采购审批？已选择的闲置料会保留，未选择的物料将正常采购。", "转采购审批", {
+    await ElMessageBox.confirm("确认审批通过？通过后会自动进入采购审批。", "设计审批", {
       type: "warning",
-      confirmButtonText: "确认转交",
+      confirmButtonText: "审批通过",
       cancelButtonText: "取消"
     });
     approvingDesign.value = true;
     await approveDesignOrder(detailData.value.requestId);
-    ElMessage.success("已转采购审批");
+    ElMessage.success("设计审批已通过");
     await Promise.all([refreshCurrentDetail(), getList()]);
   } catch (error) {
     if (error === "cancel" || error === "close") return;
-    ElMessage.error(error?.message || "转采购审批失败");
+    ElMessage.error(error?.message || "设计审批失败");
   } finally {
     approvingDesign.value = false;
   }

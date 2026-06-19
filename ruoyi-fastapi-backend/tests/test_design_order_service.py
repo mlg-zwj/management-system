@@ -696,13 +696,26 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 "module_admin.service.design_order_service.WorkflowService.start_process_services",
                 AsyncMock(return_value=SimpleNamespace(id=8801)),
             ) as start_process,
+            patch(
+                "module_admin.service.design_order_service.WorkflowDao.get_process_instance_by_business",
+                AsyncMock(return_value=SimpleNamespace(id=8801, status="pending")),
+            ),
+            patch(
+                "module_admin.service.design_order_service.WorkflowDao.get_pending_tasks_by_instance",
+                AsyncMock(return_value=[SimpleNamespace(id=9901, assignee_id=7)]),
+            ),
+            patch(
+                "module_admin.service.design_order_service.WorkflowService.approve_services",
+                AsyncMock(),
+            ) as approve_workflow,
         ):
             result = await DesignOrderService.approve_design_order_services(fake_db, 18, 7)
 
         self.assertEqual(result["approvalStatus"], "pending")
         self.assertEqual(request.workflow_instance_id, 8801)
-        self.assertEqual(request.approval_status, "pending")
-        start_process.assert_awaited_once()
+        self.assertIsNone(request.approval_status)
+        start_process.assert_not_awaited()
+        approve_workflow.assert_awaited_once()
         fake_db.commit.assert_awaited_once()
 
     async def test_approve_design_order_converted_draft_starts_purchase_approval_workflow(self):
@@ -767,6 +780,36 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(update_payload["status"], "converted")
         self.assertEqual(update_payload["converted_request_id"], 3301)
         fake_db.commit.assert_awaited_once()
+
+    async def test_design_workflow_approved_starts_purchase_approval_workflow(self):
+        request = SimpleNamespace(
+            id=18,
+            request_no="PR202606040001",
+            title="设计上传测试",
+            source_system="design_upload",
+            status=0,
+            approval_status="design_pending",
+            workflow_instance_id=6601,
+            approval_comment=None,
+            current_stage_code="approval_confirm",
+            stage_snapshot=None,
+            updated_by=None,
+            updated_at=None,
+        )
+        fake_db = SimpleNamespace(get=AsyncMock(return_value=request))
+
+        with patch(
+            "module_admin.service.design_order_service.WorkflowService.start_process_services",
+            AsyncMock(return_value=SimpleNamespace(id=8801)),
+        ) as start_process:
+            await DesignOrderService.on_design_workflow_approved(fake_db, 18, 7, "alice", "同意")
+
+        start_process.assert_awaited_once()
+        self.assertEqual(request.approval_status, "pending")
+        self.assertEqual(request.approval_comment, "同意")
+        self.assertEqual(request.workflow_instance_id, 8801)
+        self.assertEqual(request.current_stage_code, "approval_confirm")
+
     async def test_reject_design_order_marks_request_rejected(self):
         request = SimpleNamespace(
             id=18,

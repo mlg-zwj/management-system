@@ -237,9 +237,11 @@ class WorkflowService:
         task.status = 'completed'
         await WorkflowDao.update_todo_task(db, task)
         if approve_data.action == 'approve':
-            await cls._handle_approve(db, instance, task)
+            await WorkflowDao.cancel_todo_tasks_by_instance_node(db, instance.id, task.node_id)
+            await cls._handle_approve(db, instance, task, user_id, user_name)
         elif approve_data.action == 'reject':
-            await cls._handle_reject(db, instance)
+            await WorkflowDao.cancel_todo_tasks_by_instance_node(db, instance.id, task.node_id)
+            await cls._handle_reject(db, instance, user_id, user_name, approve_data.comment)
         elif approve_data.action == 'transfer':
             await cls._handle_transfer(db, instance, task, approve_data.transfer_to, user_id)
 
@@ -271,7 +273,14 @@ class WorkflowService:
         await WorkflowDao.cancel_pending_processes_by_business(db, business_type, business_ids)
 
     @classmethod
-    async def _handle_approve(cls, db: AsyncSession, instance: ProcessInstance, task: TodoTask):
+    async def _handle_approve(
+        cls,
+        db: AsyncSession,
+        instance: ProcessInstance,
+        task: TodoTask,
+        user_id: int,
+        user_name: str,
+    ):
         current_node = await WorkflowDao.get_node_definition_by_id(db, task.node_id)
         if not current_node:
             return
@@ -299,8 +308,19 @@ class WorkflowService:
                         db,
                         instance.business_id,
                         last_record.comment if last_record else None,
-                        task.assignee_id,
-                        task.assignee_name,
+                        user_id,
+                        user_name,
+                    )
+                elif instance.business_type == 'design_order':
+                    from module_admin.service.design_order_service import DesignOrderService
+                    records = await WorkflowDao.get_approval_records_by_instance_id(db, instance.id)
+                    last_record = records[-1] if records else None
+                    await DesignOrderService.on_design_workflow_approved(
+                        db,
+                        int(instance.business_id),
+                        user_id,
+                        user_name,
+                        last_record.comment if last_record else None,
                     )
             else:
                 instance.current_node_id = next_node.id
@@ -318,12 +338,30 @@ class WorkflowService:
                     db,
                     instance.business_id,
                     last_record.comment if last_record else None,
-                    task.assignee_id,
-                    task.assignee_name,
+                    user_id,
+                    user_name,
+                )
+            elif instance.business_type == 'design_order':
+                from module_admin.service.design_order_service import DesignOrderService
+                records = await WorkflowDao.get_approval_records_by_instance_id(db, instance.id)
+                last_record = records[-1] if records else None
+                await DesignOrderService.on_design_workflow_approved(
+                    db,
+                    int(instance.business_id),
+                    user_id,
+                    user_name,
+                    last_record.comment if last_record else None,
                 )
 
     @classmethod
-    async def _handle_reject(cls, db: AsyncSession, instance: ProcessInstance):
+    async def _handle_reject(
+        cls,
+        db: AsyncSession,
+        instance: ProcessInstance,
+        user_id: int,
+        user_name: str,
+        comment: str | None,
+    ):
         instance.status = 'rejected'
         instance.end_time = datetime.now()
         await WorkflowDao.update_process_instance(db, instance)
@@ -337,6 +375,15 @@ class WorkflowService:
                 last_record.comment if last_record else None,
                 last_record.approver_id if last_record else 0,
                 last_record.approver_name if last_record else '',
+            )
+        elif instance.business_type == 'design_order':
+            from module_admin.service.design_order_service import DesignOrderService
+            await DesignOrderService.on_design_workflow_rejected(
+                db,
+                int(instance.business_id),
+                user_id,
+                user_name,
+                comment,
             )
 
     @classmethod

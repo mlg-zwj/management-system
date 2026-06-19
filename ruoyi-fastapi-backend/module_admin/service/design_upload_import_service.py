@@ -14,6 +14,8 @@ from module_admin.service.material_service import MaterialService
 from module_admin.service.purchase_request_detail_service import PurchaseRequestDetailService
 from module_admin.service.purchase_request_service import PurchaseRequestService
 from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
+from module_admin.service.workflow_service import WorkflowService
+from module_admin.entity.vo.workflow_vo import StartProcessModel
 
 
 class DesignUploadImportService:
@@ -244,6 +246,19 @@ class DesignUploadImportService:
         await db.flush()
         request_id = int(purchase_request.id or 0)
         await cls.create_request_details(db, request_id, request_no, mold_code, sheet_type, preview_rows, user_id)
+        workflow_instance = await WorkflowService.start_process_services(
+            db,
+            StartProcessModel(
+                process_code="design_order_approval",
+                business_type="design_order",
+                business_id=request_id,
+                business_no=request_no,
+                title=f"{mold_code or 'UNKNOWN-MOLD'} 设计订单审批",
+            ),
+            user_id,
+            user_name,
+        )
+        purchase_request.workflow_instance_id = workflow_instance.id
         session.status = "imported"
         session.mold_code = mold_code
         await db.commit()
