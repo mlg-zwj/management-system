@@ -11,6 +11,9 @@ from backend.app.agent.skills.warehouse_query import (
     warehouse_list_result,
 )
 from backend.app.llm import LLMResponse, MockLLM
+from backend.app.modules.warehouse.adapters import (
+    query_presentation as warehouse_query_presentation,
+)
 from backend.app.services.session_state import SessionSnapshot
 from backend.app.workflow.procurement.client import ProcurementApiClient
 
@@ -659,7 +662,6 @@ def test_run_warehouse_query_skill_calls_erp_endpoint(monkeypatch: Any) -> None:
 
 
 def test_warehouse_query_widget_contains_all_rows() -> None:
-    service = object.__new__(AgentService)
     result = {
         "status": "ok",
         "intent": "list_parts",
@@ -670,14 +672,13 @@ def test_warehouse_query_widget_contains_all_rows() -> None:
         "total": 2,
     }
 
-    widgets = service._warehouse_query_widgets(result)
+    widgets = warehouse_query_presentation.warehouse_query_widgets(result)
 
     assert widgets[0]["sections"][0]["rows"] == [{"partNo": "A"}, {"partNo": "B"}]
     assert widgets[0]["sections"][0]["truncated"] is False
 
 
 def test_warehouse_matched_warehouses_interaction_contains_options() -> None:
-    service = object.__new__(AgentService)
     result = {
         "status": "ok",
         "intent": "find_mold_warehouses",
@@ -690,7 +691,7 @@ def test_warehouse_matched_warehouses_interaction_contains_options() -> None:
         "total": 2,
     }
 
-    interaction = service._warehouse_matched_warehouses_interaction(result)
+    interaction = warehouse_query_presentation.warehouse_matched_warehouses_interaction(result)
 
     assert interaction is not None
     assert interaction["type"] == "select"

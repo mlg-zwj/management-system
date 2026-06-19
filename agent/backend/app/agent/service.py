@@ -312,9 +312,9 @@ class AgentService:
             ),
             resolve_procurement_followup_query=self._resolve_procurement_followup_query,
             procurement_query_context_patch=self._procurement_query_context_patch,
-            procurement_query_widgets=self._procurement_query_widgets,
-            procurement_query_message=self._procurement_query_message,
-            procurement_query_ui_actions=self._procurement_query_ui_actions,
+            procurement_query_widgets=procurement_query_presentation.query_widgets,
+            procurement_query_message=procurement_query_presentation.query_message,
+            procurement_query_ui_actions=procurement_query_presentation.query_ui_actions,
         )
 
     def _procurement_conversation_action_dependencies(
@@ -328,8 +328,8 @@ class AgentService:
             run_erp_context_skill=run_erp_context_skill,
             run_action_skill=run_procurement_action_skill,
             notify_supplier_followup_request=self._notify_supplier_followup_request,
-            procurement_action_message=self._procurement_action_message,
-            procurement_action_ui_actions=self._procurement_action_ui_actions,
+            procurement_action_message=procurement_query_presentation.action_message,
+            procurement_action_ui_actions=procurement_query_presentation.action_ui_actions,
         )
 
     def _warehouse_conversation_query_dependencies(
@@ -351,11 +351,16 @@ class AgentService:
             incomplete_code_message=self._incomplete_code_message,
             warehouse_context=self._warehouse_context,
             warehouse_result_matches=self._warehouse_result_matches,
-            warehouse_query_message=self._warehouse_query_message,
-            warehouse_query_ui_actions=self._warehouse_query_ui_actions,
-            warehouse_query_widgets=self._warehouse_query_widgets,
+            warehouse_query_message=lambda result: (
+                warehouse_query_presentation.warehouse_query_message(
+                    result,
+                    warehouse_names=WAREHOUSE_NAMES,
+                )
+            ),
+            warehouse_query_ui_actions=warehouse_query_presentation.warehouse_query_ui_actions,
+            warehouse_query_widgets=warehouse_query_presentation.warehouse_query_widgets,
             warehouse_matched_warehouses_interaction=(
-                self._warehouse_matched_warehouses_interaction
+                warehouse_query_presentation.warehouse_matched_warehouses_interaction
             ),
             context_state_key=WAREHOUSE_CONTEXT_STATE_KEY,
         )
@@ -1969,18 +1974,6 @@ class AgentService:
     def _supplier_reply_message(self, response: dict[str, Any]) -> str:
         return procurement_conversation_workflow.supplier_reply_message(response)
 
-    def _part_status_query_message(self, result: dict[str, Any]) -> str:
-        return part_status_query_presentation.query_message(result)
-
-    def _part_status_quantity_text(self, value: Any, unit: str) -> str:
-        return part_status_query_presentation.quantity_text(value, unit)
-
-    def _warehouse_query_message(self, result: dict[str, Any]) -> str:
-        return warehouse_query_presentation.warehouse_query_message(
-            result,
-            warehouse_names=WAREHOUSE_NAMES,
-        )
-
     def _warehouse_selection_invalid_message(self, snapshot: SessionSnapshot) -> str:
         context = self._warehouse_context(snapshot)
         mold_no = str(
@@ -1997,208 +1990,6 @@ class AgentService:
         if names:
             return f"没有匹配到你选择的仓库。{mold_no or '该模具'} 可选仓库是：{names}。请回复仓库名或序号继续查看零件明细。"
         return "没有匹配到你选择的仓库。请重新查询模具号所在仓库后再选择。"
-
-    def _warehouse_query_ui_actions(self, result: dict[str, Any]) -> list[dict[str, Any]]:
-        return warehouse_query_presentation.warehouse_query_ui_actions(result)
-
-    def _warehouse_query_widgets(self, result: dict[str, Any]) -> list[dict[str, Any]]:
-        return warehouse_query_presentation.warehouse_query_widgets(result)
-
-    def _warehouse_matched_warehouses_interaction(
-        self,
-        result: dict[str, Any],
-    ) -> dict[str, Any] | None:
-        return warehouse_query_presentation.warehouse_matched_warehouses_interaction(result)
-
-    def _procurement_query_message(self, result: dict[str, Any], *, structured: bool = False) -> str:
-        return procurement_query_presentation.query_message(result, structured=structured)
-
-    def _procurement_query_structured_message(
-        self,
-        *,
-        query: str,
-        filters: dict[str, Any],
-        orders: list[dict[str, Any]],
-        dispatches: list[dict[str, Any]],
-        loose_delivery_plans: list[dict[str, Any]],
-        loose_arrivals: list[dict[str, Any]],
-        loose_inbounds: list[dict[str, Any]],
-        total: Any,
-        errors: list[dict[str, Any]],
-        include_details: bool,
-        include_delivery: bool,
-        include_arrivals: bool,
-        include_inbounds: bool,
-    ) -> str:
-        return procurement_query_presentation.query_structured_message(
-            query=query,
-            filters=filters,
-            orders=orders,
-            dispatches=dispatches,
-            loose_delivery_plans=loose_delivery_plans,
-            loose_arrivals=loose_arrivals,
-            loose_inbounds=loose_inbounds,
-            total=total,
-            errors=errors,
-            include_details=include_details,
-            include_delivery=include_delivery,
-            include_arrivals=include_arrivals,
-            include_inbounds=include_inbounds,
-        )
-
-    def _procurement_query_ui_actions(self, result: dict[str, Any]) -> list[dict[str, Any]]:
-        return procurement_query_presentation.query_ui_actions(result)
-
-    def _procurement_action_message(self, result: dict[str, Any]) -> str:
-        return procurement_query_presentation.action_message(result)
-
-    def _procurement_action_ui_actions(self, result: dict[str, Any]) -> list[dict[str, Any]]:
-        return procurement_query_presentation.action_ui_actions(result)
-
-    def _procurement_query_widgets(self, result: dict[str, Any]) -> list[dict[str, Any]]:
-        return procurement_query_presentation.query_widgets(result)
-
-    def _procurement_order_list_widget(
-        self,
-        *,
-        orders: list[dict[str, Any]],
-        available_count: int,
-        total: Any,
-        loose_delivery_plans: list[dict[str, Any]],
-        loose_arrivals: list[dict[str, Any]],
-        loose_inbounds: list[dict[str, Any]],
-        include_details: bool,
-        include_delivery: bool,
-        include_arrivals: bool,
-        include_inbounds: bool,
-    ) -> dict[str, Any]:
-        return procurement_query_presentation.order_list_widget(
-            orders=orders,
-            available_count=available_count,
-            total=total,
-            loose_delivery_plans=loose_delivery_plans,
-            loose_arrivals=loose_arrivals,
-            loose_inbounds=loose_inbounds,
-            include_details=include_details,
-            include_delivery=include_delivery,
-            include_arrivals=include_arrivals,
-            include_inbounds=include_inbounds,
-        )
-
-    def _procurement_order_list_widget_row(
-        self,
-        *,
-        order: dict[str, Any],
-        index: int,
-        delivery_plans: list[dict[str, Any]],
-        arrivals: list[dict[str, Any]],
-        inbounds: list[dict[str, Any]],
-        include_details: bool,
-        include_delivery: bool,
-        include_arrivals: bool,
-        include_inbounds: bool,
-    ) -> dict[str, Any]:
-        return procurement_query_presentation.order_list_widget_row(
-            order=order,
-            index=index,
-            delivery_plans=delivery_plans,
-            arrivals=arrivals,
-            inbounds=inbounds,
-            include_details=include_details,
-            include_delivery=include_delivery,
-            include_arrivals=include_arrivals,
-            include_inbounds=include_inbounds,
-        )
-
-    def _procurement_order_widget(
-        self,
-        *,
-        order: dict[str, Any],
-        index: int,
-        delivery_plans: list[dict[str, Any]],
-        arrivals: list[dict[str, Any]],
-        inbounds: list[dict[str, Any]],
-        include_details: bool,
-        include_delivery: bool,
-        include_arrivals: bool,
-        include_inbounds: bool,
-    ) -> dict[str, Any]:
-        return procurement_query_presentation.order_widget(
-            order=order,
-            index=index,
-            delivery_plans=delivery_plans,
-            arrivals=arrivals,
-            inbounds=inbounds,
-            include_details=include_details,
-            include_delivery=include_delivery,
-            include_arrivals=include_arrivals,
-            include_inbounds=include_inbounds,
-        )
-
-    def _procurement_detail_widget_row(self, detail: dict[str, Any]) -> dict[str, Any]:
-        return procurement_query_presentation.detail_widget_row(detail)
-
-    def _procurement_status_widget_row(
-        self,
-        row: dict[str, Any],
-        *,
-        no_keys: tuple[str, ...],
-        status_keys: tuple[str, ...],
-    ) -> dict[str, Any]:
-        return procurement_query_presentation.status_widget_row(
-            row,
-            no_keys=no_keys,
-            status_keys=status_keys,
-        )
-
-    def _procurement_query_scope_text(self, query: str, filters: dict[str, Any]) -> str:
-        return procurement_query_presentation.query_scope_text(query, filters)
-
-    def _procurement_query_intro(
-        self,
-        query: str,
-        filters: dict[str, Any],
-        orders: list[dict[str, Any]],
-        dispatches: list[dict[str, Any]],
-        total: Any,
-    ) -> str:
-        return procurement_query_presentation.query_intro(
-            query,
-            filters,
-            orders,
-            dispatches,
-            total,
-        )
-
-    def _purchase_order_status_text(self, status: Any) -> str:
-        return procurement_query_presentation.purchase_order_status_text(status)
-
-    def _compact_order_details(self, details: list[dict[str, Any]]) -> str:
-        return procurement_query_presentation.compact_order_details(details)
-
-    def _supplier_procurement_query_message(
-        self,
-        *,
-        query: str,
-        orders: list[dict[str, Any]],
-        total: Any,
-        errors: list[dict[str, Any]],
-    ) -> str:
-        return procurement_query_presentation.supplier_query_message(
-            query=query,
-            orders=orders,
-            total=total,
-            errors=errors,
-        )
-
-    def _is_supplier_query_result(self, result: dict[str, Any]) -> bool:
-        return procurement_query_presentation.is_supplier_query_result(result)
-
-    def _compact_status_rows(self, rows: list[dict[str, Any]]) -> str:
-        return procurement_query_presentation.compact_status_rows(rows)
-
-    def _compact_status_errors(self, errors: list[dict[str, Any]]) -> str:
-        return procurement_query_presentation.compact_status_errors(errors)
 
     def _first_non_empty(self, source: dict[str, Any], *keys: str) -> Any:
         for key in keys:

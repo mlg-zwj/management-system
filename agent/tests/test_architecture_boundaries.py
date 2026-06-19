@@ -4602,7 +4602,15 @@ def test_agent_service_procurement_query_presentation_uses_adapter() -> None:
 
     assert "procurement_query_presentation" in service
     assert "class ProcurementQueryPresentation" in adapter
-    assert service.count("procurement_query_presentation.") >= 10
+    assert 5 <= service.count("procurement_query_presentation.") <= 7
+    for marker in [
+        "def _procurement_query_message(",
+        "def _procurement_query_widgets(",
+        "def _procurement_order_list_widget(",
+        "def _supplier_procurement_query_message(",
+        "def _compact_status_rows(",
+    ]:
+        assert marker not in service
 
 
 def test_agent_service_procurement_approval_presentation_uses_adapter() -> None:
@@ -5393,7 +5401,7 @@ def test_agent_service_part_status_query_presentation_uses_adapter() -> None:
     ).read_text(encoding="utf-8")
 
     assert "query_presentation as part_status_query_presentation" in service
-    assert service.count("part_status_query_presentation.") >= 4
+    assert 2 <= service.count("part_status_query_presentation.") <= 3
     for marker in [
         "查询零件状态需要先提供模具号和零件号",
         "零件状态查询失败",
@@ -5410,6 +5418,11 @@ def test_agent_service_part_status_query_presentation_uses_adapter() -> None:
         "def quantity_text(",
     ]:
         assert marker in adapter
+    for marker in [
+        "def _part_status_query_message(",
+        "def _part_status_quantity_text(",
+    ]:
+        assert marker not in service
 
 
 def test_agent_service_part_status_conversation_query_uses_handler() -> None:
@@ -5716,7 +5729,7 @@ def test_agent_service_warehouse_query_presentation_uses_adapter() -> None:
     ).read_text(encoding="utf-8")
 
     assert "warehouse_query_presentation" in service
-    assert service.count("warehouse_query_presentation.") >= 5
+    assert 4 <= service.count("warehouse_query_presentation.") <= 5
     for marker in [
         "当前可查询仓库：",
         "warehouse.inventory.query",
@@ -5733,6 +5746,12 @@ def test_agent_service_warehouse_query_presentation_uses_adapter() -> None:
         "def warehouse_matched_warehouses_interaction(",
     ]:
         assert marker in adapter
+    for marker in [
+        "def _warehouse_query_message(",
+        "def _warehouse_query_widgets(",
+        "def _warehouse_matched_warehouses_interaction(",
+    ]:
+        assert marker not in service
 
 
 def test_agent_service_warehouse_query_intent_uses_adapter() -> None:

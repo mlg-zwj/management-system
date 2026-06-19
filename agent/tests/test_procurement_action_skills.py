@@ -12,6 +12,9 @@ from backend.app.agent.skills.procurement_actions import (
     run_procurement_action_skill,
 )
 from backend.app.llm import LLMResponse, MockLLM
+from backend.app.modules.procurement.adapters.query_presentation import (
+    procurement_query_presentation,
+)
 from backend.app.services.session_state import SessionSnapshot
 from backend.app.workflow.procurement.client import ProcurementApiClient, ProcurementApiError
 
@@ -237,9 +240,7 @@ def test_workbench_exception_payload_routes_to_procurement_action() -> None:
 
 
 def test_workbench_exception_action_message_acknowledges_feedback() -> None:
-    service = AgentService(_FakeSessionState(SessionSnapshot(id=uuid4(), user_id=uuid4(), title="x", state={})), _FakeEventBus())
-
-    message = service._procurement_action_message(
+    message = procurement_query_presentation.action_message(
         {
             "skillName": "followup_status",
             "status": "ok",

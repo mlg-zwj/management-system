@@ -15,6 +15,9 @@ from backend.app.agent.skills.registry import (
     build_skill_router_system_prompt,
 )
 from backend.app.llm import LLMResponse, MockLLM
+from backend.app.modules.procurement.adapters.query_presentation import (
+    procurement_query_presentation,
+)
 from backend.app.routers.messages import _procurement_token
 from backend.app.services.session_state import SessionSnapshot
 from backend.app.workflow.procurement.client import ProcurementApiClient, ProcurementApiError
@@ -945,9 +948,7 @@ def test_supplier_role_can_use_procurement_query_skill(monkeypatch: Any) -> None
 
 
 def test_procurement_query_message_does_not_show_reserved_placeholder() -> None:
-    service = object.__new__(AgentService)
-
-    message = service._procurement_query_message(
+    message = procurement_query_presentation.query_message(
         {
             "status": "not_implemented",
             "query": "最近记录",
@@ -965,8 +966,6 @@ def test_procurement_query_message_does_not_show_reserved_placeholder() -> None:
 
 
 def test_procurement_query_message_uses_business_friendly_summary() -> None:
-    service = object.__new__(AgentService)
-
     result = {
         "status": "ok",
         "query": "最近采购订单明细",
@@ -998,9 +997,12 @@ def test_procurement_query_message_uses_business_friendly_summary() -> None:
         "inbounds": [{"inboundNo": "IN202606060001", "status": 1}],
         "errors": [],
     }
-    message = service._procurement_query_message(result)
-    structured_message = service._procurement_query_message(result, structured=True)
-    widgets = service._procurement_query_widgets(result)
+    message = procurement_query_presentation.query_message(result)
+    structured_message = procurement_query_presentation.query_message(
+        result,
+        structured=True,
+    )
+    widgets = procurement_query_presentation.query_widgets(result)
 
     assert "查询条件" not in message
     assert "状态 2" not in message
@@ -1017,9 +1019,7 @@ def test_procurement_query_message_uses_business_friendly_summary() -> None:
 
 
 def test_procurement_query_widgets_render_six_orders_without_truncation() -> None:
-    service = object.__new__(AgentService)
-
-    widgets = service._procurement_query_widgets(
+    widgets = procurement_query_presentation.query_widgets(
         {
             "status": "ok",
             "query": "最近采购订单",
@@ -1053,9 +1053,7 @@ def test_procurement_query_widgets_render_six_orders_without_truncation() -> Non
 
 
 def test_procurement_query_widgets_limit_after_ten_orders() -> None:
-    service = object.__new__(AgentService)
-
-    widgets = service._procurement_query_widgets(
+    widgets = procurement_query_presentation.query_widgets(
         {
             "status": "ok",
             "query": "最近采购订单",
@@ -1171,8 +1169,6 @@ def test_run_skill_requires_order_no_for_order_detail() -> None:
 
 
 def test_run_skill_reports_erp_auth_error_without_low_level_step(monkeypatch: Any) -> None:
-    service = object.__new__(AgentService)
-
     def fake_query(self: ProcurementApiClient, payload: dict[str, Any]) -> dict[str, Any]:
         raise ProcurementApiError(
             "POST",
@@ -1188,7 +1184,7 @@ def test_run_skill_reports_erp_auth_error_without_low_level_step(monkeypatch: An
         token="bad-token",
         question="查一下我的采购订单",
     )
-    message = service._procurement_query_message(result)
+    message = procurement_query_presentation.query_message(result)
 
     assert result["status"] == "erp_auth_error"
     assert "ERP 登录 token 已失效" in message

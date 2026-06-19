@@ -10,6 +10,9 @@ from backend.app.agent.skills.part_status_query import (
     run_part_status_query_skill,
 )
 from backend.app.llm import LLMResponse, MockLLM
+from backend.app.modules.part_status.adapters import (
+    query_presentation as part_status_query_presentation,
+)
 from backend.app.services.session_state import SessionSnapshot
 from backend.app.workflow.procurement.client import ProcurementApiClient, ProcurementApiError
 
@@ -473,9 +476,7 @@ def test_production_planner_part_status_does_not_route_to_scheduling() -> None:
 
 
 def test_part_status_message_handles_empty_result() -> None:
-    service = object.__new__(AgentService)
-
-    message = service._part_status_query_message(
+    message = part_status_query_presentation.query_message(
         {
             "status": "ok",
             "query": {"moldNo": "M250238-P4", "partNo": "UB-08"},
