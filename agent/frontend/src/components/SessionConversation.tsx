@@ -147,12 +147,9 @@ import {
 import { SessionRoleContextBar, SessionTodoNotices } from "@/components/SessionConversationChrome";
 import { SessionConversationComposer } from "@/components/SessionConversationComposer";
 import { useSessionConversationFocus } from "@/components/useSessionConversationFocus";
+import { useSessionConversationNotifications } from "@/components/useSessionConversationNotifications";
 import { useSessionConversationPendingPrompts } from "@/components/useSessionConversationPendingPrompts";
-import {
-  agentNotificationMessageId,
-  notificationToUiActions,
-  persistAgentNotificationMessage,
-} from "@/components/sessionConversationNotifications";
+import { agentNotificationMessageId } from "@/components/sessionConversationNotifications";
 import { appendSessionConversationLocalMessage } from "@/components/sessionConversationLocalMessages";
 import {
   createSessionConversation,
@@ -173,10 +170,6 @@ import {
   isMissingSessionError,
   replaceSessionIdInCurrentUrl,
 } from "@/components/sessionConversationModel";
-import {
-  useAgentNotifications,
-  type AgentNotification,
-} from "@/lib/useAgentNotifications";
 import {
   sendMessage,
   bootstrapProcurementApproval,
@@ -471,6 +464,14 @@ export function SessionConversation({
     sessionId,
     takePendingConversationFocus,
   });
+  useSessionConversationNotifications({
+    latestEventSeq,
+    localMessageSeqRef,
+    messagesRef,
+    sessionId,
+    setLocalMessages,
+    touchSession,
+  });
 
   function appendLocalMessage(
     role: "assistant" | "user",
@@ -516,7 +517,6 @@ export function SessionConversation({
     return appendLocalMessage("assistant", content, meta, widgets, interaction, uiActions);
   }
 
-  // ===== Agent 通知轮询：把加工商报价/接单/催单回复同步到对话窗口 =====
   function markInteractionSubmitted(interactionKey: string) {
     setSubmittedInteractionKeys((current) => new Set(current).add(interactionKey));
     setLocalMessages((current) =>
@@ -561,56 +561,6 @@ export function SessionConversation({
       setBusy(false);
     }
   }
-
-  async function handleAgentNotifications(notifications: AgentNotification[]) {
-    let allOk = true;
-    for (const notification of notifications) {
-      const ok = await persistAgentNotificationMessage(
-        {
-          notification,
-          uiActions: notificationToUiActions(notification),
-          sessionId,
-          existingMessages: messagesRef.current,
-          latestEventSeq,
-          localMessageSeq: localMessageSeqRef.current,
-          setLocalMessageSeq: (seq) => {
-            localMessageSeqRef.current = seq;
-          },
-          appendOptimisticMessage: (message) => {
-            setLocalMessages((current) => {
-              if (current.some((item) => item.id === message.id)) {
-                return current;
-              }
-              return [...current, message];
-            });
-          },
-          updateMessageSeq: (messageId, seq) => {
-            setLocalMessages((current) =>
-              current.map((item) => (item.id === messageId ? { ...item, seq } : item)),
-            );
-          },
-          persistLocalMessage: persistLocalSessionMessage,
-          touchSession,
-          warn:
-            typeof window !== "undefined"
-              ? (message, error) => {
-                  console.warn(message, error);
-                }
-              : undefined,
-        },
-      );
-      if (!ok) {
-        allOk = false;
-      }
-    }
-    return allOk;
-  }
-
-  useAgentNotifications({
-    enabled: true,
-    pollIntervalMs: 10_000,
-    onNewNotifications: handleAgentNotifications,
-  });
 
   function runEmbeddedPreplanFromChat(content: string) {
     const cleanContent = content.trim();

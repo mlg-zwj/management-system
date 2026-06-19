@@ -171,11 +171,16 @@ def test_session_conversation_notifications_are_split_to_helper() -> None:
     session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8"
     )
+    notification_hook = (
+        FRONTEND_SRC / "components" / "useSessionConversationNotifications.ts"
+    ).read_text(encoding="utf-8")
     notifications = (
         FRONTEND_SRC / "components" / "sessionConversationNotifications.ts"
     ).read_text(encoding="utf-8")
 
     assert "@/components/sessionConversationNotifications" in session_conversation
+    assert "@/components/useSessionConversationNotifications" in session_conversation
+    assert "useSessionConversationNotifications({" in session_conversation
     for marker in [
         "export function agentNotificationMessageId(",
         "export function notificationToUiActions(",
@@ -197,16 +202,20 @@ def test_session_conversation_notifications_are_split_to_helper() -> None:
         "notification.payload?.uiActions",
         "routeQuery.orderNo = orderNo",
         "meta: \"系统通知\"",
+        "persistAgentNotificationMessage(",
+        "notificationToUiActions(notification)",
     ]:
         assert marker not in session_conversation
-    handle_block = session_conversation.split("async function handleAgentNotifications", 1)[1].split(
+    for marker in [
+        "export function useSessionConversationNotifications(",
+        "async (notifications: AgentNotification[])",
         "useAgentNotifications({",
-        1,
-    )[0]
-    assert "persistAgentNotificationMessage(" in handle_block
-    assert "setLocalMessages(" in handle_block
-    assert "persistLocalMessage: persistLocalSessionMessage" in handle_block
-    assert "touchSession," in handle_block
+        "persistAgentNotificationMessage({",
+        "setLocalMessages((current) =>",
+        "persistLocalMessage: persistLocalSessionMessage",
+        "touchSession,",
+    ]:
+        assert marker in notification_hook
 
 
 def test_procurement_approval_conversation_is_owned_by_procurement_module() -> None:

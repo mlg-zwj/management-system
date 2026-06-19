@@ -410,6 +410,50 @@ def test_session_conversation_focus_is_owned_by_focus_hook() -> None:
         assert marker not in conversation
 
 
+def test_session_conversation_notifications_are_owned_by_notification_hook() -> None:
+    conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8",
+    )
+    notification_hook = (
+        FRONTEND_ROOT / "components" / "useSessionConversationNotifications.ts"
+    ).read_text(encoding="utf-8")
+    notification_model = (
+        FRONTEND_ROOT / "components" / "sessionConversationNotifications.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/components/useSessionConversationNotifications" in conversation
+    assert "useSessionConversationNotifications({" in conversation
+    assert "@/lib/useAgentNotifications" in notification_hook
+    for marker in (
+        "export function useSessionConversationNotifications(",
+        "useAgentNotifications({",
+        "async (notifications: AgentNotification[])",
+        "persistAgentNotificationMessage({",
+        "uiActions: notificationToUiActions(notification)",
+        "existingMessages: messagesRef.current",
+        "localMessageSeqRef.current = seq",
+        "setLocalMessages((current) =>",
+        "persistLocalMessage: persistLocalSessionMessage",
+    ):
+        assert marker in notification_hook
+    for marker in (
+        "export function notificationToUiActions(",
+        "export async function persistAgentNotificationMessage(",
+        "export function agentNotificationMessageId(",
+    ):
+        assert marker in notification_model
+    for marker in (
+        "useAgentNotifications({",
+        "function handleAgentNotifications(",
+        "async function handleAgentNotifications(",
+        "persistAgentNotificationMessage(",
+        "notificationToUiActions(notification)",
+        "type AgentNotification",
+    ):
+        assert marker not in conversation
+    assert "agentNotificationMessageId(" in conversation
+
+
 def test_session_conversation_pending_prompts_are_owned_by_hook() -> None:
     conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8",
