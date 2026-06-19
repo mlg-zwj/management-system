@@ -7902,6 +7902,9 @@ def test_procurement_workflow_payloads_and_state_are_split_from_workflow() -> No
     workflow = (BACKEND_APP / "workflow" / "procurement" / "workflow.py").read_text(
         encoding="utf-8"
     )
+    client = (BACKEND_APP / "workflow" / "procurement" / "client.py").read_text(
+        encoding="utf-8"
+    )
     payloads = (BACKEND_APP / "workflow" / "procurement" / "payloads.py").read_text(
         encoding="utf-8"
     )
@@ -7910,7 +7913,11 @@ def test_procurement_workflow_payloads_and_state_are_split_from_workflow() -> No
     )
 
     assert "from .payloads import" in workflow
+    assert "from .client import ProcurementApiClient" in workflow
     assert "from .state import" in workflow
+    assert "class ProcurementApiClient" not in workflow
+    assert "class ProcurementApiClient" in client
+    assert "def list_split_requests(" in client
     assert "class ProcurementWorkflowState" not in workflow
     assert "class ProcurementWorkflowState" in state
     assert "def build_supplier_prompt_payload(" in payloads

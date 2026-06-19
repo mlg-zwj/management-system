@@ -117,6 +117,9 @@ class ProcurementApiClient:
     def get_split_detail(self, request_id: int) -> dict[str, Any]:
         return self._request("GET", f"/purchase/workbench/split/{request_id}")
 
+    def list_split_requests(self) -> dict[str, Any]:
+        return self._request("GET", "/purchase/workbench/split/list")
+
     def confirm_split(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/purchase/workbench/split/confirm", json=payload)
 

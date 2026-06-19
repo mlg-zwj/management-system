@@ -9,16 +9,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import httpx
-
 from backend.app.core.logging import make_logger
 
+from .client import ProcurementApiClient
 from .payloads import (
     _accepted_supplier_response,
     _arrival_confirm_details,
     _as_list,
-    _bearer_authorization,
-    _correlation_headers,
     _delivery_payload,
     _expected_date,
     _expected_datetime,
@@ -26,7 +23,6 @@ from .payloads import (
     _find_supplier_id,
     _first_value,
     _inbound_payload,
-    _is_error_payload,
     _needs_receive_site_selection,
     _pick_group,
     _receive_site_assignment_map,
@@ -39,147 +35,12 @@ from .payloads import (
     build_supplier_prompt_payload,
 )
 from .state import (
-    ProcurementApiError,
     ProcurementReceiveSiteRequired,
     ProcurementSupplierConfirmationRequired,
     ProcurementWorkflowState,
 )
 
 logger = make_logger("agent")
-
-
-class ProcurementApiClient:
-    """外部采购系统 API 的轻量同步客户端。"""
-
-    def __init__(self, base_url: str, token: str | None = None, timeout: float = 60.0) -> None:
-        self.base_url = base_url.rstrip("/")
-        self.token = token
-        self.timeout = timeout
-
-    def parse_design_file(self, file_path: str | Path, sheet_type: str) -> dict[str, Any]:
-        path = Path(file_path)
-        with path.open("rb") as file:
-            return self._request(
-                "POST",
-                "/design/upload/parse",
-                data={"sheetType": sheet_type},
-                files={"file": (path.name, file)},
-            )
-
-    def ai_check(self, payload: dict[str, Any]) -> dict[str, Any]:
-        return self._request("POST", "/design/upload/ai-check", json=payload)
-
-    def confirm_import(self, payload: dict[str, Any]) -> dict[str, Any]:
-        return self._request("POST", "/design/upload/confirm-import", json=payload)
-
-    def list_design_orders(self, **params: Any) -> dict[str, Any]:
-        return self._request("GET", "/design/order/list", params=_without_none(params))
-
-    def get_design_order(self, request_id: int) -> dict[str, Any]:
-        return self._request("GET", f"/design/order/{request_id}")
-
-    def update_design_order_item(self, detail_id: int, payload: dict[str, Any]) -> dict[str, Any]:
-        return self._request("PUT", f"/design/order/item/{detail_id}", json=payload)
-
-    def list_approval_todos(self, **params: Any) -> dict[str, Any]:
-        return self._request("GET", "/purchase/approval/todo/list", params=_without_none(params))
-
-    def get_approval_request(self, request_id: int) -> dict[str, Any]:
-        return self._request("GET", f"/purchase/approval/request/{request_id}")
-
-    def approve_purchase_request(self, payload: dict[str, Any]) -> dict[str, Any]:
-        return self._request("POST", "/purchase/approval/approve", json=payload)
-
-    def reject_purchase_request(self, payload: dict[str, Any]) -> dict[str, Any]:
-        return self._request("POST", "/purchase/approval/reject", json=payload)
-
-    def list_split_requests(self) -> dict[str, Any]:
-        return self._request("GET", "/purchase/workbench/split/list")
-
-    def get_split_detail(self, request_id: int) -> dict[str, Any]:
-        return self._request("GET", f"/purchase/workbench/split/{request_id}")
-
-    def confirm_split(self, payload: dict[str, Any]) -> dict[str, Any]:
-        return self._request("POST", "/purchase/workbench/split/confirm", json=payload)
-
-    def list_decisions(self) -> dict[str, Any]:
-        return self._request("GET", "/purchase/decision/list")
-
-    def get_decision(self, group_id: int, supplier_id: int | None = None) -> dict[str, Any]:
-        params = {"supplierId": supplier_id} if supplier_id is not None else None
-        return self._request("GET", f"/purchase/decision/{group_id}", params=params)
-
-    def confirm_decision(self, group_id: int, payload: dict[str, Any]) -> dict[str, Any]:
-        return self._request("POST", f"/purchase/decision/{group_id}/confirm", json=payload)
-
-    def create_order(self, group_id: int) -> dict[str, Any]:
-        return self._request("POST", f"/purchase/decision/{group_id}/create-order")
-
-    def list_orders(self, **params: Any) -> dict[str, Any]:
-        return self._request("GET", "/purchase/order/list", params=_without_none(params))
-
-    def get_order(self, order_id: int) -> dict[str, Any]:
-        return self._request("GET", f"/purchase/order/{order_id}")
-
-    def list_order_details(self, order_id: int) -> dict[str, Any]:
-        return self._request("GET", f"/purchase/order/detail/list/{order_id}")
-
-    def list_delivery_plans(self, **params: Any) -> dict[str, Any]:
-        return self._request("GET", "/purchase/delivery-plan/list", params=_without_none(params))
-
-    def split_delivery_plan(self, payload: dict[str, Any]) -> dict[str, Any]:
-        return self._request("POST", "/purchase/delivery-plan/split", json=payload)
-
-    def list_arrivals(self, **params: Any) -> dict[str, Any]:
-        return self._request("GET", "/purchase/arrival-confirm/list", params=_without_none(params))
-
-    def get_arrival(self, delivery_id: int) -> dict[str, Any]:
-        return self._request("GET", f"/purchase/arrival-confirm/{delivery_id}")
-
-    def confirm_arrival(self, delivery_id: int, payload: dict[str, Any]) -> dict[str, Any]:
-        return self._request(
-            "POST",
-            f"/purchase/arrival-confirm/{delivery_id}/confirm",
-            json=payload,
-        )
-
-    def list_inbounds(self, **params: Any) -> dict[str, Any]:
-        return self._request("GET", "/material/inbound/list", params=_without_none(params))
-
-    def create_inbound(self, payload: dict[str, Any]) -> dict[str, Any]:
-        return self._request("POST", "/material/inbound", json=payload)
-
-    def confirm_inbound(self, inbound_id: int) -> dict[str, Any]:
-        return self._request("PUT", f"/material/inbound/{inbound_id}/confirm")
-
-    def _request(
-        self,
-        method: str,
-        path: str,
-        **kwargs: Any,
-    ) -> dict[str, Any]:
-        headers = dict(kwargs.pop("headers", {}) or {})
-        if not self.token:
-            raise ValueError(f"{method} {path} requires token")
-        headers = _correlation_headers(headers)
-        headers["Authorization"] = _bearer_authorization(self.token)
-
-        with httpx.Client(base_url=self.base_url, timeout=self.timeout) as client:
-            response = client.request(method, path, headers=headers, **kwargs)
-
-        try:
-            payload = response.json()
-        except ValueError:
-            payload = {"msg": response.text}
-
-        if response.status_code >= 400 or _is_error_payload(payload):
-            message = str(payload.get("msg") or payload.get("message") or response.text)
-            raise ProcurementApiError(method, path, response.status_code, message)
-
-        if isinstance(payload, dict) and "data" in payload:
-            data = payload["data"]
-            return data if isinstance(data, dict) else {"data": data}
-        return payload if isinstance(payload, dict) else {"data": payload}
 
 
 def build_procurement_workflow():
