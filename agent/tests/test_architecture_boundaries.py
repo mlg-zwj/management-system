@@ -5714,6 +5714,13 @@ def test_agent_service_procurement_query_presentation_uses_adapter() -> None:
     widgets = (
         BACKEND_APP / "modules" / "procurement" / "adapters" / "query_widgets.py"
     ).read_text(encoding="utf-8")
+    action_presentation = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "query_action_presentation.py"
+    ).read_text(encoding="utf-8")
     order_widgets = (
         BACKEND_APP / "modules" / "procurement" / "adapters" / "query_order_widgets.py"
     ).read_text(encoding="utf-8")
@@ -5727,6 +5734,8 @@ def test_agent_service_procurement_query_presentation_uses_adapter() -> None:
     assert "procurement_query_presentation" in service
     assert "class ProcurementQueryPresentation" in adapter
     assert "procurement_query_widgets.query_widgets(result)" in adapter
+    assert "procurement_query_action_presentation.action_message(result)" in adapter
+    assert "procurement_query_action_presentation.action_ui_actions(result)" in adapter
     assert 5 <= service.count("procurement_query_presentation.") <= 7
     for marker in [
         "def _procurement_query_message(",
@@ -5754,6 +5763,14 @@ def test_agent_service_procurement_query_presentation_uses_adapter() -> None:
         "def delivery_content_requested(",
     ]:
         assert marker in widget_rules
+    for marker in [
+        "followup_status：已向供应商",
+        '"id": f"procurement-action-{skill_name}"',
+    ]:
+        assert marker not in adapter
+        assert marker in action_presentation
+    assert "def action_message(" in action_presentation
+    assert "def action_ui_actions(" in action_presentation
 
 
 def test_agent_service_procurement_approval_presentation_uses_adapter() -> None:
