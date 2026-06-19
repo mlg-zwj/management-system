@@ -198,6 +198,32 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(marker, workbench_service)
             self.assertIn(marker, auto_route_service)
 
+    def test_workbench_summary_logic_is_owned_by_summary_service(self):
+        workbench_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_service.py'
+        ).read_text(encoding='utf-8')
+        summary_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_summary_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('PurchaseWorkbenchSummaryService.get_summary_services', workbench_service)
+        for marker in [
+            'class PurchaseWorkbenchSummaryService:',
+            'async def _load_arrival_rows',
+            'async def _load_supplement_request_rows',
+            'async def get_summary_services',
+            'PurchaseWorkbenchMetricModel(',
+        ]:
+            self.assertIn(marker, summary_service)
+
+        for marker in [
+            'DesignChange.id.label',
+            'PurchaseRequest.request_type.in_(cls.SUPPLEMENT_REQUEST_TYPES)',
+            'PurchaseWorkbenchMetricModel(',
+        ]:
+            self.assertNotIn(marker, workbench_service)
+            self.assertIn(marker, summary_service)
+
     def test_resolve_steel_length_uses_longest_specification_dimension_when_length_missing(self):
         result = PurchaseWorkbenchService._resolve_steel_length(
             length=None,
