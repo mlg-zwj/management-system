@@ -12,8 +12,8 @@ import {
   purchaseWorkbenchQuantityLabel,
   purchaseWorkbenchQuantityMetricLabel,
   purchaseWorkbenchShortageLabel,
-  purchaseWorkbenchWarehouseStatusLabel,
 } from "./purchaseWorkbenchDetailQuantityModel";
+import { purchaseWorkbenchWarehouseStatusLabel } from "./purchaseWorkbenchWarehouseStatusModel";
 import type { PurchaseWorkbenchDetail } from "./types";
 
 export const PURCHASE_WORKBENCH_RECEIVE_SITE_KEYS = [

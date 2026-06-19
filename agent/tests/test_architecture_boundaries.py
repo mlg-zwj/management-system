@@ -984,6 +984,13 @@ def test_procurement_workbench_detail_quantity_model_is_split() -> None:
         / "workbench"
         / "purchaseWorkbenchDetailQuantityModel.ts"
     ).read_text(encoding="utf-8")
+    warehouse_status_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchWarehouseStatusModel.ts"
+    ).read_text(encoding="utf-8")
     source_models = _purchase_workbench_source_models_text()
 
     assert './purchaseWorkbenchDetailQuantityModel"' not in model
@@ -991,12 +998,12 @@ def test_procurement_workbench_detail_quantity_model_is_split() -> None:
     assert './purchaseWorkbenchDetailQuantityModel"' in normalize_model
     assert './purchaseWorkbenchDetailQuantityModel"' not in snapshot_model
     assert './purchaseWorkbenchDetailQuantityModel"' in source_models
+    assert './purchaseWorkbenchWarehouseStatusModel"' not in model
+    assert './purchaseWorkbenchWarehouseStatusModel"' not in raw_detail_model
+    assert './purchaseWorkbenchWarehouseStatusModel"' in normalize_model
+    assert './purchaseWorkbenchModel"' not in warehouse_status_model
     assert './purchaseWorkbenchModel"' not in quantity_model
     for marker in [
-        "export const PURCHASE_WORKBENCH_WAREHOUSE_STATUS_KEYS",
-        "export const PURCHASE_WORKBENCH_INBOUND_STATUS_KEYS",
-        "export const PURCHASE_WORKBENCH_ARRIVAL_STATUS_KEYS",
-        "export const PURCHASE_WORKBENCH_DELIVERY_STATUS_KEYS",
         "export const PURCHASE_WORKBENCH_INBOUND_QUANTITY_KEYS",
         "export const PURCHASE_WORKBENCH_ARRIVAL_QUANTITY_KEYS",
         "export const PURCHASE_WORKBENCH_DELIVERY_QUANTITY_KEYS",
@@ -1007,11 +1014,22 @@ def test_procurement_workbench_detail_quantity_model_is_split() -> None:
         "export function purchaseWorkbenchQuantityLabel(",
         "export function purchaseWorkbenchShortageLabel(",
         "export function purchaseWorkbenchQuantityMetricLabel(",
-        "export function purchaseWorkbenchWarehouseStatusLabel(",
     ]:
         assert marker not in model
         assert marker not in raw_detail_model
         assert marker in quantity_model
+        assert marker not in warehouse_status_model
+    for marker in [
+        "export const PURCHASE_WORKBENCH_WAREHOUSE_STATUS_KEYS",
+        "export const PURCHASE_WORKBENCH_INBOUND_STATUS_KEYS",
+        "export const PURCHASE_WORKBENCH_ARRIVAL_STATUS_KEYS",
+        "export const PURCHASE_WORKBENCH_DELIVERY_STATUS_KEYS",
+        "export function purchaseWorkbenchWarehouseStatusLabel(",
+    ]:
+        assert marker not in model
+        assert marker not in raw_detail_model
+        assert marker not in quantity_model
+        assert marker in warehouse_status_model
 
 
 def test_procurement_workbench_detail_identity_model_is_split() -> None:
