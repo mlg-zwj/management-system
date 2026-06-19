@@ -306,6 +306,52 @@ def test_session_conversation_pending_prompts_are_owned_by_hook() -> None:
     assert "pendingPartProcessingPartNo: getPendingPartProcessingPartNo()" in conversation
 
 
+def test_session_conversation_input_dispatch_owns_route_branching() -> None:
+    conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8",
+    )
+    dispatch = (
+        FRONTEND_ROOT / "components" / "sessionConversationInputDispatch.ts"
+    ).read_text(encoding="utf-8")
+    dispatch_typecheck = (
+        FRONTEND_ROOT / "components" / "sessionConversationInputDispatch.typecheck.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/components/sessionConversationInputDispatch" in conversation
+    for marker in (
+        "dispatchSessionConversationInputRoute(inputRoute,",
+        "dispatchSessionConversationPendingLaunchRoute(launchRoute,",
+        "dispatchSessionConversationSubmitRoute(submitRoute,",
+    ):
+        assert marker in conversation
+    for marker in (
+        "if (inputRoute.kind",
+        "if (launchRoute.kind",
+        "if (submitRoute.kind",
+    ):
+        assert marker not in conversation
+    for marker in (
+        "export function dispatchSessionConversationInputRoute(",
+        "export function dispatchSessionConversationSubmitRoute(",
+        "export function dispatchSessionConversationPendingLaunchRoute(",
+        'case "scheduling_write":',
+        'case "pending_part_processing":',
+        'case "prepared_message":',
+        "return assertNever(route)",
+    ):
+        assert marker in dispatch
+    for marker in (
+        "inputDispatchHandlers",
+        "submitDispatchHandlers",
+        "pendingLaunchDispatchHandlers",
+        "PendingMoldWholeOutsourceRoute",
+        "PendingPartProcessingRoute",
+        "SchedulingViewRoute",
+        "SchedulingWriteRoute",
+    ):
+        assert marker in dispatch_typecheck
+
+
 def test_procurement_session_event_projection_is_shared_by_todo_and_session_pages() -> None:
     todo_page = (FRONTEND_ROOT / "app" / "todo" / "page.tsx").read_text(encoding="utf-8")
     session_page = (

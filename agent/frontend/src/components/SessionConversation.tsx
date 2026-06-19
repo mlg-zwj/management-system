@@ -138,9 +138,15 @@ import {
   resolveSessionConversationLocalAction,
 } from "@/components/sessionConversationInteractions";
 import {
+  dispatchSessionConversationInputRoute,
+  dispatchSessionConversationPendingLaunchRoute,
+  dispatchSessionConversationSubmitRoute,
+} from "@/components/sessionConversationInputDispatch";
+import {
   resolveSessionConversationInputRoute,
   resolveSessionConversationPendingLaunchRoute,
   resolveSessionConversationSubmitRoute,
+  type SessionConversationInputRoute,
 } from "@/components/sessionConversationInputRouter";
 import {
   GeneratedWorkOrderTimelineCard,
@@ -985,6 +991,56 @@ export function SessionConversation({
     };
   }
 
+  function sendPreparedMessage(
+    content: string,
+    attachments: AttachmentRef[] = [],
+    displayContent?: string,
+  ) {
+    setBusy(true);
+    void sendMessage(sessionId, content, attachments, effectiveRoleResidentKey || undefined, displayContent)
+      .then(() => {
+        setPendingAttachments([]);
+        touchSession(sessionId);
+      })
+      .catch((error: unknown) => {
+        appendLocalAssistantMessage(
+          error instanceof Error
+            ? error.message
+            : settings.language === "en-US"
+              ? "Send failed"
+              : "发送失败",
+          settings.language === "en-US" ? "Send failed" : "发送失败",
+        );
+      })
+      .finally(() => setBusy(false));
+  }
+
+  function openSchedulingViewRoute(route: Extract<SessionConversationInputRoute, { kind: "scheduling_view" }>) {
+    openSchedulingViewCard(route.view, route.content);
+  }
+
+  function openSchedulingWriteConfirmationRoute(
+    route: Extract<SessionConversationInputRoute, { kind: "scheduling_write" }>,
+  ) {
+    if (route.actionType === "scheduling.batch_schedule.confirm") {
+      openSchedulingWriteConfirmationCard(route.actionType, {
+        ...schedulingContext,
+        orders: route.orders.length > 0 ? route.orders : undefined,
+        batchScope: route.batchScope,
+        status: "pending",
+        action: "run",
+        query: route.content,
+      });
+      return;
+    }
+    openSchedulingWriteConfirmationCard(route.actionType, {
+      ...schedulingContext,
+      order: route.orders[0] ?? schedulingContext.order,
+      action: "run",
+      query: route.content,
+    });
+  }
+
   function queuePreparedMessage(
     messageContent: string,
     attachments: AttachmentRef[] = [],
@@ -1005,111 +1061,27 @@ export function SessionConversation({
       pendingMoldOutsourcePrompt: getPendingMoldOutsourcePrompt(),
       pendingPartProcessingPartNo: getPendingPartProcessingPartNo(),
     });
-
-    if (inputRoute.kind === "empty") {
-      return;
-    }
-    if (inputRoute.kind === "todo") {
-      void openTodoInputInChat(inputRoute.content, attachments);
-      return;
-    }
-    if (inputRoute.kind === "pending_mold_whole_outsource") {
-      appendLocalMessage("user", inputRoute.content);
-      setPendingMoldOutsourcePromptValue(false);
-      openMoldWholeOutsourceConfirmation(inputRoute.moldNo);
-      return;
-    }
-    if (inputRoute.kind === "mold_whole_outsource") {
-      openMoldWholeOutsourceFromChat(inputRoute.content);
-      return;
-    }
-    if (inputRoute.kind === "embedded_outsource_suggestions") {
-      showEmbeddedOutsourceSuggestionsFromChat(inputRoute.content);
-      return;
-    }
-    if (inputRoute.kind === "scheduling_outsource_modal") {
-      openSchedulingOutsourceModalCard(inputRoute.content);
-      return;
-    }
-    if (inputRoute.kind === "scheduling_route_adjustment_modal") {
-      openSchedulingRouteAdjustmentModalCard(inputRoute.content);
-      return;
-    }
-    if (inputRoute.kind === "procurement_exception_report") {
-      void openProcurementExceptionReportCard(inputRoute.content);
-      return;
-    }
-    if (inputRoute.kind === "outsource_exception_report") {
-      void openOutsourceExceptionReportCard(inputRoute.content);
-      return;
-    }
-    if (inputRoute.kind === "production_exception_report") {
-      void openExceptionReportCard(inputRoute.content);
-      return;
-    }
-    if (inputRoute.kind === "pending_part_processing") {
-      appendLocalMessage("user", inputRoute.content);
-      showPartProcessingStatusFromChat(inputRoute.query, {
-        appendUser: false,
-        fallbackPartNo: inputRoute.partNo,
-      });
-      return;
-    }
-    if (inputRoute.kind === "scheduling_order_parts") {
-      showSchedulingOrderPartsFromChat(inputRoute.content);
-      return;
-    }
-    if (inputRoute.kind === "part_processing_status") {
-      showPartProcessingStatusFromChat(inputRoute.content);
-      return;
-    }
-    if (inputRoute.kind === "scheduling_view") {
-      appendLocalMessage("user", inputRoute.content);
-      openSchedulingViewCard(inputRoute.view, inputRoute.content);
-      return;
-    }
-    if (inputRoute.kind === "scheduling_write") {
-      appendLocalMessage("user", inputRoute.content);
-      if (inputRoute.actionType === "scheduling.batch_schedule.confirm") {
-        openSchedulingWriteConfirmationCard(inputRoute.actionType, {
-          ...schedulingContext,
-          orders: inputRoute.orders.length > 0 ? inputRoute.orders : undefined,
-          batchScope: inputRoute.batchScope,
-          status: "pending",
-          action: "run",
-          query: inputRoute.content,
-        });
-        return;
-      }
-      openSchedulingWriteConfirmationCard(inputRoute.actionType, {
-        ...schedulingContext,
-        order: inputRoute.orders[0] ?? schedulingContext.order,
-        action: "run",
-        query: inputRoute.content,
-      });
-      return;
-    }
-    if (inputRoute.kind === "embedded_preplan") {
-      runEmbeddedPreplanFromChat(inputRoute.content);
-      return;
-    }
-    setBusy(true);
-    void sendMessage(sessionId, cleanContent, attachments, effectiveRoleResidentKey || undefined, displayContent)
-      .then(() => {
-        setPendingAttachments([]);
-        touchSession(sessionId);
-      })
-      .catch((error: unknown) => {
-        appendLocalAssistantMessage(
-          error instanceof Error
-            ? error.message
-            : settings.language === "en-US"
-              ? "Send failed"
-              : "发送失败",
-          settings.language === "en-US" ? "Send failed" : "发送失败",
-        );
-      })
-      .finally(() => setBusy(false));
+    dispatchSessionConversationInputRoute(inputRoute, {
+      appendUserMessage: (content) => appendLocalMessage("user", content),
+      attachments,
+      displayContent,
+      openTodoInputInChat,
+      setPendingMoldOutsourcePromptValue,
+      openMoldWholeOutsourceConfirmation,
+      openMoldWholeOutsourceFromChat,
+      showEmbeddedOutsourceSuggestionsFromChat,
+      openSchedulingOutsourceModalCard,
+      openSchedulingRouteAdjustmentModalCard,
+      openProcurementExceptionReportCard,
+      openOutsourceExceptionReportCard,
+      openExceptionReportCard,
+      showPartProcessingStatusFromChat,
+      showSchedulingOrderPartsFromChat,
+      openSchedulingViewCard: openSchedulingViewRoute,
+      openSchedulingWriteConfirmationCard: openSchedulingWriteConfirmationRoute,
+      runEmbeddedPreplanFromChat,
+      sendPreparedMessage,
+    });
   }
 
   function handleUiActionClick(action: UIAction) {
@@ -1165,18 +1137,13 @@ export function SessionConversation({
     const launchRoute = resolveSessionConversationPendingLaunchRoute(launch.content, {
       workOrderGenerationEnabled,
     });
-    if (launchRoute.kind === "empty") {
-      return;
-    }
-    if (launchRoute.kind === "work_order_direct") {
-      void directGenerateProductionWorkOrders(launchRoute.content);
-      return;
-    }
-    if (launchRoute.kind === "work_order_preview") {
-      openProductionWorkOrderGenerationPanel(launchRoute.content, "inline");
-      return;
-    }
-    queuePreparedMessage(launchRoute.content, launch.attachments ?? [], launch.displayContent);
+    dispatchSessionConversationPendingLaunchRoute(launchRoute, {
+      attachments: launch.attachments ?? [],
+      displayContent: launch.displayContent,
+      directGenerateProductionWorkOrders,
+      openProductionWorkOrderGenerationPanel,
+      queuePreparedMessage,
+    });
   }
 
   useEffect(() => {
@@ -1253,28 +1220,16 @@ export function SessionConversation({
       messages: messagesRef.current,
       pendingMoldOutsourcePrompt: getPendingMoldOutsourcePrompt(),
     });
-    if (submitRoute.kind === "empty") {
-      return;
-    }
-    if (submitRoute.kind === "todo") {
-      void openTodoInputInChat(submitRoute.content, pendingAttachments);
-      return;
-    }
-    if (submitRoute.kind === "pending_mold_whole_outsource") {
-      appendLocalMessage("user", submitRoute.content);
-      setPendingMoldOutsourcePromptValue(false);
-      openMoldWholeOutsourceConfirmation(submitRoute.moldNo);
-      return;
-    }
-    if (submitRoute.kind === "work_order_direct") {
-      void directGenerateProductionWorkOrders(submitRoute.content);
-      return;
-    }
-    if (submitRoute.kind === "work_order_preview") {
-      openProductionWorkOrderGenerationPanel(submitRoute.content, "inline");
-      return;
-    }
-    queuePreparedMessage(submitRoute.content, pendingAttachments);
+    dispatchSessionConversationSubmitRoute(submitRoute, {
+      attachments: pendingAttachments,
+      openTodoInputInChat,
+      appendUserMessage: (routeContent) => appendLocalMessage("user", routeContent),
+      setPendingMoldOutsourcePromptValue,
+      openMoldWholeOutsourceConfirmation,
+      directGenerateProductionWorkOrders,
+      openProductionWorkOrderGenerationPanel,
+      queuePreparedMessage,
+    });
   }
 
   function handleAttachClick() {
