@@ -10,10 +10,10 @@ from pathlib import Path
 from typing import Any
 
 from backend.app.core.tracing import new_trace_id
+from backend.app.modules.procurement.adapters import design_import_erp_actions
 from backend.app.modules.procurement.adapters import design_import_payloads
 from backend.app.modules.procurement.adapters import design_import_presentation
 from backend.app.services.session_state import SessionSnapshot
-from backend.app.workflow.procurement.client import ProcurementApiClient
 
 
 @dataclass(slots=True)
@@ -28,41 +28,9 @@ class DesignImportDependencies:
     confirm_import: Callable[..., dict[str, Any]]
 
 
-def parse_and_check_design_import(
-    *,
-    base_url: str,
-    token: str,
-    file_path: Path,
-    sheet_type: str,
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    client = ProcurementApiClient(base_url=base_url, token=token)
-    parse_result = client.parse_design_file(file_path, sheet_type)
-    ai_check_result = client.ai_check(parse_result)
-    return parse_result, ai_check_result
-
-
-def upload_mold_repair_drawing(
-    *,
-    base_url: str,
-    token: str,
-    timeout: float,
-    file_path: Path,
-    original_filename: str,
-) -> dict[str, Any]:
-    return ProcurementApiClient(
-        base_url=base_url,
-        token=token,
-        timeout=timeout,
-    ).upload_mold_repair_drawing(file_path, original_filename)
-
-
-def confirm_import(
-    *,
-    base_url: str,
-    token: str,
-    payload: dict[str, Any],
-) -> dict[str, Any]:
-    return ProcurementApiClient(base_url, token=token).confirm_import(payload)
+parse_and_check_design_import = design_import_erp_actions.parse_and_check_design_import
+upload_mold_repair_drawing = design_import_erp_actions.upload_mold_repair_drawing
+confirm_import = design_import_erp_actions.confirm_import
 
 
 def dependencies(

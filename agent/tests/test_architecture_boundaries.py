@@ -6691,6 +6691,13 @@ def test_agent_service_procurement_design_import_uses_handler() -> None:
         / "handlers"
         / "design_import.py"
     ).read_text(encoding="utf-8")
+    erp_actions = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "design_import_erp_actions.py"
+    ).read_text(encoding="utf-8")
 
     assert "design_import" in service
     assert "def _procurement_design_import_dependencies(" in service
@@ -6719,6 +6726,14 @@ def test_agent_service_procurement_design_import_uses_handler() -> None:
     ]:
         assert marker not in service
     assert "from backend.app.agent.service import AgentService" not in handler
+    assert "ProcurementApiClient" not in handler
+    for marker in [
+        "def parse_and_check_design_import(",
+        "def upload_mold_repair_drawing(",
+        "def confirm_import(",
+        "ProcurementApiClient",
+    ]:
+        assert marker in erp_actions
 
 
 def test_procurement_design_import_payloads_are_owned_by_adapter() -> None:
