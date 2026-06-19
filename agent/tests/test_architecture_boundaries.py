@@ -2896,6 +2896,13 @@ def test_supplier_shipment_payload_is_owned_by_adapter() -> None:
         / "handlers"
         / "supplier_order_api_workflow.py"
     ).read_text(encoding="utf-8")
+    api_shipment = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_order_api_shipment.py"
+    ).read_text(encoding="utf-8")
     adapter = (
         BACKEND_APP
         / "modules"
@@ -2906,7 +2913,9 @@ def test_supplier_shipment_payload_is_owned_by_adapter() -> None:
 
     assert "supplier_order_api_workflow.create_supplier_order_shipment(" in supplier_router
     assert "supplier_erp_actions.create_supplier_delivery_in_erp" not in supplier_router
-    assert "supplier_erp_actions.create_supplier_delivery_in_erp" in api_workflow
+    assert "supplier_order_api_shipment.create_supplier_order_shipment(" in api_workflow
+    assert "supplier_erp_actions.create_supplier_delivery_in_erp" not in api_workflow
+    assert "supplier_erp_actions.create_supplier_delivery_in_erp" in api_shipment
     assert "supplier_erp_actions.create_supplier_delivery_in_erp" not in procurement_router
     assert "supplier_shipment_detail_payload(" not in supplier_router
     assert "supplier_shipment_detail_payload(" not in procurement_router
@@ -2951,6 +2960,20 @@ def test_procurement_supplier_erp_actions_are_owned_by_handler() -> None:
         / "handlers"
         / "supplier_order_api_workflow.py"
     ).read_text(encoding="utf-8")
+    api_reply = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_order_api_reply.py"
+    ).read_text(encoding="utf-8")
+    api_shipment = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_order_api_shipment.py"
+    ).read_text(encoding="utf-8")
 
     assert (
         "from backend.app.modules.procurement.handlers import supplier_order_api_workflow"
@@ -2978,7 +3001,10 @@ def test_procurement_supplier_erp_actions_are_owned_by_handler() -> None:
         "supplier_erp_actions.create_supplier_delivery_in_erp(",
     ]:
         assert marker not in supplier_router
-        assert marker in api_workflow
+        assert marker not in api_workflow
+    assert "supplier_erp_actions.submit_supplier_reply_to_erp(" in api_reply
+    assert "supplier_erp_actions.list_supplier_delivery_options(" in api_shipment
+    assert "supplier_erp_actions.create_supplier_delivery_in_erp(" in api_shipment
 
 
 def test_procurement_supplier_order_routes_are_isolated_in_supplier_router() -> None:
@@ -3028,6 +3054,27 @@ def test_supplier_order_write_routes_use_supplier_workflow() -> None:
         / "handlers"
         / "supplier_order_api_workflow.py"
     ).read_text(encoding="utf-8")
+    api_reply = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_order_api_reply.py"
+    ).read_text(encoding="utf-8")
+    api_exception = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_order_api_exception.py"
+    ).read_text(encoding="utf-8")
+    api_shipment = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_order_api_shipment.py"
+    ).read_text(encoding="utf-8")
     api_events = (
         BACKEND_APP
         / "modules"
@@ -3046,9 +3093,15 @@ def test_supplier_order_write_routes_use_supplier_workflow() -> None:
     assert "supplier_workflow.record_supplier_reply(" not in supplier_router
     assert "supplier_workflow.report_supplier_exception(" not in supplier_router
     assert "supplier_workflow.record_supplier_shipment(" not in supplier_router
-    assert "supplier_workflow.record_supplier_reply(" in api_workflow
-    assert "supplier_workflow.report_supplier_exception(" in api_workflow
-    assert "supplier_workflow.record_supplier_shipment(" in api_workflow
+    assert "supplier_order_api_reply.reply_supplier_order(" in api_workflow
+    assert "supplier_order_api_exception.report_supplier_order_exception(" in api_workflow
+    assert "supplier_order_api_shipment.create_supplier_order_shipment(" in api_workflow
+    assert "supplier_workflow.record_supplier_reply(" not in api_workflow
+    assert "supplier_workflow.report_supplier_exception(" not in api_workflow
+    assert "supplier_workflow.record_supplier_shipment(" not in api_workflow
+    assert "supplier_workflow.record_supplier_reply(" in api_reply
+    assert "supplier_workflow.report_supplier_exception(" in api_exception
+    assert "supplier_workflow.record_supplier_shipment(" in api_shipment
     assert "supplier_order_api_events.dispatch_supplier_reply_events(" in api_workflow
     for marker in [
         "supplier_quote_submitted_event(",

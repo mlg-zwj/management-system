@@ -1,24 +1,16 @@
-"""供应商订单 API 写动作编排。"""
+"""供应商订单 API 写动作兼容入口。"""
 
 from __future__ import annotations
 
 from typing import Any
 
-from fastapi import HTTPException
-
-from backend.app.agent.policy import CAPABILITY_SUPPLIER_REPLY
-from backend.app.modules.procurement import api_context
-from backend.app.modules.procurement.adapters.erp_supplier_actions import model_payload
-from backend.app.modules.procurement.core import (
-    supplier_exception_reported_event,
-    supplier_order_shipment_recorded_event,
-)
 from backend.app.modules.procurement.handlers import (
-    supplier_erp_actions,
     supplier_order_api_events,
+    supplier_order_api_exception,
+    supplier_order_api_reply,
+    supplier_order_api_shipment,
     supplier_order_api_timeout,
 )
-from backend.app.workflow.procurement.client import ProcurementApiError
 
 SUPPLIER_API_EVENT_SOURCE = supplier_order_api_events.SUPPLIER_API_EVENT_SOURCE
 
@@ -51,65 +43,16 @@ async def reply_supplier_order(
     erp_user: Any | None,
     supplier_workflow: Any,
 ) -> dict[str, Any]:
-    erp_action_result: dict[str, Any] | None = None
-    payload = api_context.clean_payload(reply)
-    if erp_user is not None:
-        api_context.require_erp_supplier(erp_user, "当前 ERP 角色不能回复供应商订单。")
-        auth_user_id = None
-        supplier_external_id = erp_user.partner_id_int
-        order = await supplier_orders.get_supplier_order_for_supplier(
-            order_supplier_id=order_supplier_id,
-            supplier_external_id=supplier_external_id,
-            active_only=False,
-        )
-        if order is None:
-            raise HTTPException(status_code=404, detail="未找到可回复的供应商订单。")
-        try:
-            erp_action_result = await supplier_erp_actions.submit_supplier_reply_to_erp(
-                erp_user.token,
-                order,
-                payload,
-                client_factory=api_context.erp_supplier_client,
-            )
-        except ProcurementApiError as exc:
-            raise HTTPException(
-                status_code=exc.status_code if exc.status_code in {400, 401, 403, 404} else 502,
-                detail=f"ERP 供应商回复失败：{exc.message}",
-            ) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-    else:
-        if current_user is None:
-            raise HTTPException(status_code=401, detail="请先登录。")
-        api_context.require_capability(
-            current_user,
-            CAPABILITY_SUPPLIER_REPLY,
-            "当前角色不能回复供应商订单。",
-        )
-        auth_user_id = current_user.id
-        supplier_external_id = None
-    try:
-        result = await supplier_workflow.record_supplier_reply(
-            order_supplier_id=order_supplier_id,
-            auth_user_id=auth_user_id,
-            supplier_external_id=supplier_external_id,
-            reply=payload,
-            queue_acceptance_callback=erp_action_result is None,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    if result is None:
-        raise HTTPException(status_code=404, detail="未找到可回复的供应商订单。")
-    if erp_action_result is not None:
-        result["erpActionResult"] = erp_action_result
-    await dispatch_supplier_reply_events(
-        result=result,
+    return await supplier_order_api_reply.reply_supplier_order(
+        order_supplier_id=order_supplier_id,
+        reply=reply,
+        supplier_orders=supplier_orders,
         session_state=session_state,
         event_store=event_store,
         current_user=current_user,
         erp_user=erp_user,
+        supplier_workflow=supplier_workflow,
     )
-    return result
 
 
 async def dispatch_supplier_reply_events(
@@ -140,52 +83,16 @@ async def report_supplier_order_exception(
     erp_user: Any | None,
     supplier_workflow: Any,
 ) -> dict[str, Any]:
-    if erp_user is not None:
-        api_context.require_erp_supplier(erp_user, "当前 ERP 角色不能提交订单异常。")
-        auth_user_id = None
-        supplier_external_id = erp_user.partner_id_int
-    else:
-        if current_user is None:
-            raise HTTPException(status_code=401, detail="请先登录。")
-        api_context.require_capability(
-            current_user,
-            CAPABILITY_SUPPLIER_REPLY,
-            "当前角色不能提交订单异常。",
-        )
-        auth_user_id = current_user.id
-        supplier_external_id = None
-    result = await supplier_workflow.report_supplier_exception(
+    return await supplier_order_api_exception.report_supplier_order_exception(
         order_supplier_id=order_supplier_id,
-        auth_user_id=auth_user_id,
-        supplier_external_id=supplier_external_id,
-        payload=api_context.clean_payload(exception_payload),
+        exception_payload=exception_payload,
+        supplier_orders=supplier_orders,
+        session_state=session_state,
+        event_store=event_store,
+        current_user=current_user,
+        erp_user=erp_user,
+        supplier_workflow=supplier_workflow,
     )
-    if result is None:
-        raise HTTPException(status_code=404, detail="未找到可提交异常的供应商订单。")
-    if erp_user is not None:
-        order = await supplier_orders.get_supplier_order_for_supplier(
-            order_supplier_id=order_supplier_id,
-            supplier_external_id=supplier_external_id,
-            active_only=False,
-        )
-    else:
-        order = await supplier_orders.get_supplier_order(
-            auth_user_id=current_user.id,
-            order_supplier_id=order_supplier_id,
-            active_only=False,
-        )
-    if order is not None:
-        await api_context.dispatch_supplier_status_event(
-            supplier_exception_reported_event(
-                order,
-                exception=result,
-                source=SUPPLIER_API_EVENT_SOURCE,
-                actor=api_context.actor_payload(current_user, erp_user),
-            ),
-            session_state=session_state,
-            event_store=event_store,
-        )
-    return result
 
 
 async def list_supplier_order_shipment_options(
@@ -194,31 +101,11 @@ async def list_supplier_order_shipment_options(
     supplier_orders: Any,
     erp_user: Any | None,
 ) -> dict[str, Any]:
-    api_context.require_erp_supplier(erp_user, "当前 ERP 角色不能登记供应商发货。")
-    order = await supplier_orders.get_supplier_order_for_supplier(
+    return await supplier_order_api_shipment.list_supplier_order_shipment_options(
         order_supplier_id=order_supplier_id,
-        supplier_external_id=erp_user.partner_id_int,
-        active_only=False,
+        supplier_orders=supplier_orders,
+        erp_user=erp_user,
     )
-    if order is None:
-        raise HTTPException(status_code=404, detail="未找到可发货的供应商订单。")
-    if order.get("status") not in {"accepted", "exception_reported"}:
-        raise HTTPException(status_code=400, detail="供应商接单后才能登记发货。")
-    try:
-        rows = await supplier_erp_actions.list_supplier_delivery_options(
-            erp_user.token,
-            order,
-            client_factory=api_context.erp_supplier_client,
-            fallback_error_types=(ProcurementApiError,),
-        )
-    except ProcurementApiError as exc:
-        raise HTTPException(
-            status_code=exc.status_code if exc.status_code in {401, 403} else 502,
-            detail=f"读取 ERP 可发货明细失败：{exc.message}",
-        ) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=401, detail=str(exc)) from exc
-    return {"order": order, "rows": rows}
 
 
 async def create_supplier_order_shipment(
@@ -231,56 +118,12 @@ async def create_supplier_order_shipment(
     erp_user: Any | None,
     supplier_workflow: Any,
 ) -> dict[str, Any]:
-    api_context.require_erp_supplier(erp_user, "当前 ERP 角色不能登记供应商发货。")
-    order = await supplier_orders.get_supplier_order_for_supplier(
+    return await supplier_order_api_shipment.create_supplier_order_shipment(
         order_supplier_id=order_supplier_id,
-        supplier_external_id=erp_user.partner_id_int,
-        active_only=False,
-    )
-    if order is None:
-        raise HTTPException(status_code=404, detail="未找到可发货的供应商订单。")
-    if order.get("status") not in {"accepted", "exception_reported"}:
-        raise HTTPException(status_code=400, detail="供应商接单后才能登记发货。")
-    try:
-        erp_delivery = await supplier_erp_actions.create_supplier_delivery_in_erp(
-            erp_user.token,
-            model_payload(shipment_model),
-            client_factory=api_context.erp_supplier_client,
-        )
-    except supplier_erp_actions.SupplierShipmentPayloadError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except ProcurementApiError as exc:
-        raise HTTPException(
-            status_code=exc.status_code if exc.status_code in {401, 403} else 502,
-            detail=f"ERP 发货登记失败：{exc.message}",
-        ) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=401, detail=str(exc)) from exc
-
-    shipment_payload = erp_delivery["payload"]
-    erp_result = erp_delivery["erpResult"]
-    try:
-        updated = await supplier_workflow.record_supplier_shipment(
-            order_supplier_id=order_supplier_id,
-            supplier_external_id=erp_user.partner_id_int,
-            shipment={
-                "payload": shipment_payload,
-                "erpResult": erp_result,
-            },
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    if updated is None:
-        raise HTTPException(status_code=404, detail="发货已提交 ERP，但本地供应商订单未找到。")
-    await api_context.dispatch_supplier_status_event(
-        supplier_order_shipment_recorded_event(
-            updated,
-            shipment_payload=shipment_payload,
-            erp_result=erp_result,
-            source=SUPPLIER_API_EVENT_SOURCE,
-            actor=api_context.actor_payload(None, erp_user),
-        ),
+        shipment_model=shipment_model,
+        supplier_orders=supplier_orders,
         session_state=session_state,
         event_store=event_store,
+        erp_user=erp_user,
+        supplier_workflow=supplier_workflow,
     )
-    return {"order": updated, "erpResult": erp_result}
