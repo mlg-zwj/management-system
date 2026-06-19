@@ -2847,7 +2847,7 @@ def test_supplier_order_lifecycle_is_owned_by_handler() -> None:
         assert marker in handler
     for marker in [
         '"decisionLogic": "auto_round_robin"',
-        "erp_buyer_actions.supplier_candidate_payload(next_supplier)",
+        "buyer_quote_result_payloads.supplier_candidate_payload(next_supplier)",
         "def supplier_backend_decision_callback_payload(",
         "def no_supplier_accepted_callback_payload(",
     ]:
@@ -3527,12 +3527,42 @@ def test_procurement_order_erp_buyer_actions_are_owned_by_adapter() -> None:
     handler = (
         BACKEND_APP / "modules" / "procurement" / "handlers" / "buyer_quote_award.py"
     ).read_text(encoding="utf-8")
-    adapter = (
+    facade = (
         BACKEND_APP / "modules" / "procurement" / "adapters" / "erp_buyer_actions.py"
+    ).read_text(encoding="utf-8")
+    award_payloads = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_quote_award_payloads.py"
+    ).read_text(encoding="utf-8")
+    result_payloads = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_quote_result_payloads.py"
+    ).read_text(encoding="utf-8")
+    identity_payloads = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "erp_award_identity_payloads.py"
+    ).read_text(encoding="utf-8")
+    payload_utils = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_quote_payload_utils.py"
     ).read_text(encoding="utf-8")
 
     assert "from backend.app.modules.procurement.adapters import erp_buyer_actions" not in service
-    assert "from backend.app.modules.procurement.adapters import erp_buyer_actions" in handler
+    assert "from backend.app.modules.procurement.adapters import erp_buyer_actions" not in handler
+    assert "buyer_quote_award_payloads" in handler
+    assert "buyer_quote_result_payloads" in handler
     for marker in [
         "def _erp_quote_results_action_payload(",
         "def _erp_award_action_payload(",
@@ -3551,12 +3581,41 @@ def test_procurement_order_erp_buyer_actions_are_owned_by_adapter() -> None:
         "def local_award_payload(",
         "def quote_action_idempotency_key(",
         "def award_action_idempotency_key(",
+        "def selected_supplier_payload(",
+        "def erp_group_id_from_order(",
+        "def erp_group_no_from_order(",
+    ]:
+        assert marker in award_payloads
+        assert marker not in facade
+    for marker in [
         "def details_with_quotes(",
         "def best_quote_result(",
         "def quote_result_payload(",
         "def supplier_candidate_payload(",
     ]:
-        assert marker in adapter
+        assert marker in result_payloads
+        assert marker not in facade
+    for marker in [
+        "def erp_award_identity_payload(",
+        "def erp_award_value(",
+    ]:
+        assert marker in identity_payloads
+        assert marker not in facade
+    for marker in [
+        "def dict_payload(",
+        "def list_dicts(",
+        "def int_or_none(",
+        "def date_or_none(",
+    ]:
+        assert marker in payload_utils
+        assert marker not in facade
+    for marker in [
+        "from backend.app.modules.procurement.adapters.buyer_quote_award_payloads import",
+        "from backend.app.modules.procurement.adapters.buyer_quote_result_payloads import",
+        "from backend.app.modules.procurement.adapters.erp_award_identity_payloads import",
+        "__all__",
+    ]:
+        assert marker in facade
 
 
 def test_procurement_buyer_quote_award_is_owned_by_handler() -> None:

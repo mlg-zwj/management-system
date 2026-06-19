@@ -7,7 +7,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.db.models import ProcurementOrderSupplier, ProcurementSupplier
-from backend.app.modules.procurement.adapters import erp_buyer_actions
+from backend.app.modules.procurement.adapters import buyer_quote_result_payloads
 
 
 async def enriched_quote_results(
@@ -30,7 +30,7 @@ async def enriched_quote_results(
             item["externalSupplierId"] = supplier.external_supplier_id
             item["partnerId"] = supplier.external_supplier_id
             item["supplierId"] = supplier.external_supplier_id
-        total_price = erp_buyer_actions.quote_total_price(item)
+        total_price = buyer_quote_result_payloads.quote_total_price(item)
         if total_price is not None:
             item["totalPrice"] = total_price
         enriched.append(item)

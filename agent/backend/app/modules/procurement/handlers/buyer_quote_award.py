@@ -11,7 +11,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.config.settings import Settings, get_settings
 from backend.app.db.models import ProcurementOrderSupplier, ProcurementPurchaseOrder
-from backend.app.modules.procurement.adapters import erp_buyer_actions
+from backend.app.modules.procurement.adapters import (
+    buyer_quote_award_payloads,
+    buyer_quote_result_payloads,
+)
 
 UTC = timezone.utc
 AssignmentsForOrder = Callable[
@@ -64,13 +67,13 @@ async def submit_quotes_to_erp(
         if direct_award:
             if not (erp_token or "").strip():
                 raise ValueError("缺少 ERP 登录 token，不能截单比价并下单。请重新登录后再试。")
-            quote_payload = erp_buyer_actions.erp_quote_results_action_payload(
+            quote_payload = buyer_quote_award_payloads.erp_quote_results_action_payload(
                 order,
                 enriched_quotes,
                 now=now,
             )
-            selected_quote = erp_buyer_actions.best_quote_result(enriched_quotes)
-            award_payload = erp_buyer_actions.erp_award_action_payload(
+            selected_quote = buyer_quote_result_payloads.best_quote_result(enriched_quotes)
+            award_payload = buyer_quote_award_payloads.erp_award_action_payload(
                 order,
                 selected_quote,
                 now=now,
@@ -80,7 +83,7 @@ async def submit_quotes_to_erp(
                 erp_token=erp_token,
                 path="/api/agent/procurement/actions/quote-results",
                 payload=quote_payload,
-                idempotency_key=erp_buyer_actions.quote_action_idempotency_key(
+                idempotency_key=buyer_quote_award_payloads.quote_action_idempotency_key(
                     order,
                     enriched_quotes,
                 ),
@@ -90,9 +93,11 @@ async def submit_quotes_to_erp(
                 erp_token=erp_token,
                 path="/api/agent/procurement/actions/award",
                 payload=award_payload,
-                idempotency_key=erp_buyer_actions.award_action_idempotency_key(award_payload),
+                idempotency_key=buyer_quote_award_payloads.award_action_idempotency_key(
+                    award_payload
+                ),
             )
-            local_award_payload = erp_buyer_actions.local_award_payload(
+            local_award_payload = buyer_quote_award_payloads.local_award_payload(
                 order,
                 selected_quote,
                 erp_submit_result=erp_submit_result,

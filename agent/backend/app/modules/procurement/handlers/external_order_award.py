@@ -14,7 +14,7 @@ from backend.app.db.models import (
     ProcurementPurchaseOrder,
 )
 from backend.app.modules.procurement.adapters import (
-    erp_buyer_actions,
+    erp_award_identity_payloads,
     external_order_assignment_payloads,
     external_order_inputs,
     external_order_order_payloads,
@@ -73,7 +73,7 @@ async def award_external_procurement_order(
         assignments = await deps.assignments_for_order(session, order.id)
         assignments_by_supplier_id = {item.supplier_id: item for item in assignments}
         selected_ids = {supplier.id for supplier in suppliers}
-        erp_award_identity = erp_buyer_actions.erp_award_identity_payload(payload)
+        erp_award_identity = erp_award_identity_payloads.erp_award_identity_payload(payload)
         changed_assignments: list[ProcurementOrderSupplier] = []
         changed_assignment_ids: set[UUID] = set()
         for assignment in assignments:

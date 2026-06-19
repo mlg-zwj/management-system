@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from backend.app.modules.procurement.adapters import erp_buyer_actions
+from backend.app.modules.procurement.adapters import buyer_quote_result_payloads
 
 
 def backend_decision_payload(
@@ -23,8 +23,8 @@ def backend_decision_payload(
         "status": decision_status,
         "decisionLogic": "auto_round_robin",
         "message": message,
-        "currentSupplier": erp_buyer_actions.supplier_candidate_payload(assignment),
-        "nextSupplier": erp_buyer_actions.supplier_candidate_payload(next_supplier)
+        "currentSupplier": buyer_quote_result_payloads.supplier_candidate_payload(assignment),
+        "nextSupplier": buyer_quote_result_payloads.supplier_candidate_payload(next_supplier)
         if next_supplier is not None
         else None,
         "timeoutMinutes": timeout_minutes,
@@ -48,7 +48,7 @@ def backend_return_payload(
         "orderSupplierId": str(assignment.id),
         "supplierCode": assignment.supplier_code,
         "supplierName": assignment.supplier_name,
-        "nextSupplier": erp_buyer_actions.supplier_candidate_payload(next_supplier)
+        "nextSupplier": buyer_quote_result_payloads.supplier_candidate_payload(next_supplier)
         if next_supplier is not None
         else None,
         "updatedAt": now.isoformat(),
@@ -81,7 +81,9 @@ def next_supplier_acceptance_payload(
         "businessStage": "purchase",
         "deadlineAt": None,
         "publishedAfter": event_type,
-        "previousSupplier": erp_buyer_actions.supplier_candidate_payload(previous_assignment),
+        "previousSupplier": buyer_quote_result_payloads.supplier_candidate_payload(
+            previous_assignment
+        ),
     }
 
 
@@ -104,7 +106,7 @@ def supplier_backend_decision_callback_payload(
         "orderNo": order.order_no,
         "supplierCode": assignment.supplier_code,
         "supplierName": assignment.supplier_name,
-        "nextSupplier": erp_buyer_actions.supplier_candidate_payload(next_supplier),
+        "nextSupplier": buyer_quote_result_payloads.supplier_candidate_payload(next_supplier),
         "timeoutMinutes": timeout_minutes,
         "message": message,
         "createdAt": now.isoformat(),
@@ -123,7 +125,7 @@ def no_supplier_accepted_callback_payload(
         "externalOrderId": order.external_order_id,
         "purchaseOrderId": str(order.id),
         "orderNo": order.order_no,
-        "lastSupplier": erp_buyer_actions.supplier_candidate_payload(assignment),
+        "lastSupplier": buyer_quote_result_payloads.supplier_candidate_payload(assignment),
         "createdAt": now.isoformat(),
     }
 

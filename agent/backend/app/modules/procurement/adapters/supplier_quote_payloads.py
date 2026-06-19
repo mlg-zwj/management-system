@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from backend.app.modules.procurement.adapters import erp_buyer_actions
+from backend.app.modules.procurement.adapters import buyer_quote_result_payloads
 
 
 def supplier_assignment_quote_payload(
@@ -37,7 +37,7 @@ def supplier_quote_reply_order_payload(
     now: datetime,
 ) -> dict[str, Any]:
     payload = _dict(current_payload)
-    quote_result = erp_buyer_actions.quote_result_payload(assignment, reply, now)
+    quote_result = buyer_quote_result_payloads.quote_result_payload(assignment, reply, now)
     quote_results = _upsert_by_key(
         _list_dicts(payload.get("quoteResults")),
         key="orderSupplierId",
@@ -47,7 +47,7 @@ def supplier_quote_reply_order_payload(
     return {
         **payload,
         "quoteResults": quote_results,
-        "detailsWithQuotes": erp_buyer_actions.details_with_quotes(
+        "detailsWithQuotes": buyer_quote_result_payloads.details_with_quotes(
             payload.get("details"),
             quote_results,
         ),

@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.config.settings import get_settings
 from backend.app.db.models import ProcurementOrderSupplier, ProcurementPurchaseOrder
-from backend.app.modules.procurement.adapters import erp_buyer_actions
+from backend.app.modules.procurement.adapters import buyer_quote_result_payloads
 from backend.app.modules.procurement.core import assignment_requires_price
 from backend.app.modules.procurement.handlers import erp_callback_outbox
 
@@ -46,7 +46,7 @@ async def submit_quote_results_to_erp(
         raise ValueError("当前订单还没有可提交给 ERP 的供应商报价。")
     if quote_results_override is not None:
         payload["quoteResults"] = quote_results
-        payload["detailsWithQuotes"] = erp_buyer_actions.details_with_quotes(
+        payload["detailsWithQuotes"] = buyer_quote_result_payloads.details_with_quotes(
             payload.get("details"),
             quote_results,
         )
