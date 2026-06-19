@@ -5711,9 +5711,22 @@ def test_agent_service_procurement_query_presentation_uses_adapter() -> None:
     adapter = (
         BACKEND_APP / "modules" / "procurement" / "adapters" / "query_presentation.py"
     ).read_text(encoding="utf-8")
+    widgets = (
+        BACKEND_APP / "modules" / "procurement" / "adapters" / "query_widgets.py"
+    ).read_text(encoding="utf-8")
+    order_widgets = (
+        BACKEND_APP / "modules" / "procurement" / "adapters" / "query_order_widgets.py"
+    ).read_text(encoding="utf-8")
+    widget_rules = (
+        BACKEND_APP / "modules" / "procurement" / "adapters" / "query_widget_rules.py"
+    ).read_text(encoding="utf-8")
+    widget_utils = (
+        BACKEND_APP / "modules" / "procurement" / "adapters" / "query_widget_utils.py"
+    ).read_text(encoding="utf-8")
 
     assert "procurement_query_presentation" in service
     assert "class ProcurementQueryPresentation" in adapter
+    assert "procurement_query_widgets.query_widgets(result)" in adapter
     assert 5 <= service.count("procurement_query_presentation.") <= 7
     for marker in [
         "def _procurement_query_message(",
@@ -5723,6 +5736,24 @@ def test_agent_service_procurement_query_presentation_uses_adapter() -> None:
         "def _compact_status_rows(",
     ]:
         assert marker not in service
+    for marker in [
+        "def order_list_widget(",
+        "def order_widget(",
+        "def detail_widget_row(",
+        "def status_widget_row(",
+    ]:
+        assert marker not in adapter
+        assert marker in (order_widgets + widget_utils)
+    for marker in [
+        "def query_widgets(",
+        "PROCUREMENT_QUERY_WIDGET_ORDER_LIMIT",
+    ]:
+        assert marker in widgets
+    for marker in [
+        "def query_detail_content_allowed(",
+        "def delivery_content_requested(",
+    ]:
+        assert marker in widget_rules
 
 
 def test_agent_service_procurement_approval_presentation_uses_adapter() -> None:
