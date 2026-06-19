@@ -5177,6 +5177,13 @@ def test_buyer_task_erp_split_payloads_are_owned_by_adapter() -> None:
         / "adapters"
         / "buyer_split_decision_rows.py"
     ).read_text(encoding="utf-8")
+    split_decision_matching_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_split_decision_matching.py"
+    ).read_text(encoding="utf-8")
     facade = (
         BACKEND_APP
         / "modules"
@@ -5238,9 +5245,18 @@ def test_buyer_task_erp_split_payloads_are_owned_by_adapter() -> None:
         "def _decision_rows_from_payload(",
         "def _decision_row_request_id(",
         "def _task_request_id(",
+        "def _matching_decision_rows_for_task(",
+    ]:
+        assert marker not in service
+        assert marker not in intake_adapter
+        assert marker not in facade
+        assert marker not in split_adapter
+        assert marker not in split_detail_adapter
+        assert marker not in split_decision_adapter
+        assert marker in split_decision_matching_adapter
+    for marker in [
         "def _fallback_requested_split_groups(",
         "def _matching_fallback_group(",
-        "def _matching_decision_rows_for_task(",
         "def _existing_erp_group_from_decision(",
     ]:
         assert marker not in service
@@ -5249,8 +5265,10 @@ def test_buyer_task_erp_split_payloads_are_owned_by_adapter() -> None:
         assert marker not in split_adapter
         assert marker not in split_detail_adapter
         assert marker in split_decision_adapter
+        assert marker not in split_decision_matching_adapter
     assert "buyer_split_erp_details" in split_adapter
     assert "buyer_split_decision_rows" in split_adapter
+    assert "buyer_split_decision_matching" in split_decision_adapter
     assert "buyer_split_assignment_payloads" in split_adapter
     assert "buyer_split_receive_sites" in split_adapter
     assert "buyer_split_supplier_refs" in split_adapter
@@ -5635,6 +5653,13 @@ def test_buyer_split_refresh_is_owned_by_handler() -> None:
         / "adapters"
         / "buyer_split_decision_rows.py"
     ).read_text(encoding="utf-8")
+    split_decision_matching_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_split_decision_matching.py"
+    ).read_text(encoding="utf-8")
     intake_adapter = (
         BACKEND_APP
         / "modules"
@@ -5662,7 +5687,8 @@ def test_buyer_split_refresh_is_owned_by_handler() -> None:
         r"(?:purchase-approval|approval|request)[:\-](\d+)",
     ]:
         assert marker not in split_adapter
-        assert marker in split_decision_adapter
+        assert marker not in split_decision_adapter
+        assert marker in split_decision_matching_adapter
         assert marker not in intake_adapter
 
 
