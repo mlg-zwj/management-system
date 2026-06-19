@@ -113,6 +113,17 @@ def normalize_supplier_response_for_resume(
     return response
 
 
+def normalize_supplier_response_from_snapshot(
+    snapshot: Any,
+    response: dict[str, Any],
+) -> dict[str, Any]:
+    workflow = snapshot.state.get("procurement_workflow") if snapshot is not None else None
+    return normalize_supplier_response_for_resume(
+        workflow=workflow if isinstance(workflow, dict) else None,
+        response=response,
+    )
+
+
 def supplier_prompt_delivery_date(inquiry: dict[str, Any]) -> Any:
     current_supplier = inquiry.get("currentSupplier")
     current_supplier = current_supplier if isinstance(current_supplier, dict) else {}

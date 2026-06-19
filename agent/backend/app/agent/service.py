@@ -282,7 +282,9 @@ class AgentService:
             ),
             supplier_inquiry_payload=conversation_workflow_edges.supplier_inquiry_payload,
             supplier_reply_message=procurement_conversation_workflow.supplier_reply_message,
-            normalize_supplier_response_for_resume=self._normalize_supplier_response_for_resume,
+            normalize_supplier_response_for_resume=(
+                procurement_conversation_workflow.normalize_supplier_response_from_snapshot
+            ),
             supplier_range_from_content=(
                 procurement_conversation_workflow.supplier_range_from_content
             ),
@@ -988,20 +990,6 @@ class AgentService:
             deps=self._procurement_workflow_runtime_dependencies(),
         )
 
-    def _normalize_supplier_response_for_resume(
-        self,
-        snapshot: SessionSnapshot,
-        response: dict[str, Any],
-    ) -> dict[str, Any]:
-        workflow = snapshot.state.get("procurement_workflow")
-        return procurement_conversation_workflow.normalize_supplier_response_for_resume(
-            workflow=workflow if isinstance(workflow, dict) else None,
-            response=response,
-        )
-
-    def _supplier_prompt_delivery_date(self, inquiry: dict[str, Any]) -> Any:
-        return procurement_conversation_workflow.supplier_prompt_delivery_date(inquiry)
-
     async def _chat_with_llm(
         self,
         *,
@@ -1662,11 +1650,6 @@ class AgentService:
             attachment,
             workspace_root=get_settings().workspace_root,
         )
-
-    def _list_dicts(self, value: Any) -> list[dict[str, Any]]:
-        if not isinstance(value, list):
-            return []
-        return [item for item in value if isinstance(item, dict)]
 
     async def _send_supplier_inquiry(
         self,

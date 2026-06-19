@@ -5036,6 +5036,7 @@ def test_agent_service_procurement_conversation_workflow_uses_adapter() -> None:
         "procurement_conversation_workflow.supplier_range_from_content",
         "procurement_conversation_workflow.supplier_category_from_content",
         "list_dicts=procurement_conversation_workflow.list_dicts",
+        "procurement_conversation_workflow.normalize_supplier_response_from_snapshot",
     ]:
         assert marker in service
     for marker in [
@@ -5053,6 +5054,7 @@ def test_agent_service_procurement_conversation_workflow_uses_adapter() -> None:
         "def supplier_inquiry_payload(",
         "def supplier_reply_message(",
         "def normalize_supplier_response_for_resume(",
+        "def normalize_supplier_response_from_snapshot(",
         "def procurement_receive_site_options(",
         "def supplier_range_from_content(",
         "def supplier_category_from_content(",
@@ -5065,6 +5067,9 @@ def test_agent_service_procurement_conversation_workflow_uses_adapter() -> None:
         "def _procurement_receive_site_options(",
         "def _supplier_range_from_content(",
         "def _supplier_category_from_content(",
+        "def _normalize_supplier_response_for_resume(",
+        "def _supplier_prompt_delivery_date(",
+        "def _list_dicts(",
     ]:
         assert marker not in service
 
