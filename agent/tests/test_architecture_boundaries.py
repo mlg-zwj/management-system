@@ -393,6 +393,20 @@ def test_procurement_workbench_presentation_is_owned_by_frontend_module() -> Non
         / "workbench"
         / "purchaseWorkbenchSupplierStatusModel.ts"
     ).read_text(encoding="utf-8")
+    supplier_task_helpers = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "supplierTaskHelpers.ts"
+    ).read_text(encoding="utf-8")
+    supplier_task_state_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchSupplierTaskStateModel.ts"
+    ).read_text(encoding="utf-8")
     supplier_progress_display_model = (
         FRONTEND_SRC
         / "modules"
@@ -479,6 +493,7 @@ def test_procurement_workbench_presentation_is_owned_by_frontend_module() -> Non
         "export function supplierProgressRowView(",
     ]:
         assert marker in supplier_progress_display_model
+    assert './purchaseWorkbenchSupplierTaskStateModel"' in supplier_progress_display_model
     for forbidden_marker in [
         '"use client"',
         'from "react"',
@@ -494,6 +509,19 @@ def test_procurement_workbench_presentation_is_owned_by_frontend_module() -> Non
         "export function purchaseWorkbenchSupplierProgressSummary(",
     ]:
         assert marker in supplier_status_model
+    for marker in [
+        "function purchaseWorkbenchSupplierStatusLabel(",
+        "function purchaseWorkbenchSupplierTaskHasQuote(",
+        "function purchaseWorkbenchSupplierTaskIsAccepted(",
+        "function purchaseWorkbenchSupplierTaskIsRejectedOrClosed(",
+        "function purchaseWorkbenchSupplierTaskIsAcceptanceCandidate(",
+        "function purchaseWorkbenchSupplierStatusRank(",
+        "function purchaseWorkbenchVisibleSupplierTasks(",
+    ]:
+        assert marker not in supplier_task_helpers
+        assert marker in supplier_task_state_model
+    assert './supplierTaskHelpers"' in supplier_status_model
+    assert './purchaseWorkbenchSupplierTaskStateModel"' in supplier_status_model
 
 
 def test_procurement_workbench_model_is_owned_by_frontend_module() -> None:

@@ -6,10 +6,12 @@ import type {
 } from "./types";
 import {
   purchaseWorkbenchSupplierTasksFromOrder,
+} from "./supplierTaskHelpers";
+import {
   purchaseWorkbenchSupplierTaskHasQuote,
   purchaseWorkbenchSupplierTaskIsAccepted,
   purchaseWorkbenchVisibleSupplierTasks,
-} from "./supplierTaskHelpers";
+} from "./purchaseWorkbenchSupplierTaskStateModel";
 
 type PurchaseWorkbenchOrderSupplierStatusView =
   | { kind: "empty" }

@@ -1,6 +1,6 @@
 import type { BuyerQuoteNotification } from "@/lib/api";
 import type { PurchaseWorkbenchSupplierTask } from "./types";
-import { purchaseWorkbenchSupplierTaskIsAccepted } from "./supplierTaskHelpers";
+import { purchaseWorkbenchSupplierTaskIsAccepted } from "./purchaseWorkbenchSupplierTaskStateModel";
 import { purchaseWorkbenchSupplierProgressSummary } from "./purchaseWorkbenchSupplierStatusModel";
 import { formatDateTime, formatNumber } from "./utils";
 
