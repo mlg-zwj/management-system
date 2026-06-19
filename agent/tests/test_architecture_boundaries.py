@@ -6756,6 +6756,13 @@ def test_agent_service_procurement_conversation_workflow_runtime_uses_handler() 
         / "handlers"
         / "conversation_workflow_local_order.py"
     ).read_text(encoding="utf-8")
+    transitions = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "conversation_workflow_transitions.py"
+    ).read_text(encoding="utf-8")
     edges = (
         BACKEND_APP
         / "modules"
@@ -6778,18 +6785,29 @@ def test_agent_service_procurement_conversation_workflow_runtime_uses_handler() 
         assert marker in service
     for marker in [
         "workflow.procurement.started",
-        "workflow.procurement.receive_site_required",
-        "workflow.procurement.supplier_inquiry_sent",
-        "workflow.procurement.completed",
         "run_procurement_workflow_from_split",
         "ProcurementSupplierConfirmationRequired",
     ]:
         assert marker not in service
         assert marker in handler
+    for marker in [
+        "workflow.procurement.receive_site_required",
+        "workflow.procurement.supplier_inquiry_sent",
+        "workflow.procurement.completed",
+        "async def pause_for_receive_site(",
+        "async def pause_for_supplier_confirmation(",
+        "async def complete_procurement_workflow(",
+        "async def fail_procurement_workflow(",
+        "def resume_workflow_state(",
+    ]:
+        assert marker not in service
+        assert marker not in handler
+        assert marker in transitions
     assert (
         "conversation_workflow_local_order import (\n    try_publish_local_purchase_order,"
         in handler
     )
+    assert "conversation_workflow_transitions import (" in handler
     for marker in [
         "async def try_publish_local_purchase_order(",
         "workflow.procurement.purchase_order_published",
@@ -6799,16 +6817,12 @@ def test_agent_service_procurement_conversation_workflow_runtime_uses_handler() 
         assert marker in local_order
     assert "notify_supplier_resident_sessions(" not in handler
     assert "notify_supplier_resident_sessions(" in local_order
-    for service_marker, handler_marker in [
-        ("async def _pause_for_receive_site(", "async def pause_for_receive_site("),
-        (
-            "async def _pause_for_supplier_confirmation(",
-            "async def pause_for_supplier_confirmation(",
-        ),
-        ("async def _complete_procurement_workflow(", "async def complete_procurement_workflow("),
+    for service_marker in [
+        "async def _pause_for_receive_site(",
+        "async def _pause_for_supplier_confirmation(",
+        "async def _complete_procurement_workflow(",
     ]:
         assert service_marker not in service
-        assert handler_marker in handler
     for forbidden in [
         "from backend.app.agent.service import AgentService",
         "ProcurementOrderService(",
@@ -6819,6 +6833,7 @@ def test_agent_service_procurement_conversation_workflow_runtime_uses_handler() 
         assert forbidden not in service
         assert forbidden not in handler
         assert forbidden not in local_order
+        assert forbidden not in transitions
     for forbidden in [
         "ProcurementSupplierInquiryService(",
         "httpx.AsyncClient",
