@@ -66,10 +66,7 @@ class ExternalOrderWorkflow:
         return transaction.result
 
     async def _upsert_supplier_agent_tasks(self, assignments: list[dict[str, Any]]) -> None:
-        from backend.app.modules.procurement import procurement_event_dispatcher
-
         await supplier_tasks.upsert_supplier_agent_tasks(
             agent_tasks=self.agent_tasks,
             assignments=assignments,
-            dispatcher=procurement_event_dispatcher,
         )

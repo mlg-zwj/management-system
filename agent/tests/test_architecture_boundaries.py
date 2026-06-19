@@ -3174,6 +3174,13 @@ def test_supplier_order_write_routes_use_supplier_workflow() -> None:
         / "handlers"
         / "supplier_order_workflow.py"
     ).read_text(encoding="utf-8")
+    supplier_tasks = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_tasks.py"
+    ).read_text(encoding="utf-8")
     api_workflow = (
         BACKEND_APP
         / "modules"
@@ -3252,9 +3259,11 @@ def test_supplier_order_write_routes_use_supplier_workflow() -> None:
     for marker in [
         "class SupplierOrderWorkflow",
         "supplier_tasks.upsert_supplier_agent_tasks(",
-        "procurement_event_dispatcher",
     ]:
         assert marker in workflow
+    assert "procurement_event_dispatcher" not in workflow
+    assert "def default_procurement_event_dispatcher(" in supplier_tasks
+    assert "procurement_event_dispatcher" in supplier_tasks
     assert "ProcurementOrderService" not in supplier_router
     assert "get_procurement_order_service" not in supplier_router
 

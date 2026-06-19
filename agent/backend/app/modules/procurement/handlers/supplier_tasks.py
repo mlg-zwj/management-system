@@ -46,12 +46,13 @@ async def upsert_supplier_agent_tasks(
     *,
     agent_tasks: Any | None,
     assignments: list[dict[str, Any]],
-    dispatcher: ProcurementEventDispatcher,
+    dispatcher: ProcurementEventDispatcher | None = None,
 ) -> None:
     """通过采购领域事件把供应商 assignment 投影到 agent_tasks。"""
 
     if agent_tasks is None:
         return
+    dispatcher = dispatcher or default_procurement_event_dispatcher()
     context = ProcurementEventContext(agent_tasks=agent_tasks)
     for assignment in assignments:
         await dispatcher.dispatch(supplier_task_projection_event(assignment), context)
@@ -118,3 +119,9 @@ def _dict(value: Any) -> dict[str, Any]:
             return {}
         return dict(parsed) if isinstance(parsed, dict) else {}
     return dict(value) if isinstance(value, dict) else {}
+
+
+def default_procurement_event_dispatcher() -> ProcurementEventDispatcher:
+    from backend.app.modules.procurement import procurement_event_dispatcher
+
+    return procurement_event_dispatcher

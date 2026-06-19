@@ -15,7 +15,6 @@ from backend.app.db.models import (
     ProcurementOrderSupplier,
     ProcurementSupplier,
 )
-from backend.app.modules.procurement import procurement_event_dispatcher
 from backend.app.modules.procurement.adapters.purchase_order_payloads import (
     order_supplier_payload,
     purchase_order_payload,
@@ -318,7 +317,6 @@ class ProcurementOrderService:
         await supplier_tasks.upsert_supplier_agent_tasks(
             agent_tasks=self.agent_tasks,
             assignments=assignments,
-            dispatcher=procurement_event_dispatcher,
         )
 
     async def mark_priced_order_timeouts(
