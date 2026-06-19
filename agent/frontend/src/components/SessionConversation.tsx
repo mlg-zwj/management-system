@@ -153,6 +153,7 @@ import {
   SessionConversationWorkflowToast,
   WorkOrderGenerationTimelineCard,
 } from "@/components/SessionConversationInlineCards";
+import { SessionRoleContextBar, SessionTodoNotices } from "@/components/SessionConversationChrome";
 import { SessionConversationComposer } from "@/components/SessionConversationComposer";
 import {
   agentNotificationMessageId,
@@ -2029,27 +2030,19 @@ export function SessionConversation({
     <section className={todoOnly ? "chat-window todo-only" : "chat-window"}>
       <SessionConversationWorkflowToast toast={workflowToast} />
       <div className="message-stream" ref={messageStreamRef}>
-        {showRoleSessionContext ? (
-          <section className="role-session-context" data-layout={roleWorkbench.layout}>
-            <div>
-              <strong>{roleWorkbench.title}</strong>
-              <span>{roleWorkbench.summary}</span>
-            </div>
-            {canShowPurchaseWorkbench ? (
+        <SessionRoleContextBar
+          action={
+            canShowPurchaseWorkbench ? (
               <PurchaseWorkbenchToggleButton
                 busy={workflowSubmitting}
                 open={purchaseWorkbenchOpen}
                 onToggle={purchaseWorkbench.toggleOpen}
               />
-            ) : showRoleFeatureLabels ? (
-              <div className="role-workspace-features compact" data-layout={roleWorkbench.layout}>
-                {roleWorkbench.featureLabels.map((label) => (
-                  <span key={label}>{label}</span>
-                ))}
-              </div>
             ) : null}
-          </section>
-        ) : null}
+          show={showRoleSessionContext}
+          showFeatureLabels={showRoleFeatureLabels}
+          workbench={roleWorkbench}
+        />
         <PurchaseWorkbenchSurface
           busy={workflowSubmitting}
           canShow={canShowPurchaseWorkbench}
@@ -2135,16 +2128,7 @@ export function SessionConversation({
         ) : null}
       </div>
 
-      {todoOnly && localMessages.length > 0 ? (
-        <div className="todo-notice-list">
-          {localMessages.map((message) => (
-            <div className="todo-notice" key={message.id}>
-              <strong>{message.meta}</strong>
-              <span>{message.content}</span>
-            </div>
-          ))}
-        </div>
-      ) : null}
+      <SessionTodoNotices messages={localMessages} show={todoOnly} />
 
       {selectedCostSheetPreview ? (
         <CostSheetPreviewModal

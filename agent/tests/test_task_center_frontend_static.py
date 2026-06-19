@@ -110,6 +110,36 @@ def test_session_conversation_composer_is_split_from_shell() -> None:
         assert marker in composer
 
 
+def test_session_conversation_chrome_is_split_from_shell() -> None:
+    conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8",
+    )
+    chrome = (FRONTEND_ROOT / "components" / "SessionConversationChrome.tsx").read_text(
+        encoding="utf-8",
+    )
+
+    assert "@/components/SessionConversationChrome" in conversation
+    assert "<SessionRoleContextBar" in conversation
+    assert "<SessionTodoNotices" in conversation
+    for marker in (
+        "className=\"role-session-context\"",
+        "className=\"role-workspace-features compact\"",
+        "className=\"todo-notice-list\"",
+        "className=\"todo-notice\"",
+        "workbench.featureLabels.map",
+        "messages.map((message)",
+    ):
+        assert marker not in conversation
+        assert marker in chrome
+    for marker in (
+        "export function SessionRoleContextBar(",
+        "export function SessionTodoNotices(",
+        "import type { ChatMessage }",
+        "import type { RoleWorkbenchView }",
+    ):
+        assert marker in chrome
+
+
 def test_procurement_session_event_projection_is_shared_by_todo_and_session_pages() -> None:
     todo_page = (FRONTEND_ROOT / "app" / "todo" / "page.tsx").read_text(encoding="utf-8")
     session_page = (
