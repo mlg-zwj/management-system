@@ -239,6 +239,38 @@ def test_session_conversation_local_message_persistence_is_split_from_shell() ->
         assert marker not in conversation
 
 
+def test_session_conversation_focus_is_owned_by_focus_hook() -> None:
+    conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8",
+    )
+    focus_hook = (FRONTEND_ROOT / "components" / "useSessionConversationFocus.ts").read_text(
+        encoding="utf-8",
+    )
+
+    assert "@/components/useSessionConversationFocus" in conversation
+    assert "useSessionConversationFocus({" in conversation
+    assert "applyConversationFocus(messageId, prompt)" in conversation
+    for marker in (
+        "export function scrollToSessionConversationMessage(",
+        "export function useSessionConversationFocus(",
+        "target.scrollIntoView",
+        "is-conversation-focus",
+        "window.setTimeout(tryFocus, 300)",
+        "window.requestAnimationFrame",
+        "stream.scrollTop = stream.scrollHeight",
+    ):
+        assert marker in focus_hook
+    for marker in (
+        "function scrollToConversationMessage(",
+        "target.scrollIntoView",
+        "is-conversation-focus",
+        "window.setTimeout(tryFocus, 300)",
+        "window.requestAnimationFrame",
+        "stream.scrollTop = stream.scrollHeight",
+    ):
+        assert marker not in conversation
+
+
 def test_procurement_session_event_projection_is_shared_by_todo_and_session_pages() -> None:
     todo_page = (FRONTEND_ROOT / "app" / "todo" / "page.tsx").read_text(encoding="utf-8")
     session_page = (

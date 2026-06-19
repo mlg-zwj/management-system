@@ -150,6 +150,7 @@ import {
 } from "@/components/SessionConversationInlineCards";
 import { SessionRoleContextBar, SessionTodoNotices } from "@/components/SessionConversationChrome";
 import { SessionConversationComposer } from "@/components/SessionConversationComposer";
+import { useSessionConversationFocus } from "@/components/useSessionConversationFocus";
 import {
   agentNotificationMessageId,
   notificationToUiActions,
@@ -625,6 +626,13 @@ export function SessionConversation({
     supplierOrderTimelineItems,
     workOrderGenerationPanel,
   ]);
+  const { applyConversationFocus } = useSessionConversationFocus({
+    messageStreamRef,
+    messagesScrollKey,
+    queuePreparedMessage,
+    sessionId,
+    takePendingConversationFocus,
+  });
 
   function appendLocalMessage(
     role: "assistant" | "user",
@@ -690,31 +698,6 @@ export function SessionConversation({
         };
       }),
     );
-  }
-
-  function scrollToConversationMessage(messageId: string) {
-    const stream = messageStreamRef.current;
-    if (!stream || !messageId) {
-      return false;
-    }
-    const target = stream.querySelector(`[data-message-id="${messageId}"]`);
-    if (!(target instanceof HTMLElement)) {
-      return false;
-    }
-    target.scrollIntoView({ behavior: "smooth", block: "center" });
-    target.classList.add("is-conversation-focus");
-    window.setTimeout(() => {
-      target.classList.remove("is-conversation-focus");
-    }, 2200);
-    return true;
-  }
-
-  function applyConversationFocus(messageId: string, prompt?: string) {
-    const focused = scrollToConversationMessage(messageId);
-    if (prompt && prompt.trim()) {
-      queuePreparedMessage(prompt.trim());
-    }
-    return focused;
   }
 
   async function openTodoInputInChat(cleanContent: string, attachments: AttachmentRef[]) {
@@ -1193,30 +1176,6 @@ export function SessionConversation({
     queuePreparedMessage(action.prompt || prompt);
   }
 
-  useEffect(() => {
-    const pendingFocus = takePendingConversationFocus();
-    if (!pendingFocus?.messageId) {
-      return;
-    }
-    let attempts = 0;
-    let timer = 0;
-    const tryFocus = () => {
-      if (applyConversationFocus(pendingFocus.messageId, pendingFocus.prompt)) {
-        return;
-      }
-      attempts += 1;
-      if (attempts < 10) {
-        timer = window.setTimeout(tryFocus, 300);
-      }
-    };
-    timer = window.setTimeout(tryFocus, 150);
-    return () => {
-      if (timer) {
-        window.clearTimeout(timer);
-      }
-    };
-  }, [messagesScrollKey, sessionId, takePendingConversationFocus]);
-
   function handlePendingLaunch(launch: PendingSessionLaunch) {
     const launchRoute = resolveSessionConversationPendingLaunchRoute(launch.content, {
       workOrderGenerationEnabled,
@@ -1302,17 +1261,6 @@ export function SessionConversation({
       })
       .finally(() => setWorkflowSubmitting(false));
   }, [approvalBootstrapEnabled, effectiveRoleResidentKey, onSessionEventsRefresh, sessionId, touchSession]);
-
-  useEffect(() => {
-    const stream = messageStreamRef.current;
-    if (!stream) {
-      return;
-    }
-    const frame = window.requestAnimationFrame(() => {
-      stream.scrollTop = stream.scrollHeight;
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [messagesScrollKey, sessionId]);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
