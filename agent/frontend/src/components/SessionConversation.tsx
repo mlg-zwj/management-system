@@ -1608,7 +1608,6 @@ export function SessionConversation({
       openProductionWorkOrderGenerationPanel(submitRoute.content, "inline");
       return;
     }
-    dismissWorkOrderGenerationPanelForMessage(submitRoute.content);
     queuePreparedMessage(submitRoute.content, pendingAttachments);
   }
 

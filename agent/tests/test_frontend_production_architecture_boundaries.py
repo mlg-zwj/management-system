@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-
 AGENT_ROOT = Path(__file__).resolve().parents[1]
 FRONTEND_SRC = AGENT_ROOT / "frontend" / "src"
 
@@ -17,6 +16,13 @@ def test_production_work_order_generation_is_owned_by_production_module() -> Non
         / "production"
         / "workOrders"
         / "WorkOrderGenerationCards.tsx"
+    ).read_text(encoding="utf-8")
+    intent_module = (
+        FRONTEND_SRC
+        / "modules"
+        / "production"
+        / "workOrders"
+        / "workOrderGenerationIntent.ts"
     ).read_text(encoding="utf-8")
 
     assert "@/modules/production/workOrders/WorkOrderGenerationCards" in session_conversation
@@ -40,7 +46,6 @@ def test_production_work_order_generation_is_owned_by_production_module() -> Non
         "export type GeneratedWorkOrderCardState =",
         "export const EMPTY_WORK_ORDER_GENERATION_PANEL",
         "export function normalizeProductionWorkOrderCandidate(",
-        "export function workOrderGenerationIntent(",
         "export function extractWorkOrderCandidateQuery(",
         "export function workOrderGenerationStats(",
         "export function blockedWorkOrderReasonMessage(",
@@ -48,6 +53,9 @@ def test_production_work_order_generation_is_owned_by_production_module() -> Non
         "export function GeneratedWorkOrdersCard(",
     ]:
         assert marker in module
+    assert "workOrderGenerationIntent" in module
+    assert "export function workOrderGenerationIntent(" in intent_module
+    assert "export function workOrderGenerationIntentMode(" in intent_module
 
 
 def test_production_work_order_generation_controller_is_owned_by_production_hook() -> None:

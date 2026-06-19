@@ -1,10 +1,15 @@
 import re
 from pathlib import Path
 
-
 AGENT_ROOT = Path(__file__).resolve().parents[1]
 AI_RICH_MESSAGE = AGENT_ROOT / "frontend" / "src" / "components" / "AiRichMessage.tsx"
 SESSION_CONVERSATION = AGENT_ROOT / "frontend" / "src" / "components" / "SessionConversation.tsx"
+SESSION_CONVERSATION_TIMELINE = (
+    AGENT_ROOT / "frontend" / "src" / "components" / "SessionConversationTimeline.tsx"
+)
+SESSION_CONVERSATION_INPUT_ROUTER = (
+    AGENT_ROOT / "frontend" / "src" / "components" / "sessionConversationInputRouter.ts"
+)
 SCHEDULING_CONVERSATION_INTENT = (
     AGENT_ROOT / "frontend" / "src" / "modules" / "scheduling" / "conversationIntent.ts"
 )
@@ -98,6 +103,7 @@ ERP_PROCUREMENT_CONVERSATION = (
 
 def test_scheduling_order_parts_intent_is_deterministic_entry() -> None:
     source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+    input_router_source = SESSION_CONVERSATION_INPUT_ROUTER.read_text(encoding="utf-8")
     intent_source = SCHEDULING_CONVERSATION_INTENT.read_text(encoding="utf-8")
 
     assert "export function schedulingOrderPartsIntent" in intent_source
@@ -105,8 +111,8 @@ def test_scheduling_order_parts_intent_is_deterministic_entry() -> None:
     assert "零件清单|零件明细|零件列表|零件|件号|part" in intent_source
     assert "function showSchedulingOrderPartsFromChat" in source
 
-    parts_entry = source.index("schedulingOrderPartsIntent(cleanContent)")
-    processing_entry = source.index("partProcessingStatusIntent(cleanContent)")
+    parts_entry = input_router_source.index("schedulingOrderPartsIntent(content)")
+    processing_entry = input_router_source.index("partProcessingStatusIntent(content)")
     assert parts_entry < processing_entry
 
 
@@ -158,8 +164,9 @@ def test_scheduling_suggested_question_action_type_exists() -> None:
 
 def test_session_conversation_queues_suggested_question_prompt() -> None:
     source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+    timeline_source = SESSION_CONVERSATION_TIMELINE.read_text(encoding="utf-8")
 
-    assert "onUiActionClick=" in source
+    assert "onUiActionClick=" in timeline_source
     assert "SUGGESTED_QUESTION_ACTION" in source
     assert re.search(r"queuePreparedMessage\(\s*action\.prompt", source)
 
@@ -258,6 +265,7 @@ def test_scheduling_preplan_ui_actions_keep_session_and_append_suggestions() -> 
 
 def test_scheduling_preplan_widget_suggestions_are_merged_on_frontend() -> None:
     source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+    timeline_source = SESSION_CONVERSATION_TIMELINE.read_text(encoding="utf-8")
     actions_source = SCHEDULING_CONVERSATION_ACTIONS.read_text(encoding="utf-8")
 
     frontend_preplan_block = actions_source.split('messageHasWidgetType(message, ["scheduling.preplan.preview"])', 1)[1].split(
@@ -275,7 +283,8 @@ def test_scheduling_preplan_widget_suggestions_are_merged_on_frontend() -> None:
     assert "const suggestions = schedulingSuggestedQuestionActions(message);" in merge_block
     assert "for (const action of [...existing, ...suggestions" in merge_block
     assert "seen.has(key)" in merge_block
-    assert "mergeUiActionsWithSuggestions(" in source
+    assert "mergeUiActionsWithSuggestions" in source
+    assert "mergeUiActionsWithSuggestions(" in timeline_source
 
 
 def test_stage3_scheduling_confirm_actions_are_guarded() -> None:
@@ -314,21 +323,22 @@ def test_stage3_scheduling_confirm_actions_are_guarded() -> None:
 def test_stage4_outsource_guidance_and_modal_entries_are_present() -> None:
     backend_source = SCHEDULING_QUERY_PRESENTATION.read_text(encoding="utf-8")
     frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+    input_router_source = SESSION_CONVERSATION_INPUT_ROUTER.read_text(encoding="utf-8")
     intent_source = SCHEDULING_CONVERSATION_INTENT.read_text(encoding="utf-8")
     actions_source = SCHEDULING_CONVERSATION_ACTIONS.read_text(encoding="utf-8")
     mold_whole_model_source = OUTSOURCE_MOLD_WHOLE_MODEL.read_text(encoding="utf-8")
     mold_whole_conversation_source = OUTSOURCE_MOLD_WHOLE_CONVERSATION.read_text(encoding="utf-8")
 
     assert "export function schedulingOutsourceScopeFromText" in intent_source
-    assert "schedulingOutsourceModalIntent(cleanContent)" in frontend_source
-    assert "openSchedulingOutsourceModalCard(cleanContent)" in frontend_source
+    assert "schedulingOutsourceModalIntent(content)" in input_router_source
+    assert "openSchedulingOutsourceModalCard(inputRoute.content)" in frontend_source
     assert 'actionType: "scheduling.outsource_modal.open"' in frontend_source
     assert "outsource_scope: scope" in frontend_source
     assert "发起工序委外" in actions_source
     assert "发起零件委外" in actions_source
     assert "发起模具整套委外" in actions_source
 
-    assert "moldWholeOutsourceIntent(cleanContent)" in frontend_source
+    assert "moldWholeOutsourceIntent(content)" in input_router_source
     assert 'actionType: "management.mold_outsource.confirm"' in mold_whole_model_source
     assert "export function hasRecentMoldOutsourcePrompt" in mold_whole_conversation_source
     assert "export function isBareMoldNoText" in mold_whole_conversation_source
@@ -336,12 +346,13 @@ def test_stage4_outsource_guidance_and_modal_entries_are_present() -> None:
     assert "requireBareContent = false" in mold_whole_conversation_source
     assert "if (requireBareContent && !bareMoldNo)" in mold_whole_conversation_source
     assert "bareMoldNo && hasRecentMoldWholeOutsourceContext" in mold_whole_conversation_source
-    assert "resolvePendingMoldWholeOutsourceFollowup({" in frontend_source
-    assert "requireBareContent: true" in frontend_source
+    assert "resolvePendingMoldWholeOutsourceFollowup({" in input_router_source
+    assert "requireBareContent: true" in input_router_source
     assert "function hasRecentMoldOutsourcePrompt" not in frontend_source
     assert "function isBareMoldNoText" not in frontend_source
     assert "function hasRecentMoldWholeOutsourceContext" not in frontend_source
-    assert "openMoldWholeOutsourceConfirmation(moldNo)" in frontend_source
+    assert "openMoldWholeOutsourceConfirmation(submitRoute.moldNo)" in frontend_source
+    assert "openMoldWholeOutsourceConfirmation(inputRoute.moldNo)" in frontend_source
 
     next_question_block = backend_source.split("def scheduling_next_question_ui_actions", 1)[1].split(
         "def scheduling_query_ui_actions",
@@ -356,28 +367,27 @@ def test_stage4_outsource_guidance_and_modal_entries_are_present() -> None:
 
 def test_outsource_suggestion_text_is_handled_before_outsource_modal() -> None:
     frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+    input_router_source = SESSION_CONVERSATION_INPUT_ROUTER.read_text(encoding="utf-8")
 
-    queue_block = frontend_source.split("function queuePreparedMessage", 1)[1].split(
-        "const pendingPartProcessingPartNo",
-        1,
-    )[0]
+    route_block = input_router_source.split("export function resolveSessionConversationInputRoute", 1)[1]
 
-    suggestion_entry = "schedulingInlineToolsEnabled && embeddedOutsourceSuggestionIntent(cleanContent)"
-    modal_entry = "schedulingInlineToolsEnabled && schedulingOutsourceModalIntent(cleanContent)"
-    assert suggestion_entry in queue_block
-    assert modal_entry in queue_block
-    assert "showEmbeddedOutsourceSuggestionsFromChat(cleanContent)" in queue_block
-    assert "openSchedulingOutsourceModalCard(cleanContent)" in queue_block
-    assert queue_block.index(suggestion_entry) < queue_block.index(modal_entry)
+    suggestion_entry = "embeddedOutsourceSuggestionIntent(content)"
+    modal_entry = "schedulingOutsourceModalIntent(content)"
+    assert suggestion_entry in route_block
+    assert modal_entry in route_block
+    assert "showEmbeddedOutsourceSuggestionsFromChat(inputRoute.content)" in frontend_source
+    assert "openSchedulingOutsourceModalCard(inputRoute.content)" in frontend_source
+    assert route_block.index(suggestion_entry) < route_block.index(modal_entry)
 
 
 def test_route_adjustment_text_opens_scheduling_modal() -> None:
     frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+    input_router_source = SESSION_CONVERSATION_INPUT_ROUTER.read_text(encoding="utf-8")
     intent_source = SCHEDULING_CONVERSATION_INTENT.read_text(encoding="utf-8")
 
     assert "export function schedulingRouteAdjustmentModalIntent" in intent_source
-    assert "schedulingRouteAdjustmentModalIntent(cleanContent)" in frontend_source
-    assert "openSchedulingRouteAdjustmentModalCard(cleanContent)" in frontend_source
+    assert "schedulingRouteAdjustmentModalIntent(content)" in input_router_source
+    assert "openSchedulingRouteAdjustmentModalCard(inputRoute.content)" in frontend_source
     assert 'actionType: "scheduling.route_adjustment_modal.open"' in frontend_source
     assert 'view: "route_adjustment"' in frontend_source
     assert 'modal: "route-adjustment"' in frontend_source
@@ -386,6 +396,7 @@ def test_route_adjustment_text_opens_scheduling_modal() -> None:
 
 def test_exception_handling_text_opens_exception_report_form() -> None:
     frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+    input_router_source = SESSION_CONVERSATION_INPUT_ROUTER.read_text(encoding="utf-8")
     intent_source = SCHEDULING_CONVERSATION_INTENT.read_text(encoding="utf-8")
 
     exception_block = intent_source.split("export function exceptionReportIntent", 1)[1].split(
@@ -394,24 +405,22 @@ def test_exception_handling_text_opens_exception_report_form() -> None:
     )[0]
     assert "异常处理" in exception_block
     assert "处理异常" in exception_block
-    assert "exceptionReportIntent(cleanContent)" in frontend_source
-    assert "openExceptionReportCard(cleanContent)" in frontend_source
+    assert "exceptionReportIntent(content)" in input_router_source
+    assert "openExceptionReportCard(inputRoute.content)" in frontend_source
 
 
 def test_outsource_exception_text_opens_outsource_exception_report_form() -> None:
     frontend_source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+    input_router_source = SESSION_CONVERSATION_INPUT_ROUTER.read_text(encoding="utf-8")
 
-    queue_block = frontend_source.split("function queuePreparedMessage", 1)[1].split(
-        "const pendingPartProcessingPartNo",
-        1,
-    )[0]
+    route_block = input_router_source.split("export function resolveSessionConversationInputRoute", 1)[1]
 
-    outsource_entry = "outsourceConversationEnabled && exceptionReportIntent(cleanContent)"
-    scheduling_entry = "schedulingInlineToolsEnabled && exceptionReportIntent(cleanContent)"
-    assert outsource_entry in queue_block
-    assert "openOutsourceExceptionReportCard(cleanContent)" in queue_block
-    assert scheduling_entry in queue_block
-    assert queue_block.index(outsource_entry) < queue_block.index(scheduling_entry)
+    outsource_entry = "context.outsourceConversationEnabled && exceptionReportIntent(content)"
+    scheduling_entry = "context.schedulingInlineToolsEnabled && exceptionReportIntent(content)"
+    assert outsource_entry in route_block
+    assert "openOutsourceExceptionReportCard(inputRoute.content)" in frontend_source
+    assert scheduling_entry in route_block
+    assert route_block.index(outsource_entry) < route_block.index(scheduling_entry)
 
 
 def test_outsource_exception_form_links_project_order_mold_part() -> None:
@@ -458,7 +467,7 @@ def test_work_order_generation_panel_is_dismissed_for_unrelated_chat_input() -> 
         "function handleAttachClick",
         1,
     )[0]
-    assert "dismissWorkOrderGenerationPanelForMessage(content)" in submit_block
+    assert "dismissWorkOrderGenerationPanelForMessage(" not in submit_block
 
 
 def test_stage4_outsource_confirmation_keeps_supplier_identity() -> None:
@@ -532,6 +541,7 @@ def test_embedded_preplan_chat_expands_work_order_ranges() -> None:
 
 def test_role_context_participates_in_frontend_session_isolation() -> None:
     source = SESSION_CONVERSATION.read_text(encoding="utf-8")
+    input_router_source = SESSION_CONVERSATION_INPUT_ROUTER.read_text(encoding="utf-8")
     role_profiles_source = (AGENT_ROOT / "frontend" / "src" / "lib" / "roleProfiles.ts").read_text(
         encoding="utf-8",
     )
@@ -547,7 +557,9 @@ def test_role_context_participates_in_frontend_session_isolation() -> None:
     assert "export function isSchedulingConversationRole" in role_profiles_source
     assert "@/lib/roleProfiles" in source
     assert "const schedulingInlineToolsEnabled = isSchedulingConversationRole(effectiveRoleResidentKey);" in source
-    assert "schedulingInlineToolsEnabled && embeddedOutsourceSuggestionIntent(cleanContent)" in source
+    assert "schedulingInlineToolsEnabled," in source
+    assert "context.schedulingInlineToolsEnabled" in input_router_source
+    assert "embeddedOutsourceSuggestionIntent(content)" in input_router_source
 
     session_page = (AGENT_ROOT / "frontend" / "src" / "app" / "session" / "[id]" / "page.tsx").read_text(
         encoding="utf-8",
