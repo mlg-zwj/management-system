@@ -66,6 +66,39 @@ from module_admin.service.purchase_supplier_ai_conversation_service import Purch
 
 
 class PurchaseSupplierAiConversationServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_supplier_ai_user_logic_is_owned_by_user_service(self):
+        conversation_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_service.py'
+        ).read_text(encoding='utf-8')
+        user_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_user_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSupplierAiUserService._get_active_supplier_user',
+            'PurchaseSupplierAiUserService._resolve_supplier_role',
+            'PurchaseSupplierAiUserService._ensure_supplier_user',
+        ]:
+            self.assertIn(marker, conversation_service)
+
+        for marker in [
+            'class PurchaseSupplierAiUserService:',
+            'async def _get_active_supplier_user',
+            'async def _resolve_supplier_role',
+            'async def _resolve_unique_supplier_user_name',
+            'async def _ensure_supplier_user',
+        ]:
+            self.assertIn(marker, user_service)
+
+        for marker in [
+            "re.sub(r'[^a-z0-9]+'",
+            'user_dao.add_user_dao(',
+            'UserRoleModel(userId=user.user_id, roleId=role.role_id)',
+            'Auto-created for supplier chat, initial password 123456',
+        ]:
+            self.assertNotIn(marker, conversation_service)
+            self.assertIn(marker, user_service)
+
     async def test_ensure_supplier_user_returns_existing_bound_user(self):
         existing_user = SimpleNamespace(user_id=10012, partner_id=920208)
         partner = SimpleNamespace(id=920208, partner_code='QDKB', partner_name='Qingdao Kebao')
