@@ -94,6 +94,32 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             'PO20260605030',
         )
 
+    def test_candidate_logic_is_owned_by_candidate_service(self):
+        decision_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_service.py'
+        ).read_text(encoding='utf-8')
+        candidate_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_candidate_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('PurchaseDecisionCandidateService.get_or_rebuild_group_candidates', decision_service)
+        for marker in [
+            'class PurchaseDecisionCandidateService:',
+            'async def get_or_rebuild_group_candidates',
+            'async def build_hardware_price_candidate_payloads',
+            'def build_group_candidate_models',
+            'async def apply_supplier_category_config_priority',
+        ]:
+            self.assertIn(marker, candidate_service)
+
+        for marker in [
+            'config_order_map = {}',
+            "'source_type': 'hardware_price'",
+            'PurchaseDecisionGroupCandidateModel.model_validate(item).model_dump()',
+        ]:
+            self.assertNotIn(marker, decision_service)
+            self.assertIn(marker, candidate_service)
+
     @staticmethod
     def _group_candidate_payload(
         *,
