@@ -1,12 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
-import {
-  AlertTriangle,
-  Check,
-  Loader2,
-  XCircle,
-} from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 import {
   createSupplierShipment,
   listSupplierShipmentOptions,
@@ -23,12 +18,8 @@ import {
   detailsFrom,
   detailTotals,
   existingLinePrices,
-  formatDateTime,
   numberOrNull,
-  orderDeliveryDate,
-  orderStatusLabel,
   orderStatusTone,
-  orderTaskHint,
   text,
 } from "./supplierOrderSessionModel";
 import {
@@ -40,6 +31,7 @@ import {
   shipmentSelectionDefaults,
 } from "./supplierOrderShipmentModel";
 import { SupplierOrderHeader } from "./SupplierOrderHeader";
+import { SupplierOrderReplyPanel } from "./SupplierOrderReplyPanel";
 import { SupplierOrderShipmentPanel } from "./SupplierOrderShipmentPanel";
 
 export function SupplierOrderSessionPanel({
@@ -84,7 +76,6 @@ export function SupplierOrderSessionPanel({
     0,
   );
   const totals = detailTotals(rows);
-  const showReplyForm = canReply;
   const showExceptionForm = canReportException;
   const statusTone = orderStatusTone(order.status);
   const shipmentRecords = shipmentRowsFrom(order);
@@ -381,73 +372,18 @@ export function SupplierOrderSessionPanel({
         </div>
       </section>
 
-      {showReplyForm ? (
-        <section className="supplier-action-section supplier-reply-section">
-          <div className="supplier-section-header">
-            <div>
-              <h3>{requiresPrice ? "报价回复" : "接单回复"}</h3>
-              <span>{requiresPrice ? "报价保存后继续等待其他供应商；采购截单或询价到期后统一比价。" : "接单后系统会把确认结果回传 ERP，并沿用订单交期。"}</span>
-            </div>
-          </div>
-          {requiresPrice ? (
-            <>
-              <div className="workflow-supplier-summary">
-                <strong>要求交期</strong>
-                <span>{formatDateTime(orderDeliveryDate(order)) ?? text(orderDeliveryDate(order), "ERP 未返回")}</span>
-              </div>
-              <div className="workflow-inline-fields single">
-              <input
-                inputMode="decimal"
-                placeholder={lineTotal > 0 ? `最终报价，默认 ${lineTotal}` : "最终报价"}
-                disabled={!canReply}
-                value={finalPrice}
-                onChange={(event) => setFinalPrice(event.target.value)}
-              />
-              </div>
-            </>
-          ) : (
-            <div className="workflow-supplier-summary">
-              <strong>订单交期</strong>
-              <span>{formatDateTime(orderDeliveryDate(order)) ?? text(orderDeliveryDate(order), "ERP 未返回")}</span>
-            </div>
-          )}
-          <input
-            className="workflow-full-input"
-            placeholder="备注"
-            disabled={!canReply}
-            value={remark}
-            onChange={(event) => setRemark(event.target.value)}
-          />
-          <div className="workflow-actions">
-            <button
-              className="workflow-secondary-button"
-              disabled={submitting || !canReply}
-              onClick={() => void submitReply(false)}
-              type="button"
-            >
-              <XCircle size={16} />
-              <span>拒单</span>
-            </button>
-            <button
-              className="workflow-primary-button"
-              disabled={submitting || !canReply}
-              onClick={() => void submitReply(true)}
-              type="button"
-            >
-              {submitting ? <Loader2 className="spin" size={16} /> : <Check size={16} />}
-              <span>{requiresPrice ? "提交报价" : "确认接单"}</span>
-            </button>
-          </div>
-        </section>
-      ) : (
-        <section className="supplier-state-note" data-tone={statusTone}>
-          {statusTone === "done" ? <Check size={17} /> : <AlertTriangle size={17} />}
-          <div>
-            <strong>{orderStatusLabel(order.status)}</strong>
-            <span>{orderTaskHint(order, requiresPrice)}</span>
-          </div>
-        </section>
-      )}
+      <SupplierOrderReplyPanel
+        canReply={canReply}
+        finalPrice={finalPrice}
+        lineTotal={lineTotal}
+        onFinalPriceChange={setFinalPrice}
+        onRemarkChange={setRemark}
+        onSubmitReply={(accepted) => void submitReply(accepted)}
+        order={order}
+        remark={remark}
+        requiresPrice={requiresPrice}
+        submitting={submitting}
+      />
 
       <SupplierOrderShipmentPanel
         canShip={canShip}

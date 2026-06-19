@@ -180,6 +180,63 @@ def test_supplier_order_header_is_split_from_session_panel() -> None:
         assert marker in header
 
 
+def test_supplier_order_reply_panel_is_split_from_session_panel() -> None:
+    panel = (
+        FRONTEND_SRC
+        / "modules"
+        / "supplier"
+        / "SupplierOrderSessionPanel.tsx"
+    ).read_text(encoding="utf-8")
+    reply_panel = (
+        FRONTEND_SRC / "modules" / "supplier" / "SupplierOrderReplyPanel.tsx"
+    ).read_text(encoding="utf-8")
+
+    assert "./SupplierOrderReplyPanel" in panel
+    assert "<SupplierOrderReplyPanel" in panel
+    assert "async function submitReply(" in panel
+    assert "replySupplierOrder(order.id, replyPayload)" in panel
+    assert "type SupplierOrderReplyInput" in panel
+    for marker in [
+        "export function SupplierOrderReplyPanel(",
+        "type SupplierOrderReplyPanelProps =",
+        "报价回复",
+        "接单回复",
+        "要求交期",
+        "订单交期",
+        "orderDeliveryDate(order)",
+        "placeholder={lineTotal > 0 ?",
+        "onFinalPriceChange(event.target.value)",
+        "onRemarkChange(event.target.value)",
+        "onSubmitReply(false)",
+        "onSubmitReply(true)",
+        "supplier-state-note",
+        "orderTaskHint(order, requiresPrice)",
+    ]:
+        assert marker in reply_panel
+    for marker in [
+        "报价回复",
+        "接单回复",
+        "要求交期",
+        "订单交期",
+        "workflow-actions",
+        "onFinalPriceChange(event.target.value)",
+        "onRemarkChange(event.target.value)",
+        "onSubmitReply(false)",
+        "onSubmitReply(true)",
+        "supplier-state-note",
+    ]:
+        assert marker not in panel
+    for marker in [
+        "onDeliveryDateChange",
+        "onDeliveryDaysChange",
+        "setDeliveryDate",
+        "setDeliveryDays",
+        "placeholder=\"交期",
+        "deliveryDays",
+    ]:
+        assert marker not in reply_panel
+
+
 def test_supplier_order_shipment_panel_is_split_from_session_panel() -> None:
     panel = (
         FRONTEND_SRC
