@@ -5467,6 +5467,24 @@ def test_agent_service_active_role_runtime_uses_helper_module() -> None:
         assert marker in role_runtime
 
 
+def test_agent_service_attachment_resolution_uses_helper_module() -> None:
+    service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
+    attachment_runtime = (BACKEND_APP / "agent" / "attachments.py").read_text(
+        encoding="utf-8"
+    )
+
+    assert "from backend.app.agent import attachments as attachment_runtime" in service
+    assert "attachment_runtime.resolve_attachment_path(" in service
+    for marker in [
+        '"uploaded_files"',
+        "Path.cwd()",
+        "def path_candidates(",
+        "def path_from_uploaded_files(",
+    ]:
+        assert marker not in service
+        assert marker in attachment_runtime
+
+
 def test_agent_service_skill_routing_uses_router_module() -> None:
     service = (BACKEND_APP / "agent" / "service.py").read_text(encoding="utf-8")
     router = (BACKEND_APP / "agent" / "routing" / "skill_router.py").read_text(

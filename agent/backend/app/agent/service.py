@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel
 
+from backend.app.agent import attachments as attachment_runtime
 from backend.app.agent import role_runtime, session_runtime
 from backend.app.agent.policy import (
     CAPABILITY_CHAT,
@@ -2040,9 +2041,6 @@ class AgentService:
     def _extract_outsource_query(self, content: str) -> str:
         return outsource_query_intent.extract_outsource_query(content)
 
-    def _is_procurement_attachment(self, attachment: AttachmentRef) -> bool:
-        return procurement_query_intent.is_procurement_attachment(attachment)
-
     def _resolve_procurement_attachment(
         self,
         snapshot: SessionSnapshot,
@@ -2060,39 +2058,11 @@ class AgentService:
         snapshot: SessionSnapshot,
         attachment: AttachmentRef,
     ) -> Path | None:
-        raw_path = attachment.relative_path
-        if not raw_path and attachment.file_id:
-            raw_path = self._path_from_uploaded_files(snapshot, attachment.file_id)
-        if not raw_path:
-            return None
-
-        candidates = self._path_candidates(raw_path)
-        for candidate in candidates:
-            if candidate.exists() and candidate.is_file():
-                return candidate
-        return None
-
-    def _path_from_uploaded_files(self, snapshot: SessionSnapshot, file_id: str) -> str | None:
-        uploaded_files = snapshot.state.get("uploaded_files")
-        if not isinstance(uploaded_files, list):
-            return None
-        for item in uploaded_files:
-            if not isinstance(item, dict) or item.get("file_id") != file_id:
-                continue
-            path = item.get("effective_relative_path") or item.get("relative_path")
-            return str(path) if path else None
-        return None
-
-    def _path_candidates(self, raw_path: str) -> list[Path]:
-        path = Path(raw_path)
-        if path.is_absolute():
-            return [path]
-        settings = get_settings()
-        return [
-            path,
-            Path.cwd() / path,
-            Path(settings.workspace_root) / path,
-        ]
+        return attachment_runtime.resolve_attachment_path(
+            snapshot,
+            attachment,
+            workspace_root=get_settings().workspace_root,
+        )
 
     def _compact_procurement_result(self, result: dict[str, Any]) -> dict[str, Any]:
         return procurement_query_intent.compact_procurement_result(result)
