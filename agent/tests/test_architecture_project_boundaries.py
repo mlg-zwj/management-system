@@ -293,6 +293,20 @@ def test_task_platform_keeps_business_role_queue_in_domain_modules() -> None:
     procurement_role_queue = (
         BACKEND_APP / "modules" / "procurement" / "adapters" / "role_queue.py"
     ).read_text(encoding="utf-8")
+    procurement_role_queue_sources = [
+        source_file.read_text(encoding="utf-8")
+        for source_file in [
+            BACKEND_APP / "modules" / "procurement" / "adapters" / "role_queue.py",
+            BACKEND_APP / "modules" / "procurement" / "adapters" / "buyer_role_queue.py",
+            BACKEND_APP
+            / "modules"
+            / "procurement"
+            / "adapters"
+            / "buyer_quote_notifications.py",
+            BACKEND_APP / "modules" / "procurement" / "adapters" / "supplier_role_queue.py",
+            BACKEND_APP / "modules" / "procurement" / "adapters" / "role_queue_policy.py",
+        ]
+    ]
     approval_role_queue = (
         BACKEND_APP / "modules" / "approval" / "adapters" / "role_queue.py"
     ).read_text(encoding="utf-8")
@@ -310,7 +324,14 @@ def test_task_platform_keeps_business_role_queue_in_domain_modules() -> None:
         "orderSupplierId",
     ):
         assert marker not in platform_role_queue
-        assert marker in procurement_role_queue, marker
+        assert any(marker in source for source in procurement_role_queue_sources), marker
+    for marker in (
+        "def purchase_user_queue_items(",
+        "def supplier_queue_items(",
+        "def buyer_quote_notifications_from_order(",
+        "def procurement_role_queue_kind_aliases(",
+    ):
+        assert marker not in procurement_role_queue
 
     for marker in (
         "resident_state_queue_items",
@@ -347,6 +368,8 @@ def test_sessions_router_delegates_procurement_resident_sync_to_domain_handler()
     ):
         assert marker not in sessions_router
         assert marker in handler, marker
+    assert "adapters.buyer_quote_notifications" in handler
+    assert "adapters.role_queue import" not in handler
 
 
 def test_sessions_router_delegates_sidebar_projection_to_platform_module() -> None:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from backend.app.modules.procurement.adapters.role_queue import (
+from backend.app.modules.procurement.adapters.buyer_quote_notifications import (
     buyer_quote_notifications_from_order,
     is_actionable_buyer_quote_notification,
 )

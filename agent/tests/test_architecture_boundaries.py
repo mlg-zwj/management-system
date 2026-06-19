@@ -3236,8 +3236,31 @@ def test_buyer_order_routes_and_sessions_use_buyer_workflow() -> None:
     role_queue_handler = (
         BACKEND_APP / "modules" / "procurement" / "handlers" / "role_queue_summary.py"
     ).read_text(encoding="utf-8")
+    role_queue_facade = (
+        BACKEND_APP / "modules" / "procurement" / "adapters" / "role_queue.py"
+    ).read_text(encoding="utf-8")
+    buyer_role_queue = (
+        BACKEND_APP / "modules" / "procurement" / "adapters" / "buyer_role_queue.py"
+    ).read_text(encoding="utf-8")
+    buyer_quote_notifications = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_quote_notifications.py"
+    ).read_text(encoding="utf-8")
+    supplier_role_queue = (
+        BACKEND_APP / "modules" / "procurement" / "adapters" / "supplier_role_queue.py"
+    ).read_text(encoding="utf-8")
+    role_queue_policy = (
+        BACKEND_APP / "modules" / "procurement" / "adapters" / "role_queue_policy.py"
+    ).read_text(encoding="utf-8")
     assert "backend.app.modules.approval" not in role_queue_handler
     assert "backend.app.dependencies" not in role_queue_handler
+    assert "adapters.role_queue import" not in role_queue_handler
+    assert "adapters.buyer_role_queue" in role_queue_handler
+    assert "adapters.supplier_role_queue" in role_queue_handler
+    assert "adapters.role_queue_policy" in role_queue_handler
     for marker in [
         "ProcurementOrderService",
         "get_procurement_order_service",
@@ -3262,6 +3285,40 @@ def test_buyer_order_routes_and_sessions_use_buyer_workflow() -> None:
         "def _buyer_quote_notifications_from_order(",
     ]:
         assert marker not in sessions_router
+    for marker in [
+        "def purchase_user_queue_items(",
+        "def _buyer_task_dedupe_key(",
+        "def _is_visible_buyer_procurement_task(",
+    ]:
+        assert marker not in role_queue_facade
+        assert marker in buyer_role_queue
+        assert marker not in supplier_role_queue
+        assert marker not in role_queue_policy
+    for marker in [
+        "def buyer_quote_notifications_from_order(",
+        "def is_actionable_buyer_quote_notification(",
+    ]:
+        assert marker not in role_queue_facade
+        assert marker not in buyer_role_queue
+        assert marker in buyer_quote_notifications
+        assert marker not in supplier_role_queue
+    for marker in [
+        "def supplier_queue_items(",
+        "def is_actionable_supplier_order(",
+        "def _supplier_order_queue_hint(",
+    ]:
+        assert marker not in role_queue_facade
+        assert marker not in buyer_role_queue
+        assert marker in supplier_role_queue
+        assert marker not in role_queue_policy
+    for marker in [
+        "PROCUREMENT_TASK_KIND_ALIASES",
+        "def procurement_role_queue_kind_aliases(",
+        "def procurement_role_queue_role_keys(",
+    ]:
+        assert marker not in buyer_role_queue
+        assert marker not in supplier_role_queue
+        assert marker in role_queue_policy
 
 
 def test_procurement_order_erp_buyer_actions_are_owned_by_adapter() -> None:

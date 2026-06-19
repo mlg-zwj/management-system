@@ -6,12 +6,12 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from backend.app.modules.procurement.adapters.role_queue import (
+from backend.app.modules.procurement.adapters.buyer_role_queue import purchase_user_queue_items
+from backend.app.modules.procurement.adapters.role_queue_policy import (
     procurement_role_queue_kind_aliases,
     procurement_role_queue_role_keys,
-    purchase_user_queue_items,
-    supplier_queue_items,
 )
+from backend.app.modules.procurement.adapters.supplier_role_queue import supplier_queue_items
 from backend.app.platform.tasks.access import task_access_context
 from backend.app.platform.tasks.role_queue import (
     RoleQueueTaskItem,
