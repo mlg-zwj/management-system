@@ -20,7 +20,7 @@ from backend.app.modules.procurement.adapters.buyer_payload_utils import (
     _list_dicts,
     _str_or_none,
 )
-from backend.app.modules.procurement.adapters.buyer_split_payloads import (
+from backend.app.modules.procurement.adapters.buyer_split_decision_rows import (
     _task_request_id,
 )
 from backend.app.workflow.procurement.client import ProcurementApiError

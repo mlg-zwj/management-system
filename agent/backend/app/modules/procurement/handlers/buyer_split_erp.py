@@ -3,20 +3,22 @@
 from __future__ import annotations
 
 import asyncio
-import re
 from collections.abc import Callable
 from typing import Any
 
 from backend.app.config.settings import Settings
-from backend.app.modules.procurement.adapters.buyer_split_payloads import (
+from backend.app.modules.procurement.adapters.buyer_split_decision_rows import (
     _decision_row_request_id,
     _decision_rows_from_payload,
-    _erp_split_assignments,
-    _erp_split_summary,
     _existing_erp_group_from_decision,
     _fallback_requested_split_groups,
     _matching_decision_rows_for_task,
     _matching_fallback_group,
+    _task_request_id,
+)
+from backend.app.modules.procurement.adapters.buyer_split_payloads import (
+    _erp_split_assignments,
+    _erp_split_summary,
 )
 from backend.app.workflow.procurement.client import ProcurementApiError
 
@@ -179,31 +181,7 @@ async def recover_existing_erp_split(
 
 
 def task_request_id(task: dict[str, Any]) -> int | None:
-    sources = [
-        task,
-        _dict(task.get("approvalResult")),
-        _dict(task.get("purchaseApproval")),
-        _dict(task.get("payload")),
-        _dict(task.get("erpPayload")),
-    ]
-    for source in sources:
-        value = _first_non_empty(
-            source,
-            "externalRequestId",
-            "requestId",
-            "purchaseRequestId",
-            "approvalRequestId",
-            "id",
-        )
-        parsed = _int_or_none(value)
-        if parsed is not None:
-            return parsed
-    request_key = _str_or_none(task.get("requestKey"))
-    if request_key:
-        match = re.search(r"(?:purchase-approval|approval|request)[:\-](\d+)", request_key)
-        if match:
-            return _int_or_none(match.group(1))
-    return None
+    return _task_request_id(task)
 
 
 def is_no_split_detail_error(message: str | None) -> bool:
