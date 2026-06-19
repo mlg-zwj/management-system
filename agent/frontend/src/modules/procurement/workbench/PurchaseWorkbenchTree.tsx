@@ -12,7 +12,7 @@ import type {
   PurchaseWorkbenchOrderNode,
   PurchaseWorkbenchSnapshot,
 } from "./types";
-import { purchaseWorkbenchPrimaryAction } from "./groupDisplayHelpers";
+import { purchaseWorkbenchPrimaryAction } from "./purchaseWorkbenchTaskComponentModel";
 import { PurchaseWorkbenchOrderNode as PurchaseWorkbenchOrderNodeView } from "./PurchaseWorkbenchOrderNode";
 
 export function PurchaseWorkbenchTree({

@@ -5,7 +5,7 @@ import { createSession, ensureBuyerSupplierOrderSession } from "@/lib/api";
 import { sessionSummaryUpdatedAt } from "@/lib/sessionSummary";
 import type { PendingSessionLaunch, SessionSummary } from "@/stores/session";
 import { purchaseWorkbenchLaunchContent, purchaseWorkbenchLaunchDisplayContent } from "./actionLaunchModel";
-import { purchaseWorkbenchActionLabel } from "./groupDisplayHelpers";
+import { purchaseWorkbenchActionLabel } from "./purchaseWorkbenchGroupDisplayModel";
 import type { PurchaseWorkbenchAction, PurchaseWorkbenchGroup } from "./types";
 import { getString } from "./utils";
 

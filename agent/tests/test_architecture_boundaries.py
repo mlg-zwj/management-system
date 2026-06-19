@@ -585,6 +585,80 @@ def test_procurement_workbench_model_is_owned_by_frontend_module() -> None:
         assert marker in model
 
 
+def test_procurement_workbench_task_component_model_is_split() -> None:
+    helpers = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "groupDisplayHelpers.ts"
+    ).read_text(encoding="utf-8")
+    display_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchGroupDisplayModel.ts"
+    ).read_text(encoding="utf-8")
+    task_component_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchTaskComponentModel.ts"
+    ).read_text(encoding="utf-8")
+    task_components = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "PurchaseWorkbenchTaskComponents.tsx"
+    ).read_text(encoding="utf-8")
+    tree = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "PurchaseWorkbenchTree.tsx"
+    ).read_text(encoding="utf-8")
+    order_node = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "PurchaseWorkbenchOrderNode.tsx"
+    ).read_text(encoding="utf-8")
+
+    for marker in [
+        "export function purchaseWorkbenchTaskComponents(",
+        "export function purchaseWorkbenchPrimaryAction(",
+    ]:
+        assert marker not in helpers
+        assert marker not in display_model
+        assert marker in task_component_model
+    for marker in [
+        "export function purchaseWorkbenchActionLabel(",
+        "export function purchaseWorkbenchGroupFocusItems(",
+        "export function purchaseWorkbenchGroupSupplierLabel(",
+        "export function purchaseWorkbenchGroupReceiveLabel(",
+    ]:
+        assert marker not in helpers
+        assert marker in display_model
+    assert './purchaseWorkbenchGroupDisplayModel"' in helpers
+    assert './purchaseWorkbenchTaskComponentModel"' in helpers
+    assert './purchaseWorkbenchGroupDisplayModel"' in task_component_model
+    assert './purchaseWorkbenchTaskComponentModel"' in task_components
+    assert './purchaseWorkbenchTaskComponentModel"' in tree
+    assert './purchaseWorkbenchTaskComponentModel"' in order_node
+    for forbidden_marker in [
+        '"use client"',
+        'from "react"',
+        "lucide-react",
+    ]:
+        assert forbidden_marker not in display_model
+        assert forbidden_marker not in task_component_model
+
+
 def test_procurement_workbench_status_and_detail_models_are_split() -> None:
     model = (
         FRONTEND_SRC

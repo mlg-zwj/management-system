@@ -8,7 +8,7 @@ import {
   purchaseWorkbenchGroupFocusTitle,
   purchaseWorkbenchGroupReceiveLabel,
   purchaseWorkbenchGroupSupplierLabel,
-} from "./groupDisplayHelpers";
+} from "./purchaseWorkbenchGroupDisplayModel";
 import { PurchaseWorkbenchSplitTaskCard } from "./PurchaseWorkbenchSplitTaskCard";
 
 export function PurchaseWorkbenchGroupDetailContent({

@@ -11,7 +11,7 @@ import type {
   PurchaseWorkbenchOrderNode,
   PurchaseWorkbenchSnapshot,
 } from "./types";
-import { purchaseWorkbenchActionLabel } from "./groupDisplayHelpers";
+import { purchaseWorkbenchActionLabel } from "./purchaseWorkbenchGroupDisplayModel";
 import { PurchaseWorkbenchTree } from "./PurchaseWorkbenchTree";
 
 export { purchaseWorkbenchActionLabel };

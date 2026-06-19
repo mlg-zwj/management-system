@@ -10,7 +10,8 @@ import type {
   PurchaseWorkbenchGroup,
   PurchaseWorkbenchOrderNode as PurchaseWorkbenchOrderNodeType,
 } from "./types";
-import { purchaseWorkbenchActionLabel, purchaseWorkbenchPrimaryAction } from "./groupDisplayHelpers";
+import { purchaseWorkbenchActionLabel } from "./purchaseWorkbenchGroupDisplayModel";
+import { purchaseWorkbenchPrimaryAction } from "./purchaseWorkbenchTaskComponentModel";
 import { PurchaseWorkbenchGroupDetailContent } from "./PurchaseWorkbenchGroupDetailContent";
 import { PurchaseWorkbenchOrderSupplierStatus } from "./PurchaseWorkbenchOrderSupplierStatus";
 import {

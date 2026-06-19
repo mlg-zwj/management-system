@@ -5,7 +5,7 @@ import type {
   PurchaseWorkbenchAction,
   PurchaseWorkbenchGroup,
 } from "./types";
-import { purchaseWorkbenchTaskComponents } from "./groupDisplayHelpers";
+import { purchaseWorkbenchTaskComponents } from "./purchaseWorkbenchTaskComponentModel";
 import { PurchaseWorkbenchSplitTaskCard } from "./PurchaseWorkbenchSplitTaskCard";
 
 export function PurchaseWorkbenchTaskComponents({
