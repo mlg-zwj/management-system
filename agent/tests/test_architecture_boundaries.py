@@ -5875,6 +5875,36 @@ def test_agent_service_procurement_query_intent_uses_adapter() -> None:
     adapter = (
         BACKEND_APP / "modules" / "procurement" / "adapters" / "query_intent.py"
     ).read_text(encoding="utf-8")
+    keywords = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "query_intent_keywords.py"
+    ).read_text(encoding="utf-8")
+    auth = (
+        BACKEND_APP / "modules" / "procurement" / "adapters" / "query_auth.py"
+    ).read_text(encoding="utf-8")
+    followup_action = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "query_followup_action.py"
+    ).read_text(encoding="utf-8")
+    attachments = (
+        BACKEND_APP / "modules" / "procurement" / "adapters" / "query_attachments.py"
+    ).read_text(encoding="utf-8")
+    context = (
+        BACKEND_APP / "modules" / "procurement" / "adapters" / "query_context.py"
+    ).read_text(encoding="utf-8")
+    result_messages = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "query_result_messages.py"
+    ).read_text(encoding="utf-8")
 
     assert "query_intent as procurement_query_intent" in service
     assert "query_intent as procurement_query_intent" in routing_dependencies
@@ -5925,24 +5955,52 @@ def test_agent_service_procurement_query_intent_uses_adapter() -> None:
         "PROCUREMENT_ARRIVAL_CONTENT_KEYWORDS",
         "PROCUREMENT_INBOUND_CONTENT_KEYWORDS",
         "PROCUREMENT_ORDER_CODE_RE",
+    ]:
+        assert marker not in service
+        assert marker in (adapter + keywords)
+    for marker in [
         "reference_markers = (",
         "topic_markers = (",
     ]:
         assert marker not in service
+        assert marker in context
+    for marker in [
+        "from backend.app.modules.procurement.adapters.query_attachments import",
+        "from backend.app.modules.procurement.adapters.query_auth import",
+        "from backend.app.modules.procurement.adapters.query_context import",
+        "from backend.app.modules.procurement.adapters.query_followup_action import",
+        "from backend.app.modules.procurement.adapters.query_intent_keywords import",
+        "from backend.app.modules.procurement.adapters.query_result_messages import",
+        "__all__",
+    ]:
         assert marker in adapter
     for marker in [
         "def has_procurement_file(",
-        "def procurement_token(",
-        "def has_procurement_intent(",
-        "def explicit_procurement_followup_action_route(",
-        "def extract_procurement_followup_payload(",
-        "def fallback_has_procurement_query_intent(",
-        "def extract_procurement_query(",
         "def is_procurement_attachment(",
         "def resolve_procurement_attachment(",
-        "def compact_procurement_result(",
-        "def procurement_success_message(",
-        "def procurement_failure_message(",
+    ]:
+        assert marker not in adapter
+        assert marker in attachments
+    for marker in [
+        "def procurement_token(",
+    ]:
+        assert marker not in adapter
+        assert marker in auth
+    for marker in [
+        "def has_procurement_intent(",
+        "def fallback_has_procurement_query_intent(",
+        "def extract_procurement_query(",
+        "def has_procurement_query_action(",
+    ]:
+        assert marker not in adapter
+        assert marker in keywords
+    for marker in [
+        "def explicit_procurement_followup_action_route(",
+        "def extract_procurement_followup_payload(",
+    ]:
+        assert marker not in adapter
+        assert marker in followup_action
+    for marker in [
         "def resolve_procurement_followup_query(",
         "def is_procurement_order_list_request(",
         "def is_procurement_followup_query(",
@@ -5951,7 +6009,15 @@ def test_agent_service_procurement_query_intent_uses_adapter() -> None:
         "def query_detail_content_allowed(",
         "def query_context_patch(",
     ]:
-        assert marker in adapter
+        assert marker not in adapter
+        assert marker in context
+    for marker in [
+        "def compact_procurement_result(",
+        "def procurement_success_message(",
+        "def procurement_failure_message(",
+    ]:
+        assert marker not in adapter
+        assert marker in result_messages
 
 
 def test_supplier_resident_presentation_not_owned_by_agent_service() -> None:
