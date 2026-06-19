@@ -47,6 +47,9 @@ from module_admin.service.purchase_supplier_ai_conversation_action_service impor
     PurchaseSupplierAiConversationActionService,
 )
 from module_admin.service.purchase_supplier_ai_conversation_index_service import PurchaseSupplierAiConversationIndexService
+from module_admin.service.purchase_supplier_ai_conversation_order_sync_service import (
+    PurchaseSupplierAiConversationOrderSyncService,
+)
 from module_admin.service.purchase_supplier_ai_decision_sync_service import PurchaseSupplierAiDecisionSyncService
 from module_admin.service.purchase_supplier_ai_user_service import PurchaseSupplierAiUserService
 from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
@@ -1030,17 +1033,11 @@ class PurchaseSupplierAiConversationService:
         )
     @classmethod
     async def _latest_quote_artifact(cls, conversation_id: str, external_order_id: str | None) -> dict[str, Any] | None:
-        messages = await ProcurementAiAdapter.list_messages(conversation_id)
-        for message in reversed(messages):
-            artifact = message.ui_artifact if isinstance(message.ui_artifact, dict) else None
-            if not artifact:
-                continue
-            if artifact.get('type') != 'quote_table':
-                continue
-            if external_order_id and str(artifact.get('orderId') or '') != str(external_order_id):
-                continue
-            return artifact
-        return None
+        return await PurchaseSupplierAiConversationOrderSyncService.latest_quote_artifact(
+            conversation_id,
+            external_order_id,
+            conversation_service=cls,
+        )
 
     @classmethod
     async def _sync_quote_artifact_to_group_details(
@@ -1049,29 +1046,12 @@ class PurchaseSupplierAiConversationService:
         group_id: int,
         quote_artifact: dict[str, Any] | None,
     ) -> None:
-        items = quote_artifact.get('items') if isinstance(quote_artifact, dict) else None
-        if not isinstance(items, list):
-            return
-        result = await db.execute(
-            select(PurchaseRequestSplitGroupDetail)
-            .where(PurchaseRequestSplitGroupDetail.group_id == int(group_id))
-            .order_by(PurchaseRequestSplitGroupDetail.sorted_no.asc(), PurchaseRequestSplitGroupDetail.id.asc())
+        await PurchaseSupplierAiConversationOrderSyncService.sync_quote_artifact_to_group_details(
+            db,
+            group_id,
+            quote_artifact,
+            conversation_service=cls,
         )
-        details = list(result.scalars().all())
-        detail_by_line = {str(index + 1): detail for index, detail in enumerate(details)}
-        for index, item in enumerate(items):
-            if not isinstance(item, dict):
-                continue
-            detail = detail_by_line.get(str(item.get('lineNo') or index + 1))
-            if detail is None:
-                continue
-            unit_price = item.get('unitPrice')
-            total_amount = item.get('totalAmount')
-            if unit_price is not None:
-                detail.unit_price = cls._number(unit_price, default=0)
-            if total_amount is not None:
-                detail.total_price = cls._number(total_amount, default=0)
-        await db.flush()
 
     @classmethod
     async def _mark_order_created(
@@ -1147,59 +1127,18 @@ class PurchaseSupplierAiConversationService:
         operator_name: str | None = None,
         sync_tracker: dict[str, list[int]] | None = None,
     ) -> None:
-        if conversation.status not in {'order_accepted', 'order_rejected'}:
-            return
-        if not conversation.order_id or not conversation.supplier_id:
-            return
-
-        try:
-            order = await cls._get_order(db, int(conversation.order_id))
-        except ServiceException:
-            return
-        if int(order.partner_id or 0) != int(conversation.supplier_id):
-            return
-
-        confirm_user_name = operator_name or 'AI会话同步'
-        current_status = int(order.supplier_confirm_status or 0)
-        if conversation.status == 'order_accepted':
-            if current_status == PurchaseStatusRegistry.SUPPLIER_CONFIRM_STATUS_ACCEPTED:
-                return
-            try:
-                await PurchaseSupplierDeliveryService._accept_supplier_order_no_commit(
-                    db,
-                    int(order.id),
-                    int(conversation.supplier_id),
-                    SupplierOrderConfirmModel(remark='AI会话确认接单'),
-                    operator_id,
-                    confirm_user_name,
-                )
-            except ValueError as exc:
-                raise ServiceException(message=str(exc)) from exc
-            cls._append_unique(sync_tracker, 'accepted_order_ids', int(order.id))
-            return
-
-        if current_status == PurchaseStatusRegistry.SUPPLIER_CONFIRM_STATUS_REJECTED:
-            return
-        try:
-            await PurchaseSupplierDeliveryService._reject_supplier_order_no_commit(
-                db,
-                int(order.id),
-                int(conversation.supplier_id),
-                SupplierOrderConfirmModel(remark='供应商通过AI会话拒绝接单'),
-                operator_id,
-                confirm_user_name,
-            )
-        except ValueError as exc:
-            raise ServiceException(message=str(exc)) from exc
-        cls._append_unique(sync_tracker, 'rejected_order_ids', int(order.id))
+        await PurchaseSupplierAiConversationOrderSyncService.sync_local_order_confirm_from_conversation(
+            db,
+            conversation,
+            operator_id=operator_id,
+            operator_name=operator_name,
+            sync_tracker=sync_tracker,
+            conversation_service=cls,
+        )
 
     @classmethod
     def _append_unique(cls, tracker: dict[str, list[int]] | None, key: str, value: int) -> None:
-        if tracker is None:
-            return
-        bucket = tracker.setdefault(key, [])
-        if value not in bucket:
-            bucket.append(value)
+        PurchaseSupplierAiConversationOrderSyncService.append_unique(tracker, key, value)
 
     @classmethod
     async def _mark_system_preview(

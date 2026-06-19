@@ -213,6 +213,44 @@ class PurchaseSupplierAiConversationServiceTestCase(unittest.IsolatedAsyncioTest
             self.assertNotIn(marker, conversation_service)
             self.assertIn(marker, action_service)
 
+    def test_supplier_ai_order_sync_logic_is_owned_by_order_sync_service(self):
+        conversation_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_service.py'
+        ).read_text(encoding='utf-8')
+        order_sync_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_order_sync_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSupplierAiConversationOrderSyncService.latest_quote_artifact',
+            'PurchaseSupplierAiConversationOrderSyncService.sync_quote_artifact_to_group_details',
+            'PurchaseSupplierAiConversationOrderSyncService.sync_local_order_confirm_from_conversation',
+            'PurchaseSupplierAiConversationOrderSyncService.append_unique',
+        ]:
+            self.assertIn(marker, conversation_service)
+
+        for marker in [
+            'class PurchaseSupplierAiConversationOrderSyncService:',
+            'async def latest_quote_artifact',
+            'async def sync_quote_artifact_to_group_details',
+            'async def sync_local_order_confirm_from_conversation',
+            'def append_unique',
+            'PurchaseSupplierDeliveryService',
+            'SupplierOrderConfirmModel',
+            'PurchaseStatusRegistry',
+        ]:
+            self.assertIn(marker, order_sync_service)
+
+        for marker in [
+            "artifact.get('type') != 'quote_table'",
+            "detail.unit_price = service._number(unit_price, default=0)",
+            "supplier_order_confirm_model(remark='AI会话确认接单')",
+            "supplier_order_confirm_model(remark='供应商通过AI会话拒绝接单')",
+            "tracker.setdefault(key, [])",
+        ]:
+            self.assertNotIn(marker, conversation_service)
+            self.assertIn(marker, order_sync_service)
+
     def test_supplier_ai_decision_sync_parses_external_payload_directly(self):
         self.assertEqual(
             PurchaseSupplierAiDecisionSyncService._normalize_external_status('procurement.order_accepted'),
