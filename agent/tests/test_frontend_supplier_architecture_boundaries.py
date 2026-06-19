@@ -149,6 +149,66 @@ def test_supplier_order_session_models_are_owned_by_supplier_module() -> None:
         assert marker in shipment_model
 
 
+def test_supplier_order_detail_panel_is_split_from_session_panel() -> None:
+    panel = (
+        FRONTEND_SRC
+        / "modules"
+        / "supplier"
+        / "SupplierOrderSessionPanel.tsx"
+    ).read_text(encoding="utf-8")
+    detail_panel = (
+        FRONTEND_SRC / "modules" / "supplier" / "SupplierOrderDetailPanel.tsx"
+    ).read_text(encoding="utf-8")
+
+    assert "./SupplierOrderDetailPanel" in panel
+    assert "<SupplierOrderDetailPanel" in panel
+    assert "const [linePrices, setLinePrices]" in panel
+    assert "function setLinePrice(" in panel
+    assert "const linePricePayload = rows.map(" in panel
+    assert 'quotedPrice: numberOrNull(linePrices[index] ?? "")' in panel
+    assert "linePrices: linePricePayload" in panel
+    assert "replySupplierOrder(order.id, replyPayload)" in panel
+    assert "linePrices={linePrices}" in panel
+    assert "onLinePriceChange={setLinePrice}" in panel
+    for marker in [
+        "export function SupplierOrderDetailPanel(",
+        "type SupplierOrderDetailPanelProps =",
+        "rows.map((detail, index) => detailDisplayRecord(detail, index))",
+        "detailColumns(detailRecords)",
+        "detailTotals(rows)",
+        "料单明细",
+        "逐项填价",
+        "当前订单没有返回明细。",
+        "placeholder=\"报价\"",
+        "disabled={!canReply}",
+        "requiresPrice ? <th>报价</th> : null",
+        "colSpan={detailColumnKeys.length + (requiresPrice ? 1 : 0) || 1}",
+        "value={linePrices[index] ?? \"\"}",
+        "onLinePriceChange(index, event.target.value)",
+    ]:
+        assert marker in detail_panel
+    for marker in [
+        "detailRecords.map(",
+        "detailColumnKeys.map(",
+        "detailTotals(rows)",
+        "料单明细",
+        "逐项填价",
+        "当前订单没有返回明细。",
+        "placeholder=\"报价\"",
+        "onLinePriceChange(index, event.target.value)",
+    ]:
+        assert marker not in panel
+    for marker in [
+        "replySupplierOrder",
+        "type SupplierOrderReplyInput",
+        "linePricePayload",
+        "finalConfirmedPrice",
+        "const [linePrices",
+        "useState",
+    ]:
+        assert marker not in detail_panel
+
+
 def test_supplier_order_header_is_split_from_session_panel() -> None:
     panel = (
         FRONTEND_SRC

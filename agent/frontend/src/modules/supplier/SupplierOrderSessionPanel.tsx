@@ -12,11 +12,7 @@ import {
   type SupplierOrderReplyInput,
 } from "@/lib/api";
 import {
-  compactValue,
-  detailColumns,
-  detailDisplayRecord,
   detailsFrom,
-  detailTotals,
   existingLinePrices,
   numberOrNull,
   orderStatusTone,
@@ -30,6 +26,7 @@ import {
   shipmentRowsFrom,
   shipmentSelectionDefaults,
 } from "./supplierOrderShipmentModel";
+import { SupplierOrderDetailPanel } from "./SupplierOrderDetailPanel";
 import { SupplierOrderHeader } from "./SupplierOrderHeader";
 import { SupplierOrderReplyPanel } from "./SupplierOrderReplyPanel";
 import { SupplierOrderShipmentPanel } from "./SupplierOrderShipmentPanel";
@@ -56,8 +53,6 @@ export function SupplierOrderSessionPanel({
   const [shipmentLoading, setShipmentLoading] = useState(false);
 
   const rows = detailsFrom(order);
-  const detailRecords = rows.map((detail, index) => detailDisplayRecord(detail, index));
-  const detailColumnKeys = detailColumns(detailRecords);
   const requiresPrice = order.payload.requiresPrice !== false;
   const canReply = requiresPrice
     ? ["published", "quoted", "rejected"].includes(order.status)
@@ -75,7 +70,6 @@ export function SupplierOrderSessionPanel({
     (sum, item) => sum + (item.quotedPrice ?? 0),
     0,
   );
-  const totals = detailTotals(rows);
   const showExceptionForm = canReportException;
   const statusTone = orderStatusTone(order.status);
   const shipmentRecords = shipmentRowsFrom(order);
@@ -316,61 +310,13 @@ export function SupplierOrderSessionPanel({
         statusTone={statusTone}
       />
 
-      <section className="supplier-action-section supplier-detail-section">
-        <div className="supplier-section-header">
-          <div>
-            <h3>料单明细</h3>
-            <span>
-              共 {rows.length} 条{totals.quantity ? `，数量 ${totals.quantity}` : ""}
-              {totals.weight ? `，重量 ${totals.weight}` : ""}
-              {totals.amount ? `，小计合计 ${totals.amount}` : ""}
-            </span>
-          </div>
-          <strong>{requiresPrice ? "逐项填价" : "核对后接单"}</strong>
-        </div>
-        <div className="supplier-session-detail-table" data-rich="true">
-          <div className="supplier-session-table-scroll">
-            <table className="supplier-session-table">
-              <thead>
-                <tr>
-                  {detailColumnKeys.map((key) => (
-                    <th key={key}>{key}</th>
-                  ))}
-                  {requiresPrice ? <th>报价</th> : null}
-                </tr>
-              </thead>
-              <tbody>
-                {detailRecords.length > 0 ? (
-                  detailRecords.map((detail, index) => (
-                    <tr key={`${text(detail["物料名称"] ?? detail["零件"], "row")}:${index}`}>
-                      {detailColumnKeys.map((key) => (
-                        <td key={key}>{compactValue(key, detail[key])}</td>
-                      ))}
-                      {requiresPrice ? (
-                        <td>
-                          <input
-                            inputMode="decimal"
-                            placeholder="报价"
-                            disabled={!canReply}
-                            value={linePrices[index] ?? ""}
-                            onChange={(event) => setLinePrice(index, event.target.value)}
-                          />
-                        </td>
-                      ) : null}
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan={detailColumnKeys.length + (requiresPrice ? 1 : 0) || 1}>
-                      当前订单没有返回明细。
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </section>
+      <SupplierOrderDetailPanel
+        canReply={canReply}
+        linePrices={linePrices}
+        onLinePriceChange={setLinePrice}
+        requiresPrice={requiresPrice}
+        rows={rows}
+      />
 
       <SupplierOrderReplyPanel
         canReply={canReply}
