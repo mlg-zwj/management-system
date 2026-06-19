@@ -4,10 +4,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from module_admin.dao.purchase_order_dao import PurchaseOrderDao
 from module_admin.dao.receive_site_dao import ReceiveSiteDao
 from module_admin.entity.do.purchase_direct_delivery_do import PurchaseDirectDelivery
-from module_admin.entity.do.purchase_supplier_delivery_do import (
-    PurchaseSupplierDelivery,
-    PurchaseSupplierDeliveryDetail,
-)
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderPageQueryModel
 from module_admin.entity.vo.purchase_supplier_delivery_vo import (
     SupplierDeliveryAvailableDestinationModel,
@@ -16,6 +12,7 @@ from module_admin.entity.vo.purchase_supplier_delivery_vo import (
 )
 from module_admin.service.purchase_delivery_plan_service import PurchaseDeliveryPlanService
 from module_admin.service.purchase_order_service import PurchaseOrderService
+from module_admin.service.purchase_supplier_delivery_quantity_service import PurchaseSupplierDeliveryQuantityService
 
 
 class PurchaseSupplierDeliveryAvailabilityService:
@@ -76,14 +73,6 @@ class PurchaseSupplierDeliveryAvailabilityService:
             receive_site_id = None
         return receive_mode, receive_site_id
 
-    @staticmethod
-    def _delivery_service(delivery_service=None):
-        if delivery_service is not None:
-            return delivery_service
-        from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
-
-        return PurchaseSupplierDeliveryService
-
     @classmethod
     async def get_supplier_available_delivery_plan_services(cls, db, partner_id: int, query):
         return await PurchaseDeliveryPlanService.get_supplier_available_plan_list_services(db, partner_id, query)
@@ -107,36 +96,10 @@ class PurchaseSupplierDeliveryAvailabilityService:
 
     @classmethod
     async def _get_direct_supplier_delivery_qty_map(cls, db: AsyncSession, direct_delivery_ids: list[int]) -> dict[int, float]:
-        normalized_ids = sorted({int(item) for item in direct_delivery_ids if item is not None})
-        if not normalized_ids:
-            return {}
-        rows = (
-            await db.execute(
-                select(
-                    PurchaseSupplierDeliveryDetail.source_direct_delivery_id.label('direct_delivery_id'),
-                    func.coalesce(
-                        func.sum(
-                            PurchaseSupplierDeliveryDetail.delivery_qty
-                            - func.coalesce(PurchaseSupplierDeliveryDetail.return_qty, 0)
-                        ),
-                        0,
-                    ).label('supplier_delivery_qty'),
-                )
-                .select_from(PurchaseSupplierDeliveryDetail)
-                .join(PurchaseSupplierDelivery, PurchaseSupplierDelivery.id == PurchaseSupplierDeliveryDetail.delivery_id)
-                .where(
-                    PurchaseSupplierDeliveryDetail.source_direct_delivery_id.in_(normalized_ids),
-                    PurchaseSupplierDelivery.status != cls.CANCELLED,
-                    func.coalesce(PurchaseSupplierDelivery.is_deleted, 0) != 1,
-                )
-                .group_by(PurchaseSupplierDeliveryDetail.source_direct_delivery_id)
-            )
-        ).mappings().all()
-        return {
-            int(row.get('direct_delivery_id')): round(float(row.get('supplier_delivery_qty') or 0), 3)
-            for row in rows
-            if row.get('direct_delivery_id') is not None
-        }
+        return await PurchaseSupplierDeliveryQuantityService.get_direct_supplier_delivery_qty_map(
+            db,
+            direct_delivery_ids,
+        )
 
     @classmethod
     async def _get_available_direct_delivery_rows(
@@ -147,7 +110,6 @@ class PurchaseSupplierDeliveryAvailabilityService:
         receive_site_id: int | None = None,
         delivery_service=None,
     ) -> list[PurchaseDirectDelivery]:
-        service = cls._delivery_service(delivery_service)
         rows = (
             await db.execute(
                 select(PurchaseDirectDelivery)
@@ -163,9 +125,16 @@ class PurchaseSupplierDeliveryAvailabilityService:
         ).scalars().all()
         if not rows:
             return []
-        shipped_qty_map = await service._get_direct_supplier_delivery_qty_map(db, [int(row.id) for row in rows])
+        shipped_qty_map = await PurchaseSupplierDeliveryQuantityService.get_direct_supplier_delivery_qty_map(
+            db,
+            [int(row.id) for row in rows],
+        )
         order_detail_ids = list({int(row.purchase_order_detail_id) for row in rows if row.purchase_order_detail_id is not None})
-        supply_metric_map = await service._get_supply_metric_map_by_order_detail_ids(db, order_detail_ids) if order_detail_ids else {}
+        supply_metric_map = (
+            await PurchaseSupplierDeliveryQuantityService.get_supply_metric_map_by_order_detail_ids(db, order_detail_ids)
+            if order_detail_ids
+            else {}
+        )
         result = []
         for row in rows:
             direct_remaining = round(float(row.delivery_qty or 0) - shipped_qty_map.get(int(row.id), 0.0), 3)
@@ -241,7 +210,6 @@ class PurchaseSupplierDeliveryAvailabilityService:
         *,
         delivery_service=None,
     ) -> list[dict]:
-        service = cls._delivery_service(delivery_service)
         limit = cls._normalize_limit(query.limit, 500, 2000)
         keyword = cls._clean_text(query.q).lower()
         order_id_filter = int(query.order_id) if query.order_id is not None else None
@@ -249,7 +217,7 @@ class PurchaseSupplierDeliveryAvailabilityService:
         receive_mode, receive_site_id = cls._parse_destination_filter(query)
         include_factory = receive_mode in (None, cls.COMPANY_WAREHOUSE)
         include_direct = receive_mode in (None, cls.DIRECT_TO_OUTSOURCE)
-        factory_destination = await service._get_default_factory_destination(db)
+        factory_destination = await cls._get_default_factory_destination(db)
         order_query = PurchaseOrderPageQueryModel(
             page_num=1,
             page_size=limit,
@@ -269,7 +237,7 @@ class PurchaseSupplierDeliveryAvailabilityService:
                 if cls._normalize_receive_mode(order_receive_mode) == cls.DIRECT_TO_OUTSOURCE:
                     continue
                 detail_list = await PurchaseOrderService.get_purchase_order_detail_list_services(db, int(order_id))
-                supply_metric_map = await service._get_supply_metric_map_by_order_detail_ids(
+                supply_metric_map = await PurchaseSupplierDeliveryQuantityService.get_supply_metric_map_by_order_detail_ids(
                     db,
                     {
                         int(detail.id)
@@ -339,8 +307,11 @@ class PurchaseSupplierDeliveryAvailabilityService:
                         return available_detail_list
 
         if include_direct and len(available_detail_list) < limit:
-            direct_rows = await service._get_available_direct_delivery_rows(db, partner_id, receive_site_id=receive_site_id)
-            shipped_qty_map = await service._get_direct_supplier_delivery_qty_map(db, [int(row.id) for row in direct_rows])
+            direct_rows = await cls._get_available_direct_delivery_rows(db, partner_id, receive_site_id=receive_site_id)
+            shipped_qty_map = await PurchaseSupplierDeliveryQuantityService.get_direct_supplier_delivery_qty_map(
+                db,
+                [int(row.id) for row in direct_rows],
+            )
             for row in direct_rows:
                 if order_id_filter is not None and int(row.purchase_order_id or 0) != order_id_filter:
                     continue

@@ -66,6 +66,7 @@ from module_admin.entity.vo.purchase_supplier_delivery_vo import (
     PurchaseSupplierDeliveryUpdateModel,
     SupplierOrderConfirmModel,
 )
+from module_admin.service.purchase_supplier_delivery_quantity_service import PurchaseSupplierDeliveryQuantityService
 from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
 
 
@@ -105,6 +106,57 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
         ]:
             self.assertNotIn(marker, delivery_service)
             self.assertIn(marker, availability_service)
+
+    def test_delivery_quantity_logic_is_owned_by_quantity_service(self):
+        delivery_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_service.py'
+        ).read_text(encoding='utf-8')
+        availability_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_availability_service.py'
+        ).read_text(encoding='utf-8')
+        quantity_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_quantity_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('PurchaseSupplierDeliveryQuantityService.get_supply_metric_map_by_order_detail_ids', delivery_service)
+        self.assertIn('PurchaseSupplierDeliveryQuantityService.get_supply_metric_map_by_order_detail_ids', availability_service)
+        self.assertNotIn('def _delivery_service', availability_service)
+        for marker in [
+            'class PurchaseSupplierDeliveryQuantityService:',
+            'async def get_supply_metric_map_by_order_detail_ids',
+            'async def get_direct_supplier_delivery_qty_map',
+            'async def get_delivered_quantity',
+            'normalized_order_detail_ids = sorted',
+        ]:
+            self.assertIn(marker, quantity_service)
+
+        for marker in [
+            'normalized_order_detail_ids = sorted',
+            'PurchaseSupplierDeliveryDetail.purchase_order_detail_id.in_(normalized_order_detail_ids)',
+            'PurchaseSupplierDeliveryDetail.source_direct_delivery_id.in_(normalized_ids)',
+        ]:
+            self.assertNotIn(marker, delivery_service)
+            self.assertIn(marker, quantity_service)
+
+    async def test_quantity_service_calculates_remaining_after_supplier_and_direct_occupation(self):
+        db = types.SimpleNamespace(
+            execute=AsyncMock(
+                side_effect=[
+                    _MappingResult([{'order_detail_id': 418, 'order_quantity': 10}]),
+                    _MappingResult([{'order_detail_id': 418, 'delivery_quantity': 4, 'return_quantity': 1, 'occupied_quantity': 3}]),
+                    _MappingResult([{'order_detail_id': 418, 'direct_occupied_quantity': 2}]),
+                ]
+            )
+        )
+
+        result = await PurchaseSupplierDeliveryQuantityService.get_supply_metric_map_by_order_detail_ids(db, [418])
+
+        self.assertEqual(result[418]['order_quantity'], 10)
+        self.assertEqual(result[418]['delivery_quantity'], 4)
+        self.assertEqual(result[418]['return_quantity'], 1)
+        self.assertEqual(result[418]['direct_occupied_quantity'], 2)
+        self.assertEqual(result[418]['occupied_quantity'], 5)
+        self.assertEqual(result[418]['remaining_quantity'], 5)
 
     async def test_destination_key_keeps_external_outsource_addresses_separate(self):
         first_key = PurchaseSupplierDeliveryService._destination_key(
