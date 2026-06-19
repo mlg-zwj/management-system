@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.config.settings import Settings
 from backend.app.db.models import ProcurementPurchaseOrder
 from backend.app.modules.procurement.adapters import erp_procurement_actions
-from backend.app.modules.procurement.adapters.order_payloads import (
+from backend.app.modules.procurement.adapters.purchase_order_payloads import (
     order_supplier_payload,
     purchase_order_payload,
 )

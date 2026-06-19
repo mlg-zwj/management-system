@@ -16,15 +16,9 @@ from backend.app.db.models import (
     ProcurementSupplier,
 )
 from backend.app.modules.procurement import procurement_event_dispatcher
-from backend.app.modules.procurement.adapters.order_payloads import (
+from backend.app.modules.procurement.adapters.purchase_order_payloads import (
     order_supplier_payload,
     purchase_order_payload,
-)
-from backend.app.modules.procurement.adapters.order_payloads import (
-    supplier_payload as _supplier_payload,
-)
-from backend.app.modules.procurement.core import (
-    close_assignment as _close_assignment,
 )
 from backend.app.modules.procurement.handlers import (
     buyer_order_workflow,
@@ -34,9 +28,9 @@ from backend.app.modules.procurement.handlers import (
     order_queries,
     order_repository,
     supplier_order_workflow,
-    supplier_timeout_workflow,
     supplier_registry,
     supplier_tasks,
+    supplier_timeout_workflow,
 )
 from backend.app.platform.tasks.service import AgentTaskService
 
@@ -450,7 +444,3 @@ async def _assignment_matches_supplier_identity(
         supplier_external_id=supplier_external_id,
         supplier_code=supplier_code,
     )
-
-
-def supplier_payload(row: ProcurementSupplier) -> dict[str, Any]:
-    return _supplier_payload(row)

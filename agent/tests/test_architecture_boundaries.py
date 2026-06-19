@@ -2051,13 +2051,49 @@ def test_procurement_order_payload_serializers_are_owned_by_adapter() -> None:
     service = (BACKEND_APP / "services" / "procurement_orders.py").read_text(
         encoding="utf-8"
     )
-    adapter = (
+    facade = (
         BACKEND_APP / "modules" / "procurement" / "adapters" / "order_payloads.py"
+    ).read_text(encoding="utf-8")
+    purchase_order_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "purchase_order_payloads.py"
+    ).read_text(encoding="utf-8")
+    supplier_registry_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "supplier_registry_payloads.py"
+    ).read_text(encoding="utf-8")
+    supplier_exception_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "supplier_exception_payloads.py"
+    ).read_text(encoding="utf-8")
+    snapshot_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "order_snapshot_payloads.py"
+    ).read_text(encoding="utf-8")
+    utils_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "order_payload_utils.py"
     ).read_text(encoding="utf-8")
 
     service_owned_serializers = [
         "def purchase_order_payload(",
         "def order_supplier_payload(",
+        "def supplier_payload(",
         "def order_exception_payload(",
         "def _supplier_exception_payload(",
         "def _supplier_exception_callback_payload(",
@@ -2070,12 +2106,21 @@ def test_procurement_order_payload_serializers_are_owned_by_adapter() -> None:
     ]
     for marker in service_owned_serializers:
         assert marker not in service
+    assert "adapters.order_payloads import" not in service
     for marker in [
         "def purchase_order_payload(",
         "def order_supplier_payload(",
+    ]:
+        assert marker in purchase_order_adapter
+    assert "def supplier_payload(" in supplier_registry_adapter
+    for marker in [
         "def order_exception_payload(",
         "def supplier_exception_payload(",
         "def supplier_exception_callback_payload(",
+        "def supplier_exception_flat_fields(",
+    ]:
+        assert marker in supplier_exception_adapter
+    for marker in [
         "def erp_order_snapshot_request(",
         "def first_erp_order(",
         "def merge_erp_purchase_order_snapshot(",
@@ -2083,14 +2128,37 @@ def test_procurement_order_payload_serializers_are_owned_by_adapter() -> None:
         "def delivery_metric_material_key(",
         "def merge_delivery_metrics_into_details(",
     ]:
-        assert marker in adapter
+        assert marker in snapshot_adapter
+    assert "def json_object_payload(" in utils_adapter
+    for marker in [
+        "purchase_order_payloads",
+        "supplier_registry_payloads",
+        "supplier_exception_payloads",
+        "order_snapshot_payloads",
+        "order_payload_utils",
+        "__all__",
+    ]:
+        assert marker in facade
+    for marker in [
+        "def purchase_order_payload(",
+        "def supplier_payload(",
+        "def supplier_exception_payload(",
+        "def erp_order_snapshot_request(",
+        "def json_object_payload(",
+    ]:
+        assert marker not in facade
     for forbidden in [
         "from backend.app.config.settings import",
         "asyncpg",
         "httpx",
         "ProcurementApiClient",
     ]:
-        assert forbidden not in adapter
+        assert forbidden not in facade
+        assert forbidden not in purchase_order_adapter
+        assert forbidden not in supplier_registry_adapter
+        assert forbidden not in supplier_exception_adapter
+        assert forbidden not in snapshot_adapter
+        assert forbidden not in utils_adapter
 
 
 def test_procurement_buyer_action_transport_is_owned_by_adapter() -> None:

@@ -9,7 +9,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.config.settings import Settings, get_settings
-from backend.app.modules.procurement.adapters.order_payloads import purchase_order_payload
+from backend.app.modules.procurement.adapters.purchase_order_payloads import purchase_order_payload
 from backend.app.modules.procurement.handlers import (
     erp_callback_outbox,
     followup_tasks,

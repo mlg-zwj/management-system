@@ -11,7 +11,9 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.db.models import ProcurementOrderSupplier, ProcurementPurchaseOrder
-from backend.app.modules.procurement.adapters.order_payloads import order_supplier_payload
+from backend.app.modules.procurement.adapters.purchase_order_payloads import (
+    order_supplier_payload,
+)
 from backend.app.modules.procurement.handlers import (
     order_lifecycle_facade,
     order_repository,

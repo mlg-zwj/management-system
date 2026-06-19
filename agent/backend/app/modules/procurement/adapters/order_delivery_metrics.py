@@ -9,7 +9,7 @@ import asyncpg
 import httpx
 
 from backend.app.config.settings import Settings
-from backend.app.modules.procurement.adapters.order_payloads import (
+from backend.app.modules.procurement.adapters.order_snapshot_payloads import (
     delivery_metric_material_key,
     erp_page_rows,
     first_erp_data_object,

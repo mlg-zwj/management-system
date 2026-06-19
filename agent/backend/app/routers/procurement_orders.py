@@ -23,7 +23,7 @@ from backend.app.dependencies import (
     get_supplier_registry_workflow,
 )
 from backend.app.modules.procurement import api_context
-from backend.app.modules.procurement.adapters.order_payloads import supplier_payload
+from backend.app.modules.procurement.adapters.supplier_registry_payloads import supplier_payload
 from backend.app.modules.procurement.handlers.buyer_order_workflow import BuyerOrderWorkflow
 from backend.app.modules.procurement.handlers.supplier_registry_workflow import (
     SupplierRegistryWorkflow,

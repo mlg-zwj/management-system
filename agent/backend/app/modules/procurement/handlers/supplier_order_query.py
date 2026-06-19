@@ -9,7 +9,9 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.modules.procurement.adapters.order_payloads import order_supplier_payload
+from backend.app.modules.procurement.adapters.purchase_order_payloads import (
+    order_supplier_payload,
+)
 from backend.app.modules.procurement.handlers import order_queries, supplier_registry
 
 ACTIVE_SUPPLIER_ORDER_STATUSES = {

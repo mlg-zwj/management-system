@@ -20,10 +20,10 @@ from backend.app.modules.procurement.adapters import (
 from backend.app.modules.procurement.adapters.followup_payloads import (
     delivery_text_from_mapping as default_delivery_text_from_mapping,
 )
-from backend.app.modules.procurement.adapters.order_payloads import (
+from backend.app.modules.procurement.adapters.purchase_order_payloads import (
     order_supplier_payload as default_order_supplier_payload,
 )
-from backend.app.modules.procurement.adapters.order_payloads import (
+from backend.app.modules.procurement.adapters.purchase_order_payloads import (
     purchase_order_payload as default_purchase_order_payload,
 )
 from backend.app.modules.procurement.core import close_assignment as close_supplier_assignment

@@ -17,7 +17,7 @@ from backend.app.db.models import (
     ProcurementOrderSupplier,
     ProcurementPurchaseOrder,
 )
-from backend.app.modules.procurement.adapters.order_payloads import (
+from backend.app.modules.procurement.adapters.supplier_exception_payloads import (
     order_exception_payload,
     supplier_exception_callback_payload,
     supplier_exception_payload,

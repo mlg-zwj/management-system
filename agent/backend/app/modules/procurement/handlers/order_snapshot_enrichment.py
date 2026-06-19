@@ -12,7 +12,7 @@ from backend.app.modules.procurement.adapters.order_delivery_metrics import (
     attach_erp_supplier_delivery_metrics,
     attach_erp_supplier_delivery_metrics_from_database,
 )
-from backend.app.modules.procurement.adapters.order_payloads import (
+from backend.app.modules.procurement.adapters.order_snapshot_payloads import (
     erp_order_snapshot_request,
     first_erp_order,
     merge_erp_purchase_order_snapshot,
