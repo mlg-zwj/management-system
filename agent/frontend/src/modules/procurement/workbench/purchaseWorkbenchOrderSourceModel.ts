@@ -20,11 +20,13 @@ import {
 import { purchaseWorkbenchDeadlineLabel } from "./purchaseWorkbenchDeadlineModel";
 import {
   firstMoldLabel,
-  groupTitleLabelFromRecords,
   materialGroupLabel,
   materialGroupLabelFromRecords,
-  splitTypeLabelFromRecords,
 } from "./purchaseWorkbenchMaterialGroupModel";
+import {
+  groupTitleLabelFromRecords,
+  splitTypeLabelFromRecords,
+} from "./purchaseWorkbenchSplitGroupLabelModel";
 import { purchaseWorkbenchDeliveredTotal, purchaseWorkbenchProgressTotal } from "./purchaseWorkbenchDetailQuantityModel";
 import {
   purchaseOrderDisplayLabel,

@@ -24,10 +24,12 @@ import {
 import { purchaseWorkbenchDeadlineLabel } from "./purchaseWorkbenchDeadlineModel";
 import {
   firstMoldLabel,
-  groupTitleLabelFromRecords,
   materialGroupLabelFromRecords,
-  splitTypeLabelFromRecords,
 } from "./purchaseWorkbenchMaterialGroupModel";
+import {
+  groupTitleLabelFromRecords,
+  splitTypeLabelFromRecords,
+} from "./purchaseWorkbenchSplitGroupLabelModel";
 import {
   buyerTaskDisplayLabel,
   purchaseProjectLabel,

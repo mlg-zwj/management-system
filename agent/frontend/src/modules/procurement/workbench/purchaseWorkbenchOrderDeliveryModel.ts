@@ -15,8 +15,8 @@ import {
 import {
   firstMoldLabel,
   materialGroupLabelFromRecords,
-  splitTypeLabelFromRecords,
 } from "./purchaseWorkbenchMaterialGroupModel";
+import { splitTypeLabelFromRecords } from "./purchaseWorkbenchSplitGroupLabelModel";
 import { purchaseProjectLabel } from "./purchaseWorkbenchSourceModel";
 import { getRecord } from "./utils";
 

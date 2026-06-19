@@ -3,8 +3,8 @@ import { purchaseWorkbenchDetailStatusLabel } from "./purchaseWorkbenchStatusMod
 import {
   firstMoldLabel,
   materialGroupLabel,
-  splitTypeLabel,
 } from "./purchaseWorkbenchMaterialGroupModel";
+import { splitTypeLabel } from "./purchaseWorkbenchSplitGroupLabelModel";
 import {
   PURCHASE_WORKBENCH_DELIVERY_QUANTITY_KEYS,
   PURCHASE_WORKBENCH_INBOUND_QUANTITY_KEYS,

@@ -912,6 +912,7 @@ def test_procurement_workbench_material_group_model_is_split() -> None:
         / "workbench"
         / "purchaseWorkbenchOrderDeliveryModel.ts"
     ).read_text(encoding="utf-8")
+    source_models = _purchase_workbench_source_models_text()
     material_group_model = (
         FRONTEND_SRC
         / "modules"
@@ -919,26 +920,34 @@ def test_procurement_workbench_material_group_model_is_split() -> None:
         / "workbench"
         / "purchaseWorkbenchMaterialGroupModel.ts"
     ).read_text(encoding="utf-8")
+    split_group_label_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchSplitGroupLabelModel.ts"
+    ).read_text(encoding="utf-8")
 
     assert './purchaseWorkbenchMaterialGroupModel"' not in model
     assert './purchaseWorkbenchMaterialGroupModel"' not in raw_detail_model
     assert './purchaseWorkbenchMaterialGroupModel"' in normalize_model
     assert './purchaseWorkbenchMaterialGroupModel"' in snapshot_model
     assert './purchaseWorkbenchMaterialGroupModel"' in order_delivery_model
+    assert './purchaseWorkbenchSplitGroupLabelModel"' not in model
+    assert './purchaseWorkbenchSplitGroupLabelModel"' not in raw_detail_model
+    assert './purchaseWorkbenchSplitGroupLabelModel"' in normalize_model
+    assert './purchaseWorkbenchSplitGroupLabelModel"' not in snapshot_model
+    assert './purchaseWorkbenchSplitGroupLabelModel"' in order_delivery_model
+    assert './purchaseWorkbenchSplitGroupLabelModel"' in source_models
     assert './purchaseWorkbenchModel"' not in material_group_model
+    assert './purchaseWorkbenchModel"' not in split_group_label_model
     for marker in [
         "export const PURCHASE_WORKBENCH_MOLD_KEYS",
         "export const PURCHASE_WORKBENCH_MATERIAL_TYPE_KEYS",
-        "export const PURCHASE_WORKBENCH_SPLIT_TYPE_KEYS",
-        "export const PURCHASE_WORKBENCH_GROUP_TITLE_KEYS",
-        "export const PURCHASE_WORKBENCH_GROUP_IDENTITY_KEYS",
         "export const PURCHASE_WORKBENCH_MATERIAL_LABELS",
         "export function firstMoldLabel(",
         "export function materialGroupLabel(",
         "export function materialGroupLabelFromRecords(",
-        "export function splitTypeLabel(",
-        "export function splitTypeLabelFromRecords(",
-        "export function groupTitleLabelFromRecords(",
         "export function groupedDetailsByMaterial(",
         "export function purchaseWorkbenchMaterialTypeTag(",
         "export function purchaseWorkbenchMaterialTypeLabels(",
@@ -946,6 +955,19 @@ def test_procurement_workbench_material_group_model_is_split() -> None:
         assert marker not in model
         assert marker not in raw_detail_model
         assert marker in material_group_model
+        assert marker not in split_group_label_model
+    for marker in [
+        "export const PURCHASE_WORKBENCH_SPLIT_TYPE_KEYS",
+        "export const PURCHASE_WORKBENCH_GROUP_TITLE_KEYS",
+        "export const PURCHASE_WORKBENCH_GROUP_IDENTITY_KEYS",
+        "export function splitTypeLabel(",
+        "export function splitTypeLabelFromRecords(",
+        "export function groupTitleLabelFromRecords(",
+    ]:
+        assert marker not in model
+        assert marker not in raw_detail_model
+        assert marker not in material_group_model
+        assert marker in split_group_label_model
 
 
 def test_procurement_workbench_detail_quantity_model_is_split() -> None:
