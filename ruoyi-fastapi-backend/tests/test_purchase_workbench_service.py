@@ -135,6 +135,31 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(marker, workbench_service)
             self.assertIn(marker, pricing_service)
 
+    def test_split_grouping_logic_is_owned_by_grouping_service(self):
+        workbench_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_service.py'
+        ).read_text(encoding='utf-8')
+        grouping_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_split_grouping_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('PurchaseSplitGroupingService._build_workbench_split_groups', workbench_service)
+        for marker in [
+            'class PurchaseSplitGroupingService:',
+            'def _build_group_key',
+            'def _build_split_candidates_from_workbench_rows',
+            'def _build_workbench_split_groups',
+        ]:
+            self.assertIn(marker, grouping_service)
+
+        for marker in [
+            "base_key = f'pc:{normalized_biz_type}:{normalized_category}:{normalized_mold}:{receive_mode}'",
+            "abnormal_reason = 'hardware_price_missing'",
+            "group['detail_count'] += 1",
+        ]:
+            self.assertNotIn(marker, workbench_service)
+            self.assertIn(marker, grouping_service)
+
     def test_resolve_steel_length_uses_longest_specification_dimension_when_length_missing(self):
         result = PurchaseWorkbenchService._resolve_steel_length(
             length=None,
