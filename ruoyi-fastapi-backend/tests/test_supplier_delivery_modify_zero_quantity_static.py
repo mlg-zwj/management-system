@@ -9,7 +9,7 @@ FRONTEND_ROOT = REPO_ROOT / 'ruoyi-fastapi-frontend'
 
 class SupplierDeliveryModifyZeroQuantityStaticTestCase(unittest.TestCase):
     def test_modify_request_allows_zero_delivery_quantity(self):
-        service = (BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_service.py').read_text(
+        service = (BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_modify_service.py').read_text(
             encoding='utf-8'
         )
         page = (FRONTEND_ROOT / 'src' / 'views' / 'warehouse' / 'inbound' / 'index.vue').read_text(encoding='utf-8')

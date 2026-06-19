@@ -61,11 +61,13 @@ pydantic_validation_stub.Xss = _passthrough_validator
 sys.modules['pydantic_validation_decorator'] = pydantic_validation_stub
 
 from module_admin.entity.vo.purchase_supplier_delivery_vo import (
+    PurchaseSupplierDeliveryModifySubmitModel,
     PurchaseSupplierDeliveryProcessModel,
     PurchaseSupplierDeliveryUpdateDetailModel,
     PurchaseSupplierDeliveryUpdateModel,
     SupplierOrderConfirmModel,
 )
+from module_admin.service.purchase_supplier_delivery_modify_service import PurchaseSupplierDeliveryModifyService
 from module_admin.service.purchase_supplier_delivery_quantity_service import PurchaseSupplierDeliveryQuantityService
 from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
 
@@ -165,6 +167,44 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(marker, delivery_service)
             self.assertIn(marker, tracking_service)
 
+    def test_delivery_modify_logic_is_owned_by_modify_service(self):
+        delivery_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_service.py'
+        ).read_text(encoding='utf-8')
+        modify_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_modify_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'class PurchaseSupplierDeliveryModifyService:',
+            'async def assert_delivery_editable',
+            'async def assert_delivery_modifiable',
+            'async def get_delivery_modify_preview_services',
+            'async def create_delivery_modify_request_services',
+            'async def confirm_delivery_modify_request_services',
+            'async def reject_delivery_modify_request_services',
+            'async def update_delivery_services',
+            'async def validate_delivery_modify_payload',
+        ]:
+            self.assertIn(marker, modify_service)
+
+        for marker in [
+            'PurchaseSupplierDeliveryModifyService.update_delivery_services',
+            'PurchaseSupplierDeliveryModifyService.create_delivery_modify_request_services',
+            'PurchaseSupplierDeliveryModifyService.confirm_delivery_modify_request_services',
+            'PurchaseSupplierDeliveryModifyService.reject_delivery_modify_request_services',
+        ]:
+            self.assertIn(marker, delivery_service)
+
+        for marker in [
+            'PurchaseSupplierDeliveryModifyRequestDao.add(',
+            'PurchaseSupplierDeliveryChangeLogDao.add(',
+            'def _build_modify_exception_remark',
+            'def _validate_delivery_modify_payload',
+        ]:
+            self.assertNotIn(marker, delivery_service)
+            self.assertIn(marker.replace('def _', 'def ').replace('_validate', 'validate').replace('_build', 'build'), modify_service)
+
     async def test_quantity_service_calculates_remaining_after_supplier_and_direct_occupation(self):
         db = types.SimpleNamespace(
             execute=AsyncMock(
@@ -184,6 +224,38 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result[418]['direct_occupied_quantity'], 2)
         self.assertEqual(result[418]['occupied_quantity'], 5)
         self.assertEqual(result[418]['remaining_quantity'], 5)
+
+    async def test_validate_delivery_modify_payload_allows_zero_delivery_quantity(self):
+        delivery = types.SimpleNamespace(id=31, delivery_qty=2, receive_mode='company_warehouse')
+        detail = types.SimpleNamespace(
+            id=185,
+            purchase_order_detail_id=418,
+            material_name='Steel',
+            material_no='S-1',
+            delivery_qty=2,
+            remark='old',
+        )
+        db = types.SimpleNamespace(
+            execute=AsyncMock(return_value=_MappingResult([{'id': 418, 'quantity': 10}])),
+            scalar=AsyncMock(return_value=0),
+        )
+
+        with patch(
+            'module_admin.service.purchase_supplier_delivery_modify_service.PurchaseSupplierDeliveryQuantityService.get_delivered_quantity',
+            AsyncMock(return_value=0),
+        ):
+            _, after_snapshot = await PurchaseSupplierDeliveryModifyService.validate_delivery_modify_payload(
+                db,
+                delivery,
+                [detail],
+                PurchaseSupplierDeliveryModifySubmitModel(
+                    change_reason='调整为零',
+                    detail_list=[PurchaseSupplierDeliveryUpdateDetailModel(id=185, delivery_qty=0, remark='zero')],
+                ),
+            )
+
+        self.assertEqual(after_snapshot['details'][0]['delivery_qty'], 0)
+        self.assertEqual(after_snapshot['delivery']['delivery_qty'], 0)
 
     async def test_destination_key_keeps_external_outsource_addresses_separate(self):
         first_key = PurchaseSupplierDeliveryService._destination_key(
@@ -633,16 +705,16 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch(
-                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryService.sync_delivery_tracking',
+                'module_admin.service.purchase_supplier_delivery_modify_service.PurchaseSupplierDeliveryTrackingService.sync_delivery_tracking',
                 AsyncMock(),
             ),
             patch(
-                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryDao.get_by_id',
+                'module_admin.service.purchase_supplier_delivery_modify_service.PurchaseSupplierDeliveryDao.get_by_id',
                 AsyncMock(return_value=delivery),
             ),
         ):
             with self.assertRaises(ValueError):
-                await PurchaseSupplierDeliveryService.assert_delivery_editable(object(), 31, partner_id=88)
+                await PurchaseSupplierDeliveryModifyService.assert_delivery_editable(object(), 31, partner_id=88)
 
     async def test_update_delivery_services_updates_details_and_writes_log(self):
         db = types.SimpleNamespace(
@@ -691,39 +763,39 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch(
-                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryService.assert_delivery_editable',
+                'module_admin.service.purchase_supplier_delivery_modify_service.PurchaseSupplierDeliveryModifyService.assert_delivery_editable',
                 AsyncMock(return_value=delivery),
             ),
             patch(
-                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryDetailDao.get_list_by_delivery_id',
+                'module_admin.service.purchase_supplier_delivery_modify_service.PurchaseSupplierDeliveryDetailDao.get_list_by_delivery_id',
                 AsyncMock(side_effect=[[detail], [detail_after]]),
             ),
             patch(
-                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryService._get_delivered_quantity',
+                'module_admin.service.purchase_supplier_delivery_modify_service.PurchaseSupplierDeliveryQuantityService.get_delivered_quantity',
                 AsyncMock(return_value=0),
             ),
             patch(
-                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryDao.edit',
+                'module_admin.service.purchase_supplier_delivery_modify_service.PurchaseSupplierDeliveryDao.edit',
                 AsyncMock(),
             ) as edit_delivery,
             patch(
-                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryDetailDao.edit',
+                'module_admin.service.purchase_supplier_delivery_modify_service.PurchaseSupplierDeliveryDetailDao.edit',
                 AsyncMock(),
             ) as edit_detail,
             patch(
-                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryService.sync_delivery_tracking',
+                'module_admin.service.purchase_supplier_delivery_modify_service.PurchaseSupplierDeliveryTrackingService.sync_delivery_tracking',
                 AsyncMock(),
             ),
             patch(
-                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryDao.get_by_id',
+                'module_admin.service.purchase_supplier_delivery_modify_service.PurchaseSupplierDeliveryDao.get_by_id',
                 AsyncMock(return_value=updated_delivery),
             ),
             patch(
-                'module_admin.service.purchase_supplier_delivery_service.PurchaseSupplierDeliveryChangeLogDao.add',
+                'module_admin.service.purchase_supplier_delivery_modify_service.PurchaseSupplierDeliveryChangeLogDao.add',
                 AsyncMock(),
             ) as add_log,
         ):
-            result = await PurchaseSupplierDeliveryService.update_delivery_services(
+            result = await PurchaseSupplierDeliveryModifyService.update_delivery_services(
                 db,
                 31,
                 PurchaseSupplierDeliveryUpdateModel(
