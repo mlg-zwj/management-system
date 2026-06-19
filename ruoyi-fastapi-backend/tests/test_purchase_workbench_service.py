@@ -18,8 +18,21 @@ class _TestBase(DeclarativeBase):
     pass
 
 
+class _FakeAsyncEngine:
+    class _BeginContext:
+        async def __aenter__(self):
+            return SimpleNamespace(execute=AsyncMock())
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    def begin(self):
+        return self._BeginContext()
+
+
 config_database_stub = types.ModuleType('config.database')
 config_database_stub.Base = _TestBase
+config_database_stub.async_engine = _FakeAsyncEngine()
 sys.modules['config.database'] = config_database_stub
 
 common_util_stub = types.ModuleType('utils.common_util')
@@ -160,6 +173,31 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(marker, workbench_service)
             self.assertIn(marker, grouping_service)
 
+    def test_split_auto_route_logic_is_owned_by_auto_route_service(self):
+        workbench_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_service.py'
+        ).read_text(encoding='utf-8')
+        auto_route_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_split_auto_route_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('PurchaseSplitAutoRouteService._auto_route_confirmed_split_groups', workbench_service)
+        for marker in [
+            'class PurchaseSplitAutoRouteService:',
+            'def _load_action_service',
+            'async def _auto_route_confirmed_split_groups',
+            "payload['createOrder'] = True",
+        ]:
+            self.assertIn(marker, auto_route_service)
+
+        for marker in [
+            'from module_admin.service.procurement_agent_action_service import ProcurementAgentActionService',
+            "message='已有价格，已自动生成采购订单并派发供应商接单'",
+            "payload['autoAwardPriced'] = True",
+        ]:
+            self.assertNotIn(marker, workbench_service)
+            self.assertIn(marker, auto_route_service)
+
     def test_resolve_steel_length_uses_longest_specification_dimension_when_length_missing(self):
         result = PurchaseWorkbenchService._resolve_steel_length(
             length=None,
@@ -246,16 +284,19 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_auto_route_confirmed_split_groups_dispatches_priced_group_to_acceptance(self):
         db = SimpleNamespace()
-        with patch(
-            'module_admin.service.procurement_agent_action_service.ProcurementAgentActionService.award_supplier_acceptance',
-            AsyncMock(
+        action_service = SimpleNamespace(
+            award_supplier_acceptance=AsyncMock(
                 return_value={
                     'dispatchId': 701,
                     'orderId': 300,
                     'order': {'orders': [{'orderNo': 'PO202606120008'}]},
                 }
-            ),
-        ) as award_supplier_acceptance:
+            )
+        )
+        with patch(
+            'module_admin.service.purchase_split_auto_route_service.PurchaseSplitAutoRouteService._load_action_service',
+            return_value=action_service,
+        ):
             result = await PurchaseWorkbenchService._auto_route_confirmed_split_groups(
                 db,
                 groups=[
@@ -278,21 +319,24 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result[0].dispatch_id, 701)
         self.assertEqual(result[0].order_id, 300)
         self.assertEqual(result[0].order_no, 'PO202606120008')
-        award_payload = award_supplier_acceptance.await_args.kwargs['payload']
+        award_payload = action_service.award_supplier_acceptance.await_args.kwargs['payload']
         self.assertEqual(award_payload['supplierId'], 88)
         self.assertTrue(award_payload['createOrder'])
 
     async def test_auto_route_confirmed_split_groups_dispatches_unpriced_group_to_quote(self):
         db = SimpleNamespace()
-        with patch(
-            'module_admin.service.procurement_agent_action_service.ProcurementAgentActionService.dispatch_quote',
-            AsyncMock(
+        action_service = SimpleNamespace(
+            dispatch_quote=AsyncMock(
                 return_value={
                     'dispatchIds': [801, 802],
                     'routePreview': {'routeStatus': 'inquiry_required'},
                 }
-            ),
-        ) as dispatch_quote:
+            )
+        )
+        with patch(
+            'module_admin.service.purchase_split_auto_route_service.PurchaseSplitAutoRouteService._load_action_service',
+            return_value=action_service,
+        ):
             result = await PurchaseWorkbenchService._auto_route_confirmed_split_groups(
                 db,
                 groups=[
@@ -314,20 +358,23 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result[0].strategy, 'inquiry')
         self.assertEqual(result[0].status, 'routed')
         self.assertEqual(result[0].dispatch_ids, [801, 802])
-        dispatch_payload = dispatch_quote.await_args.kwargs['payload']
+        dispatch_payload = action_service.dispatch_quote.await_args.kwargs['payload']
         self.assertEqual(dispatch_payload['supplierIds'], [88, 89])
         self.assertTrue(dispatch_payload['autoAwardPriced'])
 
     async def test_auto_route_confirmed_split_groups_marks_blocked_quote_route(self):
         db = SimpleNamespace()
-        with patch(
-            'module_admin.service.procurement_agent_action_service.ProcurementAgentActionService.dispatch_quote',
-            AsyncMock(
+        action_service = SimpleNamespace(
+            dispatch_quote=AsyncMock(
                 return_value={
                     'blocked': True,
                     'routePreview': {'routeStatus': 'blocked'},
                 }
-            ),
+            )
+        )
+        with patch(
+            'module_admin.service.purchase_split_auto_route_service.PurchaseSplitAutoRouteService._load_action_service',
+            return_value=action_service,
         ):
             result = await PurchaseWorkbenchService._auto_route_confirmed_split_groups(
                 db,
@@ -345,14 +392,17 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_auto_route_confirmed_split_groups_marks_manual_review_quote_route(self):
         db = SimpleNamespace()
-        with patch(
-            'module_admin.service.procurement_agent_action_service.ProcurementAgentActionService.dispatch_quote',
-            AsyncMock(
+        action_service = SimpleNamespace(
+            dispatch_quote=AsyncMock(
                 return_value={
                     'manualReview': True,
                     'routePreview': {'routeStatus': 'manual_review'},
                 }
-            ),
+            )
+        )
+        with patch(
+            'module_admin.service.purchase_split_auto_route_service.PurchaseSplitAutoRouteService._load_action_service',
+            return_value=action_service,
         ):
             result = await PurchaseWorkbenchService._auto_route_confirmed_split_groups(
                 db,
