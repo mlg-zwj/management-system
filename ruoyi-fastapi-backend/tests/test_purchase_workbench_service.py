@@ -198,6 +198,44 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(marker, workbench_service)
             self.assertIn(marker, auto_route_service)
 
+    def test_split_workbench_logic_is_owned_by_split_workbench_service(self):
+        workbench_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_service.py'
+        ).read_text(encoding='utf-8')
+        split_workbench_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_split_workbench_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSplitWorkbenchService.get_split_workbench_detail_services',
+            'PurchaseSplitWorkbenchService.list_split_workbench_rows_services',
+            'PurchaseSplitWorkbenchService._load_request_detail_rows',
+            'PurchaseSplitWorkbenchService._decorate_rule_match_snapshots',
+            'PurchaseSplitWorkbenchService._build_split_workbench_row',
+        ]:
+            self.assertIn(marker, workbench_service)
+
+        for marker in [
+            'class PurchaseSplitWorkbenchService:',
+            'async def _load_request_detail_rows',
+            'async def _decorate_rule_match_snapshots',
+            'def _build_workbench_pending_detail',
+            'def _build_split_workbench_row',
+            'async def get_split_workbench_detail_services',
+            'async def list_split_workbench_rows_services',
+        ]:
+            self.assertIn(marker, split_workbench_service)
+
+        for marker in [
+            "PurchaseRequestDetail.material_mark.label('material_mark')",
+            'dao.list_rules(',
+            'PurchaseWorkbenchSplitDetailModel(',
+            'PurchaseWorkbenchSplitRowModel(',
+            'selected_matches = specific_matches if specific_matches else fallback_matches',
+        ]:
+            self.assertNotIn(marker, workbench_service)
+            self.assertIn(marker, split_workbench_service)
+
     def test_workbench_summary_logic_is_owned_by_summary_service(self):
         workbench_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_service.py'
