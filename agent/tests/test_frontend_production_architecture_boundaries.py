@@ -169,3 +169,50 @@ def test_production_mold_zip_progress_is_owned_by_production_module() -> None:
         "export function ProductionMoldZipImportCard(",
     ]:
         assert marker in module
+
+
+def test_session_conversation_inline_cards_are_split_from_shell() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    inline_cards = (
+        FRONTEND_SRC / "components" / "SessionConversationInlineCards.tsx"
+    ).read_text(encoding="utf-8")
+    timeline = (
+        FRONTEND_SRC / "components" / "SessionConversationTimeline.tsx"
+    ).read_text(encoding="utf-8")
+    types = (
+        FRONTEND_SRC / "components" / "sessionConversationTypes.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/components/SessionConversationInlineCards" in session_conversation
+    assert "@/components/sessionConversationTypes" in session_conversation
+    assert "@/components/sessionConversationTypes" in timeline
+    assert "@/components/SessionConversation" not in timeline
+    for marker in [
+        "export type ChatMessage =",
+        "export type WorkflowToast =",
+    ]:
+        assert marker not in session_conversation
+        assert marker in types
+    for marker in [
+        "function renderMoldZipProgressCard(",
+        "function renderWorkOrderGenerationPanel(",
+        "function renderGeneratedWorkOrderCard(",
+        "className=\"procurement-toast\"",
+        "<ProductionMoldZipImportCard",
+        "<ProductionWorkOrderGenerationCard",
+        "<GeneratedWorkOrdersCard",
+    ]:
+        assert marker not in session_conversation
+    for marker in [
+        "export function SessionConversationWorkflowToast(",
+        "export function MoldZipProgressTimelineCard(",
+        "export function WorkOrderGenerationTimelineCard(",
+        "export function GeneratedWorkOrderTimelineCard(",
+        "className=\"procurement-toast\"",
+        "<ProductionMoldZipImportCard",
+        "<ProductionWorkOrderGenerationCard",
+        "<GeneratedWorkOrdersCard",
+    ]:
+        assert marker in inline_cards

@@ -6,7 +6,6 @@
  */
 
 import {
-  Fragment,
   useCallback,
   FormEvent,
   useEffect,
@@ -18,10 +17,7 @@ import {
 } from "react";
 import { useRouter } from "next/navigation";
 import {
-  AlertTriangle,
   ArrowUp,
-  Bot,
-  Check,
   Loader2,
   Paperclip,
   X,
@@ -31,7 +27,6 @@ import {
   type InteractionSubmission,
   type InteractionState,
   type MessageWidget,
-  type MessageMetrics,
   type UIAction,
 } from "@/components/AiRichMessage";
 import { procurementPageContext } from "@/modules/procurement/conversationIntent";
@@ -128,7 +123,7 @@ import {
   normalizeCostSheetPreview,
   type CostSheetPreview,
 } from "@/modules/production/costSheet/CostSheetPreview";
-import { ProductionMoldZipImportCard, isMoldZipImportFinished } from "@/modules/production/moldZip/MoldZipImportProgress";
+import { isMoldZipImportFinished } from "@/modules/production/moldZip/MoldZipImportProgress";
 import { useProductionMoldZipImport } from "@/modules/production/session/useProductionMoldZipImport";
 import {
   PRODUCTION_UPLOAD_TYPES,
@@ -138,8 +133,6 @@ import {
   type ProductionUploadType,
 } from "@/modules/production/upload/productionUploadTypes";
 import {
-  GeneratedWorkOrdersCard,
-  ProductionWorkOrderGenerationCard,
   workOrderGenerateCount,
   workOrderNumbersFromResult,
 } from "@/modules/production/workOrders/WorkOrderGenerationCards";
@@ -163,11 +156,18 @@ import {
   resolveSessionConversationSubmitRoute,
 } from "@/components/sessionConversationInputRouter";
 import {
+  GeneratedWorkOrderTimelineCard,
+  MoldZipProgressTimelineCard,
+  SessionConversationWorkflowToast,
+  WorkOrderGenerationTimelineCard,
+} from "@/components/SessionConversationInlineCards";
+import {
   agentNotificationMessageId,
   notificationToUiActions,
   persistAgentNotificationMessage,
 } from "@/components/sessionConversationNotifications";
 import { SessionConversationTimeline } from "@/components/SessionConversationTimeline";
+import type { ChatMessage, WorkflowToast } from "@/components/sessionConversationTypes";
 import {
   CONVERSATION_FOCUS_ACTION,
   DESIGN_UPLOAD_SHEET_TYPES,
@@ -225,27 +225,6 @@ import {
   roleWorkbenchForRole,
 } from "@/lib/roleProfiles";
 import { useSessionStore, type PendingSessionLaunch } from "@/stores/session";
-
-export type ChatMessage = {
-  id: string;
-  seq?: number;
-  role: "assistant" | "user";
-  content: string;
-  meta?: string;
-  streaming?: boolean;
-  reasoningContent?: string;
-  metrics?: MessageMetrics;
-  uiActions?: UIAction[];
-  widgets?: MessageWidget[];
-  interaction?: InteractionRequest;
-};
-
-type WorkflowToast = {
-  id: string;
-  title: string;
-  step: string;
-  content: string;
-};
 
 export function SessionConversation({
   sessionId,
@@ -1103,60 +1082,6 @@ export function SessionConversation({
     if (/(选择|处理|供应商|接受|忽略|复核)/.test(cleanContent)) {
       openEmbeddedOutsourceChoiceCard(values);
     }
-  }
-
-  function renderMoldZipProgressCard(key = "mold-zip-progress-card") {
-    if (!moldZipProgress) {
-      return null;
-    }
-    return (
-      <article className="message-row" data-role="assistant" key={key}>
-        <div className="message-avatar" data-role="assistant">
-          <Bot size={17} />
-        </div>
-        <div className="message-bubble" data-role="assistant">
-          <ProductionMoldZipImportCard displayPercent={moldZipDisplayPercent} progress={moldZipProgress} />
-        </div>
-      </article>
-    );
-  }
-
-  function renderWorkOrderGenerationPanel(key = "work-order-generation-card") {
-    if (!workOrderGenerationPanel.visible || workOrderGenerationPanel.mode !== "inline") {
-      return null;
-    }
-    return (
-      <article className="message-row" data-role="assistant" key={key}>
-        <div className="message-avatar" data-role="assistant">
-          <Bot size={17} />
-        </div>
-        <div className="message-bubble" data-role="assistant">
-          <ProductionWorkOrderGenerationCard
-            state={workOrderGenerationPanel}
-            onRefresh={refreshProductionWorkOrderGenerationPanel}
-            onSubmit={submitProductionWorkOrderGeneration}
-            onToggle={toggleProductionWorkOrderCandidate}
-            onToggleAll={toggleAllProductionWorkOrderCandidates}
-          />
-        </div>
-      </article>
-    );
-  }
-
-  function renderGeneratedWorkOrderCard(key = "generated-work-orders-card") {
-    if (!generatedWorkOrderCard.visible) {
-      return null;
-    }
-    return (
-      <article className="message-row" data-role="assistant" key={key}>
-        <div className="message-avatar" data-role="assistant">
-          <Bot size={17} />
-        </div>
-        <div className="message-bubble" data-role="assistant">
-          <GeneratedWorkOrdersCard state={generatedWorkOrderCard} />
-        </div>
-      </article>
-    );
   }
 
   function showWorkflowToast(title: string, step: string, content: string) {
@@ -2112,18 +2037,7 @@ export function SessionConversation({
 
   return (
     <section className={todoOnly ? "chat-window todo-only" : "chat-window"}>
-      {workflowToast ? (
-        <div aria-live="polite" className="procurement-toast" role="status">
-          <span className="procurement-toast-icon">
-            <Check size={16} />
-          </span>
-          <div>
-            <strong>{workflowToast.title}</strong>
-            <span className="procurement-toast-step">{workflowToast.step}</span>
-            <span>{workflowToast.content}</span>
-          </div>
-        </div>
-      ) : null}
+      <SessionConversationWorkflowToast toast={workflowToast} />
       <div className="message-stream" ref={messageStreamRef}>
         {showRoleSessionContext ? (
           <section className="role-session-context" data-layout={roleWorkbench.layout}>
@@ -2195,9 +2109,22 @@ export function SessionConversation({
           workOrderGenerationAnchorKey={workOrderGenerationAnchorKey}
           workOrderGenerationPanel={workOrderGenerationPanel}
         />
-        {renderMoldZipProgressCard()}
-        {!workOrderGenerationAnchorKey ? renderWorkOrderGenerationPanel() : null}
-        {!generatedWorkOrderAnchorKey ? renderGeneratedWorkOrderCard() : null}
+        <MoldZipProgressTimelineCard
+          displayPercent={moldZipDisplayPercent}
+          progress={moldZipProgress}
+        />
+        {!workOrderGenerationAnchorKey ? (
+          <WorkOrderGenerationTimelineCard
+            state={workOrderGenerationPanel}
+            onRefresh={refreshProductionWorkOrderGenerationPanel}
+            onSubmit={submitProductionWorkOrderGeneration}
+            onToggle={toggleProductionWorkOrderCandidate}
+            onToggleAll={toggleAllProductionWorkOrderCandidates}
+          />
+        ) : null}
+        {!generatedWorkOrderAnchorKey ? (
+          <GeneratedWorkOrderTimelineCard state={generatedWorkOrderCard} />
+        ) : null}
 
         <ProcurementReceiveSiteConversationPanel
           appendAssistantMessage={appendLocalAssistantMessage}

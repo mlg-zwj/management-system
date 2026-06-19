@@ -8,7 +8,7 @@ import {
   type InteractionSubmission,
   type UIAction,
 } from "@/components/AiRichMessage";
-import type { ChatMessage } from "@/components/SessionConversation";
+import type { ChatMessage } from "@/components/sessionConversationTypes";
 import {
   CostSheetPreviewCard,
   costSheetPreviewForMessage,
