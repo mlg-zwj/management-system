@@ -6201,9 +6201,17 @@ def test_agent_service_supplier_followup_notifications_use_handler() -> None:
         / "handlers"
         / "supplier_followup_notifications.py"
     ).read_text(encoding="utf-8")
+    payloads = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "supplier_followup_notification_payloads.py"
+    ).read_text(encoding="utf-8")
 
     assert "supplier_followup_notifications" in service
     assert "supplier_followup_notifications.notify_supplier_followup_request(" in service
+    assert "supplier_followup_notification_payloads" in handler
     assert "await self.session_state.ensure_supplier_order_followup_session(" not in service
     assert "workflow.supplier.order_followup_session.updated" not in service
     assert "workflow.supplier.followup_requested" not in service
@@ -6212,9 +6220,25 @@ def test_agent_service_supplier_followup_notifications_use_handler() -> None:
         "async def supplier_followup_residents(",
         "async def notify_supplier_resident_followup(",
         "async def update_order_followup_session(",
-        "def followup_message_record(",
     ]:
         assert marker in handler
+    for marker in [
+        "def followup_order_supplier_id(",
+        "def followup_message_record(",
+        "def has_followup_message(",
+        "def resident_followup_projection(",
+        "def order_followup_projection(",
+        "def first_text(",
+        "def list_dicts(",
+        '"supplier_orders": next_orders[:50]',
+        '"supplier_order_sessions": next_linked_sessions[:50]',
+        '"messages": next_messages[-80:]',
+        '"messages": next_messages[-100:]',
+    ]:
+        assert marker not in handler
+        assert marker in payloads
+    assert "backend.app.services.session_state" not in payloads
+    assert "role_state_payload" not in payloads
 
 
 def test_supplier_order_session_state_contract_is_owned_by_procurement_adapter() -> None:

@@ -5,9 +5,12 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from backend.app.agent.role_profiles import role_state_payload
+from backend.app.modules.procurement.adapters import (
+    supplier_followup_notification_payloads,
+)
 from backend.app.modules.procurement.adapters.supplier_resident_presentation import (
     supplier_resident_presentation,
 )
@@ -26,16 +29,10 @@ async def notify_supplier_followup_request(
     get_supplier_order_by_id: GetSupplierOrderById,
     publish: PublishEvent,
 ) -> None:
-    order_supplier_id = first_text(
-        action_payload,
-        (
-            "agentOrderSupplierId",
-            "agent_order_supplier_id",
-            "projectionOrderSupplierId",
-            "projection_order_supplier_id",
-            "orderSupplierId",
-            "order_supplier_id",
-        ),
+    order_supplier_id = (
+        supplier_followup_notification_payloads.followup_order_supplier_id(
+            action_payload,
+        )
     )
     if not order_supplier_id:
         return
@@ -148,47 +145,33 @@ async def notify_supplier_resident_followup(
             publish=publish,
         )
 
-    assignment_id = str(assignment.get("id") or "")
-    current_orders = list_dicts(state.get("supplier_orders"))
-    next_orders = [
-        item for item in current_orders if str(item.get("id") or "") != assignment_id
-    ]
-    next_orders.insert(0, assignment)
-
-    current_messages = list_dicts(state.get("messages"))
-    already_recorded = bool(
-        idempotency_key
-        and any(
-            str(item.get("followupIdempotencyKey") or "") == idempotency_key
-            for item in current_messages
-        )
+    current_messages = supplier_followup_notification_payloads.list_dicts(
+        state.get("messages"),
     )
-    message = followup_message_record(
-        assignment_id=assignment_id,
+    already_recorded = supplier_followup_notification_payloads.has_followup_message(
+        current_messages,
+        idempotency_key,
+    )
+    message = supplier_followup_notification_payloads.followup_message_record(
+        assignment_id=str(assignment.get("id") or ""),
         action_payload=action_payload,
         idempotency_key=idempotency_key,
         content=content,
         event_at=event_at,
     )
-    next_messages = current_messages if already_recorded else [*current_messages, message]
-    current_linked_sessions = list_dicts(state.get("supplier_order_sessions"))
-    next_linked_sessions = current_linked_sessions
-    if order_session_summary is not None:
-        next_linked_sessions = [
-            item
-            for item in current_linked_sessions
-            if str(item.get("sessionId") or "") != str(order_session_summary.get("sessionId") or "")
-        ]
-        next_linked_sessions.insert(0, order_session_summary)
+    projection = supplier_followup_notification_payloads.resident_followup_projection(
+        state=state,
+        assignment=assignment,
+        message=message,
+        already_recorded=already_recorded,
+        order_session_summary=order_session_summary,
+    )
     updated = await session_state.patch_state(
         str(resident.id),
         {
             "status": "supplier_resident_active",
             **role_state_payload("supplier"),
-            "supplier_orders": next_orders[:50],
-            "supplier_order_sessions": next_linked_sessions[:50],
-            "messages": next_messages[-80:],
-            "unread": True,
+            **projection,
         },
     )
     if not already_recorded:
@@ -235,33 +218,29 @@ async def update_order_followup_session(
     publish: PublishEvent,
 ) -> tuple[dict[str, Any], bool]:
     order_state = dict(order_session.state or {})
-    order_messages = list_dicts(order_state.get("messages"))
-    order_already_recorded = bool(
-        idempotency_key
-        and any(
-            str(item.get("followupIdempotencyKey") or "") == idempotency_key
-            for item in order_messages
-        )
+    order_messages = supplier_followup_notification_payloads.list_dicts(
+        order_state.get("messages"),
     )
-    order_message = followup_message_record(
+    order_already_recorded = supplier_followup_notification_payloads.has_followup_message(
+        order_messages,
+        idempotency_key,
+    )
+    order_message = supplier_followup_notification_payloads.followup_message_record(
         assignment_id=str(assignment.get("id") or ""),
         action_payload=action_payload,
         idempotency_key=idempotency_key,
         content=content,
         event_at=event_at,
     )
-    next_order_messages = (
-        order_messages if order_already_recorded else [*order_messages, order_message]
+    projection = supplier_followup_notification_payloads.order_followup_projection(
+        state=order_state,
+        assignment=assignment,
+        message=order_message,
+        already_recorded=order_already_recorded,
     )
     updated_order_session = await session_state.patch_state(
         str(order_session.id),
-        {
-            "status": "supplier_order_followup_active",
-            "supplier_order": assignment,
-            "supplierOrder": assignment,
-            "messages": next_order_messages[-100:],
-            "unread": True,
-        },
+        projection,
     )
     summary = supplier_resident_presentation.order_followup_session_summary(
         session_id=updated_order_session.id,
@@ -277,38 +256,3 @@ async def update_order_followup_session(
             payload=order_message,
         )
     return summary, not order_already_recorded
-
-
-def followup_message_record(
-    *,
-    assignment_id: str,
-    action_payload: dict[str, Any],
-    idempotency_key: str,
-    content: str,
-    event_at: str,
-) -> dict[str, Any]:
-    return {
-        "id": str(uuid4()),
-        "role": "assistant",
-        "content": content,
-        "supplierOrderId": assignment_id,
-        "followupIdempotencyKey": idempotency_key or None,
-        "followupRequest": action_payload,
-        "created_at": event_at,
-    }
-
-
-def first_text(source: dict[str, Any], keys: tuple[str, ...]) -> str | None:
-    for key in keys:
-        value = source.get(key)
-        if value not in (None, ""):
-            text = str(value).strip()
-            if text:
-                return text
-    return None
-
-
-def list_dicts(value: Any) -> list[dict[str, Any]]:
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, dict)]

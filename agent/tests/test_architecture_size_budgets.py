@@ -95,6 +95,8 @@ def test_controlled_big_files_do_not_exceed_current_growth_budget() -> None:
         "agent/backend/app/modules/procurement/adapters/design_import_presentation.py": 125,
         "agent/backend/app/modules/procurement/core/external_order_assignment_plan.py": 55,
         "agent/backend/app/modules/procurement/core/external_order_state_plan.py": 55,
+        "agent/backend/app/modules/procurement/handlers/supplier_followup_notifications.py": 270,
+        "agent/backend/app/modules/procurement/adapters/supplier_followup_notification_payloads.py": 130,
         "agent/backend/app/modules/procurement/handlers/supplier_order_lifecycle.py": 280,
         "agent/backend/app/modules/procurement/handlers/supplier_order_backend_decision_lifecycle.py": 240,
         "agent/backend/app/modules/procurement/handlers/supplier_order_shipment_lifecycle.py": 110,
