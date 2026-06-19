@@ -17,6 +17,12 @@ def test_production_work_order_generation_is_owned_by_production_module() -> Non
         / "workOrders"
         / "WorkOrderGenerationCards.tsx"
     ).read_text(encoding="utf-8")
+    inline_cards = (
+        FRONTEND_SRC / "components" / "SessionConversationInlineCards.tsx"
+    ).read_text(encoding="utf-8")
+    timeline_model = (
+        FRONTEND_SRC / "components" / "sessionConversationTimelineModel.ts"
+    ).read_text(encoding="utf-8")
     intent_module = (
         FRONTEND_SRC
         / "modules"
@@ -25,7 +31,7 @@ def test_production_work_order_generation_is_owned_by_production_module() -> Non
         / "workOrderGenerationIntent.ts"
     ).read_text(encoding="utf-8")
 
-    assert "@/modules/production/workOrders/WorkOrderGenerationCards" in session_conversation
+    assert "@/modules/production/workOrders/WorkOrderGenerationCards" in inline_cards + timeline_model
     for marker in [
         "type WorkOrderCandidateRow =",
         "type WorkOrderGenerationPanelState =",
@@ -143,8 +149,14 @@ def test_production_mold_zip_progress_is_owned_by_production_module() -> None:
         / "moldZip"
         / "MoldZipImportProgress.tsx"
     ).read_text(encoding="utf-8")
+    inline_cards = (
+        FRONTEND_SRC / "components" / "SessionConversationInlineCards.tsx"
+    ).read_text(encoding="utf-8")
+    timeline_model = (
+        FRONTEND_SRC / "components" / "sessionConversationTimelineModel.ts"
+    ).read_text(encoding="utf-8")
 
-    assert "@/modules/production/moldZip/MoldZipImportProgress" in session_conversation
+    assert "@/modules/production/moldZip/MoldZipImportProgress" in inline_cards + timeline_model
     for marker in [
         "type MoldZipProgress =",
         "const MOLD_ZIP_PRE_FIRST_PART_STAGE_PERCENT",

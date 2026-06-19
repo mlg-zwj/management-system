@@ -140,6 +140,37 @@ def test_session_conversation_chrome_is_split_from_shell() -> None:
         assert marker in chrome
 
 
+def test_session_conversation_timeline_model_owns_scroll_and_anchor_keys() -> None:
+    conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8",
+    )
+    model = (FRONTEND_ROOT / "components" / "sessionConversationTimelineModel.ts").read_text(
+        encoding="utf-8",
+    )
+
+    assert "@/components/sessionConversationTimelineModel" in conversation
+    for marker in (
+        "sessionConversationMoldZipAnchorKey(",
+        "sessionConversationWorkOrderGenerationAnchorKey(",
+        "sessionConversationGeneratedWorkOrderAnchorKey(",
+        "sessionConversationScrollKey(",
+    ):
+        assert marker in conversation
+        assert f"export function {marker}" in model
+    for marker in (
+        "isMoldZipImportFinished",
+        "workOrderGenerateCount",
+        "workOrderNumbersFromResult",
+        "可下工单零件",
+        "已下达生产工单",
+        "currentPartNo",
+        "selectedPartIds.join",
+        "preview.fileName",
+    ):
+        assert marker not in conversation
+        assert marker in model
+
+
 def test_procurement_session_event_projection_is_shared_by_todo_and_session_pages() -> None:
     todo_page = (FRONTEND_ROOT / "app" / "todo" / "page.tsx").read_text(encoding="utf-8")
     session_page = (

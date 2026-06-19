@@ -118,16 +118,11 @@ import {
   normalizeCostSheetPreview,
   type CostSheetPreview,
 } from "@/modules/production/costSheet/CostSheetPreview";
-import { isMoldZipImportFinished } from "@/modules/production/moldZip/MoldZipImportProgress";
 import { useProductionMoldZipImport } from "@/modules/production/session/useProductionMoldZipImport";
 import {
   productionUploadValidationMessage,
   type ProductionUploadType,
 } from "@/modules/production/upload/productionUploadTypes";
-import {
-  workOrderGenerateCount,
-  workOrderNumbersFromResult,
-} from "@/modules/production/workOrders/WorkOrderGenerationCards";
 import { useProductionWorkOrderGeneration } from "@/modules/production/workOrders/useProductionWorkOrderGeneration";
 import { buildEventMessages } from "@/modules/platform/conversation/eventMessages";
 import { interactionIdentity, submitConversationInteraction } from "@/modules/platform/conversation/interactionRouter";
@@ -161,6 +156,12 @@ import {
   persistAgentNotificationMessage,
 } from "@/components/sessionConversationNotifications";
 import { SessionConversationTimeline } from "@/components/SessionConversationTimeline";
+import {
+  sessionConversationGeneratedWorkOrderAnchorKey,
+  sessionConversationMoldZipAnchorKey,
+  sessionConversationScrollKey,
+  sessionConversationWorkOrderGenerationAnchorKey,
+} from "@/components/sessionConversationTimelineModel";
 import type { ChatMessage, WorkflowToast } from "@/components/sessionConversationTypes";
 import {
   CONVERSATION_FOCUS_ACTION,
@@ -584,108 +585,25 @@ export function SessionConversation({
     return null;
   }, [visibleTimelineItems]);
   const moldZipCardAnchorKey = useMemo(() => {
-    if (!moldZipProgress || !isMoldZipImportFinished(moldZipProgress.status)) {
-      return null;
-    }
-    let anchorKey: string | null = null;
-    for (const item of timelineItems) {
-      if (item.kind === "message" && item.message.role === "assistant" && item.message.meta === "模具ZIP导入") {
-        anchorKey = item.key;
-      }
-    }
-    return anchorKey;
+    return sessionConversationMoldZipAnchorKey({ moldZipProgress, timelineItems });
   }, [moldZipProgress, timelineItems]);
   const workOrderGenerationAnchorKey = useMemo(() => {
-    if (!workOrderGenerationPanel.visible) {
-      return null;
-    }
-    const explicitKey = workOrderGenerationPanel.anchorMessageId
-      ? `message:${workOrderGenerationPanel.anchorMessageId}`
-      : null;
-    if (explicitKey && timelineItems.some((item) => item.key === explicitKey)) {
-      return explicitKey;
-    }
-    let fallbackKey: string | null = null;
-    for (const item of timelineItems) {
-      if (
-        item.kind === "message" &&
-        item.message.role === "assistant" &&
-        item.message.meta === "生产工单" &&
-        /(可下工单零件|下方卡片展示|批量下达)/.test(item.message.content)
-      ) {
-        fallbackKey = item.key;
-      }
-    }
-    return fallbackKey;
+    return sessionConversationWorkOrderGenerationAnchorKey({ timelineItems, workOrderGenerationPanel });
   }, [timelineItems, workOrderGenerationPanel.anchorMessageId, workOrderGenerationPanel.visible]);
   const generatedWorkOrderAnchorKey = useMemo(() => {
-    if (!generatedWorkOrderCard.visible) {
-      return null;
-    }
-    const explicitKey = generatedWorkOrderCard.anchorMessageId
-      ? `message:${generatedWorkOrderCard.anchorMessageId}`
-      : null;
-    if (explicitKey && timelineItems.some((item) => item.key === explicitKey)) {
-      return explicitKey;
-    }
-    let fallbackKey: string | null = null;
-    for (const item of timelineItems) {
-      if (
-        item.kind === "message" &&
-        item.message.role === "assistant" &&
-        item.message.meta === "生产工单" &&
-        /(已下达生产工单|本次工单|下方卡片)/.test(item.message.content)
-      ) {
-        fallbackKey = item.key;
-      }
-    }
-    return fallbackKey;
+    return sessionConversationGeneratedWorkOrderAnchorKey({ generatedWorkOrderCard, timelineItems });
   }, [generatedWorkOrderCard.anchorMessageId, generatedWorkOrderCard.visible, timelineItems]);
   const messagesScrollKey = useMemo(() => {
-    const messageKey = messages
-      .map(
-        (message) =>
-          `${message.id}:${message.content.length}:${message.reasoningContent?.length ?? 0}:${
-            message.widgets?.length ?? 0
-          }:${
-            message.streaming ? "1" : "0"
-          }`,
-      )
-      .join("|");
-    const orderKey = supplierOrderSession
-      ? supplierOrderSession.id
-      : supplierOrderTimelineItems.map((item) => `${item.id}:${item.order.status}:${item.seq}`).join("|");
-    const buyerQuoteKey = buyerQuoteTimelineItems
-      .map((item) => `${item.id}:${item.notification.status ?? ""}:${item.seq}`)
-      .join("|");
-    const moldZipKey = moldZipProgress
-      ? `${moldZipProgress.taskId ?? ""}:${moldZipProgress.status}:${moldZipProgress.currentStage ?? ""}:${
-          moldZipProgress.currentPartNo ?? ""
-        }:${moldZipProgress.processedPartCount}:${moldZipProgress.successPartCount}:${
-          moldZipProgress.failedPartCount
-        }:${moldZipProgress.errorSummary ?? ""}`
-      : "";
-    const workOrderKey = workOrderGenerationPanel.visible
-      ? `${workOrderGenerationPanel.loading ? "1" : "0"}:${workOrderGenerationPanel.submitting ? "1" : "0"}:${
-          workOrderGenerationPanel.candidates.length
-        }:${workOrderGenerationPanel.selectedPartIds.join(",")}:${workOrderGenerationPanel.error ?? ""}:${
-          workOrderGenerationPanel.result ? "result" : ""
-        }`
-      : "";
-    const generatedWorkOrderKey = generatedWorkOrderCard.visible
-      ? `${workOrderGenerateCount(
-          generatedWorkOrderCard.result,
-          "generatedWorkOrderCount",
-          "generated_work_order_count",
-        )}:${workOrderNumbersFromResult(generatedWorkOrderCard.result).join(",")}`
-      : "";
-    const costSheetKey = Object.keys(costSheetPreviewsByMessageId)
-      .map((key) => {
-        const preview = costSheetPreviewsByMessageId[key];
-        return `${key}:${preview.fileName}:${preview.sheets.length}`;
-      })
-      .join("|");
-    return `${messageKey}::${orderKey}::${buyerQuoteKey}::${moldZipKey}::${workOrderKey}::${generatedWorkOrderKey}::${costSheetKey}`;
+    return sessionConversationScrollKey({
+      buyerQuoteTimelineItems,
+      costSheetPreviewsByMessageId,
+      generatedWorkOrderCard,
+      messages,
+      moldZipProgress,
+      supplierOrderSession,
+      supplierOrderTimelineItems,
+      workOrderGenerationPanel,
+    });
   }, [
     buyerQuoteTimelineItems,
     costSheetPreviewsByMessageId,
