@@ -84,6 +84,8 @@ def test_controlled_big_files_do_not_exceed_current_growth_budget() -> None:
         "agent/backend/app/modules/procurement/adapters/approval_payloads.py": 270,
         "agent/backend/app/modules/procurement/adapters/conversation_workflow.py": 225,
         "agent/backend/app/modules/procurement/handlers/conversation_workflow_edges.py": 75,
+        "agent/backend/app/modules/procurement/handlers/conversation_workflow_runtime.py": 470,
+        "agent/backend/app/modules/procurement/handlers/conversation_workflow_local_order.py": 110,
         "agent/backend/app/modules/procurement/handlers/design_import.py": 330,
         "agent/backend/app/modules/procurement/adapters/external_order_inputs.py": 215,
         "agent/backend/app/modules/procurement/adapters/external_order_payloads.py": 40,

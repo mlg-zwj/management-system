@@ -6749,6 +6749,13 @@ def test_agent_service_procurement_conversation_workflow_runtime_uses_handler() 
         / "handlers"
         / "conversation_workflow_runtime.py"
     ).read_text(encoding="utf-8")
+    local_order = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "conversation_workflow_local_order.py"
+    ).read_text(encoding="utf-8")
     edges = (
         BACKEND_APP
         / "modules"
@@ -6779,8 +6786,20 @@ def test_agent_service_procurement_conversation_workflow_runtime_uses_handler() 
     ]:
         assert marker not in service
         assert marker in handler
+    assert (
+        "conversation_workflow_local_order import (\n    try_publish_local_purchase_order,"
+        in handler
+    )
+    for marker in [
+        "async def try_publish_local_purchase_order(",
+        "workflow.procurement.purchase_order_published",
+    ]:
+        assert marker not in service
+        assert marker not in handler
+        assert marker in local_order
+    assert "notify_supplier_resident_sessions(" not in handler
+    assert "notify_supplier_resident_sessions(" in local_order
     for service_marker, handler_marker in [
-        ("async def _try_publish_local_purchase_order(", "async def try_publish_local_purchase_order("),
         ("async def _pause_for_receive_site(", "async def pause_for_receive_site("),
         (
             "async def _pause_for_supplier_confirmation(",
@@ -6799,6 +6818,7 @@ def test_agent_service_procurement_conversation_workflow_runtime_uses_handler() 
     ]:
         assert forbidden not in service
         assert forbidden not in handler
+        assert forbidden not in local_order
     for forbidden in [
         "ProcurementSupplierInquiryService(",
         "httpx.AsyncClient",
