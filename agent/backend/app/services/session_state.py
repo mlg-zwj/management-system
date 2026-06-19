@@ -19,6 +19,10 @@ from backend.app.core.logging import make_logger
 from backend.app.db.models import AgentSession, User
 from backend.app.erp_identity import ROLE_RESIDENT_ALIASES
 from backend.app.errors import SessionNotFoundError
+from backend.app.modules.procurement.adapters.order_session_state import (
+    buyer_supplier_order_session_spec,
+    supplier_order_followup_session_spec,
+)
 
 logger = make_logger("agent")
 UTC = timezone.utc
@@ -362,47 +366,7 @@ class SessionStateService:
     ) -> SessionSnapshot:
         """Return the buyer-side conversation bound to one supplier order."""
 
-        order_supplier_id = _first_text(assignment, ("id", "orderSupplierId"))
-        purchase_order = assignment.get("order") if isinstance(assignment.get("order"), dict) else {}
-        payload = assignment.get("payload") if isinstance(assignment.get("payload"), dict) else {}
-        purchase_order_id = (
-            _first_text(purchase_order, ("id", "purchaseOrderId"))
-            or _first_text(assignment, ("purchaseOrderId",))
-        )
-        if not order_supplier_id or not purchase_order_id:
-            raise ValueError("供应商订单缺少会话绑定 ID。")
-
-        order_no = (
-            _first_text(payload, ("orderNo", "purchaseOrderNo"))
-            or _first_text(purchase_order, ("orderNo", "purchaseOrderNo"))
-            or "当前订单"
-        )
-        request_no = (
-            _first_text(payload, ("requestNo", "purchaseRequestNo"))
-            or _first_text(purchase_order, ("requestNo", "purchaseRequestNo"))
-        )
-        supplier_code = _first_text(assignment, ("supplierCode",))
-        supplier_name = _first_text(assignment, ("supplierName",)) or "供应商"
-        title = f"{supplier_name} · {order_no} 跟单"
-        base_state = {
-            "status": "buyer_supplier_order_active",
-            "sessionKind": "buyer_supplier_order",
-            "roleResidentKey": "purchase_user",
-            "roleResidentLabel": "采购人员",
-            "roleResidentTitle": "采购人员常驻会话",
-            "roleContextKey": "purchase_user",
-            "roleContextLabel": "采购人员",
-            "roleContextTitle": "供应商订单跟单",
-            "orderSupplierId": order_supplier_id,
-            "purchaseOrderId": purchase_order_id,
-            "orderNo": order_no,
-            "requestNo": request_no,
-            "supplierCode": supplier_code,
-            "supplierName": supplier_name,
-            "supplier_order": assignment,
-            "supplierOrder": assignment,
-            **(extra_state or {}),
-        }
+        spec = buyer_supplier_order_session_spec(assignment, extra_state=extra_state)
 
         async with self._session_factory() as session:
             result = await session.execute(
@@ -415,17 +379,17 @@ class SessionStateService:
                 if self._is_deleted_state(state):
                     continue
                 if (
-                    state.get("sessionKind") == "buyer_supplier_order"
-                    and str(state.get("orderSupplierId") or "") == order_supplier_id
+                    state.get("sessionKind") == spec.session_kind
+                    and str(state.get("orderSupplierId") or "") == spec.order_supplier_id
                 ):
                     next_state = {
                         **state,
-                        **base_state,
+                        **spec.base_state,
                         "messages": state.get("messages", []),
                     }
-                    changed = row.title != title or next_state != state
+                    changed = row.title != spec.title or next_state != state
                     if changed:
-                        row.title = title
+                        row.title = spec.title
                         row.state = next_state
                         await session.commit()
                         await session.refresh(row)
@@ -436,9 +400,9 @@ class SessionStateService:
             row = AgentSession(
                 id=uuid4(),
                 user_id=user_id,
-                title=title,
+                title=spec.title,
                 state={
-                    **base_state,
+                    **spec.base_state,
                     "messages": [],
                 },
             )
@@ -452,7 +416,7 @@ class SessionStateService:
             "buyer_supplier_order_session_ensured",
             session_id=str(row.id),
             user_id=str(user_id),
-            order_supplier_id=order_supplier_id,
+            order_supplier_id=spec.order_supplier_id,
         )
         return snapshot
 
@@ -465,49 +429,7 @@ class SessionStateService:
     ) -> SessionSnapshot:
         """Return the supplier-side conversation bound to one order follow-up."""
 
-        order_supplier_id = _first_text(assignment, ("id", "orderSupplierId"))
-        purchase_order = assignment.get("order") if isinstance(assignment.get("order"), dict) else {}
-        payload = assignment.get("payload") if isinstance(assignment.get("payload"), dict) else {}
-        purchase_order_id = (
-            _first_text(purchase_order, ("id", "purchaseOrderId"))
-            or _first_text(assignment, ("purchaseOrderId",))
-        )
-        if not order_supplier_id or not purchase_order_id:
-            raise ValueError("供应商订单缺少跟单会话绑定 ID。")
-
-        order_no = (
-            _first_text(payload, ("orderNo", "purchaseOrderNo"))
-            or _first_text(purchase_order, ("orderNo", "purchaseOrderNo"))
-            or "当前订单"
-        )
-        request_no = (
-            _first_text(payload, ("requestNo", "purchaseRequestNo"))
-            or _first_text(purchase_order, ("requestNo", "purchaseRequestNo"))
-        )
-        supplier_code = _first_text(assignment, ("supplierCode",))
-        supplier_name = _first_text(assignment, ("supplierName",)) or "供应商"
-        supplier_partner_id = (
-            _first_text(assignment, ("supplierExternalId", "externalSupplierId", "partnerId"))
-            or _first_text(payload, ("supplierExternalId", "externalSupplierId", "partnerId"))
-        )
-        title = f"采购跟单 · {order_no}"
-        base_state = {
-            "status": "supplier_order_followup_active",
-            "sessionKind": "supplier_order_followup",
-            "roleContextKey": "supplier",
-            "roleContextLabel": "供应商",
-            "roleContextTitle": "供应商订单跟单",
-            "orderSupplierId": order_supplier_id,
-            "purchaseOrderId": purchase_order_id,
-            "orderNo": order_no,
-            "requestNo": request_no,
-            "supplierCode": supplier_code,
-            "supplierName": supplier_name,
-            "supplierOrder": assignment,
-            **(extra_state or {}),
-        }
-        if supplier_partner_id:
-            base_state["erpPartnerId"] = supplier_partner_id
+        spec = supplier_order_followup_session_spec(assignment, extra_state=extra_state)
 
         async with self._session_factory() as session:
             result = await session.execute(
@@ -520,17 +442,17 @@ class SessionStateService:
                 if self._is_deleted_state(state):
                     continue
                 if (
-                    state.get("sessionKind") == "supplier_order_followup"
-                    and str(state.get("orderSupplierId") or "") == order_supplier_id
+                    state.get("sessionKind") == spec.session_kind
+                    and str(state.get("orderSupplierId") or "") == spec.order_supplier_id
                 ):
                     next_state = {
                         **state,
-                        **base_state,
+                        **spec.base_state,
                         "messages": state.get("messages", []),
                     }
-                    changed = row.title != title or next_state != state
+                    changed = row.title != spec.title or next_state != state
                     if changed:
-                        row.title = title
+                        row.title = spec.title
                         row.state = next_state
                         await session.commit()
                         await session.refresh(row)
@@ -541,9 +463,9 @@ class SessionStateService:
             row = AgentSession(
                 id=uuid4(),
                 user_id=user_id,
-                title=title,
+                title=spec.title,
                 state={
-                    **base_state,
+                    **spec.base_state,
                     "messages": [],
                 },
             )
@@ -557,7 +479,7 @@ class SessionStateService:
             "supplier_order_followup_session_ensured",
             session_id=str(row.id),
             user_id=str(user_id),
-            order_supplier_id=order_supplier_id,
+            order_supplier_id=spec.order_supplier_id,
         )
         return snapshot
 
@@ -792,11 +714,3 @@ def _parse_datetime(value: Any) -> datetime | None:
         return datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
-
-
-def _first_text(payload: dict[str, Any], keys: tuple[str, ...]) -> str | None:
-    for key in keys:
-        value = payload.get(key)
-        if value not in (None, ""):
-            return str(value).strip()
-    return None

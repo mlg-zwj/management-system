@@ -68,6 +68,7 @@ def test_controlled_big_files_do_not_exceed_current_growth_budget() -> None:
         "agent/backend/app/modules/procurement/adapters/order_payloads.py": 60,
         "agent/backend/app/modules/procurement/adapters/order_payload_utils.py": 70,
         "agent/backend/app/modules/procurement/adapters/order_snapshot_payloads.py": 220,
+        "agent/backend/app/modules/procurement/adapters/order_session_state.py": 135,
         "agent/backend/app/modules/procurement/adapters/purchase_order_payloads.py": 75,
         "agent/backend/app/modules/procurement/adapters/supplier_exception_payloads.py": 230,
         "agent/backend/app/modules/procurement/adapters/supplier_registry_payloads.py": 40,

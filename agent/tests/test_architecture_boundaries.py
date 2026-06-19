@@ -1465,6 +1465,9 @@ def test_buyer_quote_panels_are_owned_by_procurement_workbench_module() -> None:
     session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8"
     )
+    timeline_state = (
+        FRONTEND_SRC / "components" / "useSessionConversationTimelineState.ts"
+    ).read_text(encoding="utf-8")
     buyer_timeline = (
         FRONTEND_SRC
         / "modules"
@@ -1497,7 +1500,8 @@ def test_buyer_quote_panels_are_owned_by_procurement_workbench_module() -> None:
     assert "@/modules/procurement/workbench/BuyerQuotePanels" not in session_conversation
     assert "@/modules/procurement/workbench/types" not in session_conversation
     assert '"buyer-quote"' not in session_conversation
-    assert "@/modules/procurement/workbench/PurchaseWorkbenchConversationTimeline" in session_conversation
+    assert "@/modules/procurement/workbench/PurchaseWorkbenchConversationTimeline" not in session_conversation
+    assert "@/modules/procurement/workbench/PurchaseWorkbenchConversationTimeline" in timeline_state
     assert "@/modules/procurement/workbench/BuyerQuoteConversationTimeline" not in session_conversation
     assert "BuyerQuoteDetailDialog" not in session_conversation
     assert "BuyerQuoteDetailDialog" in conversation_region
@@ -1513,7 +1517,8 @@ def test_buyer_quote_panels_are_owned_by_procurement_workbench_module() -> None:
     for marker in [
         "purchaseWorkbenchConversationTimelineItems(",
     ]:
-        assert marker in session_conversation
+        assert marker not in session_conversation
+        assert marker in timeline_state
         assert marker in workbench_timeline
     for marker in [
         "isPurchaseWorkbenchConversationTimelineItem(",
@@ -6144,6 +6149,35 @@ def test_agent_service_supplier_followup_notifications_use_handler() -> None:
         "def followup_message_record(",
     ]:
         assert marker in handler
+
+
+def test_supplier_order_session_state_contract_is_owned_by_procurement_adapter() -> None:
+    session_state = (BACKEND_APP / "services" / "session_state.py").read_text(encoding="utf-8")
+    adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "order_session_state.py"
+    ).read_text(encoding="utf-8")
+
+    assert "order_session_state import" in session_state
+    for marker in (
+        "buyer_supplier_order_session_spec(",
+        "supplier_order_followup_session_spec(",
+    ):
+        assert marker in session_state
+        assert f"def {marker}" in adapter
+    for marker in (
+        '"status": "buyer_supplier_order_active"',
+        '"status": "supplier_order_followup_active"',
+        '"roleContextTitle": "供应商订单跟单"',
+        '"supplier_order": assignment',
+        '"supplierOrder": assignment',
+        'base_state["erpPartnerId"]',
+    ):
+        assert marker not in session_state
+        assert marker in adapter, marker
 
 
 def test_agent_service_approval_entry_uses_handler() -> None:
