@@ -20,10 +20,7 @@ from backend.app.agent.policy import (
     CAPABILITY_CHAT,
     policy_for_role,
 )
-from backend.app.agent.role_profiles import (
-    AgentRoleProfile,
-    role_capability,
-)
+from backend.app.agent.role_profiles import AgentRoleProfile
 from backend.app.agent.routing import message_preflight, skill_execution, skill_router
 from backend.app.agent.routing import tool_calls as skill_tool_calls
 from backend.app.agent.skills import (
@@ -1510,7 +1507,7 @@ class AgentService:
 
     def _can_run_scheduling_action(self, snapshot: SessionSnapshot) -> bool:
         profile = self._active_role_profile(snapshot)
-        return profile is not None and role_capability(profile, "schedulingAction", False)
+        return role_runtime.can_run_scheduling_action(profile)
 
     def _scheduling_context(self, snapshot: SessionSnapshot) -> dict[str, Any]:
         context = snapshot.state.get("scheduling_context")

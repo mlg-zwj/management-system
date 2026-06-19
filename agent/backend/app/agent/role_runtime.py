@@ -143,6 +143,10 @@ def can_use_skill(
     return is_skill_allowed(profile, skill_name)
 
 
+def can_run_scheduling_action(profile: AgentRoleProfile | None) -> bool:
+    return profile is not None and role_capability(profile, "schedulingAction", False)
+
+
 def can_use_warehouse_query(
     snapshot: SessionSnapshot,
     actor_role: str | None,

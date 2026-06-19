@@ -114,6 +114,19 @@ def test_can_use_warehouse_query_rejects_unscoped_role() -> None:
     )
 
 
+def test_can_run_scheduling_action_uses_role_capability() -> None:
+    profile = role_profile_for_key("production_planner")
+
+    assert role_runtime.can_run_scheduling_action(profile) is True
+
+
+def test_can_run_scheduling_action_rejects_other_roles() -> None:
+    profile = role_profile_for_key("purchase_user")
+
+    assert role_runtime.can_run_scheduling_action(profile) is False
+    assert role_runtime.can_run_scheduling_action(None) is False
+
+
 def test_system_prompt_uses_scheduling_prompt_for_production_planner() -> None:
     snapshot = _snapshot(
         title="排产窗口",

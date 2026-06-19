@@ -5570,12 +5570,15 @@ def test_agent_service_active_role_runtime_uses_helper_module() -> None:
     assert "from backend.app.agent import role_runtime, session_runtime" in service
     assert "role_runtime.ensure_explicit_active_role(" in service
     assert "role_runtime.system_prompt(" in service
+    assert "role_runtime.can_run_scheduling_action(" in service
+    assert "role_capability(" not in service
     for marker in [
         "build_agent_system_prompt(",
         "resolve_active_role_profile(",
         "active_role_key_from_state(",
         "role_state_payload(",
         "role_profile_payload(",
+        "def can_run_scheduling_action(",
     ]:
         assert marker not in service
         assert marker in role_runtime
