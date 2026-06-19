@@ -6042,6 +6042,20 @@ def test_agent_service_procurement_query_presentation_uses_adapter() -> None:
         / "adapters"
         / "query_message_formatters.py"
     ).read_text(encoding="utf-8")
+    message_parts = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "query_message_parts.py"
+    ).read_text(encoding="utf-8")
+    supplier_messages = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "query_supplier_messages.py"
+    ).read_text(encoding="utf-8")
     widgets = (
         BACKEND_APP / "modules" / "procurement" / "adapters" / "query_widgets.py"
     ).read_text(encoding="utf-8")
@@ -6111,13 +6125,25 @@ def test_agent_service_procurement_query_presentation_uses_adapter() -> None:
     for marker in [
         "def query_message(",
         "def query_structured_message(",
-        "def supplier_query_message(",
-        "def compact_order_details(",
-        "def compact_status_errors(",
     ]:
         assert marker not in service
         assert marker not in widgets
         assert marker in message_formatters
+    for marker in [
+        "def supplier_query_message(",
+        "def supplier_detail_delivery_line(",
+    ]:
+        assert marker in supplier_messages
+        assert marker not in message_formatters
+    for marker in [
+        "def query_scope_text(",
+        "def query_intro(",
+        "def compact_order_details(",
+        "def compact_status_errors(",
+    ]:
+        assert marker in message_parts
+        assert marker not in message_formatters
+        assert marker not in widgets
     for marker in [
         "def query_detail_content_allowed(",
         "def delivery_content_requested(",

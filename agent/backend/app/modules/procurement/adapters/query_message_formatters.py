@@ -4,8 +4,14 @@ from __future__ import annotations
 
 from typing import Any
 
+from backend.app.modules.procurement.adapters.query_message_parts import (
+    compact_order_details,
+    compact_status_errors,
+    query_intro,
+    query_scope_text,
+)
+from backend.app.modules.procurement.adapters.query_supplier_messages import supplier_query_message
 from backend.app.modules.procurement.adapters.query_widget_rules import (
-    PROCUREMENT_QUERY_WIDGET_ORDER_LIMIT,
     arrival_content_requested,
     delivery_content_requested,
     inbound_content_requested,
@@ -140,7 +146,6 @@ def query_message(result: dict[str, Any], *, structured: bool = False) -> str:
         lines.append(f"部分接口返回异常：{compact_status_errors(errors)}。")
     return "\n".join(lines)
 
-
 def query_structured_message(
     *,
     query: str,
@@ -201,122 +206,3 @@ def query_structured_message(
     if errors:
         lines.append(f"部分接口返回异常：{compact_status_errors(errors)}。")
     return "\n".join(lines)
-
-
-def query_scope_text(query: str, filters: dict[str, Any]) -> str:
-    if filters:
-        return f"与“{query}”"
-    return "当前用户可见范围内"
-
-
-def query_intro(
-    query: str,
-    filters: dict[str, Any],
-    orders: list[dict[str, Any]],
-    dispatches: list[dict[str, Any]],
-    total: Any,
-) -> str:
-    total_count = total if isinstance(total, int) and total >= len(orders) else len(orders)
-    scope_text = query_scope_text(query, filters)
-    if orders:
-        suffix = (
-            f"，先列出前 {PROCUREMENT_QUERY_WIDGET_ORDER_LIMIT} 张。"
-            "订单较多，可以继续按状态筛选，例如查看交付中订单。"
-            if total_count > PROCUREMENT_QUERY_WIDGET_ORDER_LIMIT
-            else "。"
-        )
-        return f"我查到{scope_text}有 {total_count} 张采购订单{suffix}"
-    if dispatches:
-        return f"我查到{scope_text}有 {len(dispatches)} 条供应商协同任务。"
-    return f"我查到{scope_text}有相关采购记录。"
-
-
-def compact_order_details(details: list[dict[str, Any]]) -> str:
-    sample = []
-    for detail in details[:3]:
-        name = first_non_empty(detail, "materialName", "itemName", "partName", "name")
-        spec = first_non_empty(detail, "specification", "spec", "model")
-        quantity = first_non_empty(detail, "quantity", "qty")
-        unit = first_non_empty(detail, "unit")
-        quantity_text = f"{quantity}{unit or ''}" if quantity not in (None, "") else None
-        sample.append(
-            " / ".join(str(value) for value in (name, spec, quantity_text) if value not in (None, ""))
-        )
-    detail_text = "；".join(item for item in sample if item) or "未返回"
-    if len(details) > 3:
-        return f"  明细共 {len(details)} 项，先看 3 项：{detail_text}。"
-    return f"  明细：{detail_text}。"
-
-
-def supplier_query_message(
-    *,
-    query: str,
-    orders: list[dict[str, Any]],
-    total: Any,
-    errors: list[dict[str, Any]],
-) -> str:
-    if not orders:
-        message = "当前没有查到待交付完成的订单。"
-        if errors:
-            message += f" 部分接口返回异常：{compact_status_errors(errors)}。"
-        return message
-
-    total_count = total if isinstance(total, int) and total >= len(orders) else len(orders)
-    lines = [f"当前有 {total_count} 个订单待交付完成。"]
-    for order in orders[:PROCUREMENT_QUERY_WIDGET_ORDER_LIMIT]:
-        order_no = first_non_empty(order, "orderNo", "purchaseOrderNo") or "未返回订单号"
-        delivery_status = first_non_empty(order, "deliveryStatus", "delivery_status") or "未返回交货状态"
-        remaining = first_non_empty(
-            order,
-            "remainingQuantity",
-            "unfinishedQuantity",
-            "remainingQty",
-            "unfinishedQty",
-        )
-        expected_date = first_non_empty(order, "expectedDate", "expectedDeliveryDate")
-        fragments = [f"- {order_no}：{delivery_status}"]
-        if remaining not in (None, ""):
-            fragments.append(f"剩余未完成数量 {remaining}")
-        if expected_date not in (None, ""):
-            fragments.append(f"预计交期 {expected_date}")
-        lines.append("；".join(fragments) + "。")
-        details = list_dicts(order.get("details"))
-        if details:
-            lines.append("  物料发货状态：")
-            for detail in details[:5]:
-                material = first_non_empty(detail, "materialName", "partName", "name") or "未返回物料"
-                material_no = first_non_empty(detail, "materialNo", "partNo")
-                detail_status = first_non_empty(detail, "deliveryStatus", "delivery_status") or "未返回发货状态"
-                quantity = first_non_empty(detail, "quantity", "qty")
-                delivered = first_non_empty(detail, "deliveredQuantity", "deliveredQty")
-                detail_remaining = first_non_empty(
-                    detail,
-                    "remainingQuantity",
-                    "unfinishedQuantity",
-                    "remainingQty",
-                    "unfinishedQty",
-                )
-                detail_fragments = [f"  - {material}"]
-                if material_no not in (None, ""):
-                    detail_fragments.append(f"编号 {material_no}")
-                detail_fragments.append(detail_status)
-                if quantity not in (None, ""):
-                    detail_fragments.append(f"订单数量 {quantity}")
-                if delivered not in (None, ""):
-                    detail_fragments.append(f"已发货 {delivered}")
-                if detail_remaining not in (None, ""):
-                    detail_fragments.append(f"未发货 {detail_remaining}")
-                lines.append("；".join(detail_fragments) + "。")
-    displayed_count = min(len(orders), PROCUREMENT_QUERY_WIDGET_ORDER_LIMIT)
-    if total_count > displayed_count:
-        lines.append(
-            f"仅展示前 {PROCUREMENT_QUERY_WIDGET_ORDER_LIMIT} 个待交付完成的订单，"
-            "可以继续按状态或订单号筛选。"
-        )
-    if errors:
-        lines.append(f"部分接口返回异常：{compact_status_errors(errors)}。")
-    return "\n".join(lines)
-
-
-def compact_status_errors(errors: list[dict[str, Any]]) -> str:
-    return "；".join(str(error.get("step") or error.get("error") or error) for error in errors[:3])
