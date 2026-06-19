@@ -48,7 +48,9 @@ from module_admin.service.message_center_service import MessageCenterService
 from module_admin.service.notification_recipient_service import NotificationRecipientService
 from module_admin.service.purchase_supplier_delivery_availability_service import PurchaseSupplierDeliveryAvailabilityService
 from module_admin.service.purchase_supplier_delivery_display_service import PurchaseSupplierDeliveryDisplayService
+from module_admin.service.purchase_supplier_delivery_exception_service import PurchaseSupplierDeliveryExceptionService
 from module_admin.service.purchase_supplier_delivery_modify_service import PurchaseSupplierDeliveryModifyService
+from module_admin.service.purchase_supplier_delivery_notice_service import PurchaseSupplierDeliveryNoticeService
 from module_admin.service.purchase_supplier_delivery_order_service import PurchaseSupplierDeliveryOrderService
 from module_admin.service.purchase_supplier_delivery_quantity_service import PurchaseSupplierDeliveryQuantityService
 from module_admin.service.purchase_supplier_delivery_tracking_service import PurchaseSupplierDeliveryTrackingService
@@ -761,43 +763,10 @@ class PurchaseSupplierDeliveryService:
         db: AsyncSession,
         delivery: PurchaseSupplierDelivery,
     ) -> None:
-        recipient_ids = await cls._resolve_delivery_notice_recipient_ids(db, delivery)
-        if not recipient_ids:
-            return
-        delivery_qty = round(float(getattr(delivery, 'delivery_qty', 0) or 0), 3)
-        order_no = getattr(delivery, 'purchase_order_no', None) or '-'
-        delivery_no = getattr(delivery, 'delivery_no', None) or '-'
-        partner_name = getattr(delivery, 'partner_name', None) or '供应商'
-        expected_arrival_time = getattr(delivery, 'expected_arrival_time', None)
-        expected_text = expected_arrival_time.strftime('%Y-%m-%d') if expected_arrival_time else '未填写'
-        title = f'供应商发货-{delivery_no}'
-        content = (
-            f'{partner_name} 已提交采购订单 {order_no} 的发货单 {delivery_no}，'
-            f'本次发货数量 {delivery_qty:g}，预计到货 {expected_text}。请仓库确认实际到货数量。'
-        )
-        await MessageCenterService.create_targeted_business_notice(
+        await PurchaseSupplierDeliveryNoticeService.create_warehouse_delivery_notice(
             db,
-            title=title,
-            content=content,
-            module_name='供应商发货',
-            business_type='purchase_supplier_delivery',
-            business_id=int(delivery.id),
-            business_no=delivery_no,
-            operator_name=partner_name,
-            operation_type='supplier_ship',
-            operation_type_label='供应商发货',
-            operation_status='shipping',
-            operation_status_label='待到货确认',
-            recipient_user_ids=recipient_ids,
-            message_type='business',
-            action_label='确认到货',
-            route_path='/purchase/arrival-confirm/index',
-            route_query={
-                'deliveryId': str(getattr(delivery, 'id', '') or ''),
-                'deliveryNo': delivery_no,
-                'autoOpen': '1',
-                'from': 'message',
-            },
+            delivery,
+            delivery_service=cls,
         )
 
     @classmethod
@@ -806,37 +775,11 @@ class PurchaseSupplierDeliveryService:
         db: AsyncSession,
         delivery: PurchaseSupplierDelivery,
     ) -> list[int]:
-        extra_user_ids: list[int] = []
-        order_ids = {
-            int(order_id)
-            for order_id in [
-                getattr(delivery, 'purchase_order_id', None),
-                *[
-                    getattr(item, 'purchase_order_id', None)
-                    for item in getattr(delivery, 'detail_list', []) or []
-                ],
-            ]
-            if order_id not in (None, '')
-        }
-        for order_id in sorted(order_ids):
-            order = await PurchaseOrderDao.get_purchase_order_by_id(db, order_id)
-            buyer_id = order.get('buyer_id') if order else None
-            if buyer_id not in (None, ''):
-                extra_user_ids.append(int(buyer_id))
-
-        recipient_ids = set(
-            await NotificationRecipientService.resolve_warehouse_recipient_ids(
-                db,
-                extra_user_ids=extra_user_ids,
-            )
+        return await PurchaseSupplierDeliveryNoticeService.resolve_delivery_notice_recipient_ids(
+            db,
+            delivery,
+            delivery_service=cls,
         )
-        if cls._clean_text(getattr(delivery, 'receive_mode', None)) == cls.DIRECT_TO_OUTSOURCE:
-            processor_ids = await NotificationRecipientService.resolve_processor_partner_user_ids(
-                db,
-                getattr(delivery, 'receiver_partner_id', None),
-            )
-            recipient_ids.update(processor_ids)
-        return sorted(recipient_ids)
 
     @classmethod
     async def get_delivery_list_services(
@@ -925,7 +868,12 @@ class PurchaseSupplierDeliveryService:
         query_object: PurchaseSupplierDeliveryExceptionPageQueryModel,
         is_page: bool = False,
     ) -> PageModel | list[dict]:
-        return await PurchaseSupplierDeliveryExceptionDao.get_list(db, query_object, is_page)
+        return await PurchaseSupplierDeliveryExceptionService.get_delivery_exception_list_services(
+            db,
+            query_object,
+            is_page,
+            delivery_service=cls,
+        )
 
     @classmethod
     async def action_delivery_exception_services(
@@ -935,23 +883,13 @@ class PurchaseSupplierDeliveryService:
         payload: PurchaseSupplierDeliveryExceptionActionModel,
         user_id: int | None,
     ) -> None:
-        exception_row = await PurchaseSupplierDeliveryExceptionDao.get_by_id(db, exception_id)
-        if not exception_row:
-            raise ValueError('发货异常记录不存在')
-        process_status = cls._clean_text(payload.process_status)
-        if process_status not in {'processing', 'closed'}:
-            raise ValueError('异常状态仅支持更新为 processing 或 closed')
-        await PurchaseSupplierDeliveryExceptionDao.edit(
+        await PurchaseSupplierDeliveryExceptionService.action_delivery_exception_services(
             db,
-            {
-                'id': exception_id,
-                'process_status': process_status,
-                'process_remark': cls._clean_text(payload.process_remark) or None,
-                'updated_by': user_id,
-                'updated_at': datetime.now(),
-            },
+            exception_id,
+            payload,
+            user_id,
+            delivery_service=cls,
         )
-        await db.commit()
 
     @classmethod
     async def get_supplier_delivery_detail_services(

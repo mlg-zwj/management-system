@@ -178,6 +178,70 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(marker, delivery_service)
             self.assertIn(marker, order_service)
 
+    def test_delivery_notice_logic_is_owned_by_notice_service(self):
+        delivery_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_service.py'
+        ).read_text(encoding='utf-8')
+        notice_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_notice_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSupplierDeliveryNoticeService.create_warehouse_delivery_notice',
+            'PurchaseSupplierDeliveryNoticeService.resolve_delivery_notice_recipient_ids',
+        ]:
+            self.assertIn(marker, delivery_service)
+
+        for marker in [
+            'class PurchaseSupplierDeliveryNoticeService:',
+            'async def create_warehouse_delivery_notice',
+            'async def resolve_delivery_notice_recipient_ids',
+            'message_center_service.create_targeted_business_notice(',
+            'notification_recipient_service.resolve_warehouse_recipient_ids(',
+            'notification_recipient_service.resolve_processor_partner_user_ids(',
+        ]:
+            self.assertIn(marker, notice_service)
+
+        for marker in [
+            "title = f'供应商发货-{delivery_no}'",
+            "route_path='/purchase/arrival-confirm/index'",
+            'extra_user_ids.append(int(buyer_id))',
+            'recipient_ids.update(processor_ids)',
+        ]:
+            self.assertNotIn(marker, delivery_service)
+            self.assertIn(marker, notice_service)
+
+    def test_delivery_exception_logic_is_owned_by_exception_service(self):
+        delivery_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_service.py'
+        ).read_text(encoding='utf-8')
+        exception_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_exception_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSupplierDeliveryExceptionService.get_delivery_exception_list_services',
+            'PurchaseSupplierDeliveryExceptionService.action_delivery_exception_services',
+        ]:
+            self.assertIn(marker, delivery_service)
+
+        for marker in [
+            'class PurchaseSupplierDeliveryExceptionService:',
+            'async def get_delivery_exception_list_services',
+            'async def action_delivery_exception_services',
+            'exception_dao.get_list(',
+            'exception_dao.edit(',
+        ]:
+            self.assertIn(marker, exception_service)
+
+        for marker in [
+            "raise ValueError('发货异常记录不存在')",
+            "raise ValueError('异常状态仅支持更新为 processing 或 closed')",
+            "'process_status': process_status",
+        ]:
+            self.assertNotIn(marker, delivery_service)
+            self.assertIn(marker, exception_service)
+
     def test_delivery_tracking_logic_is_owned_by_tracking_service(self):
         delivery_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_service.py'
