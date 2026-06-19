@@ -2720,6 +2720,13 @@ def test_supplier_order_lifecycle_is_owned_by_handler() -> None:
         / "handlers"
         / "supplier_order_lifecycle.py"
     ).read_text(encoding="utf-8")
+    acceptance_handler = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "supplier_order_acceptance_lifecycle.py"
+    ).read_text(encoding="utf-8")
     backend_decision_handler = (
         BACKEND_APP
         / "modules"
@@ -2861,6 +2868,21 @@ def test_supplier_order_lifecycle_is_owned_by_handler() -> None:
         assert marker not in supplier_workflow
         assert marker in handler
     for marker in [
+        "async def apply_acceptance_to_order(",
+        "supplier_acceptance_sibling_closure_plan(",
+        "erp_callback_outbox.queue_callback",
+        "followup_task_from_acceptance(",
+    ]:
+        assert marker not in handler
+        assert marker in acceptance_handler
+    for marker in [
+        "def erp_order_id_from_order(",
+        "def dispatch_id_from_assignment(",
+    ]:
+        assert marker not in handler
+        assert marker not in acceptance_handler
+        assert marker in acceptance_payloads
+    for marker in [
         "no_supplier_accepted",
         "backend_decision_plan(",
         "supplier_quote_rejection_plan(",
@@ -2907,6 +2929,10 @@ def test_supplier_order_lifecycle_is_owned_by_handler() -> None:
         "supplier_acceptance_payloads.supplier_order_accepted_order_payload(",
         "supplier_acceptance_payloads.supplier_order_accepted_sibling_payload(",
         "supplier_acceptance_payloads.supplier_order_accepted_callback_payload(",
+    ]:
+        assert marker not in handler
+        assert marker in acceptance_handler
+    for marker in [
         "supplier_quote_payloads.supplier_assignment_quote_payload(",
         "supplier_quote_payloads.supplier_quote_reply_order_payload(",
     ]:
@@ -3018,7 +3044,6 @@ def test_supplier_order_lifecycle_is_owned_by_handler() -> None:
         "class SupplierReplyTransactionResult",
         "async def record_supplier_reply_transaction(",
         "async def apply_quote_reply_to_order(",
-        "async def apply_acceptance_to_order(",
     ]:
         assert marker in handler
     for marker in [
@@ -3044,7 +3069,7 @@ def test_supplier_order_lifecycle_is_owned_by_handler() -> None:
     for marker in [
         "async def apply_acceptance_to_order(",
         "async def apply_rejection_to_order(",
-        "supplier_order_lifecycle.apply_acceptance_to_order(",
+        "supplier_order_acceptance_lifecycle.apply_acceptance_to_order(",
         "supplier_order_backend_decision_lifecycle.apply_rejection_to_order(",
         "assignments_for_order=assignments_for_order",
         "next_queued_supplier=next_queued_supplier",
@@ -3052,6 +3077,7 @@ def test_supplier_order_lifecycle_is_owned_by_handler() -> None:
         assert marker in facade
     assert "backend.app.services.procurement_orders" not in supplier_workflow
     assert "backend.app.services.procurement_orders" not in handler
+    assert "backend.app.services.procurement_orders" not in acceptance_handler
     assert "backend.app.services.procurement_orders" not in backend_decision_handler
     assert "backend.app.services.procurement_orders" not in shipment_handler
     assert "backend.app.services.procurement_orders" not in exception_handler

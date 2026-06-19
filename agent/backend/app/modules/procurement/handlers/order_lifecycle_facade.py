@@ -12,6 +12,7 @@ from backend.app.modules.procurement.handlers import (
     buyer_quote_enrichment,
     buyer_quote_submission,
     order_repository,
+    supplier_order_acceptance_lifecycle,
     supplier_order_backend_decision_lifecycle,
     supplier_order_lifecycle,
 )
@@ -63,7 +64,7 @@ async def apply_acceptance_to_order(
     assignments_for_order: order_repository.AssignmentsForOrder,
     queue_callback_row: bool = True,
 ) -> None:
-    await supplier_order_lifecycle.apply_acceptance_to_order(
+    await supplier_order_acceptance_lifecycle.apply_acceptance_to_order(
         session,
         order=order,
         assignment=assignment,

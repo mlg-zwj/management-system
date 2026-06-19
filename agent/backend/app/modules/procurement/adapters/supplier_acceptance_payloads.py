@@ -74,5 +74,40 @@ def supplier_order_accepted_callback_payload(
     }
 
 
+def erp_order_id_from_order(order: Any) -> int | None:
+    payload = _dict(getattr(order, "payload", None))
+    for value in (
+        payload.get("erpOrderId"),
+        payload.get("purchaseOrderErpId"),
+        getattr(order, "external_order_id", None),
+    ):
+        parsed = _int_or_none(value)
+        if parsed is not None:
+            return parsed
+    return None
+
+
+def dispatch_id_from_assignment(assignment: Any) -> int | None:
+    payload = _dict(getattr(assignment, "payload", None))
+    for value in (
+        payload.get("dispatchId"),
+        payload.get("erpDispatchId"),
+        payload.get("orderSupplierId"),
+    ):
+        parsed = _int_or_none(value)
+        if parsed is not None:
+            return parsed
+    return None
+
+
 def _dict(value: Any) -> dict[str, Any]:
     return dict(value) if isinstance(value, dict) else {}
+
+
+def _int_or_none(value: Any) -> int | None:
+    try:
+        if value is None or value == "":
+            return None
+        return int(value)
+    except (TypeError, ValueError):
+        return None
