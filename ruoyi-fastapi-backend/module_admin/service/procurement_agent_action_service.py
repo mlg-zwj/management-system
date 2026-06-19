@@ -1,11 +1,8 @@
 from __future__ import annotations
 
-import hashlib
-import json
 from datetime import datetime
 from typing import Any
 
-from fastapi.encoders import jsonable_encoder
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,7 +20,6 @@ from module_admin.entity.do.purchase_supplier_ai_dispatch_do import (
     PurchaseSupplierAiDispatch,
     PurchaseSupplierAiMessage,
 )
-from module_admin.entity.vo.purchase_decision_vo import PurchaseDecisionConfirmModel
 from module_admin.entity.vo.purchase_supplier_delivery_vo import (
     PurchaseSupplierDeliveryDetailModel,
     PurchaseSupplierDeliveryExceptionModel,
@@ -32,6 +28,7 @@ from module_admin.entity.vo.purchase_supplier_delivery_vo import (
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.procurement_agent_callback_service import ProcurementAgentCallbackService
+from module_admin.service import procurement_agent_action_payloads
 from module_admin.service.purchase_decision_service import PurchaseDecisionService
 from module_admin.service.purchase_supplier_ai_dispatch_lifecycle_service import (
     PurchaseSupplierAiDispatchLifecycleService,
@@ -1504,26 +1501,10 @@ class ProcurementAgentActionService:
         await db.flush()
         return message
 
-    @staticmethod
-    def _json_payload(payload: dict[str, Any]) -> dict[str, Any]:
-        encoded = jsonable_encoder(payload)
-        return encoded if isinstance(encoded, dict) else {}
-
-    @classmethod
-    def _decision_confirm_payload(cls, payload: dict[str, Any]) -> PurchaseDecisionConfirmModel | None:
-        supplier_id = cls._as_int(cls._value(payload, 'supplierId', 'supplier_id', 'partnerId', 'partner_id'))
-        delivery_date = cls._parse_datetime(cls._value(payload, 'deliveryDate', 'delivery_date', 'expectedDate', 'expected_date'))
-        final_price = cls._number(cls._value(payload, 'finalConfirmedPrice', 'final_confirmed_price', 'totalPrice', 'total_price'))
-        if supplier_id is None or delivery_date is None or final_price is None:
-            return None
-        return PurchaseDecisionConfirmModel(
-            supplierId=supplier_id,
-            deliveryDate=delivery_date,
-            pricingMode=cls._clean_text(cls._value(payload, 'pricingMode', 'pricing_mode')) or 'supplier_quote',
-            suggestedPrice=cls._number(cls._value(payload, 'suggestedPrice', 'suggested_price')),
-            finalConfirmedPrice=final_price,
-            pricingRemark=cls._text(cls._value(payload, 'pricingRemark', 'pricing_remark', 'remark', 'message')),
-        )
+    _json_payload = staticmethod(procurement_agent_action_payloads.json_payload)
+    _decision_confirm_payload = staticmethod(
+        procurement_agent_action_payloads.decision_confirm_payload
+    )
 
     @classmethod
     def _payload_for_callback(
@@ -1534,148 +1515,17 @@ class ProcurementAgentActionService:
         current_user: CurrentUserModel,
         event_type: str,
     ) -> dict[str, Any]:
-        return {
-            **payload,
-            'eventId': payload.get('eventId') or payload.get('event_id') or idempotency_key,
-            'eventType': event_type,
-            'operatorUserId': cls._user_id(current_user),
-            'operatorName': cls._user_name(current_user),
-        }
-
-    @classmethod
-    def _idempotency_key(cls, action_name: str, payload: dict[str, Any]) -> str:
-        explicit = cls._text(cls._value(payload, 'idempotencyKey', 'idempotency_key', 'eventId', 'event_id'))
-        if explicit:
-            return explicit
-        parts = [action_name]
-        for key in (
-            'requestKey',
-            'request_key',
-            'dispatchId',
-            'dispatch_id',
-            'orderSupplierId',
-            'order_supplier_id',
-            'orderId',
-            'order_id',
-            'groupId',
-            'group_id',
-            'supplierId',
-            'supplier_id',
-            'taskId',
-            'task_id',
-            'deliveryNo',
-            'delivery_no',
-            'shipmentNo',
-            'shipment_no',
-            'logisticsNo',
-            'logistics_no',
-            'trackingNo',
-            'tracking_no',
-        ):
-            value = cls._text(cls._value(payload, key))
-            if value:
-                parts.append(value)
-        for path in (
-            'delivery.deliveryNo',
-            'delivery.delivery_no',
-            'delivery.logisticsNo',
-            'delivery.logistics_no',
-            'shipment.deliveryNo',
-            'shipment.logisticsNo',
-            'reply.delivery.deliveryNo',
-            'reply.delivery.logisticsNo',
-            'reply.shipment.deliveryNo',
-            'reply.shipment.logisticsNo',
-        ):
-            value = cls._text(cls._first_path(payload, path))
-            if value:
-                parts.append(value)
-        if len(parts) > 1:
-            return '|'.join(parts)
-        fingerprint = hashlib.sha256(
-            json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str).encode('utf-8')
-        ).hexdigest()[:24]
-        return f'{action_name}|{fingerprint}'
-
-    @classmethod
-    def _supplier_reply_type(cls, payload: dict[str, Any]) -> str | None:
-        explicit = cls._first_path(
+        return procurement_agent_action_payloads.payload_for_callback(
             payload,
-            'replyType',
-            'reply_type',
-            'actionType',
-            'action_type',
-            'reply.replyType',
-            'reply.reply_type',
-            'reply.actionType',
-            'reply.action_type',
+            idempotency_key=idempotency_key,
+            operator_user_id=cls._user_id(current_user),
+            operator_name=cls._user_name(current_user),
+            event_type=event_type,
         )
-        mapped = cls._map_supplier_reply_type(explicit)
-        if mapped:
-            return mapped
-        accepted = cls._first_path(payload, 'reply.accepted', 'accepted')
-        if accepted is False:
-            return 'reject_order'
-        if cls._has_any(
-            payload,
-            'finalConfirmedPrice',
-            'totalPrice',
-            'quoteAmount',
-            'linePrices',
-            'reply.finalConfirmedPrice',
-            'reply.totalPrice',
-            'reply.quoteAmount',
-            'reply.linePrices',
-        ):
-            return 'quote_submit'
-        if accepted is True:
-            return 'accept_order'
-        if cls._first_path(payload, 'shipped', 'isShipped', 'reply.shipped', 'reply.isShipped') is True:
-            return 'ship_order'
-        if cls._has_any(
-            payload,
-            'deliveryNo',
-            'delivery_no',
-            'logisticsNo',
-            'logistics_no',
-            'deliveryDetails',
-            'delivery_details',
-            'detailList',
-            'detail_list',
-            'shipment.detailList',
-            'shipment.details',
-            'reply.delivery.detailList',
-            'reply.delivery.details',
-        ):
-            return 'ship_order'
-        return None
 
-    @staticmethod
-    def _map_supplier_reply_type(value: Any) -> str | None:
-        normalized = str(value or '').strip().lower().replace('.', '_').replace('-', '_')
-        return {
-            'quote': 'quote_submit',
-            'quote_submit': 'quote_submit',
-            'supplier_quote': 'quote_submit',
-            'supplier_quote_submit': 'quote_submit',
-            'accept': 'accept_order',
-            'accepted': 'accept_order',
-            'accept_order': 'accept_order',
-            'order_accept': 'accept_order',
-            'reject': 'reject_order',
-            'rejected': 'reject_order',
-            'reject_order': 'reject_order',
-            'order_reject': 'reject_order',
-            'ship': 'ship_order',
-            'shipped': 'ship_order',
-            'shipping': 'ship_order',
-            'shipment': 'ship_order',
-            'delivery': 'ship_order',
-            'delivery_submit': 'ship_order',
-            'supplier_delivery': 'ship_order',
-            'ship_order': 'ship_order',
-            'order_ship': 'ship_order',
-        }.get(normalized)
+    _idempotency_key = staticmethod(procurement_agent_action_payloads.idempotency_key)
+    _supplier_reply_type = staticmethod(procurement_agent_action_payloads.supplier_reply_type)
+    _map_supplier_reply_type = staticmethod(procurement_agent_action_payloads.map_supplier_reply_type)
 
     @classmethod
     def _require_roles(cls, current_user: CurrentUserModel, allowed: set[str], action_name: str) -> None:
@@ -1732,91 +1582,15 @@ class ProcurementAgentActionService:
             or None
         )
 
-    @staticmethod
-    def _value(payload: dict[str, Any], *keys: str) -> Any:
-        for key in keys:
-            if key in payload:
-                return payload.get(key)
-        return None
-
-    @classmethod
-    def _first_path(cls, payload: dict[str, Any], *paths: str) -> Any:
-        for path in paths:
-            current: Any = payload
-            for part in path.split('.'):
-                if not isinstance(current, dict) or part not in current:
-                    current = None
-                    break
-                current = current.get(part)
-            if cls._present(current):
-                return current
-        return None
-
-    @classmethod
-    def _has_any(cls, payload: dict[str, Any], *paths: str) -> bool:
-        return any(cls._first_path(payload, path) is not None for path in paths)
-
-    @classmethod
-    def _first_dict(cls, payload: dict[str, Any], *paths: str) -> dict[str, Any] | None:
-        for path in paths:
-            value = cls._first_path(payload, path)
-            if isinstance(value, dict):
-                return value
-        return None
-
-    @classmethod
-    def _first_list(cls, payload: dict[str, Any], *paths: str) -> list[Any] | None:
-        for path in paths:
-            value = cls._first_path(payload, path)
-            if isinstance(value, list):
-                return value
-        return None
-
-    @staticmethod
-    def _present(value: Any) -> bool:
-        if value in (None, ''):
-            return False
-        if isinstance(value, (dict, list)) and not value:
-            return False
-        return True
-
-    @staticmethod
-    def _text(value: Any) -> str | None:
-        if value is None:
-            return None
-        normalized = str(value).strip()
-        return normalized or None
-
-    @classmethod
-    def _clean_text(cls, value: Any) -> str:
-        return cls._text(value) or ''
-
-    @staticmethod
-    def _as_int(value: Any) -> int | None:
-        try:
-            return int(value) if value not in (None, '') else None
-        except (TypeError, ValueError):
-            return None
-
-    @staticmethod
-    def _number(value: Any) -> float | None:
-        try:
-            return float(value) if value not in (None, '') else None
-        except (TypeError, ValueError):
-            return None
-
-    @staticmethod
-    def _parse_datetime(value: Any) -> datetime | None:
-        if isinstance(value, datetime):
-            return value
-        if not value:
-            return None
-        try:
-            return datetime.fromisoformat(str(value).replace('Z', '+00:00'))
-        except ValueError:
-            return None
-
-    @staticmethod
-    def _summary(payload: dict[str, Any], event_type: str) -> str:
-        summary = payload.get('summary') or payload.get('message') or payload.get('remark') or payload.get('reason')
-        return str(summary).strip() if summary else f'采购 AI 当前用户动作: {event_type}'
+    _value = staticmethod(procurement_agent_action_payloads.value)
+    _first_path = staticmethod(procurement_agent_action_payloads.first_path)
+    _has_any = staticmethod(procurement_agent_action_payloads.has_any)
+    _first_dict = staticmethod(procurement_agent_action_payloads.first_dict)
+    _first_list = staticmethod(procurement_agent_action_payloads.first_list)
+    _present = staticmethod(procurement_agent_action_payloads.present)
+    _text = staticmethod(procurement_agent_action_payloads.text)
+    _clean_text = staticmethod(procurement_agent_action_payloads.clean_text)
+    _as_int = staticmethod(procurement_agent_action_payloads.as_int)
+    _number = staticmethod(procurement_agent_action_payloads.number)
+    _parse_datetime = staticmethod(procurement_agent_action_payloads.parse_datetime)
+    _summary = staticmethod(procurement_agent_action_payloads.summary)

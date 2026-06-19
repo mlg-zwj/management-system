@@ -48,6 +48,32 @@ class ProcurementAgentActionStaticTestCase(unittest.TestCase):
         self.assertNotIn('PROCUREMENT_AGENT_CALLBACK_TOKEN', content)
         self.assertNotIn('PROCUREMENT_AI_ADMIN_TOKEN', content)
 
+    def test_action_payload_helpers_are_split_from_service(self):
+        service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_action_service.py'
+        ).read_text(encoding='utf-8')
+        payloads = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_action_payloads.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'def idempotency_key(',
+            'def supplier_reply_type(',
+            'def decision_confirm_payload(',
+            'def json_payload(',
+            'def first_path(',
+            'def parse_datetime(',
+        ]:
+            self.assertIn(marker, payloads)
+            self.assertNotIn(marker.replace('def ', 'def _'), service)
+        self.assertIn('procurement_agent_action_payloads.idempotency_key', service)
+        self.assertIn('procurement_agent_action_payloads.supplier_reply_type', service)
+        self.assertIn('procurement_agent_action_payloads.decision_confirm_payload', service)
+        self.assertIn('hashlib.sha256', payloads)
+        self.assertNotIn('hashlib.sha256', service)
+        self.assertIn('jsonable_encoder', payloads)
+        self.assertNotIn('jsonable_encoder', service)
+
 
 if __name__ == '__main__':
     unittest.main()
