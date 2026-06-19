@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-
 AGENT_ROOT = Path(__file__).resolve().parents[1]
 PROJECT_ROOT = AGENT_ROOT.parent
 
@@ -14,6 +13,7 @@ def test_controlled_big_files_do_not_exceed_current_growth_budget() -> None:
         "agent/backend/app/agent/routing/skill_router.py": 390,
         "agent/backend/app/agent/routing/skill_execution.py": 160,
         "agent/backend/app/agent/routing/tool_calls.py": 140,
+        "agent/backend/app/agent/session_runtime.py": 155,
         "agent/backend/app/modules/part_status/adapters/query_intent.py": 245,
         "agent/backend/app/modules/part_status/adapters/query_presentation.py": 90,
         "agent/backend/app/modules/part_status/handlers/conversation_query.py": 160,

@@ -6,17 +6,16 @@ Agent 负责判断用户消息是普通聊天还是采购意图，记录会话�
 
 from __future__ import annotations
 
-import hashlib
-import json
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from pydantic import BaseModel
 
+from backend.app.agent import session_runtime
 from backend.app.agent.policy import (
     CAPABILITY_CHAT,
     policy_for_role,
@@ -33,13 +32,14 @@ from backend.app.agent.role_profiles import (
     role_state_payload,
 )
 from backend.app.agent.routing import message_preflight
-from backend.app.agent.routing import skill_router
 from backend.app.agent.routing import skill_execution
+from backend.app.agent.routing import skill_router
 from backend.app.agent.routing import tool_calls as skill_tool_calls
 from backend.app.agent.skills import (
     apply_account_permission_change,
     read_procurement_approval_context,
     read_purchase_approval_context,
+    run_account_permission_query_skill,
     run_erp_context_skill,
     run_outsource_action_sequence,
     run_outsource_action_skill,
@@ -47,10 +47,9 @@ from backend.app.agent.skills import (
     run_outsource_followup_skill,
     run_outsource_query_skill,
     run_part_status_query_skill,
-    run_account_permission_query_skill,
+    run_procurement_action_skill,
     run_procurement_approval_action,
     run_procurement_approval_query,
-    run_procurement_action_skill,
     run_procurement_query_skill,
     run_purchase_approval_action,
     run_purchase_approval_query,
@@ -66,10 +65,14 @@ from backend.app.agent.skills.scheduling_action import run_scheduling_action_ski
 from backend.app.config.settings import get_settings
 from backend.app.core.tracing import new_trace_id
 from backend.app.db.session import async_session_factory
-from backend.app.events import EventBus, EventLayer, StandardEvent
+from backend.app.events import EventBus, EventLayer
 from backend.app.llm import LLMAdapter, LLMRequest
 from backend.app.modules.account.adapters import permission_intent as account_permission_intent
 from backend.app.modules.account.handlers import permission as account_permission_handler
+from backend.app.modules.outsource.adapters import action_payloads as outsource_action_payloads
+from backend.app.modules.outsource.adapters import query_intent as outsource_query_intent
+from backend.app.modules.outsource.handlers import actions as outsource_action_handler
+from backend.app.modules.outsource.handlers import query as outsource_query_handler
 from backend.app.modules.part_status.adapters import query_intent as part_status_query_intent
 from backend.app.modules.part_status.adapters import (
     query_presentation as part_status_query_presentation,
@@ -77,11 +80,10 @@ from backend.app.modules.part_status.adapters import (
 from backend.app.modules.part_status.handlers import (
     conversation_query as part_status_conversation_query,
 )
+from backend.app.modules.procurement.adapters import approval_payloads, approval_presentation
 from backend.app.modules.procurement.adapters import (
     conversation_workflow as procurement_conversation_workflow,
 )
-from backend.app.modules.procurement.adapters import approval_payloads
-from backend.app.modules.procurement.adapters import approval_presentation
 from backend.app.modules.procurement.adapters import query_intent as procurement_query_intent
 from backend.app.modules.procurement.adapters.query_presentation import (
     procurement_query_presentation,
@@ -98,19 +100,21 @@ from backend.app.modules.procurement.handlers import (
     supplier_order_query,
     supplier_sessions,
 )
-from backend.app.modules.outsource.adapters import query_intent as outsource_query_intent
-from backend.app.modules.outsource.adapters import action_payloads as outsource_action_payloads
-from backend.app.modules.outsource.handlers import actions as outsource_action_handler
-from backend.app.modules.outsource.handlers import query as outsource_query_handler
-from backend.app.modules.scheduling.adapters import query_intent as scheduling_query_intent
 from backend.app.modules.scheduling.adapters import action_payloads as scheduling_action_payloads
+from backend.app.modules.scheduling.adapters import query_intent as scheduling_query_intent
 from backend.app.modules.scheduling.handlers import actions as scheduling_action_handler
-from backend.app.modules.scheduling.handlers import preplan_interactions as scheduling_interaction_handler
+from backend.app.modules.scheduling.handlers import (
+    preplan_interactions as scheduling_interaction_handler,
+)
 from backend.app.modules.scheduling.handlers import query as scheduling_query_handler
 from backend.app.modules.warehouse.adapters import query_intent as warehouse_query_intent
-from backend.app.modules.warehouse.adapters import query_presentation as warehouse_query_presentation
+from backend.app.modules.warehouse.adapters import (
+    query_presentation as warehouse_query_presentation,
+)
 from backend.app.modules.warehouse.adapters import query_routing as warehouse_query_routing
-from backend.app.modules.warehouse.handlers import conversation_query as warehouse_conversation_query
+from backend.app.modules.warehouse.handlers import (
+    conversation_query as warehouse_conversation_query,
+)
 from backend.app.services.session_state import SessionSnapshot, SessionStateService
 
 UTC = timezone.utc
@@ -1534,41 +1538,8 @@ class AgentService:
         except (TypeError, ValueError):
             return None
 
-    def _stable_hash(self, value: Any) -> str:
-        raw = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
-        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
-
     def _json_snapshot(self, value: Any) -> Any:
-        seen: set[int] = set()
-
-        def normalize(item: Any) -> Any:
-            if item is None or isinstance(item, (str, int, float, bool)):
-                return item
-            if isinstance(item, datetime):
-                return item.isoformat()
-            if isinstance(item, UUID):
-                return str(item)
-            if isinstance(item, dict):
-                object_id = id(item)
-                if object_id in seen:
-                    return "[Circular]"
-                seen.add(object_id)
-                try:
-                    return {str(key): normalize(child) for key, child in item.items()}
-                finally:
-                    seen.remove(object_id)
-            if isinstance(item, (list, tuple, set)):
-                object_id = id(item)
-                if object_id in seen:
-                    return "[Circular]"
-                seen.add(object_id)
-                try:
-                    return [normalize(child) for child in item]
-                finally:
-                    seen.remove(object_id)
-            return str(item)
-
-        return normalize(value)
+        return session_runtime.json_snapshot(value)
 
     async def _assistant_only(
         self,
@@ -1624,33 +1595,22 @@ class AgentService:
         interaction: dict[str, Any] | None = None,
         widgets: list[dict[str, Any]] | None = None,
     ) -> None:
-        message = {
-            "id": message_id or str(uuid4()),
-            "role": role,
-            "content": content,
-            "created_at": created_at or datetime.now(UTC).isoformat(),
-        }
-        if reasoning_content:
-            message["reasoningContent"] = reasoning_content
-        if metrics:
-            message["metrics"] = metrics
-        if ui_actions:
-            message["uiActions"] = ui_actions
-        if interaction:
-            message["interaction"] = interaction
-        if widgets:
-            message["widgets"] = widgets
-        if attachments:
-            message["attachments"] = [
-                attachment.model_dump(exclude_none=True) for attachment in attachments
-            ]
-        messages = [*snapshot.state.get("messages", []), message]
-        await self.session_state.patch_state(str(snapshot.id), {"messages": messages})
-        await self._publish(
-            event_type,
+        await session_runtime.append_message(
+            self.session_state,
+            self.event_bus,
             snapshot=snapshot,
+            role=role,
+            content=content,
             trace_id=trace_id,
-            payload=message,
+            event_type=event_type,
+            message_id=message_id,
+            created_at=created_at,
+            attachments=attachments,
+            reasoning_content=reasoning_content,
+            metrics=metrics,
+            ui_actions=ui_actions,
+            interaction=interaction,
+            widgets=widgets,
         )
 
     async def _publish(
@@ -1662,29 +1622,17 @@ class AgentService:
         payload: dict[str, Any],
         layer: EventLayer = "agent",
     ) -> None:
-        await self.event_bus.publish(
-            StandardEvent(
-                type=event_type,
-                layer=layer,
-                trace_id=trace_id,
-                session_id=str(snapshot.id),
-                payload=payload,
-            )
+        await session_runtime.publish_event(
+            self.event_bus,
+            event_type,
+            snapshot=snapshot,
+            trace_id=trace_id,
+            payload=payload,
+            layer=layer,
         )
 
     def _conversation_history(self, snapshot: SessionSnapshot) -> list[dict[str, Any]]:
-        messages = snapshot.state.get("messages")
-        if not isinstance(messages, list):
-            return []
-        history: list[dict[str, Any]] = []
-        for message in messages[-16:]:
-            if not isinstance(message, dict):
-                continue
-            role = message.get("role")
-            content = message.get("content")
-            if role in {"user", "assistant"} and isinstance(content, str) and content.strip():
-                history.append({"role": role, "content": content})
-        return history
+        return session_runtime.conversation_history(snapshot)
 
     def _active_role_profile(
         self,
@@ -2521,11 +2469,4 @@ class AgentService:
         return procurement_conversation_workflow.supplier_category_from_content(content)
 
     def _next_turn_id(self, snapshot: SessionSnapshot) -> int:
-        messages = snapshot.state.get("messages")
-        if not isinstance(messages, list):
-            return 1
-        return sum(
-            1
-            for message in messages
-            if isinstance(message, dict) and message.get("role") == "user"
-        )
+        return session_runtime.next_turn_id(snapshot)
