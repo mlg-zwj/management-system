@@ -181,6 +181,43 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(marker, decision_service)
             self.assertIn(marker, idle_service)
 
+    def test_supplier_inquiry_logic_is_owned_by_inquiry_service(self):
+        decision_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_service.py'
+        ).read_text(encoding='utf-8')
+        inquiry_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_inquiry_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseDecisionInquiryService.send_supplier_inquiry_services',
+            'PurchaseDecisionInquiryService.date_value',
+            'PurchaseDecisionInquiryService.build_supplier_inquiry_scope',
+        ]:
+            self.assertIn(marker, decision_service)
+
+        for marker in [
+            'class PurchaseDecisionInquiryService:',
+            'async def send_supplier_inquiry_services',
+            'def build_supplier_inquiry_scope',
+            'EntrustOutsourceRequest',
+            'EntrustInvitation',
+            'ProcurePriceDao',
+            'PurchaseRequestSplitGroupDao',
+        ]:
+            self.assertIn(marker, inquiry_service)
+
+        for marker in [
+            "raise ValueError('只有五金拆单组支持供应商询价')",
+            "title = f'采购询价信息 - {group_no}'",
+            "customer_name='采购'",
+            "status='sent'",
+            "'pricing_mode': 'detail_sum'",
+            "'purchase_group_no': group_snapshot.get('group_no')",
+        ]:
+            self.assertNotIn(marker, decision_service)
+            self.assertIn(marker, inquiry_service)
+
     @staticmethod
     def _group_candidate_payload(
         *,

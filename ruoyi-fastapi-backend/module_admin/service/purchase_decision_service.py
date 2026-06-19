@@ -41,6 +41,7 @@ from module_admin.service.purchase_request_service import PurchaseRequestService
 from module_admin.service.purchase_group_supplier_candidate_service import PurchaseGroupSupplierCandidateService
 from module_admin.service.purchase_decision_candidate_service import PurchaseDecisionCandidateService
 from module_admin.service.purchase_decision_idle_service import PurchaseDecisionIdleService
+from module_admin.service.purchase_decision_inquiry_service import PurchaseDecisionInquiryService
 from module_admin.service.purchase_decision_route_preview_service import PurchaseDecisionRoutePreviewService
 from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
 from module_admin.service.purchase_workbench_service import PurchaseWorkbenchService
@@ -810,152 +811,25 @@ class PurchaseDecisionService:
         payload: PurchaseDecisionSupplierInquirySendModel,
         operator_id: int,
     ) -> PurchaseDecisionSupplierInquirySendResultModel:
-        group = await PurchaseRequestSplitGroupDao.get_group_by_id(db, group_id)
-        if not group:
-            raise ValueError(f'采购决策分组不存在: {group_id}')
-        group_snapshot = cls._snapshot_group(group)
-        if not PurchaseWorkbenchService._is_hardware_biz_type(group_snapshot.get('biz_type')):
-            raise ValueError('只有五金拆单组支持供应商询价')
-
-        supplier_id = int(payload.supplier_id)
-        supplier = await ProcurePriceDao.get_supplier_by_id(db, supplier_id)
-        if not supplier:
-            raise ValueError('询价供应商不存在')
-        candidates = await cls._get_or_rebuild_group_candidates(db, group_id, group_snapshot)
-        candidate_ids = {
-            int(getattr(candidate, 'partner_id'))
-            for candidate in candidates
-            if getattr(candidate, 'partner_id', None) is not None
-        }
-        if candidate_ids and supplier_id not in candidate_ids:
-            raise ValueError('询价供应商不属于当前拆单组候选供应商')
-
-        detail_rows = cls._snapshot_group_details(await PurchaseRequestSplitGroupDao.list_group_details(db, group_id))
-        if not detail_rows:
-            raise ValueError('当前拆单组没有可询价明细')
-
-        group_no = str(group_snapshot.get('group_no') or group_id)
-        title = f'采购询价信息 - {group_no}'
-        delivery_date = await cls._resolve_group_delivery_date(db, group_snapshot)
-        delivery_date_value = cls._date_value(delivery_date)
-        today = datetime.now().date()
-        scope_json = cls._build_supplier_inquiry_scope(group_snapshot, detail_rows)
-
-        existing_request = (
-            await db.execute(
-                select(EntrustOutsourceRequest).where(
-                    EntrustOutsourceRequest.order_no == group_no,
-                    EntrustOutsourceRequest.title == title,
-                )
-            )
-        ).scalars().first()
-        if existing_request:
-            inquiry = existing_request
-            inquiry.scope_json = scope_json
-            inquiry.deadline = delivery_date_value or inquiry.deadline
-            inquiry.delivery_date = delivery_date_value or inquiry.delivery_date
-            inquiry.status = 'sent'
-            inquiry.updated_at = datetime.now()
-        else:
-            inquiry = EntrustOutsourceRequest(
-                project_id=int(group_snapshot.get('request_id') or 0),
-                title=title,
-                scope_json=scope_json,
-                deadline=delivery_date_value,
-                status='sent',
-                created_by=operator_id,
-                customer_name='采购',
-                order_no=group_no,
-                inquiry_date=today,
-                delivery_date=delivery_date_value,
-                material_preparation='our_side',
-            )
-            db.add(inquiry)
-            await db.flush()
-
-        existing_invitation = (
-            await db.execute(
-                select(EntrustInvitation).where(
-                    EntrustInvitation.request_id == int(inquiry.id),
-                    EntrustInvitation.supplier_id == supplier_id,
-                )
-            )
-        ).scalars().first()
-        reused = existing_invitation is not None
-        if existing_invitation:
-            invitation = existing_invitation
-            if invitation.status == 'declined':
-                invitation.status = 'sent'
-                invitation.decline_remark = None
-                invitation.sent_at = datetime.now()
-        else:
-            invitation = EntrustInvitation(
-                request_id=int(inquiry.id),
-                supplier_id=supplier_id,
-                status='sent',
-                sent_at=datetime.now(),
-            )
-            db.add(invitation)
-            await db.flush()
-
-        await PurchaseRequestSplitGroupDao.update_group(
+        return await PurchaseDecisionInquiryService.send_supplier_inquiry_services(
             db,
-            group_id,
-            {
-                'group_status': PurchaseStatusRegistry.GROUP_STATUS_PENDING_PRICING_CONFIRM,
-                'pricing_mode': 'detail_sum',
-                'pricing_remark': f'已向供应商 {getattr(supplier, "partner_name", None) or supplier_id} 发送询价',
-                'updated_by': operator_id,
-                'updated_at': datetime.now(),
-            },
-        )
-        await db.commit()
-        return PurchaseDecisionSupplierInquirySendResultModel(
-            group_id=int(group_id),
-            group_no=group_no,
-            supplier_id=supplier_id,
-            inquiry_id=int(inquiry.id),
-            invitation_id=int(invitation.id),
-            status=str(invitation.status or 'sent'),
-            reused=reused,
+            group_id=group_id,
+            payload=payload,
+            operator_id=operator_id,
+            decision_service=cls,
         )
 
     @staticmethod
     def _date_value(value):
-        if value is None:
-            return None
-        if hasattr(value, 'date'):
-            return value.date()
-        return value
+        return PurchaseDecisionInquiryService.date_value(value)
 
     @classmethod
     def _build_supplier_inquiry_scope(cls, group_snapshot: dict, details: list[dict]) -> list[dict]:
-        scope = []
-        for index, item in enumerate(details):
-            request_detail_id = item.get('request_detail_id')
-            part_name = (
-                cls._clean_text(item.get('material_name'))
-                or cls._clean_text(item.get('part_name'))
-                or cls._clean_text(item.get('material_no'))
-                or f'物料{index + 1}'
-            )
-            scope.append(
-                {
-                    'request_detail_id': request_detail_id,
-                    'mold_code': group_snapshot.get('mold_no') or '',
-                    'part_no': item.get('material_no') or str(request_detail_id or index + 1),
-                    'part_name': part_name,
-                    'material': item.get('material_mark') or '',
-                    'qty': cls._to_number(item.get('group_quantity') or item.get('quantity') or 1),
-                    'spec': item.get('specification') or '',
-                    'processes': [],
-                    'unit_price': item.get('unit_price') or 0,
-                    'total_amount': item.get('total_price') or 0,
-                    'purchase_group_id': group_snapshot.get('id'),
-                    'purchase_group_no': group_snapshot.get('group_no'),
-                }
-            )
-        return scope
+        return PurchaseDecisionInquiryService.build_supplier_inquiry_scope(
+            group_snapshot,
+            details,
+            decision_service=cls,
+        )
     @classmethod
     async def _load_active_idle_decision_map(
         cls,
