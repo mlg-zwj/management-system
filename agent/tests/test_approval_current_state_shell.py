@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from backend.app.agent.service import AgentService
 from backend.app.agent.skills.procurement_approval import run_procurement_approval_query
+from backend.app.modules.procurement.adapters import approval_presentation
 from backend.app.services.session_state import SessionSnapshot
 from backend.app.workflow.procurement.client import ProcurementApiClient
 
@@ -99,7 +100,11 @@ def test_approval_submit_refreshes_current_todo_rows(monkeypatch: Any) -> None:
 
     monkeypatch.setattr(
         "backend.app.agent.service.get_settings",
-        lambda: SimpleNamespace(procurement_base_url="http://erp.local", procurement_token="", llm_timeout_seconds=60),
+        lambda: SimpleNamespace(
+            procurement_base_url="http://erp.local",
+            procurement_token="",
+            llm_timeout_seconds=60,
+        ),
     )
 
     def fake_action(**_: Any) -> dict[str, Any]:
@@ -124,8 +129,14 @@ def test_approval_submit_refreshes_current_todo_rows(monkeypatch: Any) -> None:
             "total": 2,
         }
 
-    monkeypatch.setattr(AgentService, "_approval_action_runner", lambda self, profile: fake_action)
-    monkeypatch.setattr(AgentService, "_approval_query_runner", lambda self, profile: fake_query)
+    monkeypatch.setattr(
+        "backend.app.modules.procurement.handlers.approval_runtime.action_runner",
+        lambda profile: fake_action,
+    )
+    monkeypatch.setattr(
+        "backend.app.modules.procurement.handlers.approval_runtime.query_runner",
+        lambda profile: fake_query,
+    )
 
     response = _run(
         service.submit_procurement_approval_action(
@@ -175,8 +186,18 @@ def test_purchase_manager_submit_stores_buyer_projection_without_cycles(monkeypa
                 "status": "detail_loaded",
                 "profile": "purchase_manager_approval",
                 "rows": [
-                    {"requestId": 201, "requestNo": "PR201", "taskId": "task-201", "sourceMode": "workflow"},
-                    {"requestId": 202, "requestNo": "PR202", "taskId": "task-202", "sourceMode": "workflow"},
+                    {
+                        "requestId": 201,
+                        "requestNo": "PR201",
+                        "taskId": "task-201",
+                        "sourceMode": "workflow",
+                    },
+                    {
+                        "requestId": 202,
+                        "requestNo": "PR202",
+                        "taskId": "task-202",
+                        "sourceMode": "workflow",
+                    },
                 ],
                 "detail": {
                     "request": {"requestId": 201, "requestNo": "PR201"},
@@ -190,7 +211,11 @@ def test_purchase_manager_submit_stores_buyer_projection_without_cycles(monkeypa
 
     monkeypatch.setattr(
         "backend.app.agent.service.get_settings",
-        lambda: SimpleNamespace(procurement_base_url="http://erp.local", procurement_token="", llm_timeout_seconds=60),
+        lambda: SimpleNamespace(
+            procurement_base_url="http://erp.local",
+            procurement_token="",
+            llm_timeout_seconds=60,
+        ),
     )
 
     def fake_action(**_: Any) -> dict[str, Any]:
@@ -199,8 +224,18 @@ def test_purchase_manager_submit_stores_buyer_projection_without_cycles(monkeypa
     def fake_query(**_: Any) -> dict[str, Any]:
         return {
             "rows": [
-                {"requestId": 201, "requestNo": "PR201", "taskId": "task-201", "sourceMode": "workflow"},
-                {"requestId": 202, "requestNo": "PR202", "taskId": "task-202", "sourceMode": "workflow"},
+                {
+                    "requestId": 201,
+                    "requestNo": "PR201",
+                    "taskId": "task-201",
+                    "sourceMode": "workflow",
+                },
+                {
+                    "requestId": 202,
+                    "requestNo": "PR202",
+                    "taskId": "task-202",
+                    "sourceMode": "workflow",
+                },
             ],
             "total": 2,
         }
@@ -216,7 +251,12 @@ def test_purchase_manager_submit_stores_buyer_projection_without_cycles(monkeypa
     buyer_session_id = str(uuid4())
     projected_approval: dict[str, Any] = {}
 
-    async def fake_project(self: AgentService, *, approval: dict[str, Any], trace_id: str) -> dict[str, Any]:
+    async def fake_project(
+        self: AgentService,
+        *,
+        approval: dict[str, Any],
+        trace_id: str,
+    ) -> dict[str, Any]:
         projected_approval.update(approval)
         task = {
             "id": "buyer-task-201",
@@ -234,8 +274,14 @@ def test_purchase_manager_submit_stores_buyer_projection_without_cycles(monkeypa
             },
         }
 
-    monkeypatch.setattr(AgentService, "_approval_action_runner", lambda self, profile: fake_action)
-    monkeypatch.setattr(AgentService, "_approval_query_runner", lambda self, profile: fake_query)
+    monkeypatch.setattr(
+        "backend.app.modules.procurement.handlers.approval_runtime.action_runner",
+        lambda profile: fake_action,
+    )
+    monkeypatch.setattr(
+        "backend.app.modules.procurement.handlers.approval_runtime.query_runner",
+        lambda profile: fake_query,
+    )
     monkeypatch.setattr(AgentService, "_project_purchase_approval_to_buyer_task", fake_project)
     monkeypatch.setattr(ProcurementApiClient, "get_split_detail", fake_split_detail)
 
@@ -250,7 +296,14 @@ def test_purchase_manager_submit_stores_buyer_projection_without_cycles(monkeypa
 
     refreshed = service.session_state.snapshot.state["purchase_manager_approval"]
     assert response.decision == "workflow.procurement.purchase_approval.submitted"
-    assert refreshed["rows"] == [{"requestId": 202, "requestNo": "PR202", "taskId": "task-202", "sourceMode": "workflow"}]
+    assert refreshed["rows"] == [
+        {
+            "requestId": 202,
+            "requestNo": "PR202",
+            "taskId": "task-202",
+            "sourceMode": "workflow",
+        }
+    ]
     assert refreshed["latestAction"]["requestNo"] == "PR201"
     assert projected_approval["splitDetail"]["groups"][0]["categoryName"] == "模架"
     assert refreshed["latestAction"]["buyerProjection"] == {
@@ -273,15 +326,7 @@ def test_purchase_manager_submit_stores_buyer_projection_without_cycles(monkeypa
 
 
 def test_design_manager_current_rows_exclude_already_advanced_orders() -> None:
-    snapshot = SessionSnapshot(
-        id=uuid4(),
-        user_id=uuid4(),
-        title="设计主管常驻会话",
-        state={"roleResidentKey": "design_manager"},
-    )
-    service = AgentService(_FakeSessionState(snapshot), _FakeEventBus(), llm=None)
-
-    rows = service._current_approval_rows(
+    rows = approval_presentation.current_approval_rows(
         "design_manager_approval",
         [
             {
@@ -310,9 +355,7 @@ def test_design_manager_current_rows_exclude_already_advanced_orders() -> None:
 
 
 def test_design_approval_detail_widget_keeps_material_identity_fields() -> None:
-    service = object.__new__(AgentService)
-
-    widget = service._approval_detail_widget(
+    widget = approval_presentation.approval_detail_widget(
         "design_manager_approval",
         {
             "request": {"requestNo": "PR20260610111714"},

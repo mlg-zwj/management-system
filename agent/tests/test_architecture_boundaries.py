@@ -1393,10 +1393,14 @@ def test_buyer_quote_panels_are_owned_by_procurement_workbench_module() -> None:
         assert marker not in session_conversation
     for marker in [
         "purchaseWorkbenchConversationTimelineItems(",
+    ]:
+        assert marker in session_conversation
+        assert marker in workbench_timeline
+    for marker in [
         "isPurchaseWorkbenchConversationTimelineItem(",
         "PurchaseWorkbenchConversationTimelineItemView",
     ]:
-        assert marker in session_conversation
+        assert marker not in session_conversation
         assert marker in workbench_timeline
     assert 'from "./BuyerQuoteConversationTimeline"' in workbench_timeline
     for marker in [
@@ -1417,6 +1421,9 @@ def test_supplier_order_session_panel_is_owned_by_supplier_module() -> None:
     session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8"
     )
+    timeline = (
+        FRONTEND_SRC / "components" / "SessionConversationTimeline.tsx"
+    ).read_text(encoding="utf-8")
     old_panel_path = FRONTEND_SRC / "components" / "SupplierOrderSessionPanel.tsx"
     panel = (
         FRONTEND_SRC
@@ -1427,7 +1434,8 @@ def test_supplier_order_session_panel_is_owned_by_supplier_module() -> None:
 
     assert not old_panel_path.exists()
     assert "@/components/SupplierOrderSessionPanel" not in session_conversation
-    assert "@/modules/supplier/SupplierOrderSessionPanel" in session_conversation
+    assert "@/modules/supplier/SupplierOrderSessionPanel" not in session_conversation
+    assert "@/modules/supplier/SupplierOrderSessionPanel" in timeline
     for marker in [
         "replySupplierOrder",
         "createSupplierShipment",
@@ -4608,12 +4616,16 @@ def test_agent_service_procurement_approval_presentation_uses_adapter() -> None:
     ).read_text(encoding="utf-8")
 
     assert "approval_presentation" in service
-    assert service.count("approval_presentation.") >= 20
+    assert 5 <= service.count("approval_presentation.") <= 10
     for marker in [
         "canDesignApprove",
         '"split_group",',
         "ERP 未返回明细",
         "审批动作会提交 ERP。采购主管审批通过后会自动生成采购员拆单任务。",
+        "def approval_list_widget(",
+        "def approval_result_widget(",
+        "def approval_list_interaction(",
+        "def approval_detail_row(",
     ]:
         assert marker not in service
         assert marker in adapter
@@ -4685,7 +4697,6 @@ def test_agent_service_procurement_query_intent_uses_adapter() -> None:
         "return procurement_query_intent.extract_procurement_followup_payload(",
         "return procurement_query_intent.fallback_has_procurement_query_intent(",
         "return procurement_query_intent.extract_procurement_query(",
-        "return procurement_query_intent.is_procurement_attachment(",
         "return procurement_query_intent.resolve_procurement_attachment(",
         "return procurement_query_intent.compact_procurement_result(",
         "return procurement_query_intent.procurement_success_message(",
@@ -4797,8 +4808,16 @@ def test_agent_service_approval_entry_uses_handler() -> None:
         / "handlers"
         / "approval_conversation.py"
     ).read_text(encoding="utf-8")
+    runtime = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "handlers"
+        / "approval_runtime.py"
+    ).read_text(encoding="utf-8")
 
     assert "approval_entry" in service
+    assert "approval_runtime" in service
     assert "def _approval_entry_dependencies(" in service
     assert "def _approval_conversation_dependencies(" in service
     assert "approval_entry.bootstrap_procurement_approval(" in service
@@ -4824,6 +4843,20 @@ def test_agent_service_approval_entry_uses_handler() -> None:
     ]:
         assert marker in handler
     for marker in [
+        "def context_reader(",
+        "def query_runner(",
+        "def action_runner(",
+        "def state_key(",
+        "def event_prefix(",
+        "def status(",
+        "def load_current_todos(",
+        "read_purchase_approval_context",
+        "run_purchase_approval_query",
+        "run_purchase_approval_action",
+    ]:
+        assert marker not in service
+        assert marker in runtime
+    for marker in [
         "读取主管审批待办需要 ERP token",
         "请选择一条包含 requestId",
         "当前没有可提交审批动作的 requestId",
@@ -4839,6 +4872,10 @@ def test_agent_service_approval_entry_uses_handler() -> None:
         "async def _bootstrap_approval_flow(",
         "async def _open_approval_detail(",
         "async def _submit_approval_action(",
+        "def _approval_query_runner(",
+        "def _approval_action_runner(",
+        "def _approval_state_key(",
+        "def _load_current_approval_todos(",
     ]:
         assert marker not in service
     for forbidden in [
@@ -5491,7 +5528,7 @@ def test_agent_service_skill_routing_uses_router_module() -> None:
         encoding="utf-8"
     )
 
-    assert "from backend.app.agent.routing import skill_router" in service
+    assert "skill_router" in service
     assert "def _skill_router_dependencies(" in service
     assert "skill_router.route_skill_with_llm(" in service
     assert "skill_router.fallback_skill_route(" in service
@@ -5567,7 +5604,7 @@ def test_agent_service_skill_execution_uses_routing_module() -> None:
         BACKEND_APP / "modules" / "warehouse" / "handlers" / "skill_execution.py"
     ).read_text(encoding="utf-8")
 
-    assert "from backend.app.agent.routing import skill_execution" in service
+    assert "skill_execution" in service
     assert "def _skill_execution_dependencies(" in service
     assert "skill_execution.execute_skill_decision(" in service
     handle_block = service.split("async def handle_message(", 1)[1].split(

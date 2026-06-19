@@ -25,14 +25,10 @@ from backend.app.agent.role_profiles import (
     AgentRoleProfile,
     role_capability,
 )
-from backend.app.agent.routing import message_preflight
-from backend.app.agent.routing import skill_execution
-from backend.app.agent.routing import skill_router
+from backend.app.agent.routing import message_preflight, skill_execution, skill_router
 from backend.app.agent.routing import tool_calls as skill_tool_calls
 from backend.app.agent.skills import (
     apply_account_permission_change,
-    read_procurement_approval_context,
-    read_purchase_approval_context,
     run_account_permission_query_skill,
     run_erp_context_skill,
     run_outsource_action_sequence,
@@ -42,11 +38,7 @@ from backend.app.agent.skills import (
     run_outsource_query_skill,
     run_part_status_query_skill,
     run_procurement_action_skill,
-    run_procurement_approval_action,
-    run_procurement_approval_query,
     run_procurement_query_skill,
-    run_purchase_approval_action,
-    run_purchase_approval_query,
     run_scheduling_query_skill,
     run_warehouse_query_skill,
 )
@@ -85,6 +77,7 @@ from backend.app.modules.procurement.adapters.query_presentation import (
 from backend.app.modules.procurement.handlers import (
     approval_conversation,
     approval_entry,
+    approval_runtime,
     conversation_actions,
     conversation_query,
     conversation_workflow_edges,
@@ -112,10 +105,6 @@ from backend.app.modules.warehouse.handlers import (
 from backend.app.services.session_state import SessionSnapshot, SessionStateService
 
 UTC = timezone.utc
-DESIGN_MANAGER_APPROVAL_PROFILE = "design_manager_approval"
-PURCHASE_MANAGER_APPROVAL_PROFILE = "purchase_manager_approval"
-DESIGN_ORDER_TRANSFER_STATE_KEY = "design_order_transfer"
-PURCHASE_MANAGER_APPROVAL_STATE_KEY = "purchase_manager_approval"
 PROCUREMENT_KEYWORDS = procurement_query_intent.PROCUREMENT_KEYWORDS
 PROCUREMENT_CODE_RE = procurement_query_intent.PROCUREMENT_CODE_RE
 COMPLETE_MOLD_CODE_RE = re.compile(
@@ -1302,28 +1291,9 @@ class AgentService:
             event_store=self.event_bus,
             publish=self._publish,
             buyer_task_payload_from_purchase_approval=(
-                self._buyer_task_payload_from_purchase_approval
+                approval_payloads.buyer_task_payload_from_purchase_approval
             ),
             json_snapshot=self._json_snapshot,
-        )
-
-    async def _load_purchase_split_detail(
-        self,
-        *,
-        base_url: str,
-        token: str,
-        request_id: int | None,
-    ) -> dict[str, Any] | None:
-        return await approval_entry.load_purchase_split_detail(
-            base_url=base_url,
-            token=token,
-            request_id=request_id,
-        )
-
-    def _approval_profile_for_snapshot(self, snapshot: SessionSnapshot) -> str:
-        return approval_entry.approval_profile_for_snapshot(
-            snapshot,
-            active_profile=self._active_role_profile(snapshot),
         )
 
     def _approval_entry_dependencies(
@@ -1343,124 +1313,30 @@ class AgentService:
             publish=self._publish,
             procurement_token=self._procurement_token,
             procurement_failure_message=self._procurement_failure_message,
-            approval_context_reader=self._approval_context_reader,
-            approval_query_runner=self._approval_query_runner,
-            approval_action_runner=self._approval_action_runner,
-            approval_state_key=self._approval_state_key,
-            approval_event_prefix=self._approval_event_prefix,
-            approval_status=self._approval_status,
-            approval_state=self._approval_state,
-            load_current_approval_todos=self._load_current_approval_todos,
-            approval_rows=self._approval_rows,
-            current_approval_rows=self._current_approval_rows,
-            approval_selected_row=self._approval_selected_row,
-            approval_permission_message=self._approval_permission_message,
-            approval_list_message=self._approval_list_message,
-            approval_detail_widget=self._approval_detail_widget,
-            approval_action_interaction=self._approval_action_interaction,
-            approval_result_message=self._approval_result_message,
-            load_purchase_split_detail=self._load_purchase_split_detail,
+            approval_context_reader=approval_runtime.context_reader,
+            approval_query_runner=approval_runtime.query_runner,
+            approval_action_runner=approval_runtime.action_runner,
+            approval_state_key=approval_runtime.state_key,
+            approval_event_prefix=approval_runtime.event_prefix,
+            approval_status=approval_runtime.status,
+            approval_state=approval_runtime.state,
+            load_current_approval_todos=approval_runtime.load_current_todos,
+            approval_rows=approval_presentation.approval_rows,
+            current_approval_rows=approval_presentation.current_approval_rows,
+            approval_selected_row=approval_presentation.approval_selected_row,
+            approval_permission_message=approval_presentation.approval_permission_message,
+            approval_list_message=approval_presentation.approval_list_message,
+            approval_detail_widget=approval_presentation.approval_detail_widget,
+            approval_action_interaction=approval_presentation.approval_action_interaction,
+            approval_result_message=approval_presentation.approval_result_message,
+            load_purchase_split_detail=approval_entry.load_purchase_split_detail,
             project_purchase_approval_to_buyer_task=self._project_purchase_approval_to_buyer_task,
-            buyer_projection_summary=self._buyer_projection_summary,
+            buyer_projection_summary=approval_payloads.buyer_projection_summary,
             json_snapshot=self._json_snapshot,
             list_dicts=self._list_dicts,
             int_or_none=self._int_or_none,
             first_non_empty=self._first_non_empty,
         )
-
-    def _approval_context_reader(self, profile: str):
-        return read_purchase_approval_context if profile == PURCHASE_MANAGER_APPROVAL_PROFILE else read_procurement_approval_context
-
-    def _approval_query_runner(self, profile: str):
-        return run_purchase_approval_query if profile == PURCHASE_MANAGER_APPROVAL_PROFILE else run_procurement_approval_query
-
-    def _approval_action_runner(self, profile: str):
-        return run_purchase_approval_action if profile == PURCHASE_MANAGER_APPROVAL_PROFILE else run_procurement_approval_action
-
-    def _approval_state_key(self, profile: str) -> str:
-        return PURCHASE_MANAGER_APPROVAL_STATE_KEY if profile == PURCHASE_MANAGER_APPROVAL_PROFILE else DESIGN_ORDER_TRANSFER_STATE_KEY
-
-    def _approval_event_prefix(self, profile: str) -> str:
-        return "workflow.procurement.purchase_approval" if profile == PURCHASE_MANAGER_APPROVAL_PROFILE else "workflow.procurement.design_order_transfer"
-
-    def _approval_status(self, profile: str, phase: str) -> str:
-        return f"purchase_manager_approval_{phase}" if profile == PURCHASE_MANAGER_APPROVAL_PROFILE else f"design_order_transfer_{phase}"
-
-    def _approval_state(self, snapshot: SessionSnapshot, profile: str) -> dict[str, Any]:
-        state = snapshot.state.get(self._approval_state_key(profile))
-        return state if isinstance(state, dict) else {}
-
-    def _load_current_approval_todos(self, profile: str, base_url: str, token: str) -> dict[str, Any]:
-        return self._approval_query_runner(profile)(
-            base_url=base_url,
-            token=token,
-            query_type="todo_list",
-            page_num=1,
-            page_size=10,
-        )
-
-    def _approval_rows(self, payload: Any) -> list[dict[str, Any]]:
-        return approval_presentation.approval_rows(payload)
-
-    def _current_approval_rows(self, profile: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return approval_presentation.current_approval_rows(profile, rows)
-
-    def _is_design_manager_todo_row(self, row: dict[str, Any]) -> bool:
-        return approval_presentation.is_design_manager_todo_row(row)
-
-    def _bool_or_none(self, value: Any) -> bool | None:
-        return approval_presentation.bool_or_none(value)
-
-    def _approval_total(self, payload: Any, rows: list[dict[str, Any]]) -> int:
-        return approval_presentation.approval_total(payload, rows)
-
-    def _approval_selected_row(self, state: dict[str, Any], request_id: int) -> dict[str, Any]:
-        return approval_presentation.approval_selected_row(state, request_id)
-
-    def _approval_permission_message(self, profile: str) -> str:
-        return approval_presentation.approval_permission_message(profile)
-
-    def _approval_list_message(self, profile: str, rows: list[dict[str, Any]]) -> str:
-        return approval_presentation.approval_list_message(profile, rows)
-
-    def _approval_detail_message(self, profile: str, detail: dict[str, Any]) -> str:
-        return approval_presentation.approval_detail_message(profile, detail)
-
-    def _approval_result_message(self, profile: str, result: dict[str, Any]) -> str:
-        return approval_presentation.approval_result_message(profile, result)
-
-    def _approval_list_widget(self, profile: str, rows: list[dict[str, Any]], total: int) -> dict[str, Any]:
-        return approval_presentation.approval_list_widget(profile, rows, total)
-
-    def _approval_detail_widget(self, profile: str, detail: dict[str, Any]) -> dict[str, Any]:
-        return approval_presentation.approval_detail_widget(profile, detail)
-
-    def _approval_result_widget(self, profile: str, result: dict[str, Any]) -> dict[str, Any]:
-        return approval_presentation.approval_result_widget(profile, result)
-
-    def _approval_action_interaction(self, profile: str, detail: dict[str, Any], selected: dict[str, Any]) -> dict[str, Any]:
-        return approval_presentation.approval_action_interaction(profile, detail, selected)
-
-    def _approval_list_interaction(self, profile: str, rows: list[dict[str, Any]]) -> dict[str, Any] | None:
-        return approval_presentation.approval_list_interaction(profile, rows)
-
-    def _approval_row(self, row: dict[str, Any]) -> dict[str, Any]:
-        return approval_presentation.approval_row(row)
-
-    def _approval_request_info(self, detail: dict[str, Any]) -> dict[str, Any]:
-        return approval_presentation.approval_request_info(detail)
-
-    def _approval_task_info(self, detail: dict[str, Any]) -> dict[str, Any]:
-        return approval_presentation.approval_task_info(detail)
-
-    def _approval_request_no(self, payload: dict[str, Any]) -> Any:
-        return approval_presentation.approval_request_no(payload)
-
-    def _approval_detail_rows(self, detail: dict[str, Any]) -> list[dict[str, Any]]:
-        return approval_presentation.approval_detail_rows(detail)
-
-    def _approval_detail_row(self, row: dict[str, Any]) -> dict[str, Any]:
-        return approval_presentation.approval_detail_row(row)
 
     def _procurement_design_import_dependencies(
         self,
@@ -1472,21 +1348,6 @@ class AgentService:
             procurement_token=self._procurement_token,
             procurement_failure_message=self._procurement_failure_message,
         )
-
-    def _buyer_task_payload_from_purchase_approval(
-        self,
-        approval: dict[str, Any],
-        detail: dict[str, Any],
-        result: dict[str, Any],
-    ) -> dict[str, Any]:
-        return approval_payloads.buyer_task_payload_from_purchase_approval(
-            approval,
-            detail,
-            result,
-        )
-
-    def _buyer_projection_summary(self, projection: dict[str, Any] | None) -> dict[str, Any] | None:
-        return approval_payloads.buyer_projection_summary(projection)
 
     def _first_list_dicts(self, source: dict[str, Any], *keys: str) -> list[dict[str, Any]]:
         for key in keys:
