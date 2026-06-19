@@ -3,7 +3,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-
 AGENT_ROOT = Path(__file__).resolve().parents[1]
 PROJECT_ROOT = AGENT_ROOT.parent
 BACKEND_APP = AGENT_ROOT / "backend" / "app"
@@ -246,6 +245,21 @@ def test_task_platform_keeps_business_projection_in_domain_modules() -> None:
     platform_projection = (platform_tasks / "projection.py").read_text(encoding="utf-8")
     domain_projection_files = [
         BACKEND_APP / "modules" / "procurement" / "adapters" / "task_projection.py",
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_task_projection_payloads.py",
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "supplier_task_projection_payloads.py",
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "supplier_task_lifecycle_projection.py",
         BACKEND_APP / "modules" / "warehouse" / "adapters" / "task_projection.py",
         BACKEND_APP / "modules" / "approval" / "adapters" / "task_projection.py",
         BACKEND_APP / "modules" / "quality" / "adapters" / "task_projection.py",

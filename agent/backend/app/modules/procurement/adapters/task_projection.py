@@ -10,8 +10,10 @@ from backend.app.modules.procurement.adapters.buyer_task_projection_payloads imp
     buyer_procurement_task_to_agent_task,
     buyer_procurement_tasks_to_agent_tasks,
 )
-from backend.app.modules.procurement.adapters.supplier_task_projection_payloads import (
+from backend.app.modules.procurement.adapters.supplier_task_lifecycle_projection import (
     supplier_lifecycle_projection,
+)
+from backend.app.modules.procurement.adapters.supplier_task_projection_payloads import (
     supplier_order_to_agent_task,
     supplier_orders_to_agent_tasks,
 )

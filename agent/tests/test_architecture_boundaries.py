@@ -4805,6 +4805,13 @@ def test_buyer_task_projection_is_owned_by_handler() -> None:
         / "adapters"
         / "supplier_task_projection_payloads.py"
     ).read_text(encoding="utf-8")
+    supplier_lifecycle_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "supplier_task_lifecycle_projection.py"
+    ).read_text(encoding="utf-8")
     utils_adapter = (
         BACKEND_APP
         / "modules"
@@ -4860,13 +4867,33 @@ def test_buyer_task_projection_is_owned_by_handler() -> None:
     for marker in [
         "def supplier_order_to_agent_task(",
         "def supplier_orders_to_agent_tasks(",
-        "def supplier_lifecycle_projection(",
-        "def _supplier_partner_id(",
     ]:
         assert marker not in facade
         assert marker not in buyer_adapter
         assert marker in supplier_adapter
+        assert marker not in supplier_lifecycle_adapter
         assert marker not in utils_adapter
+    for marker in [
+        "def supplier_lifecycle_projection(",
+        "def supplier_title_prefix(",
+        "def supplier_partner_id(",
+    ]:
+        assert marker not in facade
+        assert marker not in buyer_adapter
+        assert marker not in supplier_adapter
+        assert marker in supplier_lifecycle_adapter
+        assert marker not in utils_adapter
+    for marker in [
+        "_DONE_STATUSES",
+        "_CANCELLED_STATUSES",
+    ]:
+        assert marker not in facade
+        assert marker not in buyer_adapter
+        assert marker not in supplier_adapter
+        assert marker in supplier_lifecycle_adapter
+        assert marker in utils_adapter
+    assert "supplier_task_lifecycle_projection" in supplier_adapter
+    assert "supplier_task_lifecycle_projection" in facade
     for marker in [
         "def normalize_procurement_task_status(",
         "_WAITING_EXTERNAL_STATUSES",
@@ -4876,6 +4903,7 @@ def test_buyer_task_projection_is_owned_by_handler() -> None:
         assert marker not in facade
         assert marker not in buyer_adapter
         assert marker not in supplier_adapter
+        assert marker not in supplier_lifecycle_adapter
         assert marker in utils_adapter
 
 
