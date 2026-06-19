@@ -149,6 +149,11 @@ import {
   resolveSessionConversationPendingLaunchRoute,
   resolveSessionConversationSubmitRoute,
 } from "@/components/sessionConversationInputRouter";
+import {
+  agentNotificationMessageId,
+  notificationToUiActions,
+  persistAgentNotificationMessage,
+} from "@/components/sessionConversationNotifications";
 import { SessionConversationTimeline } from "@/components/SessionConversationTimeline";
 import {
   CONVERSATION_FOCUS_ACTION,
@@ -786,69 +791,6 @@ export function SessionConversation({
     );
   }
 
-  function notificationToUiActions(notification: AgentNotification): UIAction[] {
-    const rawActions = notification.payload?.uiActions;
-    if (Array.isArray(rawActions) && rawActions.length > 0) {
-      return rawActions.filter((a): a is UIAction => {
-        if (!a || typeof a !== "object") return false;
-        const obj = a as Record<string, unknown>;
-        if (obj.actionType === ERP_PAGE_OPEN_ACTION) {
-          return typeof obj.routePath === "string" && typeof obj.title === "string";
-        }
-        if (obj.actionType === CONVERSATION_FOCUS_ACTION) {
-          return typeof obj.title === "string";
-        }
-        return typeof obj.actionType === "string" && typeof obj.title === "string";
-      }) as UIAction[];
-    }
-    // 兜底：根据通知类型构造一个查看类按钮
-    const orderNo =
-      (notification.payload?.orderNo as string | undefined) ??
-      (notification.payload?.projectNo as string | undefined) ??
-      "";
-    const orderId = notification.payload?.orderId;
-    if (orderNo || orderId) {
-      const routeQuery: Record<string, string> = { from: "agent", autoOpen: "1" };
-      if (orderNo) {
-        routeQuery.orderNo = orderNo;
-      }
-      if (orderId) {
-        routeQuery.order_id = String(orderId);
-      }
-      return [
-        {
-          id: `notify-${notification.id}`,
-          title: orderNo ? `查看 ${orderNo}` : "查看工单",
-          description: notification.title,
-          actionType: ERP_PAGE_OPEN_ACTION,
-          routePath: "/outsource/order",
-          routeQuery,
-          prompt: orderNo ? `${orderNo} 进度怎么样` : undefined,
-          riskLevel: "low",
-        },
-      ];
-    }
-    const projectNo =
-      (notification.payload?.projectNo as string | undefined) ??
-      (notification.payload?.projectId as string | undefined) ??
-      "";
-    const prompt = projectNo ? `${projectNo} 查看报价` : "查看报价";
-    return [
-      {
-        id: `notify-${notification.id}`,
-        title: "查看报价",
-        description: notification.title,
-        actionType: SUGGESTED_QUESTION_ACTION,
-        prompt,
-        riskLevel: "low",
-      },
-    ];
-  }
-
-  function agentNotificationMessageId(notificationId: number) {
-    return `assistant:agent-notify:${notificationId}`;
-  }
-
   function scrollToConversationMessage(messageId: string) {
     const stream = messageStreamRef.current;
     if (!stream || !messageId) {
@@ -933,53 +875,42 @@ export function SessionConversation({
     }
   }
 
-  async function persistAgentNotificationMessage(
-    notification: AgentNotification,
-    uiActions: UIAction[],
-  ): Promise<boolean> {
-    const messageId = agentNotificationMessageId(notification.id);
-    if (messagesRef.current.some((message) => message.id === messageId)) {
-      return true;
-    }
-    const content = notification.message || notification.title || "收到一条新通知";
-    const optimisticSeq = Math.max(localMessageSeqRef.current, latestEventSeq) + 1;
-    localMessageSeqRef.current = optimisticSeq;
-    const message: ChatMessage = {
-      id: messageId,
-      seq: optimisticSeq,
-      role: "assistant",
-      content,
-      meta: "系统通知",
-      uiActions: uiActions.length > 0 ? uiActions : undefined,
-    };
-    setLocalMessages((current) => {
-      if (current.some((item) => item.id === messageId)) {
-        return current;
-      }
-      return [...current, message];
-    });
-    try {
-      const event = await persistLocalSessionMessage(sessionId, message);
-      localMessageSeqRef.current = Math.max(localMessageSeqRef.current, event.seq);
-      setLocalMessages((current) =>
-        current.map((item) => (item.id === messageId ? { ...item, seq: event.seq } : item)),
-      );
-      touchSession(sessionId);
-      return true;
-    } catch (error) {
-      if (typeof window !== "undefined") {
-        console.warn("[SessionConversation] persist agent notification failed:", error);
-      }
-      return false;
-    }
-  }
-
   async function handleAgentNotifications(notifications: AgentNotification[]) {
     let allOk = true;
     for (const notification of notifications) {
       const ok = await persistAgentNotificationMessage(
-        notification,
-        notificationToUiActions(notification),
+        {
+          notification,
+          uiActions: notificationToUiActions(notification),
+          sessionId,
+          existingMessages: messagesRef.current,
+          latestEventSeq,
+          localMessageSeq: localMessageSeqRef.current,
+          setLocalMessageSeq: (seq) => {
+            localMessageSeqRef.current = seq;
+          },
+          appendOptimisticMessage: (message) => {
+            setLocalMessages((current) => {
+              if (current.some((item) => item.id === message.id)) {
+                return current;
+              }
+              return [...current, message];
+            });
+          },
+          updateMessageSeq: (messageId, seq) => {
+            setLocalMessages((current) =>
+              current.map((item) => (item.id === messageId ? { ...item, seq } : item)),
+            );
+          },
+          persistLocalMessage: persistLocalSessionMessage,
+          touchSession,
+          warn:
+            typeof window !== "undefined"
+              ? (message, error) => {
+                  console.warn(message, error);
+                }
+              : undefined,
+        },
       );
       if (!ok) {
         allOk = false;

@@ -167,6 +167,48 @@ def test_session_conversation_input_routing_is_split_to_pure_router() -> None:
     assert "workOrderGenerationIntentMode(" not in session_conversation
 
 
+def test_session_conversation_notifications_are_split_to_helper() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    notifications = (
+        FRONTEND_SRC / "components" / "sessionConversationNotifications.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/components/sessionConversationNotifications" in session_conversation
+    for marker in [
+        "export function agentNotificationMessageId(",
+        "export function notificationToUiActions(",
+        "export function agentNotificationLocalMessage(",
+        "export async function persistAgentNotificationMessage(",
+        "AgentNotificationLocalMessage",
+        "ERP_PAGE_OPEN_ACTION",
+        "CONVERSATION_FOCUS_ACTION",
+        "SUGGESTED_QUESTION_ACTION",
+        "routeQuery.orderNo = orderNo",
+        "appendOptimisticMessage(message)",
+        "updateMessageSeq(messageId, event.seq)",
+    ]:
+        assert marker in notifications
+    for marker in [
+        "function notificationToUiActions(",
+        "function agentNotificationMessageId(",
+        "async function persistAgentNotificationMessage(",
+        "notification.payload?.uiActions",
+        "routeQuery.orderNo = orderNo",
+        "meta: \"系统通知\"",
+    ]:
+        assert marker not in session_conversation
+    handle_block = session_conversation.split("async function handleAgentNotifications", 1)[1].split(
+        "useAgentNotifications({",
+        1,
+    )[0]
+    assert "persistAgentNotificationMessage(" in handle_block
+    assert "setLocalMessages(" in handle_block
+    assert "persistLocalMessage: persistLocalSessionMessage" in handle_block
+    assert "touchSession," in handle_block
+
+
 def test_procurement_approval_conversation_is_owned_by_procurement_module() -> None:
     session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8"
