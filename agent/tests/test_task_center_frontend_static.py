@@ -245,6 +245,69 @@ def test_session_conversation_role_state_is_owned_by_hook() -> None:
         assert marker not in conversation
 
 
+def test_role_resident_navigation_contract_is_shared_by_entry_surfaces() -> None:
+    navigation = (FRONTEND_ROOT / "lib" / "roleResidentNavigation.ts").read_text(
+        encoding="utf-8",
+    )
+    chat = (FRONTEND_ROOT / "app" / "chat" / "page.tsx").read_text(encoding="utf-8")
+    todo = (FRONTEND_ROOT / "app" / "todo" / "page.tsx").read_text(encoding="utf-8")
+    sidebar = (FRONTEND_ROOT / "components" / "AppSidebar.tsx").read_text(
+        encoding="utf-8",
+    )
+    session_page = (
+        FRONTEND_ROOT / "app" / "session" / "[id]" / "page.tsx"
+    ).read_text(encoding="utf-8")
+    erp_bridge = (
+        FRONTEND_ROOT / "components" / "EmbeddedErpConversationBridge.tsx"
+    ).read_text(encoding="utf-8")
+
+    for marker in (
+        "export function roleResidentLabel(",
+        "export function readRoleResidentKeyFromSearchParams(",
+        "export function readRoleResidentEntryFromSearchParams(",
+        "export function readRoleResidentEntryFromWindow(",
+        "export function roleResidentSessionPath(",
+        "export function roleResidentTodoPath(",
+        "export function decoratePathWithRoleResidentSearchParams(",
+        "export function sessionHrefWithRoleResident(",
+        "export function sessionBoundRoleResidentKey(",
+    ):
+        assert marker in navigation
+    for source in (chat, todo, sidebar, session_page, erp_bridge):
+        assert "@/lib/roleResidentNavigation" in source
+    for marker in (
+        "function roleResidentLabel(",
+        "function readEntryRoleResident(",
+        "function roleResidentSessionPath(",
+        "function roleResidentTodoPath(",
+    ):
+        assert marker not in chat
+    for marker in (
+        "const ROLE_LABELS:",
+        "function roleResidentLabel(",
+        "function roleTodoPath(",
+    ):
+        assert marker not in todo
+    for marker in (
+        "const roleParamKeys",
+        "function normalizeRoleResidentKey(",
+        "function decoratePathWithSearchParams(",
+        "function sessionHref(",
+    ):
+        assert marker not in sidebar
+    for marker in (
+        "function readRoleResidentKey(",
+        "function normalizedRoleKey(",
+        "function sessionBoundRoleKey(",
+    ):
+        assert marker not in session_page
+    for marker in (
+        "function readRoleKeyFromSearch(",
+        "function roleResidentSessionPath(",
+    ):
+        assert marker not in erp_bridge
+
+
 def test_session_conversation_local_message_persistence_is_split_from_shell() -> None:
     conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8",

@@ -32,12 +32,17 @@ import {
 } from "@/lib/auth";
 import { t } from "@/lib/localization";
 import {
-  normalizeRoleResidentKey,
   residentCapabilities,
   roleCapabilities,
   type ApprovalProfile,
   roleWorkbenchForRole,
 } from "@/lib/roleProfiles";
+import {
+  isRoleResidentKeyPaused,
+  readRoleResidentKeyFromSearchParams,
+  roleResidentLabel,
+  roleResidentTodoPath,
+} from "@/lib/roleResidentNavigation";
 import { sessionSummaryUpdatedAt } from "@/lib/sessionSummary";
 import { useLocalSettings } from "@/lib/useLocalSettings";
 import {
@@ -96,36 +101,6 @@ const LOCAL_ADMIN_ROLE_RESIDENTS: ErpRoleResident[] = [
   isPrimary: role.key === "purchase_user",
 }));
 
-const ROLE_LABELS: Record<string, string> = {
-  buyer: "采购人员",
-  purchase_user: "采购人员",
-  purchase_manager: "采购主管",
-  outsource_manager: "委外主管",
-  "outsource-manager": "委外主管",
-  outsource_supervisor: "委外主管",
-  production_outsource_manager: "委外主管",
-  production_planner: "排产人员",
-  design_user: "设计人员",
-  design_approver: "设计主管",
-  design_manager: "设计主管",
-  warehouse: "仓库人员",
-  warehouse_user: "仓库人员",
-  "warehouse-user": "仓库人员",
-  supplier: "供应商",
-  processor: "加工方",
-  quality: "品质人员",
-  quality_user: "品质人员",
-  production_user: "排产人员",
-};
-
-function roleResidentLabel(roleKey: string) {
-  return ROLE_LABELS[roleKey] ?? roleKey;
-}
-
-function isPausedRoleResidentKey(roleKey: string) {
-  return PAUSED_ROLE_RESIDENT_KEYS.has(roleKey.trim().toLowerCase());
-}
-
 function isBuyerResidentKey(roleKey: string) {
   return roleKey === "buyer" || roleKey === "purchase_user";
 }
@@ -159,14 +134,6 @@ function erpRoleEntryLabel(
     return `ERP 管理入口${actorSuffix}`;
   }
   return `ERP 采购入口${actorSuffix}`;
-}
-
-function roleTodoPath(role: Pick<EntryRoleResident, "key" | "label" | "title">) {
-  const url = new URL("/todo", "http://localhost");
-  url.searchParams.set("roleResident", role.key);
-  url.searchParams.set("roleLabel", role.label);
-  url.searchParams.set("roleTitle", role.title);
-  return withEmbeddedErpParams(`${url.pathname}${url.search}`);
 }
 
 function getBooleanLike(value: unknown): boolean | null {
@@ -366,7 +333,7 @@ export default function TodoPage() {
 
   const isErpEmbeddedFromUrl = useMemo(() => isErpEmbeddedFromSearch(searchParams), [searchParams]);
   const requestedRoleKey = useMemo(
-    () => normalizeRoleResidentKey(searchParams.get("roleResident") ?? searchParams.get("aiRole") ?? searchParams.get("roleKey")),
+    () => readRoleResidentKeyFromSearchParams(searchParams),
     [searchParams],
   );
   const requestedRoleLabel = searchParams.get("roleLabel") ?? searchParams.get("label") ?? "";
@@ -434,7 +401,7 @@ export default function TodoPage() {
         : user?.role === "buyer"
           ? [DEFAULT_BUYER_ROLE_RESIDENT]
           : [];
-    return residents.filter((role) => !isPausedRoleResidentKey(role.key));
+    return residents.filter((role) => !isRoleResidentKeyPaused(role.key, PAUSED_ROLE_RESIDENT_KEYS));
   }, [erpContext?.availableRoleResidents, isErpEmbedded, isSupplier, user?.role]);
 
   const primaryRoleResident = useMemo(
@@ -443,7 +410,7 @@ export default function TodoPage() {
   );
 
   const requestedRoleResident = useMemo(() => {
-    if (!requestedRoleKey || isPausedRoleResidentKey(requestedRoleKey)) {
+    if (!requestedRoleKey || isRoleResidentKeyPaused(requestedRoleKey, PAUSED_ROLE_RESIDENT_KEYS)) {
       return null;
     }
     const matchedRole = roleResidents.find((role) => role.key === requestedRoleKey);
@@ -755,7 +722,7 @@ export default function TodoPage() {
   }, [addSession, sessionId]);
 
   function openRole(role: EntryRoleResident) {
-    router.push(roleTodoPath(role));
+    router.push(roleResidentTodoPath(role));
   }
 
   return (

@@ -18,11 +18,14 @@ import {
 } from "@/modules/procurement/workbench/access";
 import {
   buildSnapshotEvents,
-  getRecord,
   mergeSessionStateFromEvent,
   supplierOrderSessionFromEvent,
   supplierOrderSessionsFromState,
 } from "@/modules/procurement/session/procurementSessionEvents";
+import {
+  readRoleResidentKeyFromWindow,
+  sessionBoundRoleResidentKey,
+} from "@/lib/roleResidentNavigation";
 import { sessionSummaryUpdatedAt } from "@/lib/sessionSummary";
 import { useEventStore, type StandardEvent } from "@/stores/events";
 import { useSessionStore, type SessionStatusPatch } from "@/stores/session";
@@ -55,30 +58,6 @@ function deriveSessionStatusPatch(): SessionStatusPatch {
   };
 }
 
-function readRoleResidentKey() {
-  if (typeof window === "undefined") {
-    return "";
-  }
-  const params = new URLSearchParams(window.location.search);
-  return (params.get("roleResident") ?? params.get("aiRole") ?? params.get("roleKey") ?? "")
-    .trim()
-    .toLowerCase();
-}
-
-function normalizedRoleKey(value: unknown) {
-  return typeof value === "string" ? value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "") : "";
-}
-
-function sessionBoundRoleKey(state: Record<string, unknown>) {
-  const activeRole = getRecord(state.activeRole);
-  return (
-    normalizedRoleKey(state.roleResidentKey) ||
-    normalizedRoleKey(state.roleContextKey) ||
-    normalizedRoleKey(state.agent_profile) ||
-    normalizedRoleKey(activeRole?.key)
-  );
-}
-
 export default function SessionPage() {
   const params = useParams<{ id: string }>();
   const sessionId = params.id;
@@ -109,7 +88,7 @@ export default function SessionPage() {
     // 旧版状态派生事件用于兼容历史会话。
     let cancelled = false;
     const cachedEvents = getCachedEvents(sessionId);
-    const routeRoleResidentKey = readRoleResidentKey();
+    const routeRoleResidentKey = readRoleResidentKeyFromWindow();
     setVisibleEventStartSeq(null);
     lastSeqRef.current = cachedEvents.reduce(
       (max, event) => Math.max(max, event.seq > 0 ? event.seq : 0),
@@ -123,7 +102,7 @@ export default function SessionPage() {
       let session = await getSession(sessionId);
       if (routeRoleResidentKey) {
         const state = session.state;
-        const currentRole = sessionBoundRoleKey(state);
+        const currentRole = sessionBoundRoleResidentKey(state);
         if (currentRole && currentRole !== routeRoleResidentKey) {
           throw new Error("当前会话已绑定到其他角色，不能用新的角色入口继续复用。");
         }

@@ -34,14 +34,16 @@ import {
 } from "@/lib/api";
 import { withEmbeddedErpParams } from "@/lib/auth";
 import { t, term } from "@/lib/localization";
+import {
+  decoratePathWithRoleResidentSearchParams,
+  readRoleResidentKeyFromSearchParams,
+  sessionHrefWithRoleResident,
+} from "@/lib/roleResidentNavigation";
 import { isSessionWithinRetention } from "@/lib/settingsBehavior";
 import { isPurchaseWorkbenchRole } from "@/modules/procurement/workbench/access";
 import { useSessionStore } from "@/stores/session";
 
 type ChatEntry = "new";
-
-const roleParamKeys = ["roleResident", "aiRole", "roleKey", "roleLabel", "roleTitle"];
-const embeddedParamKeys = ["embedded", "handoff", "erpHandoff"];
 
 function formatDeleteSessionError(error: unknown, settings: LocalSettings) {
   if (!(error instanceof Error)) {
@@ -169,41 +171,6 @@ function getSessionDisplayLimit(settings: LocalSettings) {
   return limit;
 }
 
-function normalizeRoleResidentKey(params: { get: (name: string) => string | null }) {
-  return (params.get("roleResident") ?? params.get("aiRole") ?? params.get("roleKey") ?? "")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]/g, "");
-}
-
-function decoratePathWithSearchParams(
-  path: string,
-  searchParams: { get: (name: string) => string | null },
-) {
-  const url = new URL(path, "http://localhost");
-  for (const key of [...embeddedParamKeys, ...roleParamKeys]) {
-    const value = searchParams.get(key);
-    if (value && !url.searchParams.has(key)) {
-      url.searchParams.set(key, value);
-    }
-  }
-  return `${url.pathname}${url.search}${url.hash}`;
-}
-
-function sessionHref(
-  session: { sessionId: string; roleResidentKey?: string | null },
-  decoratePath: (path: string) => string,
-) {
-  const path = decoratePath(`/session/${session.sessionId}`);
-  const roleKey = (session.roleResidentKey ?? "").trim();
-  if (!roleKey) {
-    return path;
-  }
-  const url = new URL(path, "http://localhost");
-  url.searchParams.set("roleResident", roleKey);
-  return `${url.pathname}${url.search}${url.hash}`;
-}
-
 function isTodoSession(session: {
   title: string;
   roleResidentKey?: string | null;
@@ -266,7 +233,7 @@ export function AppSidebar() {
   const [hydrated, setHydrated] = useState(false);
   const [todoPendingCount, setTodoPendingCount] = useState(0);
   const roleResidentKey = useMemo(
-    () => normalizeRoleResidentKey(searchParams),
+    () => readRoleResidentKeyFromSearchParams(searchParams),
     [searchParams],
   );
   const currentChatEntry = (searchParams.get("entry") ?? "").trim().toLowerCase();
@@ -290,7 +257,7 @@ export function AppSidebar() {
   ];
 
   function embeddedHref(path: string) {
-    const stablePath = decoratePathWithSearchParams(path, searchParams);
+    const stablePath = decoratePathWithRoleResidentSearchParams(path, searchParams);
     return hydrated ? withEmbeddedErpParams(stablePath) : stablePath;
   }
 
@@ -545,7 +512,7 @@ export function AppSidebar() {
                       >
                         <Link
                           className="sidebar-session"
-                          href={sessionHref(session, embeddedHref)}
+                          href={sessionHrefWithRoleResident(session, embeddedHref)}
                           title={displayTitle}
                           onClick={() => {
                             syncSessionStatus(session.sessionId, { hasUnread: false });

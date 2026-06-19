@@ -3,35 +3,11 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { ensureRoleResidentSession } from "@/lib/api";
-import { withEmbeddedErpParams } from "@/lib/auth";
+import {
+  readRoleResidentKeyFromSearchParams,
+  roleResidentSessionPath,
+} from "@/lib/roleResidentNavigation";
 import { useSessionStore } from "@/stores/session";
-
-function readRoleKeyFromSearch(params: URLSearchParams) {
-  return (
-    params.get("roleResident") ||
-    params.get("aiRole") ||
-    params.get("roleKey") ||
-    ""
-  ).trim();
-}
-
-function roleResidentSessionPath(sessionId: string, roleKey: string, roleLabel: string, roleTitle: string) {
-  const path = withEmbeddedErpParams(`/session/${sessionId}`);
-  if (typeof window === "undefined") {
-    return path;
-  }
-  const url = new URL(path, window.location.origin);
-  if (roleKey) {
-    url.searchParams.set("roleResident", roleKey);
-  }
-  if (roleLabel) {
-    url.searchParams.set("roleLabel", roleLabel);
-  }
-  if (roleTitle) {
-    url.searchParams.set("roleTitle", roleTitle);
-  }
-  return `${url.pathname}${url.search}${url.hash}`;
-}
 
 export function EmbeddedErpConversationBridge() {
   const router = useRouter();
@@ -62,7 +38,7 @@ export function EmbeddedErpConversationBridge() {
       const prompt = typeof payload.prompt === "string" ? payload.prompt.trim() : "";
       const roleKey =
         (typeof payload.roleKey === "string" ? payload.roleKey.trim() : "") ||
-        readRoleKeyFromSearch(new URLSearchParams(window.location.search));
+        readRoleResidentKeyFromSearchParams(new URLSearchParams(window.location.search));
       const roleLabel = typeof payload.roleLabel === "string" ? payload.roleLabel.trim() : "";
       const roleTitle = typeof payload.roleTitle === "string" ? payload.roleTitle.trim() : "";
 
@@ -90,12 +66,11 @@ export function EmbeddedErpConversationBridge() {
           setPendingLaunch(resident.session_id, { content: prompt });
         }
         router.push(
-          roleResidentSessionPath(
-            resident.session_id,
-            roleKey,
-            roleLabel,
-            roleTitle || resident.title || `${roleLabel || roleKey}常驻会话`,
-          ),
+          roleResidentSessionPath(resident.session_id, {
+            key: roleKey,
+            label: roleLabel,
+            title: roleTitle || resident.title || `${roleLabel || roleKey}常驻会话`,
+          }),
         );
       } catch (error) {
         if (typeof window !== "undefined") {

@@ -44,11 +44,19 @@ import {
 } from "@/lib/auth";
 import { t } from "@/lib/localization";
 import {
-  normalizeRoleResidentKey,
   residentCapabilities,
   roleCapabilities,
   roleWorkbenchForRole,
 } from "@/lib/roleProfiles";
+import {
+  isRoleResidentKeyPaused,
+  readRoleResidentEntryFromSearchParams,
+  readRoleResidentEntryFromWindow,
+  roleResidentLabel,
+  roleResidentSessionPath,
+  roleResidentTodoPath,
+  type RoleResidentEntry,
+} from "@/lib/roleResidentNavigation";
 import { sessionSummaryUpdatedAt } from "@/lib/sessionSummary";
 import { createSessionTitle } from "@/lib/settingsBehavior";
 import { useLocalSettings } from "@/lib/useLocalSettings";
@@ -128,12 +136,6 @@ const LOCAL_ADMIN_ROLE_RESIDENTS: ErpRoleResident[] = [
   isPrimary: role.key === "purchase_user",
 }));
 
-type EntryRoleResident = {
-  key: string;
-  label: string;
-  title: string;
-};
-
 function getString(source: Record<string, unknown> | null | undefined, key: string) {
   const value = source?.[key];
   return typeof value === "string" ? value : null;
@@ -202,35 +204,11 @@ function schedulingContextFromSearchParams(searchParams: URLSearchParams) {
   return Object.keys(context).length ? context : null;
 }
 
-function roleResidentLabel(key: string) {
-  const labels: Record<string, string> = {
-    buyer: "采购人员",
-    purchase_user: "采购人员",
-    purchase_manager: "采购主管",
-    outsource_manager: "委外主管",
-    "outsource-manager": "委外主管",
-    outsource_supervisor: "委外主管",
-    production_outsource_manager: "委外主管",
-    production_planner: "排产人员",
-    design_user: "设计人员",
-    design_approver: "设计主管",
-    design_manager: "设计主管",
-    warehouse: "仓库人员",
-    warehouse_user: "仓库人员",
-    supplier: "供应商",
-    processor: "加工方",
-    quality: "品质人员",
-    quality_user: "品质人员",
-    production_user: "排产人员",
-  };
-  return labels[key] ?? key;
-}
-
-function roleWorkspaceTitle(role: Pick<EntryRoleResident, "label"> | null) {
+function roleWorkspaceTitle(role: Pick<RoleResidentEntry, "label"> | null) {
   return role ? `${role.label}工作台` : "角色工作台";
 }
 
-function roleLongTermTitle(role: Pick<EntryRoleResident, "label" | "title"> | null) {
+function roleLongTermTitle(role: Pick<RoleResidentEntry, "label" | "title"> | null) {
   if (!role) {
     return null;
   }
@@ -239,56 +217,6 @@ function roleLongTermTitle(role: Pick<EntryRoleResident, "label" | "title"> | nu
     return title;
   }
   return `${role.label}长期对话`;
-}
-
-function isPausedRoleResidentKey(roleKey: string) {
-  return PAUSED_ROLE_RESIDENT_KEYS.has(roleKey.trim().toLowerCase());
-}
-
-function readEntryRoleResident(): EntryRoleResident | null {
-  if (typeof window === "undefined") {
-    return null;
-  }
-  const params = new URLSearchParams(window.location.search);
-  const key = normalizeRoleResidentKey(
-    params.get("roleResident") ?? params.get("aiRole") ?? params.get("roleKey"),
-  );
-  if (!key) {
-    return null;
-  }
-  if (isPausedRoleResidentKey(key)) {
-    return null;
-  }
-  const label = getQueryText(params.get("roleLabel") ?? params.get("label")) || roleResidentLabel(key);
-  const title = getQueryText(params.get("roleTitle") ?? params.get("title")) || `${label}常驻会话`;
-  return { key, label, title };
-}
-
-function roleResidentSessionPath(sessionId: string, role: Pick<ErpRoleResident, "key" | "label" | "title">) {
-  const path = withEmbeddedErpParams(`/session/${sessionId}`);
-  if (typeof window === "undefined") {
-    return path;
-  }
-  const url = new URL(path, window.location.origin);
-  url.searchParams.set("roleResident", role.key);
-  url.searchParams.set("roleLabel", role.label);
-  url.searchParams.set("roleTitle", role.title);
-  return `${url.pathname}${url.search}${url.hash}`;
-}
-
-function roleResidentTodoPath(role: Pick<ErpRoleResident, "key" | "label" | "title">, orderId?: string | null) {
-  const path = withEmbeddedErpParams("/todo");
-  if (typeof window === "undefined") {
-    return path;
-  }
-  const url = new URL(path, window.location.origin);
-  url.searchParams.set("roleResident", role.key);
-  url.searchParams.set("roleLabel", role.label);
-  url.searchParams.set("roleTitle", role.title);
-  if (orderId) {
-    url.searchParams.set("supplierOrderId", orderId);
-  }
-  return `${url.pathname}${url.search}${url.hash}`;
 }
 
 function getOrderNo(item: ProcurementOrderAssignment | null) {
@@ -432,7 +360,7 @@ function erpRoleLabel(context: ErpContext | null) {
 
 function erpRoleEntryLabel(
   context: ErpContext | null,
-  role: Pick<EntryRoleResident, "key" | "label"> | null,
+  role: Pick<RoleResidentEntry, "key" | "label"> | null,
 ) {
   const deptName = typeof context?.dept?.deptName === "string" ? context.dept.deptName : "";
   const actorSuffix = `${context?.nickName ? ` · ${context.nickName}` : ""}${deptName ? ` · ${deptName}` : ""}`;
@@ -472,20 +400,11 @@ export default function ChatPage() {
     [searchParams],
   );
   const entryRoleResidentFromUrl = useMemo(() => {
-    const key = normalizeRoleResidentKey(
-      searchParams.get("roleResident") ?? searchParams.get("aiRole") ?? searchParams.get("roleKey"),
-    );
-    if (!key) {
-      return null;
-    }
-    if (isPausedRoleResidentKey(key)) {
-      return null;
-    }
-    const label = getQueryText(searchParams.get("roleLabel") ?? searchParams.get("label")) || roleResidentLabel(key);
-    const title = getQueryText(searchParams.get("roleTitle") ?? searchParams.get("title")) || `${label}常驻会话`;
-    return { key, label, title };
+    return readRoleResidentEntryFromSearchParams(searchParams, {
+      pausedKeys: PAUSED_ROLE_RESIDENT_KEYS,
+    });
   }, [searchParams]);
-  const [entryRoleResident, setEntryRoleResident] = useState<EntryRoleResident | null>(null);
+  const [entryRoleResident, setEntryRoleResident] = useState<RoleResidentEntry | null>(null);
   const effectiveEntryRoleResident = entryRoleResidentFromUrl ?? entryRoleResident;
   const requestedRoleKey = effectiveEntryRoleResident?.key ?? "";
   const requestedRoleLabel = effectiveEntryRoleResident?.label ?? "";
@@ -523,7 +442,7 @@ export default function ChatPage() {
           : user?.role === "buyer"
             ? [DEFAULT_BUYER_ROLE_RESIDENT]
             : [];
-      return residents.filter((role) => !isPausedRoleResidentKey(role.key));
+      return residents.filter((role) => !isRoleResidentKeyPaused(role.key, PAUSED_ROLE_RESIDENT_KEYS));
     },
     [erpContext?.availableRoleResidents, isErpEmbedded, user?.role],
   );
@@ -535,7 +454,7 @@ export default function ChatPage() {
     if (!requestedRoleKey) {
       return null;
     }
-    if (isPausedRoleResidentKey(requestedRoleKey)) {
+    if (isRoleResidentKeyPaused(requestedRoleKey, PAUSED_ROLE_RESIDENT_KEYS)) {
       return null;
     }
     const matchedRole = roleResidents.find((role) => role.key === requestedRoleKey);
@@ -604,7 +523,7 @@ export default function ChatPage() {
   useEffect(() => {
     function syncEmbeddedHost() {
       setEmbeddedHost(readEmbeddedHost());
-      setEntryRoleResident(readEntryRoleResident());
+      setEntryRoleResident(readRoleResidentEntryFromWindow({ pausedKeys: PAUSED_ROLE_RESIDENT_KEYS }));
     }
 
     syncEmbeddedHost();
