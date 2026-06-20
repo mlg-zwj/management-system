@@ -72,6 +72,8 @@ ERP 回写失败 / 待重试
 
 如果只是为了小蓝点或侧边栏预加载，新增或调整 role attention provider，并优先读 `/api/procurement/traces/summary`，不要拉完整 trace 列表，也不要把采购 trace 逻辑写回 `AppSidebar.tsx`。用户进入流程追踪卡片并成功读取列表后，调用 `/api/procurement/traces/read` 清除当前角色的 `unread_roles`，再触发 role attention 刷新事件。
 
+`/api/procurement/traces/summary?role_key=...` 和 trace 列表的 `unread_count` 按当前 `role_key` 统计未读；即使当前用户是管理员，带了 roleResident 入口时也只返回该角色相关提醒，避免设计、采购、供应商、仓库的小蓝点互相污染。
+
 ## 验收口径
 
 本阶段验收不追 ERP 页面级闭环，只验收 Agent 侧：

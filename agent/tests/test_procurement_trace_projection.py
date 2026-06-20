@@ -143,6 +143,52 @@ def test_trace_summary_counts_distinct_traces_and_role_unread_events() -> None:
     assert summary.latest_occurred_at == NOW
 
 
+def test_trace_summary_admin_role_key_counts_only_requested_role() -> None:
+    access = ProcurementTraceAccessContext(is_admin=True, allowed_role_keys=("design_user",))
+    first = _trace_row(
+        payload={"requestNo": "PR20260620005"},
+        unread_roles=["design_user", "purchase_user"],
+    )
+    second = _trace_row(
+        payload={"requestNo": "PR20260620006"},
+        unread_roles=["purchase_user"],
+    )
+    third = _trace_row(
+        payload={"requestNo": "PR20260620007"},
+        unread_roles=["design_user"],
+    )
+
+    summary = trace_summary_to_read(
+        [first, second, third],
+        access=access,
+        role_key="design_user",
+    )
+
+    assert summary.trace_count == 3
+    assert summary.unread_count == 2
+
+
+def test_trace_read_admin_role_key_counts_only_requested_role() -> None:
+    access = ProcurementTraceAccessContext(is_admin=True, allowed_role_keys=("design_user",))
+    first = _trace_row(
+        payload={"requestNo": "PR20260620005"},
+        unread_roles=["purchase_user"],
+    )
+    second = _trace_row(
+        payload={"requestNo": "PR20260620005"},
+        unread_roles=["design_user"],
+    )
+
+    trace = trace_to_read(
+        "PR20260620005",
+        [first, second],
+        access=access,
+        role_key="design_user",
+    )
+
+    assert trace.unread_count == 1
+
+
 def test_trace_read_receipt_clears_only_current_role() -> None:
     row = _trace_row(
         payload={"requestNo": "PR20260620007"},

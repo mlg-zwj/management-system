@@ -16,8 +16,8 @@ from backend.app.db.session import async_session_factory
 from backend.app.modules.procurement.tracing.schemas import (
     ProcurementTraceEventCreate,
     ProcurementTraceEventRead,
-    ProcurementTraceReadReceipt,
     ProcurementTraceRead,
+    ProcurementTraceReadReceipt,
     ProcurementTraceSummaryRead,
 )
 
@@ -95,7 +95,7 @@ class ProcurementTraceService:
                 )
             )
         normalized_role = _normalize_role_key(role_key) if role_key else None
-        if normalized_role and not access.is_admin:
+        if normalized_role:
             stmt = stmt.where(ProcurementTraceEvent.visible_roles.contains([normalized_role]))
         stmt = stmt.order_by(
             ProcurementTraceEvent.occurred_at.desc(),
@@ -111,7 +111,7 @@ class ProcurementTraceService:
             if self.can_view(row, access):
                 grouped.setdefault(row.trace_key, []).append(row)
         traces = [
-            trace_to_read(trace_key, events, access=access)
+            trace_to_read(trace_key, events, access=access, role_key=normalized_role)
             for trace_key, events in grouped.items()
         ]
         traces.sort(
@@ -133,7 +133,7 @@ class ProcurementTraceService:
             self._visibility_clause(access)
         )
         normalized_role = _normalize_role_key(role_key) if role_key else None
-        if normalized_role and not access.is_admin:
+        if normalized_role:
             stmt = stmt.where(ProcurementTraceEvent.visible_roles.contains([normalized_role]))
         stmt = stmt.order_by(
             ProcurementTraceEvent.occurred_at.desc(),
@@ -143,7 +143,7 @@ class ProcurementTraceService:
         async with self._session_factory() as session:
             result = await session.execute(stmt)
             rows = [row for row in result.scalars().all() if self.can_view(row, access)]
-        return trace_summary_to_read(rows, access=access)
+        return trace_summary_to_read(rows, access=access, role_key=normalized_role)
 
     async def mark_read(
         self,
@@ -156,7 +156,7 @@ class ProcurementTraceService:
             self._visibility_clause(access)
         )
         normalized_role = _normalize_role_key(role_key) if role_key else None
-        if normalized_role and not access.is_admin:
+        if normalized_role:
             stmt = stmt.where(ProcurementTraceEvent.visible_roles.contains([normalized_role]))
         stmt = stmt.order_by(
             ProcurementTraceEvent.occurred_at.desc(),
@@ -200,7 +200,11 @@ def default_procurement_trace_service() -> ProcurementTraceService:
     return ProcurementTraceService(async_session_factory)
 
 
-def event_to_read(row: ProcurementTraceEvent, *, access: ProcurementTraceAccessContext | None = None) -> ProcurementTraceEventRead:
+def event_to_read(
+    row: ProcurementTraceEvent,
+    *,
+    access: ProcurementTraceAccessContext | None = None,
+) -> ProcurementTraceEventRead:
     payload = dict(row.payload or {})
     if access is not None:
         payload = _filter_payload_for_access(payload, access)
@@ -235,16 +239,14 @@ def trace_to_read(
     events: list[ProcurementTraceEvent],
     *,
     access: ProcurementTraceAccessContext,
+    role_key: str | None = None,
 ) -> ProcurementTraceRead:
     ordered = sorted(events, key=lambda item: item.occurred_at)
     current = ordered[-1]
-    actor_roles = set(access.role_keys)
-    if access.is_supplier:
-        actor_roles.add("supplier")
     unread_count = 0
     for event in ordered:
         unread = {_normalize_role_key(item) for item in _list_str(event.unread_roles)}
-        if access.is_admin or unread.intersection(actor_roles):
+        if _should_count_unread(unread, access=access, role_key=role_key):
             unread_count += 1
     return ProcurementTraceRead(
         trace_key=trace_key,
@@ -269,10 +271,8 @@ def trace_summary_to_read(
     events: list[ProcurementTraceEvent],
     *,
     access: ProcurementTraceAccessContext,
+    role_key: str | None = None,
 ) -> ProcurementTraceSummaryRead:
-    actor_roles = set(access.role_keys)
-    if access.is_supplier:
-        actor_roles.add("supplier")
     trace_keys: set[str] = set()
     unread_count = 0
     latest_occurred_at: datetime | None = None
@@ -281,7 +281,7 @@ def trace_summary_to_read(
         if latest_occurred_at is None or event.occurred_at > latest_occurred_at:
             latest_occurred_at = event.occurred_at
         unread = {_normalize_role_key(item) for item in _list_str(event.unread_roles)}
-        if access.is_admin or unread.intersection(actor_roles):
+        if _should_count_unread(unread, access=access, role_key=role_key):
             unread_count += 1
     return ProcurementTraceSummaryRead(
         trace_count=len(trace_keys),
@@ -307,10 +307,30 @@ def clear_unread_roles_for_access(
     return True
 
 
+def _should_count_unread(
+    unread_roles: set[str],
+    *,
+    access: ProcurementTraceAccessContext,
+    role_key: str | None = None,
+) -> bool:
+    normalized_role = _normalize_role_key(role_key) if role_key else None
+    if access.is_admin:
+        return normalized_role in unread_roles if normalized_role else bool(unread_roles)
+    actor_roles = set(access.role_keys)
+    if access.is_supplier:
+        actor_roles.add("supplier")
+    if normalized_role:
+        actor_roles = {normalized_role} if normalized_role in actor_roles else set()
+    return bool(unread_roles.intersection(actor_roles))
+
+
 def _event_create_values(body: ProcurementTraceEventCreate) -> dict[str, Any]:
     return {
         "trace_key": _required_text(body.trace_key, fallback="procurement-trace"),
-        "dedupe_key": _required_text(body.dedupe_key, fallback=f"trace:{datetime.now(UTC).timestamp()}"),
+        "dedupe_key": _required_text(
+            body.dedupe_key,
+            fallback=f"trace:{datetime.now(UTC).timestamp()}",
+        ),
         "event_type": _required_text(body.event_type, fallback="ProcurementTraceUpdated"),
         "source": _required_text(body.source, fallback="agent"),
         "correlation_id": _str_or_none(body.correlation_id),
