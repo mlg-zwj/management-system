@@ -41,6 +41,7 @@ ERP 回写失败 / 待重试
 ## 后端实现规则
 
 - 新采购状态必须先写事件或投影 handler，再由 trace API 对外读取。
+- 需要跨角色继续处理的真实业务节点，同时写入 `workflow_instances / workflow_steps`，再由统一任务平台投影待办；trace 只负责流程可视化，不承担待办状态机。
 - 设计问“模号采购到哪了”“采购申请谁在处理”“哪个零件已下单/询价”等问题，只读 trace 投影。
 - 不允许设计角色 API 直接依赖 `procurement_orders.py`、`buyer_procurement_tasks.py` 或供应商内部实现。
 - ERP 侧只做小适配，例如补充 `requestKey`、`externalInquiryId`、回调结果和关联键。
@@ -58,10 +59,13 @@ ERP 回写失败 / 待重试
 - API：`GET /api/procurement/traces`
 - 小蓝点轻量汇总 API：`GET /api/procurement/traces/summary`
 - 角色已读清除 API：`POST /api/procurement/traces/read`
+- 前端 trace API client：`agent/frontend/src/modules/procurement/trace/api.ts`
 - 前端卡片：`agent/frontend/src/modules/procurement/trace/ProcurementTraceCard.tsx`
 - 前端卡片挂载：`agent/frontend/src/modules/procurement/trace/registerProcurementTraceSessionCard.tsx`
 - 前端会话卡片 registry：`agent/frontend/src/platform/sessionCards/`
 - 前端小蓝点 provider：`agent/frontend/src/modules/procurement/trace/roleAttention.ts`
+- Workflow 平台：`agent/backend/app/platform/workflows/`
+- 供应商发货到货 workflow 适配：`agent/backend/app/modules/procurement/handlers/supplier_arrival_workflow.py`
 
 ## 后续开发模板
 
@@ -74,12 +78,19 @@ ERP 回写失败 / 待重试
 5. 只把公开字段写入 trace payload，敏感字段留在采购内部服务。
 6. 根据角色设置 `visible_roles` 和 `unread_roles`。
 7. 给投影映射和角色过滤补最小单元测试。
-8. 前端只消费 trace API，不再从大组件里拼采购内部状态。
+8. 前端只通过 `modules/procurement/trace/api.ts` 消费 trace API，不再从大组件或 `lib/api.ts` 里拼采购内部状态。
 9. 需要在会话顶部展示时，只新增或调整业务 session card 注册项，不直接修改 `SessionConversation.tsx`。
 
 如果只是为了小蓝点或侧边栏预加载，新增或调整 role attention provider，并优先读 `/api/procurement/traces/summary`，不要拉完整 trace 列表，也不要把采购 trace 逻辑写回 `AppSidebar.tsx`。用户进入流程追踪卡片并成功读取列表后，调用 `/api/procurement/traces/read` 清除当前角色的 `unread_roles`，再触发 role attention 刷新事件。
 
 `/api/procurement/traces/summary?role_key=...` 和 trace 列表的 `unread_count` 按当前 `role_key` 统计未读；即使当前用户是管理员，带了 roleResident 入口时也只返回该角色相关提醒，避免设计、采购、供应商、仓库的小蓝点互相污染。
+
+供应商发货成功后，`SupplierShipmentRecorded` 同时产生两类 Agent 侧结果：
+
+- trace 投影显示采购链路已到 `已发货`，负责多角色流程追踪和未读提醒。
+- `supplier_shipment_arrival` workflow 创建仓库 `warehouse_arrival_confirm` 待办，负责后续到货确认协同。
+
+这两个投影都不替代 ERP 的到货、入库和库存权威状态。
 
 ## 验收口径
 

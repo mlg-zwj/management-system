@@ -1908,6 +1908,9 @@ def test_receive_site_prompt_model_is_owned_by_procurement_module() -> None:
     session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8"
     )
+    auxiliary_panels = (
+        FRONTEND_SRC / "components" / "SessionConversationAuxiliaryPanels.tsx"
+    ).read_text(encoding="utf-8")
     receive_site_model = (
         FRONTEND_SRC
         / "modules"
@@ -1930,7 +1933,9 @@ def test_receive_site_prompt_model_is_owned_by_procurement_module() -> None:
         / "ProcurementReceiveSiteConversationPanel.tsx"
     ).read_text(encoding="utf-8")
 
-    assert "@/modules/procurement/receiveSite/ProcurementReceiveSiteConversationPanel" in session_conversation
+    assert "@/components/SessionConversationAuxiliaryPanels" in session_conversation
+    assert "@/modules/procurement/receiveSite/ProcurementReceiveSiteConversationPanel" not in session_conversation
+    assert "@/modules/procurement/receiveSite/ProcurementReceiveSiteConversationPanel" in auxiliary_panels
     assert "@/modules/procurement/receiveSite/receiveSitePromptModel" not in session_conversation
     assert "@/modules/procurement/receiveSite/ReceiveSiteActionPanel" not in session_conversation
     assert "submitProcurementReceiveSites" not in session_conversation

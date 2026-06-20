@@ -2,7 +2,7 @@
 
 Agent 是深度内嵌在 ERP 内的采购 AI 对话协同子系统。当前架构以 ERP 传入的角色 key、ERP token 或短期 handoff 为入口依据，由前端路由加载对应角色工作台和会话，由后端按 activeRole 裁剪 prompt、skills 和任务权限，最后通过多套任务流协同 ERP 完成采购相关待办、询价、报价、接单、跟单和回调。
 
-当前长期架构说明以 `docs/reference/agent_project_architecture.md` 为准；本 README 只作为快速入口和启动说明。
+当前长期架构说明以仓库根目录 `docs/Agent子系统/参考资料/2026-06-12_Agent项目流程架构说明.md` 为准；本 README 只作为快速入口和启动说明。
 
 ## 项目定位
 
@@ -34,7 +34,7 @@ Agent 的目标不是替代 ERP 主系统，而是在 ERP 权威流程上提供�
 - 不绕过 ERP 鉴权、审批、拆单、比价、订单、到货和入库等主业务状态判断。
 - 不恢复旧的 Agent 独立上传、审批、拆单、下单全流程 demo。
 - 不包含刀具库、加工参数库、NX/CAD worker、MCP、MinIO 等旧制造 demo 能力。
-- 仓库、排产、品质、加工方等预留或暂停角色是否开放，以 `docs/reference/role_capability_matrix.md` 为准。
+- 仓库、排产、品质、加工方等预留或暂停角色是否开放，以 `../docs/Agent子系统/参考资料/2026-06-12_角色能力矩阵.md` 为准。
 
 ## 技术栈
 
@@ -285,7 +285,7 @@ docker compose --file docker-compose.yml config --quiet
 
 ## 维护说明
 
-- 本 README 只维护快速说明、端口和启动方式；当前架构、角色、状态机和任务卡边界以 `docs/reference` 为准。
-- 新增文档前先判断放入 `docs/reference` 还是 `docs/events`；只有确实需要追溯且无法合并到当前文档时，才建立 `docs/archive`。
-- 若调整端口、启动链路、ERP 嵌入边界、角色入口、skills 或任务流，应同步更新本文件、`docs/reference` 和相关 API 文档。
+- 本 README 只维护快速说明、端口和启动方式；当前架构、角色、状态机和任务卡边界以根目录 `docs/Agent子系统/参考资料` 为准。
+- 新增文档前先判断放入根目录 `docs/Agent子系统/参考资料` 还是本地 `docs/Agent子系统/事件记录`；只有确实需要追溯且无法合并到当前文档时，再按根目录文档维护规则处理。
+- 若调整端口、启动链路、ERP 嵌入边界、角色入口、skills 或任务流，应同步更新本文件、根目录 `docs/Agent子系统/参考资料` 和相关 API 文档。
 - 若重新引入 NX/CAD、刀库或旧制造 demo 能力，应作为新的专项需求处理，不要混入当前 ERP 采购协同主线。

@@ -5,13 +5,15 @@ import {
   appendWorkflowEvent,
   transitionAgentTask,
   transitionWorkflowStep,
-  type AgentTask,
-  type AgentTaskEvent,
-  type AgentTaskEventInput,
-  type AgentTaskTransitionInput,
-  type WorkflowEvent,
-  type WorkflowEventInput,
-  type WorkflowStepTransitionInput,
+} from "@/platform/tasks/api";
+import type {
+  AgentTask,
+  AgentTaskEvent,
+  AgentTaskEventInput,
+  AgentTaskTransitionInput,
+  WorkflowEvent,
+  WorkflowEventInput,
+  WorkflowStepTransitionInput,
 } from "@/lib/api";
 import {
   ROLE_QUEUE_ATTENTION_SOURCE_ID,

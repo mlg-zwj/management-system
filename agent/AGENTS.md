@@ -8,7 +8,7 @@
 - 修改前先理解现有代码和文档分层；不要把旧 ERP AI 模块或历史 demo 整包搬进当前主线。
 - 工作区可能有用户未提交改动；不要回退、覆盖或整理无关改动。
 - 做出修改后，回复必须说明：为了什么改动、决定的方法是什么、改动涉及的范围、验证结果。
-- 需要写长期规则时放到 `docs/reference`；需要记录某次分析、决策、实施或验证时放到 `docs/events/YYYY-MM-DD`；确需追溯但无法合并到当前文档时，再建立 `docs/archive`。
+- 需要写 Agent 长期规则时放到仓库根目录 `docs/Agent子系统/参考资料`；需要记录某次分析、决策、实施或验证时放到本地 `docs/Agent子系统/事件记录/YYYY-MM-DD`；确需追溯但无法合并到当前文档时，再按根目录文档维护规则处理。
 
 ## 项目速览
 
@@ -24,7 +24,7 @@
 - 项目根目录：`D:\lutonglin\Desktop\ERPsystem\agent`
 - 后端：`backend/app`
 - 前端：`frontend/src`
-- 文档：`docs`
+- 文档：仓库根目录 `docs/Agent子系统`
 - 后端默认端口：`19080`
 - 前端正式本地端口：`19081`
 - 真实会话、登录、事件重放验证默认使用：
@@ -43,13 +43,13 @@
 
 新会话先读入口文档，再按任务读取专题文档：
 
-1. `docs/reference/ai_agent_doc_guide.md`：AI 工作文档向导、经验区入口和按任务选文档的方法。
-2. `docs/reference/agent_project_architecture.md`：当前架构、ERP/Agent 边界、流程、状态机、事件和新功能开发规则。
-3. `docs/reference/role_capability_matrix.md`：角色能力、权限来源、skill、任务卡和错误展示边界。
-4. `docs/README.md`、`docs/events/README.md`：正式文档索引和最近事件记录。
-5. `docs/events/2026-06-08/2026-06-08-testing-lessons-learned.md`：测试经验、联调避坑和结论边界。
+1. `../docs/Agent子系统/参考资料/2026-06-17_AI_Agent文档向导与经验入口.md`：AI 工作文档向导、经验区入口和按任务选文档的方法。
+2. `../docs/Agent子系统/参考资料/2026-06-12_Agent项目流程架构说明.md`：当前架构、ERP/Agent 边界、流程、状态机、事件和新功能开发规则。
+3. `../docs/Agent子系统/参考资料/2026-06-12_角色能力矩阵.md`：角色能力、权限来源、skill、任务卡和错误展示边界。
+4. `../docs/Agent子系统/README.md`、`../docs/Agent子系统/参考资料/README.md`：Agent 正式文档索引。
+5. 本地 `../docs/Agent子系统/事件记录/`：测试经验、联调避坑和阶段性记录，默认不上传云端。
 
-不要在 AGENTS.md 里重复维护细粒度业务规则；身份、角色入口、富消息重放、采购状态机、接口字段等以 `docs/reference` 和相关事件文档为准。
+不要在 AGENTS.md 里重复维护细粒度业务规则；身份、角色入口、富消息重放、采购状态机、接口字段等以 `../docs/Agent子系统/参考资料` 和相关事件文档为准。
 
 ## 常用验证入口
 
@@ -61,8 +61,8 @@
 - 会话状态：`GET /api/sessions/{session_id}`
 - 前端类型检查：在 `frontend` 下执行 `tsc --noEmit --incremental false`
 
-采购或 ERP 联调类结论要说清楚测试层级：单元测试、Agent 接口级闭环、浏览器任务卡验收、ERP 主库权威验收不是一回事。详细避坑看 `docs/events/2026-06-08/2026-06-08-testing-lessons-learned.md`。
+采购或 ERP 联调类结论要说清楚测试层级：单元测试、Agent 接口级闭环、浏览器任务卡验收、ERP 主库权威验收不是一回事。详细避坑看本地 `../docs/Agent子系统/事件记录/`。
 
 ## 项目边界提醒
 
-Agent 是采购 AI 对话协同项目，不是 ERP 主系统。ERP 旧 AI 模块、旧临时 demo、旧接口文档只能作为参考来源；当前架构和业务口径以 `docs/reference/agent_project_architecture.md` 为准。
+Agent 是采购 AI 对话协同项目，不是 ERP 主系统。ERP 旧 AI 模块、旧临时 demo、旧接口文档只能作为参考来源；当前架构和业务口径以 `../docs/Agent子系统/参考资料/2026-06-12_Agent项目流程架构说明.md` 为准。

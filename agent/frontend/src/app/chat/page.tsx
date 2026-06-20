@@ -7,15 +7,10 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import {
-  AlertTriangle,
   ArrowUp,
-  ClipboardList,
   Loader2,
-  MessageSquarePlus,
   Paperclip,
-  RefreshCw,
   Sparkles,
-  Truck,
   X,
 } from "lucide-react";
 import {
@@ -67,6 +62,8 @@ import {
   productionUploadValidationMessage,
   type ProductionUploadType,
 } from "@/modules/production/upload/productionUploadTypes";
+import { SupplierOrderHome } from "@/modules/supplier/SupplierOrderHome";
+import { supplierOrderNo } from "@/modules/supplier/supplierOrderHomeModel";
 import { useSessionStore } from "@/stores/session";
 
 const DESIGN_UPLOAD_SHEET_TYPES: Array<{ value: DesignUploadSheetType; label: string }> = [
@@ -217,108 +214,6 @@ function roleLongTermTitle(role: Pick<RoleResidentEntry, "label" | "title"> | nu
     return title;
   }
   return `${role.label}长期对话`;
-}
-
-function getOrderNo(item: ProcurementOrderAssignment | null) {
-  if (!item) {
-    return "未选择订单";
-  }
-  return getString(item.payload, "orderNo") ?? getString(item.order, "orderNo") ?? "未返回单号";
-}
-
-function getOrderType(item: ProcurementOrderAssignment) {
-  return getString(item.payload, "orderType") ?? getString(item.order, "orderType") ?? "采购订单";
-}
-
-function getDetailCount(item: ProcurementOrderAssignment) {
-  const details = item.payload.details;
-  return Array.isArray(details) ? details.length : 0;
-}
-
-function formatOrderDateTime(value: string | null) {
-  if (!value) {
-    return null;
-  }
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-  return new Intl.DateTimeFormat("zh-CN", {
-    timeZone: "Asia/Shanghai",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(date);
-}
-
-function getOrderTimeLabel(item: ProcurementOrderAssignment) {
-  const publishedAt = formatOrderDateTime(item.publishedAt ?? null);
-  if (publishedAt) {
-    return `发布时间 ${publishedAt}`;
-  }
-  const createdAt = formatOrderDateTime(getString(item.order, "createdAt"));
-  return createdAt ? `创建时间 ${createdAt}` : null;
-}
-
-function orderRequiresPrice(item: ProcurementOrderAssignment) {
-  return item.payload.requiresPrice !== false;
-}
-
-function canSupplierShip(item: ProcurementOrderAssignment) {
-  return ["accepted", "exception_reported"].includes(item.status);
-}
-
-function supplierOrderHomeSections(orders: ProcurementOrderAssignment[]) {
-  return [
-    {
-      key: "quote",
-      title: "询价报价",
-      hint: "需要填写报价，交期按订单要求",
-      orders: orders.filter(orderRequiresPrice),
-    },
-    {
-      key: "acceptance",
-      title: "接单确认",
-      hint: "系统已带价，只确认是否接单",
-      orders: orders.filter((order) => !orderRequiresPrice(order)),
-    },
-  ].filter((section) => section.orders.length > 0);
-}
-
-function getOrderStatusLabel(status: string) {
-  if (status === "accepted") {
-    return "已接单";
-  }
-  if (status === "exception_reported") {
-    return "异常已上报";
-  }
-  if (status === "quoted") {
-    return "已报价待下单";
-  }
-  if (status === "rejected") {
-    return "已拒单";
-  }
-  if (status === "timeout_pending_backend_decision") {
-    return "超时待后端决策";
-  }
-  if (status === "queued") {
-    return "排队中";
-  }
-  if (status === "closed") {
-    return "已关闭";
-  }
-  if (status === "submitted_to_erp") {
-    return "已提交";
-  }
-  if (status === "expired") {
-    return "已过期";
-  }
-  if (status === "published") {
-    return "待确认";
-  }
-  return status;
 }
 
 function roleLabel(role: string | undefined) {
@@ -508,11 +403,6 @@ export default function ChatPage() {
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const hasActionCredential = isErpEmbedded ? Boolean(erpToken || erpHandoff) : Boolean(user);
-  const acceptedSupplierOrders = supplierOrders.filter((item) => item.status === "accepted");
-  const supplierOrderSections = useMemo(
-    () => supplierOrderHomeSections(supplierOrders),
-    [supplierOrders],
-  );
   const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const moldZipInputRef = useRef<HTMLInputElement | null>(null);
@@ -810,7 +700,7 @@ export default function ChatPage() {
     setBusy(true);
     setStatus("正在创建异常咨询会话");
     try {
-      const orderLabel = getOrderNo(order);
+      const orderLabel = supplierOrderNo(order);
       const content = `订单 ${orderLabel} 存在异常，需要咨询处理。`;
       const session = await createSession(`异常咨询 ${orderLabel}`, {
         supplierOrderId: order.id,
@@ -836,7 +726,7 @@ export default function ChatPage() {
     if (!requireActionCredential()) {
       return;
     }
-    if (acceptedSupplierOrders.length <= 0) {
+    if (!supplierOrders.some((item) => item.status === "accepted")) {
       setStatus("当前没有可绑定的已接受订单，暂时不能新建供应商咨询会话。");
       return;
     }
@@ -947,185 +837,18 @@ export default function ChatPage() {
         </div>
 
         {isSupplier ? (
-          <section className="supplier-order-home">
-            <div className="supplier-order-home-header">
-              <div className="supplier-order-home-heading">
-                <strong>我的供应商订单</strong>
-                <span>待确认订单进入待办工作台处理；已接单订单在待办工作台勾选零件发货。</span>
-              </div>
-              <div className="supplier-order-home-actions">
-                <button
-                  className="workflow-secondary-button"
-                  disabled={ordersLoading || busy || !hasActionCredential}
-                  type="button"
-                  onClick={() => void loadSupplierOrders()}
-                >
-                  {ordersLoading ? <Loader2 className="spin" size={16} /> : <RefreshCw size={16} />}
-                  <span>刷新</span>
-                </button>
-                <button
-                  className="workflow-secondary-button"
-                  disabled={ordersLoading || busy || !hasActionCredential}
-                  type="button"
-                  onClick={openSupplierNewSessionPicker}
-                >
-                  <MessageSquarePlus size={16} />
-                  <span>新建会话</span>
-                </button>
-                <button
-                  className="workflow-primary-button supplier-resident-entry-button"
-                  disabled={busy || !hasActionCredential}
-                  type="button"
-                  onClick={() => openResidentSessionFromButton()}
-                >
-                  {busy ? <Loader2 className="spin" size={16} /> : null}
-                  <span>{busy ? "打开中" : "打开待办工作台"}</span>
-                </button>
-              </div>
-            </div>
-            <div className="supplier-order-home-list">
-              {supplierOrders.length > 0 ? (
-                supplierOrderSections.map((section) => (
-                  <section className="supplier-order-home-section" key={section.key}>
-                    <div className="supplier-order-home-section-title">
-                      <strong>{section.title}</strong>
-                      <span>
-                        {section.orders.length} 项 · {section.hint}
-                      </span>
-                    </div>
-                    <div className="supplier-order-home-section-list">
-                      {section.orders.map((order) => {
-                        const timeLabel = getOrderTimeLabel(order);
-                        return (
-                          <article className="supplier-order-home-item" key={order.id}>
-                            <div className="supplier-order-home-icon">
-                              <ClipboardList size={18} />
-                            </div>
-                            <div className="supplier-order-home-main">
-                              <div className="supplier-order-home-title">
-                                <strong>{getOrderNo(order)}</strong>
-                                <span>{getOrderStatusLabel(order.status)}</span>
-                              </div>
-                              <div className="supplier-order-home-meta">
-                                {timeLabel ? <span>{timeLabel}</span> : null}
-                                <span>{getOrderType(order)}</span>
-                                <span>{getDetailCount(order)} 条明细</span>
-                                <span>{order.supplierName}</span>
-                              </div>
-                            </div>
-                            {order.status === "published" ? (
-                              <button
-                                className="workflow-primary-button"
-                                disabled={busy || ordersLoading || !hasActionCredential}
-                                type="button"
-                                onClick={() => openResidentSessionFromButton(order)}
-                              >
-                                <ClipboardList size={16} />
-                                <span>{orderRequiresPrice(order) ? "提交报价" : "确认接单"}</span>
-                              </button>
-                            ) : canSupplierShip(order) ? (
-                              <div className="supplier-order-home-item-actions">
-                                <button
-                                  className="workflow-primary-button"
-                                  disabled={busy || ordersLoading || !hasActionCredential}
-                                  type="button"
-                                  onClick={() => openResidentSessionFromButton(order)}
-                                >
-                                  <Truck size={16} />
-                                  <span>发货登记</span>
-                                </button>
-                                <button
-                                  className="workflow-secondary-button danger"
-                                  disabled={busy || !hasActionCredential}
-                                  type="button"
-                                  onClick={() => void startSupplierExceptionSession(order)}
-                                >
-                                  <AlertTriangle size={16} />
-                                  <span>异常咨询</span>
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                className="workflow-secondary-button"
-                                disabled
-                                type="button"
-                              >
-                                <span>{getOrderStatusLabel(order.status)}</span>
-                              </button>
-                            )}
-                          </article>
-                        );
-                      })}
-                    </div>
-                  </section>
-                ))
-              ) : (
-                <div className="supplier-order-home-empty">
-                  {ordersLoading ? "正在读取订单..." : "当前账号暂无待确认、已报价或已接单订单。"}
-                </div>
-              )}
-            </div>
-            {orderPickerOpen ? (
-              <div
-                className="supplier-session-picker-backdrop"
-                role="presentation"
-                onClick={() => setOrderPickerOpen(false)}
-              >
-                <div
-                  aria-labelledby="supplier-session-picker-title"
-                  aria-modal="true"
-                  className="supplier-session-picker"
-                  role="dialog"
-                  onClick={(event) => event.stopPropagation()}
-                >
-                  <div className="supplier-session-picker-header">
-                    <div>
-                      <strong id="supplier-session-picker-title">选择订单</strong>
-                      <span>新会话会绑定到所选订单，用于异常或专项咨询。</span>
-                    </div>
-                    <button
-                      aria-label="关闭"
-                      className="chat-icon-button"
-                      disabled={busy}
-                      type="button"
-                      onClick={() => setOrderPickerOpen(false)}
-                    >
-                      <X size={18} />
-                    </button>
-                  </div>
-                  <div className="supplier-session-picker-list">
-                    {acceptedSupplierOrders.map((order) => (
-                      <button
-                        className="supplier-session-picker-option"
-                        disabled={busy || !hasActionCredential}
-                        key={order.id}
-                        type="button"
-                        onClick={() => void startSupplierExceptionSession(order)}
-                      >
-                        <div className="supplier-order-home-icon">
-                          <ClipboardList size={18} />
-                        </div>
-                        <div className="supplier-order-home-main">
-                          <div className="supplier-order-home-title">
-                            <strong>{getOrderNo(order)}</strong>
-                            <span>{getOrderStatusLabel(order.status)}</span>
-                          </div>
-                          <div className="supplier-order-home-meta">
-                            <span>{getOrderType(order)}</span>
-                            <span>{getDetailCount(order)} 条明细</span>
-                            <span>{order.supplierName}</span>
-                          </div>
-                        </div>
-                        <span className="supplier-session-picker-action">
-                          {busy ? "创建中" : "选择"}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            ) : null}
-          </section>
+          <SupplierOrderHome
+            busy={busy}
+            hasActionCredential={hasActionCredential}
+            orderPickerOpen={orderPickerOpen}
+            orders={supplierOrders}
+            ordersLoading={ordersLoading}
+            onCloseOrderPicker={() => setOrderPickerOpen(false)}
+            onOpenNewSessionPicker={openSupplierNewSessionPicker}
+            onOpenResidentSession={openResidentSessionFromButton}
+            onRefresh={() => void loadSupplierOrders()}
+            onStartExceptionSession={(order) => void startSupplierExceptionSession(order)}
+          />
         ) : (
           <section
             className="role-entry-workbench"

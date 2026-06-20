@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { listAgentTasks } from "@/lib/api";
+import { listAgentTasks } from "@/platform/tasks/api";
 import type { AgentTask, AgentTaskListOptions } from "@/lib/api";
 import {
   ROLE_QUEUE_ATTENTION_SOURCE_ID,

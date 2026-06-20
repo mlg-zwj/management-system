@@ -166,6 +166,67 @@ def test_business_task_cards_use_platform_task_actions() -> None:
             assert marker not in content, source_file
 
 
+def test_frontend_agent_task_and_trace_api_are_split_from_legacy_api_client() -> None:
+    legacy_api = (FRONTEND_SRC / "lib" / "api.ts").read_text(encoding="utf-8")
+    transport = (FRONTEND_SRC / "lib" / "apiTransport.ts").read_text(encoding="utf-8")
+    task_api = (FRONTEND_SRC / "platform" / "tasks" / "api.ts").read_text(
+        encoding="utf-8"
+    )
+    trace_api = (
+        FRONTEND_SRC / "modules" / "procurement" / "trace" / "api.ts"
+    ).read_text(encoding="utf-8")
+    task_actions = (FRONTEND_SRC / "platform" / "tasks" / "actions.ts").read_text(
+        encoding="utf-8"
+    )
+    trace_card = (
+        FRONTEND_SRC / "modules" / "procurement" / "trace" / "ProcurementTraceCard.tsx"
+    ).read_text(encoding="utf-8")
+
+    assert "export async function requestJson<" in transport
+    assert "from \"@/lib/apiTransport\"" in task_api
+    assert "from \"@/lib/apiTransport\"" in trace_api
+    assert "export async function transitionAgentTask(" in task_api
+    assert "export async function transitionWorkflowStep(" in task_api
+    assert "export async function markProcurementTracesRead(" in trace_api
+    assert "from \"@/platform/tasks/api\"" in task_actions
+    assert "from \"@/modules/procurement/trace/api\"" in trace_card
+    for marker in [
+        "export async function transitionAgentTask(",
+        "export async function transitionWorkflowStep(",
+        "export async function markProcurementTracesRead(",
+        "function agentTaskQuery(",
+        "function procurementTraceQuery(",
+    ]:
+        assert marker not in legacy_api
+
+
+def test_session_conversation_delegates_auxiliary_workflow_panels() -> None:
+    session_conversation = (
+        FRONTEND_SRC / "components" / "SessionConversation.tsx"
+    ).read_text(encoding="utf-8")
+    auxiliary_panels = (
+        FRONTEND_SRC / "components" / "SessionConversationAuxiliaryPanels.tsx"
+    ).read_text(encoding="utf-8")
+
+    assert "@/components/SessionConversationAuxiliaryPanels" in session_conversation
+    assert "SessionConversationAuxiliaryPanels" in session_conversation
+    for marker in [
+        "<MoldZipProgressTimelineCard",
+        "<WorkOrderGenerationTimelineCard",
+        "<GeneratedWorkOrderTimelineCard",
+        "<ProcurementReceiveSiteConversationPanel",
+        "<SupplierInquiryResponsePanel",
+    ]:
+        assert marker not in session_conversation
+        assert marker in auxiliary_panels
+    for marker in [
+        "@/modules/procurement/receiveSite/ProcurementReceiveSiteConversationPanel",
+        "@/modules/supplier/SupplierInquiryResponsePanel",
+    ]:
+        assert marker not in session_conversation
+        assert marker in auxiliary_panels
+
+
 def test_frontend_platform_layer_does_not_import_business_modules() -> None:
     platform_root = FRONTEND_SRC / "platform"
     forbidden_imports = [
@@ -538,7 +599,6 @@ def test_session_conversation_business_imports_do_not_grow() -> None:
         "procurement/conversationIntent",
         "procurement/designUpload/DesignUploadPreview",
         "procurement/exceptionReport/procurementExceptionReportActions",
-        "procurement/receiveSite/ProcurementReceiveSiteConversationPanel",
         "procurement/workbench/PurchaseWorkbenchConversationRegion",
         "procurement/workbench/access",
         "procurement/workbench/usePurchaseWorkbenchConversationBridge",
@@ -557,7 +617,6 @@ def test_session_conversation_business_imports_do_not_grow() -> None:
         "scheduling/preplanSelectionConfirmation",
         "scheduling/queryPresentation",
         "scheduling/writeConfirmationInteraction",
-        "supplier/SupplierInquiryResponsePanel",
         "supplier/useSupplierInquiryResponse",
     }
     imports = set(re.findall(r'from\s+"@/modules/([^"]+)"', session_conversation))

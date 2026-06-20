@@ -4,26 +4,18 @@
 
 import {
   clearAuthSession,
-  readAuthToken,
-  readErpHandoff,
-  readErpToken,
   type AuthResponse,
   type AuthUser,
 } from "@/lib/auth";
+import {
+  AGENT_MESSAGE_TIMEOUT_MS,
+  ApiError,
+  agentProxyPath,
+  authHeaders,
+  requestJson,
+} from "@/lib/apiTransport";
 
-const DEFAULT_API_PORT = process.env.NEXT_PUBLIC_API_PORT ?? "19080";
-
-function getApiBase(): string {
-  if (process.env.NEXT_PUBLIC_API_BASE) {
-    return process.env.NEXT_PUBLIC_API_BASE;
-  }
-  if (typeof window !== "undefined" && window.location.hostname) {
-    return `http://${window.location.hostname}:${DEFAULT_API_PORT}`;
-  }
-  return `http://127.0.0.1:${DEFAULT_API_PORT}`;
-}
-
-const API_BASE = getApiBase();
+export { ApiError } from "@/lib/apiTransport";
 
 export type SessionResponse = {
   session_id: string;
@@ -772,118 +764,20 @@ export type ProcurementTraceListOptions = {
   limit?: number | null;
 };
 
-export class ApiError extends Error {
-  status: number;
-
-  constructor(message: string, status: number) {
-    super(message);
-    this.name = "ApiError";
-    this.status = status;
-  }
-}
-
-function authHeaders(): Record<string, string> {
-  const erpToken = readErpToken();
-  if (erpToken) {
-    return { "x-procurement-token": `Bearer ${erpToken}` };
-  }
-  const erpHandoff = readErpHandoff();
-  if (erpHandoff) {
-    return { "x-procurement-handoff": erpHandoff };
-  }
-  const token = readAuthToken();
-  const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
-  return headers;
-}
-
-function jsonHeaders(headers?: HeadersInit) {
-  const nextHeaders = new Headers(headers);
-  nextHeaders.set("content-type", "application/json");
-  const erpToken = readErpToken();
-  if (erpToken) {
-    nextHeaders.set("x-procurement-token", `Bearer ${erpToken}`);
-    nextHeaders.delete("Authorization");
-    return nextHeaders;
-  }
-  const erpHandoff = readErpHandoff();
-  if (erpHandoff) {
-    nextHeaders.set("x-procurement-handoff", erpHandoff);
-    nextHeaders.delete("Authorization");
-    return nextHeaders;
-  }
-  const token = readAuthToken();
-  if (token) {
-    nextHeaders.set("Authorization", `Bearer ${token}`);
-  }
-  return nextHeaders;
-}
-
-const DEFAULT_JSON_TIMEOUT_MS = 12_000;
-const AGENT_MESSAGE_TIMEOUT_MS = 120_000;
-
-function agentProxyPath(path: string): string {
-  const proxyPath = path.startsWith("/api/") ? path.slice("/api".length) : path;
-  return `${basePath()}/api/procurement-agent${proxyPath}`;
-}
-
-function basePath(): string {
-  const raw = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
-  if (!raw.trim()) {
-    return "";
-  }
-  const normalized = raw.trim().replace(/\/+$/, "");
-  return normalized.startsWith("/") ? normalized : `/${normalized}`;
-}
-
-async function requestJson<T>(
-  path: string,
-  init: RequestInit,
-  options: { timeoutMs?: number; proxy?: boolean; fetchErrorMessage?: string } = {},
-): Promise<T> {
-  // 所有 JSON 请求统一处理认证注入、超时和 401 清理，
-  // 避免页面组件重复实现传输策略。
-  const controller = new AbortController();
-  const timer = window.setTimeout(
-    () => controller.abort(new DOMException("Request timed out", "TimeoutError")),
-    options.timeoutMs ?? DEFAULT_JSON_TIMEOUT_MS,
-  );
-  try {
-    const target = agentProxyPath(path);
-    const response = await fetch(target, {
-      ...init,
-      headers: jsonHeaders(init.headers),
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      const body = await response.text();
-      let message = body || `HTTP ${response.status}`;
-      try {
-        const parsed = JSON.parse(body) as { detail?: unknown; message?: unknown };
-        message = String(parsed.detail ?? parsed.message ?? message);
-      } catch {
-        // 非 JSON 后端错误保留原始响应体，方便排查。
-      }
-      if (response.status === 401) {
-        clearAuthSession();
-      }
-      throw new ApiError(message, response.status);
-    }
-    return (await response.json()) as T;
-  } catch (error) {
-    if (error instanceof ApiError) {
-      throw error;
-    }
-    if (error instanceof DOMException && error.name === "TimeoutError") {
-      throw new Error("请求超时，请稍后重试。");
-    }
-    throw new Error(
-      options.fetchErrorMessage ??
-        (error instanceof Error ? error.message : "接口请求失败，请确认 Agent 后端正在运行。"),
-    );
-  } finally {
-    window.clearTimeout(timer);
-  }
-}
+export {
+  appendAgentTaskEvent,
+  appendWorkflowEvent,
+  getAgentTask,
+  listAgentTasks,
+  listWorkflowEvents,
+  transitionAgentTask,
+  transitionWorkflowStep,
+} from "@/platform/tasks/api";
+export {
+  getProcurementTraceSummary,
+  listProcurementTraces,
+  markProcurementTracesRead,
+} from "@/modules/procurement/trace/api";
 
 export async function getSession(sessionId: string): Promise<SessionResponse> {
   return requestJson<SessionResponse>(`/api/sessions/${sessionId}`, {
@@ -2893,120 +2787,6 @@ export async function listProcurementPurchaseOrders(): Promise<ProcurementPurcha
   return requestJson<ProcurementPurchaseOrder[]>("/api/procurement/purchase-orders", {
     method: "GET",
   });
-}
-
-function agentTaskQuery(options: AgentTaskListOptions = {}): string {
-  const params = new URLSearchParams();
-  for (const [key, value] of Object.entries(options)) {
-    if (value === undefined || value === null || value === "") {
-      continue;
-    }
-    params.set(key, String(value));
-  }
-  const query = params.toString();
-  return query ? `?${query}` : "";
-}
-
-export async function listAgentTasks(options: AgentTaskListOptions = {}): Promise<AgentTask[]> {
-  return requestJson<AgentTask[]>(`/api/tasks${agentTaskQuery(options)}`, {
-    method: "GET",
-  });
-}
-
-function procurementTraceQuery(options: ProcurementTraceListOptions = {}): string {
-  const params = new URLSearchParams();
-  for (const [key, value] of Object.entries(options)) {
-    if (value === undefined || value === null || value === "") {
-      continue;
-    }
-    params.set(key, String(value));
-  }
-  const query = params.toString();
-  return query ? `?${query}` : "";
-}
-
-export async function listProcurementTraces(options: ProcurementTraceListOptions = {}): Promise<ProcurementTrace[]> {
-  return requestJson<ProcurementTrace[]>(`/api/procurement/traces${procurementTraceQuery(options)}`, {
-    method: "GET",
-  });
-}
-
-export async function getProcurementTraceSummary(
-  options: Pick<ProcurementTraceListOptions, "role_key"> = {},
-): Promise<ProcurementTraceSummary> {
-  return requestJson<ProcurementTraceSummary>(`/api/procurement/traces/summary${procurementTraceQuery(options)}`, {
-    method: "GET",
-  });
-}
-
-export async function markProcurementTracesRead(
-  options: Pick<ProcurementTraceListOptions, "role_key"> = {},
-): Promise<ProcurementTraceReadReceipt> {
-  return requestJson<ProcurementTraceReadReceipt>(`/api/procurement/traces/read${procurementTraceQuery(options)}`, {
-    method: "POST",
-  });
-}
-
-export async function getAgentTask(taskId: string): Promise<AgentTask> {
-  return requestJson<AgentTask>(`/api/tasks/${encodeURIComponent(taskId)}`, {
-    method: "GET",
-  });
-}
-
-export async function appendAgentTaskEvent(
-  taskId: string,
-  input: AgentTaskEventInput,
-): Promise<AgentTaskEvent> {
-  return requestJson<AgentTaskEvent>(`/api/tasks/${encodeURIComponent(taskId)}/events`, {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
-}
-
-export async function transitionAgentTask(
-  taskId: string,
-  input: AgentTaskTransitionInput,
-): Promise<AgentTask> {
-  return requestJson<AgentTask>(`/api/tasks/${encodeURIComponent(taskId)}/transition`, {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
-}
-
-export async function transitionWorkflowStep(
-  workflowId: string,
-  stepId: string,
-  input: WorkflowStepTransitionInput,
-): Promise<Record<string, unknown>> {
-  return requestJson<Record<string, unknown>>(
-    `/api/workflows/${encodeURIComponent(workflowId)}/steps/${encodeURIComponent(stepId)}/transition`,
-    {
-      method: "POST",
-      body: JSON.stringify(input),
-    },
-  );
-}
-
-export async function appendWorkflowEvent(
-  workflowId: string,
-  input: WorkflowEventInput,
-): Promise<WorkflowEvent> {
-  return requestJson<WorkflowEvent>(
-    `/api/workflows/${encodeURIComponent(workflowId)}/events`,
-    {
-      method: "POST",
-      body: JSON.stringify(input),
-    },
-  );
-}
-
-export async function listWorkflowEvents(workflowId: string): Promise<WorkflowEvent[]> {
-  return requestJson<WorkflowEvent[]>(
-    `/api/workflows/${encodeURIComponent(workflowId)}/events`,
-    {
-      method: "GET",
-    },
-  );
 }
 
 export async function submitProcurementQuotesToErp(

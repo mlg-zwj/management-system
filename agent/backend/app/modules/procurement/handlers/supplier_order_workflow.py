@@ -20,10 +20,12 @@ from backend.app.modules.procurement.handlers import (
     supplier_order_exception_lifecycle,
     supplier_order_lifecycle,
     supplier_order_shipment_lifecycle,
+    supplier_arrival_workflow,
     supplier_registry,
     supplier_tasks,
 )
 from backend.app.platform.tasks.service import AgentTaskService
+from backend.app.platform.workflows.service import WorkflowService
 
 UpsertSupplierAgentTasks = Callable[[list[dict[str, Any]]], Awaitable[None]]
 
@@ -32,6 +34,7 @@ UpsertSupplierAgentTasks = Callable[[list[dict[str, Any]]], Awaitable[None]]
 class SupplierOrderWorkflow:
     session_factory: Callable[[], AsyncSession]
     agent_tasks: AgentTaskService | None = None
+    workflows: WorkflowService | None = None
 
     async def record_supplier_reply(
         self,
@@ -90,6 +93,7 @@ class SupplierOrderWorkflow:
             supplier_code=supplier_code,
             shipment=shipment,
             upsert_supplier_agent_tasks=self._upsert_supplier_agent_tasks,
+            arrival_workflows=self.workflows,
         )
 
     async def _upsert_supplier_agent_tasks(self, assignments: list[dict[str, Any]]) -> None:
@@ -179,6 +183,7 @@ async def record_supplier_shipment(
         supplier_registry.assignment_matches_supplier_identity
     ),
     order_supplier_payload_fn: Callable[..., dict[str, Any]] = order_supplier_payload,
+    arrival_workflows: WorkflowService | None = None,
 ) -> dict[str, Any] | None:
     transaction = await supplier_order_shipment_lifecycle.record_supplier_shipment_transaction(
         session_factory,
@@ -191,6 +196,12 @@ async def record_supplier_shipment(
         order_supplier_payload=order_supplier_payload_fn,
     )
     await upsert_supplier_agent_tasks(transaction.supplier_task_payloads)
+    await supplier_arrival_workflow.ensure_supplier_shipment_arrival_workflow(
+        workflows=arrival_workflows,
+        order=transaction.result,
+        shipment=shipment,
+        supplier_partner_id=supplier_external_id,
+    )
     return transaction.result
 
 

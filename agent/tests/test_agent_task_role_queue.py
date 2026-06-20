@@ -326,6 +326,7 @@ def test_session_role_queue_dedupes_legacy_task_and_agent_task() -> None:
     assert summary.pendingCount == 1
     assert len(summary.items) == 1
     assert summary.items[0].kind == "buyer_procurement_task"
+    assert summary.items[0].title == "PR-1 待拆单"
 
 
 def test_purchase_manager_role_queue_includes_purchase_execution_tasks() -> None:
@@ -413,6 +414,42 @@ def test_procurement_role_queue_summary_uses_erp_supplier_identity() -> None:
     assert supplier_query.calls == [{"method": "erp", "supplier_external_id": 701}]
     assert summary.pending_count == 1
     assert summary.items[0].title == "报价：PO-1"
+
+
+def test_supplier_role_queue_prefers_agent_task_over_legacy_order() -> None:
+    supplier_query = _FakeSupplierOrderQuery(
+        [{"id": "supplier-order-1", "status": "published", "payload": {"orderNo": "PO-1"}}]
+    )
+    agent_tasks = _FakeAgentTaskService(
+        [
+            _task(
+                task_id="supplier-agent-task",
+                task_type="supplier_order_response",
+                role_key="supplier",
+                source_biz_id="supplier-order-1",
+                status="pending",
+                title="供应商待办：PO-1",
+            )
+        ]
+    )
+
+    summary = asyncio.run(
+        build_role_queue_summary(
+            role_key="supplier",
+            label="供应商",
+            initial_items=[],
+            find_role_resident_session=_FakeSessionState({}).find_role_resident_session,
+            list_purchase_orders=_FakeBuyerOrders().list_purchase_orders,
+            supplier_order_query=supplier_query,
+            agent_tasks=agent_tasks,  # type: ignore[arg-type]
+            current_user=None,
+            erp_user=_supplier_erp_user(),
+        )
+    )
+
+    assert summary.pending_count == 1
+    assert summary.items[0].kind == "supplier_order"
+    assert summary.items[0].title == "供应商待办：PO-1"
 
 
 def test_procurement_role_queue_summary_uses_auth_supplier_identity() -> None:

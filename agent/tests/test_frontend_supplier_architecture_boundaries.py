@@ -7,6 +7,48 @@ AGENT_ROOT = Path(__file__).resolve().parents[1]
 FRONTEND_SRC = AGENT_ROOT / "frontend" / "src"
 
 
+def test_supplier_order_home_is_owned_by_supplier_module() -> None:
+    chat_page = (FRONTEND_SRC / "app" / "chat" / "page.tsx").read_text(
+        encoding="utf-8"
+    )
+    home_component = (
+        FRONTEND_SRC / "modules" / "supplier" / "SupplierOrderHome.tsx"
+    ).read_text(encoding="utf-8")
+    home_model = (
+        FRONTEND_SRC / "modules" / "supplier" / "supplierOrderHomeModel.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/modules/supplier/SupplierOrderHome" in chat_page
+    assert "<SupplierOrderHome" in chat_page
+    assert "@/modules/procurement/" not in home_model
+    for marker in [
+        "function supplierOrderHomeSections(",
+        "className=\"supplier-order-home-section-list\"",
+        "className=\"supplier-session-picker-list\"",
+        "function getOrderStatusLabel(",
+        "function getOrderTimeLabel(",
+    ]:
+        assert marker not in chat_page
+    for marker in [
+        "export function SupplierOrderHome(",
+        "role=\"tablist\"",
+        "进行中订单",
+        "groupSupplierOrdersByMold(orders, query)",
+        "supplierTodoSections(orders)",
+        "className=\"supplier-active-group\"",
+        "className=\"supplier-session-picker-list\"",
+    ]:
+        assert marker in home_component
+    for marker in [
+        "export function supplierTodoSections(",
+        "export function activeSupplierOrders(",
+        "export function groupSupplierOrdersByMold(",
+        "export function supplierOrderMoldNo(",
+        "const ACTIVE_ORDER_STATUSES",
+    ]:
+        assert marker in home_model
+
+
 def test_supplier_order_timeline_model_is_owned_by_supplier_module() -> None:
     session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8"
@@ -54,6 +96,9 @@ def test_supplier_inquiry_response_form_is_owned_by_supplier_module() -> None:
     session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8"
     )
+    auxiliary_panels = (
+        FRONTEND_SRC / "components" / "SessionConversationAuxiliaryPanels.tsx"
+    ).read_text(encoding="utf-8")
     supplier_panel = (
         FRONTEND_SRC / "modules" / "supplier" / "SupplierInquiryResponsePanel.tsx"
     ).read_text(encoding="utf-8")
@@ -64,7 +109,9 @@ def test_supplier_inquiry_response_form_is_owned_by_supplier_module() -> None:
         FRONTEND_SRC / "modules" / "supplier" / "useSupplierInquiryResponse.ts"
     ).read_text(encoding="utf-8")
 
-    assert "@/modules/supplier/SupplierInquiryResponsePanel" in session_conversation
+    assert "@/components/SessionConversationAuxiliaryPanels" in session_conversation
+    assert "@/modules/supplier/SupplierInquiryResponsePanel" not in session_conversation
+    assert "@/modules/supplier/SupplierInquiryResponsePanel" in auxiliary_panels
     assert "@/modules/supplier/useSupplierInquiryResponse" in session_conversation
     assert "function SupplierInquiryResponsePanel" not in session_conversation
     assert "export function SupplierInquiryResponsePanel" in supplier_panel

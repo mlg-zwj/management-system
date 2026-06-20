@@ -75,25 +75,6 @@ async def procurement_role_queue_items(context: RoleQueueLoadContext) -> list[Ro
     list_purchase_orders = context.dependency("list_purchase_orders")
     supplier_order_query = context.dependency("supplier_order_query")
     agent_tasks = context.dependency("agent_tasks")
-    if normalized in {"purchase_user", "purchase_manager"}:
-        if callable(find_role_resident_session) and callable(list_purchase_orders):
-            items.extend(
-                await purchase_user_queue_items(
-                    find_role_resident_session=find_role_resident_session,
-                    list_purchase_orders=list_purchase_orders,
-                )
-            )
-    elif normalized == "supplier" and supplier_order_query is not None:
-        items.extend(
-            await supplier_queue_items(
-                list_supplier_orders=lambda: _list_supplier_orders(
-                    supplier_order_query=supplier_order_query,
-                    current_user=context.current_user,
-                    erp_user=context.erp_user,
-                ),
-            )
-        )
-
     access = task_access_context(current_user=context.current_user, erp_user=context.erp_user)
     if access is not None and agent_tasks is not None:
         extend_queue_items(
@@ -104,6 +85,27 @@ async def procurement_role_queue_items(context: RoleQueueLoadContext) -> list[Ro
                 role_keys=procurement_role_queue_role_keys(normalized),
                 kind_aliases=procurement_role_queue_kind_aliases(),
             ),
+        )
+
+    if normalized in {"purchase_user", "purchase_manager"}:
+        if callable(find_role_resident_session) and callable(list_purchase_orders):
+            extend_queue_items(
+                items,
+                await purchase_user_queue_items(
+                    find_role_resident_session=find_role_resident_session,
+                    list_purchase_orders=list_purchase_orders,
+                )
+            )
+    elif normalized == "supplier" and supplier_order_query is not None:
+        extend_queue_items(
+            items,
+            await supplier_queue_items(
+                list_supplier_orders=lambda: _list_supplier_orders(
+                    supplier_order_query=supplier_order_query,
+                    current_user=context.current_user,
+                    erp_user=context.erp_user,
+                ),
+            )
         )
     return items
 

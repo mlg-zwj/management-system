@@ -11,30 +11,17 @@ from functools import lru_cache
 from backend.app.auth_db.session import auth_session_factory
 from backend.app.db.session import async_session_factory
 from backend.app.events import event_bus
-from backend.app.modules.procurement.handlers.buyer_order_workflow import (
-    BuyerOrderWorkflow,
-)
-from backend.app.modules.procurement.handlers.buyer_task_workflow import (
-    BuyerProcurementTaskWorkflow,
-)
-from backend.app.modules.procurement.handlers.external_order_workflow import (
-    ExternalOrderWorkflow,
-)
-from backend.app.modules.procurement.handlers.maintenance_workflow import (
-    ProcurementMaintenanceWorkflow,
-)
+from backend.app.modules.procurement.handlers.buyer_order_workflow import BuyerOrderWorkflow
+from backend.app.modules.procurement.handlers.buyer_task_workflow import BuyerProcurementTaskWorkflow
+from backend.app.modules.procurement.handlers.external_order_workflow import ExternalOrderWorkflow
+from backend.app.modules.procurement.handlers.maintenance_workflow import ProcurementMaintenanceWorkflow
 from backend.app.modules.procurement.handlers.supplier_order_query import SupplierOrderQuery
-from backend.app.modules.procurement.handlers.supplier_order_workflow import (
-    SupplierOrderWorkflow,
-)
-from backend.app.modules.procurement.handlers.supplier_registry_workflow import (
-    SupplierRegistryWorkflow,
-)
-from backend.app.modules.procurement.handlers.supplier_timeout_workflow import (
-    SupplierTimeoutWorkflow,
-)
+from backend.app.modules.procurement.handlers.supplier_order_workflow import SupplierOrderWorkflow
+from backend.app.modules.procurement.handlers.supplier_registry_workflow import SupplierRegistryWorkflow
+from backend.app.modules.procurement.handlers.supplier_timeout_workflow import SupplierTimeoutWorkflow
 from backend.app.modules.procurement.tracing.service import ProcurementTraceService
 from backend.app.platform.tasks.service import AgentTaskService
+from backend.app.platform.workflows.service import WorkflowService
 from backend.app.services.event_store import EventStore
 from backend.app.services.procurement_orders import ProcurementOrderService
 from backend.app.services.procurement_supplier_inquiries import (
@@ -46,6 +33,11 @@ from backend.app.services.session_state import SessionStateService
 @lru_cache
 def _get_agent_task_service() -> AgentTaskService:
     return AgentTaskService(async_session_factory)
+
+
+@lru_cache
+def _get_workflow_service() -> WorkflowService:
+    return WorkflowService(async_session_factory, agent_tasks=_get_agent_task_service())
 
 
 @lru_cache
@@ -105,6 +97,7 @@ def get_supplier_order_workflow() -> SupplierOrderWorkflow:
     return SupplierOrderWorkflow(
         async_session_factory,
         agent_tasks=_get_agent_task_service(),
+        workflows=_get_workflow_service(),
     )
 
 

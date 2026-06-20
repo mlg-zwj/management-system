@@ -7,8 +7,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   listProcurementTraces,
   markProcurementTracesRead,
-  type ProcurementTrace,
-} from "@/lib/api";
+} from "@/modules/procurement/trace/api";
+import type { ProcurementTrace } from "@/lib/api";
 import { notifyRoleAttentionChangedSafely } from "@/platform/roleAttention";
 
 import { normalizeProcurementTraceRoleKey } from "./access";

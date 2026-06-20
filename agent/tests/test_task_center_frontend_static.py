@@ -202,7 +202,10 @@ def test_procurement_trace_card_marks_loaded_traces_read() -> None:
     source_ids = (
         FRONTEND_ROOT / "modules" / "procurement" / "trace" / "sourceIds.ts"
     ).read_text(encoding="utf-8")
-    api = (FRONTEND_ROOT / "lib" / "api.ts").read_text(encoding="utf-8")
+    api = (
+        FRONTEND_ROOT / "modules" / "procurement" / "trace" / "api.ts"
+    ).read_text(encoding="utf-8")
+    legacy_api = (FRONTEND_ROOT / "lib" / "api.ts").read_text(encoding="utf-8")
 
     assert "markProcurementTracesRead({ role_key: normalizedRoleKey })" in card
     assert "notifyRoleAttentionChangedSafely" in card
@@ -217,9 +220,9 @@ def test_procurement_trace_card_marks_loaded_traces_read() -> None:
     assert 'placeholder="设计单 / 模号 / 采购申请 / 订单 / 零件"' in card
     assert 'identifierText("设计", trace.identifiers.designOrderId)' in card
     assert "function clearTraceUnreadForRole(" in card
-    assert "export type ProcurementTraceReadReceipt" in api
     assert "export async function markProcurementTracesRead(" in api
     assert "`/api/procurement/traces/read" in api
+    assert "markProcurementTracesRead" in legacy_api
 
 
 def test_procurement_trace_access_normalizes_erp_role_aliases() -> None:

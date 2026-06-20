@@ -1,4 +1,4 @@
-import { getProcurementTraceSummary } from "@/lib/api";
+import { getProcurementTraceSummary } from "@/modules/procurement/trace/api";
 import { roleAttentionRegistry } from "@/platform/roleAttention";
 
 import { isProcurementTraceRole } from "./access";

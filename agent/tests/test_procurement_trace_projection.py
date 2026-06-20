@@ -440,6 +440,38 @@ def test_trace_read_receipt_rejects_other_role() -> None:
     assert row.unread_roles == ["design_user", "purchase_user"]
 
 
+def test_trace_read_role_key_cannot_count_other_role_unread() -> None:
+    event = _trace_row(
+        payload={"requestNo": "PR20260620012"},
+        visible_roles=["design_user", "purchase_user"],
+        unread_roles=["purchase_user"],
+    )
+    access = ProcurementTraceAccessContext(allowed_role_keys=("design_user",))
+
+    trace = trace_to_read(
+        "PR20260620012",
+        [event],
+        access=access,
+        role_key="purchase_user",
+    )
+
+    assert trace.unread_count == 0
+
+
+def test_supplier_trace_access_cannot_clear_purchase_unread() -> None:
+    row = _trace_row(
+        payload={"requestNo": "PR20260620013"},
+        visible_roles=["supplier", "purchase_user"],
+        unread_roles=["supplier", "purchase_user"],
+    )
+    access = ProcurementTraceAccessContext(is_supplier=True, allowed_role_keys=("supplier",))
+
+    changed = clear_unread_roles_for_access(row, access=access, role_key="purchase_user")
+
+    assert changed is False
+    assert row.unread_roles == ["supplier", "purchase_user"]
+
+
 def test_trace_query_adapter_extracts_query_and_keeps_design_role_scope() -> None:
     assert should_query_procurement_trace("我这个模号 M250238-P4 采购到哪了")
     assert should_query_procurement_trace("这个设计上传的采购申请现在谁在处理？")

@@ -85,10 +85,8 @@ import {
   submitProcurementExceptionReport,
   submitSupplierOrderExceptionReport,
 } from "@/modules/procurement/exceptionReport/procurementExceptionReportActions";
-import { ProcurementReceiveSiteConversationPanel } from "@/modules/procurement/receiveSite/ProcurementReceiveSiteConversationPanel";
 import { usePurchaseWorkbenchConversationBridge } from "@/modules/procurement/workbench/usePurchaseWorkbenchConversationBridge";
 import { ensureDefaultSessionCardsRegistered } from "@/modules/sessionCards/registerDefaultSessionCards";
-import { SupplierInquiryResponsePanel } from "@/modules/supplier/SupplierInquiryResponsePanel";
 import { useSupplierInquiryResponse } from "@/modules/supplier/useSupplierInquiryResponse";
 import {
   exceptionLevelOptions,
@@ -135,12 +133,8 @@ import {
   resolveSessionConversationSubmitRoute,
   type SessionConversationInputRoute,
 } from "@/components/sessionConversationInputRouter";
-import {
-  GeneratedWorkOrderTimelineCard,
-  MoldZipProgressTimelineCard,
-  SessionConversationWorkflowToast,
-  WorkOrderGenerationTimelineCard,
-} from "@/components/SessionConversationInlineCards";
+import { SessionConversationWorkflowToast } from "@/components/SessionConversationInlineCards";
+import { SessionConversationAuxiliaryPanels } from "@/components/SessionConversationAuxiliaryPanels";
 import { SessionRoleContextBar, SessionTodoNotices } from "@/components/SessionConversationChrome";
 import { SessionConversationComposer } from "@/components/SessionConversationComposer";
 import { useSessionConversationFocus } from "@/components/useSessionConversationFocus";
@@ -1608,40 +1602,27 @@ export function SessionConversation({
           workOrderGenerationAnchorKey={workOrderGenerationAnchorKey}
           workOrderGenerationPanel={workOrderGenerationPanel}
         />
-        <MoldZipProgressTimelineCard
-          displayPercent={moldZipDisplayPercent}
-          progress={moldZipProgress}
-        />
-        {!workOrderGenerationAnchorKey ? (
-          <WorkOrderGenerationTimelineCard
-            state={workOrderGenerationPanel}
-            onRefresh={refreshProductionWorkOrderGenerationPanel}
-            onSubmit={submitProductionWorkOrderGeneration}
-            onToggle={toggleProductionWorkOrderCandidate}
-            onToggleAll={toggleAllProductionWorkOrderCandidates}
-          />
-        ) : null}
-        {!generatedWorkOrderAnchorKey ? (
-          <GeneratedWorkOrderTimelineCard state={generatedWorkOrderCard} />
-        ) : null}
-
-        <ProcurementReceiveSiteConversationPanel
+        <SessionConversationAuxiliaryPanels
           appendAssistantMessage={appendLocalAssistantMessage}
-          busy={workflowSubmitting}
           events={events}
+          generatedWorkOrderAnchorKey={generatedWorkOrderAnchorKey}
+          generatedWorkOrderCard={generatedWorkOrderCard}
+          moldZipDisplayPercent={moldZipDisplayPercent}
+          moldZipProgress={moldZipProgress}
+          refreshProductionWorkOrderGenerationPanel={refreshProductionWorkOrderGenerationPanel}
           sessionId={sessionId}
+          submitProductionWorkOrderGeneration={submitProductionWorkOrderGeneration}
+          submitSupplierResponse={submitSupplierResponse}
+          supplierForm={supplierForm}
+          supplierPrompt={supplierPrompt}
+          toggleAllProductionWorkOrderCandidates={toggleAllProductionWorkOrderCandidates}
+          toggleProductionWorkOrderCandidate={toggleProductionWorkOrderCandidate}
+          updateSupplierForm={updateSupplierForm}
+          workflowSubmitting={workflowSubmitting}
           setWorkflowSubmitting={setWorkflowSubmitting}
+          workOrderGenerationAnchorKey={workOrderGenerationAnchorKey}
+          workOrderGenerationPanel={workOrderGenerationPanel}
         />
-
-        {supplierPrompt && supplierForm ? (
-          <SupplierInquiryResponsePanel
-            busy={workflowSubmitting}
-            form={supplierForm}
-            prompt={supplierPrompt}
-            onFormChange={updateSupplierForm}
-            onSubmit={submitSupplierResponse}
-          />
-        ) : null}
       </div>
 
       <SessionTodoNotices messages={localMessages} show={todoOnly} />
