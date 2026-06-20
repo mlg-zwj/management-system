@@ -222,6 +222,31 @@ def test_procurement_trace_card_marks_loaded_traces_read() -> None:
     assert "`/api/procurement/traces/read" in api
 
 
+def test_procurement_trace_access_normalizes_erp_role_aliases() -> None:
+    access = (
+        FRONTEND_ROOT / "modules" / "procurement" / "trace" / "access.ts"
+    ).read_text(encoding="utf-8")
+
+    for marker in (
+        "DESIGN_USER_ROLE_ALIASES",
+        "DESIGN_MANAGER_ROLE_ALIASES",
+        "PURCHASE_USER_ROLE_ALIASES",
+        "PURCHASE_MANAGER_ROLE_ALIASES",
+        "SUPPLIER_ROLE_ALIASES",
+        "WAREHOUSE_ROLE_ALIASES",
+        '"entrust_designer"',
+        '"entrust_design_approver"',
+        '"entrust_purchaser"',
+        '"procurement_manager"',
+        '"supplier_user"',
+        '"supplier_manager"',
+        '"entrust_supplier"',
+        '"entrust_supplier_user"',
+        'if (SUPPLIER_ROLE_ALIASES.has(value)) return "supplier"',
+    ):
+        assert marker in access
+
+
 def test_session_conversation_uses_session_card_registry_for_procurement_trace() -> None:
     conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8",
