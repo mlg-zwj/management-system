@@ -302,6 +302,21 @@ def test_trace_query_message_reports_public_flow_status() -> None:
     assert "供应商生产或备货" in message
 
 
+def test_trace_query_message_guides_design_order_search() -> None:
+    missing = procurement_trace_query_message(traces=[], query="UNKNOWN")
+
+    assert "设计单号" in missing
+
+    trace = trace_to_read(
+        "PR20260620010",
+        [_trace_row(payload={"requestNo": "PR20260620010"})],
+        access=ProcurementTraceAccessContext(allowed_role_keys=("design_user",)),
+    )
+    overflow = procurement_trace_query_message(traces=[trace, trace], query="", limit=1)
+
+    assert "设计单号" in overflow
+
+
 def _trace_row(
     *,
     payload: dict[str, object],

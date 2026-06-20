@@ -146,7 +146,7 @@ def procurement_trace_query_message(
         if normalized_query:
             return (
                 f"没有找到与“{normalized_query}”匹配的采购流程追踪。"
-                "可以换模号、采购申请号、订单号或零件号再查。"
+                "可以换设计单号、模号、采购申请号、订单号或零件号再查。"
             )
         return "当前没有可见的采购流程追踪。"
 
@@ -163,7 +163,8 @@ def procurement_trace_query_message(
         lines.append(f"{index}. {identifiers}：{status}；{tail}{step_text}")
     if len(traces) > limit:
         lines.append(
-            f"还有 {len(traces) - limit} 条结果，可以用更具体的模号、申请号或订单号缩小范围。"
+            f"还有 {len(traces) - limit} 条结果，"
+            "可以用更具体的设计单号、模号、申请号或订单号缩小范围。"
         )
     return "\n".join(lines)
 
