@@ -36,6 +36,23 @@ def test_developer_docs_are_indexed_and_cover_current_targets() -> None:
     assert "开发者/" in docs_rules
     assert "旧能力完整运行" in roadmap
     assert "多人员并行开发" in roadmap
+    for marker in (
+        "流程追踪 trace",
+        "小蓝点预加载",
+        "会话顶部卡片 registry",
+        "侧边栏会话可见性扩展点",
+    ):
+        assert marker in (DEVELOPER_DOCS / "README.md").read_text(encoding="utf-8")
+    task_workflow_template = (
+        DEVELOPER_DOCS / "2026-06-18_任务与Workflow开发模板.md"
+    ).read_text(encoding="utf-8")
+    for marker in (
+        "Trace、提醒和会话入口",
+        "modules/{domain}/.../roleAttention.ts",
+        "register*SessionCard.tsx",
+        "modules/{domain}/session/sidebarVisibility.ts",
+    ):
+        assert marker in task_workflow_template
 
 
 def test_controlled_files_are_declared_in_developer_rules() -> None:
