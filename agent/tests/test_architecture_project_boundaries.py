@@ -275,6 +275,54 @@ def test_backend_registration_modules_only_wire_registrars() -> None:
                 )
 
 
+def test_backend_role_queue_entrypoint_uses_provider_registry() -> None:
+    entrypoint = (BACKEND_APP / "routers" / "session_role_queue.py").read_text(
+        encoding="utf-8"
+    )
+    registry = (BACKEND_APP / "platform" / "tasks" / "role_queue_registry.py").read_text(
+        encoding="utf-8"
+    )
+    template = (DEVELOPER_DOCS / "2026-06-18_任务与Workflow开发模板.md").read_text(
+        encoding="utf-8"
+    )
+
+    for marker in (
+        "RoleQueueLoadContext(",
+        "load_role_queue_summary(",
+        "dependencies={",
+        '"agent_tasks": agent_tasks',
+    ):
+        assert marker in entrypoint
+
+    forbidden_entrypoint_markers = [
+        "backend.app.modules.procurement",
+        "backend.app.modules.approval",
+        "RoleQueueProvider",
+        "role_queue_registry,",
+        "purchase_user_queue_items",
+        "supplier_queue_items",
+        "resident_state_queue_items",
+        "RoleQueueTaskItem(",
+    ]
+    for marker in forbidden_entrypoint_markers:
+        assert marker not in entrypoint
+
+    for marker in (
+        "except Exception",
+        "role_queue_provider_failed",
+        "provider.id",
+    ):
+        assert marker in registry
+
+    for marker in (
+        "后端 role queue provider 样板",
+        "RoleQueueLoadContext.dependency()",
+        "register_default_role_queue_providers.py",
+        "session_role_queue.py",
+    ):
+        assert marker in template
+
+
 def test_session_conversation_timeline_uses_domain_renderer_registry() -> None:
     timeline = (
         FRONTEND_SRC / "components" / "SessionConversationTimeline.tsx"
