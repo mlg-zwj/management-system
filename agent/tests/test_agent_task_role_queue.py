@@ -21,6 +21,11 @@ from backend.app.platform.tasks.role_queue import (
     role_queue_item_from_agent_task,
     role_queue_items_from_agent_tasks,
 )
+from backend.app.platform.tasks.role_queue_registry import (
+    RoleQueueLoadContext,
+    RoleQueueProvider,
+    RoleQueueRegistry,
+)
 from backend.app.platform.tasks.schemas import AgentTaskRead
 from backend.app.platform.tasks.service import AgentTaskAccessContext
 from backend.app.routers.sessions import get_role_queue_summary
@@ -187,6 +192,59 @@ def test_role_queue_reads_active_agent_tasks_for_role() -> None:
         "in_progress",
         "waiting_external",
     }
+
+
+def test_role_queue_registry_merges_providers_and_skips_failed_provider() -> None:
+    registry = RoleQueueRegistry()
+
+    async def first_provider(_context: RoleQueueLoadContext) -> list[RoleQueueTaskItem]:
+        return [
+            RoleQueueTaskItem(
+                id="task-1",
+                kind="approval_todo",
+                title="采购审批：PR-1",
+                dedupe_key="PR-1",
+            )
+        ]
+
+    async def duplicate_provider(_context: RoleQueueLoadContext) -> list[RoleQueueTaskItem]:
+        return [
+            RoleQueueTaskItem(
+                id="task-1",
+                kind="approval_todo",
+                title="重复审批：PR-1",
+                dedupe_key="PR-1",
+            )
+        ]
+
+    async def failed_provider(_context: RoleQueueLoadContext) -> list[RoleQueueTaskItem]:
+        raise RuntimeError("provider failed")
+
+    registry.register(RoleQueueProvider(id="first", load=first_provider))
+    registry.register(RoleQueueProvider(id="duplicate", load=duplicate_provider))
+    registry.register(RoleQueueProvider(id="failed", load=failed_provider))
+
+    async def find_role_resident_session(_role_key: str) -> Any:
+        return None
+
+    async def list_purchase_orders() -> list[dict[str, Any]]:
+        return []
+
+    summary = asyncio.run(
+        registry.load_summary(
+            RoleQueueLoadContext(
+                role_key="purchase_manager",
+                label="采购主管",
+                find_role_resident_session=find_role_resident_session,
+                list_purchase_orders=list_purchase_orders,
+                supplier_order_query=_FakeSupplierOrderQuery(),
+                agent_tasks=_FakeAgentTaskService([]),  # type: ignore[arg-type]
+            )
+        )
+    )
+
+    assert summary.pending_count == 1
+    assert summary.items[0].title == "采购审批：PR-1"
 
 
 def test_session_role_queue_dedupes_legacy_task_and_agent_task() -> None:

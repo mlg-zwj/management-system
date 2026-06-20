@@ -423,6 +423,12 @@ def test_sessions_router_delegates_role_queue_entry_to_domain_handler() -> None:
     handler = (
         BACKEND_APP / "routers" / "session_role_queue.py"
     ).read_text(encoding="utf-8")
+    default_registry = (
+        BACKEND_APP / "modules" / "role_queue" / "register_default_role_queue_providers.py"
+    ).read_text(encoding="utf-8")
+    platform_registry = (
+        BACKEND_APP / "platform" / "tasks" / "role_queue_registry.py"
+    ).read_text(encoding="utf-8")
 
     assert "session_role_queue.resolve_role_queue_summary(" in role_queue_route_block
     for marker in (
@@ -432,9 +438,18 @@ def test_sessions_router_delegates_role_queue_entry_to_domain_handler() -> None:
         "session_role_access.is_supplier_actor(",
     ):
         assert marker not in role_queue_route_block
-        assert marker in handler
+    assert "session_role_access.can_open_role_resident(" in handler
+    assert "session_role_access.is_supplier_actor(" in handler
+    assert "resident_state_queue_items(" not in handler
+    assert "role_queue_summary.build_role_queue_summary(" not in handler
+    assert "ensure_default_role_queue_providers_registered()" in handler
+    assert "load_role_queue_summary(" in handler
+    assert "RoleQueueLoadContext(" in handler
+    assert "register_approval_role_queue_provider" in default_registry
+    assert "register_procurement_role_queue_provider" in default_registry
+    assert "class RoleQueueRegistry" in platform_registry
     assert "backend.app.platform.tasks.role_queue" not in sessions_router
-    assert "backend.app.platform.tasks.role_queue" in handler
+    assert "backend.app.platform.tasks.role_queue_registry" in handler
 
 
 def test_sessions_router_delegates_role_access_to_platform_module() -> None:

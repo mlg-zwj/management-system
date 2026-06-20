@@ -6,6 +6,35 @@ from collections.abc import Mapping
 from typing import Any
 
 from backend.app.platform.tasks.role_queue import RoleQueueTaskItem
+from backend.app.platform.tasks.role_queue_registry import (
+    RoleQueueLoadContext,
+    RoleQueueProvider,
+    role_queue_registry,
+)
+
+APPROVAL_ROLE_QUEUE_ROLES = {"design_manager", "purchase_manager"}
+_registered = False
+
+
+def register_approval_role_queue_provider() -> None:
+    global _registered
+    if _registered:
+        return
+    role_queue_registry.register(
+        RoleQueueProvider(
+            id="approval_resident_state",
+            supports_role=lambda role_key: role_key in APPROVAL_ROLE_QUEUE_ROLES,
+            load=approval_role_queue_items,
+        )
+    )
+    _registered = True
+
+
+async def approval_role_queue_items(context: RoleQueueLoadContext) -> list[RoleQueueTaskItem]:
+    snapshot = await context.find_role_resident_session(context.role_key)
+    if snapshot is None:
+        return []
+    return resident_state_queue_items(context.role_key, snapshot.state)
 
 
 def resident_state_queue_items(role_key: str, state: Mapping[str, Any]) -> list[RoleQueueTaskItem]:

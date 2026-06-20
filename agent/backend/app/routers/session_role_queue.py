@@ -7,10 +7,15 @@ from typing import Any
 from fastapi import HTTPException
 
 from backend.app.erp_identity import role_resident_profile
-from backend.app.modules.approval.adapters.role_queue import resident_state_queue_items
-from backend.app.modules.procurement.handlers import role_queue_summary
+from backend.app.modules.role_queue import ensure_default_role_queue_providers_registered
 from backend.app.platform.sessions import role_access as session_role_access
-from backend.app.platform.tasks.role_queue import RoleQueueTaskItem
+from backend.app.platform.tasks.role_queue_registry import (
+    RoleQueueLoadContext,
+    RoleQueueSummary,
+    load_role_queue_summary,
+)
+
+ensure_default_role_queue_providers_registered()
 
 
 async def resolve_role_queue_summary(
@@ -22,7 +27,7 @@ async def resolve_role_queue_summary(
     agent_tasks: Any,
     current_user: Any | None,
     erp_user: Any | None,
-) -> role_queue_summary.RoleQueueSummary:
+) -> RoleQueueSummary:
     requested = role_key.strip().lower()
     profile = role_resident_profile(requested)
     normalized = profile.key if profile is not None else requested
@@ -35,31 +40,15 @@ async def resolve_role_queue_summary(
     elif not session_role_access.can_open_role_resident(normalized, current_user, erp_user):
         raise HTTPException(status_code=403, detail="当前 ERP 身份不能查看该角色待办。")
 
-    resident_items = await _resident_role_queue_items(
-        normalized,
-        find_role_resident_session=session_state.find_role_resident_session,
+    return await load_role_queue_summary(
+        RoleQueueLoadContext(
+            role_key=normalized,
+            label=profile.label if profile is not None else normalized,
+            find_role_resident_session=session_state.find_role_resident_session,
+            list_purchase_orders=buyer_orders.list_purchase_orders,
+            supplier_order_query=supplier_order_query,
+            agent_tasks=agent_tasks,
+            current_user=current_user,
+            erp_user=erp_user,
+        )
     )
-    return await role_queue_summary.build_role_queue_summary(
-        role_key=normalized,
-        label=profile.label if profile is not None else normalized,
-        initial_items=resident_items,
-        find_role_resident_session=session_state.find_role_resident_session,
-        list_purchase_orders=buyer_orders.list_purchase_orders,
-        supplier_order_query=supplier_order_query,
-        agent_tasks=agent_tasks,
-        current_user=current_user,
-        erp_user=erp_user,
-    )
-
-
-async def _resident_role_queue_items(
-    normalized_role_key: str,
-    *,
-    find_role_resident_session: Any,
-) -> list[RoleQueueTaskItem]:
-    if normalized_role_key in {"purchase_user", "supplier"}:
-        return []
-    snapshot = await find_role_resident_session(normalized_role_key)
-    if snapshot is None:
-        return []
-    return resident_state_queue_items(normalized_role_key, snapshot.state)

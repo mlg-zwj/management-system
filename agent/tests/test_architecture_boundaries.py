@@ -3776,6 +3776,15 @@ def test_buyer_order_routes_and_sessions_use_buyer_workflow() -> None:
     role_queue_entry = (
         BACKEND_APP / "routers" / "session_role_queue.py"
     ).read_text(encoding="utf-8")
+    role_queue_defaults = (
+        BACKEND_APP / "modules" / "role_queue" / "register_default_role_queue_providers.py"
+    ).read_text(encoding="utf-8")
+    role_queue_registry = (
+        BACKEND_APP / "platform" / "tasks" / "role_queue_registry.py"
+    ).read_text(encoding="utf-8")
+    approval_role_queue = (
+        BACKEND_APP / "modules" / "approval" / "adapters" / "role_queue.py"
+    ).read_text(encoding="utf-8")
     role_queue_facade = (
         BACKEND_APP / "modules" / "procurement" / "adapters" / "role_queue.py"
     ).read_text(encoding="utf-8")
@@ -3797,11 +3806,21 @@ def test_buyer_order_routes_and_sessions_use_buyer_workflow() -> None:
     ).read_text(encoding="utf-8")
     assert "backend.app.modules.approval" not in role_queue_handler
     assert "backend.app.dependencies" not in role_queue_handler
-    assert "backend.app.modules.approval.adapters.role_queue" in role_queue_entry
     assert "role_access as session_role_access" in role_queue_entry
-    assert "role_queue_summary.build_role_queue_summary(" in role_queue_entry
-    assert "resident_state_queue_items(" in role_queue_entry
+    assert "backend.app.modules.approval" not in role_queue_entry
+    assert "backend.app.modules.procurement" not in role_queue_entry
+    assert "ensure_default_role_queue_providers_registered()" in role_queue_entry
+    assert "RoleQueueLoadContext(" in role_queue_entry
+    assert "load_role_queue_summary(" in role_queue_entry
+    assert "role_queue_summary.build_role_queue_summary(" not in role_queue_entry
+    assert "resident_state_queue_items(" not in role_queue_entry
     assert "buyer_orders.list_purchase_orders" in role_queue_entry
+    assert "RoleQueueRegistry" in role_queue_registry
+    assert "role_queue_provider_failed" in role_queue_registry
+    assert "register_approval_role_queue_provider" in role_queue_defaults
+    assert "register_procurement_role_queue_provider" in role_queue_defaults
+    assert "RoleQueueProvider" in approval_role_queue
+    assert "RoleQueueProvider" in role_queue_handler
     assert "adapters.role_queue import" not in role_queue_handler
     assert "adapters.buyer_role_queue" in role_queue_handler
     assert "adapters.supplier_role_queue" in role_queue_handler
