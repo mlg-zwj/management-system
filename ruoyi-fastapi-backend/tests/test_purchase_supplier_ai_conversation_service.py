@@ -239,12 +239,15 @@ class PurchaseSupplierAiConversationServiceTestCase(unittest.IsolatedAsyncioTest
             self.assertNotIn(marker, conversation_service)
             self.assertIn(marker, index_service)
 
-    def test_supplier_ai_decision_sync_logic_is_owned_by_decision_sync_service(self):
+    def test_supplier_ai_decision_sync_core_logic_is_owned_by_decision_sync_service(self):
         conversation_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_service.py'
         ).read_text(encoding='utf-8')
         decision_sync_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_decision_sync_service.py'
+        ).read_text(encoding='utf-8')
+        decision_sync_context_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_decision_sync_context_service.py'
         ).read_text(encoding='utf-8')
 
         for marker in [
@@ -266,12 +269,33 @@ class PurchaseSupplierAiConversationServiceTestCase(unittest.IsolatedAsyncioTest
             self.assertIn(marker, decision_sync_service)
 
         for marker in [
+            'class PurchaseSupplierAiDecisionSyncContextService:',
+            'def normalize_external_status',
+            'def external_order_id',
+            'def external_group_no',
+            'async def get_partner_by_code',
+            'async def get_group_by_no',
+            'async def external_total_amount',
+        ]:
+            self.assertIn(marker, decision_sync_context_service)
+
+        for marker in [
             "message='external status does not require local decision sync'",
             "pricing_remark='AI supplier accepted; auto-created purchase order'",
             "PurchaseRequestSplitGroupDao.update_group(",
         ]:
             self.assertNotIn(marker, conversation_service)
             self.assertIn(marker, decision_sync_service)
+
+        for marker in [
+            "re.search(r'(PG\\d+)'",
+            "latest_quote = service._value(external_order, 'latest_quote', 'latestQuote')",
+            'PurchaseDecisionService._resolve_group_pricing',
+            'Partner.partner_code == str(supplier_code)',
+            'PurchaseRequestSplitGroup.group_no == str(group_no)',
+        ]:
+            self.assertNotIn(marker, decision_sync_service)
+            self.assertIn(marker, decision_sync_context_service)
 
         self.assertIn('async def confirm_buyer_order_services', conversation_service)
         self.assertNotIn('async def confirm_buyer_order_services', decision_sync_service)
