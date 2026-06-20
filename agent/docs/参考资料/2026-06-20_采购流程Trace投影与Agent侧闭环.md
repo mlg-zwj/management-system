@@ -33,6 +33,8 @@ Agent 对外统一返回以下流程链，不要求每条 trace 都经过所有�
 已发货
 到货 / 入库
 异常处理中
+ERP 待回写
+ERP 已回写
 ERP 回写失败 / 待重试
 ```
 
@@ -50,6 +52,8 @@ ERP 回写失败 / 待重试
 - 后端迁移：`agent/backend/app/db/migrations/versions/0009_procurement_trace_events.py`
 - Trace 服务：`agent/backend/app/modules/procurement/tracing/service.py`
 - 事件投影：`agent/backend/app/modules/procurement/handlers/trace_projection.py`
+- ERP 回写 outbox trace：`agent/backend/app/modules/procurement/handlers/erp_callback_outbox.py`
+- ERP 回写 trace payload：`agent/backend/app/modules/procurement/adapters/erp_callback_trace_payloads.py`
 - API：`GET /api/procurement/traces`
 - 小蓝点轻量汇总 API：`GET /api/procurement/traces/summary`
 - 角色已读清除 API：`POST /api/procurement/traces/read`
@@ -64,11 +68,12 @@ ERP 回写失败 / 待重试
 
 1. 在采购事件或现有投影点里确定 `event_type`、`correlation_id` 和业务标识。
 2. 在 `trace_projection.py` 增加状态映射，明确 `status_label`、`responsible_role`、`blocker`、`next_action`。
-3. 只把公开字段写入 trace payload，敏感字段留在采购内部服务。
-4. 根据角色设置 `visible_roles` 和 `unread_roles`。
-5. 给投影映射和角色过滤补最小单元测试。
-6. 前端只消费 trace API，不再从大组件里拼采购内部状态。
-7. 需要在会话顶部展示时，只新增或调整业务 session card 注册项，不直接修改 `SessionConversation.tsx`。
+3. ERP outbox 状态变化走 `erp_callback_trace_payloads.py`，不要在 outbox handler 里拼业务字段。
+4. 只把公开字段写入 trace payload，敏感字段留在采购内部服务。
+5. 根据角色设置 `visible_roles` 和 `unread_roles`。
+6. 给投影映射和角色过滤补最小单元测试。
+7. 前端只消费 trace API，不再从大组件里拼采购内部状态。
+8. 需要在会话顶部展示时，只新增或调整业务 session card 注册项，不直接修改 `SessionConversation.tsx`。
 
 如果只是为了小蓝点或侧边栏预加载，新增或调整 role attention provider，并优先读 `/api/procurement/traces/summary`，不要拉完整 trace 列表，也不要把采购 trace 逻辑写回 `AppSidebar.tsx`。用户进入流程追踪卡片并成功读取列表后，调用 `/api/procurement/traces/read` 清除当前角色的 `unread_roles`，再触发 role attention 刷新事件。
 
@@ -81,6 +86,7 @@ ERP 回写失败 / 待重试
 - 设计常驻会话能看到“流程追踪”卡片。
 - 采购、供应商、仓库能复用同一 trace，但字段按角色过滤。
 - 采购事件、供应商事件和 ERP 回写事件可以进入同一 trace。
+- ERP callback outbox 入队、发送成功、发送失败或延迟重试时，trace 能显示 `ERP 待回写`、`ERP 已回写`、`ERP 回写待重试` 或 `ERP 回写失败`。
 - 单个副作用失败不阻断主业务提交。
 - 小蓝点可以从 trace 未读事件预加载。
 - 用户查看流程追踪后，当前角色的小蓝点可以被清除，其他角色的未读不被误清。
