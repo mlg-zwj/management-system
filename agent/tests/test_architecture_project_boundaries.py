@@ -288,6 +288,9 @@ def test_frontend_registration_modules_only_wire_registrars() -> None:
 
 
 def test_backend_registration_modules_only_wire_registrars() -> None:
+    registration_helper = (BACKEND_APP / "modules" / "registration.py").read_text(
+        encoding="utf-8"
+    )
     named_import_pattern = re.compile(
         r"from\s+backend\.app\.modules\.[A-Za-z0-9_.]+\s+import\s+\((?P<names>[^)]+)\)"
         r"|from\s+backend\.app\.modules\.[A-Za-z0-9_.]+\s+import\s+(?P<single>[A-Za-z0-9_,\s]+)"
@@ -306,6 +309,7 @@ def test_backend_registration_modules_only_wire_registrars() -> None:
     for source_file in BACKEND_REGISTRATION_FILES:
         content = source_file.read_text(encoding="utf-8")
         assert "_registered = False" in content
+        assert "register_default_module_extensions(" in content
         for marker in forbidden_markers:
             assert marker not in content, source_file
         for match in named_import_pattern.finditer(content):
@@ -319,6 +323,9 @@ def test_backend_registration_modules_only_wire_registrars() -> None:
                 assert imported_name.startswith("register"), (
                     f"{source_file} imports non-registrar {imported_name}"
                 )
+    assert "def register_default_module_extensions(" in registration_helper
+    assert "try:" in registration_helper
+    assert "except Exception" in registration_helper
 
 
 def test_backend_role_queue_entrypoint_uses_provider_registry() -> None:
@@ -949,6 +956,8 @@ def test_sessions_router_delegates_sidebar_projection_to_platform_module() -> No
         assert marker not in sidebar
         assert marker in procurement_visibility, marker
     assert "register_procurement_sidebar_session_visibility" in default_registry
+    assert "DEFAULT_SIDEBAR_VISIBILITY_REGISTRARS" in default_registry
+    assert "sidebar_visibility_registration_failed" in default_registry
     assert "register_sidebar_conversation_kind_resolver(" in procurement_visibility
     assert "register_sidebar_session_visibility_extension(" in procurement_visibility
 

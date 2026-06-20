@@ -10,6 +10,7 @@ from backend.app.modules.approval.adapters.role_queue_provider import (
 from backend.app.modules.procurement.handlers.role_queue_summary import (
     register_procurement_role_queue_provider,
 )
+from backend.app.modules.registration import register_default_module_extensions
 
 logger = logging.getLogger(__name__)
 _registered = False
@@ -24,12 +25,9 @@ def ensure_default_role_queue_providers_registered() -> None:
     global _registered
     if _registered:
         return
-    for register_provider in DEFAULT_ROLE_QUEUE_REGISTRARS:
-        try:
-            register_provider()
-        except Exception:  # noqa: BLE001 - 单个来源注册失败不应阻断其它角色待办来源。
-            logger.exception(
-                "role_queue_provider_registration_failed",
-                extra={"registrar": getattr(register_provider, "__name__", "unknown")},
-            )
+    register_default_module_extensions(
+        DEFAULT_ROLE_QUEUE_REGISTRARS,
+        event_name="role_queue_provider_registration_failed",
+        logger=logger,
+    )
     _registered = True

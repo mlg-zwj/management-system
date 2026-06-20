@@ -7,13 +7,15 @@ from uuid import uuid4
 from backend.app.modules.sidebar_visibility import (
     ensure_default_sidebar_visibility_extensions_registered,
 )
+from backend.app.modules.sidebar_visibility import (
+    register_default_sidebar_visibility as default_sidebar_visibility,
+)
 from backend.app.platform.sessions.sidebar import (
     sidebar_conversation_kind,
     sidebar_session_visible_for_role,
     sidebar_state_visible_for_role,
     sidebar_summary_payload,
 )
-
 
 UTC = timezone.utc
 
@@ -108,3 +110,25 @@ def test_sidebar_conversation_kind_skips_failed_resolver() -> None:
         assert sidebar_conversation_kind({"sessionKind": "external"}) == "chat"
     finally:
         unregister()
+
+
+def test_default_sidebar_visibility_registration_skips_failed_registrar(monkeypatch) -> None:
+    calls: list[str] = []
+
+    def failed_registrar() -> None:
+        calls.append("failed")
+        raise RuntimeError("registration failed")
+
+    def working_registrar() -> None:
+        calls.append("working")
+
+    monkeypatch.setattr(default_sidebar_visibility, "_registered", False)
+    monkeypatch.setattr(
+        default_sidebar_visibility,
+        "DEFAULT_SIDEBAR_VISIBILITY_REGISTRARS",
+        (failed_registrar, working_registrar),
+    )
+
+    default_sidebar_visibility.ensure_default_sidebar_visibility_extensions_registered()
+
+    assert calls == ["failed", "working"]
