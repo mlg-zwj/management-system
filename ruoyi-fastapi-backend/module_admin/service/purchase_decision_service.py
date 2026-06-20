@@ -384,7 +384,12 @@ class PurchaseDecisionService:
 
     @classmethod
     async def _apply_receive_site_priority(cls, db: AsyncSession, group, payloads: list[dict]) -> list[dict]:
-        return await PurchaseDecisionCandidateService.apply_receive_site_priority(db, group, payloads)
+        return await PurchaseDecisionCandidateService.apply_receive_site_priority(
+            db,
+            group,
+            payloads,
+            decision_service=cls,
+        )
 
     @staticmethod
     def _optional_int(value) -> int | None:

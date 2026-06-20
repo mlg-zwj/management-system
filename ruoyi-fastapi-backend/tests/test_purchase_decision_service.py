@@ -151,6 +151,50 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(marker, decision_service)
             self.assertNotIn(marker, candidate_service)
 
+    def test_receive_site_priority_logic_is_owned_by_receive_site_priority_service(self):
+        decision_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_service.py'
+        ).read_text(encoding='utf-8')
+        candidate_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_candidate_service.py'
+        ).read_text(encoding='utf-8')
+        priority_service = (
+            BACKEND_ROOT
+            / 'module_admin'
+            / 'service'
+            / 'purchase_decision_candidate_receive_site_priority_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('PurchaseDecisionCandidateService.apply_receive_site_priority', decision_service)
+        self.assertIn(
+            'PurchaseDecisionCandidateReceiveSitePriorityService.apply_receive_site_priority',
+            candidate_service,
+        )
+        for marker in [
+            'class PurchaseDecisionCandidateReceiveSitePriorityService:',
+            'def calculate_geo_rank_score',
+            'supplier_receive_site_priority_dao.list_by_receive_site_and_suppliers',
+            'receive_site_dao.get_by_id',
+            'partner_dao.list_partners_by_ids',
+            "ranking_reason'] = 'receive_site_priority'",
+        ]:
+            self.assertIn(marker, priority_service)
+
+        for marker in [
+            'SupplierReceiveSitePriorityDao.list_by_receive_site_and_suppliers',
+            'ReceiveSiteDao.get_by_id',
+            'PartnerDao.list_partners_by_ids',
+            'geo_rank, geo_reason =',
+        ]:
+            self.assertNotIn(marker, candidate_service)
+        for marker in [
+            'supplier_receive_site_priority_dao.list_by_receive_site_and_suppliers',
+            'receive_site_dao.get_by_id',
+            'partner_dao.list_partners_by_ids',
+            'geo_rank, geo_reason =',
+        ]:
+            self.assertIn(marker, priority_service)
+
     def test_idle_decision_logic_is_owned_by_idle_service(self):
         decision_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_service.py'
