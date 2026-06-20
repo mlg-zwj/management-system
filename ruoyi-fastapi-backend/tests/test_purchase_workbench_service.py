@@ -76,6 +76,7 @@ pydantic_validation_stub.Xss = _passthrough_validator
 sys.modules['pydantic_validation_decorator'] = pydantic_validation_stub
 
 from module_admin.service.purchase_workbench_service import PurchaseWorkbenchService
+from module_admin.service.purchase_workbench_overview_snapshot_service import PurchaseWorkbenchOverviewSnapshotService
 from module_admin.service.purchase_group_supplier_candidate_service import PurchaseGroupSupplierCandidateService
 
 
@@ -333,6 +334,60 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         ]:
             self.assertNotIn(marker, workbench_service)
             self.assertIn(marker, overview_service)
+
+    def test_workbench_overview_snapshot_logic_is_owned_by_snapshot_service(self):
+        workbench_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_service.py'
+        ).read_text(encoding='utf-8')
+        snapshot_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_overview_snapshot_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseWorkbenchOverviewSnapshotService._load_order_overview_rows',
+            'PurchaseWorkbenchOverviewSnapshotService._load_delivery_overview_rows',
+            'PurchaseWorkbenchOverviewSnapshotService._load_inbound_overview_rows',
+            'PurchaseWorkbenchOverviewSnapshotService._load_exception_overview_rows',
+            'PurchaseWorkbenchOverviewSnapshotService._load_mold_overview_rows',
+        ]:
+            self.assertIn(marker, workbench_service)
+
+        for marker in [
+            'class PurchaseWorkbenchOverviewSnapshotService:',
+            'async def _load_order_overview_rows',
+            'async def _load_delivery_overview_rows',
+            'async def _load_inbound_overview_rows',
+            'async def _load_exception_overview_rows',
+            'async def _load_mold_overview_rows',
+            "PurchaseOrder.id.label('order_id')",
+            "PurchaseSupplierDelivery.id.label('delivery_id')",
+            "MaterialInbound.id.label('inbound_id')",
+            "PurchaseSupplierDeliveryException.id.label('exception_id')",
+            "Mold.id.label('mold_id')",
+        ]:
+            self.assertIn(marker, snapshot_service)
+
+        for marker in [
+            "PurchaseOrder.id.label('order_id')",
+            "PurchaseSupplierDelivery.id.label('delivery_id')",
+            "MaterialInbound.id.label('inbound_id')",
+            "PurchaseSupplierDeliveryException.id.label('exception_id')",
+            "Mold.id.label('mold_id')",
+        ]:
+            self.assertNotIn(marker, workbench_service)
+            self.assertIn(marker, snapshot_service)
+
+    async def test_workbench_overview_order_snapshot_loader_keeps_facade_path(self):
+        db = SimpleNamespace()
+        with patch.object(
+            PurchaseWorkbenchOverviewSnapshotService,
+            '_load_order_overview_rows',
+            AsyncMock(return_value=[{'order_id': 1}]),
+        ) as load_rows:
+            rows = await PurchaseWorkbenchService._load_order_overview_rows(db)
+
+        self.assertEqual(rows, [{'order_id': 1}])
+        load_rows.assert_awaited_once_with(db)
 
     def test_resolve_steel_length_uses_longest_specification_dimension_when_length_missing(self):
         result = PurchaseWorkbenchService._resolve_steel_length(
