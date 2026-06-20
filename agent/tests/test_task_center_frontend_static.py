@@ -966,6 +966,26 @@ def test_approval_card_submits_workflow_step_actions() -> None:
     assert 'submit("rejected")' in approval_card
 
 
+def test_task_card_action_helpers_refresh_role_attention() -> None:
+    task_actions = (FRONTEND_ROOT / "platform" / "tasks" / "actions.ts").read_text(
+        encoding="utf-8",
+    )
+
+    for helper_name in (
+        "transitionTaskFromCard",
+        "appendTaskEventFromCard",
+        "transitionWorkflowStepFromCard",
+        "appendWorkflowEventFromCard",
+    ):
+        match = re.search(
+            rf"export async function {helper_name}\([\s\S]+?\n\}}",
+            task_actions,
+        )
+        assert match is not None, helper_name
+        assert "await refreshTaskAction(options.onRefresh)" in match.group(0), helper_name
+    assert 'sourceId: "role_queue"' in task_actions
+
+
 def test_production_upload_contract_is_shared_by_entry_and_conversation() -> None:
     chat_page = (FRONTEND_ROOT / "app" / "chat" / "page.tsx").read_text(encoding="utf-8")
     conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
