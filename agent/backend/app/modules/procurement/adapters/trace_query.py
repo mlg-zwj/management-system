@@ -8,7 +8,7 @@ from typing import Any
 from backend.app.modules.procurement.tracing.service import ProcurementTraceAccessContext
 
 TRACE_QUERY_CODE_RE = re.compile(
-    r"(?<![A-Za-z0-9_.-])(?:PO|PR|M)[A-Za-z0-9_.-]{2,}(?![A-Za-z0-9_.-])",
+    r"(?<![A-Za-z0-9_.-])(?:PO|PR|M|DESIGN)[A-Za-z0-9_.-]{2,}(?![A-Za-z0-9_.-])",
     re.I,
 )
 
@@ -36,6 +36,10 @@ TRACE_QUERY_STOPWORDS = (
     "流程链",
     "采购进度",
     "采购",
+    "采购申请",
+    "设计上传",
+    "设计",
+    "上传",
     "到哪了",
     "到哪里了",
     "到哪",
@@ -99,6 +103,9 @@ def procurement_trace_query_text(
         "mold_no",
         "partNo",
         "part_no",
+        "designOrderId",
+        "design_order_id",
+        "externalRequestId",
     ):
         value = _str_or_none(structured.get(key))
         if value:
@@ -190,6 +197,7 @@ def _trace_identifiers(trace: Any) -> str:
         ("零件", identifiers.get("partNo")),
         ("申请", identifiers.get("requestNo")),
         ("订单", identifiers.get("orderNo")),
+        ("设计", identifiers.get("designOrderId")),
     ]
     visible = [f"{label} {value}" for label, value in parts if _str_or_none(value)]
     return " / ".join(visible) or _str_or_none(getattr(trace, "trace_key", None)) or "当前流程"

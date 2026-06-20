@@ -244,6 +244,17 @@ def test_trace_query_adapter_extracts_query_and_keeps_design_role_scope() -> Non
         )
         == "PR20260620009"
     )
+    assert (
+        procurement_trace_query_text(
+            content="这个设计上传的采购申请现在谁在处理？",
+            filters={"designOrderId": "DESIGN-20260620009"},
+        )
+        == "DESIGN-20260620009"
+    )
+    assert (
+        procurement_trace_query_text(content="设计上传 DESIGN-20260620009 现在谁在处理")
+        == "DESIGN-20260620009"
+    )
 
     access = trace_access_context_for_role(active_role_key="design_user", actor_role="buyer")
 
@@ -267,6 +278,7 @@ def test_trace_query_message_reports_public_flow_status() -> None:
 
     assert "找到 1 条采购流程追踪" in message
     assert "申请 PR20260620009" in message
+    assert "设计 DESIGN-TRACE" in message
     assert "供应商已接单" in message
     assert "供应商生产或备货" in message
 
