@@ -67,6 +67,40 @@ from module_admin.service.purchase_supplier_ai_conversation_service import Purch
 
 
 class PurchaseSupplierAiConversationServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_conversation_resolve_logic_is_owned_by_resolve_service(self):
+        conversation_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_service.py'
+        ).read_text(encoding='utf-8')
+        resolve_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_resolve_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSupplierAiConversationResolveService.resolve_services',
+            'PurchaseSupplierAiConversationResolveService.build_context',
+            'PurchaseSupplierAiConversationResolveService.build_group_priced_items',
+        ]:
+            self.assertIn(marker, conversation_service)
+
+        for marker in [
+            'class PurchaseSupplierAiConversationResolveService:',
+            'async def resolve_services',
+            'async def build_context',
+            'resolve_order_session',
+            'resolve_supplier_session',
+        ]:
+            self.assertIn(marker, resolve_service)
+
+        for old_marker, new_marker in [
+            ('resolve_order_session', 'resolve_order_session'),
+            ('resolve_supplier_session', 'resolve_supplier_session'),
+            ('PurchaseDecisionService._resolve_group_pricing', '_resolve_group_pricing'),
+            ('PurchaseRequestGroupSupplierCandidate.split_group_id', 'candidate_model.split_group_id'),
+            ('该供应商当前没有完整价格', '该供应商当前没有完整价格'),
+        ]:
+            self.assertNotIn(old_marker, conversation_service)
+            self.assertIn(new_marker, resolve_service)
+
     def test_supplier_ai_user_logic_is_owned_by_user_service(self):
         conversation_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_service.py'
