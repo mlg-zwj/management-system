@@ -6,6 +6,9 @@ FRONTEND_ROOT = Path(__file__).resolve().parents[1] / "frontend" / "src"
 
 def test_task_center_page_uses_unified_task_queue() -> None:
     component = (FRONTEND_ROOT / "components" / "TaskCenter.tsx").read_text(encoding="utf-8")
+    queue_hook = (FRONTEND_ROOT / "platform" / "tasks" / "useTaskQueue.ts").read_text(
+        encoding="utf-8",
+    )
 
     assert "useTaskQueue" in component
     assert "taskCardRegistry" in component
@@ -19,8 +22,11 @@ def test_task_center_page_uses_unified_task_queue() -> None:
     assert "limit: 100" in component
     assert 'domain: "procurement"' not in component
     assert "role_key:" not in component
+    assert "notifyRoleAttentionChanged" not in component
     assert "waiting_external" in component
     assert "AgentTaskStatus" in component
+    assert "notifyRoleAttentionChanged" in queue_hook
+    assert 'sourceId: "role_queue"' in queue_hook
 
 
 def test_tasks_route_and_sidebar_entry_exist() -> None:
