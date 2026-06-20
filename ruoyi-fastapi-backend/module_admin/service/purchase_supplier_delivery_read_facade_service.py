@@ -5,6 +5,7 @@ from module_admin.entity.do.purchase_supplier_delivery_do import PurchaseSupplie
 from module_admin.entity.vo.material_inbound_vo import MaterialInboundPageQueryModel
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderPageQueryModel
 from module_admin.entity.vo.purchase_supplier_delivery_vo import (
+    PurchaseSupplierDeliveryExceptionPageQueryModel,
     PurchaseSupplierDeliveryModel,
     PurchaseSupplierDeliveryPageQueryModel,
     SupplierDeliveryAvailableDetailQueryModel,
@@ -13,6 +14,7 @@ from module_admin.service.purchase_supplier_delivery_availability_service import
     PurchaseSupplierDeliveryAvailabilityService,
 )
 from module_admin.service.purchase_supplier_delivery_order_service import PurchaseSupplierDeliveryOrderService
+from module_admin.service.purchase_supplier_delivery_exception_service import PurchaseSupplierDeliveryExceptionService
 from module_admin.service.purchase_supplier_delivery_query_service import PurchaseSupplierDeliveryQueryService
 
 
@@ -129,6 +131,22 @@ class PurchaseSupplierDeliveryReadFacadeService:
             db,
             delivery_id,
             partner_id,
+            delivery_service=delivery_service,
+        )
+
+    @classmethod
+    async def get_delivery_exception_list_services(
+        cls,
+        db: AsyncSession,
+        query_object: PurchaseSupplierDeliveryExceptionPageQueryModel,
+        is_page: bool = False,
+        *,
+        delivery_service=None,
+    ) -> PageModel | list[dict]:
+        return await PurchaseSupplierDeliveryExceptionService.get_delivery_exception_list_services(
+            db,
+            query_object,
+            is_page,
             delivery_service=delivery_service,
         )
 

@@ -547,7 +547,7 @@ class PurchaseSupplierDeliveryService:
         query_object: PurchaseSupplierDeliveryExceptionPageQueryModel,
         is_page: bool = False,
     ) -> PageModel | list[dict]:
-        return await PurchaseSupplierDeliveryExceptionService.get_delivery_exception_list_services(
+        return await PurchaseSupplierDeliveryReadFacadeService.get_delivery_exception_list_services(
             db,
             query_object,
             is_page,

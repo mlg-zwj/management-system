@@ -68,6 +68,7 @@ from module_admin.entity.vo.purchase_decision_vo import (
     PurchaseDecisionHardwareQuoteSubmitModel,
 )
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderBatchCreateItemModel
+from module_admin.service.purchase_decision_confirm_service import PurchaseDecisionConfirmService
 from module_admin.service.purchase_decision_read_model_service import PurchaseDecisionReadModelService
 from module_admin.service.purchase_decision_service import PurchaseDecisionService
 
@@ -359,6 +360,69 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         ]:
             self.assertNotIn(marker, decision_service)
             self.assertIn(marker, order_service)
+
+    def test_decision_confirm_logic_is_owned_by_confirm_service(self):
+        decision_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_service.py'
+        ).read_text(encoding='utf-8')
+        confirm_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_confirm_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseDecisionConfirmService.confirm_group_decision_services',
+            'PurchaseDecisionConfirmService.resolve_confirmed_supplier',
+        ]:
+            self.assertIn(marker, decision_service)
+
+        for marker in [
+            'class PurchaseDecisionConfirmService:',
+            'async def resolve_confirmed_supplier',
+            'async def confirm_group_decision_services',
+            'UnifiedProcurementFlowService.build_group_flow_fields',
+            'PurchaseRequestSupplierCandidateDao.mark_group_candidate_selected',
+            'PurchaseRequestSplitGroupDao.update_group_detail_supplier_snapshot',
+        ]:
+            self.assertIn(marker, confirm_service)
+
+        for marker in [
+            "raise ValueError('采购决策已完成，不支持再次确认')",
+            'UnifiedProcurementFlowService.build_group_flow_fields',
+            'PurchaseRequestSupplierCandidateDao.mark_group_candidate_selected(db, group_id, supplier_id)',
+            "'decision_confirmed_by': operator_id",
+        ]:
+            self.assertNotIn(marker, decision_service)
+            self.assertIn(marker, confirm_service)
+
+    async def test_confirm_group_decision_delegates_to_confirm_service_with_facade(self):
+        payload = PurchaseDecisionConfirmModel(
+            supplier_id=920205,
+            delivery_date=datetime(2026, 6, 20),
+            pricing_mode='system_price',
+            final_confirmed_price=12.5,
+        )
+        expected = SimpleNamespace(group_id=1)
+
+        with patch.object(
+            PurchaseDecisionConfirmService,
+            'confirm_group_decision_services',
+            AsyncMock(return_value=expected),
+        ) as confirm_group:
+            result = await PurchaseDecisionService.confirm_group_decision_services(
+                SimpleNamespace(),
+                group_id=1,
+                payload=payload,
+                operator_id=7,
+                operator_name='buyer',
+            )
+
+        self.assertIs(result, expected)
+        confirm_group.assert_awaited_once()
+        self.assertEqual(confirm_group.await_args.kwargs['group_id'], 1)
+        self.assertIs(confirm_group.await_args.kwargs['payload'], payload)
+        self.assertEqual(confirm_group.await_args.kwargs['operator_id'], 7)
+        self.assertEqual(confirm_group.await_args.kwargs['operator_name'], 'buyer')
+        self.assertIs(confirm_group.await_args.kwargs['decision_service'], PurchaseDecisionService)
 
     @staticmethod
     def _group_candidate_payload(

@@ -106,6 +106,7 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
             'async def get_supplier_order_detail_services',
             'async def get_delivery_list_services',
             'async def get_delivery_detail_services',
+            'async def get_delivery_exception_list_services',
             'async def get_supplier_delivery_detail_services',
             'async def get_supplier_inbound_list_services',
         ]:
@@ -119,6 +120,7 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
             'PurchaseSupplierDeliveryReadFacadeService.get_supplier_order_detail_services',
             'PurchaseSupplierDeliveryReadFacadeService.get_delivery_list_services',
             'PurchaseSupplierDeliveryReadFacadeService.get_delivery_detail_services',
+            'PurchaseSupplierDeliveryReadFacadeService.get_delivery_exception_list_services',
             'PurchaseSupplierDeliveryReadFacadeService.get_supplier_delivery_detail_services',
             'PurchaseSupplierDeliveryReadFacadeService.get_supplier_inbound_list_services',
         ]:
@@ -157,6 +159,29 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
         get_delivery_list.assert_awaited_once()
         self.assertEqual(get_delivery_list.await_args.args, (db, query, True))
         self.assertIs(get_delivery_list.await_args.kwargs['delivery_service'], PurchaseSupplierDeliveryService)
+
+    async def test_main_facade_delegates_delivery_exception_list_to_read_facade_with_stable_delivery_service(self):
+        db = object()
+        query = types.SimpleNamespace()
+
+        with patch.object(
+            PurchaseSupplierDeliveryReadFacadeService,
+            'get_delivery_exception_list_services',
+            AsyncMock(return_value=['ok']),
+        ) as get_delivery_exception_list:
+            result = await PurchaseSupplierDeliveryService.get_delivery_exception_list_services(
+                db,
+                query,
+                True,
+            )
+
+        self.assertEqual(result, ['ok'])
+        get_delivery_exception_list.assert_awaited_once()
+        self.assertEqual(get_delivery_exception_list.await_args.args, (db, query, True))
+        self.assertIs(
+            get_delivery_exception_list.await_args.kwargs['delivery_service'],
+            PurchaseSupplierDeliveryService,
+        )
 
     def test_available_delivery_query_logic_is_owned_by_availability_service(self):
         delivery_service = (
@@ -308,12 +333,26 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
         delivery_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_service.py'
         ).read_text(encoding='utf-8')
+        read_facade_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_read_facade_service.py'
+        ).read_text(encoding='utf-8')
         exception_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_exception_service.py'
         ).read_text(encoding='utf-8')
 
-        for marker in [
+        self.assertIn(
+            'PurchaseSupplierDeliveryReadFacadeService.get_delivery_exception_list_services',
+            delivery_service,
+        )
+        self.assertIn(
             'PurchaseSupplierDeliveryExceptionService.get_delivery_exception_list_services',
+            read_facade_service,
+        )
+        self.assertNotIn(
+            'PurchaseSupplierDeliveryExceptionService.get_delivery_exception_list_services',
+            delivery_service,
+        )
+        for marker in [
             'PurchaseSupplierDeliveryExceptionService.action_delivery_exception_services',
         ]:
             self.assertIn(marker, delivery_service)
