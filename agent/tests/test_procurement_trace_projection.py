@@ -2,13 +2,16 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from typing import get_args
 from uuid import uuid4
 
 from backend.app.modules.procurement.core.events import (
+    ProcurementEventType,
     procurement_order_published_event,
     supplier_order_accepted_event,
 )
 from backend.app.modules.procurement.handlers.trace_projection import (
+    EVENT_STAGE,
     trace_event_from_domain_event,
 )
 from backend.app.modules.procurement.adapters.trace_query import (
@@ -27,6 +30,10 @@ from backend.app.modules.procurement.tracing.service import (
 )
 
 NOW = datetime(2026, 6, 20, 8, 30, tzinfo=timezone.utc)
+
+
+def test_procurement_event_types_are_mapped_to_trace_stages() -> None:
+    assert set(get_args(ProcurementEventType)) == set(EVENT_STAGE)
 
 
 def test_procurement_order_published_projects_public_trace_identifiers() -> None:
