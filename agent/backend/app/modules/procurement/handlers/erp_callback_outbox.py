@@ -12,6 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.config.settings import Settings
 from backend.app.db.models import ExternalCallbackOutbox
+from backend.app.modules.procurement.adapters.erp_callback_trace_payloads import (
+    erp_callback_trace_event,
+)
 
 UTC = timezone.utc
 AsyncSessionFactory = Callable[[], AsyncSession]
@@ -38,6 +41,7 @@ async def queue_callback(
     )
     session.add(row)
     await session.flush()
+    _add_callback_trace(session, row, status="pending", now=now)
     return row
 
 
@@ -72,6 +76,7 @@ async def dispatch_pending_callbacks(
             if not base_url or not callback_path:
                 row.last_error = "PROCUREMENT_BASE_URL 或 callback path 未配置"
                 row.next_attempt_at = now + timedelta(minutes=15)
+                _add_callback_trace(session, row, status="deferred", now=now)
                 deferred += 1
                 continue
             try:
@@ -81,14 +86,17 @@ async def dispatch_pending_callbacks(
                 row.last_error = str(exc)
                 if row.attempts >= settings.procurement_callback_max_attempts:
                     row.status = "failed"
+                    _add_callback_trace(session, row, status="failed", now=now)
                     failed += 1
                 else:
                     row.next_attempt_at = now + timedelta(minutes=min(2**row.attempts, 30))
+                    _add_callback_trace(session, row, status="deferred", now=now)
                     deferred += 1
             else:
                 row.status = "sent"
                 row.sent_at = datetime.now(UTC)
                 row.last_error = None
+                _add_callback_trace(session, row, status="sent", now=now)
                 sent += 1
         await session.commit()
     return {"sent": sent, "failed": failed, "deferred": deferred}
@@ -115,3 +123,13 @@ async def post_callback_to_erp(
     ) as client:
         response = await client.post(url, headers=headers, json=row.payload)
         response.raise_for_status()
+
+
+def _add_callback_trace(
+    session: AsyncSession,
+    row: ExternalCallbackOutbox,
+    *,
+    status: str,
+    now: datetime,
+) -> None:
+    session.add(erp_callback_trace_event(row, status=status, occurred_at=now))

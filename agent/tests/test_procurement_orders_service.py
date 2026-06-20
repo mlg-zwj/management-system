@@ -17,8 +17,9 @@ from backend.app.db.models import (
     ProcurementOrderSupplier,
     ProcurementPurchaseOrder,
     ProcurementSupplier,
+    ProcurementTraceEvent,
 )
-from backend.app.modules.procurement.adapters import order_delivery_metrics, order_delivery_metrics_db
+from backend.app.modules.procurement.adapters import order_delivery_metrics_db
 from backend.app.modules.procurement.adapters.erp_supplier_actions import (
     filter_supplier_delivery_rows_for_order,
 )
@@ -1810,7 +1811,7 @@ def test_dispatch_pending_callbacks_marks_success_and_retry(
         callback_path="/ok",
         status="pending",
         attempts=0,
-        payload={},
+        payload={"requestNo": "PR-CALLBACK-OK", "orderNo": "PO-CALLBACK-OK"},
         next_attempt_at=now,
         created_at=now,
         updated_at=now,
@@ -1823,7 +1824,7 @@ def test_dispatch_pending_callbacks_marks_success_and_retry(
         callback_path="/fail",
         status="pending",
         attempts=0,
-        payload={},
+        payload={"requestNo": "PR-CALLBACK-FAIL", "orderNo": "PO-CALLBACK-FAIL"},
         next_attempt_at=now,
         created_at=now,
         updated_at=now,
@@ -1849,6 +1850,38 @@ def test_dispatch_pending_callbacks_marks_success_and_retry(
     assert failed.status == "pending"
     assert failed.attempts == 1
     assert failed.next_attempt_at is not None
+    trace_rows = [item for item in session.added if isinstance(item, ProcurementTraceEvent)]
+    assert [row.status_label for row in trace_rows] == ["ERP 已回写", "ERP 回写待重试"]
+    assert [row.request_no for row in trace_rows] == ["PR-CALLBACK-OK", "PR-CALLBACK-FAIL"]
+    assert trace_rows[1].blocker == "network error"
+
+
+def test_queue_callback_records_pending_erp_trace() -> None:
+    now = datetime.now(UTC)
+    session = _FakeSession()
+
+    row = _run(
+        erp_callback_outbox.queue_callback(
+            session,  # type: ignore[arg-type]
+            event_type="quote_results_submitted",
+            aggregate_type="procurement_purchase_order",
+            aggregate_id="order-1",
+            callback_path="/quote-results",
+            payload={
+                "requestNo": "PR-CALLBACK-PENDING",
+                "orderNo": "PO-CALLBACK-PENDING",
+            },
+            now=now,
+        )
+    )
+
+    assert isinstance(row, ExternalCallbackOutbox)
+    trace = next(item for item in session.added if isinstance(item, ProcurementTraceEvent))
+    assert trace.status_label == "ERP 待回写"
+    assert trace.stage == "erp_callback_pending"
+    assert trace.trace_key == "PR-CALLBACK-PENDING"
+    assert trace.request_no == "PR-CALLBACK-PENDING"
+    assert trace.unread_roles == ["purchase_user"]
 
 
 def test_post_callback_bypasses_environment_proxy() -> None:
