@@ -68,6 +68,7 @@ from module_admin.entity.vo.purchase_decision_vo import (
     PurchaseDecisionHardwareQuoteSubmitModel,
 )
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderBatchCreateItemModel
+from module_admin.service.purchase_decision_read_model_service import PurchaseDecisionReadModelService
 from module_admin.service.purchase_decision_service import PurchaseDecisionService
 
 
@@ -150,6 +151,40 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         ]:
             self.assertNotIn(marker, decision_service)
             self.assertNotIn(marker, candidate_service)
+
+    def test_decision_read_model_logic_is_owned_by_read_model_service(self):
+        decision_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_service.py'
+        ).read_text(encoding='utf-8')
+        read_model_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_read_model_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseDecisionReadModelService.list_group_rows_services',
+            'PurchaseDecisionReadModelService.get_group_detail_services',
+            'async def confirm_group_decision_services',
+            'async def create_purchase_order_from_group_services',
+        ]:
+            self.assertIn(marker, decision_service)
+
+        for marker in [
+            'class PurchaseDecisionReadModelService:',
+            'async def list_group_rows_services',
+            'async def get_group_detail_services',
+            'PurchaseDecisionRowModel(',
+            'PurchaseDecisionDetailModel(',
+            'PurchaseSupplierAiConversationService.sync_pending_decision_ai_orders_services',
+        ]:
+            self.assertIn(marker, read_model_service)
+
+        for marker in [
+            'PurchaseDecisionRowModel(',
+            'PurchaseDecisionDetailModel(',
+            'PurchaseSupplierAiConversationService.sync_pending_decision_ai_orders_services',
+        ]:
+            self.assertNotIn(marker, decision_service)
+            self.assertIn(marker, read_model_service)
 
     def test_receive_site_priority_logic_is_owned_by_receive_site_priority_service(self):
         decision_service = (
