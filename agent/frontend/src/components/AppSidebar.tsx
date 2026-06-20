@@ -40,15 +40,23 @@ import {
 } from "@/lib/roleResidentNavigation";
 import { ensureDefaultRoleAttentionProvidersRegistered } from "@/modules/roleAttention/registerDefaultRoleAttentionProviders";
 import { isSessionWithinRetention } from "@/lib/settingsBehavior";
-import { isPurchaseWorkbenchRole } from "@/modules/procurement/workbench/access";
+import { isProcurementSidebarSessionVisibleForRole } from "@/modules/procurement/session/sidebarVisibility";
 import {
   ROLE_ATTENTION_REFRESH_EVENT,
   loadRoleAttentionSummary,
   type RoleAttentionRefreshDetail,
 } from "@/platform/roleAttention";
+import {
+  isSidebarSessionVisibleForRole,
+  isSidebarTodoSession,
+} from "@/platform/sessions/sidebarVisibility";
 import { useSessionStore } from "@/stores/session";
 
 ensureDefaultRoleAttentionProvidersRegistered();
+
+const SIDEBAR_SESSION_VISIBILITY_EXTENSIONS = [
+  isProcurementSidebarSessionVisibleForRole,
+];
 
 type ChatEntry = "new";
 
@@ -178,47 +186,6 @@ function getSessionDisplayLimit(settings: LocalSettings) {
   return limit;
 }
 
-function isTodoSession(session: {
-  title: string;
-  roleResidentKey?: string | null;
-  conversationKind?: string | null;
-}) {
-  if (session.conversationKind === "todo") {
-    return true;
-  }
-  const title = session.title.trim();
-  return Boolean(
-    session.roleResidentKey &&
-      (title.endsWith("常驻会话") || title.endsWith("待办工作台")),
-  );
-}
-
-function isSessionVisibleForRole(
-  session: {
-    sessionId: string;
-    roleResidentKey?: string | null;
-    conversationKind?: string | null;
-  },
-  roleResidentKey: string,
-  activeSessionId: string | null,
-) {
-  if (!roleResidentKey) {
-    return true;
-  }
-  if (session.sessionId === activeSessionId) {
-    return true;
-  }
-  const sessionRole = (session.roleResidentKey ?? "").trim().toLowerCase();
-  if (sessionRole === roleResidentKey) {
-    return true;
-  }
-  return (
-    session.conversationKind === "supplier_order" &&
-    isPurchaseWorkbenchRole(roleResidentKey) &&
-    isPurchaseWorkbenchRole(sessionRole)
-  );
-}
-
 export function AppSidebar() {
   const pathname = usePathname();
   const router = useRouter();
@@ -249,11 +216,18 @@ export function AppSidebar() {
   const activeSession = activeSessionId
     ? sessions.find((session) => session.sessionId === activeSessionId)
     : null;
-  const activeSessionIsTodo = activeSession ? isTodoSession(activeSession) : false;
+  const activeSessionIsTodo = activeSession ? isSidebarTodoSession(activeSession) : false;
   const queueRefreshKey = useMemo(
     () =>
       sessions
-        .filter((session) => isSessionVisibleForRole(session, roleResidentKey, activeSessionId))
+        .filter((session) =>
+          isSidebarSessionVisibleForRole(
+            session,
+            roleResidentKey,
+            activeSessionId,
+            SIDEBAR_SESSION_VISIBILITY_EXTENSIONS,
+          ),
+        )
         .map((session) => `${session.sessionId}:${session.updatedAt}:${session.status ?? ""}:${session.hasUnread ? "1" : "0"}`)
         .join("|"),
     [activeSessionId, roleResidentKey, sessions],
@@ -435,9 +409,14 @@ export function AppSidebar() {
 
   const sortedSessions = sessions
     .filter((session) => isSessionWithinRetention(session.updatedAt, localSettings))
-    .filter((session) => !isTodoSession(session))
+    .filter((session) => !isSidebarTodoSession(session))
     .filter((session) => {
-      return isSessionVisibleForRole(session, roleResidentKey, activeSessionId);
+      return isSidebarSessionVisibleForRole(
+        session,
+        roleResidentKey,
+        activeSessionId,
+        SIDEBAR_SESSION_VISIBILITY_EXTENSIONS,
+      );
     })
     .sort((left, right) => {
       if (Boolean(left.pinnedAt) !== Boolean(right.pinnedAt)) {

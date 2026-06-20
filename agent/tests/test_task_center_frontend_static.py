@@ -33,12 +33,28 @@ def test_tasks_route_and_sidebar_entry_exist() -> None:
     assert 'pathname === "/tasks"' in sidebar
 
 
-def test_app_sidebar_reuses_procurement_role_access_for_supplier_order_visibility() -> None:
+def test_app_sidebar_uses_session_visibility_extensions_for_supplier_order() -> None:
     sidebar = (FRONTEND_ROOT / "components" / "AppSidebar.tsx").read_text(encoding="utf-8")
+    platform_visibility = (
+        FRONTEND_ROOT / "platform" / "sessions" / "sidebarVisibility.ts"
+    ).read_text(encoding="utf-8")
+    procurement_visibility = (
+        FRONTEND_ROOT / "modules" / "procurement" / "session" / "sidebarVisibility.ts"
+    ).read_text(encoding="utf-8")
 
-    assert "@/modules/procurement/workbench/access" in sidebar
-    assert "isPurchaseWorkbenchRole(roleResidentKey)" in sidebar
-    assert "isPurchaseWorkbenchRole(sessionRole)" in sidebar
+    assert "@/platform/sessions/sidebarVisibility" in sidebar
+    assert "@/modules/procurement/session/sidebarVisibility" in sidebar
+    assert "SIDEBAR_SESSION_VISIBILITY_EXTENSIONS" in sidebar
+    assert "function isSessionVisibleForRole(" not in sidebar
+    assert "function isTodoSession(" not in sidebar
+    assert "@/modules/procurement/workbench/access" not in sidebar
+    assert "export function isSidebarSessionVisibleForRole(" in platform_visibility
+    assert "extensions.some((extension) => extension(session, currentRole))" in platform_visibility
+    assert "isPurchaseWorkbenchRole" not in platform_visibility
+    assert "@/modules/procurement/workbench/access" in procurement_visibility
+    assert 'session.conversationKind === "supplier_order"' in procurement_visibility
+    assert "isPurchaseWorkbenchRole(roleResidentKey)" in procurement_visibility
+    assert "isPurchaseWorkbenchRole(sessionRole)" in procurement_visibility
     assert "purchaseConversationRoleKeys" not in sidebar
 
 
