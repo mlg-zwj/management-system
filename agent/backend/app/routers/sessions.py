@@ -15,13 +15,11 @@ from backend.app.dependencies import (
     ErpUserContext,
     get_agent_task_service,
     get_audit_log_writer,
-    get_buyer_order_workflow,
     get_current_auth_user_optional,
     get_current_erp_user_optional,
     get_effective_user,
     get_event_store,
     get_session_state_service,
-    get_supplier_order_query,
     require_session_owner,
 )
 from backend.app.erp_identity import (
@@ -30,6 +28,10 @@ from backend.app.erp_identity import (
     role_resident_title,
 )
 from backend.app.events.schemas import StandardEvent
+from backend.app.modules.procurement.dependencies import (
+    get_buyer_order_workflow,
+    get_supplier_order_query,
+)
 from backend.app.modules.procurement.handlers import role_resident_sync
 from backend.app.modules.procurement.handlers.buyer_order_workflow import BuyerOrderWorkflow
 from backend.app.modules.procurement.handlers.supplier_order_query import SupplierOrderQuery

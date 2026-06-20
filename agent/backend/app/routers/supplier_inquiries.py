@@ -10,8 +10,10 @@ from pydantic import BaseModel
 from backend.app.agent import AgentMessageResponse, AgentService
 from backend.app.dependencies import (
     get_agent_service,
-    get_procurement_supplier_inquiry_service,
     get_session_state_service,
+)
+from backend.app.modules.procurement.dependencies import (
+    get_procurement_supplier_inquiry_service,
 )
 from backend.app.services import (
     ProcurementSupplierInquiryService,

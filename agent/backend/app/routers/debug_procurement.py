@@ -17,11 +17,13 @@ from backend.app.config.settings import get_settings
 from backend.app.db.models import ExternalCallbackOutbox
 from backend.app.db.session import async_session_factory
 from backend.app.dependencies import (
+    get_session_state_service,
     get_event_store,
+)
+from backend.app.modules.procurement.dependencies import (
     get_buyer_order_workflow,
     get_external_order_workflow,
     get_procurement_maintenance_workflow,
-    get_session_state_service,
     get_supplier_order_query,
     get_supplier_order_workflow,
 )

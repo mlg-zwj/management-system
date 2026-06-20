@@ -11,8 +11,8 @@ from backend.app.dependencies import (
     ErpUserContext,
     get_current_auth_user_optional,
     get_current_erp_user_optional,
-    get_procurement_trace_service,
 )
+from backend.app.modules.procurement.dependencies import get_procurement_trace_service
 from backend.app.modules.procurement.tracing.schemas import (
     ProcurementTraceReadReceipt,
     ProcurementTraceRead,

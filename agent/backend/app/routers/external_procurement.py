@@ -11,9 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.app.config.settings import get_settings
 from backend.app.dependencies import (
     get_event_store,
-    get_external_order_workflow,
     get_session_state_service,
 )
+from backend.app.modules.procurement.dependencies import get_external_order_workflow
 from backend.app.modules.procurement.handlers import supplier_sessions
 from backend.app.modules.procurement.handlers.external_order_workflow import ExternalOrderWorkflow
 from backend.app.services import EventStore, SessionStateService

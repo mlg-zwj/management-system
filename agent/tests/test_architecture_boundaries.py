@@ -380,20 +380,22 @@ def test_global_dependencies_delegate_procurement_factories_to_domain_module() -
     procurement_dependencies = (
         BACKEND_APP / "modules" / "procurement" / "dependencies.py"
     ).read_text(encoding="utf-8")
-
-    assert "from backend.app.modules.procurement.dependencies import (" in dependencies
-    for getter in [
+    procurement_getters = [
         "get_buyer_order_workflow",
         "get_external_order_workflow",
         "get_procurement_maintenance_workflow",
         "get_procurement_order_service",
         "get_procurement_supplier_inquiry_service",
         "get_procurement_trace_service",
+        "get_supplier_order_query",
         "get_supplier_order_workflow",
         "get_supplier_registry_workflow",
         "get_supplier_timeout_workflow",
         "get_buyer_procurement_task_workflow",
-    ]:
+    ]
+
+    assert "from backend.app.modules.procurement.dependencies import (" in dependencies
+    for getter in procurement_getters:
         assert getter in dependencies
         assert f"def {getter}(" not in dependencies
         assert f"def {getter}(" in procurement_dependencies
@@ -412,6 +414,30 @@ def test_global_dependencies_delegate_procurement_factories_to_domain_module() -
     ]:
         assert marker not in dependencies
         assert marker in procurement_dependencies
+
+    procurement_entrypoints = [
+        BACKEND_APP / "main.py",
+        BACKEND_APP / "routers" / "supplier_inquiries.py",
+        BACKEND_APP / "routers" / "external_procurement.py",
+        BACKEND_APP / "routers" / "sessions.py",
+        BACKEND_APP / "routers" / "debug_procurement.py",
+        BACKEND_APP / "routers" / "buyer_procurement_tasks.py",
+        BACKEND_APP / "routers" / "procurement_traces.py",
+        BACKEND_APP / "routers" / "procurement_supplier_orders.py",
+        BACKEND_APP / "routers" / "procurement_orders.py",
+    ]
+    global_dependency_import = re.compile(
+        r"from backend\.app\.dependencies import\s+\((?P<body>.*?)\)",
+        re.DOTALL,
+    )
+    for source_file in procurement_entrypoints:
+        content = source_file.read_text(encoding="utf-8")
+        assert "backend.app.modules.procurement.dependencies" in content, source_file
+        for match in global_dependency_import.finditer(content):
+            illegal_getters = [
+                getter for getter in procurement_getters if getter in match.group("body")
+            ]
+            assert illegal_getters == [], f"{source_file} imports {illegal_getters}"
 
 
 def test_procurement_workbench_presentation_is_owned_by_frontend_module() -> None:

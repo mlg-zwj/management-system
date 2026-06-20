@@ -14,16 +14,18 @@ from backend.app.auth_db.models import AuthUser
 from backend.app.config.settings import get_settings
 from backend.app.dependencies import (
     ErpUserContext,
-    get_buyer_order_workflow,
     get_current_auth_user,
     get_current_auth_user_optional,
     get_current_erp_user_optional,
     get_event_store,
     get_session_state_service,
-    get_supplier_registry_workflow,
 )
 from backend.app.modules.procurement import api_context
 from backend.app.modules.procurement.adapters.supplier_registry_payloads import supplier_payload
+from backend.app.modules.procurement.dependencies import (
+    get_buyer_order_workflow,
+    get_supplier_registry_workflow,
+)
 from backend.app.modules.procurement.handlers.buyer_order_workflow import BuyerOrderWorkflow
 from backend.app.modules.procurement.handlers.supplier_registry_workflow import (
     SupplierRegistryWorkflow,

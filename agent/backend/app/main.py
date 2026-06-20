@@ -19,8 +19,8 @@ from backend.app.auth_db.schema import init_auth_database
 from backend.app.config.settings import get_settings
 from backend.app.core.logging import configure_logging, make_logger
 from backend.app.core.tracing import configure_tracing, new_trace_id
-from backend.app.dependencies import get_procurement_maintenance_workflow
 from backend.app.errors import AppError
+from backend.app.modules.procurement.dependencies import get_procurement_maintenance_workflow
 from backend.app.routers import (
     agent_tasks_router,
     agent_workflows_router,

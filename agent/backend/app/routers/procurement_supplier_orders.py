@@ -17,11 +17,13 @@ from backend.app.dependencies import (
     get_current_erp_user_optional,
     get_event_store,
     get_session_state_service,
+)
+from backend.app.modules.procurement import api_context
+from backend.app.modules.procurement.dependencies import (
     get_supplier_order_query,
     get_supplier_order_workflow,
     get_supplier_timeout_workflow,
 )
-from backend.app.modules.procurement import api_context
 from backend.app.modules.procurement.handlers import supplier_order_api_workflow
 from backend.app.modules.procurement.handlers.supplier_order_query import SupplierOrderQuery
 from backend.app.modules.procurement.handlers.supplier_order_workflow import (

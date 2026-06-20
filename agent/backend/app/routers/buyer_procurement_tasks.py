@@ -12,7 +12,6 @@ from backend.app.auth_db.models import AuthUser
 from backend.app.config.settings import get_settings
 from backend.app.dependencies import (
     ErpUserContext,
-    get_buyer_procurement_task_workflow,
     get_current_auth_user_optional,
     get_current_erp_user_optional,
     get_effective_user,
@@ -20,6 +19,7 @@ from backend.app.dependencies import (
     get_session_state_service,
 )
 from backend.app.modules.procurement.adapters import buyer_receive_sites
+from backend.app.modules.procurement.dependencies import get_buyer_procurement_task_workflow
 from backend.app.modules.procurement.handlers.buyer_task_workflow import (
     BuyerProcurementTaskWorkflow,
 )
