@@ -140,6 +140,47 @@ def test_frontend_business_modules_do_not_cross_import_each_other() -> None:
             assert illegal_imports == [], f"{source_file} imports {illegal_imports}"
 
 
+def test_frontend_registration_modules_only_wire_registrars() -> None:
+    registration_files = [
+        FRONTEND_SRC / "modules" / "taskCards" / "registerDefaultTaskCards.ts",
+        FRONTEND_SRC
+        / "modules"
+        / "roleAttention"
+        / "registerDefaultRoleAttentionProviders.ts",
+        FRONTEND_SRC / "modules" / "sessionCards" / "registerDefaultSessionCards.ts",
+    ]
+    named_import_pattern = re.compile(
+        r'import\s+\{\s*(?P<names>[^}]+?)\s*\}\s+from\s+"(?P<source>[^"]+)"'
+    )
+    forbidden_markers = [
+        "TaskCard }",
+        "TraceCard }",
+        "Panel }",
+        "getProcurementTraceSummary",
+        "taskCardRegistry",
+        "roleAttentionRegistry",
+        "sessionCardRegistry",
+    ]
+
+    for source_file in registration_files:
+        content = source_file.read_text(encoding="utf-8")
+        assert "registered = false" in content
+        for marker in forbidden_markers:
+            assert marker not in content, source_file
+        for match in named_import_pattern.finditer(content):
+            imported_names = [
+                name.strip().split(" as ", 1)[0].strip()
+                for name in match.group("names").split(",")
+                if name.strip()
+            ]
+            if not match.group("source").startswith("@/modules/"):
+                continue
+            for imported_name in imported_names:
+                assert imported_name.startswith("register"), (
+                    f"{source_file} imports non-registrar {imported_name}"
+                )
+
+
 def test_frontend_platform_conversation_does_not_import_business_modules() -> None:
     platform_conversation = FRONTEND_SRC / "modules" / "platform" / "conversation"
     forbidden_imports = [
