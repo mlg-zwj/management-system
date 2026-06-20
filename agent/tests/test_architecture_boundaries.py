@@ -4925,7 +4925,7 @@ def test_procurement_external_order_payloads_are_owned_by_adapter() -> None:
     for marker in [
         "def external_award_trace_event(",
         "event_type=\"ProcurementOrderPlaced\"",
-        "status_label=\"已下单\"",
+        "status_label=\"已下单 / 待供应商接单\"",
         "next_action=\"待供应商接单或拒单\"",
         "visible_roles=[",
         "unread_roles=[",

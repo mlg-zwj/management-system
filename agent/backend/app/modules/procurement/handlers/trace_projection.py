@@ -146,9 +146,15 @@ def buyer_task_projected_trace_events(
 async def record_design_imported_trace(state: dict[str, Any]) -> None:
     service = default_procurement_trace_service()
     result = state.get("result") if isinstance(state.get("result"), dict) else {}
-    import_payload = state.get("importPayload") if isinstance(state.get("importPayload"), dict) else {}
+    import_payload = (
+        state.get("importPayload") if isinstance(state.get("importPayload"), dict) else {}
+    )
     if not import_payload:
-        import_payload = state.get("import_payload") if isinstance(state.get("import_payload"), dict) else {}
+        import_payload = (
+            state.get("import_payload")
+            if isinstance(state.get("import_payload"), dict)
+            else {}
+        )
     identifiers = _identifiers_from_mapping({**import_payload, **result})
     trace_key = _trace_key(identifiers, result.get("requestKey") or state.get("id"))
     await service.record_event(
@@ -313,11 +319,17 @@ def _identifiers_from_mapping(value: dict[str, Any]) -> dict[str, str | None]:
     details = _list_dicts(value.get("details") or value.get("items"))
     first_detail = details[0] if details else {}
     return {
-        "requestNo": _first_text(value, first_detail, "requestNo", "request_no", "sourceRequestNo"),
+        "requestNo": _first_text(
+            value, first_detail, "requestNo", "request_no", "sourceRequestNo"
+        ),
         "orderNo": _first_text(value, first_detail, "orderNo", "order_no", "externalOrderId"),
-        "partNo": _first_text(value, first_detail, "partNo", "part_no", "materialNo", "material_no"),
+        "partNo": _first_text(
+            value, first_detail, "partNo", "part_no", "materialNo", "material_no"
+        ),
         "moldNo": _first_text(value, first_detail, "moldNo", "mold_no"),
-        "designOrderId": _first_text(value, first_detail, "designOrderId", "design_order_id", "externalRequestId"),
+        "designOrderId": _first_text(
+            value, first_detail, "designOrderId", "design_order_id", "externalRequestId"
+        ),
     }
 
 
@@ -329,7 +341,9 @@ def _trace_key(identifiers: dict[str, str | None], fallback: Any) -> str:
     return str(fallback or "procurement-trace").strip() or "procurement-trace"
 
 
-def _unread_roles(event_type: str, responsible_role: str | None, actor: dict[str, Any]) -> list[str]:
+def _unread_roles(
+    event_type: str, responsible_role: str | None, actor: dict[str, Any]
+) -> list[str]:
     roles = {"design_user"}
     if responsible_role:
         roles.add(responsible_role)
