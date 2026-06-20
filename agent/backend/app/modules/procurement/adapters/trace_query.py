@@ -162,7 +162,9 @@ def procurement_trace_query_message(
         step_text = f"；最近节点：{steps}" if steps else ""
         lines.append(f"{index}. {identifiers}：{status}；{tail}{step_text}")
     if len(traces) > limit:
-        lines.append(f"还有 {len(traces) - limit} 条结果，可以用更具体的模号、申请号或订单号缩小范围。")
+        lines.append(
+            f"还有 {len(traces) - limit} 条结果，可以用更具体的模号、申请号或订单号缩小范围。"
+        )
     return "\n".join(lines)
 
 

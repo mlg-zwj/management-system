@@ -5,6 +5,12 @@ from types import SimpleNamespace
 from typing import get_args
 from uuid import uuid4
 
+from backend.app.modules.procurement.adapters.trace_query import (
+    procurement_trace_query_message,
+    procurement_trace_query_text,
+    should_query_procurement_trace,
+    trace_access_context_for_role,
+)
 from backend.app.modules.procurement.core.events import (
     ProcurementEventType,
     procurement_order_published_event,
@@ -13,12 +19,6 @@ from backend.app.modules.procurement.core.events import (
 from backend.app.modules.procurement.handlers.trace_projection import (
     EVENT_STAGE,
     trace_event_from_domain_event,
-)
-from backend.app.modules.procurement.adapters.trace_query import (
-    procurement_trace_query_message,
-    procurement_trace_query_text,
-    should_query_procurement_trace,
-    trace_access_context_for_role,
 )
 from backend.app.modules.procurement.tracing.service import (
     ProcurementTraceAccessContext,
