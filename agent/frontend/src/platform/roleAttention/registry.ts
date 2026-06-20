@@ -13,7 +13,7 @@ function normalizeRoleKey(roleKey: string | null | undefined): string {
   return String(roleKey || "").trim().toLowerCase();
 }
 
-function normalizeRoleAttentionSourceId(
+export function normalizeRoleAttentionSourceId(
   sourceId: string | null | undefined,
   fallback = "",
 ): string {
@@ -101,6 +101,25 @@ export function roleAttentionSummary(
     hasPending: pendingCount > 0,
     sources,
   };
+}
+
+export function mergeRoleAttentionSourceSummary(
+  current: RoleAttentionSummary | null,
+  nextSourceSummary: RoleAttentionSummary,
+  roleKey: string,
+  sourceId: string,
+): RoleAttentionSummary {
+  const normalizedSourceId = normalizeRoleAttentionSourceId(sourceId);
+  if (!current || !normalizedSourceId) {
+    return nextSourceSummary;
+  }
+  const nextSources = [
+    ...current.sources.filter(
+      (source) => normalizeRoleAttentionSourceId(source.id) !== normalizedSourceId,
+    ),
+    ...nextSourceSummary.sources,
+  ];
+  return roleAttentionSummary(roleKey, nextSources);
 }
 
 export const roleAttentionRegistry = new RoleAttentionRegistry();

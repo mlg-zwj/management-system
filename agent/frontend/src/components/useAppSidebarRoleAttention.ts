@@ -5,7 +5,8 @@ import { useEffect, useState } from "react";
 import {
   ROLE_ATTENTION_REFRESH_EVENT,
   loadRoleAttentionSummary,
-  roleAttentionSummary,
+  mergeRoleAttentionSourceSummary,
+  normalizeRoleAttentionSourceId,
   roleAttentionTitle,
   type RoleAttentionRefreshDetail,
   type RoleAttentionSummary,
@@ -16,30 +17,8 @@ type RoleAttentionRefreshRequest = {
   sourceId: string | null;
 };
 
-function normalizeRoleAttentionSourceId(sourceId: string | null | undefined): string {
-  return String(sourceId || "").trim().toLowerCase();
-}
-
 function normalizeRoleAttentionRoleKey(roleKey: string | null | undefined): string {
   return String(roleKey || "").trim().toLowerCase();
-}
-
-function mergeRoleAttentionSourceSummary(
-  current: RoleAttentionSummary | null,
-  nextSourceSummary: RoleAttentionSummary,
-  roleKey: string,
-  sourceId: string,
-): RoleAttentionSummary {
-  if (!current || !sourceId) {
-    return nextSourceSummary;
-  }
-  const nextSources = [
-    ...current.sources.filter(
-      (source) => normalizeRoleAttentionSourceId(source.id) !== sourceId,
-    ),
-    ...nextSourceSummary.sources,
-  ];
-  return roleAttentionSummary(roleKey, nextSources);
 }
 
 export function useAppSidebarRoleAttention({

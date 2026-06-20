@@ -161,12 +161,14 @@ def test_app_sidebar_uses_role_attention_registry_for_attention_dot() -> None:
         "roleAttentionProviderSupportsRole(provider, roleKey)",
         "export function loadRoleAttentionSummary(",
         "normalizeRoleAttentionSourceId(context.sourceId)",
+        "export function mergeRoleAttentionSourceSummary(",
         "(!sourceId || provider.id === sourceId)",
         "sourceId: sourceId || null",
         "normalizeRoleAttentionSourceId(source.id, provider.id)",
         "Role attention provider already registered",
     ):
         assert marker in registry
+    assert "function mergeRoleAttentionSourceSummary(" not in role_attention_hook
     assert "registerRoleQueueAttentionProvider" in defaults
     assert "registerProcurementTraceRoleAttention" in defaults
     assert "registerDefaultModuleExtensions(DEFAULT_ROLE_ATTENTION_REGISTRARS)" in defaults

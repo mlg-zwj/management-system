@@ -8,6 +8,8 @@ export { ROLE_QUEUE_ATTENTION_SOURCE_ID } from "./sourceIds";
 export {
   RoleAttentionRegistry,
   loadRoleAttentionSummary,
+  mergeRoleAttentionSourceSummary,
+  normalizeRoleAttentionSourceId,
   roleAttentionRegistry,
   roleAttentionSummary,
 } from "./registry";
