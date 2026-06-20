@@ -952,8 +952,16 @@ def test_approval_card_submits_workflow_step_actions() -> None:
     approval_card = (
         FRONTEND_ROOT / "modules" / "approval" / "taskCards" / "ApprovalStepTaskCard.tsx"
     ).read_text(encoding="utf-8")
+    task_actions = (FRONTEND_ROOT / "platform" / "tasks" / "actions.ts").read_text(
+        encoding="utf-8",
+    )
 
-    assert "transitionWorkflowStep" in approval_card
+    assert "transitionWorkflowStepFromCard" in approval_card
+    assert 'from "@/platform/tasks"' in approval_card
+    assert "transitionWorkflowStep(" not in approval_card
+    assert "transitionWorkflowStep(" in task_actions
+    assert "notifyRoleAttentionChanged" in task_actions
+    assert 'sourceId: "role_queue"' in task_actions
     assert 'submit("approved")' in approval_card
     assert 'submit("rejected")' in approval_card
 

@@ -4,8 +4,10 @@ export {
   createTaskCardRegistryKey,
   taskCardRegistry,
 } from "./registry";
+export { transitionTaskFromCard, transitionWorkflowStepFromCard } from "./actions";
 export { createTaskQueueEmptyState, normalizeTaskQueueError } from "./state";
 export { loadTaskQueue, useTaskQueue } from "./useTaskQueue";
+export type { TaskActionRefresh } from "./actions";
 export type {
   TaskCardKey,
   TaskCardLookup,

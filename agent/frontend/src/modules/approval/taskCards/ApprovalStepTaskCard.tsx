@@ -3,7 +3,8 @@
 import { CheckCircle2, XCircle } from "lucide-react";
 import { useState } from "react";
 
-import { transitionWorkflowStep, type AgentTask } from "@/lib/api";
+import type { AgentTask } from "@/lib/api";
+import { transitionWorkflowStepFromCard } from "@/platform/tasks";
 import {
   TaskCardDetailTable,
   TaskCardFrame,
@@ -179,16 +180,20 @@ export function ApprovalStepTaskCard({
     setSubmitting(status);
     setMessage("");
     try {
-      await transitionWorkflowStep(currentWorkflowId, currentStepId, {
-        status,
-        output_payload: {
-          action: status,
-          taskId: task.id,
-          submittedFrom: "TaskCenter",
+      await transitionWorkflowStepFromCard(
+        currentWorkflowId,
+        currentStepId,
+        {
+          status,
+          output_payload: {
+            action: status,
+            taskId: task.id,
+            submittedFrom: "TaskCenter",
+          },
         },
-      });
+        { onRefresh },
+      );
       setMessage(status === "approved" ? "已通过，正在刷新任务。" : "已驳回，正在刷新任务。");
-      await onRefresh?.();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "审批提交失败。");
     } finally {
