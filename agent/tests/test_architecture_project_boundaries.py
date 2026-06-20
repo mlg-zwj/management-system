@@ -82,6 +82,7 @@ def test_developer_docs_are_indexed_and_cover_current_targets() -> None:
         "session card `id`",
         "registry 会归一 source id",
         "sidebar visibility 扩展",
+        "timeline renderer 失败",
     ):
         assert marker in task_workflow_template
     assert "modules/procurement/dependencies.py" in migration_plan
@@ -397,6 +398,7 @@ def test_session_conversation_timeline_uses_domain_renderer_registry() -> None:
         "class SessionTimelineRendererRegistry",
         "register(id: string",
         "render(context: SessionTimelineRendererContext)",
+        "continue;",
     ):
         assert marker in registry
     for marker in (

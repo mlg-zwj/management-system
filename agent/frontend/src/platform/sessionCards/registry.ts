@@ -47,7 +47,13 @@ export class SessionCardRegistry {
   }
 
   listSupported(context: SessionCardContext): SessionCardRegistryEntry[] {
-    return this.list().filter((entry) => entry.supports?.(context) ?? true);
+    return this.list().filter((entry) => {
+      try {
+        return entry.supports?.(context) ?? true;
+      } catch {
+        return false;
+      }
+    });
   }
 
   clear(): void {

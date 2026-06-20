@@ -224,6 +224,7 @@ def test_session_conversation_uses_session_card_registry_for_procurement_trace()
     assert "class SessionCardRegistry" in registry
     assert "listSupported(context: SessionCardContext)" in registry
     assert "entry.supports?.(context) ?? true" in registry
+    assert "catch {" in registry
     assert "const Card = entry.renderer" in region
     assert "registerProcurementTraceSessionCard" in defaults
     assert 'PROCUREMENT_TRACE_SOURCE_ID = "procurement_trace"' in source_ids

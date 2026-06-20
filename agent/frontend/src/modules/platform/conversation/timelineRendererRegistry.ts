@@ -58,7 +58,12 @@ export class SessionTimelineRendererRegistry {
 
   render(context: SessionTimelineRendererContext): ReactNode | null {
     for (const renderer of this.renderers.values()) {
-      const node = renderer(context);
+      let node: ReactNode | null | undefined;
+      try {
+        node = renderer(context);
+      } catch {
+        continue;
+      }
       if (node !== null && node !== undefined) {
         return node;
       }
