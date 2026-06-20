@@ -87,11 +87,15 @@ def test_app_sidebar_uses_role_attention_registry_for_attention_dot() -> None:
     events = (FRONTEND_ROOT / "platform" / "roleAttention" / "events.ts").read_text(
         encoding="utf-8",
     )
+    title = (FRONTEND_ROOT / "platform" / "roleAttention" / "summaryTitle.ts").read_text(
+        encoding="utf-8",
+    )
 
     assert "@/components/useAppSidebarPreload" in sidebar
     assert "@/modules/roleAttention/registerDefaultRoleAttentionProviders" in sidebar
     assert "useAppSidebarPreload({" in sidebar
     assert "roleAttentionCount" in sidebar
+    assert "roleAttentionTooltip" in sidebar
     assert "@/platform/roleAttention" not in sidebar
     assert "loadRoleAttentionSummary({ roleKey: roleResidentKey })" not in sidebar
     assert "ROLE_ATTENTION_REFRESH_EVENT" not in sidebar
@@ -100,6 +104,7 @@ def test_app_sidebar_uses_role_attention_registry_for_attention_dot() -> None:
         "@/platform/roleAttention",
         "listSidebarSessionSummaries(roleResidentKey)",
         "loadRoleAttentionSummary({ roleKey: roleResidentKey })",
+        "roleAttentionTitle(summary)",
         "ROLE_ATTENTION_REFRESH_EVENT",
         "roleAttentionRefreshVersion",
     ):
@@ -124,6 +129,8 @@ def test_app_sidebar_uses_role_attention_registry_for_attention_dot() -> None:
     assert "getProcurementTraceSummary" in procurement
     assert "supportsRole: isProcurementTraceRole" in procurement
     assert "notifyRoleAttentionChanged" in events
+    assert "source.label || source.id" in title
+    assert "summary.pendingCount" in title
 
 
 def test_procurement_trace_card_marks_loaded_traces_read() -> None:

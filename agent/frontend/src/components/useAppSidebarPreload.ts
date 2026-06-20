@@ -5,6 +5,7 @@ import { listSidebarSessionSummaries } from "@/lib/api";
 import {
   ROLE_ATTENTION_REFRESH_EVENT,
   loadRoleAttentionSummary,
+  roleAttentionTitle,
   type RoleAttentionRefreshDetail,
 } from "@/platform/roleAttention";
 import {
@@ -39,6 +40,7 @@ export function useAppSidebarPreload({
   visibilityExtensions: readonly SidebarSessionVisibilityExtension[];
 }) {
   const [roleAttentionCount, setRoleAttentionCount] = useState(0);
+  const [roleAttentionTooltip, setRoleAttentionTooltip] = useState<string | undefined>();
   const [roleAttentionRefreshVersion, setRoleAttentionRefreshVersion] = useState(0);
   const queueRefreshKey = useMemo(
     () =>
@@ -100,6 +102,7 @@ export function useAppSidebarPreload({
   useEffect(() => {
     if (!hydrated || !roleResidentKey) {
       setRoleAttentionCount(0);
+      setRoleAttentionTooltip(undefined);
       return;
     }
 
@@ -108,11 +111,13 @@ export function useAppSidebarPreload({
       .then((summary) => {
         if (!cancelled) {
           setRoleAttentionCount(summary.hasPending ? summary.pendingCount : 0);
+          setRoleAttentionTooltip(roleAttentionTitle(summary));
         }
       })
       .catch(() => {
         if (!cancelled) {
           setRoleAttentionCount(0);
+          setRoleAttentionTooltip(undefined);
         }
       });
 
@@ -141,5 +146,5 @@ export function useAppSidebarPreload({
     };
   }, [hydrated, roleResidentKey]);
 
-  return { roleAttentionCount };
+  return { roleAttentionCount, roleAttentionTooltip };
 }

@@ -9,6 +9,7 @@ export {
   roleAttentionRegistry,
   roleAttentionSummary,
 } from "./registry";
+export { roleAttentionTitle } from "./summaryTitle";
 export type {
   RoleAttentionLoadContext,
   RoleAttentionProvider,

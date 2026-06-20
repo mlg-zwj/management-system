@@ -210,7 +210,7 @@ export function AppSidebar() {
     ? sessions.find((session) => session.sessionId === activeSessionId)
     : null;
   const activeSessionIsTodo = activeSession ? isSidebarTodoSession(activeSession) : false;
-  const { roleAttentionCount } = useAppSidebarPreload({
+  const { roleAttentionCount, roleAttentionTooltip } = useAppSidebarPreload({
     activeSessionId,
     addSession,
     hydrated,
@@ -384,7 +384,7 @@ export function AppSidebar() {
               data-active={active}
               href={item.href}
               key={item.href}
-              title={item.entry === "todo" && roleAttentionCount > 0 ? `有 ${roleAttentionCount} 项待处理事件` : undefined}
+              title={item.entry === "todo" && roleAttentionCount > 0 ? roleAttentionTooltip : undefined}
             >
               <Icon size={18} />
               <span>{t(localSettings, item.label)}</span>
