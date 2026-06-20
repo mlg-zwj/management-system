@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Column, DateTime, Numeric, SmallInteger, String, Text
+from sqlalchemy import BigInteger, Column, DateTime, Integer, Numeric, SmallInteger, String, Text
 
 from config.database import Base
 
@@ -37,6 +37,17 @@ class ProductionPreplanOrder(Base):
     remote_sync_status = Column(String(32), nullable=True, comment="Remote sync status")
     remote_sync_message = Column(Text, nullable=True, comment="Remote sync message")
     last_synced_at = Column(DateTime, nullable=True, comment="Last remote sync time")
+    scheduling_session_id = Column(String(64), nullable=True, comment="Scheduling preplan session ID")
+    scheduling_session_code = Column(String(64), nullable=True, comment="Scheduling preplan session code")
+    scheduling_decision = Column(String(32), nullable=True, comment="Scheduling decision")
+    capacity_status = Column(String(32), nullable=True, comment="Capacity decision status")
+    outsource_decision_status = Column(String(32), nullable=True, comment="Outsource decision status")
+    outsource_suggestion_count = Column(Integer, nullable=True, comment="Outsource suggestion count")
+    mandatory_outsource_count = Column(Integer, nullable=True, comment="Mandatory outsource count")
+    promotable_task_count = Column(Integer, nullable=True, comment="Promotable internal task count")
+    scheduling_decision_summary = Column(Text, nullable=True, comment="Scheduling decision summary")
+    scheduling_decision_payload = Column(Text, nullable=True, comment="Scheduling decision payload")
+    scheduling_decision_at = Column(DateTime, nullable=True, comment="Scheduling decision time")
     discard_reason = Column(Text, nullable=True, comment="Discard reason")
     remark = Column(Text, nullable=True, comment="Remark")
     created_by = Column(BigInteger, nullable=True, comment="Created by")

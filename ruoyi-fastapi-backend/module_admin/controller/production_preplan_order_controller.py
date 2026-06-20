@@ -4,6 +4,7 @@ from fastapi import Path, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.annotation.log_annotation import Log
+from common.aspect.collaboration_auth import CollaborationAuthDependency, CollaborationCurrentUserDependency
 from common.aspect.db_seesion import DBSessionDependency
 from common.aspect.interface_auth import UserInterfaceAuthDependency
 from common.aspect.pre_auth import CurrentUserDependency, PreAuthDependency
@@ -16,6 +17,7 @@ from module_admin.entity.vo.production_preplan_order_vo import (
     ProductionPreplanOrderDiscardModel,
     ProductionPreplanOrderModel,
     ProductionPreplanOrderPageQueryModel,
+    ProductionPreplanSchedulingDecisionModel,
     ProductionPreplanOrderSyncModel,
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
@@ -29,6 +31,13 @@ production_preplan_order_controller = APIRouterPro(
     order_num=30,
     tags=["生产管理-预排产工单"],
     dependencies=[PreAuthDependency()],
+)
+
+production_preplan_order_collaboration_controller = APIRouterPro(
+    prefix="/production/preplanOrder",
+    order_num=31,
+    tags=["production-preplan-order-collaboration"],
+    dependencies=[CollaborationAuthDependency()],
 )
 
 
@@ -130,6 +139,26 @@ async def sync_preplan_orders(
     return ResponseUtil.success(msg=result.get("message", "同步完成"), data=result)
 
 
+@production_preplan_order_collaboration_controller.post(
+    "/decision/sync",
+    summary="Sync scheduling preplan decision",
+    response_model=ResponseBaseModel,
+)
+async def sync_preplan_scheduling_decision(
+    request: Request,
+    decision_model: ProductionPreplanSchedulingDecisionModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CollaborationCurrentUserDependency()],
+) -> Response:
+    result = await ProductionPreplanOrderService.sync_scheduling_decisions_services(
+        query_db,
+        decision_model,
+        current_user.user.user_id,
+    )
+    logger.info("同步排产预排产决策成功")
+    return ResponseUtil.success(msg=result.get("message", "同步完成"), data=result)
+
+
 @production_preplan_order_controller.post(
     "/discard/{preplan_order_id}",
     summary="废弃预排产工单接口",
@@ -152,6 +181,28 @@ async def discard_preplan_order(
     )
     logger.info("废弃预排产工单成功")
     return ResponseUtil.success(msg="废弃成功")
+
+
+@production_preplan_order_controller.post(
+    "/convert",
+    summary="批量预排产工单转正式工单接口",
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency("production:preplanOrder:convert")],
+)
+@Log(title="预排产工单", business_type=BusinessType.UPDATE)
+async def convert_preplan_orders(
+    request: Request,
+    sync_model: ProductionPreplanOrderSyncModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await ProductionPreplanOrderService.convert_preplan_orders_services(
+        query_db,
+        sync_model.ids,
+        current_user.user.user_id,
+    )
+    logger.info("批量预排产工单转正式工单成功")
+    return ResponseUtil.success(msg="转正式工单成功", data=result)
 
 
 @production_preplan_order_controller.post(

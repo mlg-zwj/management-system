@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Any
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -34,6 +35,18 @@ class ProductionPreplanOrderModel(BaseModel):
     remote_sync_status: str | None = Field(default=None, description="Remote sync status")
     remote_sync_message: str | None = Field(default=None, description="Remote sync message")
     last_synced_at: datetime | None = Field(default=None, description="Last remote sync time")
+    scheduling_session_id: str | None = Field(default=None, description="Scheduling preplan session ID")
+    scheduling_session_code: str | None = Field(default=None, description="Scheduling preplan session code")
+    scheduling_decision: str | None = Field(default=None, description="Scheduling decision")
+    capacity_status: str | None = Field(default=None, description="Capacity decision status")
+    outsource_decision_status: str | None = Field(default=None, description="Outsource decision status")
+    outsource_suggestion_count: int | None = Field(default=None, description="Outsource suggestion count")
+    mandatory_outsource_count: int | None = Field(default=None, description="Mandatory outsource count")
+    promotable_task_count: int | None = Field(default=None, description="Promotable internal task count")
+    scheduling_decision_summary: str | None = Field(default=None, description="Scheduling decision summary")
+    scheduling_decision_payload: str | None = Field(default=None, description="Scheduling decision payload")
+    scheduling_decision_at: datetime | None = Field(default=None, description="Scheduling decision time")
+    operation_details: list[dict[str, Any]] = Field(default_factory=list, description="Operation decision details")
     discard_reason: str | None = Field(default=None, description="Discard reason")
     remark: str | None = Field(default=None, description="Remark")
     created_by: int | None = Field(default=None, description="Created by")
@@ -122,3 +135,23 @@ class ProductionPreplanOrderDiscardModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
     reason: str | None = Field(default=None, description="Discard reason")
+
+
+class ProductionPreplanSchedulingDecisionModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    preplan_no: str | None = Field(default=None, description="ERP preplan order number")
+    preplan_nos: list[str] = Field(default_factory=list, description="ERP preplan order numbers")
+    remote_demand_name: str | None = Field(default=None, description="Remote demand name")
+    preplan_session_id: str | int | None = Field(default=None, description="Scheduling preplan session ID")
+    preplan_session_code: str | None = Field(default=None, description="Scheduling preplan session code")
+    decision: str | None = Field(default=None, description="Scheduling decision")
+    capacity_status: str | None = Field(default=None, description="Capacity status")
+    has_outsource: bool | None = Field(default=None, description="Whether outsource is needed")
+    mandatory_outsource: bool | None = Field(default=None, description="Whether mandatory outsource exists")
+    outsource_suggestion_count: int | None = Field(default=None, description="Outsource suggestion count")
+    mandatory_outsource_count: int | None = Field(default=None, description="Mandatory outsource count")
+    promotable_task_count: int | None = Field(default=None, description="Promotable internal task count")
+    summary: str | None = Field(default=None, description="Decision summary")
+    blocked_reason: str | None = Field(default=None, description="Blocking reason")
+    payload: dict[str, Any] | None = Field(default=None, description="Decision payload")

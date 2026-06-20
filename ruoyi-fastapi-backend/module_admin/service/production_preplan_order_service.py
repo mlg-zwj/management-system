@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import datetime
 from typing import Any
 
@@ -18,6 +19,7 @@ from module_admin.entity.vo.production_preplan_order_vo import (
     ProductionPreplanOrderDiscardModel,
     ProductionPreplanOrderModel,
     ProductionPreplanOrderPageQueryModel,
+    ProductionPreplanSchedulingDecisionModel,
     ProductionPreplanOrderSyncModel,
 )
 from module_admin.service.work_order_db_bridge_service import WorkOrderDbBridgeService
@@ -29,6 +31,15 @@ class ProductionPreplanOrderService:
 
     TERMINAL_STATUSES = {"converted", "discarded"}
     OPEN_STATUSES = {"pending_material", "preplanned"}
+    DIRECT_CONVERT_BLOCKING_DECISIONS = {"needs_outsource", "mandatory_outsource", "blocked"}
+    HEAT_TREATMENT_CODES = {"PTR", "ZKR", "SL", "CSL", "NH", "CJNH"}
+    HEAT_TREATMENT_KEYWORDS = (
+        "\u666e\u901a\u70ed\u5904\u7406",
+        "\u70ed\u5904\u7406",
+        "\u771f\u7a7a\u70ed\u5904\u7406",
+        "\u6df1\u51b7",
+        "\u6c2e\u5316",
+    )
 
     @classmethod
     async def get_preplan_order_list_services(
@@ -39,9 +50,17 @@ class ProductionPreplanOrderService:
     ) -> PageModel | list[ProductionPreplanOrderModel]:
         result = await ProductionPreplanOrderDao.get_preplan_order_list(db, query_object, is_page)
         if isinstance(result, PageModel):
-            result.rows = [ProductionPreplanOrderModel.model_validate(item) for item in result.rows]
+            rows = await cls._apply_realtime_material_status(
+                db,
+                [ProductionPreplanOrderModel.model_validate(item) for item in result.rows],
+            )
+            result.rows = await cls._attach_operation_details(db, rows)
             return result
-        return [ProductionPreplanOrderModel.model_validate(item) for item in result]
+        rows = await cls._apply_realtime_material_status(
+            db,
+            [ProductionPreplanOrderModel.model_validate(item) for item in result],
+        )
+        return await cls._attach_operation_details(db, rows)
 
     @classmethod
     async def get_candidate_list_services(
@@ -52,6 +71,7 @@ class ProductionPreplanOrderService:
         rows = await ProductionPreplanOrderDao.get_preplan_candidates(db, query_object)
         part_ids = [int(item["part_id"]) for item in rows if item.get("part_id") is not None]
         open_count_map = await ProductionPreplanOrderDao.get_open_preplan_counts_by_part_ids(db, part_ids)
+        material_status_map = await cls._build_realtime_material_status_map(db, rows)
         result: list[ProductionPreplanCandidateModel] = []
         for row in rows:
             part_id = int(row.get("part_id") or 0)
@@ -97,7 +117,7 @@ class ProductionPreplanOrderService:
                 ProductionPreplanCandidateModel.model_validate(
                     {
                         **row,
-                        "materialStatus": "pending_material",
+                        "materialStatus": material_status_map.get(part_id, "pending_material"),
                         "openPreplanCount": open_preplan_count,
                         "formalWorkOrderCount": formal_work_order_count,
                         "processRouteText": cls._build_process_route_text(operation_models),
@@ -166,7 +186,7 @@ class ProductionPreplanOrderService:
                     plan_hours=candidate.plan_hours,
                     reserve_hours=candidate.reserve_hours,
                     planned_due_time=generate_model.planned_due_time,
-                    material_status="pending_material",
+                    material_status=candidate.material_status or "pending_material",
                     material_eta=generate_model.material_eta,
                     status="pending_material",
                     remote_sync_status="pending",
@@ -316,7 +336,7 @@ class ProductionPreplanOrderService:
             {
                 "status": "discarded",
                 "remote_sync_status": "discarded",
-                "remote_sync_message": "已作废，排产系统数据后台清理中" if has_remote_preplan else None,
+                "remote_sync_message": "已废弃，排产系统数据后台清理中" if has_remote_preplan else None,
                 "discard_reason": discard_model.reason,
                 "updated_by": operator_id,
             },
@@ -326,11 +346,279 @@ class ProductionPreplanOrderService:
             cls._schedule_remote_preplan_delete(remote_delete_target)
 
     @classmethod
-    async def convert_preplan_order_services(cls, db: AsyncSession, preplan_order_id: int) -> dict[str, Any]:
-        row = await ProductionPreplanOrderDao.get_by_id(db, preplan_order_id)
-        if not row:
+    async def convert_preplan_order_services(
+        cls,
+        db: AsyncSession,
+        preplan_order_id: int,
+        operator_id: int | None = None,
+    ) -> dict[str, Any]:
+        return await cls.convert_preplan_orders_services(db, [preplan_order_id], operator_id)
+
+    @classmethod
+    async def convert_preplan_orders_services(
+        cls,
+        db: AsyncSession,
+        preplan_order_ids: list[int],
+        operator_id: int | None = None,
+    ) -> dict[str, Any]:
+        ids = sorted({int(item) for item in preplan_order_ids or [] if item is not None})
+        if not ids:
+            raise ServiceException(message="请选择需要转正式的预排产工单")
+        rows = await ProductionPreplanOrderDao.get_list_by_ids(db, ids)
+        if not rows:
             raise ServiceException(message="预排产工单不存在")
-        raise ServiceException(message="第一阶段暂不开放转正式工单，请在第二阶段接入正式工单生成校验")
+
+        invalid_rows: list[str] = []
+        part_ids: list[int] = []
+        for row in rows:
+            row_no = str(getattr(row, "preplan_no", "") or getattr(row, "id", "") or "").strip()
+            status = str(getattr(row, "status", "") or "").strip()
+            decision = str(getattr(row, "scheduling_decision", "") or "").strip()
+            if status == "discarded":
+                invalid_rows.append(f"{row_no}已废弃")
+                continue
+            if status == "converted":
+                invalid_rows.append(f"{row_no}已转正式")
+                continue
+            if decision in cls.DIRECT_CONVERT_BLOCKING_DECISIONS:
+                summary = str(getattr(row, "scheduling_decision_summary", "") or "").strip()
+                invalid_rows.append(f"{row_no}{summary or '排产决策不允许直接转正式'}")
+                continue
+            if getattr(row, "part_id", None) is None:
+                invalid_rows.append(f"{row_no}缺少零件信息")
+                continue
+            part_ids.append(int(row.part_id))
+        if invalid_rows:
+            raise ServiceException(message="；".join(invalid_rows))
+        if not part_ids:
+            raise ServiceException(message="没有可转正式的预排产工单")
+
+        from module_admin.entity.vo.work_order_vo import GenerateWorkOrderModel
+        from module_admin.service.work_order_service import WorkOrderService
+
+        return await WorkOrderService.generate_work_order_services(
+            db,
+            GenerateWorkOrderModel(part_ids=sorted(set(part_ids))),
+            operator_id,
+        )
+
+    @classmethod
+    async def sync_scheduling_decision_services(
+        cls,
+        db: AsyncSession,
+        decision_model: ProductionPreplanSchedulingDecisionModel,
+        operator_id: int | None = None,
+    ) -> dict[str, Any]:
+        row = None
+        for value in (decision_model.preplan_no, decision_model.remote_demand_name):
+            normalized_value = str(value or "").strip()
+            if not normalized_value:
+                continue
+            row = await ProductionPreplanOrderDao.get_by_preplan_no_or_remote_demand_name(db, normalized_value)
+            if row:
+                break
+        if not row:
+            raise ServiceException(message="预排产工单不存在，无法同步排产决策")
+
+        status = str(getattr(row, "status", "") or "").strip()
+        if status in cls.TERMINAL_STATUSES:
+            return {
+                "updated": False,
+                "preplanNo": getattr(row, "preplan_no", None),
+                "status": status,
+                "message": "预排产工单已终态，忽略排产决策同步",
+            }
+
+        decision = cls._normalize_scheduling_decision(decision_model)
+        payload = decision_model.payload or {
+            "decision": decision,
+            "capacityStatus": decision_model.capacity_status,
+            "hasOutsource": decision_model.has_outsource,
+            "mandatoryOutsource": decision_model.mandatory_outsource,
+            "outsourceSuggestionCount": decision_model.outsource_suggestion_count,
+            "mandatoryOutsourceCount": decision_model.mandatory_outsource_count,
+            "promotableTaskCount": decision_model.promotable_task_count,
+            "summary": decision_model.summary,
+            "blockedReason": decision_model.blocked_reason,
+        }
+        summary = cls._build_scheduling_decision_summary(decision_model, decision)
+        update_payload = {
+            "scheduling_session_id": str(decision_model.preplan_session_id or "").strip() or None,
+            "scheduling_session_code": str(decision_model.preplan_session_code or "").strip() or None,
+            "scheduling_decision": decision,
+            "capacity_status": str(decision_model.capacity_status or decision or "").strip() or None,
+            "outsource_decision_status": cls._resolve_outsource_decision_status(decision_model, decision),
+            "outsource_suggestion_count": cls._safe_int(decision_model.outsource_suggestion_count),
+            "mandatory_outsource_count": cls._safe_int(decision_model.mandatory_outsource_count),
+            "promotable_task_count": cls._safe_int(decision_model.promotable_task_count),
+            "scheduling_decision_summary": summary,
+            "scheduling_decision_payload": json.dumps(payload, ensure_ascii=False, default=str),
+            "scheduling_decision_at": datetime.now(),
+            "updated_by": operator_id,
+        }
+        if status in cls.OPEN_STATUSES and status != "preplanned":
+            update_payload["status"] = "preplanned"
+        await ProductionPreplanOrderDao.update_preplan_order(db, int(row.id), update_payload)
+        await db.commit()
+        return {
+            "updated": True,
+            "preplanNo": getattr(row, "preplan_no", None),
+            "decision": decision,
+            "message": summary,
+        }
+
+    @classmethod
+    async def sync_scheduling_decisions_services(
+        cls,
+        db: AsyncSession,
+        decision_model: ProductionPreplanSchedulingDecisionModel,
+        operator_id: int | None = None,
+    ) -> dict[str, Any]:
+        target_values = [
+            str(value or "").strip()
+            for value in [
+                *(decision_model.preplan_nos or []),
+                decision_model.preplan_no,
+                decision_model.remote_demand_name,
+            ]
+            if str(value or "").strip()
+        ]
+        rows = await ProductionPreplanOrderDao.get_list_by_preplan_nos_or_remote_demand_names(db, target_values)
+        if not rows:
+            raise ServiceException(message="预排产工单不存在，无法同步排产决策")
+
+        decision = cls._normalize_scheduling_decision(decision_model)
+        payload = decision_model.payload or {
+            "preplanNos": target_values,
+            "decision": decision,
+            "capacityStatus": decision_model.capacity_status,
+            "hasOutsource": decision_model.has_outsource,
+            "mandatoryOutsource": decision_model.mandatory_outsource,
+            "outsourceSuggestionCount": decision_model.outsource_suggestion_count,
+            "mandatoryOutsourceCount": decision_model.mandatory_outsource_count,
+            "promotableTaskCount": decision_model.promotable_task_count,
+            "summary": decision_model.summary,
+            "blockedReason": decision_model.blocked_reason,
+        }
+        summary = cls._build_scheduling_decision_summary(decision_model, decision)
+        base_update_payload = {
+            "scheduling_session_id": str(decision_model.preplan_session_id or "").strip() or None,
+            "scheduling_session_code": str(decision_model.preplan_session_code or "").strip() or None,
+            "scheduling_decision": decision,
+            "capacity_status": str(decision_model.capacity_status or decision or "").strip() or None,
+            "outsource_decision_status": cls._resolve_outsource_decision_status(decision_model, decision),
+            "outsource_suggestion_count": cls._safe_int(decision_model.outsource_suggestion_count),
+            "mandatory_outsource_count": cls._safe_int(decision_model.mandatory_outsource_count),
+            "promotable_task_count": cls._safe_int(decision_model.promotable_task_count),
+            "scheduling_decision_summary": summary,
+            "scheduling_decision_payload": json.dumps(payload, ensure_ascii=False, default=str),
+            "scheduling_decision_at": datetime.now(),
+            "updated_by": operator_id,
+        }
+
+        updated_preplan_nos: list[str] = []
+        skipped_details: list[dict[str, Any]] = []
+        for row in rows:
+            status = str(getattr(row, "status", "") or "").strip()
+            preplan_no = str(getattr(row, "preplan_no", "") or "").strip()
+            if status in cls.TERMINAL_STATUSES:
+                skipped_details.append({"preplanNo": preplan_no, "status": status})
+                continue
+            update_payload = dict(base_update_payload)
+            if status in cls.OPEN_STATUSES and status != "preplanned":
+                update_payload["status"] = "preplanned"
+            await ProductionPreplanOrderDao.update_preplan_order(db, int(row.id), update_payload)
+            updated_preplan_nos.append(preplan_no)
+
+        await db.commit()
+        return {
+            "updated": bool(updated_preplan_nos),
+            "updatedCount": len(updated_preplan_nos),
+            "preplanNos": updated_preplan_nos,
+            "skippedDetails": skipped_details,
+            "decision": decision,
+            "message": summary,
+        }
+
+    @classmethod
+    async def mark_converted_by_work_orders(
+        cls,
+        db: AsyncSession,
+        work_orders: list[Any],
+        operator_id: int | None,
+    ) -> dict[str, Any]:
+        """Close open preplan orders when formal work orders are generated."""
+        part_to_work_order: dict[int, Any] = {}
+        for work_order in work_orders or []:
+            part_id = getattr(work_order, "part_id", None)
+            order_no = str(getattr(work_order, "order_no", "") or "").strip()
+            if part_id is None or not order_no:
+                continue
+            part_to_work_order.setdefault(int(part_id), work_order)
+        if not part_to_work_order:
+            return {"convertedCount": 0, "remoteDeleteTargets": []}
+
+        preplan_rows = await ProductionPreplanOrderDao.get_open_preplan_orders_by_part_ids(
+            db,
+            list(part_to_work_order.keys()),
+        )
+        remote_delete_targets: list[dict[str, Any]] = []
+        converted_details: list[dict[str, Any]] = []
+        for row in preplan_rows:
+            part_id = getattr(row, "part_id", None)
+            if part_id is None:
+                continue
+            work_order = part_to_work_order.get(int(part_id))
+            if work_order is None:
+                continue
+            preplan_no = str(getattr(row, "preplan_no", "") or "").strip()
+            await ProductionPreplanOrderDao.update_preplan_order(
+                db,
+                int(row.id),
+                {
+                    "status": "converted",
+                    "converted_work_order_id": getattr(work_order, "id", None),
+                    "converted_work_order_no": getattr(work_order, "order_no", None),
+                    "remote_sync_message": "正式工单生成后自动关闭预排产工单，排产系统预排产数据后台清理中"
+                    if cls._has_remote_preplan(row, preplan_no)
+                    else None,
+                    "updated_by": operator_id,
+                },
+            )
+            converted_details.append(
+                {
+                    "preplanNo": preplan_no,
+                    "workOrderNo": getattr(work_order, "order_no", None),
+                    "partId": part_id,
+                }
+            )
+            if cls._has_remote_preplan(row, preplan_no):
+                target = cls._build_remote_delete_target(row, preplan_no)
+                if target:
+                    remote_delete_targets.append(target)
+
+        return {
+            "convertedCount": len(converted_details),
+            "convertedDetails": converted_details,
+            "remoteDeleteTargets": remote_delete_targets,
+        }
+
+    @classmethod
+    def schedule_remote_preplan_delete_many(cls, targets: list[dict[str, Any]]) -> None:
+        for target in targets or []:
+            cls._schedule_remote_preplan_delete(target)
+
+    @classmethod
+    def _has_remote_preplan(cls, row: Any, preplan_no: str) -> bool:
+        remote_sync_status = str(getattr(row, "remote_sync_status", "") or "").strip()
+        return (
+            bool(preplan_no)
+            and (
+                remote_sync_status == "synced"
+                or bool(str(getattr(row, "remote_demand_name", "") or "").strip())
+                or str(getattr(row, "status", "") or "").strip() == "preplanned"
+            )
+        )
 
     @classmethod
     def _build_remote_delete_target(cls, row: Any, preplan_no: str) -> dict[str, Any] | None:
@@ -456,6 +744,394 @@ class ProductionPreplanOrderService:
             seen_names.add(operation_name)
             operation_names.append(operation_name)
         return " -> ".join(operation_names) if operation_names else None
+
+    @classmethod
+    async def _attach_operation_details(
+        cls,
+        db: AsyncSession,
+        rows: list[ProductionPreplanOrderModel],
+    ) -> list[ProductionPreplanOrderModel]:
+        process_ids = sorted(
+            {
+                int(item.process_id)
+                for item in rows
+                if getattr(item, "process_id", None) is not None
+            }
+        )
+        operation_map: dict[int, list[Any]] = {}
+        for process_id in process_ids:
+            operation_map[process_id] = await ProcessDao.get_process_operations(db, process_id)
+
+        for row in rows:
+            try:
+                process_id = int(row.process_id) if row.process_id is not None else None
+            except (TypeError, ValueError):
+                process_id = None
+            operations = operation_map.get(process_id or 0, [])
+            row.operation_details = cls._build_preplan_operation_details(row, operations)
+        return rows
+
+    @classmethod
+    def _build_preplan_operation_details(cls, row: ProductionPreplanOrderModel, operations: list[Any]) -> list[dict[str, Any]]:
+        decision_payload = cls._parse_scheduling_decision_payload(getattr(row, "scheduling_decision_payload", None))
+        outsource_items = cls._decision_outsource_items(decision_payload)
+        task_items = cls._decision_task_items(decision_payload)
+        details: list[dict[str, Any]] = []
+
+        for index, operation in enumerate(operations or [], start=1):
+            faces = list(getattr(operation, "faces", []) or [])
+            if faces:
+                for face_index, face in enumerate(faces, start=1):
+                    detail = cls._build_single_operation_detail(
+                        row,
+                        operation,
+                        outsource_items,
+                        task_items,
+                        sequence=getattr(face, "sequence", None) or getattr(operation, "sequence", None) or index,
+                        face_name=getattr(face, "face_name", None),
+                        face_code=getattr(face, "face_code", None),
+                        plan_hours=float(getattr(face, "plan_hours", 0) or 0),
+                        reserve_hours=float(getattr(face, "reserve_hours", 0) or getattr(operation, "reserve_hours", 0) or 0),
+                    )
+                    detail["rowKey"] = f"{getattr(row, 'id', '')}-{index}-{face_index}"
+                    details.append(detail)
+                continue
+
+            detail = cls._build_single_operation_detail(
+                row,
+                operation,
+                outsource_items,
+                task_items,
+                sequence=getattr(operation, "sequence", None) or index,
+                plan_hours=float(getattr(operation, "hours", 0) or 0),
+                reserve_hours=float(getattr(operation, "reserve_hours", 0) or 0),
+            )
+            detail["rowKey"] = f"{getattr(row, 'id', '')}-{index}"
+            details.append(detail)
+        return details
+
+    @classmethod
+    def _build_single_operation_detail(
+        cls,
+        row: ProductionPreplanOrderModel,
+        operation: Any,
+        outsource_items: list[dict[str, Any]],
+        task_items: list[dict[str, Any]],
+        *,
+        sequence: Any,
+        face_name: Any = None,
+        face_code: Any = None,
+        plan_hours: float = 0,
+        reserve_hours: float = 0,
+    ) -> dict[str, Any]:
+        operation_no = str(getattr(operation, "operation_no", "") or "").strip()
+        parent_name = str(getattr(operation, "operation_name", "") or "").strip()
+        face_label = str(face_name or "").strip()
+        operation_name = f"{parent_name} {face_label}".strip() if face_label else parent_name
+        matched_task = cls._match_operation_payload_item(row, operation_no, operation_name, task_items, parent_name)
+        matched_outsource = cls._match_operation_payload_item(row, operation_no, operation_name, outsource_items, parent_name)
+        is_heat_treatment = cls._is_heat_treatment_operation(operation_no, operation_name)
+
+        outsource_type = ""
+        outsource_reason = ""
+        if is_heat_treatment:
+            outsource_type = "mandatory_outsource"
+            outsource_reason = "\u70ed\u5904\u7406\u5de5\u5e8f\u5fc5\u5b9a\u59d4\u5916"
+        if matched_outsource:
+            outsource_reason = str(matched_outsource.get("reason") or outsource_reason or "").strip()
+            if not outsource_type:
+                row_decision = str(getattr(row, "scheduling_decision", "") or "").strip().lower()
+                outsource_type = "mandatory_outsource" if row_decision == "mandatory_outsource" else "needs_outsource"
+
+        task_outsourced = bool(matched_task.get("isOutsourced") or matched_task.get("is_outsourced")) if matched_task else False
+        task_suggested = bool(matched_task.get("suggestOutsource") or matched_task.get("suggest_outsource")) if matched_task else False
+        if task_outsourced and not outsource_type:
+            outsource_type = "mandatory_outsource"
+        elif task_suggested and not outsource_type:
+            outsource_type = "needs_outsource"
+
+        return {
+            "sequence": sequence,
+            "operationNo": operation_no,
+            "operationName": operation_name,
+            "parentOperationName": parent_name,
+            "faceCode": str(face_code or "").strip(),
+            "faceName": face_label,
+            "planHours": plan_hours,
+            "reserveHours": reserve_hours,
+            "scheduleStart": cls._first_present(matched_task, "startdate", "startDate", "recommendedStartdate", "recommended_startdate"),
+            "scheduleEnd": cls._first_present(matched_task, "enddate", "endDate", "recommendedEnddate", "recommended_enddate"),
+            "scheduleStatus": cls._resolve_operation_schedule_status(row, matched_task),
+            "outsourceType": outsource_type,
+            "outsourceReason": outsource_reason or cls._first_present(matched_task, "outsourceReason", "outsource_reason", "recommendedResourceReason", "recommended_resource_reason") or "",
+        }
+
+    @classmethod
+    def _parse_scheduling_decision_payload(cls, raw_payload: Any) -> dict[str, Any]:
+        if isinstance(raw_payload, dict):
+            return raw_payload
+        if not raw_payload:
+            return {}
+        try:
+            parsed = json.loads(str(raw_payload))
+        except Exception:
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+
+    @classmethod
+    def _decision_payload_body(cls, parsed_payload: dict[str, Any]) -> dict[str, Any]:
+        body = parsed_payload.get("payload")
+        return body if isinstance(body, dict) else parsed_payload
+
+    @classmethod
+    def _decision_outsource_items(cls, parsed_payload: dict[str, Any]) -> list[dict[str, Any]]:
+        body = cls._decision_payload_body(parsed_payload)
+        values = body.get("outsourceItems") or body.get("outsource_items") or parsed_payload.get("outsourceItems") or []
+        return [dict(item) for item in values if isinstance(item, dict)]
+
+    @classmethod
+    def _decision_task_items(cls, parsed_payload: dict[str, Any]) -> list[dict[str, Any]]:
+        body = cls._decision_payload_body(parsed_payload)
+        values = body.get("tasks") or body.get("taskItems") or body.get("task_items") or []
+        return [dict(item) for item in values if isinstance(item, dict)]
+
+    @classmethod
+    def _match_operation_payload_item(
+        cls,
+        row: ProductionPreplanOrderModel,
+        operation_no: str,
+        operation_name: str,
+        items: list[dict[str, Any]],
+        parent_operation_name: str = "",
+    ) -> dict[str, Any]:
+        operation_tokens = [
+            operation_no,
+            operation_name,
+            parent_operation_name,
+            f"{getattr(row, 'part_no', '')} {operation_name}",
+            f"{getattr(row, 'part_no', '')} {parent_operation_name}",
+            f"{getattr(row, 'part_no', '')} / {operation_name}",
+            f"{getattr(row, 'part_no', '')} / {parent_operation_name}",
+        ]
+        normalized_tokens = [cls._normalize_match_text(item) for item in operation_tokens if cls._normalize_match_text(item)]
+        for item in items:
+            target_texts = [
+                item.get("targetCode"),
+                item.get("target_code"),
+                item.get("targetName"),
+                item.get("target_name"),
+                item.get("operation"),
+                item.get("operationId"),
+                item.get("operation_id"),
+                item.get("operationKey"),
+                item.get("operation_key"),
+            ]
+            normalized_targets = [cls._normalize_match_text(value) for value in target_texts if cls._normalize_match_text(value)]
+            for token in normalized_tokens:
+                if any(token == target or token in target or target in token for target in normalized_targets):
+                    return item
+        return {}
+
+    @staticmethod
+    def _normalize_match_text(value: Any) -> str:
+        return "".join(str(value or "").strip().lower().split())
+
+    @classmethod
+    def _is_heat_treatment_operation(cls, operation_no: Any, operation_name: Any) -> bool:
+        code = str(operation_no or "").strip().upper()
+        if code in cls.HEAT_TREATMENT_CODES:
+            return True
+        text = str(operation_name or "").strip()
+        return any(keyword and keyword in text for keyword in cls.HEAT_TREATMENT_KEYWORDS)
+
+    @staticmethod
+    def _first_present(source: dict[str, Any] | None, *keys: str) -> Any:
+        if not source:
+            return None
+        for key in keys:
+            value = source.get(key)
+            if value not in (None, ""):
+                return value
+        return None
+
+    @classmethod
+    def _resolve_operation_schedule_status(cls, row: ProductionPreplanOrderModel, task_item: dict[str, Any]) -> str:
+        decision = str(getattr(row, "scheduling_decision", "") or "").strip().lower()
+        if not decision:
+            return "pending"
+        if task_item:
+            if bool(task_item.get("isOutsourced") or task_item.get("is_outsourced")):
+                return "outsourced"
+            if bool(task_item.get("suggestOutsource") or task_item.get("suggest_outsource")):
+                return "suggest_outsource"
+            if cls._first_present(task_item, "startdate", "startDate", "recommendedStartdate", "recommended_startdate"):
+                return "scheduled"
+        if decision == "capacity_ok":
+            return "scheduled"
+        if decision in cls.DIRECT_CONVERT_BLOCKING_DECISIONS:
+            return "need_review"
+        return "pending"
+
+    @classmethod
+    async def _apply_realtime_material_status(
+        cls,
+        db: AsyncSession,
+        rows: list[ProductionPreplanOrderModel],
+    ) -> list[ProductionPreplanOrderModel]:
+        status_rows = [
+            {
+                "part_id": item.part_id,
+                "mold_id": item.mold_id,
+                "quantity": item.quantity,
+            }
+            for item in rows
+            if item.part_id is not None
+        ]
+        material_status_map = await cls._build_realtime_material_status_map(db, status_rows)
+        for item in rows:
+            if item.part_id is None:
+                continue
+            item.material_status = material_status_map.get(int(item.part_id), item.material_status or "pending_material")
+        return rows
+
+    @classmethod
+    async def _build_realtime_material_status_map(
+        cls,
+        db: AsyncSession,
+        rows: list[dict[str, Any]],
+    ) -> dict[int, str]:
+        part_ids = cls._unique_int_list([item.get("part_id") for item in rows])
+        mold_ids = cls._unique_int_list([item.get("mold_id") for item in rows])
+        if not part_ids:
+            return {}
+
+        from module_admin.dao.bom_dao import BomDao
+        from module_admin.service.work_order_service import WorkOrderService
+
+        part_boms = await BomDao.get_boms_by_part_ids(db, part_ids)
+        common_mold_boms = await BomDao.get_common_boms_by_mold_ids(db, mold_ids)
+        part_requirements = await WorkOrderService._list_material_requirements_for_work_order_context(
+            db,
+            part_ids,
+            mold_ids,
+        )
+        part_bom_map, mold_bom_map = WorkOrderService._build_bom_maps_from_rows(part_boms, common_mold_boms)
+        part_requirement_map = WorkOrderService._build_requirement_map_from_rows(part_requirements)
+        bom_source_pool_map = await WorkOrderService._build_bom_source_pool_map(db, part_boms + common_mold_boms)
+        requirement_source_pool_map = await WorkOrderService._build_requirement_source_pool_map(db, part_requirements)
+
+        result: dict[int, str] = {}
+        for row in rows:
+            try:
+                part_id = int(row.get("part_id") or 0)
+            except (TypeError, ValueError):
+                continue
+            if part_id <= 0:
+                continue
+            try:
+                mold_id = int(row.get("mold_id")) if row.get("mold_id") is not None else None
+            except (TypeError, ValueError):
+                mold_id = None
+            try:
+                remaining_quantity = max(int(float(row.get("quantity") or 0)), 0)
+            except (TypeError, ValueError):
+                remaining_quantity = 0
+
+            selected_demands = WorkOrderService._build_material_demands(
+                selected_boms=WorkOrderService._select_boms_for_part(part_id, mold_id, part_bom_map, mold_bom_map),
+                selected_requirements=WorkOrderService._select_requirements_for_part(part_id, part_requirement_map),
+            )
+            demand_count, shortage_item_count, _total_shortage_quantity = WorkOrderService._summarize_material_demand_status(
+                selected_demands=selected_demands,
+                bom_source_pool_map=bom_source_pool_map,
+                requirement_source_pool_map=requirement_source_pool_map,
+            )
+            simulated_plan_quantity = WorkOrderService._calculate_simulated_plan_quantity(
+                remaining_quantity=remaining_quantity,
+                selected_demands=selected_demands,
+                bom_source_pool_map=bom_source_pool_map,
+                requirement_source_pool_map=requirement_source_pool_map,
+            )
+            result[part_id] = cls._resolve_material_status(
+                demand_count=demand_count,
+                shortage_item_count=shortage_item_count,
+                simulated_plan_quantity=simulated_plan_quantity,
+                remaining_quantity=remaining_quantity,
+            )
+        return result
+
+    @staticmethod
+    def _resolve_material_status(
+        *,
+        demand_count: int,
+        shortage_item_count: int,
+        simulated_plan_quantity: int,
+        remaining_quantity: int,
+    ) -> str:
+        if demand_count <= 0:
+            return "pending_material"
+        if shortage_item_count <= 0:
+            return "arrived"
+        if remaining_quantity > 0 and simulated_plan_quantity > 0:
+            return "partial"
+        return "pending_material"
+
+    @classmethod
+    def _normalize_scheduling_decision(cls, decision_model: ProductionPreplanSchedulingDecisionModel) -> str:
+        raw_decision = str(decision_model.decision or decision_model.capacity_status or "").strip().lower()
+        if raw_decision in {"capacity_ok", "ok", "accepted", "can_promote", "promotable"}:
+            return "capacity_ok"
+        if raw_decision in {"mandatory_outsource", "must_outsource"}:
+            return "mandatory_outsource"
+        if raw_decision in {"needs_outsource", "outsource", "suggest_outsource"}:
+            return "needs_outsource"
+        if raw_decision in {"blocked", "failed", "error", "no_capacity"}:
+            return "blocked"
+        if decision_model.mandatory_outsource or cls._safe_int(decision_model.mandatory_outsource_count) > 0:
+            return "mandatory_outsource"
+        if decision_model.has_outsource or cls._safe_int(decision_model.outsource_suggestion_count) > 0:
+            return "needs_outsource"
+        return "capacity_ok"
+
+    @classmethod
+    def _resolve_outsource_decision_status(
+        cls,
+        decision_model: ProductionPreplanSchedulingDecisionModel,
+        decision: str,
+    ) -> str:
+        if decision == "mandatory_outsource":
+            return "mandatory"
+        if decision == "needs_outsource":
+            return "pending_approval"
+        if decision == "blocked":
+            return "blocked"
+        return "none"
+
+    @classmethod
+    def _build_scheduling_decision_summary(
+        cls,
+        decision_model: ProductionPreplanSchedulingDecisionModel,
+        decision: str,
+    ) -> str:
+        explicit_summary = str(decision_model.summary or decision_model.blocked_reason or "").strip()
+        if explicit_summary:
+            return explicit_summary
+        if decision == "capacity_ok":
+            return "本厂产能可承接，可按物料齐套结果转正式工单"
+        if decision == "mandatory_outsource":
+            return "存在必定委外工序，需先走人工审批"
+        if decision == "needs_outsource":
+            return "存在建议委外内容，需先走人工审批"
+        if decision == "blocked":
+            return "预排产存在阻塞，暂不可直接转正式"
+        return "排产系统已同步预排产决策"
+
+    @staticmethod
+    def _safe_int(value: Any) -> int:
+        try:
+            return int(value or 0)
+        except (TypeError, ValueError):
+            return 0
 
     @staticmethod
     def _unique_int_list(values: list[Any]) -> list[int]:

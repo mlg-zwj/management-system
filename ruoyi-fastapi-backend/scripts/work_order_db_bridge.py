@@ -91,6 +91,23 @@ REMOTE_DEFAULTS = {
 
 NOTIFY_CHANNEL = 'work_order_generated'
 QUALITY_OPERATION_KEYWORDS = ('\u8d28\u68c0', '\u68c0\u9a8c', '\u68c0\u67e5')
+OUTSOURCED_PROCESS_TYPES = {'PTR', 'ZKR', 'SL', 'CSL', 'NH', 'CJNH', 'PVD', 'DYG', 'DLC', 'NHGL'}
+KNOWN_PROCESS_TYPES = {
+    'S', 'SS', 'SS_PIN', 'CM', 'JM', 'M', 'PM', 'YM', 'MZ',
+    'Z', 'DG', 'WE', 'WZ', 'WC', 'EDM', 'DK', 'QC', 'BH', 'DH', 'PG',
+    *OUTSOURCED_PROCESS_TYPES,
+}
+PROCESS_NAME_TO_CODE = {
+    '\u666e\u901a\u70ed\u5904\u7406': 'PTR',
+    '\u70ed\u5904\u7406': 'PTR',
+    '\u771f\u7a7a\u70ed\u5904\u7406': 'ZKR',
+    '\u6df1\u51b7\u70ed\u5904\u7406': 'SL',
+    '\u6df1\u51b7': 'SL',
+    '\u8d85\u6df1\u51b7\u70ed\u5904\u7406': 'CSL',
+    '\u8d85\u6df1\u51b7': 'CSL',
+    '\u6c2e\u5316': 'NH',
+    '\u8d85\u7ea7\u6c2e\u5316': 'CJNH',
+}
 ENABLE_SYNC_WORK_ORDER = True
 ENABLE_SYNC_ITEM = True
 ENABLE_SYNC_DEMAND = True
@@ -790,6 +807,40 @@ def normalize_face_code(face_code: Any) -> str | None:
     return text or None
 
 
+def normalize_process_code(value: Any) -> str | None:
+    text = str(value or '').strip().upper()
+    if not text:
+        return None
+    return text if text in KNOWN_PROCESS_TYPES else None
+
+
+def resolve_operation_process_type(operation_item: dict[str, Any]) -> str:
+    for key in ('process_type', 'operation_no'):
+        code = normalize_process_code(operation_item.get(key))
+        if code:
+            return code
+
+    text_values = [
+        str(operation_item.get(key) or '').strip()
+        for key in ('parent_operation_name', 'operation_name', 'description')
+    ]
+    for text in text_values:
+        compact_text = ''.join(text.split())
+        if not compact_text:
+            continue
+        mapped = PROCESS_NAME_TO_CODE.get(compact_text)
+        if mapped:
+            return mapped
+        for name, code in PROCESS_NAME_TO_CODE.items():
+            if name and name in compact_text:
+                return code
+    return '\u6807\u51c6'
+
+
+def is_outsourced_process_type(process_type: Any) -> bool:
+    return str(process_type or '').strip().upper() in OUTSOURCED_PROCESS_TYPES
+
+
 def resolve_face_name(face_item: dict[str, Any]) -> str | None:
     face_name = str(face_item.get('face_name') or '').strip()
     if face_name:
@@ -1191,19 +1242,22 @@ def build_remote_operation_p_rows(
 
         process_hours = max(float(item.get('hours') or 0), 0.0)
         reserve_hours = max(float(item.get('reserve_hours') or 0), 0.0)
+        process_type = resolve_operation_process_type(item)
+        is_outsourced = is_outsourced_process_type(process_type)
+        operation_type = 'fixed_time' if is_outsourced else 'time_per'
         rows.append(
             {
                 'operation_no': operation_no[:50],
                 'name': operation_label,
-                'type': 'time_per',
+                'type': operation_type,
                 'description': str(item.get('parent_operation_name') or operation_name).strip() or None,
-                'duration': timedelta(0),
-                'duration_per': timedelta(hours=process_hours),
+                'duration': timedelta(hours=process_hours) if is_outsourced else timedelta(0),
+                'duration_per': timedelta(0) if is_outsourced else timedelta(hours=process_hours),
                 'item_id': operation_item_id,
                 'location_id': operation_location_id,
                 'source': 'ruoyi_bridge',
                 'lastmodified': now,
-                'process_type': '标准',
+                'process_type': process_type,
                 'reserve_hours': reserve_hours,
                 'sequence': int(item.get('sequence') or 0),
                 'face_code': face_code,
@@ -1211,6 +1265,7 @@ def build_remote_operation_p_rows(
                 'created_at': now,
                 'updated_at': now,
                 'is_deleted': 0,
+                'is_outsourced': is_outsourced,
             }
         )
     return rows
@@ -1250,6 +1305,8 @@ def build_remote_operationplans(
         face_name = str(item.get('face_name') or '').strip() or None
         is_face_dispatch = bool(item.get('is_face_dispatch'))
         base_operation_name = str(item.get('parent_operation_name') or item.get('operation_name') or '').strip()
+        process_type = resolve_operation_process_type(item)
+        is_outsourced = is_outsourced_process_type(process_type)
         operation_label = f"{work_order.get('part_no')} {base_operation_name}".strip()
         operation_id = f"{work_order.get('part_no')} {base_operation_name}".strip()
         reference_suffix = f'-{face_code}' if face_code else ''
@@ -1296,7 +1353,7 @@ def build_remote_operationplans(
                 'quantity_unqualified': max(quantity_completed - quantity_qualified, 0),
                 'check_status': None,
                 'result_status': None,
-                'is_outsourced': False,
+                'is_outsourced': is_outsourced,
                 'outsource_id': None,
                 'manual_notes': json.dumps(
                     {
@@ -1510,6 +1567,7 @@ def upsert_remote_operation_p_rows(
             'created_at',
             'updated_at',
             'is_deleted',
+            'is_outsourced',
         )
         if column in remote_operation_p_columns
     ]
