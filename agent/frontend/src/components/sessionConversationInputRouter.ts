@@ -1,38 +1,23 @@
 import { resolvePendingMoldWholeOutsourceFollowup } from "@/modules/outsource/moldWholeOutsource/moldWholeOutsourceConversation";
-import { workOrderGenerationIntentMode } from "@/modules/production/workOrders/workOrderGenerationIntent";
+import { ensureDefaultConversationInputRoutesRegistered } from "@/modules/conversationInputRoutes/registerDefaultConversationInputRoutes";
 import {
-  extractSchedulingOrdersFromText,
-  schedulingViewIntent,
-} from "@/modules/scheduling/conversationActions";
-import {
-  batchSchedulingIntent,
-  embeddedOutsourceSuggestionIntent,
-  embeddedPreplanIntent,
   exceptionReportIntent,
   extractMoldNoFromText,
-  extractPartNoFromText,
-  formalSchedulingIntent,
   moldWholeOutsourceIntent,
-  partProcessingStatusIntent,
-  schedulingOrderPartsIntent,
-  schedulingOutsourceModalIntent,
-  schedulingRouteAdjustmentModalIntent,
 } from "@/modules/scheduling/conversationIntent";
+import {
+  conversationInputRouteRegistry,
+  type ConversationInputRouteMessage,
+  type ConversationInputRouteStage,
+} from "@/modules/platform/conversation/inputRouteRegistry";
 
-type InputRouterMessage = {
-  role?: string;
-  content?: unknown;
-  meta?: unknown;
-  interaction?: {
-    actionType?: unknown;
-  };
-};
+ensureDefaultConversationInputRoutesRegistered();
 
 type SchedulingWriteActionType =
   | "scheduling.batch_schedule.confirm"
   | "scheduling.formal_schedule.confirm";
 
-type SchedulingView = NonNullable<ReturnType<typeof schedulingViewIntent>>;
+type SchedulingView = "gantt" | "machine_schedule" | "urgent_order";
 type WorkOrderRoute =
   | { kind: "work_order_direct"; content: string }
   | { kind: "work_order_preview"; content: string };
@@ -68,7 +53,7 @@ export type SessionConversationInputContext = {
   schedulingInlineToolsEnabled: boolean;
   procurementExceptionReportEnabled: boolean;
   outsourceConversationEnabled: boolean;
-  messages: InputRouterMessage[];
+  messages: ConversationInputRouteMessage[];
   pendingMoldOutsourcePrompt: boolean;
   pendingPartProcessingPartNo: string | null;
 };
@@ -88,7 +73,7 @@ export type SessionConversationPendingLaunchRoute =
 type PendingMoldWholeOutsourceContext = {
   attachmentsCount: number;
   schedulingInlineToolsEnabled: boolean;
-  messages: InputRouterMessage[];
+  messages: ConversationInputRouteMessage[];
   pendingMoldOutsourcePrompt: boolean;
   requireBareContent?: boolean;
 };
@@ -117,18 +102,10 @@ export function resolveSessionConversationWorkOrderRoute(
   messageContent: string,
   workOrderGenerationEnabled: boolean,
 ): WorkOrderRoute | null {
-  if (!workOrderGenerationEnabled) {
-    return null;
-  }
   const content = messageContent.trim();
-  const mode = workOrderGenerationIntentMode(content);
-  if (mode === "direct") {
-    return { kind: "work_order_direct", content };
-  }
-  if (mode === "preview") {
-    return { kind: "work_order_preview", content };
-  }
-  return null;
+  return resolveRegisteredInputRoute("submit", content, {
+    workOrderGenerationEnabled,
+  }) as WorkOrderRoute | null;
 }
 
 export function resolveSessionConversationSubmitRoute(
@@ -138,7 +115,7 @@ export function resolveSessionConversationSubmitRoute(
     todoOnly: boolean;
     schedulingInlineToolsEnabled: boolean;
     workOrderGenerationEnabled: boolean;
-    messages: InputRouterMessage[];
+    messages: ConversationInputRouteMessage[];
     pendingMoldOutsourcePrompt: boolean;
   },
 ): SessionConversationSubmitRoute {
@@ -159,11 +136,16 @@ export function resolveSessionConversationSubmitRoute(
   if (pendingMoldRoute) {
     return pendingMoldRoute;
   }
-  const workOrderRoute = resolveSessionConversationWorkOrderRoute(
-    content,
-    context.workOrderGenerationEnabled,
+  return (
+    (resolveRegisteredInputRoute("submit", content, {
+      attachmentsCount: context.attachmentsCount,
+      todoOnly: context.todoOnly,
+      schedulingInlineToolsEnabled: context.schedulingInlineToolsEnabled,
+      workOrderGenerationEnabled: context.workOrderGenerationEnabled,
+      messages: context.messages,
+      pendingMoldOutsourcePrompt: context.pendingMoldOutsourcePrompt,
+    }) as SessionConversationSubmitRoute | null) ?? { kind: "prepared_message", content }
   );
-  return workOrderRoute ?? { kind: "prepared_message", content };
 }
 
 export function resolveSessionConversationPendingLaunchRoute(
@@ -174,11 +156,11 @@ export function resolveSessionConversationPendingLaunchRoute(
   if (!content) {
     return { kind: "empty" };
   }
-  const workOrderRoute = resolveSessionConversationWorkOrderRoute(
-    content,
-    context.workOrderGenerationEnabled,
+  return (
+    (resolveRegisteredInputRoute("pendingLaunch", content, {
+      workOrderGenerationEnabled: context.workOrderGenerationEnabled,
+    }) as SessionConversationPendingLaunchRoute | null) ?? { kind: "prepared_message", content }
   );
-  return workOrderRoute ?? { kind: "prepared_message", content };
 }
 
 export function resolveSessionConversationInputRoute(
@@ -204,18 +186,6 @@ export function resolveSessionConversationInputRoute(
     if (pendingMoldRoute) {
       return pendingMoldRoute;
     }
-    if (moldWholeOutsourceIntent(content)) {
-      return { kind: "mold_whole_outsource", content };
-    }
-    if (embeddedOutsourceSuggestionIntent(content)) {
-      return { kind: "embedded_outsource_suggestions", content };
-    }
-    if (schedulingOutsourceModalIntent(content)) {
-      return { kind: "scheduling_outsource_modal", content };
-    }
-    if (schedulingRouteAdjustmentModalIntent(content)) {
-      return { kind: "scheduling_route_adjustment_modal", content };
-    }
   }
 
   if (!hasAttachments && context.procurementExceptionReportEnabled && exceptionReportIntent(content)) {
@@ -228,54 +198,32 @@ export function resolveSessionConversationInputRoute(
     return { kind: "production_exception_report", content };
   }
 
-  const pendingPartNo = context.pendingPartProcessingPartNo;
-  if (!hasAttachments && context.schedulingInlineToolsEnabled && pendingPartNo) {
-    const moldNo = extractMoldNoFromText(content);
-    const partNo = extractPartNoFromText(content, moldNo) ?? pendingPartNo;
-    if (moldNo && partNo) {
-      return {
-        kind: "pending_part_processing",
-        content,
-        query: `查看模具 ${moldNo} 零件 ${partNo} 的加工情况`,
-        partNo,
-      };
-    }
-  }
-
-  if (!hasAttachments && context.schedulingInlineToolsEnabled && schedulingOrderPartsIntent(content)) {
-    return { kind: "scheduling_order_parts", content };
-  }
-  if (!hasAttachments && context.schedulingInlineToolsEnabled && partProcessingStatusIntent(content)) {
-    return { kind: "part_processing_status", content };
-  }
-
-  const schedulingView = hasAttachments || !context.schedulingInlineToolsEnabled ? null : schedulingViewIntent(content);
-  if (schedulingView) {
-    return { kind: "scheduling_view", content, view: schedulingView };
-  }
-
-  if (!hasAttachments && context.schedulingInlineToolsEnabled && formalSchedulingIntent(content)) {
-    const orders = extractSchedulingOrdersFromText(content);
-    if (batchSchedulingIntent(content)) {
-      return {
-        kind: "scheduling_write",
-        content,
-        actionType: "scheduling.batch_schedule.confirm",
-        orders,
-        batchScope: orders.length > 0 ? "explicit_orders" : "pending_orders",
-      };
-    }
-    return {
-      kind: "scheduling_write",
+  return (
+    (resolveRegisteredInputRoute("input", content, context) as SessionConversationInputRoute | null) ?? {
+      kind: "send",
       content,
-      actionType: "scheduling.formal_schedule.confirm",
-      orders,
-    };
-  }
+    }
+  );
+}
 
-  if (!hasAttachments && context.schedulingInlineToolsEnabled && embeddedPreplanIntent(content)) {
-    return { kind: "embedded_preplan", content };
-  }
-
-  return { kind: "send", content };
+function resolveRegisteredInputRoute(
+  stage: ConversationInputRouteStage,
+  content: string,
+  context: Partial<SessionConversationInputContext> & {
+    workOrderGenerationEnabled?: boolean;
+  },
+) {
+  return conversationInputRouteRegistry.resolve(stage, {
+    content,
+    attachmentsCount: context.attachmentsCount ?? 0,
+    hasAttachments: (context.attachmentsCount ?? 0) > 0,
+    todoOnly: context.todoOnly ?? false,
+    schedulingInlineToolsEnabled: context.schedulingInlineToolsEnabled ?? false,
+    procurementExceptionReportEnabled: context.procurementExceptionReportEnabled ?? false,
+    outsourceConversationEnabled: context.outsourceConversationEnabled ?? false,
+    workOrderGenerationEnabled: context.workOrderGenerationEnabled ?? false,
+    messages: context.messages ?? [],
+    pendingMoldOutsourcePrompt: context.pendingMoldOutsourcePrompt ?? false,
+    pendingPartProcessingPartNo: context.pendingPartProcessingPartNo ?? null,
+  });
 }

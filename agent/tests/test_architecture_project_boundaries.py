@@ -9,6 +9,7 @@ BACKEND_APP = AGENT_ROOT / "backend" / "app"
 FRONTEND_SRC = AGENT_ROOT / "frontend" / "src"
 DEVELOPER_DOCS = PROJECT_ROOT / "docs" / "开发者"
 FRONTEND_REGISTRATION_MODULES = {
+    "conversationInputRoutes",
     "conversationInteractions",
     "roleAttention",
     "sessionCards",
@@ -52,6 +53,7 @@ def test_developer_docs_are_indexed_and_cover_current_targets() -> None:
         "小蓝点预加载",
         "会话顶部卡片 registry",
         "侧边栏会话可见性扩展点",
+        "输入路由 registry",
     ):
         assert marker in (DEVELOPER_DOCS / "README.md").read_text(encoding="utf-8")
     task_workflow_template = (
@@ -67,6 +69,7 @@ def test_developer_docs_are_indexed_and_cover_current_targets() -> None:
     for marker in (
         "session card registry",
         "role attention",
+        "conversation input route registry",
         "采购/设计当前同一维护边界",
         "业务 trace 状态映射",
     ):
@@ -160,6 +163,10 @@ def test_frontend_registration_modules_only_wire_registrars() -> None:
     registration_files = [
         FRONTEND_SRC
         / "modules"
+        / "conversationInputRoutes"
+        / "registerDefaultConversationInputRoutes.ts",
+        FRONTEND_SRC
+        / "modules"
         / "conversationInteractions"
         / "registerDefaultConversationInteractions.ts",
         FRONTEND_SRC / "modules" / "taskCards" / "registerDefaultTaskCards.ts",
@@ -190,6 +197,9 @@ def test_frontend_registration_modules_only_wire_registrars() -> None:
         "procurementConversationInteractionRequest",
         "schedulingConversationInteractionRequest",
         "warehouseSelectionPrompt",
+        "workOrderGenerationIntentMode",
+        "schedulingViewIntent",
+        "conversationInputRouteRegistry",
     ]
 
     for source_file in registration_files:
@@ -242,6 +252,9 @@ def test_frontend_interaction_router_does_not_own_business_action_types() -> Non
     interaction_registry = (
         FRONTEND_SRC / "modules" / "platform" / "conversation" / "interactionRegistry.ts"
     ).read_text(encoding="utf-8")
+    input_route_registry = (
+        FRONTEND_SRC / "modules" / "platform" / "conversation" / "inputRouteRegistry.ts"
+    ).read_text(encoding="utf-8")
 
     business_action_markers = [
         "warehouse.query",
@@ -256,6 +269,7 @@ def test_frontend_interaction_router_does_not_own_business_action_types() -> Non
     for marker in business_action_markers:
         assert marker not in interaction_router
         assert marker not in interaction_registry
+        assert marker not in input_route_registry
 
 
 def test_session_conversation_delegates_interaction_requests_to_domain_modules() -> None:
@@ -333,6 +347,75 @@ def test_session_conversation_interactions_use_domain_registry() -> None:
         "registerWarehouseConversationInteraction",
     ):
         assert marker in defaults
+
+
+def test_session_conversation_input_router_uses_domain_registry() -> None:
+    input_router = (
+        FRONTEND_SRC / "components" / "sessionConversationInputRouter.ts"
+    ).read_text(encoding="utf-8")
+    registry = (
+        FRONTEND_SRC / "modules" / "platform" / "conversation" / "inputRouteRegistry.ts"
+    ).read_text(encoding="utf-8")
+    defaults = (
+        FRONTEND_SRC
+        / "modules"
+        / "conversationInputRoutes"
+        / "registerDefaultConversationInputRoutes.ts"
+    ).read_text(encoding="utf-8")
+    scheduling_routes = (
+        FRONTEND_SRC / "modules" / "scheduling" / "conversationInputRoutes.ts"
+    ).read_text(encoding="utf-8")
+    production_routes = (
+        FRONTEND_SRC
+        / "modules"
+        / "production"
+        / "workOrders"
+        / "conversationInputRoutes.ts"
+    ).read_text(encoding="utf-8")
+
+    for marker in (
+        "embeddedOutsourceSuggestionIntent(",
+        "schedulingOutsourceModalIntent(",
+        "schedulingRouteAdjustmentModalIntent(",
+        "formalSchedulingIntent(",
+        "batchSchedulingIntent(",
+        "partProcessingStatusIntent(",
+        "schedulingOrderPartsIntent(",
+        "embeddedPreplanIntent(",
+        "schedulingViewIntent(",
+        "workOrderGenerationIntentMode(",
+    ):
+        assert marker not in input_router
+    for marker in (
+        "ensureDefaultConversationInputRoutesRegistered();",
+        "conversationInputRouteRegistry.resolve(stage",
+        "type ConversationInputRouteMessage",
+    ):
+        assert marker in input_router
+    for marker in (
+        "class ConversationInputRouteRegistry",
+        "register(",
+        "resolve(",
+    ):
+        assert marker in registry
+    for marker in (
+        "registerProductionWorkOrderInputRoutes",
+        "registerSchedulingConversationInputRoutes",
+    ):
+        assert marker in defaults
+    for marker in (
+        "embeddedOutsourceSuggestionIntent(",
+        "schedulingOutsourceModalIntent(",
+        "schedulingRouteAdjustmentModalIntent(",
+        "formalSchedulingIntent(",
+        "batchSchedulingIntent(",
+        "partProcessingStatusIntent(",
+        "schedulingOrderPartsIntent(",
+        "embeddedPreplanIntent(",
+        "schedulingViewIntent(",
+    ):
+        assert marker in scheduling_routes
+    assert "workOrderGenerationIntentMode(" in production_routes
 
 
 def test_backend_business_modules_do_not_import_services_barrel() -> None:

@@ -107,6 +107,25 @@ def test_session_conversation_input_routing_is_split_to_pure_router() -> None:
         / "workOrders"
         / "workOrderGenerationIntent.ts"
     ).read_text(encoding="utf-8")
+    production_input_routes = (
+        FRONTEND_SRC
+        / "modules"
+        / "production"
+        / "workOrders"
+        / "conversationInputRoutes.ts"
+    ).read_text(encoding="utf-8")
+    scheduling_input_routes = (
+        FRONTEND_SRC / "modules" / "scheduling" / "conversationInputRoutes.ts"
+    ).read_text(encoding="utf-8")
+    input_route_registry = (
+        FRONTEND_SRC / "modules" / "platform" / "conversation" / "inputRouteRegistry.ts"
+    ).read_text(encoding="utf-8")
+    default_input_routes = (
+        FRONTEND_SRC
+        / "modules"
+        / "conversationInputRoutes"
+        / "registerDefaultConversationInputRoutes.ts"
+    ).read_text(encoding="utf-8")
 
     assert "@/components/sessionConversationInputRouter" in session_conversation
     assert "resolveSessionConversationInputRoute(cleanContent" in session_conversation
@@ -136,7 +155,8 @@ def test_session_conversation_input_routing_is_split_to_pure_router() -> None:
         "schedulingViewIntent(",
     ]:
         assert marker not in queue_block
-        assert marker in input_router
+        assert marker not in input_router
+        assert marker in scheduling_input_routes
     submit_block = session_conversation.split("function handleSubmit(", 1)[1].split(
         "function handleAttachClick(",
         1,
@@ -147,11 +167,14 @@ def test_session_conversation_input_routing_is_split_to_pure_router() -> None:
     )[0]
     for marker in [
         "resolvePendingMoldWholeOutsourceFollowup(",
-        "workOrderGenerationIntentMode(",
     ]:
         assert marker not in submit_block
         assert marker not in launch_block
         assert marker in input_router
+    assert "workOrderGenerationIntentMode(" not in submit_block
+    assert "workOrderGenerationIntentMode(" not in launch_block
+    assert "workOrderGenerationIntentMode(" not in input_router
+    assert "workOrderGenerationIntentMode(" in production_input_routes
     for marker in [
         "pending_mold_whole_outsource",
         "procurement_exception_report",
@@ -165,6 +188,11 @@ def test_session_conversation_input_routing_is_split_to_pure_router() -> None:
         assert marker in input_router + typecheck
     assert "export function workOrderGenerationIntentMode(" in work_order_intent
     assert "workOrderGenerationIntentMode(" not in session_conversation
+    assert "ensureDefaultConversationInputRoutesRegistered();" in input_router
+    assert "conversationInputRouteRegistry.resolve(stage" in input_router
+    assert "class ConversationInputRouteRegistry" in input_route_registry
+    assert "registerProductionWorkOrderInputRoutes" in default_input_routes
+    assert "registerSchedulingConversationInputRoutes" in default_input_routes
 
 
 def test_session_conversation_notifications_are_split_to_helper() -> None:
