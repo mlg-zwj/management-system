@@ -688,6 +688,19 @@ def test_sessions_router_delegates_sidebar_projection_to_platform_module() -> No
     sidebar = (BACKEND_APP / "platform" / "sessions" / "sidebar.py").read_text(
         encoding="utf-8"
     )
+    default_registry = (
+        BACKEND_APP
+        / "modules"
+        / "sidebar_visibility"
+        / "register_default_sidebar_visibility.py"
+    ).read_text(encoding="utf-8")
+    procurement_visibility = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "sidebar_visibility.py"
+    ).read_text(encoding="utf-8")
     route_block = sessions_router.split('@router.get("/sidebar-summaries/{role_key}"', 1)[1].split(
         '@router.get("/role-resident/{role_key}"',
         1,
@@ -695,10 +708,12 @@ def test_sessions_router_delegates_sidebar_projection_to_platform_module() -> No
 
     assert "session_sidebar_summaries.resolve_sidebar_session_summaries(" in route_block
     assert "from backend.app.platform.sessions import sidebar as session_sidebar" in sidebar_route
+    assert "ensure_default_sidebar_visibility_extensions_registered()" in sidebar_route
     assert "session_sidebar.sidebar_summary_payload(snapshot)" in sidebar_route
     assert "session_sidebar.sidebar_session_visible_for_role(snapshot, normalized)" in sidebar_route
     assert "session_role_access.can_open_role_resident(" in sidebar_route
     assert "session_role_access.is_supplier_actor(" in sidebar_route
+    assert "backend.app.modules.procurement" not in sidebar_route
     for marker in (
         "def _sidebar_conversation_kind(",
         "def _sidebar_role_key(",
@@ -712,10 +727,21 @@ def test_sessions_router_delegates_sidebar_projection_to_platform_module() -> No
         "def sidebar_conversation_kind(",
         "def sidebar_role_key(",
         "def sidebar_session_visible_for_role(",
+        "def register_sidebar_conversation_kind_resolver(",
+        "def list_sidebar_conversation_kind_resolvers(",
+        "def register_sidebar_session_visibility_extension(",
+        "def list_sidebar_session_visibility_extensions(",
+    ):
+        assert marker in sidebar, marker
+    for marker in (
         "supplier_order_followup",
         "buyer_supplier_order",
     ):
-        assert marker in sidebar, marker
+        assert marker not in sidebar
+        assert marker in procurement_visibility, marker
+    assert "register_procurement_sidebar_session_visibility" in default_registry
+    assert "register_sidebar_conversation_kind_resolver(" in procurement_visibility
+    assert "register_sidebar_session_visibility_extension(" in procurement_visibility
 
 
 def test_sessions_router_delegates_role_queue_entry_to_domain_handler() -> None:

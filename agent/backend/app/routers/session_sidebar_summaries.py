@@ -7,8 +7,13 @@ from typing import Any
 from fastapi import HTTPException
 
 from backend.app.erp_identity import role_resident_profile
+from backend.app.modules.sidebar_visibility import (
+    ensure_default_sidebar_visibility_extensions_registered,
+)
 from backend.app.platform.sessions import role_access as session_role_access
 from backend.app.platform.sessions import sidebar as session_sidebar
+
+ensure_default_sidebar_visibility_extensions_registered()
 
 
 async def resolve_sidebar_session_summaries(

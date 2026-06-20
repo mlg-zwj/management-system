@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from backend.app.erp_identity import role_resident_profile
+
+SidebarConversationKindResolver = Callable[[Mapping[str, Any]], str | None]
+SidebarSessionVisibilityExtension = Callable[[Mapping[str, Any], str], bool]
+
+_sidebar_conversation_kind_resolvers: set[SidebarConversationKindResolver] = set()
+_sidebar_session_visibility_extensions: set[SidebarSessionVisibilityExtension] = set()
 
 
 def sidebar_conversation_kind(state: Mapping[str, Any]) -> str:
     session_kind = str(state.get("sessionKind") or "")
     if session_kind.endswith("_resident"):
         return "todo"
-    if session_kind in {"buyer_supplier_order", "supplier_order_followup", "supplier_order_session"}:
-        return "supplier_order"
+    for resolver in list_sidebar_conversation_kind_resolvers():
+        kind = resolver(state)
+        if kind:
+            return kind
     return "chat"
 
 
@@ -35,21 +43,63 @@ def sidebar_summary_payload(snapshot: Any) -> dict[str, Any]:
     }
 
 
+def register_sidebar_session_visibility_extension(
+    extension: SidebarSessionVisibilityExtension,
+) -> Callable[[], bool]:
+    _sidebar_session_visibility_extensions.add(extension)
+
+    def unregister() -> bool:
+        if extension not in _sidebar_session_visibility_extensions:
+            return False
+        _sidebar_session_visibility_extensions.remove(extension)
+        return True
+
+    return unregister
+
+
+def register_sidebar_conversation_kind_resolver(
+    resolver: SidebarConversationKindResolver,
+) -> Callable[[], bool]:
+    _sidebar_conversation_kind_resolvers.add(resolver)
+
+    def unregister() -> bool:
+        if resolver not in _sidebar_conversation_kind_resolvers:
+            return False
+        _sidebar_conversation_kind_resolvers.remove(resolver)
+        return True
+
+    return unregister
+
+
+def list_sidebar_conversation_kind_resolvers() -> tuple[SidebarConversationKindResolver, ...]:
+    return tuple(_sidebar_conversation_kind_resolvers)
+
+
+def list_sidebar_session_visibility_extensions() -> tuple[SidebarSessionVisibilityExtension, ...]:
+    return tuple(_sidebar_session_visibility_extensions)
+
+
 def sidebar_session_visible_for_role(snapshot: Any, role_key: str) -> bool:
     state = dict(snapshot.state or {})
+    return sidebar_state_visible_for_role(state, role_key)
+
+
+def sidebar_state_visible_for_role(
+    state: Mapping[str, Any],
+    role_key: str,
+    extensions: tuple[SidebarSessionVisibilityExtension, ...] | None = None,
+) -> bool:
     session_kind = str(state.get("sessionKind") or "")
     session_role = sidebar_role_key(state)
     normalized_role = _normalize_role_key(role_key)
     normalized_session_role = _normalize_role_key(session_role or "")
     if normalized_role == "supplier":
-        return session_role == "supplier" or session_kind in {
-            "supplier_resident",
-            "supplier_order_followup",
-            "supplier_order_session",
-        }
-    if normalized_role in {"purchase_user", "purchase_manager"}:
-        return normalized_session_role in {"purchase_user", "purchase_manager"} or session_kind == "buyer_supplier_order"
-    return normalized_session_role == normalized_role or session_kind == f"{normalized_role}_resident"
+        if session_role == "supplier" or session_kind == "supplier_resident":
+            return True
+    elif normalized_session_role == normalized_role or session_kind == f"{normalized_role}_resident":
+        return True
+    active_extensions = extensions if extensions is not None else list_sidebar_session_visibility_extensions()
+    return any(extension(state, normalized_role) for extension in active_extensions)
 
 
 def _first_non_empty_str(source: Mapping[str, Any], *keys: str) -> str | None:
