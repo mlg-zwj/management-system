@@ -4775,6 +4775,13 @@ def test_procurement_external_order_payloads_are_owned_by_adapter() -> None:
         / "adapters"
         / "external_order_supplier_payloads.py"
     ).read_text(encoding="utf-8")
+    trace_adapter = (
+        BACKEND_APP
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "external_order_trace_payloads.py"
+    ).read_text(encoding="utf-8")
     utils_adapter = (
         BACKEND_APP
         / "modules"
@@ -4837,6 +4844,7 @@ def test_procurement_external_order_payloads_are_owned_by_adapter() -> None:
         "external_order_assignment_payloads.external_award_assignment_payload("
         in award_handler
     )
+    assert "external_order_trace_payloads.external_award_trace_event(" in award_handler
     assert (
         "order.payload = external_order_order_payloads.external_award_order_payload("
         in award_handler
@@ -4849,6 +4857,7 @@ def test_procurement_external_order_payloads_are_owned_by_adapter() -> None:
         "def _external_create_order_payload(",
         "def _external_award_order_payload(",
         "def _external_award_assignment_payload(",
+        "def external_award_trace_event(",
         "\"source\": \"erp_candidate\"",
         "采购单接单阶段必须以 ERP 实际下单供应商为准",
     ]:
@@ -4913,6 +4922,15 @@ def test_procurement_external_order_payloads_are_owned_by_adapter() -> None:
         assert marker not in common_handler
         assert marker not in create_handler
         assert marker not in award_handler
+    for marker in [
+        "def external_award_trace_event(",
+        "event_type=\"ProcurementOrderPlaced\"",
+        "status_label=\"已下单\"",
+        "next_action=\"待供应商接单或拒单\"",
+        "visible_roles=[",
+        "unread_roles=[",
+    ]:
+        assert marker in trace_adapter
     for forbidden in [
         "AsyncSession",
         "select(",
@@ -4925,6 +4943,7 @@ def test_procurement_external_order_payloads_are_owned_by_adapter() -> None:
         assert forbidden not in order_adapter
         assert forbidden not in assignment_adapter
         assert forbidden not in supplier_adapter
+        assert forbidden not in trace_adapter
         assert forbidden not in utils_adapter
 
 

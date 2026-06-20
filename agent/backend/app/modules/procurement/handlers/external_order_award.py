@@ -18,6 +18,7 @@ from backend.app.modules.procurement.adapters import (
     external_order_assignment_payloads,
     external_order_inputs,
     external_order_order_payloads,
+    external_order_trace_payloads,
 )
 from backend.app.modules.procurement.core import award_assignment_state_plan, award_order_state_plan
 from backend.app.modules.procurement.handlers.external_order_projection_common import (
@@ -86,22 +87,24 @@ async def award_external_procurement_order(
         for index, supplier in enumerate(suppliers, start=1):
             assignment = assignments_by_supplier_id.get(supplier.id)
             state_plan = award_assignment_state_plan(priority_index=index, now=now)
-            assignment_payload = external_order_assignment_payloads.external_award_assignment_payload(
-                order=order,
-                supplier=supplier,
-                raw_supplier=(
-                    normalized.suppliers[index - 1]
-                    if index - 1 < len(normalized.suppliers)
-                    else {}
-                ),
-                details=details,
-                candidate_suppliers=candidate_suppliers,
-                deadline_at=state_plan.deadline_at,
-                priority_index=index,
-                delivery_date=deps.delivery_text_from_mapping(payload),
-                award_payload=payload,
-                erp_award_identity=erp_award_identity,
-                assignment_payload_builder=deps.external_assignment_payload,
+            assignment_payload = (
+                external_order_assignment_payloads.external_award_assignment_payload(
+                    order=order,
+                    supplier=supplier,
+                    raw_supplier=(
+                        normalized.suppliers[index - 1]
+                        if index - 1 < len(normalized.suppliers)
+                        else {}
+                    ),
+                    details=details,
+                    candidate_suppliers=candidate_suppliers,
+                    deadline_at=state_plan.deadline_at,
+                    priority_index=index,
+                    delivery_date=deps.delivery_text_from_mapping(payload),
+                    award_payload=payload,
+                    erp_award_identity=erp_award_identity,
+                    assignment_payload_builder=deps.external_assignment_payload,
+                )
             )
             if assignment is None:
                 assignment = ProcurementOrderSupplier(
@@ -144,6 +147,9 @@ async def award_external_procurement_order(
             candidate_suppliers=candidate_suppliers,
             timeout_minutes=normalized.timeout_minutes,
             now=now,
+        )
+        session.add(
+            external_order_trace_payloads.external_award_trace_event(order, occurred_at=now)
         )
         await session.commit()
         await session.refresh(order)
