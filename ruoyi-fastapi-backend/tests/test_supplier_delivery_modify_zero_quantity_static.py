@@ -12,11 +12,16 @@ class SupplierDeliveryModifyZeroQuantityStaticTestCase(unittest.TestCase):
         service = (BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_modify_service.py').read_text(
             encoding='utf-8'
         )
+        snapshot_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_modify_snapshot_service.py'
+        ).read_text(encoding='utf-8')
         page = (FRONTEND_ROOT / 'src' / 'views' / 'warehouse' / 'inbound' / 'index.vue').read_text(encoding='utf-8')
 
-        self.assertIn("if float(item.delivery_qty or 0) < 0:", service)
-        self.assertIn("raise ValueError('修改后发货数量不能小于 0')", service)
+        self.assertIn('PurchaseSupplierDeliveryModifySnapshotService.validate_delivery_modify_payload', service)
+        self.assertIn("if float(item.delivery_qty or 0) < 0:", snapshot_service)
+        self.assertIn("raise ValueError('修改后发货数量不能小于 0')", snapshot_service)
         self.assertNotIn("raise ValueError('修改后发货数量必须大于 0')", service)
+        self.assertNotIn("raise ValueError('修改后发货数量必须大于 0')", snapshot_service)
 
         self.assertIn('Number(item.deliveryQty || 0) < 0', page)
         self.assertIn('修改后数量不能小于 0', page)

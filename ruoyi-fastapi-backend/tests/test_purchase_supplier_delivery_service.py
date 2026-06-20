@@ -69,6 +69,9 @@ from module_admin.entity.vo.purchase_supplier_delivery_vo import (
 )
 from module_admin.service.purchase_supplier_delivery_create_service import PurchaseSupplierDeliveryCreateService
 from module_admin.service.purchase_supplier_delivery_modify_service import PurchaseSupplierDeliveryModifyService
+from module_admin.service.purchase_supplier_delivery_modify_snapshot_service import (
+    PurchaseSupplierDeliveryModifySnapshotService,
+)
 from module_admin.service.purchase_supplier_delivery_quantity_service import PurchaseSupplierDeliveryQuantityService
 from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
 
@@ -311,6 +314,9 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
         modify_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_modify_service.py'
         ).read_text(encoding='utf-8')
+        modify_snapshot_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_modify_snapshot_service.py'
+        ).read_text(encoding='utf-8')
 
         for marker in [
             'class PurchaseSupplierDeliveryModifyService:',
@@ -322,8 +328,24 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
             'async def reject_delivery_modify_request_services',
             'async def update_delivery_services',
             'async def validate_delivery_modify_payload',
+            'PurchaseSupplierDeliveryModifySnapshotService.validate_delivery_modify_payload',
         ]:
             self.assertIn(marker, modify_service)
+
+        for marker in [
+            'class PurchaseSupplierDeliveryModifySnapshotService:',
+            'def serialize_delivery_snapshot',
+            'def resolve_delivery_change_type',
+            'def loads_modify_payload',
+            'def parse_snapshot_datetime',
+            'async def get_delivery_modify_preview_services',
+            'def build_after_snapshot',
+            'async def validate_delivery_modify_payload',
+            'async def get_direct_occupied_qty',
+            'def build_modify_exception_remark',
+            "if float(item.delivery_qty or 0) < 0:",
+        ]:
+            self.assertIn(marker, modify_snapshot_service)
 
         for marker in [
             'PurchaseSupplierDeliveryModifyService.update_delivery_services',
@@ -341,6 +363,12 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
         ]:
             self.assertNotIn(marker, delivery_service)
             self.assertIn(marker.replace('def _', 'def ').replace('_validate', 'validate').replace('_build', 'build'), modify_service)
+
+    def test_delivery_modify_snapshot_loads_payload_safely(self):
+        self.assertEqual(PurchaseSupplierDeliveryModifySnapshotService.loads_modify_payload(None), {})
+        self.assertEqual(PurchaseSupplierDeliveryModifySnapshotService.loads_modify_payload('not-json'), {})
+        self.assertEqual(PurchaseSupplierDeliveryModifySnapshotService.loads_modify_payload('[1, 2]'), {})
+        self.assertEqual(PurchaseSupplierDeliveryModifySnapshotService.loads_modify_payload('{"a": 1}'), {'a': 1})
 
     def test_delivery_query_logic_is_owned_by_query_service(self):
         delivery_service = (
@@ -453,7 +481,7 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
         with patch(
-            'module_admin.service.purchase_supplier_delivery_modify_service.PurchaseSupplierDeliveryQuantityService.get_delivered_quantity',
+            'module_admin.service.purchase_supplier_delivery_modify_snapshot_service.PurchaseSupplierDeliveryQuantityService.get_delivered_quantity',
             AsyncMock(return_value=0),
         ):
             _, after_snapshot = await PurchaseSupplierDeliveryModifyService.validate_delivery_modify_payload(
