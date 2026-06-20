@@ -73,6 +73,7 @@ from module_admin.service.purchase_supplier_delivery_modify_snapshot_service imp
     PurchaseSupplierDeliveryModifySnapshotService,
 )
 from module_admin.service.purchase_supplier_delivery_quantity_service import PurchaseSupplierDeliveryQuantityService
+from module_admin.service.purchase_supplier_delivery_read_facade_service import PurchaseSupplierDeliveryReadFacadeService
 from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
 
 
@@ -88,15 +89,94 @@ class _MappingResult:
 
 
 class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_delivery_read_facade_owns_read_wrappers(self):
+        delivery_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_service.py'
+        ).read_text(encoding='utf-8')
+        read_facade_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_read_facade_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('class PurchaseSupplierDeliveryReadFacadeService:', read_facade_service)
+        for marker in [
+            'async def get_supplier_available_delivery_plan_services',
+            'async def get_supplier_available_delivery_destination_services',
+            'async def get_supplier_available_delivery_detail_services',
+            'async def get_supplier_order_list_services',
+            'async def get_supplier_order_detail_services',
+            'async def get_delivery_list_services',
+            'async def get_delivery_detail_services',
+            'async def get_supplier_delivery_detail_services',
+            'async def get_supplier_inbound_list_services',
+        ]:
+            self.assertIn(marker, read_facade_service)
+
+        for marker in [
+            'PurchaseSupplierDeliveryReadFacadeService.get_supplier_available_delivery_plan_services',
+            'PurchaseSupplierDeliveryReadFacadeService.get_supplier_available_delivery_destination_services',
+            'PurchaseSupplierDeliveryReadFacadeService.get_supplier_available_delivery_detail_services',
+            'PurchaseSupplierDeliveryReadFacadeService.get_supplier_order_list_services',
+            'PurchaseSupplierDeliveryReadFacadeService.get_supplier_order_detail_services',
+            'PurchaseSupplierDeliveryReadFacadeService.get_delivery_list_services',
+            'PurchaseSupplierDeliveryReadFacadeService.get_delivery_detail_services',
+            'PurchaseSupplierDeliveryReadFacadeService.get_supplier_delivery_detail_services',
+            'PurchaseSupplierDeliveryReadFacadeService.get_supplier_inbound_list_services',
+        ]:
+            self.assertIn(marker, delivery_service)
+
+        for marker in [
+            'async def accept_supplier_order_services',
+            'async def reject_supplier_order_services',
+            'async def update_supplier_progress_services',
+            'async def add_delivery_services',
+            'async def cancel_delivery_services',
+            'async def delete_delivery_services',
+            'async def action_delivery_exception_services',
+            'async def update_delivery_services',
+            'async def create_inbound_from_delivery_services',
+            'async def sync_delivery_tracking',
+        ]:
+            self.assertNotIn(marker, read_facade_service)
+
+    async def test_main_facade_delegates_delivery_list_to_read_facade_with_stable_delivery_service(self):
+        db = object()
+        query = types.SimpleNamespace()
+
+        with patch.object(
+            PurchaseSupplierDeliveryReadFacadeService,
+            'get_delivery_list_services',
+            AsyncMock(return_value=['ok']),
+        ) as get_delivery_list:
+            result = await PurchaseSupplierDeliveryService.get_delivery_list_services(
+                db,
+                query,
+                True,
+            )
+
+        self.assertEqual(result, ['ok'])
+        get_delivery_list.assert_awaited_once()
+        self.assertEqual(get_delivery_list.await_args.args, (db, query, True))
+        self.assertIs(get_delivery_list.await_args.kwargs['delivery_service'], PurchaseSupplierDeliveryService)
+
     def test_available_delivery_query_logic_is_owned_by_availability_service(self):
         delivery_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_service.py'
+        ).read_text(encoding='utf-8')
+        read_facade_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_read_facade_service.py'
         ).read_text(encoding='utf-8')
         availability_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_availability_service.py'
         ).read_text(encoding='utf-8')
 
-        self.assertIn('PurchaseSupplierDeliveryAvailabilityService.get_supplier_available_delivery_detail_services', delivery_service)
+        self.assertIn(
+            'PurchaseSupplierDeliveryReadFacadeService.get_supplier_available_delivery_detail_services',
+            delivery_service,
+        )
+        self.assertIn(
+            'PurchaseSupplierDeliveryAvailabilityService.get_supplier_available_delivery_detail_services',
+            read_facade_service,
+        )
         for marker in [
             'class PurchaseSupplierDeliveryAvailabilityService:',
             'async def get_supplier_available_delivery_destination_services',
@@ -148,18 +228,27 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
         delivery_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_service.py'
         ).read_text(encoding='utf-8')
+        read_facade_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_read_facade_service.py'
+        ).read_text(encoding='utf-8')
         order_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_order_service.py'
         ).read_text(encoding='utf-8')
 
         for marker in [
-            'PurchaseSupplierDeliveryOrderService.get_supplier_order_list_services',
-            'PurchaseSupplierDeliveryOrderService.get_supplier_order_detail_services',
+            'PurchaseSupplierDeliveryReadFacadeService.get_supplier_order_list_services',
+            'PurchaseSupplierDeliveryReadFacadeService.get_supplier_order_detail_services',
             'PurchaseSupplierDeliveryOrderService.accept_supplier_order_services',
             'PurchaseSupplierDeliveryOrderService.reject_supplier_order_services',
             'PurchaseSupplierDeliveryOrderService.update_supplier_progress_services',
         ]:
             self.assertIn(marker, delivery_service)
+
+        for marker in [
+            'PurchaseSupplierDeliveryOrderService.get_supplier_order_list_services',
+            'PurchaseSupplierDeliveryOrderService.get_supplier_order_detail_services',
+        ]:
+            self.assertIn(marker, read_facade_service)
 
         for marker in [
             'class PurchaseSupplierDeliveryOrderService:',
@@ -374,9 +463,20 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
         delivery_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_service.py'
         ).read_text(encoding='utf-8')
+        read_facade_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_read_facade_service.py'
+        ).read_text(encoding='utf-8')
         query_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_query_service.py'
         ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSupplierDeliveryReadFacadeService.get_delivery_list_services',
+            'PurchaseSupplierDeliveryReadFacadeService.get_delivery_detail_services',
+            'PurchaseSupplierDeliveryReadFacadeService.get_supplier_delivery_detail_services',
+            'PurchaseSupplierDeliveryReadFacadeService.get_supplier_inbound_list_services',
+        ]:
+            self.assertIn(marker, delivery_service)
 
         for marker in [
             'PurchaseSupplierDeliveryQueryService.get_delivery_list_services',
@@ -384,7 +484,7 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
             'PurchaseSupplierDeliveryQueryService.get_supplier_delivery_detail_services',
             'PurchaseSupplierDeliveryQueryService.get_supplier_inbound_list_services',
         ]:
-            self.assertIn(marker, delivery_service)
+            self.assertIn(marker, read_facade_service)
 
         for marker in [
             'class PurchaseSupplierDeliveryQueryService:',

@@ -55,6 +55,7 @@ from module_admin.service.purchase_supplier_delivery_notice_service import Purch
 from module_admin.service.purchase_supplier_delivery_order_service import PurchaseSupplierDeliveryOrderService
 from module_admin.service.purchase_supplier_delivery_quantity_service import PurchaseSupplierDeliveryQuantityService
 from module_admin.service.purchase_supplier_delivery_query_service import PurchaseSupplierDeliveryQueryService
+from module_admin.service.purchase_supplier_delivery_read_facade_service import PurchaseSupplierDeliveryReadFacadeService
 from module_admin.service.purchase_supplier_delivery_tracking_service import PurchaseSupplierDeliveryTrackingService
 
 
@@ -85,10 +86,11 @@ class PurchaseSupplierDeliveryService:
 
     @classmethod
     async def get_supplier_available_delivery_plan_services(cls, db, partner_id: int, query):
-        return await PurchaseSupplierDeliveryAvailabilityService.get_supplier_available_delivery_plan_services(
+        return await PurchaseSupplierDeliveryReadFacadeService.get_supplier_available_delivery_plan_services(
             db,
             partner_id,
             query,
+            delivery_service=cls,
         )
 
     @classmethod
@@ -240,7 +242,7 @@ class PurchaseSupplierDeliveryService:
     async def get_supplier_order_list_services(
         cls, db: AsyncSession, query_object: PurchaseOrderPageQueryModel, partner_id: int, is_page: bool = False
     ) -> PageModel:
-        return await PurchaseSupplierDeliveryOrderService.get_supplier_order_list_services(
+        return await PurchaseSupplierDeliveryReadFacadeService.get_supplier_order_list_services(
             db,
             query_object,
             partner_id,
@@ -250,7 +252,7 @@ class PurchaseSupplierDeliveryService:
 
     @classmethod
     async def get_supplier_order_detail_services(cls, db: AsyncSession, order_id: int, partner_id: int) -> dict:
-        return await PurchaseSupplierDeliveryOrderService.get_supplier_order_detail_services(
+        return await PurchaseSupplierDeliveryReadFacadeService.get_supplier_order_detail_services(
             db,
             order_id,
             partner_id,
@@ -301,7 +303,7 @@ class PurchaseSupplierDeliveryService:
         partner_id: int,
         query: SupplierDeliveryAvailableDetailQueryModel,
     ) -> list[dict]:
-        return await PurchaseSupplierDeliveryAvailabilityService.get_supplier_available_delivery_destination_services(
+        return await PurchaseSupplierDeliveryReadFacadeService.get_supplier_available_delivery_destination_services(
             db,
             partner_id,
             query,
@@ -315,7 +317,7 @@ class PurchaseSupplierDeliveryService:
         partner_id: int,
         query: SupplierDeliveryAvailableDetailQueryModel,
     ) -> list[dict]:
-        return await PurchaseSupplierDeliveryAvailabilityService.get_supplier_available_delivery_detail_services(
+        return await PurchaseSupplierDeliveryReadFacadeService.get_supplier_available_delivery_detail_services(
             db,
             partner_id,
             query,
@@ -517,7 +519,7 @@ class PurchaseSupplierDeliveryService:
         query_object: PurchaseSupplierDeliveryPageQueryModel,
         is_page: bool = False,
     ) -> PageModel | list[PurchaseSupplierDeliveryModel]:
-        return await PurchaseSupplierDeliveryQueryService.get_delivery_list_services(
+        return await PurchaseSupplierDeliveryReadFacadeService.get_delivery_list_services(
             db,
             query_object,
             is_page,
@@ -531,7 +533,7 @@ class PurchaseSupplierDeliveryService:
         delivery_id: int,
         partner_id: int | None = None,
     ) -> PurchaseSupplierDelivery | None:
-        return await PurchaseSupplierDeliveryQueryService.get_delivery_detail_services(
+        return await PurchaseSupplierDeliveryReadFacadeService.get_delivery_detail_services(
             db,
             delivery_id,
             partner_id,
@@ -572,7 +574,7 @@ class PurchaseSupplierDeliveryService:
     async def get_supplier_delivery_detail_services(
         cls, db: AsyncSession, delivery_id: int, partner_id: int
     ) -> PurchaseSupplierDelivery | None:
-        return await PurchaseSupplierDeliveryQueryService.get_supplier_delivery_detail_services(
+        return await PurchaseSupplierDeliveryReadFacadeService.get_supplier_delivery_detail_services(
             db,
             delivery_id,
             partner_id,
@@ -796,7 +798,7 @@ class PurchaseSupplierDeliveryService:
     async def get_supplier_inbound_list_services(
         cls, db: AsyncSession, query_object: MaterialInboundPageQueryModel, partner_id: int, is_page: bool = False
     ) -> PageModel:
-        return await PurchaseSupplierDeliveryQueryService.get_supplier_inbound_list_services(
+        return await PurchaseSupplierDeliveryReadFacadeService.get_supplier_inbound_list_services(
             db,
             query_object,
             partner_id,
