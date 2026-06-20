@@ -3,8 +3,14 @@
 import { Activity, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { listProcurementTraces, type ProcurementTrace } from "@/lib/api";
-import { isProcurementTraceRole, normalizeProcurementTraceRoleKey } from "./access";
+import {
+  listProcurementTraces,
+  markProcurementTracesRead,
+  type ProcurementTrace,
+} from "@/lib/api";
+import { notifyRoleAttentionChanged } from "@/platform/roleAttention";
+
+import { normalizeProcurementTraceRoleKey } from "./access";
 
 export function ProcurementTraceCard({
   enabled,
@@ -18,6 +24,28 @@ export function ProcurementTraceCard({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
+  const markLoadedTracesRead = useCallback(
+    async (rows: ProcurementTrace[]) => {
+      if (!normalizedRoleKey || !hasUnreadTrace(rows)) {
+        return;
+      }
+      try {
+        const receipt = await markProcurementTracesRead({ role_key: normalizedRoleKey });
+        if (receipt.cleared_count <= 0) {
+          return;
+        }
+        setTraces((current) => clearTraceUnreadForRole(current, normalizedRoleKey));
+        notifyRoleAttentionChanged({
+          roleKey: normalizedRoleKey,
+          sourceId: "procurement_trace",
+        });
+      } catch {
+        // 已读同步失败不影响流程追踪查看，下一次刷新会重试。
+      }
+    },
+    [normalizedRoleKey],
+  );
+
   const refresh = useCallback(async () => {
     if (!enabled) {
       return;
@@ -30,13 +58,14 @@ export function ProcurementTraceCard({
         limit: 6,
       });
       setTraces(rows);
+      void markLoadedTracesRead(rows);
     } catch (err) {
       setError(err instanceof Error ? err.message : "流程追踪加载失败");
       setTraces([]);
     } finally {
       setLoading(false);
     }
-  }, [enabled, normalizedRoleKey]);
+  }, [enabled, markLoadedTracesRead, normalizedRoleKey]);
 
   useEffect(() => {
     void refresh();
@@ -115,6 +144,23 @@ function traceSummary(traces: ProcurementTrace[], loading: boolean, error: strin
   const unread = traces.reduce((sum, item) => sum + Math.max(item.unread_count || 0, 0), 0);
   if (unread > 0) return `${unread} 条相关新事件`;
   return traces.length > 0 ? `${traces.length} 条流程` : "按模号、申请号、订单号关联";
+}
+
+function hasUnreadTrace(traces: ProcurementTrace[]) {
+  return traces.some((trace) => Math.max(trace.unread_count || 0, 0) > 0);
+}
+
+function clearTraceUnreadForRole(traces: ProcurementTrace[], roleKey: string) {
+  return traces.map((trace) => ({
+    ...trace,
+    unread_count: 0,
+    events: trace.events.map((event) => ({
+      ...event,
+      unread_roles: event.unread_roles.filter(
+        (item) => normalizeProcurementTraceRoleKey(item) !== roleKey,
+      ),
+    })),
+  }));
 }
 
 function identifierText(label: string, value: string | null | undefined) {

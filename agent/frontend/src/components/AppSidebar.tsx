@@ -41,7 +41,11 @@ import {
 import { ensureDefaultRoleAttentionProvidersRegistered } from "@/modules/roleAttention/registerDefaultRoleAttentionProviders";
 import { isSessionWithinRetention } from "@/lib/settingsBehavior";
 import { isPurchaseWorkbenchRole } from "@/modules/procurement/workbench/access";
-import { loadRoleAttentionSummary } from "@/platform/roleAttention";
+import {
+  ROLE_ATTENTION_REFRESH_EVENT,
+  loadRoleAttentionSummary,
+  type RoleAttentionRefreshDetail,
+} from "@/platform/roleAttention";
 import { useSessionStore } from "@/stores/session";
 
 ensureDefaultRoleAttentionProvidersRegistered();
@@ -235,6 +239,7 @@ export function AppSidebar() {
   const [deleteSessionError, setDeleteSessionError] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [roleAttentionCount, setRoleAttentionCount] = useState(0);
+  const [roleAttentionRefreshVersion, setRoleAttentionRefreshVersion] = useState(0);
   const roleResidentKey = useMemo(
     () => readRoleResidentKeyFromSearchParams(searchParams),
     [searchParams],
@@ -368,7 +373,27 @@ export function AppSidebar() {
     return () => {
       cancelled = true;
     };
-  }, [hydrated, queueRefreshKey, roleResidentKey]);
+  }, [hydrated, queueRefreshKey, roleAttentionRefreshVersion, roleResidentKey]);
+
+  useEffect(() => {
+    if (!hydrated) {
+      return;
+    }
+
+    function refreshRoleAttention(event: Event) {
+      const detail = (event as CustomEvent<RoleAttentionRefreshDetail>).detail;
+      const targetRole = String(detail?.roleKey || "").trim().toLowerCase();
+      if (targetRole && targetRole !== roleResidentKey) {
+        return;
+      }
+      setRoleAttentionRefreshVersion((version) => version + 1);
+    }
+
+    window.addEventListener(ROLE_ATTENTION_REFRESH_EVENT, refreshRoleAttention);
+    return () => {
+      window.removeEventListener(ROLE_ATTENTION_REFRESH_EVENT, refreshRoleAttention);
+    };
+  }, [hydrated, roleResidentKey]);
 
   useEffect(() => {
     function syncRecentLimit() {

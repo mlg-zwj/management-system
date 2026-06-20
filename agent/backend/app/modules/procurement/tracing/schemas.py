@@ -81,3 +81,10 @@ class ProcurementTraceSummaryRead(BaseModel):
     trace_count: int
     unread_count: int
     latest_occurred_at: datetime | None = None
+
+
+class ProcurementTraceReadReceipt(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role_key: str | None = None
+    cleared_count: int

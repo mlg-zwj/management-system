@@ -761,6 +761,11 @@ export type ProcurementTraceSummary = {
   latest_occurred_at: string | null;
 };
 
+export type ProcurementTraceReadReceipt = {
+  role_key?: string | null;
+  cleared_count: number;
+};
+
 export type ProcurementTraceListOptions = {
   q?: string | null;
   role_key?: string | null;
@@ -2931,6 +2936,14 @@ export async function getProcurementTraceSummary(
 ): Promise<ProcurementTraceSummary> {
   return requestJson<ProcurementTraceSummary>(`/api/procurement/traces/summary${procurementTraceQuery(options)}`, {
     method: "GET",
+  });
+}
+
+export async function markProcurementTracesRead(
+  options: Pick<ProcurementTraceListOptions, "role_key"> = {},
+): Promise<ProcurementTraceReadReceipt> {
+  return requestJson<ProcurementTraceReadReceipt>(`/api/procurement/traces/read${procurementTraceQuery(options)}`, {
+    method: "POST",
   });
 }
 

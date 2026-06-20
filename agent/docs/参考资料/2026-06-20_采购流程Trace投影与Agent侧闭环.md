@@ -52,6 +52,7 @@ ERP 回写失败 / 待重试
 - 事件投影：`agent/backend/app/modules/procurement/handlers/trace_projection.py`
 - API：`GET /api/procurement/traces`
 - 小蓝点轻量汇总 API：`GET /api/procurement/traces/summary`
+- 角色已读清除 API：`POST /api/procurement/traces/read`
 - 前端卡片：`agent/frontend/src/modules/procurement/trace/ProcurementTraceCard.tsx`
 - 前端小蓝点 provider：`agent/frontend/src/modules/procurement/trace/roleAttention.ts`
 
@@ -66,7 +67,7 @@ ERP 回写失败 / 待重试
 5. 给投影映射和角色过滤补最小单元测试。
 6. 前端只消费 trace API，不再从大组件里拼采购内部状态。
 
-如果只是为了小蓝点或侧边栏预加载，新增或调整 role attention provider，并优先读 `/api/procurement/traces/summary`，不要拉完整 trace 列表，也不要把采购 trace 逻辑写回 `AppSidebar.tsx`。
+如果只是为了小蓝点或侧边栏预加载，新增或调整 role attention provider，并优先读 `/api/procurement/traces/summary`，不要拉完整 trace 列表，也不要把采购 trace 逻辑写回 `AppSidebar.tsx`。用户进入流程追踪卡片并成功读取列表后，调用 `/api/procurement/traces/read` 清除当前角色的 `unread_roles`，再触发 role attention 刷新事件。
 
 ## 验收口径
 
@@ -77,3 +78,4 @@ ERP 回写失败 / 待重试
 - 采购事件、供应商事件和 ERP 回写事件可以进入同一 trace。
 - 单个副作用失败不阻断主业务提交。
 - 小蓝点可以从 trace 未读事件预加载。
+- 用户查看流程追踪后，当前角色的小蓝点可以被清除，其他角色的未读不被误清。

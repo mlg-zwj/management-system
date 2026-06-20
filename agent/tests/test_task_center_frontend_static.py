@@ -53,11 +53,16 @@ def test_app_sidebar_uses_role_attention_registry_for_attention_dot() -> None:
     procurement = (
         FRONTEND_ROOT / "modules" / "procurement" / "trace" / "roleAttention.ts"
     ).read_text(encoding="utf-8")
+    events = (FRONTEND_ROOT / "platform" / "roleAttention" / "events.ts").read_text(
+        encoding="utf-8",
+    )
 
     assert "@/platform/roleAttention" in sidebar
     assert "@/modules/roleAttention/registerDefaultRoleAttentionProviders" in sidebar
     assert "loadRoleAttentionSummary({ roleKey: roleResidentKey })" in sidebar
     assert "roleAttentionCount" in sidebar
+    assert "ROLE_ATTENTION_REFRESH_EVENT" in sidebar
+    assert "roleAttentionRefreshVersion" in sidebar
     for marker in (
         "getRoleQueueSummary(",
         "getProcurementTraceSummary(",
@@ -76,6 +81,22 @@ def test_app_sidebar_uses_role_attention_registry_for_attention_dot() -> None:
     assert "registerProcurementTraceRoleAttention" in defaults
     assert "getProcurementTraceSummary" in procurement
     assert "supportsRole: isProcurementTraceRole" in procurement
+    assert "notifyRoleAttentionChanged" in events
+
+
+def test_procurement_trace_card_marks_loaded_traces_read() -> None:
+    card = (
+        FRONTEND_ROOT / "modules" / "procurement" / "trace" / "ProcurementTraceCard.tsx"
+    ).read_text(encoding="utf-8")
+    api = (FRONTEND_ROOT / "lib" / "api.ts").read_text(encoding="utf-8")
+
+    assert "markProcurementTracesRead({ role_key: normalizedRoleKey })" in card
+    assert "notifyRoleAttentionChanged" in card
+    assert "sourceId: \"procurement_trace\"" in card
+    assert "function clearTraceUnreadForRole(" in card
+    assert "export type ProcurementTraceReadReceipt" in api
+    assert "export async function markProcurementTracesRead(" in api
+    assert "`/api/procurement/traces/read" in api
 
 
 def test_session_conversation_uses_shared_role_profile_capabilities() -> None:

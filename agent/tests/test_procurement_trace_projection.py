@@ -14,6 +14,7 @@ from backend.app.modules.procurement.handlers.trace_projection import (
 from backend.app.modules.procurement.tracing.service import (
     ProcurementTraceAccessContext,
     ProcurementTraceService,
+    clear_unread_roles_for_access,
     event_to_read,
     trace_summary_to_read,
     trace_to_read,
@@ -140,6 +141,32 @@ def test_trace_summary_counts_distinct_traces_and_role_unread_events() -> None:
     assert summary.trace_count == 2
     assert summary.unread_count == 2
     assert summary.latest_occurred_at == NOW
+
+
+def test_trace_read_receipt_clears_only_current_role() -> None:
+    row = _trace_row(
+        payload={"requestNo": "PR20260620007"},
+        unread_roles=["design_user", "purchase_user"],
+    )
+    access = ProcurementTraceAccessContext(allowed_role_keys=("designer",))
+
+    changed = clear_unread_roles_for_access(row, access=access, role_key="design_user")
+
+    assert changed is True
+    assert row.unread_roles == ["purchase_user"]
+
+
+def test_trace_read_receipt_rejects_other_role() -> None:
+    row = _trace_row(
+        payload={"requestNo": "PR20260620008"},
+        unread_roles=["design_user", "purchase_user"],
+    )
+    access = ProcurementTraceAccessContext(allowed_role_keys=("designer",))
+
+    changed = clear_unread_roles_for_access(row, access=access, role_key="purchase_user")
+
+    assert changed is False
+    assert row.unread_roles == ["design_user", "purchase_user"]
 
 
 def _trace_row(
