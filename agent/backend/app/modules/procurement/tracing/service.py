@@ -408,15 +408,26 @@ def _normalize_roles(values: list[str] | tuple[str, ...]) -> list[str]:
 
 def _normalize_role_key(value: str | None) -> str:
     role = str(value or "").strip().lower()
-    if role in {"designer", "design_staff", "entrust_design_user"}:
+    if role in {"designer", "design_staff", "entrust_designer", "entrust_design_user"}:
         return "design_user"
-    if role in {"design_supervisor", "design_approver", "entrust_design_manager"}:
+    if role in {
+        "design_supervisor",
+        "design_approver",
+        "entrust_design_approver",
+        "entrust_design_manager",
+    }:
         return "design_manager"
     if role in {"buyer", "purchase", "purchaser", "purchase_staff"}:
         return "purchase_user"
-    if role in {"purchase_supervisor"}:
+    if role in {"purchase_supervisor", "procurement_manager", "entrust_purchase_manager"}:
         return "purchase_manager"
-    if role in {"vendor"}:
+    if role in {
+        "vendor",
+        "supplier_user",
+        "supplier_manager",
+        "entrust_supplier",
+        "entrust_supplier_user",
+    }:
         return "supplier"
     if role in {"warehouse", "warehouse_staff"}:
         return "warehouse_user"

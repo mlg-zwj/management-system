@@ -219,6 +219,28 @@ def test_supplier_trace_access_sees_only_public_payload_fields() -> None:
     }
 
 
+def test_trace_access_normalizes_erp_role_aliases_for_visibility() -> None:
+    row = _trace_row(
+        payload={"requestNo": "PR20260620014"},
+        visible_roles=["design_user", "purchase_manager", "supplier"],
+    )
+    service = ProcurementTraceService(lambda: None)  # type: ignore[arg-type]
+
+    assert ProcurementTraceAccessContext(allowed_role_keys=("entrust_designer",)).role_keys == (
+        "design_user",
+    )
+    assert ProcurementTraceAccessContext(
+        allowed_role_keys=("entrust_design_approver",)
+    ).role_keys == ("design_manager",)
+    assert ProcurementTraceAccessContext(
+        allowed_role_keys=("entrust_purchase_manager",)
+    ).role_keys == ("purchase_manager",)
+    assert service.can_view(
+        row,
+        ProcurementTraceAccessContext(allowed_role_keys=("supplier_user",)),
+    )
+
+
 def test_trace_summary_counts_distinct_traces_and_role_unread_events() -> None:
     access = ProcurementTraceAccessContext(allowed_role_keys=("design_user",))
     first = _trace_row(
@@ -369,6 +391,13 @@ def test_trace_query_adapter_extracts_query_and_keeps_design_role_scope() -> Non
     assert access.is_admin is False
     assert access.role_keys == ("design_user",)
 
+    supplier_access = trace_access_context_for_role(
+        active_role_key="entrust_supplier_user",
+        actor_role="supplier",
+    )
+    assert supplier_access.is_supplier is True
+    assert supplier_access.role_keys == ("supplier",)
+
 
 def test_trace_query_message_reports_public_flow_status() -> None:
     trace = trace_to_read(
@@ -388,7 +417,9 @@ def test_trace_query_message_reports_public_flow_status() -> None:
     assert "申请 PR20260620009" in message
     assert "设计 DESIGN-TRACE" in message
     assert "供应商已接单" in message
-    assert "供应商生产或备货" in message
+    assert "当前责任：供应商" in message
+    assert "下一步：供应商生产或备货" in message
+    assert "流程链：供应商已接单" in message
 
 
 def test_trace_query_message_guides_design_order_search() -> None:

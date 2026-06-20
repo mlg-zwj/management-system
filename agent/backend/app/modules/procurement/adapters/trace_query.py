@@ -178,10 +178,15 @@ def procurement_trace_query_message(
         role = role_label(getattr(trace, "responsible_role", None))
         next_action = _str_or_none(getattr(trace, "next_action", None))
         blocker = _str_or_none(getattr(trace, "blocker", None))
-        tail = blocker or next_action or f"当前责任角色：{role}"
-        steps = _trace_recent_steps(trace)
-        step_text = f"；最近节点：{steps}" if steps else ""
-        lines.append(f"{index}. {identifiers}：{status}；{tail}{step_text}")
+        details = [f"当前责任：{role}"]
+        if blocker:
+            details.append(f"阻塞点：{blocker}")
+        elif next_action:
+            details.append(f"下一步：{next_action}")
+        steps = _trace_flow_steps(trace)
+        if steps:
+            details.append(f"流程链：{steps}")
+        lines.append(f"{index}. {identifiers}：{status}；{'；'.join(details)}")
     if len(traces) > limit:
         lines.append(
             f"还有 {len(traces) - limit} 条结果，"
@@ -192,15 +197,26 @@ def procurement_trace_query_message(
 
 def normalize_trace_role(value: Any) -> str:
     role = str(value or "").strip().lower()
-    if role in {"designer", "design_staff", "entrust_design_user"}:
+    if role in {"designer", "design_staff", "entrust_designer", "entrust_design_user"}:
         return "design_user"
-    if role in {"design_supervisor", "design_approver", "entrust_design_manager"}:
+    if role in {
+        "design_supervisor",
+        "design_approver",
+        "entrust_design_approver",
+        "entrust_design_manager",
+    }:
         return "design_manager"
     if role in {"buyer", "purchase", "purchaser", "purchase_staff", "entrust_purchaser"}:
         return "purchase_user"
     if role in {"purchase_supervisor", "procurement_manager", "entrust_purchase_manager"}:
         return "purchase_manager"
-    if role in {"vendor", "supplier_user", "supplier_manager", "entrust_supplier"}:
+    if role in {
+        "vendor",
+        "supplier_user",
+        "supplier_manager",
+        "entrust_supplier",
+        "entrust_supplier_user",
+    }:
         return "supplier"
     if role in {"warehouse", "warehouse_staff"}:
         return "warehouse_user"
@@ -227,15 +243,17 @@ def _trace_identifiers(trace: Any) -> str:
     return " / ".join(visible) or _str_or_none(getattr(trace, "trace_key", None)) or "当前流程"
 
 
-def _trace_recent_steps(trace: Any) -> str:
+def _trace_flow_steps(trace: Any) -> str:
     events = getattr(trace, "events", []) or []
     labels: list[str] = []
-    for event in events[-3:]:
+    for event in events:
         label = _str_or_none(getattr(event, "status_label", None))
         if not label and isinstance(event, dict):
             label = _str_or_none(event.get("status_label") or event.get("statusLabel"))
-        if label:
+        if label and (not labels or labels[-1] != label):
             labels.append(label)
+    if len(labels) > 8:
+        labels = [*labels[:2], "...", *labels[-5:]]
     return " -> ".join(labels)
 
 
