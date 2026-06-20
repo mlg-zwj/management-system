@@ -250,6 +250,8 @@ def test_trace_read_receipt_rejects_other_role() -> None:
 def test_trace_query_adapter_extracts_query_and_keeps_design_role_scope() -> None:
     assert should_query_procurement_trace("我这个模号 M250238-P4 采购到哪了")
     assert should_query_procurement_trace("这个设计上传的采购申请现在谁在处理？")
+    assert should_query_procurement_trace("哪个零件已经下单，哪个还在询价？")
+    assert should_query_procurement_trace("供应商发货了吗？有异常吗？")
     assert not should_query_procurement_trace("看一下我的采购订单")
 
     assert (
@@ -274,6 +276,8 @@ def test_trace_query_adapter_extracts_query_and_keeps_design_role_scope() -> Non
         procurement_trace_query_text(content="设计上传 DESIGN-20260620009 现在谁在处理")
         == "DESIGN-20260620009"
     )
+    assert procurement_trace_query_text(content="哪个零件已经下单，哪个还在询价？") == ""
+    assert procurement_trace_query_text(content="PART-001 这个零件还在询价吗？") == "PART-001"
 
     access = trace_access_context_for_role(active_role_key="design_user", actor_role="buyer")
 
