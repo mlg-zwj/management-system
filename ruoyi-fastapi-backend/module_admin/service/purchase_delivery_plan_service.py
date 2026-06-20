@@ -1,5 +1,5 @@
 from datetime import datetime
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,10 +16,8 @@ from module_admin.dao.purchase_order_detail_dao import PurchaseOrderDetailDao
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_delivery_plan_do import (
-    OutsourceDeliveryCompanyConfirm,
     OutsourceDeliveryReceipt,
     PurchaseDeliveryPlan,
-    PurchaseVirtualStockFlow,
 )
 from module_admin.entity.do.purchase_supplier_delivery_do import (
     PurchaseSupplierDelivery,
@@ -31,6 +29,9 @@ from module_admin.entity.vo.purchase_delivery_plan_vo import (
     PurchaseDeliveryPlanSplitModel,
 )
 from module_admin.service.purchase_delivery_plan_availability_service import PurchaseDeliveryPlanAvailabilityService
+from module_admin.service.purchase_delivery_plan_company_confirm_service import (
+    PurchaseDeliveryPlanCompanyConfirmService,
+)
 from common.vo import PageModel
 from utils.common_util import CamelCaseUtil
 
@@ -116,17 +117,11 @@ class PurchaseDeliveryPlanService:
         purchase_in_price: Decimal | int | float | str,
         outsource_out_price: Decimal | int | float | str,
     ) -> dict[str, Decimal]:
-        qty = cls._to_decimal(quantity)
-        purchase_price = cls._to_decimal(purchase_in_price)
-        outsource_price = cls._to_decimal(outsource_out_price)
-        money = Decimal('0.01')
-        purchase_amount = (qty * purchase_price).quantize(money, rounding=ROUND_HALF_UP)
-        outsource_amount = (qty * outsource_price).quantize(money, rounding=ROUND_HALF_UP)
-        return {
-            'purchase_in_amount': purchase_amount,
-            'outsource_out_amount': outsource_amount,
-            'price_diff_amount': outsource_amount - purchase_amount,
-        }
+        return PurchaseDeliveryPlanCompanyConfirmService.calc_company_confirm_amounts(
+            quantity=quantity,
+            purchase_in_price=purchase_in_price,
+            outsource_out_price=outsource_out_price,
+        )
 
     @classmethod
     async def _generate_plan_no(cls, db: AsyncSession) -> str:
@@ -404,92 +399,12 @@ class PurchaseDeliveryPlanService:
         operator_id: int | None,
         operator_name: str | None,
     ) -> None:
-        plan = await PurchaseDeliveryPlanDao.get_by_id(db, int(payload.delivery_plan_id))
-        if not plan:
-            raise ValueError('送货计划不存在')
-        receipt = await OutsourceDeliveryReceiptDao.get_by_id(db, int(payload.receipt_id))
-        if not receipt:
-            raise ValueError('委外收货记录不存在')
-        if int(receipt.delivery_plan_id) != int(plan.id):
-            raise ValueError('委外收货记录与送货计划不匹配')
-        if plan.receive_mode != cls.DIRECT_TO_OUTSOURCE:
-            raise ValueError('Only direct-to-outsource plans can create virtual stock flows')
-        if plan.status != cls.COMPANY_PENDING_CONFIRM:
-            raise ValueError('只有待本公司复核的送货计划允许确认')
-
-        if not payload.create_virtual_flows:
-            raise ValueError('Direct-to-outsource confirmation must create virtual stock flows')
-
-        confirmed_qty = cls._to_decimal(payload.confirmed_quantity)
-        if confirmed_qty <= 0:
-            raise ValueError('本公司确认数量必须大于0')
-        if confirmed_qty > cls._to_decimal(receipt.received_quantity):
-            raise ValueError('本公司确认数量不能超过委外商实收数量')
-
-        existing_confirm = await OutsourceDeliveryCompanyConfirmDao.get_by_plan_receipt(
+        return await PurchaseDeliveryPlanCompanyConfirmService.company_confirm_services(
             db,
-            int(plan.id),
-            int(receipt.id),
+            payload,
+            operator_id,
+            operator_name,
         )
-        if existing_confirm:
-            await cls._ensure_confirm_virtual_flows(
-                db,
-                plan=plan,
-                receipt=receipt,
-                confirm=existing_confirm,
-                operator_id=operator_id,
-                operator_name=operator_name,
-            )
-            await db.commit()
-            return
-
-        amounts = cls.calc_company_confirm_amounts(
-            quantity=confirmed_qty,
-            purchase_in_price=payload.purchase_in_price,
-            outsource_out_price=payload.outsource_out_price,
-        )
-        confirm = OutsourceDeliveryCompanyConfirm(
-            confirm_no=await cls._generate_no(db, OutsourceDeliveryCompanyConfirm, 'confirm_no', 'ODC'),
-            delivery_plan_id=plan.id,
-            receipt_id=receipt.id,
-            confirmed_quantity=confirmed_qty,
-            qualified_quantity=payload.qualified_quantity or confirmed_qty,
-            purchase_in_price=payload.purchase_in_price,
-            purchase_in_amount=amounts['purchase_in_amount'],
-            outsource_out_price=payload.outsource_out_price,
-            outsource_out_amount=amounts['outsource_out_amount'],
-            price_diff_amount=amounts['price_diff_amount'],
-            price_diff_reason=payload.price_diff_reason,
-            confirm_status=cls.COMPANY_CONFIRMED,
-            confirmed_by=operator_id,
-            confirmed_by_name=operator_name,
-            confirmed_time=datetime.now(),
-            remark=payload.remark,
-        )
-        await OutsourceDeliveryCompanyConfirmDao.add(db, confirm)
-
-        inbound_flow, outbound_flow = await cls._ensure_confirm_virtual_flows(
-            db,
-            plan=plan,
-            receipt=receipt,
-            confirm=confirm,
-            operator_id=operator_id,
-            operator_name=operator_name,
-        )
-        confirm.virtual_inbound_flow_id = inbound_flow.id
-        confirm.virtual_outbound_flow_id = outbound_flow.id
-
-        await PurchaseDeliveryPlanDao.edit_plan(
-            db,
-            {
-                'id': plan.id,
-                'confirmed_quantity': confirmed_qty,
-                'status': cls.VIRTUAL_OUTBOUND_CREATED,
-                'updated_by': operator_id,
-                'updated_at': datetime.now(),
-            },
-        )
-        await db.commit()
 
     @classmethod
     async def _ensure_confirm_virtual_flows(
@@ -501,60 +416,15 @@ class PurchaseDeliveryPlanService:
         confirm,
         operator_id: int | None,
         operator_name: str | None,
-    ) -> tuple[PurchaseVirtualStockFlow, PurchaseVirtualStockFlow]:
-        inbound_flow = None
-        outbound_flow = None
-        if getattr(confirm, 'virtual_inbound_flow_id', None) is not None:
-            inbound_flow = (
-                await PurchaseVirtualStockFlowDao.get_by_ids(db, [int(confirm.virtual_inbound_flow_id)])
-            ).get(int(confirm.virtual_inbound_flow_id))
-        if getattr(confirm, 'virtual_outbound_flow_id', None) is not None:
-            outbound_flow = (
-                await PurchaseVirtualStockFlowDao.get_by_ids(db, [int(confirm.virtual_outbound_flow_id)])
-            ).get(int(confirm.virtual_outbound_flow_id))
-        if inbound_flow is None:
-            inbound_flow = await PurchaseVirtualStockFlowDao.get_by_company_confirm_and_type(
-                db,
-                int(confirm.id),
-                cls.VIRTUAL_PURCHASE_INBOUND,
-            )
-        if outbound_flow is None:
-            outbound_flow = await PurchaseVirtualStockFlowDao.get_by_company_confirm_and_type(
-                db,
-                int(confirm.id),
-                cls.VIRTUAL_OUTSOURCE_OUTBOUND,
-            )
-
-        quantity = cls._to_decimal(confirm.confirmed_quantity)
-        if inbound_flow is None:
-            inbound_flow = await cls._create_virtual_flow(
-                db,
-                plan=plan,
-                receipt_id=int(receipt.id),
-                company_confirm_id=int(confirm.id),
-                flow_type=cls.VIRTUAL_PURCHASE_INBOUND,
-                quantity=quantity,
-                unit_price=confirm.purchase_in_price,
-                amount=confirm.purchase_in_amount,
-                source_flow_id=None,
-                operator_id=operator_id,
-                operator_name=operator_name,
-            )
-        if outbound_flow is None:
-            outbound_flow = await cls._create_virtual_flow(
-                db,
-                plan=plan,
-                receipt_id=int(receipt.id),
-                company_confirm_id=int(confirm.id),
-                flow_type=cls.VIRTUAL_OUTSOURCE_OUTBOUND,
-                quantity=quantity,
-                unit_price=confirm.outsource_out_price,
-                amount=confirm.outsource_out_amount,
-                source_flow_id=inbound_flow.id,
-                operator_id=operator_id,
-                operator_name=operator_name,
-            )
-        return inbound_flow, outbound_flow
+    ):
+        return await PurchaseDeliveryPlanCompanyConfirmService.ensure_confirm_virtual_flows(
+            db,
+            plan=plan,
+            receipt=receipt,
+            confirm=confirm,
+            operator_id=operator_id,
+            operator_name=operator_name,
+        )
 
     @classmethod
     async def _create_virtual_flow(
@@ -572,30 +442,16 @@ class PurchaseDeliveryPlanService:
         operator_id: int | None,
         operator_name: str | None,
     ):
-        flow = PurchaseVirtualStockFlow(
-            flow_no=await cls._generate_no(db, PurchaseVirtualStockFlow, 'flow_no', 'VSF'),
-            flow_type=flow_type,
-            delivery_plan_id=plan.id,
+        return await PurchaseDeliveryPlanCompanyConfirmService.create_virtual_flow(
+            db,
+            plan=plan,
             receipt_id=receipt_id,
             company_confirm_id=company_confirm_id,
-            purchase_order_id=plan.purchase_order_id,
-            purchase_order_detail_id=plan.purchase_order_detail_id,
-            supplier_id=plan.supplier_id,
-            supplier_name=plan.supplier_name,
-            processor_id=plan.receiver_partner_id,
-            processor_name=plan.receiver_partner_name,
-            material_id=plan.material_id,
-            material_no=plan.material_no,
-            material_name=plan.material_name,
-            specification=plan.specification,
-            unit=plan.unit,
+            flow_type=flow_type,
             quantity=quantity,
             unit_price=unit_price,
             amount=amount,
             source_flow_id=source_flow_id,
-            status='created',
-            created_by=operator_id,
-            created_by_name=operator_name,
-            created_at=datetime.now(),
+            operator_id=operator_id,
+            operator_name=operator_name,
         )
-        return await PurchaseVirtualStockFlowDao.add(db, flow)
