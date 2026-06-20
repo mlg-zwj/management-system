@@ -188,6 +188,42 @@ class PurchaseOrderServiceTestCase(unittest.TestCase):
             self.assertNotIn(marker, order_service)
             self.assertIn(marker, create_service)
 
+    def test_order_mutation_logic_is_owned_by_mutation_service(self):
+        order_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_service.py'
+        ).read_text(encoding='utf-8')
+        mutation_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_mutation_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseOrderMutationService.validate_detail_rebuild_allowed',
+            'PurchaseOrderMutationService.validate_order_delete_allowed',
+            'PurchaseOrderMutationService.edit_purchase_order_services',
+            'PurchaseOrderMutationService.delete_purchase_order_services',
+        ]:
+            self.assertIn(marker, order_service)
+
+        for marker in [
+            'class PurchaseOrderMutationService:',
+            'async def validate_detail_rebuild_allowed',
+            'async def validate_order_delete_allowed',
+            'async def edit_purchase_order_services',
+            'async def delete_purchase_order_services',
+            "'当前采购订单已被供应商发货单引用，不能重建明细'",
+            "'采购订单已生成直送委外记录，不能删除'",
+        ]:
+            self.assertIn(marker, mutation_service)
+
+        for marker in [
+            "select(func.count())",
+            "'当前采购订单已被供应商发货单引用，不能重建明细'",
+            "'采购订单已生成直送委外记录，不能删除'",
+            "PurchaseOrderDao.delete_purchase_order_dao(db, order_ids)",
+        ]:
+            self.assertNotIn(marker, order_service)
+            self.assertIn(marker, mutation_service)
+
     def test_order_prepare_logic_is_owned_by_prepare_service(self):
         order_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_service.py'
