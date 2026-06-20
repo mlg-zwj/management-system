@@ -24,6 +24,14 @@ function normalizePendingCount(value: number | null | undefined): number {
   return Number.isFinite(value) ? Math.max(Number(value), 0) : 0;
 }
 
+function roleAttentionProviderSupportsRole(provider: RoleAttentionProvider, roleKey: string): boolean {
+  try {
+    return provider.supportsRole?.(roleKey) !== false;
+  } catch {
+    return false;
+  }
+}
+
 export class RoleAttentionRegistry {
   private readonly providers = new Map<string, RoleAttentionProvider>();
 
@@ -55,7 +63,9 @@ export class RoleAttentionRegistry {
     if (!roleKey) {
       return roleAttentionSummary(roleKey, []);
     }
-    const providers = this.list().filter((provider) => provider.supportsRole?.(roleKey) !== false);
+    const providers = this.list().filter((provider) =>
+      roleAttentionProviderSupportsRole(provider, roleKey),
+    );
     const results = await Promise.allSettled(
       providers.map(async (provider) => {
         const source = await provider.load({ roleKey });

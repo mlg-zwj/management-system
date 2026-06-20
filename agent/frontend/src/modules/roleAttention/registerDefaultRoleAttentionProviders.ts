@@ -15,7 +15,11 @@ export function ensureDefaultRoleAttentionProvidersRegistered() {
     return;
   }
   for (const registerProvider of DEFAULT_ROLE_ATTENTION_REGISTRARS) {
-    registerProvider();
+    try {
+      registerProvider();
+    } catch {
+      continue;
+    }
   }
   registered = true;
 }

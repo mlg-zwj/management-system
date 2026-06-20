@@ -143,6 +143,8 @@ def test_app_sidebar_uses_role_attention_registry_for_attention_dot() -> None:
     for marker in (
         "class RoleAttentionRegistry",
         "Promise.allSettled",
+        "function roleAttentionProviderSupportsRole(",
+        "roleAttentionProviderSupportsRole(provider, roleKey)",
         "export function loadRoleAttentionSummary(",
         "normalizeRoleAttentionSourceId(source.id, provider.id)",
         "Role attention provider already registered",
@@ -150,6 +152,8 @@ def test_app_sidebar_uses_role_attention_registry_for_attention_dot() -> None:
         assert marker in registry
     assert "registerRoleQueueAttentionProvider" in defaults
     assert "registerProcurementTraceRoleAttention" in defaults
+    assert "try {" in defaults
+    assert "catch {" in defaults
     assert 'ROLE_QUEUE_ATTENTION_SOURCE_ID = "role_queue"' in role_attention_source_ids
     assert "id: ROLE_QUEUE_ATTENTION_SOURCE_ID" in role_queue_provider
     assert 'PROCUREMENT_TRACE_SOURCE_ID = "procurement_trace"' in procurement_source_ids
