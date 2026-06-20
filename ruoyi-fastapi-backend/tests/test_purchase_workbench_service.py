@@ -305,6 +305,9 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         overview_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_overview_service.py'
         ).read_text(encoding='utf-8')
+        display_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_overview_display_service.py'
+        ).read_text(encoding='utf-8')
 
         for marker in [
             'PurchaseWorkbenchOverviewService.list_mold_overview_rows_services',
@@ -325,15 +328,37 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertIn(marker, overview_service)
 
         for marker in [
+            'class PurchaseWorkbenchOverviewDisplayService:',
+            'OVERVIEW_NODE_TITLES = {',
+            'def _build_overview_node',
+            'def _request_status_label',
+            'def _order_status_label',
+            'def _delivery_status_label',
+            'def _inbound_status_label',
+            'def _build_request_node',
+            'def _build_exception_node',
+            'PurchaseWorkbenchHistoryItemModel(',
+        ]:
+            self.assertIn(marker, display_service)
+
+        for marker in [
             'PurchaseWorkbenchOverviewRowModel(',
             'PurchaseWorkbenchNodeHistoryModel(',
-            'PurchaseWorkbenchHistoryItemModel(',
             "summary=f\"明细 {len(rows)} 条\"",
             "path='/purchase/arrival-confirm'",
             "path='/purchase/supplierDeliveryException'",
         ]:
             self.assertNotIn(marker, workbench_service)
             self.assertIn(marker, overview_service)
+
+        for marker in [
+            'PurchaseWorkbenchHistoryItemModel(',
+            'PurchaseStatusRegistry.label_order_status',
+            "return cls._build_overview_node('exception'",
+        ]:
+            self.assertNotIn(marker, workbench_service)
+            self.assertNotIn(marker, overview_service)
+            self.assertIn(marker, display_service)
 
     def test_workbench_overview_snapshot_logic_is_owned_by_snapshot_service(self):
         workbench_service = (
