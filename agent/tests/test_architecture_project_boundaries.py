@@ -18,6 +18,10 @@ FRONTEND_REGISTRATION_MODULES = {
     "taskCards",
 }
 FRONTEND_NON_BUSINESS_MODULES = {"platform", *FRONTEND_REGISTRATION_MODULES}
+BACKEND_REGISTRATION_FILES = [
+    BACKEND_APP / "modules" / "role_queue" / "register_default_role_queue_providers.py",
+    BACKEND_APP / "modules" / "sidebar_visibility" / "register_default_sidebar_visibility.py",
+]
 
 
 def test_developer_docs_are_indexed_and_cover_current_targets() -> None:
@@ -224,6 +228,40 @@ def test_frontend_registration_modules_only_wire_registrars() -> None:
             ]
             if not match.group("source").startswith("@/modules/"):
                 continue
+            for imported_name in imported_names:
+                assert imported_name.startswith("register"), (
+                    f"{source_file} imports non-registrar {imported_name}"
+                )
+
+
+def test_backend_registration_modules_only_wire_registrars() -> None:
+    named_import_pattern = re.compile(
+        r"from\s+backend\.app\.modules\.[A-Za-z0-9_.]+\s+import\s+\((?P<names>[^)]+)\)"
+        r"|from\s+backend\.app\.modules\.[A-Za-z0-9_.]+\s+import\s+(?P<single>[A-Za-z0-9_,\s]+)"
+    )
+    forbidden_markers = [
+        "RoleQueueProvider(",
+        "RoleQueueLoadContext(",
+        "register_role_queue_provider(",
+        "register_sidebar_conversation_kind_resolver(",
+        "register_sidebar_session_visibility_extension(",
+        "ProcurementTraceService",
+        "get_procurement_trace",
+        "getRoleQueueSummary",
+    ]
+
+    for source_file in BACKEND_REGISTRATION_FILES:
+        content = source_file.read_text(encoding="utf-8")
+        assert "_registered = False" in content
+        for marker in forbidden_markers:
+            assert marker not in content, source_file
+        for match in named_import_pattern.finditer(content):
+            imported_text = match.group("names") or match.group("single") or ""
+            imported_names = [
+                name.strip().split(" as ", 1)[0].strip()
+                for name in imported_text.replace("\n", " ").split(",")
+                if name.strip()
+            ]
             for imported_name in imported_names:
                 assert imported_name.startswith("register"), (
                     f"{source_file} imports non-registrar {imported_name}"
