@@ -6,8 +6,8 @@
 
 | 小组 | 负责范围 | 主要目录 | 不负责 |
 | --- | --- | --- | --- |
-| 平台底座组 | 统一任务、workflow、权限上下文、任务卡注册协议 | `agent/backend/app/platform/`、`agent/frontend/src/platform/` | 具体采购、仓库、审批业务 UI。 |
-| 采购核心组 | 采购订单主流程、拆单、报价、下单、跟单、采购异常兼容 | `agent/backend/app/services/procurement_orders.py`、`agent/backend/app/services/buyer_procurement_tasks.py`、旧采购工作台兼容层 | 大规模前端平台重构、质量/委外任务卡。 |
+| 平台底座组 | 统一任务、workflow、权限上下文、role queue、role attention、session card registry、任务卡注册协议 | `agent/backend/app/platform/`、`agent/frontend/src/platform/`、`agent/frontend/src/modules/taskCards/`、`agent/frontend/src/modules/roleAttention/`、`agent/frontend/src/modules/sessionCards/` | 具体采购、仓库、审批业务 UI。 |
+| 采购核心组 | 采购/设计当前同一维护边界，负责采购订单主流程、设计导入协同、trace 投影、拆单、报价、下单、跟单、采购异常兼容 | `agent/backend/app/modules/procurement/`、`agent/backend/app/services/procurement_orders.py`、`agent/backend/app/services/buyer_procurement_tasks.py`、旧采购工作台兼容层 | 大规模前端平台重构、质量/委外任务卡。 |
 | 供应商模块组 | 报价、接单、拒单、发货、异常反馈任务卡 | `agent/frontend/src/modules/supplier/`，后续 `agent/backend/app/modules/supplier/` | 修改采购主状态机。 |
 | 仓库模块组 | 库存查询、备货、到货、入库确认、缺料提醒 | `agent/frontend/src/modules/warehouse/`，后续 `agent/backend/app/modules/warehouse/` | 修改供应商生命周期状态。 |
 | 审批模块组 | 采购审批、异常审批、转交、驳回、超时提醒 | `agent/frontend/src/modules/approval/`，后续 `agent/backend/app/modules/approval/` | 直接改 ERP 权威审批表。 |
@@ -24,6 +24,8 @@
 ```text
 agent/backend/app/services/procurement_orders.py
 agent/backend/app/services/buyer_procurement_tasks.py
+agent/backend/app/modules/procurement/
+agent/frontend/src/modules/procurement/
 agent/frontend/src/components/SessionConversation.tsx 中采购主链路兼容逻辑
 ```
 
@@ -42,6 +44,7 @@ agent/frontend/src/components/SessionConversation.tsx 中采购主链路兼容�
 - 任务创建、查询、事件和权限过滤。
 - workflow 实例、步骤和步骤流转。
 - task card 注册和通用模板。
+- role queue、role attention、session card registry 和侧边栏可见性扩展点。
 - 跨模块 contract tests。
 
 平台底座不写：
@@ -50,6 +53,7 @@ agent/frontend/src/components/SessionConversation.tsx 中采购主链路兼容�
 - 供应商报价表单。
 - 仓库入库业务规则。
 - 审批意见业务文案。
+- 业务 trace 状态映射和业务未读来源。
 
 ## 4. 业务模块职责
 
@@ -65,6 +69,8 @@ agent/frontend/src/modules/quality/
 ```
 
 模块之间需要协作时，通过统一 task payload、workflow step payload 或后端 API contract，不直接 import 彼此内部组件。
+
+采购与设计在当前阶段默认属于同一个 `modules/procurement` 维护边界。设计导入、采购申请追踪和采购流程 trace 先由采购核心组维护；后续有独立设计 workflow owner 时，再按真实职责拆分。
 
 ## 5. 冲突处理
 

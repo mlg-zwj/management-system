@@ -32,6 +32,9 @@ def test_developer_docs_are_indexed_and_cover_current_targets() -> None:
     roadmap = (DEVELOPER_DOCS / "2026-06-18_最终目标与阶段验收路线.md").read_text(
         encoding="utf-8"
     )
+    ownership = (DEVELOPER_DOCS / "2026-06-18_模块分工与Ownership.md").read_text(
+        encoding="utf-8"
+    )
 
     assert "开发者/README.md" in docs_index
     assert "docs/开发者/" in docs_index
@@ -55,6 +58,13 @@ def test_developer_docs_are_indexed_and_cover_current_targets() -> None:
         "modules/{domain}/session/sidebarVisibility.ts",
     ):
         assert marker in task_workflow_template
+    for marker in (
+        "session card registry",
+        "role attention",
+        "采购/设计当前同一维护边界",
+        "业务 trace 状态映射",
+    ):
+        assert marker in ownership
 
 
 def test_controlled_files_are_declared_in_developer_rules() -> None:
