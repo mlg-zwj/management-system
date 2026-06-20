@@ -67,6 +67,7 @@ from module_admin.entity.vo.purchase_supplier_delivery_vo import (
     PurchaseSupplierDeliveryUpdateModel,
     SupplierOrderConfirmModel,
 )
+from module_admin.service.purchase_supplier_delivery_create_service import PurchaseSupplierDeliveryCreateService
 from module_admin.service.purchase_supplier_delivery_modify_service import PurchaseSupplierDeliveryModifyService
 from module_admin.service.purchase_supplier_delivery_quantity_service import PurchaseSupplierDeliveryQuantityService
 from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
@@ -341,6 +342,40 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(marker, delivery_service)
             self.assertIn(marker.replace('def _', 'def ').replace('_validate', 'validate').replace('_build', 'build'), modify_service)
 
+    def test_delivery_create_logic_is_owned_by_create_service(self):
+        delivery_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_service.py'
+        ).read_text(encoding='utf-8')
+        create_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_create_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSupplierDeliveryCreateService.generate_delivery_no',
+            'PurchaseSupplierDeliveryCreateService.validate_direct_delivery_detail',
+            'PurchaseSupplierDeliveryCreateService.fill_delivery_detail_snapshot',
+            'PurchaseSupplierDeliveryCreateService.add_delivery_services',
+        ]:
+            self.assertIn(marker, delivery_service)
+
+        for marker in [
+            'class PurchaseSupplierDeliveryCreateService:',
+            'async def add_delivery_services',
+            'destination_keys: set[str] = set()',
+            'EntrustMaterialShipment',
+            'PurchaseSupplierDeliveryDetailDao',
+        ]:
+            self.assertIn(marker, create_service)
+
+        for marker in [
+            'destination_keys: set[str] = set()',
+            'update(direct_delivery_model)',
+            "raise ValueError('同一张发货单只能包含同一个送货去向')",
+            'EntrustMaterialShipment',
+        ]:
+            self.assertNotIn(marker, delivery_service)
+            self.assertIn(marker, create_service)
+
     async def test_quantity_service_calculates_remaining_after_supplier_and_direct_occupation(self):
         db = types.SimpleNamespace(
             execute=AsyncMock(
@@ -413,7 +448,7 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first_key, 'direct_to_outsource:external:山东省青岛市即墨区东山前路与富山路交叉口')
 
     async def test_add_delivery_service_rejects_mixed_destinations(self):
-        service_path = BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_service.py'
+        service_path = BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_create_service.py'
         content = service_path.read_text(encoding='utf-8')
 
         self.assertIn('destination_keys: set[str] = set()', content)
