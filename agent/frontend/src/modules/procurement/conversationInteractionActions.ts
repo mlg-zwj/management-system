@@ -3,6 +3,9 @@ import {
   openProcurementApprovalDetail,
   submitProcurementApprovalAction,
 } from "@/lib/api";
+import { conversationInteractionRegistry } from "@/modules/platform/conversation/interactionRegistry";
+
+let registered = false;
 
 export function procurementConversationInteractionRequest(
   actionType: string,
@@ -19,4 +22,16 @@ export function procurementConversationInteractionRequest(
     return submitProcurementApprovalAction(sessionId, values);
   }
   return null;
+}
+
+export function registerProcurementConversationInteraction() {
+  if (registered) {
+    return;
+  }
+  conversationInteractionRegistry.registerRequestResolver(
+    "procurement",
+    ({ actionType, sessionId, values }) =>
+      procurementConversationInteractionRequest(actionType, sessionId, values),
+  );
+  registered = true;
 }

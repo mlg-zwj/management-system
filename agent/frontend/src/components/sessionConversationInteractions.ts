@@ -1,67 +1,21 @@
 import type { ConversationInteractionContext } from "@/modules/platform/conversation/interactionRouter";
+import { ensureDefaultConversationInteractionsRegistered } from "@/modules/conversationInteractions/registerDefaultConversationInteractions";
 import {
-  accountPermissionInteractionValues,
-} from "@/modules/account/permissionInteractionActions";
-import {
-  schedulingInteractionValues,
-  unsupportedSchedulingPreplanSelection,
-} from "@/modules/scheduling/interactionActions";
-import { warehouseSelectionPrompt } from "@/modules/warehouse/conversationInteractionActions";
+  conversationInteractionRegistry,
+  type ConversationLocalActionDeps,
+} from "@/modules/platform/conversation/interactionRegistry";
 
-type SessionConversationInteractionDeps = {
-  sessionId: string;
-  markInteractionSubmitted: (interactionKey: string) => void;
-  appendAssistantMessage: (content: string, title: string) => void;
-  touchSession: (sessionId: string) => void;
-  queuePreparedMessage: (prompt: string) => void;
-  openEmbeddedPreplanModal: (
-    submission: ConversationInteractionContext["submission"],
-    values: Record<string, unknown>,
-  ) => void;
-  handleEmbeddedOutsourceChoice: (values: Record<string, unknown>, interactionKey: string) => void;
-  openSchedulingViewDialog: (values: Record<string, unknown>) => void;
-  executeProductionExceptionReport: (
-    values: Record<string, unknown>,
-    interactionKey: string,
-  ) => void | Promise<void>;
-  executeSupplierOrderExceptionReport: (
-    values: Record<string, unknown>,
-    interactionKey: string,
-  ) => void | Promise<void>;
-  executeMoldWholeOutsource: (
-    values: Record<string, unknown>,
-    interactionKey: string,
-  ) => void | Promise<void>;
-  maybeOpenSchedulingSelectionConfirmation: (
-    submission: ConversationInteractionContext["submission"],
-    values: Record<string, unknown>,
-  ) => boolean;
-};
+ensureDefaultConversationInteractionsRegistered();
 
 export function prepareSessionConversationInteractionValues(context: ConversationInteractionContext) {
-  const { actionType, submission, values } = context;
-  return (
-    accountPermissionInteractionValues(actionType, submission) ??
-    schedulingInteractionValues(actionType, submission, values) ??
-    values
-  );
+  return conversationInteractionRegistry.prepareValues(context);
 }
 
 export function resolveSessionConversationLocalAction(
   context: ConversationInteractionContext,
-  deps: SessionConversationInteractionDeps,
+  deps: ConversationLocalActionDeps,
 ) {
   const { actionType, interactionKey, submission, values } = context;
-  if (actionType === "warehouse.query.select_warehouse") {
-    const prompt = warehouseSelectionPrompt(submission);
-    if (!prompt) {
-      deps.appendAssistantMessage("请选择一个仓库后再查看零件明细。", "仓库查询");
-      return true;
-    }
-    deps.markInteractionSubmitted(interactionKey);
-    deps.queuePreparedMessage(prompt);
-    return true;
-  }
   if (actionType === "embedded.preplan.open") {
     deps.openEmbeddedPreplanModal(submission, values);
     return true;
@@ -95,21 +49,25 @@ export function resolveSessionConversationLocalAction(
     deps.touchSession(deps.sessionId);
     return true;
   }
-  if (unsupportedSchedulingPreplanSelection(actionType, values, submission.value)) {
-    deps.appendAssistantMessage(
-      "这个预排产选择暂不支持直接提交。正式排产需要通过确认卡二次确认。",
-      "排产确认",
-    );
-    deps.markInteractionSubmitted(interactionKey);
-    deps.touchSession(deps.sessionId);
+  if (conversationInteractionRegistry.resolveLocalAction(context, deps)) {
     return true;
   }
   return false;
 }
 
+export function resolveSessionConversationStandardRequest(
+  context: ConversationInteractionContext,
+  sessionId: string,
+) {
+  return conversationInteractionRegistry.resolveRequest({
+    ...context,
+    sessionId,
+  });
+}
+
 export async function handleSessionConversationInteractionRequestSuccess(
   context: ConversationInteractionContext,
-  deps: Pick<SessionConversationInteractionDeps, "sessionId" | "touchSession"> & {
+  deps: Pick<ConversationLocalActionDeps, "sessionId" | "touchSession"> & {
     refreshSessionEventsAfterAction: (title: string) => Promise<void> | void;
   },
 ) {

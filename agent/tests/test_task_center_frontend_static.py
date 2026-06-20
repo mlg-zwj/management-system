@@ -165,6 +165,36 @@ def test_session_conversation_uses_session_card_registry_for_procurement_trace()
     assert "<ProcurementTraceCard enabled roleKey={roleKey} />" in procurement
 
 
+def test_session_conversation_uses_interaction_registry_for_domain_actions() -> None:
+    conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8",
+    )
+    interactions = (
+        FRONTEND_ROOT / "components" / "sessionConversationInteractions.ts"
+    ).read_text(encoding="utf-8")
+    defaults = (
+        FRONTEND_ROOT
+        / "modules"
+        / "conversationInteractions"
+        / "registerDefaultConversationInteractions.ts"
+    ).read_text(encoding="utf-8")
+
+    for marker in (
+        "@/modules/procurement/conversationInteractionActions",
+        "@/modules/account/permissionInteractionActions",
+        "@/modules/scheduling/interactionActions",
+        "procurementConversationInteractionRequest(",
+        "accountPermissionInteractionRequest(",
+        "schedulingConversationInteractionRequest(",
+    ):
+        assert marker not in conversation
+    assert "resolveSessionConversationStandardRequest" in conversation
+    assert "ensureDefaultConversationInteractionsRegistered();" in interactions
+    assert "conversationInteractionRegistry.prepareValues(context)" in interactions
+    assert "conversationInteractionRegistry.resolveRequest({" in interactions
+    assert "registerProcurementConversationInteraction" in defaults
+
+
 def test_session_conversation_uses_shared_role_profile_capabilities() -> None:
     conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8",

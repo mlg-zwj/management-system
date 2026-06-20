@@ -9,6 +9,7 @@ BACKEND_APP = AGENT_ROOT / "backend" / "app"
 FRONTEND_SRC = AGENT_ROOT / "frontend" / "src"
 DEVELOPER_DOCS = PROJECT_ROOT / "docs" / "开发者"
 FRONTEND_REGISTRATION_MODULES = {
+    "conversationInteractions",
     "roleAttention",
     "sessionCards",
     "sidebarVisibility",
@@ -157,6 +158,10 @@ def test_frontend_business_modules_do_not_cross_import_each_other() -> None:
 
 def test_frontend_registration_modules_only_wire_registrars() -> None:
     registration_files = [
+        FRONTEND_SRC
+        / "modules"
+        / "conversationInteractions"
+        / "registerDefaultConversationInteractions.ts",
         FRONTEND_SRC / "modules" / "taskCards" / "registerDefaultTaskCards.ts",
         FRONTEND_SRC
         / "modules"
@@ -181,6 +186,10 @@ def test_frontend_registration_modules_only_wire_registrars() -> None:
         "sessionCardRegistry",
         "isProcurementSidebarSessionVisibleForRole",
         "sidebarSessionVisibilityExtensions",
+        "accountPermissionInteractionValues",
+        "procurementConversationInteractionRequest",
+        "schedulingConversationInteractionRequest",
+        "warehouseSelectionPrompt",
     ]
 
     for source_file in registration_files:
@@ -230,6 +239,9 @@ def test_frontend_interaction_router_does_not_own_business_action_types() -> Non
     interaction_router = (
         FRONTEND_SRC / "modules" / "platform" / "conversation" / "interactionRouter.ts"
     ).read_text(encoding="utf-8")
+    interaction_registry = (
+        FRONTEND_SRC / "modules" / "platform" / "conversation" / "interactionRegistry.ts"
+    ).read_text(encoding="utf-8")
 
     business_action_markers = [
         "warehouse.query",
@@ -243,6 +255,7 @@ def test_frontend_interaction_router_does_not_own_business_action_types() -> Non
     ]
     for marker in business_action_markers:
         assert marker not in interaction_router
+        assert marker not in interaction_registry
 
 
 def test_session_conversation_delegates_interaction_requests_to_domain_modules() -> None:
@@ -261,17 +274,65 @@ def test_session_conversation_delegates_interaction_requests_to_domain_modules()
         "function hasRecentMoldOutsourcePrompt",
         "function isBareMoldNoText",
         "function hasRecentMoldWholeOutsourceContext",
+        "@/modules/procurement/conversationInteractionActions",
+        "@/modules/account/permissionInteractionActions",
+        "@/modules/scheduling/interactionActions",
     ]:
         assert marker not in session_conversation
     for marker in [
         "@/modules/platform/conversation/interactionRouter",
-        "@/modules/procurement/conversationInteractionActions",
-        "@/modules/account/permissionInteractionActions",
-        "@/modules/scheduling/interactionActions",
         "submitConversationInteraction(submission,",
         "resolveStandardInteractionRequest",
+        "resolveSessionConversationStandardRequest",
     ]:
         assert marker in session_conversation
+
+
+def test_session_conversation_interactions_use_domain_registry() -> None:
+    session_interactions = (
+        FRONTEND_SRC / "components" / "sessionConversationInteractions.ts"
+    ).read_text(encoding="utf-8")
+    registry = (
+        FRONTEND_SRC / "modules" / "platform" / "conversation" / "interactionRegistry.ts"
+    ).read_text(encoding="utf-8")
+    defaults = (
+        FRONTEND_SRC
+        / "modules"
+        / "conversationInteractions"
+        / "registerDefaultConversationInteractions.ts"
+    ).read_text(encoding="utf-8")
+
+    for marker in (
+        "@/modules/account/",
+        "@/modules/procurement/conversationInteractionActions",
+        "@/modules/scheduling/interactionActions",
+        "@/modules/warehouse/",
+        "accountPermissionInteractionValues",
+        "warehouseSelectionPrompt",
+        "schedulingInteractionValues",
+    ):
+        assert marker not in session_interactions
+    for marker in (
+        "ensureDefaultConversationInteractionsRegistered();",
+        "conversationInteractionRegistry.prepareValues(context)",
+        "conversationInteractionRegistry.resolveLocalAction(context, deps)",
+        "conversationInteractionRegistry.resolveRequest({",
+    ):
+        assert marker in session_interactions
+    for marker in (
+        "class ConversationInteractionRegistry",
+        "registerValueProvider(",
+        "registerLocalActionHandler(",
+        "registerRequestResolver(",
+    ):
+        assert marker in registry
+    for marker in (
+        "registerAccountConversationInteraction",
+        "registerProcurementConversationInteraction",
+        "registerSchedulingConversationInteraction",
+        "registerWarehouseConversationInteraction",
+    ):
+        assert marker in defaults
 
 
 def test_backend_business_modules_do_not_import_services_barrel() -> None:

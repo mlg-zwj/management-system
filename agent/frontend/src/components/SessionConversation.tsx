@@ -38,7 +38,6 @@ import {
   type ApprovalProfile,
   type ApprovalTodoRow,
 } from "@/modules/procurement/approval/ProcurementApprovalConversation";
-import { accountPermissionInteractionRequest } from "@/modules/account/permissionInteractionActions";
 import {
   extractMoldNoFromText,
   extractPartNoFromText,
@@ -56,7 +55,6 @@ import {
   mergeUiActionsWithSuggestions,
   schedulingSuggestedQuestionActions,
 } from "@/modules/scheduling/conversationActions";
-import { schedulingConversationInteractionRequest } from "@/modules/scheduling/interactionActions";
 import { embeddedPreplanFormalScheduleDecision } from "@/modules/scheduling/formalScheduleFromPreplan";
 import {
   embeddedPreplanOpenDecision,
@@ -88,7 +86,6 @@ import {
   submitSupplierOrderExceptionReport,
 } from "@/modules/procurement/exceptionReport/procurementExceptionReportActions";
 import { ProcurementReceiveSiteConversationPanel } from "@/modules/procurement/receiveSite/ProcurementReceiveSiteConversationPanel";
-import { procurementConversationInteractionRequest } from "@/modules/procurement/conversationInteractionActions";
 import { usePurchaseWorkbenchConversationBridge } from "@/modules/procurement/workbench/usePurchaseWorkbenchConversationBridge";
 import { ensureDefaultSessionCardsRegistered } from "@/modules/sessionCards/registerDefaultSessionCards";
 import { SupplierInquiryResponsePanel } from "@/modules/supplier/SupplierInquiryResponsePanel";
@@ -115,12 +112,17 @@ import {
 } from "@/modules/production/upload/productionUploadTypes";
 import { useProductionWorkOrderGeneration } from "@/modules/production/workOrders/useProductionWorkOrderGeneration";
 import { buildEventMessages } from "@/modules/platform/conversation/eventMessages";
-import { interactionIdentity, submitConversationInteraction } from "@/modules/platform/conversation/interactionRouter";
+import {
+  interactionIdentity,
+  submitConversationInteraction,
+  type ConversationInteractionContext,
+} from "@/modules/platform/conversation/interactionRouter";
 import { requestSchedulingView } from "@/modules/platform/conversation/erpBridge";
 import {
   handleSessionConversationInteractionRequestSuccess,
   prepareSessionConversationInteractionValues,
   resolveSessionConversationLocalAction,
+  resolveSessionConversationStandardRequest,
 } from "@/components/sessionConversationInteractions";
 import {
   dispatchSessionConversationInputRoute,
@@ -1490,15 +1492,15 @@ export function SessionConversation({
     setEmbeddedPreplanModal(decision.state);
   }
 
-  function resolveStandardInteractionRequest(actionType: string, values: Record<string, unknown>) {
+  function resolveStandardInteractionRequest(
+    actionType: string,
+    values: Record<string, unknown>,
+    context: ConversationInteractionContext,
+  ) {
     if (actionType === "procurement.approval.detail.open") {
       approvalDetailOpenAfterSeqRef.current = events.reduce((maxSeq, event) => Math.max(maxSeq, event.seq), 0);
     }
-    return (
-      procurementConversationInteractionRequest(actionType, sessionId, values) ??
-      accountPermissionInteractionRequest(actionType, sessionId, values) ??
-      schedulingConversationInteractionRequest(actionType, sessionId, values)
-    );
+    return resolveSessionConversationStandardRequest({ ...context, values }, sessionId);
   }
 
   function handleInteractionSubmit(submission: InteractionSubmission) {

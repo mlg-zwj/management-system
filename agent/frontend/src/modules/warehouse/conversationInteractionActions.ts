@@ -1,4 +1,7 @@
 import type { InteractionSubmission } from "@/components/AiRichMessage";
+import { conversationInteractionRegistry } from "@/modules/platform/conversation/interactionRegistry";
+
+let registered = false;
 
 export function warehouseSelectionPrompt(submission: InteractionSubmission) {
   const values = getRecord(submission.interaction.values) ?? {};
@@ -21,4 +24,27 @@ function getRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
+}
+
+export function registerWarehouseConversationInteraction() {
+  if (registered) {
+    return;
+  }
+  conversationInteractionRegistry.registerLocalActionHandler(
+    "warehouse_selection_prompt",
+    ({ actionType, submission, interactionKey }, deps) => {
+      if (actionType !== "warehouse.query.select_warehouse") {
+        return false;
+      }
+      const prompt = warehouseSelectionPrompt(submission);
+      if (!prompt) {
+        deps.appendAssistantMessage("请选择一个仓库后再查看零件明细。", "仓库查询");
+        return true;
+      }
+      deps.markInteractionSubmitted(interactionKey);
+      deps.queuePreparedMessage(prompt);
+      return true;
+    },
+  );
+  registered = true;
 }
