@@ -1034,6 +1034,18 @@ def test_task_card_action_helpers_refresh_role_attention() -> None:
         )
         assert match is not None, helper_name
         assert "await refreshTaskAction(options.onRefresh)" in match.group(0), helper_name
+    refresh_match = re.search(
+        r"async function refreshTaskAction\([\s\S]+?\n\}",
+        task_actions,
+    )
+    assert refresh_match is not None
+    refresh_body = refresh_match.group(0)
+    assert "await onRefresh?.();" in refresh_body
+    assert "catch {" in refresh_body
+    assert (
+        "notifyRoleAttentionChanged({ sourceId: ROLE_QUEUE_ATTENTION_SOURCE_ID });"
+        in refresh_body
+    )
     assert "sourceId: ROLE_QUEUE_ATTENTION_SOURCE_ID" in task_actions
 
 

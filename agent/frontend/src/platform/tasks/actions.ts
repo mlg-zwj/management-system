@@ -62,9 +62,15 @@ export async function appendWorkflowEventFromCard(
 }
 
 async function refreshTaskAction(onRefresh?: TaskActionRefresh): Promise<void> {
-  if (onRefresh) {
-    await onRefresh();
-    return;
+  try {
+    await onRefresh?.();
+  } catch {
+    // The task action already succeeded; refresh failures must stay best-effort.
   }
-  notifyRoleAttentionChanged({ sourceId: ROLE_QUEUE_ATTENTION_SOURCE_ID });
+
+  try {
+    notifyRoleAttentionChanged({ sourceId: ROLE_QUEUE_ATTENTION_SOURCE_ID });
+  } catch {
+    // Role attention refresh is a post-action side effect.
+  }
 }
