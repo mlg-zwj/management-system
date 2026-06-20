@@ -33,7 +33,9 @@ from backend.app.routers import (
     files_router,
     messages_router,
     procurement_orders_router,
+    procurement_ai_compat_router,
     procurement_supplier_orders_router,
+    procurement_traces_router,
     procurement_router,
     scheduling_router,
     sessions_router,
@@ -98,7 +100,9 @@ app.include_router(files_router)
 app.include_router(messages_router)
 app.include_router(buyer_procurement_tasks_router)
 app.include_router(procurement_orders_router)
+app.include_router(procurement_ai_compat_router)
 app.include_router(procurement_supplier_orders_router)
+app.include_router(procurement_traces_router)
 app.include_router(procurement_router)
 app.include_router(scheduling_router)
 app.include_router(sessions_router)

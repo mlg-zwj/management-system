@@ -339,6 +339,8 @@ class ProcurementAiAdapter:
         payload = {
             'supplierCode': supplier_code,
             'supplierName': supplier_name,
+            'requestKey': request_key,
+            'externalInquiryId': external_inquiry_id,
             'category': category or 'hardware',
             'contactPhone': contact_phone,
             'isDemo': True,

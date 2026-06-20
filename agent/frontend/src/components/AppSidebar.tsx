@@ -30,6 +30,7 @@ import {
   ApiError,
   deleteSession as deleteBackendSession,
   getRoleQueueSummary,
+  listProcurementTraces,
   listSidebarSessionSummaries,
 } from "@/lib/api";
 import { withEmbeddedErpParams } from "@/lib/auth";
@@ -41,6 +42,7 @@ import {
 } from "@/lib/roleResidentNavigation";
 import { isSessionWithinRetention } from "@/lib/settingsBehavior";
 import { isPurchaseWorkbenchRole } from "@/modules/procurement/workbench/access";
+import { isProcurementTraceRole } from "@/modules/procurement/trace/access";
 import { useSessionStore } from "@/stores/session";
 
 type ChatEntry = "new";
@@ -232,6 +234,7 @@ export function AppSidebar() {
   const [deleteSessionError, setDeleteSessionError] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [todoPendingCount, setTodoPendingCount] = useState(0);
+  const [procurementTraceUnreadCount, setProcurementTraceUnreadCount] = useState(0);
   const roleResidentKey = useMemo(
     () => readRoleResidentKeyFromSearchParams(searchParams),
     [searchParams],
@@ -368,6 +371,32 @@ export function AppSidebar() {
   }, [hydrated, queueRefreshKey, roleResidentKey]);
 
   useEffect(() => {
+    if (!hydrated || !isProcurementTraceRole(roleResidentKey)) {
+      setProcurementTraceUnreadCount(0);
+      return;
+    }
+
+    let cancelled = false;
+    listProcurementTraces({ role_key: roleResidentKey, limit: 20 })
+      .then((traces) => {
+        if (cancelled) {
+          return;
+        }
+        const unread = traces.reduce((sum, trace) => sum + Math.max(trace.unread_count || 0, 0), 0);
+        setProcurementTraceUnreadCount(unread);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setProcurementTraceUnreadCount(0);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrated, queueRefreshKey, roleResidentKey]);
+
+  useEffect(() => {
     function syncRecentLimit() {
       const nextSettings = readLocalSettings();
       setLocalSettings(nextSettings);
@@ -424,6 +453,7 @@ export function AppSidebar() {
   const pinnedSessions = visibleSessions.filter((session) => session.pinnedAt);
   const regularSessions = visibleSessions.filter((session) => !session.pinnedAt);
   const hiddenCount = Math.max(sortedSessions.length - visibleSessions.length, 0);
+  const todoAttentionCount = todoPendingCount + procurementTraceUnreadCount;
   const groups = useMemo(
     () =>
       localSettings.sessionGroupMode === "flat"
@@ -471,11 +501,11 @@ export function AppSidebar() {
               data-active={active}
               href={item.href}
               key={item.href}
-              title={item.entry === "todo" && todoPendingCount > 0 ? `有 ${todoPendingCount} 项待办` : undefined}
+              title={item.entry === "todo" && todoAttentionCount > 0 ? `有 ${todoAttentionCount} 项待处理事件` : undefined}
             >
               <Icon size={18} />
               <span>{t(localSettings, item.label)}</span>
-              {item.entry === "todo" && todoPendingCount > 0 ? (
+              {item.entry === "todo" && todoAttentionCount > 0 ? (
                 <i className="sidebar-link-attention-dot" aria-hidden="true" />
               ) : null}
             </Link>

@@ -1,0 +1,73 @@
+# 采购流程 Trace 投影与 Agent 侧闭环
+
+## 当前目标
+
+采购闭环优先在 Agent 对话里完成验收。ERP 继续作为采购、供应商、仓库和入库的业务权威，但 ERP 页面不再作为本阶段闭环主入口。
+
+设计、采购、供应商、仓库等角色共用一条 `procurement_trace_events` 流程追踪投影，通过 `correlation_id`、`requestNo`、`orderNo`、`partNo`、`moldNo`、`designOrderId` 关联。
+
+## 角色可见边界
+
+- 设计角色只看流程状态、责任角色、当前阻塞点和下一步动作。
+- 设计角色不能直接读取采购内部服务、供应商报价明细和敏感比价字段。
+- 采购角色可以看到完整采购处理 payload，用于继续拆单、询价、确认报价和跟单。
+- 供应商角色只看与自身订单响应、发货、异常相关的公开字段。
+- 仓库角色后续通过同一 trace 查看发货、到货、入库相关状态。
+
+## 状态链
+
+Agent 对外统一返回以下流程链，不要求每条 trace 都经过所有节点：
+
+```text
+设计已提交
+已生成采购申请
+采购待拆单
+询价中
+报价待确认
+已下单
+待供应商接单
+供应商已接单 / 已拒单
+生产或备货中
+已发货
+到货 / 入库
+异常处理中
+ERP 回写失败 / 待重试
+```
+
+## 后端实现规则
+
+- 新采购状态必须先写事件或投影 handler，再由 trace API 对外读取。
+- 设计问“模号采购到哪了”“采购申请谁在处理”“哪个零件已下单/询价”等问题，只读 trace 投影。
+- 不允许设计角色 API 直接依赖 `procurement_orders.py`、`buyer_procurement_tasks.py` 或供应商内部实现。
+- ERP 侧只做小适配，例如补充 `requestKey`、`externalInquiryId`、回调结果和关联键。
+- 小蓝点预加载优先基于 trace 的 `unread_roles`，不再等用户点进页面后才临时拉采购内部详情。
+
+## 当前代码入口
+
+- 后端模型：`agent/backend/app/db/models/procurement_trace.py`
+- 后端迁移：`agent/backend/app/db/migrations/versions/0009_procurement_trace_events.py`
+- Trace 服务：`agent/backend/app/modules/procurement/tracing/service.py`
+- 事件投影：`agent/backend/app/modules/procurement/handlers/trace_projection.py`
+- API：`GET /api/procurement/traces`
+- 前端卡片：`agent/frontend/src/modules/procurement/trace/ProcurementTraceCard.tsx`
+
+## 后续开发模板
+
+新增一个流程分支时按这个顺序做：
+
+1. 在采购事件或现有投影点里确定 `event_type`、`correlation_id` 和业务标识。
+2. 在 `trace_projection.py` 增加状态映射，明确 `status_label`、`responsible_role`、`blocker`、`next_action`。
+3. 只把公开字段写入 trace payload，敏感字段留在采购内部服务。
+4. 根据角色设置 `visible_roles` 和 `unread_roles`。
+5. 给投影映射和角色过滤补最小单元测试。
+6. 前端只消费 trace API，不再从大组件里拼采购内部状态。
+
+## 验收口径
+
+本阶段验收不追 ERP 页面级闭环，只验收 Agent 侧：
+
+- 设计常驻会话能看到“流程追踪”卡片。
+- 采购、供应商、仓库能复用同一 trace，但字段按角色过滤。
+- 采购事件、供应商事件和 ERP 回写事件可以进入同一 trace。
+- 单个副作用失败不阻断主业务提交。
+- 小蓝点可以从 trace 未读事件预加载。

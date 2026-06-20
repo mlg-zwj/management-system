@@ -712,6 +712,55 @@ export type WorkflowEventInput = {
   correlation_id?: string | null;
 };
 
+export type ProcurementTraceEvent = {
+  id: string;
+  trace_key: string;
+  event_type: string;
+  source: string;
+  correlation_id: string | null;
+  stage: string;
+  status_label: string;
+  responsible_role: string | null;
+  blocker: string | null;
+  next_action: string | null;
+  actor_role_key: string | null;
+  actor_user_id: string | null;
+  request_no: string | null;
+  order_no: string | null;
+  part_no: string | null;
+  mold_no: string | null;
+  design_order_id: string | null;
+  payload: Record<string, unknown>;
+  visible_roles: string[];
+  unread_roles: string[];
+  occurred_at: string;
+  created_at: string;
+};
+
+export type ProcurementTrace = {
+  trace_key: string;
+  current_stage: string;
+  current_status_label: string;
+  responsible_role: string | null;
+  blocker: string | null;
+  next_action: string | null;
+  unread_count: number;
+  identifiers: {
+    requestNo?: string | null;
+    orderNo?: string | null;
+    partNo?: string | null;
+    moldNo?: string | null;
+    designOrderId?: string | null;
+  };
+  events: ProcurementTraceEvent[];
+};
+
+export type ProcurementTraceListOptions = {
+  q?: string | null;
+  role_key?: string | null;
+  limit?: number | null;
+};
+
 export class ApiError extends Error {
   status: number;
 
@@ -2849,6 +2898,24 @@ function agentTaskQuery(options: AgentTaskListOptions = {}): string {
 
 export async function listAgentTasks(options: AgentTaskListOptions = {}): Promise<AgentTask[]> {
   return requestJson<AgentTask[]>(`/api/tasks${agentTaskQuery(options)}`, {
+    method: "GET",
+  });
+}
+
+function procurementTraceQuery(options: ProcurementTraceListOptions = {}): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(options)) {
+    if (value === undefined || value === null || value === "") {
+      continue;
+    }
+    params.set(key, String(value));
+  }
+  const query = params.toString();
+  return query ? `?${query}` : "";
+}
+
+export async function listProcurementTraces(options: ProcurementTraceListOptions = {}): Promise<ProcurementTrace[]> {
+  return requestJson<ProcurementTrace[]>(`/api/procurement/traces${procurementTraceQuery(options)}`, {
     method: "GET",
   });
 }

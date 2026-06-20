@@ -10,12 +10,23 @@ from . import (
     followup,
     supplier_sessions,
     supplier_tasks,
+    trace_projection,
     warehouse_notifications,
 )
 
 
 def build_procurement_event_dispatcher() -> ProcurementEventDispatcher:
     dispatcher = ProcurementEventDispatcher()
+    for event_type in (
+        "ProcurementOrderPublished",
+        "SupplierQuoteSubmitted",
+        "SupplierOrderAccepted",
+        "SupplierOrderRejected",
+        "SupplierReplyTimedOut",
+        "SupplierShipmentRecorded",
+        "SupplierExceptionReported",
+    ):
+        dispatcher.register(event_type, trace_projection.handle_procurement_event_trace)
     dispatcher.register("ProcurementOrderPublished", supplier_sessions.handle_order_published)
     dispatcher.register("ProcurementOrderPublished", buyer_notifications.handle_order_published)
     dispatcher.register("ProcurementOrderPublished", supplier_tasks.handle_order_published)

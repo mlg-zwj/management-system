@@ -1,0 +1,151 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from uuid import uuid4
+
+from backend.app.modules.procurement.core.events import (
+    procurement_order_published_event,
+    supplier_order_accepted_event,
+)
+from backend.app.modules.procurement.handlers.trace_projection import (
+    trace_event_from_domain_event,
+)
+from backend.app.modules.procurement.tracing.service import (
+    ProcurementTraceAccessContext,
+    ProcurementTraceService,
+    event_to_read,
+    trace_to_read,
+)
+
+NOW = datetime(2026, 6, 20, 8, 30, tzinfo=timezone.utc)
+
+
+def test_procurement_order_published_projects_public_trace_identifiers() -> None:
+    event = procurement_order_published_event(
+        {
+            "id": "assignment-1",
+            "payload": {
+                "requestKey": "PG20260620001-S03.0071",
+                "requestNo": "PR20260620001",
+                "orderNo": "PO20260620001",
+                "moldNo": "MOLD-0620",
+                "supplierPrice": 123.45,
+                "details": [{"partNo": "PART-001"}],
+            },
+        },
+        actor={"roleKey": "purchase_user", "userId": "buyer-1"},
+    )
+
+    trace = trace_event_from_domain_event(event)
+
+    assert trace.trace_key == "PR20260620001"
+    assert trace.status_label == "询价中"
+    assert trace.responsible_role == "supplier"
+    assert trace.next_action == "供应商接单、报价或拒单"
+    assert trace.request_no == "PR20260620001"
+    assert trace.order_no == "PO20260620001"
+    assert trace.part_no == "PART-001"
+    assert trace.mold_no == "MOLD-0620"
+    assert trace.payload == {
+        "requestKey": "PG20260620001-S03.0071",
+        "requestNo": "PR20260620001",
+        "orderNo": "PO20260620001",
+        "moldNo": "MOLD-0620",
+    }
+
+
+def test_supplier_acceptance_trace_notifies_design_and_next_role() -> None:
+    event = supplier_order_accepted_event(
+        {
+            "id": "assignment-2",
+            "payload": {
+                "requestNo": "PR20260620002",
+                "orderNo": "PO20260620002",
+                "partNo": "PART-002",
+            },
+        },
+        actor={"roleKey": "supplier", "userId": "supplier-1"},
+    )
+
+    trace = trace_event_from_domain_event(event)
+
+    assert trace.status_label == "供应商已接单"
+    assert trace.responsible_role == "supplier"
+    assert trace.next_action == "供应商生产或备货"
+    assert trace.unread_roles == ["design_user"]
+
+
+def test_design_trace_access_hides_payload() -> None:
+    row = _trace_row(
+        payload={
+            "requestNo": "PR20260620003",
+            "orderNo": "PO20260620003",
+            "supplierPrice": 88,
+        },
+        unread_roles=["design_user", "purchase_user"],
+    )
+    access = ProcurementTraceAccessContext(allowed_role_keys=("designer",))
+
+    event = event_to_read(row, access=access)
+    trace = trace_to_read(row.trace_key, [row], access=access)
+
+    assert event.payload == {}
+    assert trace.unread_count == 1
+    assert trace.identifiers["requestNo"] == "PR20260620003"
+
+
+def test_supplier_trace_access_sees_only_public_payload_fields() -> None:
+    row = _trace_row(
+        payload={
+            "requestNo": "PR20260620004",
+            "orderNo": "PO20260620004",
+            "supplierPrice": 88,
+            "nextAction": "供应商生产或备货",
+        },
+        visible_roles=["supplier", "purchase_user"],
+        unread_roles=["supplier"],
+    )
+    access = ProcurementTraceAccessContext(is_supplier=True, allowed_role_keys=("supplier",))
+
+    service = ProcurementTraceService(lambda: None)  # type: ignore[arg-type]
+    event = event_to_read(row, access=access)
+
+    assert service.can_view(row, access)
+    assert event.payload == {
+        "requestNo": "PR20260620004",
+        "orderNo": "PO20260620004",
+        "nextAction": "供应商生产或备货",
+    }
+
+
+def _trace_row(
+    *,
+    payload: dict[str, object],
+    visible_roles: list[str] | None = None,
+    unread_roles: list[str] | None = None,
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=uuid4(),
+        trace_key=str(payload.get("requestNo") or "trace-1"),
+        event_type="ProcurementTraceUpdated",
+        source="test",
+        correlation_id="trace-test",
+        stage="supplier_accepted",
+        status_label="供应商已接单",
+        responsible_role="supplier",
+        blocker=None,
+        next_action="供应商生产或备货",
+        actor_role_key="supplier",
+        actor_user_id="supplier-1",
+        request_no=str(payload.get("requestNo") or ""),
+        order_no=str(payload.get("orderNo") or ""),
+        part_no="PART-TRACE",
+        mold_no="MOLD-TRACE",
+        design_order_id="DESIGN-TRACE",
+        payload=payload,
+        visible_roles=visible_roles or ["design_user", "purchase_user"],
+        unread_roles=unread_roles or [],
+        occurred_at=NOW,
+        created_at=NOW,
+    )

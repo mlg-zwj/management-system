@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import Any
@@ -22,10 +23,12 @@ from backend.app.modules.procurement.adapters.buyer_task_projection_payloads imp
     buyer_procurement_task_to_agent_task,
 )
 from backend.app.modules.procurement.core import BuyerFlowStatus
+from backend.app.modules.procurement.handlers.trace_projection import record_buyer_task_projected_trace
 from backend.app.platform.tasks.schemas import AgentTaskCreate
 from backend.app.services.session_state import SessionSnapshot
 
 UTC = timezone.utc
+logger = logging.getLogger(__name__)
 
 
 async def create_from_external_payload(
@@ -98,6 +101,10 @@ async def create_from_external_payload(
         announce=existing_record is None,
     )
     await upsert_unified_task_projection(agent_tasks=agent_tasks, task=task)
+    try:
+        await record_buyer_task_projected_trace(task)
+    except Exception:  # noqa: BLE001 - trace 投影不能阻断采购任务入队。
+        logger.exception("procurement_trace_buyer_task_projection_failed")
     return {
         "task": task,
         "session": {

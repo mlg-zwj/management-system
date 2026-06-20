@@ -49,6 +49,7 @@ from backend.app.modules.procurement.handlers.supplier_registry_workflow import 
 from backend.app.modules.procurement.handlers.supplier_timeout_workflow import (
     SupplierTimeoutWorkflow,
 )
+from backend.app.modules.procurement.tracing.service import ProcurementTraceService
 from backend.app.services import (
     AIConversationWriter,
     AuditLogWriter,
@@ -424,6 +425,11 @@ def get_procurement_supplier_inquiry_service() -> ProcurementSupplierInquiryServ
 @lru_cache
 def get_agent_task_service() -> AgentTaskService:
     return AgentTaskService(async_session_factory)
+
+
+@lru_cache
+def get_procurement_trace_service() -> ProcurementTraceService:
+    return ProcurementTraceService(async_session_factory)
 
 
 @lru_cache

@@ -22,6 +22,7 @@ class ProcurementEventContext:
     session_state: Any | None = None
     event_store: Any | None = None
     agent_tasks: Any | None = None
+    trace_events: Any | None = None
     logger: logging.Logger = field(
         default_factory=lambda: logging.getLogger("backend.app.modules.procurement")
     )

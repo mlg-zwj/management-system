@@ -1,0 +1,288 @@
+"""采购流程追踪投影的持久化、查询和角色过滤。"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any
+
+from sqlalchemy import Select, false, or_, select, true
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.app.db.models import ProcurementTraceEvent
+from backend.app.db.session import async_session_factory
+from backend.app.modules.procurement.tracing.schemas import (
+    ProcurementTraceEventCreate,
+    ProcurementTraceEventRead,
+    ProcurementTraceRead,
+)
+
+UTC = timezone.utc
+DESIGN_TRACE_ROLES = {"design_user", "design_manager", "design_approver"}
+SUPPLIER_TRACE_ROLES = {"supplier"}
+DEFAULT_VISIBLE_ROLES = (
+    "design_user",
+    "design_manager",
+    "purchase_user",
+    "purchase_manager",
+    "supplier",
+    "warehouse_user",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ProcurementTraceAccessContext:
+    is_admin: bool = False
+    is_supplier: bool = False
+    partner_id: str | None = None
+    allowed_role_keys: tuple[str, ...] = ()
+    actor_user_id: str | None = None
+    actor_role_key: str | None = None
+
+    @property
+    def role_keys(self) -> tuple[str, ...]:
+        return tuple(sorted({_normalize_role_key(item) for item in self.allowed_role_keys if item}))
+
+
+class ProcurementTraceService:
+    def __init__(self, session_factory: Callable[[], AsyncSession]) -> None:
+        self._session_factory = session_factory
+
+    async def record_event(self, body: ProcurementTraceEventCreate) -> ProcurementTraceEventRead:
+        values = _event_create_values(body)
+        stmt = insert(ProcurementTraceEvent).values(**values)
+        update_values = {
+            key: value
+            for key, value in values.items()
+            if key not in {"id", "dedupe_key", "created_at"}
+        }
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["dedupe_key"],
+            set_=update_values,
+        ).returning(ProcurementTraceEvent)
+        async with self._session_factory() as session:
+            result = await session.execute(stmt)
+            row = result.scalar_one()
+            await session.commit()
+        return event_to_read(row)
+
+    async def list_traces(
+        self,
+        *,
+        access: ProcurementTraceAccessContext,
+        query: str | None = None,
+        role_key: str | None = None,
+        limit: int = 50,
+    ) -> list[ProcurementTraceRead]:
+        stmt: Select[tuple[ProcurementTraceEvent]] = select(ProcurementTraceEvent).where(
+            self._visibility_clause(access)
+        )
+        normalized_query = _str_or_none(query)
+        if normalized_query:
+            like = f"%{normalized_query}%"
+            stmt = stmt.where(
+                or_(
+                    ProcurementTraceEvent.trace_key.ilike(like),
+                    ProcurementTraceEvent.request_no.ilike(like),
+                    ProcurementTraceEvent.order_no.ilike(like),
+                    ProcurementTraceEvent.part_no.ilike(like),
+                    ProcurementTraceEvent.mold_no.ilike(like),
+                    ProcurementTraceEvent.design_order_id.ilike(like),
+                )
+            )
+        normalized_role = _normalize_role_key(role_key) if role_key else None
+        if normalized_role and not access.is_admin:
+            stmt = stmt.where(ProcurementTraceEvent.visible_roles.contains([normalized_role]))
+        stmt = stmt.order_by(
+            ProcurementTraceEvent.occurred_at.desc(),
+            ProcurementTraceEvent.created_at.desc(),
+        ).limit(max(min(limit * 12, 600), 50))
+
+        async with self._session_factory() as session:
+            result = await session.execute(stmt)
+            rows = list(result.scalars().all())
+
+        grouped: dict[str, list[ProcurementTraceEvent]] = {}
+        for row in rows:
+            if self.can_view(row, access):
+                grouped.setdefault(row.trace_key, []).append(row)
+        traces = [
+            trace_to_read(trace_key, events, access=access)
+            for trace_key, events in grouped.items()
+        ]
+        traces.sort(
+            key=lambda item: item.events[0].occurred_at
+            if item.events
+            else datetime.min.replace(tzinfo=UTC),
+            reverse=True,
+        )
+        return traces[: max(min(limit, 200), 1)]
+
+    def can_view(self, row: ProcurementTraceEvent, access: ProcurementTraceAccessContext) -> bool:
+        if access.is_admin:
+            return True
+        visible = {_normalize_role_key(item) for item in _list_str(row.visible_roles)}
+        if access.is_supplier:
+            return "supplier" in visible
+        return bool(visible.intersection(access.role_keys))
+
+    def _visibility_clause(self, access: ProcurementTraceAccessContext):
+        if access.is_admin:
+            return true()
+        roles = ("supplier",) if access.is_supplier else access.role_keys
+        if not roles:
+            return false()
+        return or_(*[ProcurementTraceEvent.visible_roles.contains([role]) for role in roles])
+
+
+def default_procurement_trace_service() -> ProcurementTraceService:
+    return ProcurementTraceService(async_session_factory)
+
+
+def event_to_read(row: ProcurementTraceEvent, *, access: ProcurementTraceAccessContext | None = None) -> ProcurementTraceEventRead:
+    payload = dict(row.payload or {})
+    if access is not None:
+        payload = _filter_payload_for_access(payload, access)
+    return ProcurementTraceEventRead(
+        id=str(row.id),
+        trace_key=row.trace_key,
+        event_type=row.event_type,
+        source=row.source,
+        correlation_id=row.correlation_id,
+        stage=row.stage,
+        status_label=row.status_label,
+        responsible_role=row.responsible_role,
+        blocker=row.blocker,
+        next_action=row.next_action,
+        actor_role_key=row.actor_role_key,
+        actor_user_id=row.actor_user_id,
+        request_no=row.request_no,
+        order_no=row.order_no,
+        part_no=row.part_no,
+        mold_no=row.mold_no,
+        design_order_id=row.design_order_id,
+        payload=payload,
+        visible_roles=_list_str(row.visible_roles),
+        unread_roles=_list_str(row.unread_roles),
+        occurred_at=row.occurred_at,
+        created_at=row.created_at,
+    )
+
+
+def trace_to_read(
+    trace_key: str,
+    events: list[ProcurementTraceEvent],
+    *,
+    access: ProcurementTraceAccessContext,
+) -> ProcurementTraceRead:
+    ordered = sorted(events, key=lambda item: item.occurred_at)
+    current = ordered[-1]
+    actor_roles = set(access.role_keys)
+    if access.is_supplier:
+        actor_roles.add("supplier")
+    unread_count = 0
+    for event in ordered:
+        unread = {_normalize_role_key(item) for item in _list_str(event.unread_roles)}
+        if access.is_admin or unread.intersection(actor_roles):
+            unread_count += 1
+    return ProcurementTraceRead(
+        trace_key=trace_key,
+        current_stage=current.stage,
+        current_status_label=current.status_label,
+        responsible_role=current.responsible_role,
+        blocker=current.blocker,
+        next_action=current.next_action,
+        unread_count=unread_count,
+        identifiers={
+            "requestNo": current.request_no,
+            "orderNo": current.order_no,
+            "partNo": current.part_no,
+            "moldNo": current.mold_no,
+            "designOrderId": current.design_order_id,
+        },
+        events=[event_to_read(event, access=access) for event in ordered],
+    )
+
+
+def _event_create_values(body: ProcurementTraceEventCreate) -> dict[str, Any]:
+    return {
+        "trace_key": _required_text(body.trace_key, fallback="procurement-trace"),
+        "dedupe_key": _required_text(body.dedupe_key, fallback=f"trace:{datetime.now(UTC).timestamp()}"),
+        "event_type": _required_text(body.event_type, fallback="ProcurementTraceUpdated"),
+        "source": _required_text(body.source, fallback="agent"),
+        "correlation_id": _str_or_none(body.correlation_id),
+        "stage": _required_text(body.stage, fallback="unknown"),
+        "status_label": _required_text(body.status_label, fallback="状态已更新"),
+        "responsible_role": _str_or_none(body.responsible_role),
+        "blocker": _str_or_none(body.blocker),
+        "next_action": _str_or_none(body.next_action),
+        "actor_role_key": _str_or_none(body.actor_role_key),
+        "actor_user_id": _str_or_none(body.actor_user_id),
+        "request_no": _str_or_none(body.request_no),
+        "order_no": _str_or_none(body.order_no),
+        "part_no": _str_or_none(body.part_no),
+        "mold_no": _str_or_none(body.mold_no),
+        "design_order_id": _str_or_none(body.design_order_id),
+        "payload": body.payload,
+        "visible_roles": _normalize_roles(body.visible_roles or list(DEFAULT_VISIBLE_ROLES)),
+        "unread_roles": _normalize_roles(body.unread_roles),
+        "occurred_at": body.occurred_at,
+    }
+
+
+def _filter_payload_for_access(
+    payload: dict[str, Any],
+    access: ProcurementTraceAccessContext,
+) -> dict[str, Any]:
+    if access.is_admin:
+        return payload
+    roles = set(access.role_keys)
+    if access.is_supplier:
+        roles = {"supplier"}
+    if roles.intersection(DESIGN_TRACE_ROLES):
+        return {}
+    if roles.intersection(SUPPLIER_TRACE_ROLES):
+        return {
+            key: value
+            for key, value in payload.items()
+            if key in {"status", "stage", "orderNo", "requestNo", "nextAction", "blocker"}
+        }
+    return payload
+
+
+def _normalize_roles(values: list[str] | tuple[str, ...]) -> list[str]:
+    return sorted({_normalize_role_key(item) for item in values if _str_or_none(item)})
+
+
+def _normalize_role_key(value: str | None) -> str:
+    role = str(value or "").strip().lower()
+    if role in {"designer", "design_staff", "entrust_design_user"}:
+        return "design_user"
+    if role in {"design_supervisor", "design_approver", "entrust_design_manager"}:
+        return "design_manager"
+    if role in {"buyer", "purchase", "purchaser", "purchase_staff"}:
+        return "purchase_user"
+    if role in {"purchase_supervisor"}:
+        return "purchase_manager"
+    if role in {"vendor"}:
+        return "supplier"
+    if role in {"warehouse", "warehouse_staff"}:
+        return "warehouse_user"
+    return role
+
+
+def _list_str(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(item) for item in value if str(item or "").strip()]
+
+
+def _required_text(value: str | None, *, fallback: str) -> str:
+    return _str_or_none(value) or fallback
+
+
+def _str_or_none(value: Any) -> str | None:
+    text = str(value or "").strip()
+    return text or None

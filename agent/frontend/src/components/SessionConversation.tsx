@@ -88,6 +88,8 @@ import {
   submitSupplierOrderExceptionReport,
 } from "@/modules/procurement/exceptionReport/procurementExceptionReportActions";
 import { ProcurementReceiveSiteConversationPanel } from "@/modules/procurement/receiveSite/ProcurementReceiveSiteConversationPanel";
+import { isProcurementTraceRole } from "@/modules/procurement/trace/access";
+import { ProcurementTraceCard } from "@/modules/procurement/trace/ProcurementTraceCard";
 import { procurementConversationInteractionRequest } from "@/modules/procurement/conversationInteractionActions";
 import { usePurchaseWorkbenchConversationBridge } from "@/modules/procurement/workbench/usePurchaseWorkbenchConversationBridge";
 import { SupplierInquiryResponsePanel } from "@/modules/supplier/SupplierInquiryResponsePanel";
@@ -307,6 +309,7 @@ export function SessionConversation({
     capability,
     approvalProfile,
   );
+  const canShowProcurementTrace = isProcurementTraceRole(effectiveRoleResidentKey);
   const procurementExceptionReportEnabled =
     !outsourceConversationEnabled &&
     !schedulingInlineToolsEnabled &&
@@ -1548,6 +1551,10 @@ export function SessionConversation({
           show={showRoleSessionContext}
           showFeatureLabels={showRoleFeatureLabels}
           workbench={roleWorkbench}
+        />
+        <ProcurementTraceCard
+          enabled={canShowProcurementTrace}
+          roleKey={effectiveRoleResidentKey}
         />
         <PurchaseWorkbenchSurface
           busy={workflowSubmitting}

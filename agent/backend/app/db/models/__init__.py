@@ -12,6 +12,7 @@ from backend.app.db.models.procurement_purchase_order import (
 )
 from backend.app.db.models.procurement_supplier import ProcurementSupplier
 from backend.app.db.models.procurement_supplier_inquiry import ProcurementSupplierInquiry
+from backend.app.db.models.procurement_trace import ProcurementTraceEvent
 from backend.app.db.models.session_event import SessionEvent
 from backend.app.db.models.user import User
 from backend.app.db.models.workflow import WorkflowEvent, WorkflowInstance, WorkflowStep
@@ -30,6 +31,7 @@ __all__ = [
     "ProcurementPurchaseOrder",
     "ProcurementSupplier",
     "ProcurementSupplierInquiry",
+    "ProcurementTraceEvent",
     "SessionEvent",
     "User",
     "WorkflowInstance",

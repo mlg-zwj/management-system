@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -15,7 +16,10 @@ from backend.app.modules.procurement.adapters import design_import_payloads
 from backend.app.modules.procurement.adapters import design_import_presentation
 from backend.app.modules.procurement.handlers import design_import_mold_repair
 from backend.app.modules.procurement.handlers import design_import_transitions
+from backend.app.modules.procurement.handlers.trace_projection import record_design_imported_trace
 from backend.app.services.session_state import SessionSnapshot
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -239,6 +243,10 @@ async def confirm_procurement_design_import(
         trace_id=trace_id,
         state=imported,
     )
+    try:
+        await record_design_imported_trace(imported)
+    except Exception:  # noqa: BLE001 - trace 投影失败不应影响设计导入主流程。
+        logger.exception("procurement_trace_design_import_projection_failed")
     return await deps.assistant_only(
         snapshot=fresh_snapshot,
         trace_id=trace_id,
