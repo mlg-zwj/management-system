@@ -25,7 +25,7 @@ def external_award_trace_event(
         source="agent.external_order_award",
         correlation_id=str(getattr(order, "id", "") or identifiers["requestNo"] or ""),
         stage="order_placed",
-        status_label="已下单",
+        status_label="已下单 / 待供应商接单",
         responsible_role="supplier",
         blocker=None,
         next_action="待供应商接单或拒单",

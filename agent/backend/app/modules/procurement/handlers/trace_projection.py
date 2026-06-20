@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from backend.app.modules.procurement.core.dispatcher import ProcurementEventContext
@@ -77,23 +77,55 @@ async def handle_procurement_event_trace(
     service = _trace_service(context)
     if service is None:
         return
-    body = trace_event_from_domain_event(event)
-    await service.record_event(body)
+    for body in trace_events_from_domain_event(event):
+        await service.record_event(body)
 
 
 async def record_buyer_task_projected_trace(task: dict[str, Any]) -> None:
     service = default_procurement_trace_service()
+    for body in buyer_task_projected_trace_events(task):
+        await service.record_event(body)
+
+
+def buyer_task_projected_trace_events(
+    task: dict[str, Any],
+    *,
+    occurred_at: datetime | None = None,
+) -> list[ProcurementTraceEventCreate]:
     identifiers = _identifiers_from_mapping(task)
     trace_key = _trace_key(identifiers, task.get("requestKey"))
-    await service.record_event(
+    now = occurred_at or datetime.now(UTC)
+    return [
         ProcurementTraceEventCreate(
             trace_key=trace_key,
-            dedupe_key=f"buyer-task:{trace_key}",
+            dedupe_key=f"buyer-task:purchase-request:{trace_key}",
+            event_type="PurchaseRequestGenerated",
+            source=str(task.get("source") or "agent.buyer_task_projection"),
+            correlation_id=trace_key,
+            stage="purchase_request_generated",
+            status_label="已生成采购申请",
+            responsible_role="purchase_user",
+            blocker=None,
+            next_action="采购人员查看采购申请并拆单",
+            actor_role_key="system",
+            request_no=identifiers["requestNo"],
+            order_no=identifiers["orderNo"],
+            part_no=identifiers["partNo"],
+            mold_no=identifiers["moldNo"],
+            design_order_id=identifiers["designOrderId"],
+            payload=_public_payload(task),
+            visible_roles=list(DESIGN_VISIBLE_ROLES),
+            unread_roles=["design_user", "purchase_user"],
+            occurred_at=now,
+        ),
+        ProcurementTraceEventCreate(
+            trace_key=trace_key,
+            dedupe_key=f"buyer-task:pending-split:{trace_key}",
             event_type="BuyerProcurementTaskProjected",
             source=str(task.get("source") or "agent.buyer_task_projection"),
             correlation_id=trace_key,
             stage="buyer_split_pending",
-            status_label="采购待拆单",
+            status_label="采购待处理 / 待拆单",
             responsible_role="purchase_user",
             blocker=None,
             next_action="采购人员拆单并发起询价",
@@ -106,9 +138,9 @@ async def record_buyer_task_projected_trace(task: dict[str, Any]) -> None:
             payload=_public_payload(task),
             visible_roles=list(DESIGN_VISIBLE_ROLES),
             unread_roles=["design_user", "purchase_user"],
-            occurred_at=datetime.now(UTC),
-        )
-    )
+            occurred_at=now + timedelta(microseconds=1),
+        ),
+    ]
 
 
 async def record_design_imported_trace(state: dict[str, Any]) -> None:
@@ -182,6 +214,88 @@ def trace_event_from_domain_event(event: DomainEvent) -> ProcurementTraceEventCr
     )
 
 
+def trace_events_from_domain_event(event: DomainEvent) -> list[ProcurementTraceEventCreate]:
+    primary = trace_event_from_domain_event(event)
+    events = [primary]
+    if event.event_type == "SupplierOrderAccepted":
+        events.append(_supplier_production_trace(primary, event))
+    elif event.event_type == "SupplierShipmentRecorded":
+        events.append(_warehouse_arrival_pending_trace(primary, event))
+    return events
+
+
+def _supplier_production_trace(
+    primary: ProcurementTraceEventCreate,
+    event: DomainEvent,
+) -> ProcurementTraceEventCreate:
+    return ProcurementTraceEventCreate(
+        trace_key=primary.trace_key,
+        dedupe_key=f"{event.source}:{event.event_type}:production:{event.correlation_id}",
+        event_type="SupplierProductionPreparing",
+        source=event.source,
+        correlation_id=event.correlation_id,
+        stage="production_preparing",
+        status_label="生产或备货中",
+        responsible_role="supplier",
+        blocker=None,
+        next_action="供应商发货或反馈异常",
+        actor_role_key=primary.actor_role_key,
+        actor_user_id=primary.actor_user_id,
+        request_no=primary.request_no,
+        order_no=primary.order_no,
+        part_no=primary.part_no,
+        mold_no=primary.mold_no,
+        design_order_id=primary.design_order_id,
+        payload={**primary.payload, "stage": "production_preparing", "status": "preparing"},
+        visible_roles=list(DEFAULT_VISIBLE_ROLES),
+        unread_roles=["design_user", "purchase_user"],
+        occurred_at=event.occurred_at + timedelta(microseconds=1),
+    )
+
+
+def _warehouse_arrival_pending_trace(
+    primary: ProcurementTraceEventCreate,
+    event: DomainEvent,
+) -> ProcurementTraceEventCreate:
+    shipment = _dict(event.payload.get("shipment"))
+    erp_result = _dict(event.payload.get("erpResult"))
+    return ProcurementTraceEventCreate(
+        trace_key=primary.trace_key,
+        dedupe_key=f"{event.source}:{event.event_type}:arrival:{event.correlation_id}",
+        event_type="WarehouseArrivalPending",
+        source=event.source,
+        correlation_id=event.correlation_id,
+        stage="arrival_inbound_pending",
+        status_label="到货 / 入库待确认",
+        responsible_role="warehouse_user",
+        blocker=None,
+        next_action="仓库确认到货并安排入库",
+        actor_role_key="system",
+        actor_user_id=primary.actor_user_id,
+        request_no=primary.request_no,
+        order_no=primary.order_no,
+        part_no=primary.part_no,
+        mold_no=primary.mold_no,
+        design_order_id=primary.design_order_id,
+        payload={
+            **primary.payload,
+            **_public_payload(shipment),
+            **_public_payload(erp_result),
+            "stage": "arrival_inbound_pending",
+            "status": "arrival_pending",
+        },
+        visible_roles=[
+            "design_user",
+            "design_manager",
+            "purchase_user",
+            "purchase_manager",
+            "warehouse_user",
+        ],
+        unread_roles=["design_user", "purchase_user", "warehouse_user"],
+        occurred_at=event.occurred_at + timedelta(microseconds=1),
+    )
+
+
 def _trace_service(context: ProcurementEventContext) -> ProcurementTraceService | None:
     candidate = getattr(context, "trace_events", None)
     if isinstance(candidate, ProcurementTraceService):
@@ -239,6 +353,11 @@ def _public_payload(value: dict[str, Any]) -> dict[str, Any]:
         "businessStage",
         "externalOrderId",
         "externalRequestId",
+        "deliveryNo",
+        "deliveryId",
+        "logisticsNo",
+        "receiveSiteName",
+        "expectedArrivalTime",
     }
     return {key: payload_value for key, payload_value in value.items() if key in allowed}
 

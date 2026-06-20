@@ -15,10 +15,13 @@ from backend.app.modules.procurement.core.events import (
     ProcurementEventType,
     procurement_order_published_event,
     supplier_order_accepted_event,
+    supplier_order_shipment_recorded_event,
 )
 from backend.app.modules.procurement.handlers.trace_projection import (
     EVENT_STAGE,
+    buyer_task_projected_trace_events,
     trace_event_from_domain_event,
+    trace_events_from_domain_event,
 )
 from backend.app.modules.procurement.tracing.service import (
     ProcurementTraceAccessContext,
@@ -89,6 +92,88 @@ def test_supplier_acceptance_trace_notifies_design_and_next_role() -> None:
     assert trace.responsible_role == "supplier"
     assert trace.next_action == "供应商生产或备货"
     assert trace.unread_roles == ["design_user"]
+
+
+def test_supplier_acceptance_trace_chain_adds_production_preparing() -> None:
+    event = supplier_order_accepted_event(
+        {
+            "id": "assignment-2",
+            "payload": {
+                "requestNo": "PR20260620002",
+                "orderNo": "PO20260620002",
+                "partNo": "PART-002",
+            },
+        },
+        actor={"roleKey": "supplier", "userId": "supplier-1"},
+    )
+
+    traces = trace_events_from_domain_event(event)
+
+    assert [item.status_label for item in traces] == ["供应商已接单", "生产或备货中"]
+    assert traces[1].stage == "production_preparing"
+    assert traces[1].responsible_role == "supplier"
+    assert traces[1].next_action == "供应商发货或反馈异常"
+    assert traces[1].occurred_at > traces[0].occurred_at
+
+
+def test_supplier_shipment_trace_chain_adds_arrival_inbound_pending() -> None:
+    event = supplier_order_shipment_recorded_event(
+        {
+            "id": "assignment-3",
+            "payload": {
+                "requestNo": "PR20260620012",
+                "orderNo": "PO20260620012",
+                "partNo": "PART-012",
+            },
+        },
+        shipment_payload={
+            "deliveryNo": "DN-20260620012",
+            "logisticsNo": "CAR-012",
+            "receiveSiteName": "一号仓",
+        },
+        actor={"roleKey": "supplier", "userId": "supplier-1"},
+    )
+
+    traces = trace_events_from_domain_event(event)
+
+    assert [item.status_label for item in traces] == ["已发货", "到货 / 入库待确认"]
+    assert traces[1].stage == "arrival_inbound_pending"
+    assert traces[1].responsible_role == "warehouse_user"
+    assert traces[1].next_action == "仓库确认到货并安排入库"
+    assert traces[1].visible_roles == [
+        "design_user",
+        "design_manager",
+        "purchase_user",
+        "purchase_manager",
+        "warehouse_user",
+    ]
+    assert traces[1].payload["receiveSiteName"] == "一号仓"
+
+
+def test_buyer_task_trace_chain_records_request_generated_and_pending_split() -> None:
+    traces = buyer_task_projected_trace_events(
+        {
+            "source": "erp_purchase_manager_approved",
+            "requestKey": "PG20260620013-S01",
+            "requestNo": "PR20260620013",
+            "orderNo": "PO20260620013",
+            "moldNo": "MOLD-0620",
+            "details": [{"partNo": "PART-013"}],
+        },
+        occurred_at=NOW,
+    )
+
+    assert [item.status_label for item in traces] == [
+        "已生成采购申请",
+        "采购待处理 / 待拆单",
+    ]
+    assert [item.stage for item in traces] == [
+        "purchase_request_generated",
+        "buyer_split_pending",
+    ]
+    assert traces[0].next_action == "采购人员查看采购申请并拆单"
+    assert traces[1].next_action == "采购人员拆单并发起询价"
+    assert traces[1].occurred_at > traces[0].occurred_at
 
 
 def test_design_trace_access_hides_payload() -> None:

@@ -1390,7 +1390,7 @@ def test_award_resets_quote_reply_for_formal_acceptance(
     assert assignment.submitted_at is None
     assert assignment.closed_reason is None
     trace = next(item for item in session.added if isinstance(item, ProcurementTraceEvent))
-    assert trace.status_label == "已下单"
+    assert trace.status_label == "已下单 / 待供应商接单"
     assert trace.next_action == "待供应商接单或拒单"
     assert trace.responsible_role == "supplier"
     assert trace.request_no == order.request_no
