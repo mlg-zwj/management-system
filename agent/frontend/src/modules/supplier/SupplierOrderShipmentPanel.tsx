@@ -70,7 +70,7 @@ export function SupplierOrderShipmentPanel({
           <div className="supplier-section-header">
             <div>
               <h3>已发货记录</h3>
-              <span>ERP 发货回执，后续等待仓库到货确认。</span>
+              <span>发货回执已生成，后续等待仓库到货确认。</span>
             </div>
           </div>
           <div className="supplier-session-detail-table">
@@ -113,12 +113,12 @@ export function SupplierOrderShipmentPanel({
           <div className="supplier-section-header">
             <div>
               <h3>发货登记</h3>
-              <span>勾选本次发货零件，填写数量后写入 ERP 发货单并推送仓库。</span>
+              <span>勾选本次发货零件，填写数量后生成发货单并推送仓库。</span>
             </div>
             <div className="supplier-shipment-toolbar">
               <strong>
                 {shipmentLoading
-                  ? "读取 ERP"
+                  ? "读取可发货明细"
                   : `已选 ${selectedShipmentCount}${selectedShipmentQuantity > 0 ? ` / 数量 ${selectedShipmentQuantity}` : ""}`}
               </strong>
               <button
@@ -158,7 +158,7 @@ export function SupplierOrderShipmentPanel({
             onChange={(event) => onShipmentRemarkChange(event.target.value)}
           />
           {shipmentLoading ? (
-            <div className="supplier-shipment-empty">正在读取 ERP 可发货明细。</div>
+            <div className="supplier-shipment-empty">正在读取可发货明细。</div>
           ) : shipmentOptions.length > 0 ? (
             <div className="supplier-shipment-list">
               {shipmentOptions.map((row) => {
@@ -199,7 +199,7 @@ export function SupplierOrderShipmentPanel({
               })}
             </div>
           ) : (
-            <div className="supplier-shipment-empty">ERP 当前没有剩余可发明细。</div>
+            <div className="supplier-shipment-empty">当前没有剩余可发明细。</div>
           )}
           <button
             className="workflow-primary-button"

@@ -7,7 +7,7 @@ export function purchaseWorkbenchSupplierStatusLabel(status: string | null | und
     return "已报价";
   }
   if (["submitted_to_erp", "quote_submitted_to_erp"].includes(normalized)) {
-    return "已提交ERP";
+    return "已提交";
   }
   if (["accepted", "order_accepted", "supplier_order_accepted"].includes(normalized)) {
     return "已接单";
@@ -30,7 +30,7 @@ export function purchaseWorkbenchSupplierStatusLabel(status: string | null | und
 export function purchaseWorkbenchSupplierTaskHasQuote(task: PurchaseWorkbenchSupplierTask) {
   return (
     task.statusLabel === "已报价" ||
-    task.statusLabel === "已提交ERP" ||
+    task.statusLabel === "已提交" ||
     getNumberLike(task.finalConfirmedPrice) !== null ||
     Boolean(task.quoteNotification)
   );

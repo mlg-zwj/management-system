@@ -3056,7 +3056,7 @@ export async function refreshBuyerProcurementTaskSplitDetail(
     {
       timeoutMs: AGENT_MESSAGE_TIMEOUT_MS,
       proxy: true,
-      fetchErrorMessage: "刷新 ERP 拆单分组失败，请刷新页面后重试。",
+      fetchErrorMessage: "刷新拆单分组失败，请刷新页面后重试。",
     },
   );
 }
@@ -3070,7 +3070,7 @@ export async function listBuyerTaskReceiveSites(): Promise<BuyerReceiveSiteOptio
     {
       timeoutMs: AGENT_MESSAGE_TIMEOUT_MS,
       proxy: true,
-      fetchErrorMessage: "读取 ERP 收货点失败，请刷新页面后重试。",
+      fetchErrorMessage: "读取收货点失败，请刷新页面后重试。",
     },
   );
 }

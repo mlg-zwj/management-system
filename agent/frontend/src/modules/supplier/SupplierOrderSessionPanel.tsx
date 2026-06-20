@@ -129,7 +129,7 @@ export function SupplierOrderSessionPanel({
           setShipmentOptions([]);
           setShipmentSelection({});
           setShipmentQty({});
-          setNotice(error instanceof Error ? error.message : "读取 ERP 可发货明细失败。");
+          setNotice(error instanceof Error ? error.message : "读取可发货明细失败。");
         }
       })
       .finally(() => {
@@ -293,7 +293,7 @@ export function SupplierOrderSessionPanel({
         setShipmentSelection({});
         setShipmentQty({});
       }
-      setNotice("发货登记已提交 ERP，仓库会收到到货提醒。");
+      setNotice("发货登记已提交，仓库会收到到货提醒。");
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "发货登记提交失败。");
     } finally {

@@ -44,7 +44,7 @@ export function useBuyerQuoteSubmission({
               ? `已截单比价并生成采购订单，等待供应商接单：${
                   notification.orderNo ?? updated.orderNo ?? notification.purchaseOrderId
                 }。`
-              : `已截单并提交 ERP 比价：${notification.orderNo ?? updated.orderNo ?? notification.purchaseOrderId}。`,
+              : `已截单并提交比价：${notification.orderNo ?? updated.orderNo ?? notification.purchaseOrderId}。`,
             "采购截单",
           );
           touchSessionRef.current(sessionId);

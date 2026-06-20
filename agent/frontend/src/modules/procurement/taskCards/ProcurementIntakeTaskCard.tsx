@@ -85,13 +85,13 @@ export function ProcurementIntakeTaskCard({
       task={task}
       eyebrow="采购任务"
       title={titleKey ? `采购待拆单：${titleKey}` : task.title}
-      summary={task.summary ?? "选择固定分组收货地区后，后续按 ERP 规则进入询价或直采派单。"}
+      summary={task.summary ?? "选择固定分组收货地区后，后续自动进入询价或直采派单。"}
       badges={[{ label: "拆单处理", tone: "accent" }]}
       meta={[
         { label: "明细", value: `${details.length} 条` },
         { label: "固定分组", value: `${groups.length} 个` },
         { label: "询价时效", value: quoteTtl ? `${quoteTtl} 小时` : "-" },
-        { label: "后续流向", value: routeLabel || "ERP判定" },
+        { label: "后续流向", value: routeLabel || "系统判定" },
       ]}
       onRefresh={onRefresh}
     >

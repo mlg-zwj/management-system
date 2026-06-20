@@ -70,7 +70,7 @@ def buyer_supplier_order_shipment_notification(
 def buyer_supplier_order_shipment_message(notification: dict[str, Any]) -> str:
     supplier_name = notification.get("supplierName") or "供应商"
     order_no = notification.get("orderNo") or "当前订单"
-    delivery_no_value = notification.get("deliveryNo") or "ERP 发货单"
+    delivery_no_value = notification.get("deliveryNo") or "发货单"
     detail_count = notification.get("detailCount") or 0
     quantity = float_or_zero(notification.get("quantity"))
     logistics_no = notification.get("logisticsNo")

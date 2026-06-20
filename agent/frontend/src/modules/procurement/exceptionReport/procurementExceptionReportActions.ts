@@ -178,7 +178,7 @@ export async function submitSupplierOrderExceptionReport({
       id: `supplier-order-exception-result-${Date.now()}`,
       type: "management.exception_report.result",
       title: "采购异常上报结果",
-      subtitle: "已提交供应商订单异常，并进入 ERP 采购跟单异常回传队列",
+      subtitle: "已提交供应商订单异常，并进入采购跟单异常处理队列",
       badges: ["已提交", "采购异常", "供应商跟单"],
       stats: [
         { label: "异常类型", value: optionLabel(procurementExceptionTypeOptions(), type) },
@@ -188,7 +188,7 @@ export async function submitSupplierOrderExceptionReport({
         ...(exceptionId ? [{ label: "异常编号", value: exceptionId }] : []),
       ],
     };
-    appendAssistantMessage("采购异常已提交，已同步到供应商订单异常并等待 ERP 回传处理。", "采购异常上报", [widget]);
+    appendAssistantMessage("采购异常已提交，已同步到供应商订单异常处理队列。", "采购异常上报", [widget]);
     return true;
   } catch (error) {
     appendAssistantMessage(error instanceof Error ? error.message : "采购异常上报失败。", "采购异常上报");

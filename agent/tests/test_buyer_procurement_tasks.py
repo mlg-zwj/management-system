@@ -830,7 +830,7 @@ async def test_publish_inquiry_requires_erp_returned_supplier_candidates() -> No
     assert procurement_orders.payloads == []
     assert result["routeActions"][0]["action"] == "dispatch_quote"
     assert result["routeActions"][0]["status"] == "failed_no_erp_suppliers"
-    assert result["routeActions"][0]["message"] == "ERP 未返回可询价供应商，不能创建询价任务。"
+    assert result["routeActions"][0]["message"] == "系统未返回可询价供应商，不能创建询价任务。"
 
 
 @pytest.mark.anyio

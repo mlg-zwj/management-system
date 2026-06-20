@@ -83,7 +83,7 @@ export function SupplierOrderHeader({
           <p>{orderTaskHint(order, requiresPrice)}</p>
           <div className="supplier-order-tags">
             <span>{text(order.payload.orderType, "采购单")}</span>
-            <span>{requiresPrice ? "需供应商报价" : "ERP 已带价"}</span>
+            <span>{requiresPrice ? "需供应商报价" : "系统已带价"}</span>
             <span>优先级 {text(order.payload.supplierPriorityIndex ?? order.priorityIndex)}</span>
           </div>
         </div>

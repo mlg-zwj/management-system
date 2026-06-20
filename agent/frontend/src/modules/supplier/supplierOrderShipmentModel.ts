@@ -84,7 +84,7 @@ export function shipmentRecordNo(record: Record<string, unknown>) {
       delivery.delivery_no ??
       data.deliveryNo ??
       data.delivery_no,
-    "ERP 发货单",
+    "发货单",
   );
 }
 

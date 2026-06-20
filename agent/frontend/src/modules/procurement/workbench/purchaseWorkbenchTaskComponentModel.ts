@@ -17,7 +17,7 @@ export function purchaseWorkbenchTaskComponents(group: PurchaseWorkbenchGroup): 
         kind: "split",
         title: "拆单",
         statusLabel: group.statusLabel,
-        summary: "确认拆单分组、收货点和候选供应商，完成后由系统按 ERP 规则进入询价或直采。",
+        summary: "确认拆单分组、收货点和候选供应商，完成后由系统进入询价或直采。",
         actionLabel: "创建拆单会话",
         action: "split",
         meta: [
@@ -53,13 +53,13 @@ export function purchaseWorkbenchTaskComponents(group: PurchaseWorkbenchGroup): 
         kind: "order",
         title: "下单决策",
         statusLabel: group.statusLabel,
-        summary: "核对报价、ERP推荐供应商和交期风险，确认后进入采购订单和供应商接单。",
+        summary: "核对报价、推荐供应商和交期风险，确认后进入采购订单和供应商接单。",
         actionLabel: "创建下单会话",
         action: "order",
         meta: [
           { label: "供应商", value: supplierLabel },
           { label: "价格状态", value: group.priceStatusLabel ?? "报价已回收" },
-          { label: "ERP流向", value: group.routeStatusLabel ?? "待采购决策" },
+          { label: "系统流向", value: group.routeStatusLabel ?? "待采购决策" },
           { label: "决策依据", value: group.routeReason ?? group.nextStepLabel },
         ],
       },
@@ -77,7 +77,7 @@ export function purchaseWorkbenchTaskComponents(group: PurchaseWorkbenchGroup): 
         meta: [
           { label: "供应商", value: supplierLabel },
           { label: "接单状态", value: group.statusLabel },
-          { label: "ERP派发ID", value: group.dispatchIds?.join("、") || "-" },
+          { label: "供应商任务", value: group.dispatchIds?.join("、") || "-" },
           { label: "后续流向", value: group.nextStepLabel },
         ],
       },
@@ -94,7 +94,7 @@ export function purchaseWorkbenchTaskComponents(group: PurchaseWorkbenchGroup): 
         action: "followup",
         meta: [
           { label: "供应商", value: supplierLabel },
-          { label: "ERP派发ID", value: group.dispatchIds?.join("、") || "-" },
+          { label: "供应商任务", value: group.dispatchIds?.join("、") || "-" },
           { label: "发货进度", value: group.progressLabel },
           { label: "入库状态", value: group.details[0]?.warehouseStatusLabel ?? "待同步" },
         ],
@@ -106,7 +106,7 @@ export function purchaseWorkbenchTaskComponents(group: PurchaseWorkbenchGroup): 
       kind: "inquiry",
       title: "采购事项",
       statusLabel: group.statusLabel,
-      summary: "当前事项状态未完整同步，可创建会话查询 ERP 最新状态。",
+      summary: "当前事项状态未完整同步，可创建会话查询最新状态。",
       actionLabel: "创建会话",
       action: "materials",
       meta: [

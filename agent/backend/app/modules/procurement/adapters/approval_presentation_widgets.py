@@ -24,7 +24,11 @@ def approval_list_widget(profile: str, rows: list[dict[str, Any]], total: int) -
         "stats": [{"label": "待办", "value": total}],
         "sections": [{
             "title": "审批列表",
-            "columns": [{"key": "requestId", "label": "ID"}, {"key": "requestNo", "label": "单号"}, {"key": "title", "label": "标题"}],
+            "columns": [
+                {"key": "requestId", "label": "ID"},
+                {"key": "requestNo", "label": "单号"},
+                {"key": "title", "label": "标题"},
+            ],
             "rows": [approval_row(row) for row in rows[:20]],
             "total": total,
             "truncated": len(rows) > 20,
@@ -54,7 +58,7 @@ def approval_detail_widget(profile: str, detail: dict[str, Any]) -> dict[str, An
             "rows": rows,
             "total": len(rows),
             "truncated": False,
-            "emptyText": "ERP 未返回明细",
+            "emptyText": "暂未返回明细",
         }],
     }
 
@@ -71,7 +75,10 @@ def approval_result_widget(profile: str, result: dict[str, Any]) -> dict[str, An
             "columns": [{"key": "label", "label": "字段"}, {"key": "value", "label": "内容"}],
             "rows": [
                 {"label": "审批", "value": result.get("status")},
-                {"label": "采购员任务", "value": "已生成" if result.get("buyerProjection") else "未生成"},
+                {
+                    "label": "采购员任务",
+                    "value": "已生成" if result.get("buyerProjection") else "未生成",
+                },
             ],
         }],
     }

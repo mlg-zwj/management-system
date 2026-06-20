@@ -60,7 +60,7 @@ export function useBuyerSplitTaskActions({
         })
         .catch((refreshError: unknown) => {
           appendAssistantMessageRef.current(
-            refreshError instanceof Error ? refreshError.message : "刷新 ERP 拆单分组失败",
+            refreshError instanceof Error ? refreshError.message : "刷新拆单分组失败",
             "采购拆单",
           );
         })

@@ -37,7 +37,7 @@ async def list_supplier_order_shipment_options(
     except ProcurementApiError as exc:
         raise HTTPException(
             status_code=exc.status_code if exc.status_code in {401, 403} else 502,
-            detail=f"读取 ERP 可发货明细失败：{exc.message}",
+            detail=f"读取可发货明细失败：{exc.message}",
         ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
@@ -70,7 +70,7 @@ async def create_supplier_order_shipment(
     except ProcurementApiError as exc:
         raise HTTPException(
             status_code=exc.status_code if exc.status_code in {401, 403} else 502,
-            detail=f"ERP 发货登记失败：{exc.message}",
+            detail=f"发货登记失败：{exc.message}",
         ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
@@ -89,7 +89,7 @@ async def create_supplier_order_shipment(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if updated is None:
-        raise HTTPException(status_code=404, detail="发货已提交 ERP，但本地供应商订单未找到。")
+        raise HTTPException(status_code=404, detail="发货已提交，但本地供应商订单未找到。")
     await api_context.dispatch_supplier_status_event(
         supplier_order_shipment_recorded_event(
             updated,
@@ -110,7 +110,7 @@ async def _load_shippable_supplier_order(
     supplier_orders: Any,
     erp_user: Any | None,
 ) -> dict[str, Any]:
-    api_context.require_erp_supplier(erp_user, "当前 ERP 角色不能登记供应商发货。")
+    api_context.require_erp_supplier(erp_user, "当前账号不能登记供应商发货。")
     order = await supplier_orders.get_supplier_order_for_supplier(
         order_supplier_id=order_supplier_id,
         supplier_external_id=erp_user.partner_id_int,

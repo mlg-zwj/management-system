@@ -281,7 +281,7 @@ function supplierOrderHomeSections(orders: ProcurementOrderAssignment[]) {
     {
       key: "acceptance",
       title: "接单确认",
-      hint: "ERP 已带价，只确认是否接单",
+      hint: "系统已带价，只确认是否接单",
       orders: orders.filter((order) => !orderRequiresPrice(order)),
     },
   ].filter((section) => section.orders.length > 0);
@@ -310,7 +310,7 @@ function getOrderStatusLabel(status: string) {
     return "已关闭";
   }
   if (status === "submitted_to_erp") {
-    return "已提交 ERP";
+    return "已提交";
   }
   if (status === "expired") {
     return "已过期";
@@ -350,12 +350,12 @@ function workspaceTitle(role: string | undefined) {
 function erpRoleLabel(context: ErpContext | null) {
   const deptName = typeof context?.dept?.deptName === "string" ? context.dept.deptName : "";
   if (context?.displayRole === "supplier") {
-    return `ERP 供应商入口${context.partnerName ? ` · ${context.partnerName}` : ""}`;
+    return `供应商入口${context.partnerName ? ` · ${context.partnerName}` : ""}`;
   }
   if (context?.displayRole === "admin") {
-    return `ERP 管理入口${context.nickName ? ` · ${context.nickName}` : ""}${deptName ? ` · ${deptName}` : ""}`;
+    return `管理入口${context.nickName ? ` · ${context.nickName}` : ""}${deptName ? ` · ${deptName}` : ""}`;
   }
-  return `ERP 采购入口${context?.nickName ? ` · ${context.nickName}` : ""}${deptName ? ` · ${deptName}` : ""}`;
+  return `采购入口${context?.nickName ? ` · ${context.nickName}` : ""}${deptName ? ` · ${deptName}` : ""}`;
 }
 
 function erpRoleEntryLabel(
@@ -365,7 +365,7 @@ function erpRoleEntryLabel(
   const deptName = typeof context?.dept?.deptName === "string" ? context.dept.deptName : "";
   const actorSuffix = `${context?.nickName ? ` · ${context.nickName}` : ""}${deptName ? ` · ${deptName}` : ""}`;
   if (role) {
-    return `ERP ${role.label || roleResidentLabel(role.key)}入口${actorSuffix}`;
+    return `${role.label || roleResidentLabel(role.key)}入口${actorSuffix}`;
   }
   return erpRoleLabel(context);
 }
@@ -544,7 +544,7 @@ export default function ChatPage() {
     }
     if (!erpToken && !erpHandoff) {
       setErpContext(null);
-      setStatus("等待 ERP 登录身份；如果长时间停留，请从 ERP 菜单重新进入。");
+      setStatus("等待登录身份；如果长时间停留，请从系统菜单重新进入。");
       return;
     }
     let cancelled = false;
@@ -557,7 +557,7 @@ export default function ChatPage() {
       })
       .catch((error) => {
         if (!cancelled) {
-          setStatus(error instanceof Error ? error.message : "ERP 登录身份验证失败。");
+          setStatus(error instanceof Error ? error.message : "登录身份验证失败。");
         }
       });
     return () => {
@@ -650,7 +650,7 @@ export default function ChatPage() {
     if (hasActionCredential) {
       return true;
     }
-    setStatus("等待 ERP 登录身份；当前仅显示角色入口，不能创建会话或打开待办。请从 ERP 菜单重新进入。");
+    setStatus("等待登录身份；当前仅显示角色入口，不能创建会话或打开待办。请从系统菜单重新进入。");
     return false;
   }
 
@@ -925,7 +925,7 @@ export default function ChatPage() {
   const roleEntryResident = requestedRoleResident ?? activeRoleResident ?? primaryRoleResident;
   const roleEntryGuidance =
     designUploadEnabled
-        ? "你可以直接上传五金或钢料料单，也可以先输入设计说明、模号或采购需求。我会帮你整理明细，并在需要时引导你确认后提交 ERP。"
+        ? "你可以直接上传五金或钢料料单，也可以先输入设计说明、模号或采购需求。我会帮你整理明细，并在需要时引导你确认后提交采购申请。"
         : moldZipUploadEnabled
           ? "你可以直接上传模具 ZIP 或核算清单，也可以输入排产相关问题。我会按排产职责整理导入、风险和下一步建议。"
         : `你可以直接输入${activeRoleResident?.label ?? "当前角色"}相关问题，我会按当前角色职责整理查询、风险和下一步建议。`;

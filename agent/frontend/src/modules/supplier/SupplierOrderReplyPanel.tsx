@@ -59,7 +59,7 @@ export function SupplierOrderReplyPanel({
           <span>
             {requiresPrice
               ? "报价保存后继续等待其他供应商；采购截单或询价截止后统一比价。"
-              : "接单后系统会把确认结果回传 ERP，并沿用订单交期。"}
+              : "接单后系统会同步确认结果，并沿用订单交期。"}
           </span>
         </div>
       </div>
@@ -67,7 +67,7 @@ export function SupplierOrderReplyPanel({
         <>
           <div className="workflow-supplier-summary">
             <strong>要求交期</strong>
-            <span>{formatDateTime(deliveryDate) ?? text(deliveryDate, "ERP 未返回")}</span>
+            <span>{formatDateTime(deliveryDate) ?? text(deliveryDate, "暂未返回")}</span>
           </div>
           <div className="workflow-inline-fields single">
             <input
@@ -82,7 +82,7 @@ export function SupplierOrderReplyPanel({
       ) : (
         <div className="workflow-supplier-summary">
           <strong>订单交期</strong>
-          <span>{formatDateTime(deliveryDate) ?? text(deliveryDate, "ERP 未返回")}</span>
+          <span>{formatDateTime(deliveryDate) ?? text(deliveryDate, "暂未返回")}</span>
         </div>
       )}
       <input

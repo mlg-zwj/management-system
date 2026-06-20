@@ -7,11 +7,16 @@ from typing import Any
 from backend.app.modules.procurement.adapters import design_import_payloads as payloads
 
 
+def _agent_surface_message(message: str) -> str:
+    return message.replace("ERP", "系统").replace("erp", "系统")
+
+
 def mold_repair_message(state: dict[str, Any]) -> str:
     erp_message = str(state.get("message") or "").strip()
     total_exceptions = payloads.int_or_none(state.get("totalExceptions")) or 0
     if erp_message:
-        return erp_message if erp_message.endswith(("。", ".", "！", "!", "？", "?")) else f"{erp_message}。"
+        message = _agent_surface_message(erp_message)
+        return message if message.endswith(("。", ".", "！", "!", "？", "?")) else f"{message}。"
     return f"修模改模异常已上报，已创建 {total_exceptions} 条异常。"
 
 
@@ -41,7 +46,7 @@ def mold_repair_widget(state: dict[str, Any]) -> dict[str, Any]:
                 "rows": exceptions[:12],
                 "total": len(exceptions),
                 "truncated": len(exceptions) > 12,
-                "emptyText": "ERP 未返回异常明细",
+                "emptyText": "暂未返回异常明细",
             }
         ],
     }
@@ -56,7 +61,10 @@ def design_import_message(state: dict[str, Any]) -> str:
     if duplicate_record:
         duplicate_label, duplicate_no = duplicate_record
         duplicate_suffix = f"：{duplicate_no}" if duplicate_no else ""
-        return f"设计文件 {file_name} 检测到重复上传，已存在{duplicate_label}{duplicate_suffix}，请勿重复提交。"
+        return (
+            f"设计文件 {file_name} 检测到重复上传，"
+            f"已存在{duplicate_label}{duplicate_suffix}，请勿重复提交。"
+        )
     error_text = "；".join(str(error) for error in errors[:3])
     suffix = f"：{error_text}" if error_text else ""
     return f"设计文件 {file_name} 已解析，但存在 {len(errors)} 个异常{suffix}。请修正后再上传。"
@@ -88,10 +96,13 @@ def design_import_widget(state: dict[str, Any]) -> dict[str, Any]:
                 {"key": "specification", "label": "规格"},
                 {"key": "quantity", "label": "数量"},
             ],
-            "rows": [payloads.design_import_preview_row(row, index) for index, row in enumerate(rows[:12])],
+            "rows": [
+                payloads.design_import_preview_row(row, index)
+                for index, row in enumerate(rows[:12])
+            ],
             "total": len(rows),
             "truncated": len(rows) > 12,
-            "emptyText": "ERP 未返回解析明细",
+            "emptyText": "暂未返回解析明细",
         }],
     }
 
@@ -101,7 +112,7 @@ def design_import_interaction(state: dict[str, Any]) -> dict[str, Any]:
         "id": f"design-import-confirm:{state.get('idempotencyKey') or payloads.stable_hash(state)}",
         "type": "form",
         "title": "提交采购申请",
-        "message": "确认后会提交到 ERP。",
+        "message": "确认后会生成采购申请。",
         "actionType": "procurement.design_import.confirm",
         "riskLevel": "medium",
         "schema": [],

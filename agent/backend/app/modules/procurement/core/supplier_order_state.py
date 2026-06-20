@@ -15,7 +15,7 @@ def ensure_assignment_can_reply(order: Any, assignment: Any) -> None:
         raise ValueError("当前表单已关闭，不能继续提交。")
     if requires_price:
         if order.status == "quote_submitted_to_erp":
-            raise ValueError("报价已提交 ERP，比价表单已关闭。")
+            raise ValueError("报价已提交，比价表单已关闭。")
         deadline = assignment.deadline_at or order.quote_expires_at
         if deadline is not None and deadline <= now:
             raise ValueError("询价窗口已过期，不能继续提交。")

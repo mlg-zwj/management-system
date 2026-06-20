@@ -26,9 +26,9 @@ def _erp_split_assignments(
     pending_details = _erp_pending_details(split_detail)
     erp_groups = _list_dicts(split_detail.get("groups"))
     if not pending_details:
-        raise ValueError("ERP 未返回可拆单明细。")
+        raise ValueError("系统未返回可拆单明细。")
     if not erp_groups:
-        raise ValueError("ERP 未返回拆单分组。")
+        raise ValueError("系统未返回拆单分组。")
 
     first_group_key = _str_or_none(erp_groups[0].get("groupKey"))
     detail_group_key = _erp_detail_group_key_map(erp_groups)

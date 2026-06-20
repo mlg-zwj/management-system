@@ -6494,8 +6494,8 @@ def test_agent_service_procurement_approval_presentation_uses_adapter() -> None:
     for marker in {
         "canDesignApprove",
         '"split_group",',
-        "ERP 未返回明细",
-        "审批动作会提交 ERP。采购主管审批通过后会自动生成采购员拆单任务。",
+        "暂未返回明细",
+        "审批通过后会自动生成采购员拆单任务。",
         "def approval_list_widget(",
         "def approval_result_widget(",
         "def approval_list_interaction(",
@@ -6505,7 +6505,7 @@ def test_agent_service_procurement_approval_presentation_uses_adapter() -> None:
     for marker in [
         "canDesignApprove",
         '"split_group",',
-        "审批动作会提交 ERP。采购主管审批通过后会自动生成采购员拆单任务。",
+        "审批通过后会自动生成采购员拆单任务。",
         "def approval_list_interaction(",
     ]:
         assert marker in adapter
@@ -6517,7 +6517,7 @@ def test_agent_service_procurement_approval_presentation_uses_adapter() -> None:
     ]:
         assert marker in adapter
     for marker in [
-        "ERP 未返回明细",
+        "暂未返回明细",
         "def approval_list_widget(",
         "def approval_detail_widget(",
         "def approval_result_widget(",

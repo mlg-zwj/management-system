@@ -125,15 +125,15 @@ function erpRoleEntryLabel(
   const deptName = typeof context?.dept?.deptName === "string" ? context.dept.deptName : "";
   const actorSuffix = `${context?.nickName ? ` · ${context.nickName}` : ""}${deptName ? ` · ${deptName}` : ""}`;
   if (context?.displayRole === "supplier") {
-    return `ERP 供应商入口${context.partnerName ? ` · ${context.partnerName}` : ""}`;
+    return `供应商入口${context.partnerName ? ` · ${context.partnerName}` : ""}`;
   }
   if (role) {
-    return `ERP ${role.label || roleResidentLabel(role.key)}入口${actorSuffix}`;
+    return `${role.label || roleResidentLabel(role.key)}入口${actorSuffix}`;
   }
   if (context?.displayRole === "admin") {
-    return `ERP 管理入口${actorSuffix}`;
+    return `管理入口${actorSuffix}`;
   }
-  return `ERP 采购入口${actorSuffix}`;
+  return `采购入口${actorSuffix}`;
 }
 
 function getBooleanLike(value: unknown): boolean | null {
@@ -369,7 +369,7 @@ export default function TodoPage() {
     }
     if (!erpToken && !erpHandoff) {
       setErpContext(null);
-      setStatus("等待 ERP 登录身份；如果长时间停留，请从 ERP 菜单重新进入。");
+      setStatus("等待登录身份；如果长时间停留，请从系统菜单重新进入。");
       return;
     }
     let cancelled = false;
@@ -535,7 +535,7 @@ export default function TodoPage() {
       return;
     }
     if (!hasActionCredential) {
-      setStatus("等待 ERP 登录身份；当前不能读取待办。请从 ERP 菜单重新进入。");
+      setStatus("等待登录身份；当前不能读取待办。请从系统菜单重新进入。");
       return;
     }
 

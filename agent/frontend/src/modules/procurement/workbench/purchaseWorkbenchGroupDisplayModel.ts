@@ -83,7 +83,7 @@ export function purchaseWorkbenchGroupFocusItems(group: PurchaseWorkbenchGroup) 
     return [
       { label: "当前供应商", value: supplierLabel },
       { label: "价格状态", value: group.priceStatusLabel ?? "报价已回收" },
-      { label: "ERP流向", value: group.routeStatusLabel ?? "待采购决策" },
+      { label: "系统流向", value: group.routeStatusLabel ?? "待采购决策" },
       { label: "后续流向", value: group.nextStepLabel },
     ];
   }
@@ -91,13 +91,13 @@ export function purchaseWorkbenchGroupFocusItems(group: PurchaseWorkbenchGroup) 
     return [
       { label: "当前供应商", value: supplierLabel },
       { label: "接单状态", value: group.statusLabel },
-      { label: "ERP派发ID", value: group.dispatchIds?.join("、") || "-" },
+      { label: "供应商任务", value: group.dispatchIds?.join("、") || "-" },
       { label: "后续流向", value: group.nextStepLabel },
     ];
   }
   return [
     { label: "当前供应商", value: supplierLabel },
-    { label: "ERP派发ID", value: group.dispatchIds?.join("、") || "-" },
+    { label: "供应商任务", value: group.dispatchIds?.join("、") || "-" },
     { label: "发货进度", value: group.progressLabel },
     { label: "入库状态", value: group.details[0]?.warehouseStatusLabel ?? "待同步" },
   ];

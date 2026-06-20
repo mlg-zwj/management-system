@@ -49,27 +49,27 @@ export function buyerTaskPublishMessage(task: BuyerProcurementTask, result: Publ
 
   if (awards.length > 0) {
     messages.push(
-      `ERP 已识别已有价格，已自动确认供应商并推送接单：${awards.map(awardResultSummary).join("、")}`,
+      `已识别已有价格，已自动确认供应商并推送接单：${awards.map(awardResultSummary).join("、")}`,
     );
   } else if (pricedRoutes.length > 0) {
     messages.push(
-      `ERP 已识别已有价格，等待确认供应商/下单：${pricedRoutes.map(pricedRoutePreviewSummary).join("、")}`,
+      `已识别已有价格，等待确认供应商/下单：${pricedRoutes.map(pricedRoutePreviewSummary).join("、")}`,
     );
   }
   if (orderNos.length > 0) {
-    const prefix = quoteRoutes.length > 0 ? "ERP 判断需询价" : "已提交拆单";
+    const prefix = quoteRoutes.length > 0 ? "系统判断需询价" : "已提交拆单";
     messages.push(`${prefix}，已开始自动询价：${orderNos.join("、")}`);
   }
   if (manualRoutes.length > 0) {
     messages.push(
-      `ERP 要求人工复核：${manualRoutes
+      `需要人工复核：${manualRoutes
         .map((route) => `${routePreviewLabel(route)} ${route.routeReason ?? ""}`.trim())
         .join("、")}`,
     );
   }
   if (blockedRoutes.length > 0) {
     messages.push(
-      `ERP 已阻断部分分组：${blockedRoutes
+      `部分分组暂不能继续：${blockedRoutes
         .map((route) => `${routePreviewLabel(route)} ${route.routeReason ?? ""}`.trim())
         .join("、")}`,
     );

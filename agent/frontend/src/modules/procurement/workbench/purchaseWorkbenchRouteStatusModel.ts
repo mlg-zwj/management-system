@@ -149,10 +149,10 @@ export function purchaseWorkbenchNextStepLabel(
     if (routeLabel === "需询价") {
       return "确认拆单后发布询价，进入报价跟进";
     }
-    return "确认拆单后提交 ERP，再按有价/无价规则进入直采或询价";
+    return "确认拆单后按有价/无价规则进入直采或询价";
   }
   if (tone === "active") {
-    return "等待供应商报价，到期或截单后提交 ERP 比价";
+    return "等待供应商报价，到期或截单后提交比价";
   }
   if (tone === "success") {
     return "报价或接单结果待采购确认，随后生成采购订单";

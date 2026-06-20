@@ -298,7 +298,7 @@ const WORKBENCH_LAYOUTS: Record<string, Omit<RoleWorkbenchView, "title" | "featu
     summary: "设计侧上传、解析和采购申请确认集中在这里。",
     lanes: [
       { key: "upload", title: "设计上传", summary: "上传五金/钢料料单并解析明细。" },
-      { key: "import", title: "采购申请", summary: "确认解析结果后提交 ERP。" },
+      { key: "import", title: "采购申请", summary: "确认解析结果后提交采购申请。" },
     ],
     primaryTaskLabel: "打开设计待办",
     conversationLabel: "新建设计对话",

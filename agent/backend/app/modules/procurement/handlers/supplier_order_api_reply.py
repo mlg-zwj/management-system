@@ -29,7 +29,7 @@ async def reply_supplier_order(
     erp_action_result: dict[str, Any] | None = None
     payload = api_context.clean_payload(reply)
     if erp_user is not None:
-        api_context.require_erp_supplier(erp_user, "当前 ERP 角色不能回复供应商订单。")
+        api_context.require_erp_supplier(erp_user, "当前账号不能回复供应商订单。")
         auth_user_id = None
         supplier_external_id = erp_user.partner_id_int
         order = await supplier_orders.get_supplier_order_for_supplier(
@@ -49,7 +49,7 @@ async def reply_supplier_order(
         except ProcurementApiError as exc:
             raise HTTPException(
                 status_code=exc.status_code if exc.status_code in {400, 401, 403, 404} else 502,
-                detail=f"ERP 供应商回复失败：{exc.message}",
+                detail=f"供应商回复同步失败：{exc.message}",
             ) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

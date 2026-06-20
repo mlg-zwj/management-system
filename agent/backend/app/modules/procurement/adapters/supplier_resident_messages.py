@@ -54,7 +54,7 @@ def supplier_reply_message(assignment: dict[str, Any]) -> str:
     if assignment.get("status") == "submitted_to_erp":
         price = reply.get("finalConfirmedPrice")
         price_text = f"，报价：{price}" if price is not None else ""
-        return f"{supplier_name} 已提交报价：{order_no}{price_text}，报价结果已提交 ERP 排序比价。"
+        return f"{supplier_name} 已提交报价：{order_no}{price_text}，报价结果已提交排序比价。"
     if assignment.get("status") == "accepted":
         delivery = reply.get("deliveryDate")
         if not delivery and reply.get("deliveryDays") is not None:

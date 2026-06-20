@@ -163,7 +163,7 @@ export function orderStatusLabel(status: string) {
     return "超时待后端决策";
   }
   if (status === "submitted_to_erp") {
-    return "已提交 ERP";
+    return "已提交";
   }
   if (status === "expired") {
     return "已过期";
@@ -198,13 +198,13 @@ export function orderTaskHint(order: ProcurementOrderAssignment, requiresPrice: 
   if (order.status === "published") {
     return requiresPrice
       ? "请核对料单明细，填写报价后提交；交期按订单要求执行。"
-      : "ERP 已选中当前供应商，请核对料单明细和订单交期后确认是否接单。";
+      : "系统已选中当前供应商，请核对料单明细和订单交期后确认是否接单。";
   }
   if (order.status === "quoted") {
     return "报价已保存，采购员可提前截单比价；未主动截单时会在询价截止后统一提交。";
   }
   if (order.status === "submitted_to_erp") {
-    return "报价已提交给 ERP，后续等待采购比价和正式下单。";
+    return "报价已提交，后续等待采购比价和正式下单。";
   }
   if (order.status === "accepted") {
     return "订单已接单，可在下方按零件登记发货；如有延期或异常，也可以提交异常。";

@@ -39,7 +39,7 @@ async def dispatch_quote_for_route(
             preview,
             action="dispatch_quote",
             status="failed_no_erp_suppliers",
-            message="ERP 未返回可询价供应商，不能创建询价任务。",
+            message="系统未返回可询价供应商，不能创建询价任务。",
         )
     payload = {
         "requestKey": f"agent-route:split:{group_id}:quote",

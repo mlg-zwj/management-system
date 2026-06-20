@@ -116,13 +116,13 @@ export function SupplierOrderTaskCard({
       summary={task.summary ?? taskStageLabel(task)}
       badges={[
         { label: taskStageLabel(task), tone: task.status === "waiting_external" ? "warning" : "accent" },
-        { label: requiresPrice ? "需报价" : "ERP已带价", tone: requiresPrice ? "warning" : "success" },
+        { label: requiresPrice ? "需报价" : "系统已带价", tone: requiresPrice ? "warning" : "success" },
       ]}
       meta={[
         { label: "供应商", value: supplierLabel(task) },
         { label: "优先级", value: displayValue(firstString(payload.supplierPriorityIndex, payload.priorityIndex, task.priority)) },
         { label: requiresPrice ? "报价截止" : "接单截止", value: deadline || "-" },
-        { label: "交期", value: deliveryDate || "ERP未返回" },
+        { label: "交期", value: deliveryDate || "暂未返回" },
       ]}
       onRefresh={onRefresh}
     >
@@ -144,7 +144,7 @@ export function SupplierOrderTaskCard({
         />
       </TaskCardSection>
       {shipments.length > 0 ? (
-        <TaskCardSection title="已发货记录" summary="ERP 发货回执">
+        <TaskCardSection title="已发货记录" summary="发货回执">
           <TaskCardDetailTable
             rows={shipments}
             columns={[

@@ -12,7 +12,10 @@ from backend.app.auth_db.models import AuthUser
 from backend.app.config.settings import get_settings
 from backend.app.dependencies import ErpUserContext
 from backend.app.modules.procurement import procurement_event_dispatcher
-from backend.app.modules.procurement.core import ProcurementEventContext, procurement_order_published_event
+from backend.app.modules.procurement.core import (
+    ProcurementEventContext,
+    procurement_order_published_event,
+)
 from backend.app.services.event_store import EventStore
 from backend.app.services.session_state import SessionStateService
 from backend.app.workflow.procurement.client import ProcurementApiClient, ProcurementApiError
@@ -91,7 +94,7 @@ def list_erp_procurement_suppliers(token: str) -> list[dict[str, Any]]:
     settings = get_settings()
     base_url = settings.procurement_base_url.strip()
     if not base_url:
-        raise HTTPException(status_code=503, detail="尚未配置 ERP 地址，不能读取 ERP 供应商列表。")
+        raise HTTPException(status_code=503, detail="尚未配置采购系统地址，不能读取供应商列表。")
     try:
         payload = ProcurementApiClient(
             base_url,
@@ -101,7 +104,7 @@ def list_erp_procurement_suppliers(token: str) -> list[dict[str, Any]]:
     except ProcurementApiError as exc:
         raise HTTPException(
             status_code=exc.status_code if exc.status_code in {401, 403} else 502,
-            detail=f"读取 ERP 供应商列表失败：{exc.message}",
+            detail=f"读取供应商列表失败：{exc.message}",
         ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc

@@ -39,7 +39,7 @@ def test_route_action_error_preserves_group_and_status_context() -> None:
             "route_status": "manual_review",
         },
         action="dispatch_quote",
-        message="ERP 未返回供应商",
+        message="系统未返回供应商",
     )
 
     assert error == {
@@ -48,7 +48,7 @@ def test_route_action_error_preserves_group_and_status_context() -> None:
         "action": "dispatch_quote",
         "status": "failed",
         "routeStatus": "manual_review",
-        "message": "ERP 未返回供应商",
+        "message": "系统未返回供应商",
         "projection": {"orders": [], "assignments": []},
     }
 

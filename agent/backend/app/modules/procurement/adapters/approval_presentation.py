@@ -8,22 +8,22 @@ from typing import Any
 from backend.app.modules.procurement.adapters.approval_presentation_common import (
     DESIGN_MANAGER_APPROVAL_PROFILE,
     PURCHASE_MANAGER_APPROVAL_PROFILE,
-    approval_detail_row,
-    approval_detail_rows,
-    approval_label as _approval_label,
     approval_request_info,
     approval_request_no,
-    approval_row,
     approval_task_info,
-    first_non_empty as _first_non_empty,
     int_or_none,
-    list_dicts as _list_dicts,
-    stable_hash as _stable_hash,
 )
-from backend.app.modules.procurement.adapters.approval_presentation_widgets import (
-    approval_detail_widget,
-    approval_list_widget,
-    approval_result_widget,
+from backend.app.modules.procurement.adapters.approval_presentation_common import (
+    approval_label as _approval_label,
+)
+from backend.app.modules.procurement.adapters.approval_presentation_common import (
+    first_non_empty as _first_non_empty,
+)
+from backend.app.modules.procurement.adapters.approval_presentation_common import (
+    list_dicts as _list_dicts,
+)
+from backend.app.modules.procurement.adapters.approval_presentation_common import (
+    stable_hash as _stable_hash,
 )
 
 
@@ -106,7 +106,11 @@ def bool_or_none(value: Any) -> bool | None:
 
 
 def approval_total(payload: Any, rows: list[dict[str, Any]]) -> int:
-    parsed = int_or_none(_first_non_empty(payload, "total", "count")) if isinstance(payload, dict) else None
+    parsed = (
+        int_or_none(_first_non_empty(payload, "total", "count"))
+        if isinstance(payload, dict)
+        else None
+    )
     return parsed if parsed is not None else len(rows)
 
 
@@ -118,7 +122,9 @@ def approval_selected_row(state: dict[str, Any], request_id: int) -> dict[str, A
 
 
 def approval_permission_message(profile: str) -> str:
-    return "当前 ERP 用户没有采购主管审批权限。" if profile == PURCHASE_MANAGER_APPROVAL_PROFILE else "当前 ERP 用户没有设计主管审批权限。"
+    if profile == PURCHASE_MANAGER_APPROVAL_PROFILE:
+        return "当前账号没有采购主管审批权限。"
+    return "当前账号没有设计主管审批权限。"
 
 
 def approval_list_message(profile: str, rows: list[dict[str, Any]]) -> str:
@@ -175,7 +181,12 @@ def approval_action_interaction(
             "actionType": "procurement.approval.action",
             "riskLevel": "medium",
             "schema": [],
-            "values": {"action": "approve", "requestId": request_id, "comment": "同意", "rejectSupported": True},
+            "values": {
+                "action": "approve",
+                "requestId": request_id,
+                "comment": "同意",
+                "rejectSupported": True,
+            },
             "submitLabel": "通过审批",
         }
     values = {"action": "approve", "requestId": request_id, "comment": "同意"}
@@ -187,11 +198,19 @@ def approval_action_interaction(
         "id": f"approval-action:{profile}:{request_id or _stable_hash(detail)}",
         "type": "form",
         "title": "提交审批",
-        "message": "审批动作会提交 ERP。采购主管审批通过后会自动生成采购员拆单任务。",
+        "message": "审批通过后会自动生成采购员拆单任务。",
         "actionType": "procurement.approval.action",
         "riskLevel": "medium",
         "schema": [
-            {"name": "action", "label": "动作", "type": "select", "options": [{"label": "通过", "value": "approve"}, {"label": "驳回", "value": "reject"}]},
+            {
+                "name": "action",
+                "label": "动作",
+                "type": "select",
+                "options": [
+                    {"label": "通过", "value": "approve"},
+                    {"label": "驳回", "value": "reject"},
+                ],
+            },
             {"name": "comment", "label": "审批意见", "type": "textarea"},
             {"name": "expectedDate", "label": "期望日期", "type": "date"},
         ],
@@ -214,7 +233,10 @@ def approval_list_interaction(profile: str, rows: list[dict[str, Any]]) -> dict[
         }
         options.append({
             "label": str(value.get("requestNo") or f"审批 {index + 1}"),
-            "value": json.dumps({key: item for key, item in value.items() if item not in (None, "")}, ensure_ascii=False),
+            "value": json.dumps(
+                {key: item for key, item in value.items() if item not in (None, "")},
+                ensure_ascii=False,
+            ),
         })
     if not options:
         return None

@@ -77,7 +77,7 @@ export function SupplierInquiryResponsePanel({
       </div>
       <div className="workflow-supplier-summary">
         <strong>{prompt.requiresPrice === false ? "订单交期" : "要求交期"}</strong>
-        <span>{prompt.deliveryDate ?? "ERP 未返回"}</span>
+        <span>{prompt.deliveryDate ?? "暂未返回"}</span>
       </div>
       {prompt.requiresPrice === false ? (
         <div className="workflow-supplier-summary">

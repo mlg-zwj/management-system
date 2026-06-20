@@ -48,8 +48,8 @@ export function useBuyerReceiveSitesResource({
           setReceiveSites(BUYER_RECEIVE_SITE_FALLBACKS);
           onLoadErrorRef.current(
             loadError instanceof Error
-              ? `ERP 收货点读取失败，暂用本地兜底：${loadError.message}`
-              : "ERP 收货点读取失败，暂用本地兜底。",
+              ? `收货点读取失败，暂用本地兜底：${loadError.message}`
+              : "收货点读取失败，暂用本地兜底。",
             "拆单收货点",
           );
         }

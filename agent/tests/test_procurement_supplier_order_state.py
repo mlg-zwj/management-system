@@ -60,7 +60,7 @@ def test_ensure_assignment_can_reply_blocks_closed_and_expired_quote_forms() -> 
     with pytest.raises(ValueError, match="当前表单已关闭"):
         ensure_assignment_can_reply(_order(), _assignment(status="closed"))
 
-    with pytest.raises(ValueError, match="报价已提交 ERP"):
+    with pytest.raises(ValueError, match="报价已提交"):
         ensure_assignment_can_reply(_order(status="quote_submitted_to_erp"), _assignment())
 
     with pytest.raises(ValueError, match="询价窗口已过期"):

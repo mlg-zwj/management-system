@@ -87,7 +87,7 @@ async def handle_procurement_action(
             decision="procurement.action.erp_context_failed",
             assistant_message=str(
                 context_result.get("message")
-                or "无法读取 ERP 当前用户上下文，已停止执行采购写操作。"
+                or "无法读取当前用户上下文，已停止执行采购写操作。"
             ),
             status=str(snapshot.state.get("status") or "created"),
         )

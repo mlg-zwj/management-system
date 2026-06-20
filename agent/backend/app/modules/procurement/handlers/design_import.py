@@ -11,10 +11,15 @@ from pathlib import Path
 from typing import Any
 
 from backend.app.core.tracing import new_trace_id
-from backend.app.modules.procurement.adapters import design_import_erp_actions
-from backend.app.modules.procurement.adapters import design_import_payloads
-from backend.app.modules.procurement.adapters import design_import_presentation
-from backend.app.modules.procurement.handlers import design_import_mold_repair, design_import_transitions
+from backend.app.modules.procurement.adapters import (
+    design_import_erp_actions,
+    design_import_payloads,
+    design_import_presentation,
+)
+from backend.app.modules.procurement.handlers import (
+    design_import_mold_repair,
+    design_import_transitions,
+)
 from backend.app.modules.procurement.handlers.trace_projection import record_design_imported_trace
 from backend.app.services.session_state import SessionSnapshot
 
@@ -70,7 +75,7 @@ async def parse_procurement_design_upload(
             snapshot=snapshot,
             trace_id=trace_id,
             decision="workflow.procurement.design_import.missing_token",
-            assistant_message="解析设计文件需要 ERP token，请重新登录 ERP 后再上传。",
+            assistant_message="解析设计文件需要有效登录凭证，请重新进入系统后再上传。",
             status=str(snapshot.state.get("status") or "created"),
         )
     normalized_sheet_type = sheet_type.strip()
@@ -126,7 +131,11 @@ async def parse_procurement_design_upload(
         decision="workflow.procurement.design_import.parsed",
         assistant_message=design_import_presentation.design_import_message(state),
         status="procurement_design_import_parsed",
-        interaction=design_import_presentation.design_import_interaction(state) if state.get("canImport") else None,
+        interaction=(
+            design_import_presentation.design_import_interaction(state)
+            if state.get("canImport")
+            else None
+        ),
     )
 
 
@@ -205,7 +214,7 @@ async def confirm_procurement_design_import(
             snapshot=snapshot,
             trace_id=trace_id,
             decision="workflow.procurement.design_import.missing_token",
-            assistant_message="确认导入设计文件需要 ERP token，请重新登录 ERP 后再提交。",
+            assistant_message="提交采购申请需要有效登录凭证，请重新进入系统后再提交。",
             status=str(snapshot.state.get("status") or "procurement_design_import_parsed"),
         )
     import_payload = design_import_payloads.design_import_confirm_payload(current, payload)

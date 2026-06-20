@@ -64,7 +64,7 @@ export function purchaseWorkbenchLaunchContent(group: PurchaseWorkbenchGroup, ac
   const snapshot = purchaseWorkbenchDetailSnapshot(group);
   const queryInstruction = purchaseWorkbenchQueryInstruction(group);
   const queryGuard =
-    "请优先使用采购查询 skill 获取 ERP 当前用户范围内的真实记录；如果 ERP 二次查询暂时没有返回，也不要直接判断为没有记录，需说明工作台快照中已有记录并基于快照整理。";
+    "请优先使用采购查询 skill 获取当前用户范围内的真实记录；如果二次查询暂时没有返回，也不要直接判断为没有记录，需说明工作台快照中已有记录并基于快照整理。";
   if (action === "materials") {
     return `${queryGuard}\n请分析采购工作台中 ${path} 的现有物料。${queryInstruction}输出时按“物料、总数、已发、已入”的口径说明订单内容、发货/入库差异、风险和下一步建议，不要补造工作台未出现的物料。\n已知上下文：${context}。\n${snapshot}`;
   }
@@ -95,7 +95,7 @@ export function purchaseWorkbenchLaunchContent(group: PurchaseWorkbenchGroup, ac
     return `${queryGuard}\n请跟进采购工作台中 ${path} 的询价进度。${queryInstruction}重点核对询价供应商、报价截止、已报价/未报价情况和需要催办的对象；如需要催办，请先确认真实供应商任务ID，再调用采购跟单 action。\n已知上下文：${context}。\n${snapshot}`;
   }
   if (action === "order") {
-    return `${queryGuard}\n请处理采购工作台中 ${path} 的下单决策。${queryInstruction}重点核对报价结果、ERP推荐供应商、价格状态、交期和下单风险；不要越过 ERP 当前决策状态直接编造采购订单。\n已知上下文：${context}。\n${snapshot}`;
+    return `${queryGuard}\n请处理采购工作台中 ${path} 的下单决策。${queryInstruction}重点核对报价结果、推荐供应商、价格状态、交期和下单风险；不要越过当前决策状态直接编造采购订单。\n已知上下文：${context}。\n${snapshot}`;
   }
   if (action === "acceptance") {
     return `${queryGuard}\n请跟进采购工作台中 ${path} 的供应商接单状态。${queryInstruction}当前事项是采购订单已生成但供应商未接单，请不要按已接单后的发货跟单处理。重点核对供应商是否已接单、是否拒单、预计交付日期和需要采购介入的风险；如果需要催办，请先确认真实供应商任务ID，再发送接单确认询问。\n已知上下文：${context}。\n${snapshot}`;

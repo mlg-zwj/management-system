@@ -871,7 +871,7 @@ function ApprovalPreviewDialog({
               <DataWidgetSection key={`${section.title ?? "section"}-${index}`} section={section} widgetType={widget.type} />
             ))
           ) : (
-            <span className="ai-data-widget-empty">ERP 未返回详情</span>
+            <span className="ai-data-widget-empty">暂未返回详情</span>
           )}
         </div>
 

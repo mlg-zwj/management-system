@@ -94,7 +94,7 @@ export function PurchaseWorkbenchSplitTaskCard({
             {group.statusLabel}
           </span>
         </div>
-        <p>选择每个固定分组的收货地区后提交，系统会按 ERP 规则自动进入询价或已有价直采派单。</p>
+        <p>选择每个固定分组的收货地区后提交，系统会自动进入询价或已有价直采派单。</p>
         <dl>
           <div>
             <dt>明细</dt>
@@ -110,7 +110,7 @@ export function PurchaseWorkbenchSplitTaskCard({
           </div>
           <div>
             <dt>后续流向</dt>
-            <dd>{group.routeStatusLabel ?? "ERP判定"}</dd>
+            <dd>{group.routeStatusLabel ?? "系统判定"}</dd>
           </div>
         </dl>
       </div>
@@ -195,7 +195,7 @@ export function PurchaseWorkbenchSplitTaskCard({
           onClick={() => onPublish(task, publishGroups)}
         >
           {busy ? <Loader2 className="spin" size={16} /> : <Send size={16} />}
-          <span>{isPublished ? "已发布" : "确认拆单，按ERP规则询价/派单"}</span>
+          <span>{isPublished ? "已发布" : "确认拆单，自动询价/派单"}</span>
         </button>
       </div>
     </section>
