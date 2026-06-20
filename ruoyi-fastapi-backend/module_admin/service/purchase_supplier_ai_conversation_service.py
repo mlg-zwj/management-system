@@ -43,6 +43,7 @@ from module_admin.entity.vo.purchase_supplier_ai_conversation_vo import (
 from module_admin.entity.vo.purchase_supplier_delivery_vo import SupplierOrderConfirmModel
 from module_admin.entity.vo.user_vo import UserModel, UserRoleModel
 from module_admin.service.purchase_decision_service import PurchaseDecisionService
+from module_admin.service.purchase_supplier_ai_buyer_order_service import PurchaseSupplierAiBuyerOrderService
 from module_admin.service.purchase_supplier_ai_conversation_action_service import (
     PurchaseSupplierAiConversationActionService,
 )
@@ -613,98 +614,13 @@ class PurchaseSupplierAiConversationService:
         operator_id: int,
         operator_name: str | None,
     ) -> ProcurementAiBuyerConfirmResultModel:
-        conversation = await cls.detail_services(db, conversation_id)
-        if conversation.status != 'quote_submitted':
-            raise ServiceException(message='只有供应商提交正式报价后，采购方才能确认下单')
-        if not conversation.group_id:
-            raise ServiceException(message='当前会话缺少采购决策分组ID，无法生成采购订单')
-        if not conversation.supplier_id:
-            raise ServiceException(message='当前会话缺少供应商ID，无法生成采购订单')
-        if not conversation.external_order_id:
-            raise ServiceException(message='当前会话缺少外部报价订单ID，无法生成采购订单')
-
-        external_order = await ProcurementAiAdapter.get_order(
-            order_id=conversation.external_order_id,
-            supplier_code=conversation.supplier_code,
-            external_inquiry_id=conversation.external_inquiry_id,
-        )
-        quote_artifact = await cls._latest_quote_artifact(conversation.external_session_id or conversation_id, conversation.external_order_id)
-        latest_quote = external_order.get('latest_quote') if isinstance(external_order.get('latest_quote'), dict) else {}
-        total_amount = cls._number(
-            quote_artifact.get('totalAmount') if quote_artifact else latest_quote.get('total_amount'),
-            default=0,
-        )
-        if total_amount <= 0:
-            raise ServiceException(message='外部报价缺少有效总价，无法生成采购订单')
-
-        group = await cls._get_group(db, int(conversation.group_id))
-        await cls._sync_quote_artifact_to_group_details(db, int(conversation.group_id), quote_artifact)
-        normalized_status = (getattr(group, 'group_status', None) or '').strip()
-        if normalized_status == PurchaseStatusRegistry.GROUP_STATUS_ORDERED:
-            updated = await cls._mark_order_created(
-                db,
-                conversation,
-                order_id=int(getattr(group, 'order_id')) if getattr(group, 'order_id', None) is not None else None,
-                order_no=getattr(group, 'order_no', None),
-            )
-            await cls._mark_other_group_conversations_not_awarded(
-                db,
-                group_id=conversation.group_id,
-                selected_supplier_id=conversation.supplier_id,
-            )
-            return ProcurementAiBuyerConfirmResultModel(
-                conversation=updated,
-                order_id=updated.order_id,
-                order_no=updated.order_no,
-            )
-
-        if normalized_status != PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED:
-            await PurchaseDecisionService.confirm_group_decision_services(
-                db,
-                group_id=int(conversation.group_id),
-                payload=PurchaseDecisionConfirmModel(
-                    supplier_id=int(conversation.supplier_id),
-                    delivery_date=getattr(group, 'delivery_date', None)
-                    or cls._parse_datetime(external_order.get('delivery_due_at') or external_order.get('deliveryDueAt'))
-                    or datetime.now(),
-                    pricing_mode=getattr(group, 'pricing_mode', None) or 'quote_excel',
-                    suggested_price=total_amount,
-                    final_confirmed_price=total_amount,
-                    pricing_remark='AI报价表确认下单',
-                ),
-                operator_id=operator_id,
-                operator_name=operator_name,
-            )
-
-        order_result = await PurchaseDecisionService.create_purchase_order_from_group_services(
-            db,
-            group_id=int(conversation.group_id),
-            operator_id=operator_id,
-            operator_name=operator_name,
-        )
-        first_order = order_result.orders[0] if getattr(order_result, 'orders', None) else None
-        order_id = int(getattr(first_order, 'order_id')) if first_order and getattr(first_order, 'order_id', None) else None
-        order_no = getattr(first_order, 'order_no', None) if first_order else None
-        updated = await cls._mark_order_created(db, conversation, order_id=order_id, order_no=order_no)
-        await cls._mark_other_group_conversations_not_awarded(
-            db,
-            group_id=conversation.group_id,
-            selected_supplier_id=conversation.supplier_id,
-        )
-        await ProcurementAiAdapter.send_message(
-            external_session_id=conversation_id,
-            external_order_id=conversation.external_order_id,
-            sender={'userId': operator_id, 'userName': operator_name, 'role': 'buyer'},
-            content=f'采购方已确认下单，采购订单{(" " + order_no) if order_no else ""}已生成。',
-            attachments=[],
-        )
-        await cls._mark_system_preview(
+        return await PurchaseSupplierAiBuyerOrderService.confirm_buyer_order_services(
             db,
             conversation_id,
-            preview='采购方已确认下单，采购订单已生成',
-            unread_target='supplier',
+            operator_id=operator_id,
+            operator_name=operator_name,
+            conversation_service=cls,
         )
-        return ProcurementAiBuyerConfirmResultModel(conversation=updated, order_id=order_id, order_no=order_no)
 
     @classmethod
     async def reject_buyer_order_services(
@@ -716,40 +632,14 @@ class PurchaseSupplierAiConversationService:
         operator_id: int,
         operator_name: str | None,
     ) -> PurchaseSupplierAiConversationModel:
-        conversation = await cls.detail_services(db, conversation_id)
-        if conversation.status == 'buyer_rejected':
-            return conversation
-        content = '采购方已拒绝本次报价，本次会话结束。'
-        clean_reason = (reason or '').strip()
-        if clean_reason:
-            content = f'{content}拒绝原因：{clean_reason}'
-        await ProcurementAiAdapter.send_message(
-            external_session_id=conversation_id,
-            external_order_id=conversation.external_order_id,
-            sender={'userId': operator_id, 'userName': operator_name, 'role': 'buyer'},
-            content=content,
-            attachments=[],
+        return await PurchaseSupplierAiBuyerOrderService.reject_buyer_order_services(
+            db,
+            conversation_id,
+            reason=reason,
+            operator_id=operator_id,
+            operator_name=operator_name,
+            conversation_service=cls,
         )
-        if conversation.group_id and conversation.supplier_id:
-            await db.execute(
-                update(PurchaseRequestGroupSupplierCandidate)
-                .where(
-                    PurchaseRequestGroupSupplierCandidate.split_group_id == int(conversation.group_id),
-                    PurchaseRequestGroupSupplierCandidate.partner_id == int(conversation.supplier_id),
-                )
-                .values(status='rejected', updated_by=operator_id, updated_at=datetime.now())
-            )
-        row = await cls._get_index_by_session(db, conversation_id)
-        if row is not None:
-            row.status = 'buyer_rejected'
-            row.last_message_preview = content
-            row.last_message_at = datetime.now()
-            row.unread_count_supplier = int(row.unread_count_supplier or 0) + 1
-            row.updated_at = datetime.now()
-            await db.flush()
-            return cls._index_to_model(row, fallback=conversation)
-        conversation.status = 'buyer_rejected'
-        return await cls._upsert_conversation_index(db, conversation)
 
     @classmethod
     async def _resolve_locked_group_conversation(

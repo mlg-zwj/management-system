@@ -173,6 +173,41 @@ class PurchaseSupplierAiConversationServiceTestCase(unittest.IsolatedAsyncioTest
         self.assertIn('async def confirm_buyer_order_services', conversation_service)
         self.assertNotIn('async def confirm_buyer_order_services', decision_sync_service)
 
+    def test_supplier_ai_buyer_order_logic_is_owned_by_buyer_order_service(self):
+        conversation_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_service.py'
+        ).read_text(encoding='utf-8')
+        buyer_order_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_buyer_order_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSupplierAiBuyerOrderService.confirm_buyer_order_services',
+            'PurchaseSupplierAiBuyerOrderService.reject_buyer_order_services',
+        ]:
+            self.assertIn(marker, conversation_service)
+
+        for marker in [
+            'class PurchaseSupplierAiBuyerOrderService:',
+            'async def confirm_buyer_order_services',
+            'async def reject_buyer_order_services',
+            'PurchaseDecisionService',
+            'PurchaseDecisionConfirmModel',
+            'PurchaseRequestGroupSupplierCandidate',
+            'ProcurementAiAdapter',
+        ]:
+            self.assertIn(marker, buyer_order_service)
+
+        for marker in [
+            "message='只有供应商提交正式报价后，采购方才能确认下单'",
+            "pricing_remark='AI报价表确认下单'",
+            "content=f'采购方已确认下单，采购订单",
+            "content = '采购方已拒绝本次报价，本次会话结束。'",
+            ".values(status='rejected', updated_by=operator_id, updated_at=datetime.now())",
+        ]:
+            self.assertNotIn(marker, conversation_service)
+            self.assertIn(marker, buyer_order_service)
+
     def test_supplier_ai_conversation_actions_are_owned_by_action_service(self):
         conversation_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_service.py'
