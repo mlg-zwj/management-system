@@ -250,6 +250,8 @@ def test_controlled_big_files_do_not_exceed_current_growth_budget() -> None:
         "agent/frontend/src/components/sessionConversationModel.ts": 285,
         "agent/frontend/src/components/sessionConversationNotifications.ts": 180,
         "agent/frontend/src/components/SessionConversationTimeline.tsx": 280,
+        "agent/frontend/src/components/AppSidebar.tsx": 585,
+        "agent/frontend/src/components/useAppSidebarPreload.ts": 155,
         "agent/frontend/src/lib/roleResidentNavigation.ts": 190,
         "agent/frontend/src/modules/platform/conversation/interactionRouter.ts": 137,
         "agent/frontend/src/modules/platform/conversation/timelineRendererRegistry.ts": 90,

@@ -72,6 +72,9 @@ def test_app_sidebar_uses_session_visibility_extensions_for_supplier_order() -> 
 
 def test_app_sidebar_uses_role_attention_registry_for_attention_dot() -> None:
     sidebar = (FRONTEND_ROOT / "components" / "AppSidebar.tsx").read_text(encoding="utf-8")
+    preload_hook = (FRONTEND_ROOT / "components" / "useAppSidebarPreload.ts").read_text(
+        encoding="utf-8",
+    )
     registry = (FRONTEND_ROOT / "platform" / "roleAttention" / "registry.ts").read_text(
         encoding="utf-8",
     )
@@ -85,12 +88,22 @@ def test_app_sidebar_uses_role_attention_registry_for_attention_dot() -> None:
         encoding="utf-8",
     )
 
-    assert "@/platform/roleAttention" in sidebar
+    assert "@/components/useAppSidebarPreload" in sidebar
     assert "@/modules/roleAttention/registerDefaultRoleAttentionProviders" in sidebar
-    assert "loadRoleAttentionSummary({ roleKey: roleResidentKey })" in sidebar
+    assert "useAppSidebarPreload({" in sidebar
     assert "roleAttentionCount" in sidebar
-    assert "ROLE_ATTENTION_REFRESH_EVENT" in sidebar
-    assert "roleAttentionRefreshVersion" in sidebar
+    assert "@/platform/roleAttention" not in sidebar
+    assert "loadRoleAttentionSummary({ roleKey: roleResidentKey })" not in sidebar
+    assert "ROLE_ATTENTION_REFRESH_EVENT" not in sidebar
+    assert "roleAttentionRefreshVersion" not in sidebar
+    for marker in (
+        "@/platform/roleAttention",
+        "listSidebarSessionSummaries(roleResidentKey)",
+        "loadRoleAttentionSummary({ roleKey: roleResidentKey })",
+        "ROLE_ATTENTION_REFRESH_EVENT",
+        "roleAttentionRefreshVersion",
+    ):
+        assert marker in preload_hook
     for marker in (
         "getRoleQueueSummary(",
         "getProcurementTraceSummary(",
@@ -99,6 +112,7 @@ def test_app_sidebar_uses_role_attention_registry_for_attention_dot() -> None:
         "todoPendingCount",
     ):
         assert marker not in sidebar
+        assert marker not in preload_hook
     for marker in (
         "class RoleAttentionRegistry",
         "Promise.allSettled",
