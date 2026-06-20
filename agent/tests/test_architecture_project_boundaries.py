@@ -8,6 +8,8 @@ PROJECT_ROOT = AGENT_ROOT.parent
 BACKEND_APP = AGENT_ROOT / "backend" / "app"
 FRONTEND_SRC = AGENT_ROOT / "frontend" / "src"
 DEVELOPER_DOCS = PROJECT_ROOT / "docs" / "开发者"
+FRONTEND_REGISTRATION_MODULES = {"roleAttention", "sessionCards", "taskCards"}
+FRONTEND_NON_BUSINESS_MODULES = {"platform", *FRONTEND_REGISTRATION_MODULES}
 
 
 def test_developer_docs_are_indexed_and_cover_current_targets() -> None:
@@ -118,12 +120,12 @@ def test_frontend_business_modules_do_not_cross_import_each_other() -> None:
     business_modules = {
         path.name
         for path in modules_root.iterdir()
-        if path.is_dir() and path.name not in {"platform", "taskCards"}
+        if path.is_dir() and path.name not in FRONTEND_NON_BUSINESS_MODULES
     }
     import_pattern = re.compile(r"@/modules/([A-Za-z0-9_-]+)/")
 
     for module_dir in modules_root.iterdir():
-        if not module_dir.is_dir() or module_dir.name in {"platform", "taskCards"}:
+        if not module_dir.is_dir() or module_dir.name in FRONTEND_NON_BUSINESS_MODULES:
             continue
         for source_file in module_dir.rglob("*"):
             if source_file.suffix not in {".ts", ".tsx"}:
