@@ -144,6 +144,49 @@ class PurchaseOrderServiceTestCase(unittest.TestCase):
             self.assertNotIn(marker, order_service)
             self.assertIn(marker, number_service)
 
+    def test_order_prepare_logic_is_owned_by_prepare_service(self):
+        order_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_service.py'
+        ).read_text(encoding='utf-8')
+        prepare_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_prepare_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseOrderPrepareService.fill_partner_snapshot',
+            'PurchaseOrderPrepareService.fill_receive_party_snapshot',
+            'PurchaseOrderPrepareService.validate_direct_order_relation',
+            'PurchaseOrderPrepareService.sync_request_order_relation_snapshot',
+            'PurchaseOrderPrepareService.prepare_order_details',
+        ]:
+            self.assertIn(marker, order_service)
+
+        for marker in [
+            'class PurchaseOrderPrepareService:',
+            'async def fill_partner_snapshot',
+            'async def fill_receive_party_snapshot',
+            'async def validate_direct_order_relation',
+            'async def sync_request_order_relation_snapshot',
+            'async def prepare_order_details',
+            'PartnerDao',
+            'PurchaseRequestDetailDao',
+            'ContractDao',
+            'MoldDao',
+            'ProjectDao',
+            'MaterialDao',
+        ]:
+            self.assertIn(marker, prepare_service)
+
+        for marker in [
+            "raise ValueError('直接下单时必须选择合同')",
+            "raise ValueError('采购订单明细数量不能超过申请明细的剩余可下单数量')",
+            "detail.material_no = detail.material_no or material.material_no",
+            "purchase_order.receive_party_type = 'outsourcer'",
+            "purchase_order.request_no = request_no_by_id.get(int(purchase_order.request_id))",
+        ]:
+            self.assertNotIn(marker, order_service)
+            self.assertIn(marker, prepare_service)
+
     def test_build_purchase_order_groups_supports_auto_and_no_split_modes(self):
         candidates = [
             {
