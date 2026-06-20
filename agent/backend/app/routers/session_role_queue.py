@@ -44,10 +44,12 @@ async def resolve_role_queue_summary(
         RoleQueueLoadContext(
             role_key=normalized,
             label=profile.label if profile is not None else normalized,
-            find_role_resident_session=session_state.find_role_resident_session,
-            list_purchase_orders=buyer_orders.list_purchase_orders,
-            supplier_order_query=supplier_order_query,
-            agent_tasks=agent_tasks,
+            dependencies={
+                "find_role_resident_session": session_state.find_role_resident_session,
+                "list_purchase_orders": buyer_orders.list_purchase_orders,
+                "supplier_order_query": supplier_order_query,
+                "agent_tasks": agent_tasks,
+            },
             current_user=current_user,
             erp_user=erp_user,
         )

@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import inspect
 import logging
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 from backend.app.platform.tasks.role_queue import RoleQueueTaskItem, extend_queue_items
 
-FindRoleResidentSession = Callable[[str], Awaitable[Any | None]]
-ListPurchaseOrders = Callable[[], Awaitable[list[dict[str, Any]]]]
 LoadRoleQueueItems = Callable[
     ["RoleQueueLoadContext"],
     Awaitable[Iterable[RoleQueueTaskItem]] | Iterable[RoleQueueTaskItem],
@@ -37,15 +35,15 @@ class RoleQueueSummary:
 class RoleQueueLoadContext:
     role_key: str
     label: str
-    find_role_resident_session: FindRoleResidentSession
-    list_purchase_orders: ListPurchaseOrders
-    supplier_order_query: Any
-    agent_tasks: Any
+    dependencies: Mapping[str, Any] = field(default_factory=dict)
     current_user: Any | None = None
     erp_user: Any | None = None
     logger: logging.Logger = field(
         default_factory=lambda: logging.getLogger("backend.app.platform.tasks.role_queue")
     )
+
+    def dependency(self, key: str) -> Any:
+        return self.dependencies.get(key)
 
 
 @dataclass(frozen=True, slots=True)

@@ -780,6 +780,14 @@ def test_sessions_router_delegates_role_queue_entry_to_domain_handler() -> None:
     assert "register_approval_role_queue_provider" in default_registry
     assert "register_procurement_role_queue_provider" in default_registry
     assert "class RoleQueueRegistry" in platform_registry
+    assert "dependencies: Mapping[str, Any]" in platform_registry
+    for marker in (
+        "find_role_resident_session:",
+        "list_purchase_orders:",
+        "supplier_order_query:",
+        "agent_tasks:",
+    ):
+        assert marker not in platform_registry
     assert "backend.app.platform.tasks.role_queue" not in sessions_router
     assert "backend.app.platform.tasks.role_queue_registry" in handler
 

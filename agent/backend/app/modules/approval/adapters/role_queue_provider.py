@@ -29,7 +29,10 @@ def register_approval_role_queue_provider() -> None:
 
 
 async def approval_role_queue_items(context: RoleQueueLoadContext) -> list[RoleQueueTaskItem]:
-    snapshot = await context.find_role_resident_session(context.role_key)
+    find_role_resident_session = context.dependency("find_role_resident_session")
+    if not callable(find_role_resident_session):
+        return []
+    snapshot = await find_role_resident_session(context.role_key)
     if snapshot is None:
         return []
     return resident_state_queue_items(context.role_key, snapshot.state)

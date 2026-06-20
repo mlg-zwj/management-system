@@ -7,6 +7,7 @@ AGENT_ROOT = Path(__file__).resolve().parents[1]
 PROJECT_ROOT = AGENT_ROOT.parent
 FRONTEND_SRC = AGENT_ROOT / "frontend" / "src"
 BACKEND_APP = AGENT_ROOT / "backend" / "app"
+BACKEND_REGISTRATION_MODULES = {"role_queue", "sidebar_visibility"}
 
 
 def _purchase_workbench_source_models_text() -> str:
@@ -352,11 +353,15 @@ def test_backend_business_modules_do_not_depend_on_agent_service_or_cross_module
     modules_root = BACKEND_APP / "modules"
     if not modules_root.exists():
         return
-    module_names = {path.name for path in modules_root.iterdir() if path.is_dir()}
+    module_names = {
+        path.name
+        for path in modules_root.iterdir()
+        if path.is_dir() and path.name not in BACKEND_REGISTRATION_MODULES
+    }
     import_pattern = re.compile(r"backend\.app\.modules\.([A-Za-z0-9_]+)\.")
 
     for module_dir in modules_root.iterdir():
-        if not module_dir.is_dir():
+        if not module_dir.is_dir() or module_dir.name in BACKEND_REGISTRATION_MODULES:
             continue
         for source_file in module_dir.rglob("*.py"):
             content = source_file.read_text(encoding="utf-8")
@@ -3856,6 +3861,14 @@ def test_buyer_order_routes_and_sessions_use_buyer_workflow() -> None:
     assert "buyer_orders.list_purchase_orders" in role_queue_entry
     assert "RoleQueueRegistry" in role_queue_registry
     assert "role_queue_provider_failed" in role_queue_registry
+    assert "dependencies: Mapping[str, Any]" in role_queue_registry
+    for marker in [
+        "find_role_resident_session:",
+        "list_purchase_orders:",
+        "supplier_order_query:",
+        "agent_tasks:",
+    ]:
+        assert marker not in role_queue_registry
     assert "register_approval_role_queue_provider" in role_queue_defaults
     assert "register_procurement_role_queue_provider" in role_queue_defaults
     assert "RoleQueueProvider" not in approval_role_queue

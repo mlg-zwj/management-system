@@ -235,10 +235,12 @@ def test_role_queue_registry_merges_providers_and_skips_failed_provider() -> Non
             RoleQueueLoadContext(
                 role_key="purchase_manager",
                 label="采购主管",
-                find_role_resident_session=find_role_resident_session,
-                list_purchase_orders=list_purchase_orders,
-                supplier_order_query=_FakeSupplierOrderQuery(),
-                agent_tasks=_FakeAgentTaskService([]),  # type: ignore[arg-type]
+                dependencies={
+                    "find_role_resident_session": find_role_resident_session,
+                    "list_purchase_orders": list_purchase_orders,
+                    "supplier_order_query": _FakeSupplierOrderQuery(),
+                    "agent_tasks": _FakeAgentTaskService([]),
+                },
             )
         )
     )
