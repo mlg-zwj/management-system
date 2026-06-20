@@ -479,6 +479,50 @@ def test_session_conversation_delegates_interaction_requests_to_domain_modules()
         assert marker in session_conversation
 
 
+def test_session_conversation_business_imports_do_not_grow() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    allowed_legacy_imports = {
+        "outsource/exceptionReport/outsourceExceptionReportActions",
+        "outsource/moldWholeOutsource/moldWholeOutsourceActions",
+        "outsource/moldWholeOutsource/moldWholeOutsourceModel",
+        "procurement/approval/ProcurementApprovalConversation",
+        "procurement/conversationIntent",
+        "procurement/designUpload/DesignUploadPreview",
+        "procurement/exceptionReport/procurementExceptionReportActions",
+        "procurement/receiveSite/ProcurementReceiveSiteConversationPanel",
+        "procurement/workbench/PurchaseWorkbenchConversationRegion",
+        "procurement/workbench/access",
+        "procurement/workbench/usePurchaseWorkbenchConversationBridge",
+        "production/costSheet/CostSheetPreview",
+        "production/exceptionReport/productionExceptionReportActions",
+        "production/session/useProductionMoldZipImport",
+        "production/upload/productionUploadTypes",
+        "production/workOrders/useProductionWorkOrderGeneration",
+        "scheduling/EmbeddedPreplanDialog",
+        "scheduling/conversationActions",
+        "scheduling/conversationIntent",
+        "scheduling/embeddedOutsourceChoiceModel",
+        "scheduling/embeddedPreplanModalModel",
+        "scheduling/embeddedPreplanPresentation",
+        "scheduling/formalScheduleFromPreplan",
+        "scheduling/preplanSelectionConfirmation",
+        "scheduling/queryPresentation",
+        "scheduling/writeConfirmationInteraction",
+        "supplier/SupplierInquiryResponsePanel",
+        "supplier/useSupplierInquiryResponse",
+    }
+    imports = set(re.findall(r'from\s+"@/modules/([^"]+)"', session_conversation))
+    business_imports = {
+        item
+        for item in imports
+        if item.split("/", 1)[0] not in FRONTEND_NON_BUSINESS_MODULES
+    }
+
+    assert business_imports <= allowed_legacy_imports
+
+
 def test_session_conversation_interactions_use_domain_registry() -> None:
     session_interactions = (
         FRONTEND_SRC / "components" / "sessionConversationInteractions.ts"
