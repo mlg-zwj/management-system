@@ -35,6 +35,7 @@ async def publish_inquiry_task(
     erp_client_factory: Callable[[str, str, float], Any],
     create_procurement_order: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]],
     upsert_task_in_resident: Callable[..., Awaitable[Any]],
+    upsert_unified_task_projection: Callable[[dict[str, Any]], Awaitable[None]] | None,
     task_id: str,
     payload: dict[str, Any],
     erp_token: str | None,
@@ -63,6 +64,8 @@ async def publish_inquiry_task(
     )
     completed_task = result["task"]
     await upsert_task_in_resident(resident.id, completed_task, announce=False)
+    if upsert_unified_task_projection is not None:
+        await upsert_unified_task_projection(completed_task)
     await event_store.publish(
         StandardEvent(
             type="workflow.buyer.inquiry_publish_confirmed",

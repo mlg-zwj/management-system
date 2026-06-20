@@ -114,6 +114,7 @@ class BuyerProcurementTaskWorkflow:
             erp_client_factory=self._erp_client_factory,
             create_procurement_order=self._create_procurement_order,
             upsert_task_in_resident=self._upsert_task_in_resident,
+            upsert_unified_task_projection=self._upsert_unified_task_projection,
             task_id=str(task_id),
             payload=payload,
             erp_token=erp_token,

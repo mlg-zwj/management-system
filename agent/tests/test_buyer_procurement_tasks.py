@@ -673,11 +673,13 @@ async def test_publish_inquiry_removes_task_from_active_workbench() -> None:
     session_state = _FakeSessionState()
     event_store = _FakeEventStore()
     procurement_orders = _FakeProcurementOrders()
+    agent_tasks = _FakeAgentTasks()
     erp_client = _FakeErpClient()
     service = _service(
         session_state,
         event_store,
         procurement_orders=procurement_orders,
+        agent_tasks=agent_tasks,
         erp_client=erp_client,
     )
     settings = Settings(ENV="dev", PROCUREMENT_BASE_URL="http://erp.test")
@@ -759,6 +761,10 @@ async def test_publish_inquiry_removes_task_from_active_workbench() -> None:
     assert identity_map["erpDispatchIds"] == [701]
     assert identity_map["erpOrderIds"] == []
     assert identity_map["fieldSources"]["agentTaskId"] == "task.id"
+    assert len(agent_tasks.upserts) == 2
+    assert agent_tasks.upserts[-1].source_biz_id == "purchase-approved:PR-2"
+    assert agent_tasks.upserts[-1].status == "done"
+    assert agent_tasks.upserts[-1].payload["status"] == "route_resolved"
     assert [event.type for event in event_store.events] == [
         "workflow.buyer.procurement_intake_received",
         "workflow.buyer.procurement_task_updated",
