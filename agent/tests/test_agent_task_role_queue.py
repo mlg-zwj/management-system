@@ -220,9 +220,19 @@ def test_role_queue_registry_merges_providers_and_skips_failed_provider() -> Non
     async def failed_provider(_context: RoleQueueLoadContext) -> list[RoleQueueTaskItem]:
         raise RuntimeError("provider failed")
 
+    def failed_supports_role(_role_key: str) -> bool:
+        raise RuntimeError("supports failed")
+
     registry.register(RoleQueueProvider(id="first", load=first_provider))
     registry.register(RoleQueueProvider(id="duplicate", load=duplicate_provider))
     registry.register(RoleQueueProvider(id="failed", load=failed_provider))
+    registry.register(
+        RoleQueueProvider(
+            id="failed-supports",
+            supports_role=failed_supports_role,
+            load=first_provider,
+        )
+    )
 
     async def find_role_resident_session(_role_key: str) -> Any:
         return None

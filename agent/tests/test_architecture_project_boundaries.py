@@ -344,12 +344,14 @@ def test_backend_role_queue_entrypoint_uses_provider_registry() -> None:
         "except Exception",
         "role_queue_provider_failed",
         "provider.id",
+        '"phase": "supports_role"',
     ):
         assert marker in registry
 
     for marker in (
         "后端 role queue provider 样板",
         "RoleQueueLoadContext.dependency()",
+        "supports_role` 或 `load` 失败",
         "register_default_role_queue_providers.py",
         "session_role_queue.py",
     ):

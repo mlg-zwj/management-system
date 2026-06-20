@@ -10,10 +10,7 @@ from typing import Any
 
 from backend.app.platform.tasks.role_queue import RoleQueueTaskItem, extend_queue_items
 
-LoadRoleQueueItems = Callable[
-    ["RoleQueueLoadContext"],
-    Awaitable[Iterable[RoleQueueTaskItem]] | Iterable[RoleQueueTaskItem],
-]
+LoadRoleQueueItems = Callable[["RoleQueueLoadContext"], Awaitable[Iterable[RoleQueueTaskItem]] | Iterable[RoleQueueTaskItem]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,17 +66,11 @@ class RoleQueueRegistry:
             supports_role=provider.supports_role,
         )
 
-    def providers_for(self, role_key: str) -> tuple[RoleQueueProvider, ...]:
-        normalized_role = _normalize_role_queue_id(role_key)
-        return tuple(
-            provider
-            for provider in self._providers.values()
-            if provider.supports_role is None or provider.supports_role(normalized_role)
-        )
-
     async def load_summary(self, context: RoleQueueLoadContext) -> RoleQueueSummary:
         items: list[RoleQueueTaskItem] = []
-        for provider in self.providers_for(context.role_key):
+        for provider in self._providers.values():
+            if not self._supports_provider(provider, context):
+                continue
             try:
                 loaded = provider.load(context)
                 if inspect.isawaitable(loaded):
@@ -91,6 +82,18 @@ class RoleQueueRegistry:
                     extra={"role_key": context.role_key, "provider": provider.id},
                 )
         return RoleQueueSummary(role_key=context.role_key, label=context.label, items=items)
+
+    def _supports_provider(self, provider: RoleQueueProvider, context: RoleQueueLoadContext) -> bool:
+        if provider.supports_role is None:
+            return True
+        try:
+            return bool(provider.supports_role(_normalize_role_queue_id(context.role_key)))
+        except Exception:  # noqa: BLE001 - 单个待办来源失败不应阻断入口。
+            context.logger.exception(
+                "role_queue_provider_failed",
+                extra={"role_key": context.role_key, "provider": provider.id, "phase": "supports_role"},
+            )
+            return False
 
     def clear(self) -> None:
         self._providers.clear()
