@@ -6071,6 +6071,53 @@ button.ai-action-chip:hover {
   opacity: 0.62;
 }
 
+.procurement-trace-search {
+  display: flex;
+  min-width: 0;
+  gap: 6px;
+}
+
+.procurement-trace-search input {
+  min-width: 0;
+  flex: 1 1 auto;
+  height: 32px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-strong);
+  color: var(--text);
+  padding: 0 10px;
+  font-size: 12px;
+  outline: none;
+}
+
+.procurement-trace-search input:focus {
+  border-color: rgba(49, 93, 149, 0.38);
+  box-shadow: 0 0 0 3px rgba(49, 93, 149, 0.1);
+}
+
+.procurement-trace-search button {
+  display: inline-grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-strong);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.procurement-trace-search button:hover:not(:disabled) {
+  border-color: rgba(49, 93, 149, 0.32);
+  background: rgba(49, 93, 149, 0.1);
+  color: var(--blue);
+}
+
+.procurement-trace-search button:disabled {
+  cursor: wait;
+  opacity: 0.62;
+}
+
 .procurement-trace-list {
   display: grid;
   min-width: 0;

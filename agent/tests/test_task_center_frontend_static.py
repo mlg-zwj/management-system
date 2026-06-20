@@ -135,6 +135,11 @@ def test_procurement_trace_card_marks_loaded_traces_read() -> None:
     assert "markProcurementTracesRead({ role_key: normalizedRoleKey })" in card
     assert "notifyRoleAttentionChanged" in card
     assert "sourceId: \"procurement_trace\"" in card
+    assert "const [traceQuery, setTraceQuery] = useState(\"\")" in card
+    assert "q: traceQuery || null" in card
+    assert "limit: traceQuery ? 20 : 6" in card
+    assert "traceQuery || !hasUnreadTrace(rows)" in card
+    assert "className=\"procurement-trace-search\"" in card
     assert "function clearTraceUnreadForRole(" in card
     assert "export type ProcurementTraceReadReceipt" in api
     assert "export async function markProcurementTracesRead(" in api

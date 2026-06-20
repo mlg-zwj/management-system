@@ -1,6 +1,7 @@
 "use client";
 
-import { Activity, RefreshCw } from "lucide-react";
+import { Activity, RefreshCw, Search, X } from "lucide-react";
+import type { FormEvent } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
@@ -23,10 +24,12 @@ export function ProcurementTraceCard({
   const [traces, setTraces] = useState<ProcurementTrace[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [queryDraft, setQueryDraft] = useState("");
+  const [traceQuery, setTraceQuery] = useState("");
 
   const markLoadedTracesRead = useCallback(
     async (rows: ProcurementTrace[]) => {
-      if (!normalizedRoleKey || !hasUnreadTrace(rows)) {
+      if (!normalizedRoleKey || traceQuery || !hasUnreadTrace(rows)) {
         return;
       }
       try {
@@ -43,7 +46,7 @@ export function ProcurementTraceCard({
         // 已读同步失败不影响流程追踪查看，下一次刷新会重试。
       }
     },
-    [normalizedRoleKey],
+    [normalizedRoleKey, traceQuery],
   );
 
   const refresh = useCallback(async () => {
@@ -54,8 +57,9 @@ export function ProcurementTraceCard({
     setError("");
     try {
       const rows = await listProcurementTraces({
+        q: traceQuery || null,
         role_key: normalizedRoleKey || null,
-        limit: 6,
+        limit: traceQuery ? 20 : 6,
       });
       setTraces(rows);
       void markLoadedTracesRead(rows);
@@ -65,11 +69,24 @@ export function ProcurementTraceCard({
     } finally {
       setLoading(false);
     }
-  }, [enabled, markLoadedTracesRead, normalizedRoleKey]);
+  }, [enabled, markLoadedTracesRead, normalizedRoleKey, traceQuery]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  const submitSearch = useCallback(
+    (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      setTraceQuery(queryDraft.trim());
+    },
+    [queryDraft],
+  );
+
+  const clearSearch = useCallback(() => {
+    setQueryDraft("");
+    setTraceQuery("");
+  }, []);
 
   if (!enabled) {
     return null;
@@ -93,9 +110,38 @@ export function ProcurementTraceCard({
         </button>
       </div>
 
+      <form className="procurement-trace-search" role="search" onSubmit={submitSearch}>
+        <input
+          aria-label="搜索流程追踪"
+          placeholder="模号 / 采购申请 / 订单 / 零件"
+          value={queryDraft}
+          onChange={(event) => setQueryDraft(event.target.value)}
+        />
+        {traceQuery ? (
+          <button
+            aria-label="清除流程追踪搜索"
+            title="清除搜索"
+            type="button"
+            onClick={clearSearch}
+          >
+            <X size={15} />
+          </button>
+        ) : null}
+        <button
+          aria-label="搜索流程追踪"
+          disabled={loading}
+          title="搜索流程追踪"
+          type="submit"
+        >
+          <Search size={15} />
+        </button>
+      </form>
+
       {error ? <p className="procurement-trace-error">{error}</p> : null}
       {!error && traces.length === 0 ? (
-        <p className="procurement-trace-empty">{loading ? "正在加载流程追踪" : "暂无流程追踪"}</p>
+        <p className="procurement-trace-empty">
+          {loading ? "正在加载流程追踪" : traceQuery ? "未找到匹配流程" : "暂无流程追踪"}
+        </p>
       ) : null}
 
       {traces.length > 0 ? (
