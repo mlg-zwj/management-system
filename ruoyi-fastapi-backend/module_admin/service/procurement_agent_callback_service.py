@@ -3,7 +3,6 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.entity.do.partner_do import Partner
@@ -14,6 +13,7 @@ from module_admin.entity.do.purchase_supplier_ai_dispatch_do import (
     PurchaseSupplierAiMessage,
 )
 from module_admin.service.procurement_agent_callback_event_service import ProcurementAgentCallbackEventService
+from module_admin.service.procurement_agent_callback_ledger_service import ProcurementAgentCallbackLedgerService
 from module_admin.service.procurement_agent_callback_payload_service import ProcurementAgentCallbackPayloadService
 from module_admin.service.procurement_agent_callback_resolution_service import ProcurementAgentCallbackResolutionService
 
@@ -100,12 +100,7 @@ class ProcurementAgentCallbackService:
 
     @classmethod
     async def _get_existing_message(cls, db: AsyncSession, idempotency_key: str) -> PurchaseSupplierAiMessage | None:
-        result = await db.execute(
-            select(PurchaseSupplierAiMessage)
-            .where(PurchaseSupplierAiMessage.external_message_id == idempotency_key)
-            .limit(1)
-        )
-        return result.scalars().first()
+        return await ProcurementAgentCallbackLedgerService.get_existing_message(db, idempotency_key)
 
     @classmethod
     async def _resolve_dispatch(
@@ -118,69 +113,14 @@ class ProcurementAgentCallbackService:
         order: PurchaseOrder | None,
         group: PurchaseRequestSplitGroup | None,
     ) -> PurchaseSupplierAiDispatch:
-        conditions = []
-        external_order_id = cls._text(cls._value(payload, 'externalOrderId', 'external_order_id', 'purchaseAiOrderId'))
-        external_session_id = cls._text(cls._value(payload, 'externalSessionId', 'external_session_id', 'sessionId'))
-        request_key = cls._text(cls._value(payload, 'requestKey', 'request_key'))
-        if external_order_id:
-            conditions.append(PurchaseSupplierAiDispatch.external_order_id == external_order_id)
-        if external_session_id:
-            conditions.append(PurchaseSupplierAiDispatch.external_session_id == external_session_id)
-        if request_key:
-            conditions.append(PurchaseSupplierAiDispatch.source_no == request_key)
-        if order is not None:
-            conditions.append(
-                (PurchaseSupplierAiDispatch.source_type == 'purchase_order')
-                & (PurchaseSupplierAiDispatch.source_id == int(order.id))
-            )
-        if group is not None:
-            conditions.append(
-                (PurchaseSupplierAiDispatch.source_type == 'split_group')
-                & (PurchaseSupplierAiDispatch.source_id == int(group.id))
-            )
-
-        if conditions:
-            result = await db.execute(
-                select(PurchaseSupplierAiDispatch)
-                .where(or_(*conditions), PurchaseSupplierAiDispatch.is_deleted == 0)
-                .order_by(PurchaseSupplierAiDispatch.id.desc())
-                .limit(1)
-            )
-            dispatch = result.scalars().first()
-            if dispatch is not None:
-                return dispatch
-
-        source_type = 'callback'
-        source_id = 0
-        source_no = request_key or external_order_id or external_session_id
-        if group is not None:
-            source_type = 'split_group'
-            source_id = int(group.id)
-            source_no = group.group_no
-        elif order is not None:
-            source_type = 'purchase_order'
-            source_id = int(order.id)
-            source_no = order.order_no
-
-        dispatch = PurchaseSupplierAiDispatch(
-            source_type=source_type,
-            source_id=source_id,
-            source_no=source_no,
-            supplier_id=int(partner.id) if partner is not None and partner.id is not None else 0,
-            supplier_code=cls._supplier_code(payload, partner),
-            supplier_name=cls._supplier_name(payload, partner),
-            stage=cls._stage_for_event(event_type),
-            status=cls._status_for_event(event_type),
-            payload=payload,
-            external_order_id=external_order_id,
-            external_session_id=external_session_id,
-            created_at=datetime.now(),
-            updated_at=datetime.now(),
-            is_deleted=0,
+        return await ProcurementAgentCallbackLedgerService.resolve_dispatch(
+            db,
+            payload,
+            event_type=event_type,
+            partner=partner,
+            order=order,
+            group=group,
         )
-        db.add(dispatch)
-        await db.flush()
-        return dispatch
 
     @classmethod
     def _refresh_dispatch_from_callback(
@@ -194,29 +134,15 @@ class ProcurementAgentCallbackService:
         group: PurchaseRequestSplitGroup | None,
         now: datetime,
     ) -> None:
-        dispatch.stage = cls._stage_for_event(event_type)
-        dispatch.status = cls._status_for_event(event_type)
-        dispatch.payload = dispatch.payload or payload
-        dispatch.external_order_id = dispatch.external_order_id or cls._text(
-            cls._value(payload, 'externalOrderId', 'external_order_id', 'purchaseAiOrderId')
+        ProcurementAgentCallbackLedgerService.refresh_dispatch_from_callback(
+            dispatch,
+            payload,
+            event_type=event_type,
+            partner=partner,
+            order=order,
+            group=group,
+            now=now,
         )
-        dispatch.external_session_id = dispatch.external_session_id or cls._text(
-            cls._value(payload, 'externalSessionId', 'external_session_id', 'sessionId')
-        )
-        dispatch.supplier_id = dispatch.supplier_id or (
-            int(partner.id) if partner is not None and partner.id is not None else 0
-        )
-        dispatch.supplier_code = dispatch.supplier_code or cls._supplier_code(payload, partner)
-        dispatch.supplier_name = dispatch.supplier_name or cls._supplier_name(payload, partner)
-        if group is not None:
-            dispatch.source_type = 'split_group'
-            dispatch.source_id = int(group.id)
-            dispatch.source_no = group.group_no
-        elif order is not None and dispatch.source_type == 'callback':
-            dispatch.source_type = 'purchase_order'
-            dispatch.source_id = int(order.id)
-            dispatch.source_no = order.order_no
-        dispatch.updated_at = now
 
     @classmethod
     async def _add_message(
@@ -229,28 +155,14 @@ class ProcurementAgentCallbackService:
         idempotency_key: str,
         now: datetime,
     ) -> PurchaseSupplierAiMessage:
-        max_sequence = (
-            await db.execute(
-                select(func.max(PurchaseSupplierAiMessage.sequence_no)).where(
-                    PurchaseSupplierAiMessage.dispatch_id == int(dispatch.id)
-                )
-            )
-        ).scalar_one_or_none()
-        message = PurchaseSupplierAiMessage(
-            dispatch_id=int(dispatch.id),
-            external_session_id=dispatch.external_session_id,
-            external_message_id=idempotency_key,
+        return await ProcurementAgentCallbackLedgerService.add_message(
+            db,
+            dispatch,
+            payload,
             event_type=event_type,
-            role='system',
-            content=cls._summary(payload, event_type),
-            payload=payload,
-            sender_name='Agent',
-            sequence_no=int(max_sequence or 0) + 1,
-            occurred_at=cls._parse_datetime(cls._value(payload, 'occurredAt', 'occurred_at', 'createdAt')) or now,
-            created_at=now,
+            idempotency_key=idempotency_key,
+            now=now,
         )
-        db.add(message)
-        return message
 
     @classmethod
     async def _apply_quote_results(

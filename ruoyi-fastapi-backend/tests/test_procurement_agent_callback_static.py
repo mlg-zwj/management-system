@@ -42,9 +42,15 @@ class ProcurementAgentCallbackStaticTestCase(unittest.TestCase):
         event_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_callback_event_service.py'
         ).read_text(encoding='utf-8')
+        ledger_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_callback_ledger_service.py'
+        ).read_text(encoding='utf-8')
 
         self.assertIn('PurchaseSupplierAiDispatch', content)
         self.assertIn('PurchaseSupplierAiMessage', content)
+        self.assertIn('ProcurementAgentCallbackLedgerService.get_existing_message', content)
+        self.assertIn('ProcurementAgentCallbackLedgerService.resolve_dispatch', content)
+        self.assertIn('ProcurementAgentCallbackLedgerService.add_message', content)
         self.assertIn('ProcurementAgentCallbackPayloadService.build_idempotency_key', content)
         self.assertIn('ProcurementAgentCallbackResolutionService.resolve_partner', content)
         self.assertIn('ProcurementAgentCallbackEventService.apply_quote_results', content)
@@ -54,9 +60,16 @@ class ProcurementAgentCallbackStaticTestCase(unittest.TestCase):
         self.assertNotIn('PurchaseRequestGroupSupplierCandidate', content)
         self.assertNotIn('ProductionExceptionService', content)
         self.assertNotIn('GROUP_STATUS_PENDING_PRICING_CONFIRM', content)
+        self.assertNotIn('select(PurchaseSupplierAiDispatch)', content)
 
         self.assertIn('_build_idempotency_key', content)
-        self.assertIn('external_message_id == idempotency_key', content)
+        for marker in [
+            'class ProcurementAgentCallbackLedgerService:',
+            'external_message_id == idempotency_key',
+            'select(PurchaseSupplierAiDispatch)',
+            'sequence_no=int(max_sequence or 0) + 1',
+        ]:
+            self.assertIn(marker, ledger_service)
         for marker in [
             'GROUP_STATUS_PENDING_PRICING_CONFIRM',
             'SUPPLIER_CONFIRM_STATUS_ACCEPTED',
