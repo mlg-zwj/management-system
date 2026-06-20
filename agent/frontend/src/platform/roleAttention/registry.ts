@@ -63,12 +63,14 @@ export class RoleAttentionRegistry {
     if (!roleKey) {
       return roleAttentionSummary(roleKey, []);
     }
+    const sourceId = normalizeRoleAttentionSourceId(context.sourceId);
     const providers = this.list().filter((provider) =>
+      (!sourceId || provider.id === sourceId) &&
       roleAttentionProviderSupportsRole(provider, roleKey),
     );
     const results = await Promise.allSettled(
       providers.map(async (provider) => {
-        const source = await provider.load({ roleKey });
+        const source = await provider.load({ roleKey, sourceId: sourceId || null });
         return source ? { provider, source } : null;
       }),
     );

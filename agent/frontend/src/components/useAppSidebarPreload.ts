@@ -1,18 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { listSidebarSessionSummaries } from "@/lib/api";
-import {
-  ROLE_ATTENTION_REFRESH_EVENT,
-  loadRoleAttentionSummary,
-  roleAttentionTitle,
-  type RoleAttentionRefreshDetail,
-} from "@/platform/roleAttention";
 import {
   isSidebarSessionVisibleForRole,
   type SidebarSessionVisibilityExtension,
 } from "@/platform/sessions/sidebarVisibility";
 import type { SessionSummary } from "@/stores/session";
+
+import { useAppSidebarRoleAttention } from "./useAppSidebarRoleAttention";
 
 type AppSidebarAddSession = (session: {
   sessionId: string;
@@ -39,9 +35,6 @@ export function useAppSidebarPreload({
   sessions: SessionSummary[];
   visibilityExtensions: readonly SidebarSessionVisibilityExtension[];
 }) {
-  const [roleAttentionCount, setRoleAttentionCount] = useState(0);
-  const [roleAttentionTooltip, setRoleAttentionTooltip] = useState<string | undefined>();
-  const [roleAttentionRefreshVersion, setRoleAttentionRefreshVersion] = useState(0);
   const queueRefreshKey = useMemo(
     () =>
       sessions
@@ -99,52 +92,5 @@ export function useAppSidebarPreload({
     };
   }, [activeSessionId, addSession, hydrated, roleResidentKey]);
 
-  useEffect(() => {
-    if (!hydrated || !roleResidentKey) {
-      setRoleAttentionCount(0);
-      setRoleAttentionTooltip(undefined);
-      return;
-    }
-
-    let cancelled = false;
-    loadRoleAttentionSummary({ roleKey: roleResidentKey })
-      .then((summary) => {
-        if (!cancelled) {
-          setRoleAttentionCount(summary.hasPending ? summary.pendingCount : 0);
-          setRoleAttentionTooltip(roleAttentionTitle(summary));
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setRoleAttentionCount(0);
-          setRoleAttentionTooltip(undefined);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [hydrated, queueRefreshKey, roleAttentionRefreshVersion, roleResidentKey]);
-
-  useEffect(() => {
-    if (!hydrated) {
-      return;
-    }
-
-    function refreshRoleAttention(event: Event) {
-      const detail = (event as CustomEvent<RoleAttentionRefreshDetail>).detail;
-      const targetRole = String(detail?.roleKey || "").trim().toLowerCase();
-      if (targetRole && targetRole !== roleResidentKey) {
-        return;
-      }
-      setRoleAttentionRefreshVersion((version) => version + 1);
-    }
-
-    window.addEventListener(ROLE_ATTENTION_REFRESH_EVENT, refreshRoleAttention);
-    return () => {
-      window.removeEventListener(ROLE_ATTENTION_REFRESH_EVENT, refreshRoleAttention);
-    };
-  }, [hydrated, roleResidentKey]);
-
-  return { roleAttentionCount, roleAttentionTooltip };
+  return useAppSidebarRoleAttention({ hydrated, queueRefreshKey, roleResidentKey });
 }

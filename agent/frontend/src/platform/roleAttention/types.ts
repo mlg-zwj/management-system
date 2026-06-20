@@ -1,5 +1,6 @@
 export type RoleAttentionLoadContext = {
   roleKey: string;
+  sourceId?: string | null;
 };
 
 export type RoleAttentionSource = {

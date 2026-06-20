@@ -91,6 +91,9 @@ def test_app_sidebar_uses_role_attention_registry_for_attention_dot() -> None:
     preload_hook = (FRONTEND_ROOT / "components" / "useAppSidebarPreload.ts").read_text(
         encoding="utf-8",
     )
+    role_attention_hook = (
+        FRONTEND_ROOT / "components" / "useAppSidebarRoleAttention.ts"
+    ).read_text(encoding="utf-8")
     registry = (FRONTEND_ROOT / "platform" / "roleAttention" / "registry.ts").read_text(
         encoding="utf-8",
     )
@@ -128,15 +131,20 @@ def test_app_sidebar_uses_role_attention_registry_for_attention_dot() -> None:
     assert "loadRoleAttentionSummary({ roleKey: roleResidentKey })" not in sidebar
     assert "ROLE_ATTENTION_REFRESH_EVENT" not in sidebar
     assert "roleAttentionRefreshVersion" not in sidebar
+    assert "useAppSidebarRoleAttention" in preload_hook
     for marker in (
         "@/platform/roleAttention",
-        "listSidebarSessionSummaries(roleResidentKey)",
         "loadRoleAttentionSummary({ roleKey: roleResidentKey })",
-        "roleAttentionTitle(summary)",
+        "loadRoleAttentionSummary({ roleKey: roleResidentKey, sourceId })",
+        "mergeRoleAttentionSourceSummary(",
+        "roleAttentionTitle(roleAttentionSummaryState)",
         "ROLE_ATTENTION_REFRESH_EVENT",
-        "roleAttentionRefreshVersion",
+        "roleAttentionRefreshRequest",
+        "sourceId: sourceId || null",
+        "normalizeRoleAttentionRoleKey(roleResidentKey)",
     ):
-        assert marker in preload_hook
+        assert marker in role_attention_hook
+    assert "listSidebarSessionSummaries(roleResidentKey)" in preload_hook
     for marker in (
         "getRoleQueueSummary(",
         "getProcurementTraceSummary(",
@@ -152,6 +160,9 @@ def test_app_sidebar_uses_role_attention_registry_for_attention_dot() -> None:
         "function roleAttentionProviderSupportsRole(",
         "roleAttentionProviderSupportsRole(provider, roleKey)",
         "export function loadRoleAttentionSummary(",
+        "normalizeRoleAttentionSourceId(context.sourceId)",
+        "(!sourceId || provider.id === sourceId)",
+        "sourceId: sourceId || null",
         "normalizeRoleAttentionSourceId(source.id, provider.id)",
         "Role attention provider already registered",
     ):
