@@ -1,6 +1,7 @@
 "use client";
 
 import { registerProcurementTraceRoleAttention } from "@/modules/procurement/trace/roleAttention";
+import { registerDefaultModuleExtensions } from "@/modules/registration";
 import { registerRoleQueueAttentionProvider } from "@/platform/roleAttention/providers/roleQueueAttention";
 
 let registered = false;
@@ -14,12 +15,6 @@ export function ensureDefaultRoleAttentionProvidersRegistered() {
   if (registered) {
     return;
   }
-  for (const registerProvider of DEFAULT_ROLE_ATTENTION_REGISTRARS) {
-    try {
-      registerProvider();
-    } catch {
-      continue;
-    }
-  }
+  registerDefaultModuleExtensions(DEFAULT_ROLE_ATTENTION_REGISTRARS);
   registered = true;
 }

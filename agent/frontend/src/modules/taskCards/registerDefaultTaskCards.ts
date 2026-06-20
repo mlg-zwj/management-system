@@ -4,6 +4,7 @@ import { registerApprovalTaskCards } from "@/modules/approval/taskCards/register
 import { registerOutsourceTaskCards } from "@/modules/outsource/taskCards/registerOutsourceTaskCards";
 import { registerProcurementTaskCards } from "@/modules/procurement/taskCards/registerProcurementTaskCards";
 import { registerQualityTaskCards } from "@/modules/quality/taskCards/registerQualityTaskCards";
+import { registerDefaultModuleExtensions } from "@/modules/registration";
 import { registerSupplierTaskCards } from "@/modules/supplier/taskCards/registerSupplierTaskCards";
 import { registerWarehouseTaskCards } from "@/modules/warehouse/taskCards/registerWarehouseTaskCards";
 
@@ -22,8 +23,6 @@ export function ensureDefaultTaskCardsRegistered() {
   if (registered) {
     return;
   }
-  for (const registerTaskCards of DEFAULT_TASK_CARD_REGISTRARS) {
-    registerTaskCards();
-  }
+  registerDefaultModuleExtensions(DEFAULT_TASK_CARD_REGISTRARS);
   registered = true;
 }

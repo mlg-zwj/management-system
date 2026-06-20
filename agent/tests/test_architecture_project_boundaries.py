@@ -237,6 +237,9 @@ def test_frontend_registration_modules_only_wire_registrars() -> None:
         / "sidebarVisibility"
         / "registerDefaultSidebarSessionVisibility.ts",
     ]
+    registration_helper = (
+        FRONTEND_SRC / "modules" / "registration.ts"
+    ).read_text(encoding="utf-8")
     named_import_pattern = re.compile(
         r'import\s+\{\s*(?P<names>[^}]+?)\s*\}\s+from\s+"(?P<source>[^"]+)"'
     )
@@ -263,6 +266,7 @@ def test_frontend_registration_modules_only_wire_registrars() -> None:
     for source_file in registration_files:
         content = source_file.read_text(encoding="utf-8")
         assert "registered = false" in content
+        assert "registerDefaultModuleExtensions(" in content
         for marker in forbidden_markers:
             assert marker not in content, source_file
         for match in named_import_pattern.finditer(content):
@@ -277,6 +281,9 @@ def test_frontend_registration_modules_only_wire_registrars() -> None:
                 assert imported_name.startswith("register"), (
                     f"{source_file} imports non-registrar {imported_name}"
                 )
+    assert "export function registerDefaultModuleExtensions(" in registration_helper
+    assert "try {" in registration_helper
+    assert "catch {" in registration_helper
 
 
 def test_backend_registration_modules_only_wire_registrars() -> None:

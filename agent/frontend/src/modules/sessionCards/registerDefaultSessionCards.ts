@@ -1,6 +1,7 @@
 "use client";
 
 import { registerProcurementTraceSessionCard } from "@/modules/procurement/trace/registerProcurementTraceSessionCard";
+import { registerDefaultModuleExtensions } from "@/modules/registration";
 
 let registered = false;
 
@@ -12,8 +13,6 @@ export function ensureDefaultSessionCardsRegistered() {
   if (registered) {
     return;
   }
-  for (const registerSessionCards of DEFAULT_SESSION_CARD_REGISTRARS) {
-    registerSessionCards();
-  }
+  registerDefaultModuleExtensions(DEFAULT_SESSION_CARD_REGISTRARS);
   registered = true;
 }

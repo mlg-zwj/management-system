@@ -1,6 +1,7 @@
 "use client";
 
 import { registerProductionWorkOrderInputRoutes } from "@/modules/production/workOrders/conversationInputRoutes";
+import { registerDefaultModuleExtensions } from "@/modules/registration";
 import { registerSchedulingConversationInputRoutes } from "@/modules/scheduling/conversationInputRoutes";
 
 let registered = false;
@@ -14,8 +15,6 @@ export function ensureDefaultConversationInputRoutesRegistered() {
   if (registered) {
     return;
   }
-  for (const registerConversationInputRoutes of DEFAULT_CONVERSATION_INPUT_ROUTE_REGISTRARS) {
-    registerConversationInputRoutes();
-  }
+  registerDefaultModuleExtensions(DEFAULT_CONVERSATION_INPUT_ROUTE_REGISTRARS);
   registered = true;
 }

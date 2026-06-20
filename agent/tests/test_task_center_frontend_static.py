@@ -94,6 +94,9 @@ def test_app_sidebar_uses_role_attention_registry_for_attention_dot() -> None:
     defaults = (
         FRONTEND_ROOT / "modules" / "roleAttention" / "registerDefaultRoleAttentionProviders.ts"
     ).read_text(encoding="utf-8")
+    registration_helper = (FRONTEND_ROOT / "modules" / "registration.ts").read_text(
+        encoding="utf-8",
+    )
     procurement = (
         FRONTEND_ROOT / "modules" / "procurement" / "trace" / "roleAttention.ts"
     ).read_text(encoding="utf-8")
@@ -152,8 +155,9 @@ def test_app_sidebar_uses_role_attention_registry_for_attention_dot() -> None:
         assert marker in registry
     assert "registerRoleQueueAttentionProvider" in defaults
     assert "registerProcurementTraceRoleAttention" in defaults
-    assert "try {" in defaults
-    assert "catch {" in defaults
+    assert "registerDefaultModuleExtensions(DEFAULT_ROLE_ATTENTION_REGISTRARS)" in defaults
+    assert "try {" in registration_helper
+    assert "catch {" in registration_helper
     assert 'ROLE_QUEUE_ATTENTION_SOURCE_ID = "role_queue"' in role_attention_source_ids
     assert "id: ROLE_QUEUE_ATTENTION_SOURCE_ID" in role_queue_provider
     assert 'PROCUREMENT_TRACE_SOURCE_ID = "procurement_trace"' in procurement_source_ids
