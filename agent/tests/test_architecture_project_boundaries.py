@@ -148,6 +148,11 @@ def test_business_task_cards_use_platform_task_actions() -> None:
         if source_file.suffix not in {".ts", ".tsx"}:
             continue
         content = source_file.read_text(encoding="utf-8")
+        assert "@/platform/roleAttention" not in content, source_file
+        assert not re.search(
+            r"import\s+(?!type\b)[^;\n]+from\s+['\"]@/lib/api['\"]",
+            content,
+        ), source_file
         for marker in forbidden_action_markers:
             assert marker not in content, source_file
 
