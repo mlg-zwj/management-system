@@ -74,6 +74,28 @@ def test_task_center_shell_does_not_import_business_module_cards_directly() -> N
     assert "@/modules/taskCards/registerDefaultTaskCards" in task_center
 
 
+def test_frontend_platform_layer_does_not_import_business_modules() -> None:
+    platform_root = FRONTEND_SRC / "platform"
+    forbidden_imports = [
+        "@/modules/procurement/",
+        "@/modules/supplier/",
+        "@/modules/warehouse/",
+        "@/modules/approval/",
+        "@/modules/outsource/",
+        "@/modules/quality/",
+        "@/modules/scheduling/",
+        "@/modules/production/",
+        "@/modules/account/",
+    ]
+
+    for source_file in platform_root.rglob("*"):
+        if source_file.suffix not in {".ts", ".tsx"}:
+            continue
+        content = source_file.read_text(encoding="utf-8")
+        for marker in forbidden_imports:
+            assert marker not in content, source_file
+
+
 def test_frontend_business_modules_do_not_cross_import_each_other() -> None:
     modules_root = FRONTEND_SRC / "modules"
     business_modules = {
