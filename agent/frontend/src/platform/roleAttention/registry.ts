@@ -1,0 +1,85 @@
+import type {
+  RoleAttentionLoadContext,
+  RoleAttentionProvider,
+  RoleAttentionSource,
+  RoleAttentionSummary,
+} from "./types";
+
+export type RoleAttentionRegistryOptions = {
+  replace?: boolean;
+};
+
+function normalizeRoleKey(roleKey: string | null | undefined): string {
+  return String(roleKey || "").trim().toLowerCase();
+}
+
+function normalizePendingCount(value: number | null | undefined): number {
+  return Number.isFinite(value) ? Math.max(Number(value), 0) : 0;
+}
+
+export class RoleAttentionRegistry {
+  private readonly providers = new Map<string, RoleAttentionProvider>();
+
+  register(provider: RoleAttentionProvider, options: RoleAttentionRegistryOptions = {}): () => boolean {
+    const providerId = normalizeRoleKey(provider.id);
+    if (!providerId) {
+      throw new Error("Role attention provider id is required.");
+    }
+    if (this.providers.has(providerId) && options.replace !== true) {
+      throw new Error(`Role attention provider already registered: ${providerId}`);
+    }
+    this.providers.set(providerId, {
+      ...provider,
+      id: providerId,
+    });
+    return () => this.unregister(providerId);
+  }
+
+  unregister(providerId: string): boolean {
+    return this.providers.delete(normalizeRoleKey(providerId));
+  }
+
+  list(): RoleAttentionProvider[] {
+    return Array.from(this.providers.values()).sort((left, right) => left.id.localeCompare(right.id));
+  }
+
+  async loadSummary(context: RoleAttentionLoadContext): Promise<RoleAttentionSummary> {
+    const roleKey = normalizeRoleKey(context.roleKey);
+    if (!roleKey) {
+      return roleAttentionSummary(roleKey, []);
+    }
+    const providers = this.list().filter((provider) => provider.supportsRole?.(roleKey) !== false);
+    const results = await Promise.allSettled(providers.map((provider) => provider.load({ roleKey })));
+    const sources = results
+      .flatMap((result) => (result.status === "fulfilled" && result.value ? [result.value] : []))
+      .map((source) => ({
+        ...source,
+        pendingCount: normalizePendingCount(source.pendingCount),
+      }))
+      .filter((source) => source.pendingCount > 0);
+    return roleAttentionSummary(roleKey, sources);
+  }
+
+  clear(): void {
+    this.providers.clear();
+  }
+}
+
+export function roleAttentionSummary(
+  roleKey: string,
+  sources: RoleAttentionSource[],
+): RoleAttentionSummary {
+  const pendingCount = sources.reduce((sum, source) => sum + normalizePendingCount(source.pendingCount), 0);
+  return {
+    roleKey,
+    pendingCount,
+    hasPending: pendingCount > 0,
+    sources,
+  };
+}
+
+export const roleAttentionRegistry = new RoleAttentionRegistry();
+
+export function loadRoleAttentionSummary(context: RoleAttentionLoadContext): Promise<RoleAttentionSummary> {
+  return roleAttentionRegistry.loadSummary(context);
+}

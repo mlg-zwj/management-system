@@ -53,6 +53,7 @@ ERP 回写失败 / 待重试
 - API：`GET /api/procurement/traces`
 - 小蓝点轻量汇总 API：`GET /api/procurement/traces/summary`
 - 前端卡片：`agent/frontend/src/modules/procurement/trace/ProcurementTraceCard.tsx`
+- 前端小蓝点 provider：`agent/frontend/src/modules/procurement/trace/roleAttention.ts`
 
 ## 后续开发模板
 
@@ -65,7 +66,7 @@ ERP 回写失败 / 待重试
 5. 给投影映射和角色过滤补最小单元测试。
 6. 前端只消费 trace API，不再从大组件里拼采购内部状态。
 
-如果只是为了小蓝点或侧边栏预加载，优先读 `/api/procurement/traces/summary`，不要拉完整 trace 列表。
+如果只是为了小蓝点或侧边栏预加载，新增或调整 role attention provider，并优先读 `/api/procurement/traces/summary`，不要拉完整 trace 列表，也不要把采购 trace 逻辑写回 `AppSidebar.tsx`。
 
 ## 验收口径
 

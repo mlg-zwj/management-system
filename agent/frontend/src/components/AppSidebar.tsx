@@ -29,8 +29,6 @@ import {
 import {
   ApiError,
   deleteSession as deleteBackendSession,
-  getRoleQueueSummary,
-  getProcurementTraceSummary,
   listSidebarSessionSummaries,
 } from "@/lib/api";
 import { withEmbeddedErpParams } from "@/lib/auth";
@@ -40,10 +38,13 @@ import {
   readRoleResidentKeyFromSearchParams,
   sessionHrefWithRoleResident,
 } from "@/lib/roleResidentNavigation";
+import { ensureDefaultRoleAttentionProvidersRegistered } from "@/modules/roleAttention/registerDefaultRoleAttentionProviders";
 import { isSessionWithinRetention } from "@/lib/settingsBehavior";
 import { isPurchaseWorkbenchRole } from "@/modules/procurement/workbench/access";
-import { isProcurementTraceRole } from "@/modules/procurement/trace/access";
+import { loadRoleAttentionSummary } from "@/platform/roleAttention";
 import { useSessionStore } from "@/stores/session";
+
+ensureDefaultRoleAttentionProvidersRegistered();
 
 type ChatEntry = "new";
 
@@ -233,8 +234,7 @@ export function AppSidebar() {
   const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null);
   const [deleteSessionError, setDeleteSessionError] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
-  const [todoPendingCount, setTodoPendingCount] = useState(0);
-  const [procurementTraceUnreadCount, setProcurementTraceUnreadCount] = useState(0);
+  const [roleAttentionCount, setRoleAttentionCount] = useState(0);
   const roleResidentKey = useMemo(
     () => readRoleResidentKeyFromSearchParams(searchParams),
     [searchParams],
@@ -348,45 +348,20 @@ export function AppSidebar() {
 
   useEffect(() => {
     if (!hydrated || !roleResidentKey) {
-      setTodoPendingCount(0);
+      setRoleAttentionCount(0);
       return;
     }
 
     let cancelled = false;
-    getRoleQueueSummary(roleResidentKey)
+    loadRoleAttentionSummary({ roleKey: roleResidentKey })
       .then((summary) => {
         if (!cancelled) {
-          setTodoPendingCount(summary.hasPending ? summary.pendingCount : 0);
+          setRoleAttentionCount(summary.hasPending ? summary.pendingCount : 0);
         }
       })
       .catch(() => {
         if (!cancelled) {
-          setTodoPendingCount(0);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [hydrated, queueRefreshKey, roleResidentKey]);
-
-  useEffect(() => {
-    if (!hydrated || !isProcurementTraceRole(roleResidentKey)) {
-      setProcurementTraceUnreadCount(0);
-      return;
-    }
-
-    let cancelled = false;
-    getProcurementTraceSummary({ role_key: roleResidentKey })
-      .then((summary) => {
-        if (cancelled) {
-          return;
-        }
-        setProcurementTraceUnreadCount(Math.max(summary.unread_count || 0, 0));
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setProcurementTraceUnreadCount(0);
+          setRoleAttentionCount(0);
         }
       });
 
@@ -452,7 +427,6 @@ export function AppSidebar() {
   const pinnedSessions = visibleSessions.filter((session) => session.pinnedAt);
   const regularSessions = visibleSessions.filter((session) => !session.pinnedAt);
   const hiddenCount = Math.max(sortedSessions.length - visibleSessions.length, 0);
-  const todoAttentionCount = todoPendingCount + procurementTraceUnreadCount;
   const groups = useMemo(
     () =>
       localSettings.sessionGroupMode === "flat"
@@ -500,11 +474,11 @@ export function AppSidebar() {
               data-active={active}
               href={item.href}
               key={item.href}
-              title={item.entry === "todo" && todoAttentionCount > 0 ? `有 ${todoAttentionCount} 项待处理事件` : undefined}
+              title={item.entry === "todo" && roleAttentionCount > 0 ? `有 ${roleAttentionCount} 项待处理事件` : undefined}
             >
               <Icon size={18} />
               <span>{t(localSettings, item.label)}</span>
-              {item.entry === "todo" && todoAttentionCount > 0 ? (
+              {item.entry === "todo" && roleAttentionCount > 0 ? (
                 <i className="sidebar-link-attention-dot" aria-hidden="true" />
               ) : null}
             </Link>

@@ -42,6 +42,42 @@ def test_app_sidebar_reuses_procurement_role_access_for_supplier_order_visibilit
     assert "purchaseConversationRoleKeys" not in sidebar
 
 
+def test_app_sidebar_uses_role_attention_registry_for_attention_dot() -> None:
+    sidebar = (FRONTEND_ROOT / "components" / "AppSidebar.tsx").read_text(encoding="utf-8")
+    registry = (FRONTEND_ROOT / "platform" / "roleAttention" / "registry.ts").read_text(
+        encoding="utf-8",
+    )
+    defaults = (
+        FRONTEND_ROOT / "modules" / "roleAttention" / "registerDefaultRoleAttentionProviders.ts"
+    ).read_text(encoding="utf-8")
+    procurement = (
+        FRONTEND_ROOT / "modules" / "procurement" / "trace" / "roleAttention.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "@/platform/roleAttention" in sidebar
+    assert "@/modules/roleAttention/registerDefaultRoleAttentionProviders" in sidebar
+    assert "loadRoleAttentionSummary({ roleKey: roleResidentKey })" in sidebar
+    assert "roleAttentionCount" in sidebar
+    for marker in (
+        "getRoleQueueSummary(",
+        "getProcurementTraceSummary(",
+        "isProcurementTraceRole(",
+        "procurementTraceUnreadCount",
+        "todoPendingCount",
+    ):
+        assert marker not in sidebar
+    for marker in (
+        "class RoleAttentionRegistry",
+        "Promise.allSettled",
+        "export function loadRoleAttentionSummary(",
+    ):
+        assert marker in registry
+    assert "registerRoleQueueAttentionProvider" in defaults
+    assert "registerProcurementTraceRoleAttention" in defaults
+    assert "getProcurementTraceSummary" in procurement
+    assert "supportsRole: isProcurementTraceRole" in procurement
+
+
 def test_session_conversation_uses_shared_role_profile_capabilities() -> None:
     conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8",
