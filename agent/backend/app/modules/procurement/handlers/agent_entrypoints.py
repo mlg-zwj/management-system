@@ -16,6 +16,7 @@ from backend.app.modules.procurement.adapters import (
     conversation_workflow as procurement_conversation_workflow,
 )
 from backend.app.modules.procurement.adapters import query_intent as procurement_query_intent
+from backend.app.modules.procurement.adapters import trace_query as procurement_trace_query
 from backend.app.modules.procurement.adapters.query_presentation import (
     procurement_query_presentation,
 )
@@ -29,6 +30,7 @@ from backend.app.modules.procurement.handlers import (
     conversation_workflow_runtime,
     design_import,
 )
+from backend.app.modules.procurement.tracing.service import default_procurement_trace_service
 
 PROCUREMENT_FILE_EXTENSIONS = procurement_query_intent.PROCUREMENT_FILE_EXTENSIONS
 procurement_token = procurement_query_intent.procurement_token
@@ -113,6 +115,13 @@ def conversation_query_dependencies(
         procurement_query_widgets=procurement_query_presentation.query_widgets,
         procurement_query_message=procurement_query_presentation.query_message,
         procurement_query_ui_actions=procurement_query_presentation.query_ui_actions,
+        should_query_procurement_trace=procurement_trace_query.should_query_procurement_trace,
+        procurement_trace_query_text=procurement_trace_query.procurement_trace_query_text,
+        procurement_trace_access_context=procurement_trace_query.trace_access_context_for_role,
+        list_procurement_traces=lambda **kwargs: default_procurement_trace_service().list_traces(
+            **kwargs
+        ),
+        procurement_trace_query_message=procurement_trace_query.procurement_trace_query_message,
     )
 
 

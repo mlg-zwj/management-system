@@ -11,6 +11,12 @@ from backend.app.modules.procurement.core.events import (
 from backend.app.modules.procurement.handlers.trace_projection import (
     trace_event_from_domain_event,
 )
+from backend.app.modules.procurement.adapters.trace_query import (
+    procurement_trace_query_message,
+    procurement_trace_query_text,
+    should_query_procurement_trace,
+    trace_access_context_for_role,
+)
 from backend.app.modules.procurement.tracing.service import (
     ProcurementTraceAccessContext,
     ProcurementTraceService,
@@ -213,6 +219,49 @@ def test_trace_read_receipt_rejects_other_role() -> None:
 
     assert changed is False
     assert row.unread_roles == ["design_user", "purchase_user"]
+
+
+def test_trace_query_adapter_extracts_query_and_keeps_design_role_scope() -> None:
+    assert should_query_procurement_trace("我这个模号 M250238-P4 采购到哪了")
+    assert should_query_procurement_trace("这个设计上传的采购申请现在谁在处理？")
+    assert not should_query_procurement_trace("看一下我的采购订单")
+
+    assert (
+        procurement_trace_query_text(content="我这个模号 M250238-P4 采购到哪了")
+        == "M250238-P4"
+    )
+    assert (
+        procurement_trace_query_text(
+            content="这个设计上传的采购申请现在谁在处理？",
+            filters={"requestNo": "PR20260620009"},
+        )
+        == "PR20260620009"
+    )
+
+    access = trace_access_context_for_role(active_role_key="design_user", actor_role="buyer")
+
+    assert access.is_admin is False
+    assert access.role_keys == ("design_user",)
+
+
+def test_trace_query_message_reports_public_flow_status() -> None:
+    trace = trace_to_read(
+        "PR20260620009",
+        [
+            _trace_row(
+                payload={"requestNo": "PR20260620009", "moldNo": "MOLD-TRACE"},
+                unread_roles=["design_user"],
+            )
+        ],
+        access=ProcurementTraceAccessContext(allowed_role_keys=("design_user",)),
+    )
+
+    message = procurement_trace_query_message(traces=[trace], query="MOLD-TRACE")
+
+    assert "找到 1 条采购流程追踪" in message
+    assert "申请 PR20260620009" in message
+    assert "供应商已接单" in message
+    assert "供应商生产或备货" in message
 
 
 def _trace_row(

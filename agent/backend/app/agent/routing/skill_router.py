@@ -99,6 +99,7 @@ async def route_skill_with_llm(
             content,
             reason="llm_not_configured",
             snapshot=snapshot,
+            active_role_key=active_role_key,
             deps=deps,
         )
 
@@ -133,6 +134,7 @@ async def route_skill_with_llm(
                 content,
                 reason=f"llm_disallowed_{decision.skill_name}",
                 snapshot=snapshot,
+                active_role_key=active_role_key,
                 deps=deps,
             )
             if fallback.skill_name and deps.can_use_skill(active_profile, fallback.skill_name):
@@ -162,6 +164,7 @@ async def route_skill_with_llm(
         content,
         reason=response.error_class or "llm_no_tool_call",
         snapshot=snapshot,
+        active_role_key=active_role_key,
         deps=deps,
     )
     if fallback.skill_name:
@@ -204,10 +207,12 @@ def fallback_skill_route(
     *,
     reason: str,
     snapshot: Any | None = None,
+    active_role_key: str | None = None,
     deps: SkillRouterDependencies,
 ) -> Any:
+    active_profile = role_profile_for_key(active_role_key or "")
     explicit_action = deps.explicit_procurement_followup_action_route(content)
-    if explicit_action.skill_name:
+    if _can_use_decision_skill(deps, active_profile, explicit_action):
         explicit_action.error = reason
         return explicit_action
 
@@ -217,7 +222,7 @@ def fallback_skill_route(
         snapshot=snapshot,
         context_only=True,
     )
-    if warehouse_context_decision.skill_name:
+    if _can_use_decision_skill(deps, active_profile, warehouse_context_decision):
         return warehouse_context_decision
 
     part_status_decision = deps.fallback_part_status_skill_route(
@@ -225,7 +230,7 @@ def fallback_skill_route(
         reason=reason,
         snapshot=snapshot,
     )
-    if part_status_decision.skill_name:
+    if _can_use_decision_skill(deps, active_profile, part_status_decision):
         return part_status_decision
 
     warehouse_decision = deps.fallback_warehouse_skill_route(
@@ -233,14 +238,14 @@ def fallback_skill_route(
         reason=reason,
         snapshot=snapshot,
     )
-    if warehouse_decision.skill_name:
+    if _can_use_decision_skill(deps, active_profile, warehouse_decision):
         return warehouse_decision
 
     account_permission_decision = deps.fallback_account_permission_skill_route(
         content,
         reason=reason,
     )
-    if account_permission_decision.skill_name:
+    if _can_use_decision_skill(deps, active_profile, account_permission_decision):
         return account_permission_decision
 
     if deps.fallback_has_procurement_query_intent(content):
@@ -272,22 +277,22 @@ def role_scoped_preflight_route(
     snapshot: Any | None = None,
     deps: SkillRouterDependencies,
 ) -> Any:
+    active_profile = role_profile_for_key(active_role_key or "")
     part_status_decision = deps.fallback_part_status_skill_route(
         content,
         reason=reason,
         snapshot=snapshot,
     )
-    if part_status_decision.skill_name:
+    if _can_use_decision_skill(deps, active_profile, part_status_decision):
         return part_status_decision
 
-    active_profile = role_profile_for_key(active_role_key or "")
     if role_capability(active_profile, "warehouseQuery", False):
         warehouse_decision = deps.fallback_warehouse_skill_route(
             content,
             reason=reason,
             snapshot=snapshot,
         )
-        if warehouse_decision.skill_name:
+        if _can_use_decision_skill(deps, active_profile, warehouse_decision):
             return warehouse_decision
         mold_no = deps.extract_warehouse_mold_no(content)
         if mold_no and deps.is_bare_warehouse_mold_no(content, mold_no):
@@ -322,6 +327,10 @@ def _scheduling_query_decision(
         source="fallback",
         error=reason,
     )
+
+
+def _can_use_decision_skill(deps: SkillRouterDependencies, active_profile: Any, decision: Any) -> bool:
+    return bool(decision.skill_name) and deps.can_use_skill(active_profile, decision.skill_name)
 
 
 def _outsource_route_decision(

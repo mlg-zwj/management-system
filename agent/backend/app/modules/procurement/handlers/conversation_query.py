@@ -25,6 +25,11 @@ class ProcurementConversationQueryDependencies:
     procurement_query_widgets: Callable[[dict[str, Any]], list[dict[str, Any]]]
     procurement_query_message: Callable[..., str]
     procurement_query_ui_actions: Callable[[dict[str, Any]], list[dict[str, Any]]]
+    should_query_procurement_trace: Callable[[str, dict[str, Any] | None], bool]
+    procurement_trace_query_text: Callable[..., str]
+    procurement_trace_access_context: Callable[..., Any]
+    list_procurement_traces: Callable[..., Awaitable[list[Any]]]
+    procurement_trace_query_message: Callable[..., str]
 
 
 async def handle_procurement_query(
@@ -34,6 +39,7 @@ async def handle_procurement_query(
     content: str,
     bearer_token: str | None,
     actor_role: str | None,
+    active_role_key: str | None,
     routed_query: str | None,
     routed_payload: dict[str, Any] | None,
     deps: ProcurementConversationQueryDependencies,
@@ -56,6 +62,45 @@ async def handle_procurement_query(
             assistant_message=(
                 "查询订单明细需要在消息里带上具体采购订单号，例如："
                 "PO20260606002 订单明细。"
+            ),
+            status=str(snapshot.state.get("status") or "created"),
+        )
+
+    if deps.should_query_procurement_trace(content, structured_payload):
+        trace_query = deps.procurement_trace_query_text(
+            content=content,
+            routed_query=query,
+            filters=structured_filters,
+        )
+        access = deps.procurement_trace_access_context(
+            active_role_key=active_role_key,
+            actor_role=actor_role,
+        )
+        await deps.publish(
+            "workflow.procurement.trace_query.started",
+            snapshot=snapshot,
+            trace_id=trace_id,
+            payload={"query": trace_query, "roleKey": active_role_key or actor_role},
+        )
+        traces = await deps.list_procurement_traces(
+            access=access,
+            query=trace_query or None,
+            role_key=active_role_key or actor_role,
+            limit=20 if trace_query else 6,
+        )
+        await deps.publish(
+            "workflow.procurement.trace_query.completed",
+            snapshot=snapshot,
+            trace_id=trace_id,
+            payload={"query": trace_query, "count": len(traces)},
+        )
+        return await deps.assistant_only(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            decision="procurement.trace_query",
+            assistant_message=deps.procurement_trace_query_message(
+                traces=traces,
+                query=trace_query,
             ),
             status=str(snapshot.state.get("status") or "created"),
         )

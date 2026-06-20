@@ -29,7 +29,7 @@ PROCUREMENT_QUERY_TOOL: dict[str, Any] = {
         "name": "procurement_query",
         "description": (
             "只读查询当前 ERP 登录用户可见的采购订单、订单明细、"
-            "供应商待交付订单和物料发货状态。"
+            "供应商待交付订单、物料发货状态，以及 Agent 采购流程追踪。"
         ),
         "parameters": {
             "type": "object",

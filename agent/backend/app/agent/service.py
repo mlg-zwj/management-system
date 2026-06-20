@@ -456,6 +456,7 @@ class AgentService:
         content: str,
         bearer_token: str | None,
         actor_role: str | None,
+        active_role_key: str | None = None,
         routed_query: str | None = None,
         routed_payload: dict[str, Any] | None = None,
     ) -> AgentMessageResponse:
@@ -465,6 +466,7 @@ class AgentService:
             content=content,
             bearer_token=bearer_token,
             actor_role=actor_role,
+            active_role_key=active_role_key,
             routed_query=routed_query,
             routed_payload=routed_payload,
             deps=self._procurement_conversation_query_dependencies(),

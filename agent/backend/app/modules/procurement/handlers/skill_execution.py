@@ -34,6 +34,7 @@ async def execute_skill_decision(
             content=clean_content,
             bearer_token=bearer_token,
             actor_role=actor_role,
+            active_role_key=active_role_key,
             routed_query=skill_decision.query,
             routed_payload=skill_decision.payload or {},
         )

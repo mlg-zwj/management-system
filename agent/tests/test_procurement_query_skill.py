@@ -298,6 +298,78 @@ def test_agent_falls_back_to_procurement_query_when_llm_returns_no_tool_call(
     assert "PO20260606001" in response.assistant_message
 
 
+def test_agent_procurement_trace_query_uses_agent_trace_projection(monkeypatch: Any) -> None:
+    snapshot = SessionSnapshot(
+        id=uuid4(),
+        user_id=uuid4(),
+        title="设计会话",
+        state={"status": "created", "messages": [], "roleContextKey": "design_user"},
+    )
+    service = AgentService(
+        _FakeSessionState(snapshot),
+        _FakeEventBus(),
+        llm=MockLLM(
+            response=LLMResponse(
+                raw_output='{"message":"普通回复"}',
+                parsed_text="普通回复",
+                tool_calls=[],
+                finish_reason="stop",
+            )
+        ),
+    )
+    captured: dict[str, Any] = {}
+
+    class FakeTraceService:
+        async def list_traces(self, **kwargs: Any) -> list[Any]:
+            captured.update(kwargs)
+            return [
+                SimpleNamespace(
+                    trace_key="PR20260620009",
+                    current_status_label="供应商已接单",
+                    responsible_role="supplier",
+                    blocker=None,
+                    next_action="供应商生产或备货",
+                    identifiers={
+                        "requestNo": "PR20260620009",
+                        "orderNo": "PO20260620009",
+                        "moldNo": "M250238-P4",
+                        "partNo": "U2-13",
+                    },
+                    events=[
+                        SimpleNamespace(status_label="设计已提交"),
+                        SimpleNamespace(status_label="询价中"),
+                        SimpleNamespace(status_label="供应商已接单"),
+                    ],
+                )
+            ]
+
+    def fail_erp_query(**_: Any) -> dict[str, Any]:
+        raise AssertionError("trace query should not call ERP procurement query")
+
+    monkeypatch.setattr(
+        "backend.app.modules.procurement.handlers.agent_entrypoints.default_procurement_trace_service",
+        lambda: FakeTraceService(),
+    )
+    monkeypatch.setattr("backend.app.agent.service.run_procurement_query_skill", fail_erp_query)
+
+    response = _run(
+        service.handle_message(
+            session_id=str(snapshot.id),
+            content="我这个模号 M250238-P4 采购到哪了？",
+            actor_role="buyer",
+            active_role_key="design_user",
+            bearer_token="erp-token",
+        )
+    )
+
+    assert response.decision == "procurement.trace_query"
+    assert "M250238-P4" in response.assistant_message
+    assert "供应商已接单" in response.assistant_message
+    assert captured["query"] == "M250238-P4"
+    assert captured["role_key"] == "design_user"
+    assert captured["access"].role_keys == ("design_user",)
+
+
 def test_message_router_extracts_dedicated_procurement_token() -> None:
     assert _procurement_token("Bearer erp-token", "Bearer ignored") == "erp-token"
     assert _procurement_token("", "raw-erp-token") == "raw-erp-token"

@@ -57,8 +57,10 @@ PROCUREMENT_QUERY_ACTION_KEYWORDS = {
     "交完",
     "到哪",
     "到哪里",
+    "谁在处理",
 }
 PROCUREMENT_QUERY_OBJECT_KEYWORDS = {
+    "采购申请",
     "零件",
     "物料",
     "订单",
@@ -133,6 +135,8 @@ PROCUREMENT_QUERY_STOPWORDS = (
     "到哪里了",
     "到哪",
     "到哪里",
+    "谁在处理",
+    "采购申请",
     "供应商",
     "询价",
     "报价",
