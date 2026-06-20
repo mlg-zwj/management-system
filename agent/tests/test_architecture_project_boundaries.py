@@ -128,12 +128,9 @@ def test_task_center_shell_does_not_import_business_module_cards_directly() -> N
 
 
 def test_business_task_cards_use_platform_task_actions() -> None:
-    centralized_action_markers = [
+    forbidden_action_markers = [
         "transitionAgentTask(",
         "transitionWorkflowStep(",
-    ]
-    forbidden_action_markers = [
-        *centralized_action_markers,
         "appendAgentTaskEvent(",
         "appendWorkflowEvent(",
     ]
@@ -141,7 +138,7 @@ def test_business_task_cards_use_platform_task_actions() -> None:
         encoding="utf-8"
     )
 
-    for marker in centralized_action_markers:
+    for marker in forbidden_action_markers:
         assert marker in task_actions
 
     for source_file in (FRONTEND_SRC / "modules").glob("*/taskCards/*"):
