@@ -42,20 +42,21 @@ def procurement_success_message(result: dict[str, Any]) -> str:
 
 def procurement_failure_message(exc: Exception) -> str:
     error = str(exc)
+    status_code = getattr(exc, "status_code", None)
+    backend_message = str(getattr(exc, "message", "") or "").strip()
     if "langgraph is required" in error or "No module named 'langgraph'" in error:
         return (
             "已识别为采购流程，但执行失败：运行环境未安装 langgraph。"
             "请安装依赖并重启后端。"
         )
-    if "404" in error or "Not Found" in error:
+    if status_code == 404 or "failed (404)" in error or "Not Found" in error:
         return (
             "已识别为采购流程，但采购接口不存在或地址配置错误。"
-            "请确认 PROCUREMENT_BASE_URL 指向真实采购系统后端，而不是当前聊天主系统；"
-            "该后端必须提供 /design/upload/parse、/purchase/*、/material/* 接口。"
+            "请确认采购后台地址指向真实采购服务。"
         )
-    if "401" in error or "403" in error:
+    if status_code in {401, 403} or "failed (401)" in error or "failed (403)" in error:
         return (
             "已识别为采购流程，但采购系统鉴权失败。"
             "请确认当前登录 token 能被采购系统识别，或改为配置采购系统专用 token。"
         )
-    return f"已识别为采购流程，但执行失败：{error}"
+    return f"已识别为采购流程，但执行失败：{backend_message or error}"

@@ -8,9 +8,12 @@ from fastapi import HTTPException
 from backend.app.routers.debug_procurement import (
     DebugAwardBody,
     DebugQuoteTaskBody,
+    DebugSupplierShipmentBody,
     build_debug_award_payload,
     build_debug_quote_task_payload,
+    build_debug_shipment_payload,
     run_debug_maintenance_tick,
+    ship_debug_supplier_order,
 )
 
 
@@ -61,6 +64,48 @@ def test_debug_award_payload_uses_default_misumi_supplier() -> None:
     assert payload["replyTimeoutMinutes"] == 30
     assert payload["selectedSuppliers"][0]["externalSupplierId"] == 920210
     assert payload["selectedSuppliers"][0]["supplierCode"] == "S03.0071"
+
+
+def test_debug_shipment_payload_defaults_to_dev_delivery_numbers() -> None:
+    payload = build_debug_shipment_payload(
+        order_supplier_id="11111111-2222-3333-4444-555555555555",
+        body=DebugSupplierShipmentBody(
+            expectedArrivalTime="2026-06-21T10:00:00+08:00",
+            detailList=[{"purchaseOrderDetailId": 1, "deliveryQty": 2}],
+        ),
+    )
+
+    assert payload["deliveryNo"].startswith("DEBUG-DN-11111111-")
+    assert payload["logisticsNo"] == "DEBUG-LG-11111111"
+    assert payload["expectedArrivalTime"] == "2026-06-21T10:00:00+08:00"
+    assert payload["detailList"] == [{"purchaseOrderDetailId": 1, "deliveryQty": 2}]
+    assert payload["debug"]["source"] == "manual-debug-api"
+
+
+def test_debug_supplier_ship_records_shipment_via_workflow() -> None:
+    class FakeWorkflow:
+        async def record_supplier_shipment(self, **kwargs: object) -> dict[str, object]:
+            assert kwargs["order_supplier_id"] == "11111111-2222-3333-4444-555555555555"
+            assert kwargs["supplier_external_id"] == 920210
+            shipment = kwargs["shipment"]
+            assert isinstance(shipment, dict)
+            assert shipment["deliveryNo"] == "DN-001"
+            return {
+                "id": kwargs["order_supplier_id"],
+                "status": "delivery_created",
+                "payload": {"orderNo": "PO-001"},
+            }
+
+    result = asyncio.run(
+        ship_debug_supplier_order(
+            "11111111-2222-3333-4444-555555555555",
+            FakeWorkflow(),  # type: ignore[arg-type]
+            DebugSupplierShipmentBody(deliveryNo="DN-001"),
+        )
+    )
+
+    assert result["shipment"]["deliveryNo"] == "DN-001"
+    assert result["result"]["status"] == "delivery_created"
 
 
 def test_debug_maintenance_tick_delegates_to_maintenance_workflow() -> None:

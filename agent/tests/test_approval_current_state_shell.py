@@ -9,7 +9,11 @@ from uuid import uuid4
 
 from backend.app.agent.service import AgentService
 from backend.app.agent.skills.procurement_approval import run_procurement_approval_query
-from backend.app.modules.procurement.adapters import approval_presentation
+from backend.app.modules.procurement.adapters import (
+    approval_presentation,
+    approval_presentation_widgets,
+)
+from backend.app.modules.procurement.handlers import approval_entry
 from backend.app.services.session_state import SessionSnapshot
 from backend.app.workflow.procurement.client import ProcurementApiClient
 
@@ -44,6 +48,59 @@ class _FakeEventBus:
 
 def _run(awaitable: Any) -> Any:
     return asyncio.run(awaitable)
+
+
+def test_purchase_approval_projection_builds_unified_agent_task_service(
+    monkeypatch: Any,
+) -> None:
+    captured: dict[str, Any] = {}
+
+    class _FakeBuyerWorkflow:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            captured["agent_tasks"] = kwargs.get("agent_tasks")
+
+        async def create_from_external_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
+            captured["payload"] = payload
+            return {
+                "task": {"id": "task-1"},
+                "session": {
+                    "session_id": str(uuid4()),
+                    "user_id": str(uuid4()),
+                    "title": "采购人员常驻会话",
+                    "state": {},
+                },
+            }
+
+    async def fake_projection(**kwargs: Any) -> dict[str, Any]:
+        return await kwargs["create_from_external_payload"]({"requestNo": "PR201"})
+
+    async def fake_publish(*args: Any, **kwargs: Any) -> None:
+        captured["published"] = {"args": args, "kwargs": kwargs}
+
+    monkeypatch.setattr(approval_entry, "BuyerProcurementTaskWorkflow", _FakeBuyerWorkflow)
+    monkeypatch.setattr(
+        approval_entry.buyer_task_projection,
+        "project_purchase_approval_to_buyer_task",
+        fake_projection,
+    )
+
+    result = _run(
+        approval_entry.project_purchase_approval_to_buyer_task(
+            approval={"requestId": 201},
+            trace_id="trace-test",
+            session_state=object(),
+            event_store=object(),
+            publish=fake_publish,
+            buyer_task_payload_from_purchase_approval=lambda approval, detail, result: {
+                "requestNo": "PR201"
+            },
+            json_snapshot=lambda value: value,
+        )
+    )
+
+    assert result["task"]["id"] == "task-1"
+    assert captured["agent_tasks"].__class__.__name__ == "AgentTaskService"
+    assert captured["payload"] == {"requestNo": "PR201"}
 
 
 def test_design_approval_query_requests_design_todo_only(monkeypatch: Any) -> None:
@@ -355,7 +412,7 @@ def test_design_manager_current_rows_exclude_already_advanced_orders() -> None:
 
 
 def test_design_approval_detail_widget_keeps_material_identity_fields() -> None:
-    widget = approval_presentation.approval_detail_widget(
+    widget = approval_presentation_widgets.approval_detail_widget(
         "design_manager_approval",
         {
             "request": {"requestNo": "PR20260610111714"},

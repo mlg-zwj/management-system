@@ -1747,7 +1747,10 @@ def test_rejection_publishes_next_supplier_and_queues_exception() -> None:
     assert order.status == "awaiting_supplier_acceptance"
     assert next_supplier.status == "published"
     assert next_supplier.deadline_at is None
-    assert [row.event_type for row in session.added] == ["supplier_rejected"]
+    assert [row.event_type for row in session.added] == [
+        "supplier_rejected",
+        "ErpCallbackPending",
+    ]
 
 
 def test_no_supplier_left_queues_terminal_exception() -> None:
@@ -1777,7 +1780,9 @@ def test_no_supplier_left_queues_terminal_exception() -> None:
     assert order.closed_reason == "no_supplier_accepted"
     assert [row.event_type for row in session.added] == [
         "supplier_reply_timeout",
+        "ErpCallbackPending",
         "no_supplier_accepted",
+        "ErpCallbackPending",
     ]
 
 

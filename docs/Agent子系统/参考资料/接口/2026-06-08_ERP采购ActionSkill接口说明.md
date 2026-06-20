@@ -33,7 +33,7 @@
 | `supplier_exception` | `/api/agent/procurement/actions/exceptions` | 供应商上报异常 | 任务标识 + 异常原因 | `eventId/dispatchId/orderSupplierId/taskId` |
 | `followup_status` | `/api/agent/procurement/actions/followups` | 跟单提醒/异常/状态 | 任务标识 + 状态/事件内容 | `eventId/taskId/dispatchId/orderSupplierId` |
 
-接口兼容性和阻塞项详见：[ERP 联动采购 Agent 升级静态复核](../../事件记录/2026-06-08/2026-06-08-ERP联动采购Agent升级静态复核.md)。
+接口兼容性和阻塞项保留在本地 `docs/Agent子系统/事件记录/`，不上传云端。
 
 ## 3. 调用约定
 

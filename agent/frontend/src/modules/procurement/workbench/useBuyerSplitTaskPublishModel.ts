@@ -80,6 +80,14 @@ export function useBuyerSplitTaskPublishModel({
           ? currentValue
           : receiveSiteValueFromGroup(item, receiveSiteOptions);
       }
+      const currentKeys = Object.keys(current);
+      const nextKeys = Object.keys(next);
+      if (
+        currentKeys.length === nextKeys.length &&
+        nextKeys.every((key) => current[key] === next[key])
+      ) {
+        return current;
+      }
       return next;
     });
   }, [groupSelectionKey, receiveSitesKey, rawGroups, receiveSiteOptions, task?.id]);

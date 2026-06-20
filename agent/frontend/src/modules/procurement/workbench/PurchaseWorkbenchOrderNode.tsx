@@ -190,7 +190,7 @@ function PurchaseWorkbenchGroupRow({
             group={group}
             receiveSites={receiveSites}
             relatedGroups={relatedGroups}
-            showSplitPanel={activeSplitGroupId === group.id}
+            showSplitPanel={isPendingSplitGroup || activeSplitGroupId === group.id}
             onPublishSplit={onPublishSplit}
           />
         </div>

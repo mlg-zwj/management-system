@@ -70,3 +70,15 @@ Content-Type: application/json
   "supplierExternalId": 920210,
   "remark": "debug 接单"
 }
+
+### 人工代替米思米登记发货
+### accept 后继续使用 awardedAssignmentId。
+POST {{baseUrl}}/api/debug/procurement/supplier-orders/{{awardedAssignmentId}}/ship
+Content-Type: application/json
+
+{
+  "supplierExternalId": 920210,
+  "deliveryNo": "DEBUG-DN-001",
+  "logisticsNo": "DEBUG-LG-001",
+  "remark": "debug 发货"
+}

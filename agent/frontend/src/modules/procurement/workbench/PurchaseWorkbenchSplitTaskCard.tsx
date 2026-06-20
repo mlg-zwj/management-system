@@ -128,7 +128,7 @@ export function PurchaseWorkbenchSplitTaskCard({
           const supplierCount = splitPublishSupplierCount(key, publishGroups);
           const isExpanded = expandedGroupKeys[key] ?? false;
           return (
-            <section className="purchase-workbench-split-group" data-active={key === activeGroupKey} key={`${key}:${index}`}>
+            <section className="purchase-workbench-split-group" data-expanded={isExpanded} key={`${key}:${index}`}>
               <div className="buyer-task-group-main">
                 <button
                   aria-expanded={isExpanded}

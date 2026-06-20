@@ -32,6 +32,15 @@ DEFAULT_VISIBLE_ROLES = (
     "supplier",
     "warehouse_user",
 )
+TRACE_SURFACE_TEXT_REPLACEMENTS = (
+    ("ERP 生成采购申请并推送采购人员", "已生成采购申请并推送采购人员"),
+    ("ERP 待回写", "系统待同步"),
+    ("ERP 已回写", "系统已同步"),
+    ("ERP 回写待重试", "系统同步待重试"),
+    ("ERP 回写失败", "系统同步失败"),
+    ("ERP", "系统"),
+    ("erp", "系统"),
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,10 +224,10 @@ def event_to_read(
         source=row.source,
         correlation_id=row.correlation_id,
         stage=row.stage,
-        status_label=row.status_label,
+        status_label=_agent_surface_text(row.status_label) or "状态已更新",
         responsible_role=row.responsible_role,
-        blocker=row.blocker,
-        next_action=row.next_action,
+        blocker=_agent_surface_text(row.blocker),
+        next_action=_agent_surface_text(row.next_action),
         actor_role_key=row.actor_role_key,
         actor_user_id=row.actor_user_id,
         request_no=row.request_no,
@@ -252,10 +261,10 @@ def trace_to_read(
     return ProcurementTraceRead(
         trace_key=trace_key,
         current_stage=current.stage,
-        current_status_label=current.status_label,
+        current_status_label=_agent_surface_text(current.status_label) or "状态已更新",
         responsible_role=current.responsible_role,
-        blocker=current.blocker,
-        next_action=current.next_action,
+        blocker=_agent_surface_text(current.blocker),
+        next_action=_agent_surface_text(current.next_action),
         unread_count=unread_count,
         identifiers=identifiers,
         events=[event_to_read(event, access=access) for event in ordered],
@@ -366,6 +375,15 @@ def _filter_payload_for_access(
             if key in {"status", "stage", "orderNo", "requestNo", "nextAction", "blocker"}
         }
     return payload
+
+
+def _agent_surface_text(value: str | None) -> str | None:
+    text = _str_or_none(value)
+    if not text:
+        return None
+    for source, target in TRACE_SURFACE_TEXT_REPLACEMENTS:
+        text = text.replace(source, target)
+    return text
 
 
 def _trace_identifiers(events: list[ProcurementTraceEvent]) -> dict[str, str | None]:

@@ -6976,10 +6976,10 @@ def test_agent_service_approval_entry_uses_handler() -> None:
         assert marker not in service
         assert marker in runtime
     for marker in [
-        "读取主管审批待办需要 ERP token",
+        "读取主管审批待办需要有效登录凭证",
         "请选择一条包含 requestId",
         "当前没有可提交审批动作的 requestId",
-        "提交审批需要 ERP token",
+        "提交审批需要有效登录凭证",
         "approval_success_payload(",
     ]:
         assert marker not in service

@@ -87,6 +87,82 @@ async def record_buyer_task_projected_trace(task: dict[str, Any]) -> None:
         await service.record_event(body)
 
 
+async def record_design_approval_submitted_trace(approval: dict[str, Any]) -> None:
+    service = default_procurement_trace_service()
+    for body in design_approval_submitted_trace_events(approval):
+        await service.record_event(body)
+
+
+def design_approval_submitted_trace_events(
+    approval: dict[str, Any],
+    *,
+    occurred_at: datetime | None = None,
+) -> list[ProcurementTraceEventCreate]:
+    detail = _dict(approval.get("detail"))
+    result = _dict(approval.get("result"))
+    request = _dict(detail.get("request"))
+    result_request = _dict(result.get("request"))
+    merged = {**request, **result_request, **detail, **result, **approval}
+    identifiers = _identifiers_from_mapping(merged)
+    if identifiers["designOrderId"] is None:
+        identifiers["designOrderId"] = _str_or_none(approval.get("requestId"))
+    trace_key = _trace_key(
+        identifiers,
+        approval.get("requestNo") or approval.get("requestId") or approval.get("idempotencyKey"),
+    )
+    request_id = _str_or_none(approval.get("requestId"))
+    now = occurred_at or datetime.now(UTC)
+    payload = _public_payload(merged)
+    if request_id:
+        payload["requestId"] = request_id
+    return [
+        ProcurementTraceEventCreate(
+            trace_key=trace_key,
+            dedupe_key=f"design-approval:submitted:{trace_key}:{request_id or ''}",
+            event_type="DesignApprovalSubmitted",
+            source="agent.design_approval",
+            correlation_id=trace_key,
+            stage="design_approval_submitted",
+            status_label="设计审批已通过",
+            responsible_role="purchase_manager",
+            blocker=None,
+            next_action="采购主管确认采购申请",
+            actor_role_key="design_manager",
+            request_no=identifiers["requestNo"],
+            order_no=identifiers["orderNo"],
+            part_no=identifiers["partNo"],
+            mold_no=identifiers["moldNo"],
+            design_order_id=identifiers["designOrderId"],
+            payload=payload,
+            visible_roles=list(DESIGN_VISIBLE_ROLES),
+            unread_roles=["design_user", "purchase_manager"],
+            occurred_at=now,
+        ),
+        ProcurementTraceEventCreate(
+            trace_key=trace_key,
+            dedupe_key=f"design-approval:purchase-pending:{trace_key}:{request_id or ''}",
+            event_type="PurchaseApprovalPending",
+            source="agent.design_approval",
+            correlation_id=trace_key,
+            stage="purchase_manager_approval_pending",
+            status_label="采购主管审批待处理",
+            responsible_role="purchase_manager",
+            blocker=None,
+            next_action="采购主管审批采购申请",
+            actor_role_key="system",
+            request_no=identifiers["requestNo"],
+            order_no=identifiers["orderNo"],
+            part_no=identifiers["partNo"],
+            mold_no=identifiers["moldNo"],
+            design_order_id=identifiers["designOrderId"],
+            payload={**payload, "stage": "purchase_manager_approval_pending"},
+            visible_roles=list(DESIGN_VISIBLE_ROLES),
+            unread_roles=["design_user", "purchase_manager"],
+            occurred_at=now + timedelta(microseconds=1),
+        ),
+    ]
+
+
 def buyer_task_projected_trace_events(
     task: dict[str, Any],
     *,
@@ -168,7 +244,7 @@ async def record_design_imported_trace(state: dict[str, Any]) -> None:
             status_label="设计已提交",
             responsible_role="design_user",
             blocker=None,
-            next_action="ERP 生成采购申请并推送采购人员",
+            next_action="已生成采购申请并推送采购人员",
             actor_role_key="design_user",
             request_no=identifiers["requestNo"],
             order_no=identifiers["orderNo"],
@@ -192,6 +268,12 @@ def trace_event_from_domain_event(event: DomainEvent) -> ProcurementTraceEventCr
     shipment = _dict(event.payload.get("shipment"))
     exception = _dict(event.payload.get("exception"))
     merged = _merge_assignment_context(assignment)
+    if event.event_type == "ProcurementOrderPublished" and _is_purchase_order_assignment(merged):
+        stage = "purchase_order_pending_supplier_acceptance"
+        status_label = "已下单 / 待供应商接单"
+        responsible_role = "supplier"
+        blocker = None
+        next_action = "供应商接单或拒单"
     identifiers = _identifiers_from_mapping({**merged, **shipment, **exception})
     trace_key = _trace_key(identifiers, event.correlation_id)
     actor = _dict(event.actor)
@@ -315,6 +397,19 @@ def _merge_assignment_context(assignment: dict[str, Any]) -> dict[str, Any]:
     return {**order, **payload, **assignment}
 
 
+def _is_purchase_order_assignment(value: dict[str, Any]) -> bool:
+    order_type = str(value.get("orderType") or value.get("order_type") or "").strip().lower()
+    business_stage = str(
+        value.get("businessStage") or value.get("business_stage") or ""
+    ).strip().lower()
+    request_key = str(value.get("requestKey") or value.get("request_key") or "").lower()
+    return (
+        order_type == "purchase"
+        or business_stage == "purchase"
+        or request_key.startswith("erp-purchase-order:")
+    )
+
+
 def _identifiers_from_mapping(value: dict[str, Any]) -> dict[str, str | None]:
     details = _list_dicts(value.get("details") or value.get("items"))
     first_detail = details[0] if details else {}
@@ -358,9 +453,11 @@ def _unread_roles(
 def _public_payload(value: dict[str, Any]) -> dict[str, Any]:
     allowed = {
         "requestKey",
+        "requestId",
         "requestNo",
         "orderNo",
         "moldNo",
+        "designOrderId",
         "partNo",
         "status",
         "stage",

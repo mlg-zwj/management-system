@@ -20,6 +20,7 @@ from backend.app.modules.procurement.core.events import (
 from backend.app.modules.procurement.handlers.trace_projection import (
     EVENT_STAGE,
     buyer_task_projected_trace_events,
+    design_approval_submitted_trace_events,
     trace_event_from_domain_event,
     trace_events_from_domain_event,
 )
@@ -70,6 +71,45 @@ def test_procurement_order_published_projects_public_trace_identifiers() -> None
         "requestNo": "PR20260620001",
         "orderNo": "PO20260620001",
         "moldNo": "MOLD-0620",
+    }
+
+
+def test_purchase_order_published_projects_supplier_acceptance_trace() -> None:
+    event = procurement_order_published_event(
+        {
+            "id": "assignment-1",
+            "status": "published",
+            "order": {
+                "requestKey": "erp-purchase-order:8801:purchase",
+                "requestNo": "PR20260620015",
+                "orderNo": "PO20260620015",
+                "orderType": "purchase",
+                "businessStage": "purchase",
+            },
+            "payload": {
+                "moldNo": "MOLD-0620",
+                "details": [{"partNo": "PART-015"}],
+            },
+        },
+        actor={"roleKey": "purchase_user", "userId": "buyer-1"},
+    )
+
+    trace = trace_event_from_domain_event(event)
+
+    assert trace.stage == "purchase_order_pending_supplier_acceptance"
+    assert trace.status_label == "已下单 / 待供应商接单"
+    assert trace.responsible_role == "supplier"
+    assert trace.next_action == "供应商接单或拒单"
+    assert trace.request_no == "PR20260620015"
+    assert trace.order_no == "PO20260620015"
+    assert trace.part_no == "PART-015"
+    assert trace.payload == {
+        "requestKey": "erp-purchase-order:8801:purchase",
+        "requestNo": "PR20260620015",
+        "orderNo": "PO20260620015",
+        "moldNo": "MOLD-0620",
+        "businessStage": "purchase",
+        "status": "published",
     }
 
 
@@ -173,6 +213,34 @@ def test_buyer_task_trace_chain_records_request_generated_and_pending_split() ->
     ]
     assert traces[0].next_action == "采购人员查看采购申请并拆单"
     assert traces[1].next_action == "采购人员拆单并发起询价"
+    assert traces[1].occurred_at > traces[0].occurred_at
+
+
+def test_design_approval_trace_chain_records_purchase_manager_pending() -> None:
+    traces = design_approval_submitted_trace_events(
+        {
+            "requestId": 404,
+            "requestNo": "PR20260620190138",
+            "moldNo": "M250238-P4",
+            "designOrderId": "404",
+            "detail": {"items": [{"partNo": "PART-404"}]},
+        },
+        occurred_at=NOW,
+    )
+
+    assert [item.status_label for item in traces] == [
+        "设计审批已通过",
+        "采购主管审批待处理",
+    ]
+    assert [item.stage for item in traces] == [
+        "design_approval_submitted",
+        "purchase_manager_approval_pending",
+    ]
+    assert traces[0].trace_key == "PR20260620190138"
+    assert traces[0].mold_no == "M250238-P4"
+    assert traces[0].design_order_id == "404"
+    assert traces[0].responsible_role == "purchase_manager"
+    assert traces[1].next_action == "采购主管审批采购申请"
     assert traces[1].occurred_at > traces[0].occurred_at
 
 
@@ -326,6 +394,24 @@ def test_trace_read_keeps_identifiers_when_latest_event_is_sparse() -> None:
 
     assert trace.current_status_label == "已发货"
     assert trace.identifiers["designOrderId"] == "DESIGN-20260620010"
+
+
+def test_trace_read_hides_erp_surface_text_for_existing_events() -> None:
+    access = ProcurementTraceAccessContext(allowed_role_keys=("design_user",))
+    event = _trace_row(payload={"requestNo": "PR20260620011"})
+    event.next_action = "ERP 生成采购申请并推送采购人员"
+    event.blocker = "ERP 回写失败"
+
+    trace = trace_to_read(
+        "PR20260620011",
+        [event],
+        access=access,
+    )
+
+    assert trace.next_action == "已生成采购申请并推送采购人员"
+    assert trace.blocker == "系统同步失败"
+    assert trace.events[0].next_action == "已生成采购申请并推送采购人员"
+    assert trace.events[0].blocker == "系统同步失败"
 
 
 def test_trace_read_receipt_clears_only_current_role() -> None:

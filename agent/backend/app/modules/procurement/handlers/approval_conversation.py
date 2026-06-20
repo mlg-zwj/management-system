@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -14,6 +15,7 @@ from backend.app.services.session_state import SessionSnapshot
 
 DESIGN_MANAGER_APPROVAL_PROFILE = "design_manager_approval"
 PURCHASE_MANAGER_APPROVAL_PROFILE = "purchase_manager_approval"
+logger = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -40,6 +42,7 @@ class ApprovalConversationDependencies:
     approval_action_interaction: Callable[[str, dict[str, Any], dict[str, Any]], dict[str, Any]]
     approval_result_message: Callable[[str, dict[str, Any]], str]
     load_purchase_split_detail: Callable[..., Awaitable[dict[str, Any] | None]]
+    record_design_approval_submitted_trace: Callable[[dict[str, Any]], Awaitable[None]]
     project_purchase_approval_to_buyer_task: Callable[..., Awaitable[dict[str, Any]]]
     buyer_projection_summary: Callable[[dict[str, Any] | None], dict[str, Any] | None]
     int_or_none: Callable[[Any], int | None]
@@ -61,7 +64,7 @@ async def bootstrap_approval_flow(
             snapshot=snapshot,
             trace_id=trace_id,
             decision=f"{deps.approval_event_prefix(profile)}.missing_token",
-            assistant_message="读取主管审批待办需要 ERP token，请重新登录 ERP 后再进入审批会话。",
+            assistant_message="读取主管审批待办需要有效登录凭证，请重新登录后再进入审批会话。",
             status=str(snapshot.state.get("status") or "created"),
         )
     context_result = await asyncio.to_thread(
@@ -142,7 +145,7 @@ async def open_approval_detail(
             snapshot=snapshot,
             trace_id=trace_id,
             decision=f"{deps.approval_event_prefix(profile)}.missing_token",
-            assistant_message="读取审批详情需要 ERP token，请重新登录 ERP 后再试。",
+            assistant_message="读取审批详情需要有效登录凭证，请重新登录后再试。",
             status=str(snapshot.state.get("status") or deps.approval_status(profile, "listed")),
         )
     detail = await asyncio.to_thread(
@@ -201,7 +204,11 @@ async def submit_approval_action(
     action = approval_payloads.approval_action(payload)
     current_state = deps.approval_state(snapshot, profile)
     detail = current_state.get("detail") if isinstance(current_state.get("detail"), dict) else {}
-    selected = current_state.get("selected") if isinstance(current_state.get("selected"), dict) else {}
+    selected = (
+        current_state.get("selected")
+        if isinstance(current_state.get("selected"), dict)
+        else {}
+    )
     request_id = approval_payloads.approval_action_request_id(payload, detail, selected)
     if request_id is None:
         return await deps.assistant_only(
@@ -211,13 +218,14 @@ async def submit_approval_action(
             assistant_message="当前没有可提交审批动作的 requestId，请先打开审批详情。",
             status=str(snapshot.state.get("status") or deps.approval_status(profile, "detail")),
         )
+    selected = {**deps.approval_selected_row(current_state, request_id), **selected}
     token = deps.procurement_token(bearer_token, settings.procurement_token)
     if not token:
         return await deps.assistant_only(
             snapshot=snapshot,
             trace_id=trace_id,
             decision=f"{deps.approval_event_prefix(profile)}.missing_token",
-            assistant_message="提交审批需要 ERP token，请重新登录 ERP 后再试。",
+            assistant_message="提交审批需要有效登录凭证，请重新登录后再试。",
             status=str(snapshot.state.get("status") or deps.approval_status(profile, "detail")),
         )
     scope = approval_payloads.approval_action_task_scope(payload, detail, selected)
@@ -291,6 +299,11 @@ async def submit_approval_action(
         erp_payload=erp_payload,
         submitted_at=datetime.now(timezone.utc).isoformat(),
     )
+    if profile == DESIGN_MANAGER_APPROVAL_PROFILE and action == "approve":
+        try:
+            await deps.record_design_approval_submitted_trace(success)
+        except Exception:  # noqa: BLE001 - trace 投影失败不应影响审批主流程。
+            logger.exception("procurement_trace_design_approval_projection_failed")
     if profile == PURCHASE_MANAGER_APPROVAL_PROFILE and action == "approve":
         split_detail = await deps.load_purchase_split_detail(
             base_url=settings.procurement_base_url.strip(),
@@ -312,9 +325,16 @@ async def submit_approval_action(
             token,
         )
     except Exception as exc:
-        refreshed_rows_payload = approval_submission_state.fallback_rows_payload(current_state, request_id)
+        refreshed_rows_payload = approval_submission_state.fallback_rows_payload(
+            current_state,
+            request_id,
+        )
         success["refreshError"] = str(exc)
-    refreshed_rows = approval_submission_state.submitted_rows(profile, refreshed_rows_payload, request_id)
+    refreshed_rows = approval_submission_state.submitted_rows(
+        profile,
+        refreshed_rows_payload,
+        request_id,
+    )
     refreshed_state = approval_submission_state.submitted_approval_state(
         current_state,
         profile,

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from backend.app.agent.skills import (
     run_erp_context_skill,
@@ -11,7 +12,11 @@ from backend.app.agent.skills import (
     run_procurement_query_skill,
 )
 from backend.app.config.settings import get_settings
-from backend.app.modules.procurement.adapters import approval_payloads, approval_presentation
+from backend.app.modules.procurement.adapters import (
+    approval_payloads,
+    approval_presentation,
+    approval_presentation_widgets,
+)
 from backend.app.modules.procurement.adapters import (
     conversation_workflow as procurement_conversation_workflow,
 )
@@ -29,6 +34,7 @@ from backend.app.modules.procurement.handlers import (
     conversation_workflow_edges,
     conversation_workflow_runtime,
     design_import,
+    trace_projection,
 )
 from backend.app.modules.procurement.tracing.service import default_procurement_trace_service
 
@@ -205,10 +211,13 @@ def approval_conversation_dependencies(
         approval_selected_row=approval_presentation.approval_selected_row,
         approval_permission_message=approval_presentation.approval_permission_message,
         approval_list_message=approval_presentation.approval_list_message,
-        approval_detail_widget=approval_presentation.approval_detail_widget,
+        approval_detail_widget=approval_presentation_widgets.approval_detail_widget,
         approval_action_interaction=approval_presentation.approval_action_interaction,
         approval_result_message=approval_presentation.approval_result_message,
         load_purchase_split_detail=approval_entry.load_purchase_split_detail,
+        record_design_approval_submitted_trace=(
+            trace_projection.record_design_approval_submitted_trace
+        ),
         project_purchase_approval_to_buyer_task=project_purchase_approval_to_buyer_task,
         buyer_projection_summary=approval_payloads.buyer_projection_summary,
         int_or_none=approval_payloads.int_or_none,

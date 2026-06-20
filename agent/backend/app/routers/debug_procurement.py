@@ -17,8 +17,8 @@ from backend.app.config.settings import get_settings
 from backend.app.db.models import ExternalCallbackOutbox
 from backend.app.db.session import async_session_factory
 from backend.app.dependencies import (
-    get_session_state_service,
     get_event_store,
+    get_session_state_service,
 )
 from backend.app.modules.procurement.dependencies import (
     get_buyer_order_workflow,
@@ -37,11 +37,11 @@ from backend.app.modules.procurement.handlers.maintenance_workflow import (
     ProcurementMaintenanceWorkflow,
 )
 from backend.app.modules.procurement.handlers.supplier_order_query import SupplierOrderQuery
-from backend.app.modules.procurement.handlers.supplier_sessions import (
-    notify_supplier_resident_orders,
-)
 from backend.app.modules.procurement.handlers.supplier_order_workflow import (
     SupplierOrderWorkflow,
+)
+from backend.app.modules.procurement.handlers.supplier_sessions import (
+    notify_supplier_resident_orders,
 )
 from backend.app.services import EventStore, SessionStateService
 
@@ -87,6 +87,16 @@ class DebugSupplierAcceptBody(BaseModel):
     supplierExternalId: int = 920210
     supplierCode: str | None = None
     remark: str | None = "debug 接口确认接单"
+
+
+class DebugSupplierShipmentBody(BaseModel):
+    supplierExternalId: int = 920210
+    supplierCode: str | None = None
+    deliveryNo: str | None = None
+    logisticsNo: str | None = None
+    expectedArrivalTime: str | None = None
+    remark: str | None = "debug 接口登记发货"
+    detailList: list[dict[str, Any]] = Field(default_factory=list)
 
 
 @router.get("/scenarios")
@@ -270,6 +280,32 @@ async def accept_debug_supplier_order(
     return {"orderSupplierId": order_supplier_id, "reply": reply, "result": result}
 
 
+@router.post("/supplier-orders/{order_supplier_id}/ship")
+async def ship_debug_supplier_order(
+    order_supplier_id: str,
+    supplier_workflow: Annotated[SupplierOrderWorkflow, Depends(get_supplier_order_workflow)],
+    body: DebugSupplierShipmentBody | None = None,
+) -> dict[str, Any]:
+    _require_dev()
+    body = body or DebugSupplierShipmentBody()
+    shipment_payload = build_debug_shipment_payload(
+        order_supplier_id=order_supplier_id,
+        body=body,
+    )
+    try:
+        result = await supplier_workflow.record_supplier_shipment(
+            order_supplier_id=order_supplier_id,
+            supplier_external_id=body.supplierExternalId,
+            supplier_code=body.supplierCode,
+            shipment=shipment_payload,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail="未找到可发货的供应商任务。")
+    return {"orderSupplierId": order_supplier_id, "shipment": shipment_payload, "result": result}
+
+
 @router.post("/purchase-orders/{order_id}/award")
 async def award_debug_purchase_order(
     order_id: str,
@@ -345,6 +381,30 @@ def build_debug_award_payload(*, order_id: str, body: DebugAwardBody) -> dict[st
     }
 
 
+def build_debug_shipment_payload(
+    *,
+    order_supplier_id: str,
+    body: DebugSupplierShipmentBody,
+) -> dict[str, Any]:
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+    delivery_no = body.deliveryNo or f"DEBUG-DN-{order_supplier_id[:8]}-{timestamp}"
+    logistics_no = body.logisticsNo or f"DEBUG-LG-{order_supplier_id[:8]}"
+    return _clean_reply(
+        {
+            "deliveryNo": delivery_no,
+            "logisticsNo": logistics_no,
+            "deliveryTime": datetime.now(timezone.utc).isoformat(),
+            "expectedArrivalTime": body.expectedArrivalTime,
+            "remark": body.remark,
+            "detailList": body.detailList,
+            "debug": {
+                "source": "manual-debug-api",
+                "createdAt": datetime.now(timezone.utc).isoformat(),
+            },
+        }
+    )
+
+
 def _require_dev() -> None:
     if not get_settings().is_dev:
         raise HTTPException(status_code=404, detail="调试接口只在 ENV=dev 暴露。")
@@ -405,7 +465,10 @@ def _resolve_award_supplier(data: dict[str, Any], body: DebugAwardBody) -> dict[
     if award:
         return award
     if body.supplierExternalId is None and not body.supplierCode:
-        raise HTTPException(status_code=400, detail="award 需要 supplierExternalId 或 supplierCode。")
+        raise HTTPException(
+            status_code=400,
+            detail="award 需要 supplierExternalId 或 supplierCode。",
+        )
     return {
         "externalSupplierId": body.supplierExternalId,
         "partnerId": body.supplierExternalId,

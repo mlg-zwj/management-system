@@ -10,12 +10,15 @@ from typing import Any
 from backend.app.agent.role_profiles import role_capability
 from backend.app.auth_db.session import auth_session_factory
 from backend.app.db.session import async_session_factory
-from backend.app.modules.procurement.handlers import approval_conversation
-from backend.app.modules.procurement.handlers import buyer_task_projection
+from backend.app.modules.procurement.handlers import (
+    approval_conversation,
+    buyer_task_projection,
+    external_order_workflow,
+)
 from backend.app.modules.procurement.handlers.buyer_task_workflow import (
     BuyerProcurementTaskWorkflow,
 )
-from backend.app.modules.procurement.handlers import external_order_workflow
+from backend.app.platform.tasks.service import AgentTaskService
 from backend.app.services.session_state import SessionSnapshot
 from backend.app.workflow.procurement.client import ProcurementApiClient
 
@@ -149,6 +152,7 @@ async def project_purchase_approval_to_buyer_task(
         session_state=session_state,
         event_store=event_store,
         create_procurement_order=external_orders.create_external_procurement_order,
+        agent_tasks=AgentTaskService(async_session_factory),
     )
     return await buyer_task_projection.project_purchase_approval_to_buyer_task(
         approval=approval,

@@ -107,12 +107,43 @@ def approval_success_payload(
         approval_presentation_common.approval_request_no({"detail": detail, "result": result})
         or first_non_empty(selected, "requestNo", "businessNo", "orderNo")
     )
+    request_info = approval_presentation_common.approval_request_info(detail)
+    result_request_info = approval_presentation_common.approval_request_info(result)
+    details = (
+        approval_presentation_common.approval_detail_rows(detail)
+        or approval_presentation_common.approval_detail_rows(result)
+    )
+    first_detail = details[0] if details else {}
+    order_no = _first_from_sources(
+        (selected, request_info, result_request_info, detail, result, first_detail),
+        "orderNo",
+        "order_no",
+        "businessNo",
+    )
+    mold_no = _first_from_sources(
+        (selected, request_info, result_request_info, detail, result, first_detail),
+        "moldNo",
+        "mold_no",
+        "moldCode",
+    )
+    design_order_id = (
+        _first_from_sources(
+            (selected, request_info, result_request_info, detail, result, first_detail),
+            "designOrderId",
+            "design_order_id",
+            "externalRequestId",
+        )
+        or request_id
+    )
     return {
         "status": "success",
         "profile": profile,
         "action": action,
         "requestId": request_id,
         "requestNo": request_no,
+        "orderNo": order_no,
+        "moldNo": mold_no,
+        "designOrderId": design_order_id,
         "idempotencyKey": idempotency_key,
         "payload": erp_payload,
         "detail": detail,
@@ -132,7 +163,9 @@ def buyer_task_payload_from_purchase_approval(
         or first_non_empty(detail, "requestNo", "businessNo", "orderNo")
         or first_non_empty(result, "requestNo", "businessNo", "orderNo")
     )
-    split_detail = approval.get("splitDetail") if isinstance(approval.get("splitDetail"), dict) else {}
+    split_detail = (
+        approval.get("splitDetail") if isinstance(approval.get("splitDetail"), dict) else {}
+    )
     details = (
         approval_presentation_common.approval_detail_rows(split_detail)
         or approval_presentation_common.approval_detail_rows(detail)
@@ -148,19 +181,26 @@ def buyer_task_payload_from_purchase_approval(
         or first_list_dicts(result, "splitGroups", "groups", "dispatchGroups")
     )
     return {
-        "requestKey": str(first_non_empty(result, "requestKey", "businessKey") or f"purchase-approval:{request_id}"),
+        "requestKey": str(
+            first_non_empty(result, "requestKey", "businessKey")
+            or f"purchase-approval:{request_id}"
+        ),
         "source": "agent_purchase_manager_approved",
         "externalRequestId": str(request_id) if request_id is not None else None,
         "externalOrderId": first_non_empty(result, "externalOrderId", "orderId"),
         "orderNo": first_non_empty(result, "orderNo", "businessNo") or request_no,
         "requestNo": request_no,
+        "moldNo": first_non_empty(approval, "moldNo")
+        or first_non_empty(detail, "moldNo", "moldCode"),
         "orderType": "quote",
         "priceStatus": "requires_quote",
         "buyerErpUserId": first_non_empty(result, "buyerErpUserId", "buyerUserId"),
         "details": details,
         "suppliers": suppliers,
         "splitGroups": split_groups,
-        "approvalResult": json_snapshot({key: value for key, value in approval.items() if key != "detail"}),
+        "approvalResult": json_snapshot(
+            {key: value for key, value in approval.items() if key != "detail"}
+        ),
         "purchaseApproval": json_snapshot(detail),
         "splitDetail": json_snapshot(split_detail),
         "payload": json_snapshot(result),
@@ -235,6 +275,14 @@ def list_dicts(value: Any) -> list[dict[str, Any]]:
 def first_non_empty(source: dict[str, Any], *keys: str) -> Any:
     for key in keys:
         value = source.get(key)
+        if value not in (None, ""):
+            return value
+    return None
+
+
+def _first_from_sources(sources: tuple[dict[str, Any], ...], *keys: str) -> Any:
+    for source in sources:
+        value = first_non_empty(source, *keys)
         if value not in (None, ""):
             return value
     return None

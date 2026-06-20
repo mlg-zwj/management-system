@@ -89,14 +89,19 @@ def test_approval_success_payload_keeps_submitted_result() -> None:
         profile="purchase_manager_approval",
         action="approve",
         request_id=201,
-        detail={"request": {"requestNo": "PR201"}},
+        detail={
+            "request": {"requestNo": "PR201", "moldNo": "MOLD-201"},
+            "items": [{"partNo": "PART-201"}],
+        },
         result={"status": "ok"},
-        selected={},
+        selected={"designOrderId": "DESIGN-201"},
         idempotency_key="idem-1",
         erp_payload={"requestId": 201},
         submitted_at="2026-06-19T10:00:00+00:00",
     )
 
     assert success["requestNo"] == "PR201"
+    assert success["moldNo"] == "MOLD-201"
+    assert success["designOrderId"] == "DESIGN-201"
     assert success["payload"] == {"requestId": 201}
     assert success["submittedAt"] == "2026-06-19T10:00:00+00:00"

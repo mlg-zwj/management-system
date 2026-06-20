@@ -945,7 +945,7 @@ test.describe("ERP 当前状态轻量审批壳", () => {
     await expect(buyerTaskGroup.locator(".purchase-workbench-split-card")).toBeVisible();
     await expect(buyerTaskGroup.locator(".purchase-workbench-focus")).toHaveCount(0);
     await expect(buyerTaskGroup.getByRole("radiogroup", { name: /收货地区/ })).toBeVisible();
-    await buyerTaskGroup.getByRole("button", { name: /确认拆单，按ERP规则询价\/派单/ }).click();
+    await buyerTaskGroup.getByRole("button", { name: /确认拆单，自动询价\/派单/ }).click();
     await expect.poll(() => mockApi.buyerTaskPublishBodies.length).toBe(1);
     await expect(page.locator(".procurement-toast")).toContainText("拆单已提交");
     await expect(page.locator(".procurement-toast")).toContainText("当前进入步骤：自动询价/供应商报价");
@@ -981,14 +981,6 @@ test.describe("ERP 当前状态轻量审批壳", () => {
     await buyerTaskGroup.getByRole("button", { name: /^明细$/ }).click();
     const detailContent = buyerTaskGroup.locator(".purchase-workbench-detail-content");
     await expect(detailContent).toBeVisible();
-    await expect(detailContent.locator(".purchase-workbench-focus")).toContainText("拆单关注");
-    const detailTable = detailContent.locator(".purchase-workbench-detail-table");
-    await expect(detailTable).toBeVisible();
-    await expect(detailTable).toContainText("冲头");
-    await expect(detailTable).toContainText("PU-01");
-    await expect(detailTable).toContainText("未同步规则类别");
-    await expect(detailTable).toContainText("待确认");
-    await buyerTaskGroup.getByRole("button", { name: /拆单处理/ }).click();
     const splitCard = buyerTaskGroup.locator(".purchase-workbench-split-card");
     await expect(splitCard).toBeVisible();
     await expect(buyerTaskGroup.locator(".purchase-workbench-focus")).toHaveCount(0);
@@ -1001,8 +993,8 @@ test.describe("ERP 当前状态轻量审批壳", () => {
     await expect(splitCard.locator(".purchase-workbench-split-group").filter({ hasText: "模架" })).toContainText("2 条明细");
     await expect(splitCard.locator(".purchase-workbench-split-group").filter({ hasText: "零件" })).toContainText("2 条明细");
     await expect(splitCard.getByRole("radiogroup", { name: /收货地区/ })).toHaveCount(2);
-    await expect(buyerTaskGroup.getByRole("button", { name: /确认拆单，按ERP规则询价\/派单/ })).toBeVisible();
-    await buyerTaskGroup.getByRole("button", { name: /确认拆单，按ERP规则询价\/派单/ }).click();
+    await expect(buyerTaskGroup.getByRole("button", { name: /确认拆单，自动询价\/派单/ })).toBeVisible();
+    await buyerTaskGroup.getByRole("button", { name: /确认拆单，自动询价\/派单/ }).click();
     await expect.poll(() => mockApi.buyerTaskPublishBodies.length).toBe(1);
     await expect(page.locator(".procurement-toast")).toContainText("拆单已提交");
     await expect(page.locator(".procurement-toast")).toContainText("当前进入步骤：自动询价/供应商报价");

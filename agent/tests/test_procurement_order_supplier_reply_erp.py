@@ -6,12 +6,12 @@ import pytest
 from fastapi import HTTPException
 
 from backend.app.dependencies import ErpUserContext
+from backend.app.modules.procurement import api_context as procurement_api_context
 from backend.app.modules.procurement.adapters.erp_supplier_actions import (
     supplier_reply_erp_payload,
     supplier_shipment_detail_payload,
     supplier_shipment_erp_payload,
 )
-from backend.app.modules.procurement import api_context as procurement_api_context
 from backend.app.modules.procurement.handlers import supplier_erp_actions
 from backend.app.routers import procurement_supplier_orders as procurement_supplier_router
 from backend.app.workflow.procurement.client import ProcurementApiError
@@ -342,6 +342,6 @@ async def test_supplier_reply_does_not_update_agent_projection_when_erp_fails(
         )
 
     assert exc_info.value.status_code == 400
-    assert "ERP 供应商回复失败" in str(exc_info.value.detail)
+    assert "供应商回复同步失败" in str(exc_info.value.detail)
     assert events == ["lookup", "erp"]
     assert service.record_payloads == []

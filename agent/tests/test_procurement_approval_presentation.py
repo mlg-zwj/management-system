@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from backend.app.modules.procurement.adapters import approval_presentation
+from backend.app.modules.procurement.adapters import (
+    approval_presentation,
+    approval_presentation_widgets,
+)
 
 
 def test_current_design_approval_rows_exclude_advanced_stages() -> None:
@@ -19,7 +22,7 @@ def test_current_design_approval_rows_exclude_advanced_stages() -> None:
 
 
 def test_approval_detail_widget_keeps_material_identity_fields() -> None:
-    widget = approval_presentation.approval_detail_widget(
+    widget = approval_presentation_widgets.approval_detail_widget(
         "design_manager_approval",
         {
             "request": {"requestNo": "PR20260610111714"},
@@ -77,3 +80,20 @@ def test_approval_list_interaction_serializes_open_detail_options() -> None:
     assert interaction["actionType"] == "procurement.approval.detail.open"
     assert interaction["options"][0]["label"] == "PR201"
     assert '"requestId": 201' in interaction["options"][0]["value"]
+
+
+def test_approval_list_message_reports_loaded_todo_count() -> None:
+    assert (
+        approval_presentation.approval_list_message(
+            "purchase_manager_approval",
+            [{"requestId": 201}],
+        )
+        == "已读取到 1 条采购主管审批待办。"
+    )
+    assert (
+        approval_presentation.approval_list_message(
+            "design_manager_approval",
+            [],
+        )
+        == "当前没有待处理的设计主管审批待办。"
+    )

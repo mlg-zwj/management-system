@@ -129,7 +129,9 @@ def approval_permission_message(profile: str) -> str:
 
 def approval_list_message(profile: str, rows: list[dict[str, Any]]) -> str:
     label = _approval_label(profile)
-    return "" if rows else f"当前没有待处理的{label}待办。"
+    if rows:
+        return f"已读取到 {len(rows)} 条{label}待办。"
+    return f"当前没有待处理的{label}待办。"
 
 
 def approval_detail_message(profile: str, detail: dict[str, Any]) -> str:

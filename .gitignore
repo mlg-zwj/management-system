@@ -166,6 +166,11 @@ ruoyi-fastapi-backend/agent/**/*.tsbuildinfo
 docs/_build/
 /site/
 
+# Local-only summary and generated documentation
+/docs/变更记录/
+/docs/数据库/
+/docs/Agent子系统/事件记录/
+
 # OS files
 .DS_Store
 Thumbs.db
