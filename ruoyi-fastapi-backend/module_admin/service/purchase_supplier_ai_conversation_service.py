@@ -43,6 +43,9 @@ from module_admin.entity.vo.purchase_supplier_ai_conversation_vo import (
 from module_admin.entity.vo.purchase_supplier_delivery_vo import SupplierOrderConfirmModel
 from module_admin.entity.vo.user_vo import UserModel, UserRoleModel
 from module_admin.service.purchase_decision_service import PurchaseDecisionService
+from module_admin.service.purchase_supplier_ai_conversation_active_sync_service import (
+    PurchaseSupplierAiConversationActiveSyncService,
+)
 from module_admin.service.purchase_supplier_ai_buyer_order_service import PurchaseSupplierAiBuyerOrderService
 from module_admin.service.purchase_supplier_ai_conversation_action_service import (
     PurchaseSupplierAiConversationActionService,
@@ -215,93 +218,12 @@ class PurchaseSupplierAiConversationService:
         operator_id: int | None = None,
         operator_name: str | None = None,
     ) -> ProcurementAiActiveOrderSyncResultModel:
-        partner = await cls._get_partner(db, int(supplier_id))
-        from module_admin.service.purchase_order_service import PurchaseOrderService
-
-        accepted_order_ids: list[int] = []
-        rejected_order_ids: list[int] = []
-        refreshed_conversation_ids: list[str] = []
-        tracker = {
-            'accepted_order_ids': accepted_order_ids,
-            'rejected_order_ids': rejected_order_ids,
-        }
-
-        existing_rows = await cls._list_supplier_index_rows(db, int(partner.id))
-        for row in existing_rows:
-            model = cls._index_to_model(
-                row,
-                context={
-                    'supplier_id': int(partner.id),
-                    'supplier_code': partner.partner_code,
-                    'supplier_name': partner.partner_name,
-                },
-            )
-            if model.status in cls.HARD_TERMINAL_STATUSES:
-                continue
-            try:
-                refreshed = await cls._refresh_external_model(
-                    db,
-                    model,
-                    operator_id=operator_id,
-                    operator_name=operator_name,
-                    sync_tracker=tracker,
-                )
-            except Exception:
-                continue
-            if refreshed.id:
-                refreshed_conversation_ids.append(str(refreshed.id))
-
-        query = PurchaseOrderPageQueryModel(
-            page_num=1,
-            page_size=500,
-            partner_id=int(partner.id),
-            supplier_confirm_status=PurchaseStatusRegistry.SUPPLIER_CONFIRM_STATUS_ACCEPTED,
-        )
-        orders = await PurchaseOrderService.get_purchase_order_list_services(db, query, is_page=False)
-        active_order_ids: list[int] = []
-        closed_order_ids: list[int] = []
-        synced_conversation_ids: list[str] = []
-
-        for order in orders:
-            order_id = int(cls._value(order, 'id') or 0)
-            if not order_id:
-                continue
-            order_status = int(cls._value(order, 'status') or 0)
-            current_stage_code = str(cls._value(order, 'currentStageCode', 'current_stage_code') or '')
-            if order_status == PurchaseStatusRegistry.ORDER_STATUS_CANCELLED:
-                closed_order_ids.append(order_id)
-                await cls._mark_order_conversation_terminal(db, order_id, int(partner.id), 'order_cancelled')
-                continue
-            if order_status == PurchaseStatusRegistry.ORDER_STATUS_FINISHED or current_stage_code == 'finish_inbound':
-                closed_order_ids.append(order_id)
-                await cls._mark_order_conversation_terminal(db, order_id, int(partner.id), 'order_finished')
-                continue
-
-            active_order_ids.append(order_id)
-            try:
-                conversation = await cls.resolve_services(
-                    db,
-                    PurchaseSupplierAiConversationResolveModel(
-                        biz_stage='order',
-                        order_id=order_id,
-                        supplier_id=int(partner.id),
-                    ),
-                    operator_id=operator_id,
-                )
-            except Exception:
-                continue
-            if conversation.id:
-                synced_conversation_ids.append(str(conversation.id))
-
-        return ProcurementAiActiveOrderSyncResultModel(
-            active_order_ids=active_order_ids,
-            synced_conversation_ids=synced_conversation_ids,
-            closed_order_ids=closed_order_ids,
-            accepted_order_ids=accepted_order_ids,
-            rejected_order_ids=rejected_order_ids,
-            refreshed_conversation_ids=refreshed_conversation_ids,
-            last_synced_at=datetime.now(),
-            has_active_orders=bool(active_order_ids),
+        return await PurchaseSupplierAiConversationActiveSyncService.sync_active_supplier_order_conversations_services(
+            db,
+            supplier_id=supplier_id,
+            operator_id=operator_id,
+            operator_name=operator_name,
+            conversation_service=cls,
         )
 
     @classmethod

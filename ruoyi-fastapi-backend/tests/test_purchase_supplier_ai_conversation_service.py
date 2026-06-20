@@ -137,6 +137,39 @@ class PurchaseSupplierAiConversationServiceTestCase(unittest.IsolatedAsyncioTest
         ]:
             self.assertNotIn(marker, conversation_service)
 
+    def test_active_supplier_order_sync_logic_is_owned_by_active_sync_service(self):
+        conversation_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_service.py'
+        ).read_text(encoding='utf-8')
+        active_sync_service = (
+            BACKEND_ROOT
+            / 'module_admin'
+            / 'service'
+            / 'purchase_supplier_ai_conversation_active_sync_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn(
+            'PurchaseSupplierAiConversationActiveSyncService.sync_active_supplier_order_conversations_services',
+            conversation_service,
+        )
+        for marker in [
+            'class PurchaseSupplierAiConversationActiveSyncService:',
+            'async def sync_active_supplier_order_conversations_services',
+            'PurchaseOrderPageQueryModel',
+            'finish_inbound',
+            'refreshed_conversation_ids',
+            'has_active_orders=bool(active_order_ids)',
+        ]:
+            self.assertIn(marker, active_sync_service)
+
+        for marker in [
+            'PurchaseOrderPageQueryModel(',
+            'finish_inbound',
+            'refreshed_conversation_ids',
+            'has_active_orders=bool(active_order_ids)',
+        ]:
+            self.assertNotIn(marker, conversation_service)
+
     def test_supplier_ai_user_logic_is_owned_by_user_service(self):
         conversation_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_service.py'
