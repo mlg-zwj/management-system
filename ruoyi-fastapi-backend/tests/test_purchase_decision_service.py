@@ -127,23 +127,29 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         candidate_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_candidate_service.py'
         ).read_text(encoding='utf-8')
+        pricing_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_pricing_service.py'
+        ).read_text(encoding='utf-8')
 
         self.assertIn('PurchaseDecisionCandidateService.resolve_group_pricing', decision_service)
+        self.assertIn('PurchaseDecisionPricingService.resolve_group_pricing', candidate_service)
         for marker in [
+            'class PurchaseDecisionPricingService:',
             'async def resolve_group_pricing',
             'should_preview_hardware_supplier_price',
             'should_lookup_steel_price',
-            'PurchaseWorkbenchService._load_active_hardware_price_rows',
+            '_load_active_hardware_price_rows',
             "group_total_amount': round(total_amount, 2)",
         ]:
-            self.assertIn(marker, candidate_service)
+            self.assertIn(marker, pricing_service)
 
         for marker in [
             'should_preview_hardware_supplier_price',
             'should_lookup_steel_price',
-            'PurchaseWorkbenchService._load_active_hardware_price_rows',
+            "group_total_amount': round(total_amount, 2)",
         ]:
             self.assertNotIn(marker, decision_service)
+            self.assertNotIn(marker, candidate_service)
 
     def test_idle_decision_logic_is_owned_by_idle_service(self):
         decision_service = (
