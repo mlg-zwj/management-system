@@ -127,6 +127,31 @@ def test_task_center_shell_does_not_import_business_module_cards_directly() -> N
     assert "@/modules/taskCards/registerDefaultTaskCards" in task_center
 
 
+def test_business_task_cards_use_platform_task_actions() -> None:
+    centralized_action_markers = [
+        "transitionAgentTask(",
+        "transitionWorkflowStep(",
+    ]
+    forbidden_action_markers = [
+        *centralized_action_markers,
+        "appendAgentTaskEvent(",
+        "appendWorkflowEvent(",
+    ]
+    task_actions = (FRONTEND_SRC / "platform" / "tasks" / "actions.ts").read_text(
+        encoding="utf-8"
+    )
+
+    for marker in centralized_action_markers:
+        assert marker in task_actions
+
+    for source_file in (FRONTEND_SRC / "modules").glob("*/taskCards/*"):
+        if source_file.suffix not in {".ts", ".tsx"}:
+            continue
+        content = source_file.read_text(encoding="utf-8")
+        for marker in forbidden_action_markers:
+            assert marker not in content, source_file
+
+
 def test_frontend_platform_layer_does_not_import_business_modules() -> None:
     platform_root = FRONTEND_SRC / "platform"
     forbidden_imports = [
