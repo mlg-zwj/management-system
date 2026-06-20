@@ -361,6 +361,41 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(marker, decision_service)
             self.assertIn(marker, order_service)
 
+    def test_group_snapshot_logic_is_owned_by_group_snapshot_service(self):
+        decision_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_service.py'
+        ).read_text(encoding='utf-8')
+        snapshot_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_group_snapshot_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseDecisionGroupSnapshotService.snapshot_group',
+            'PurchaseDecisionGroupSnapshotService.snapshot_group_details',
+            'PurchaseDecisionGroupSnapshotService.normalize_group_status',
+            'PurchaseDecisionGroupSnapshotService.default_pricing_mode',
+        ]:
+            self.assertIn(marker, decision_service)
+
+        for marker in [
+            'class PurchaseDecisionGroupSnapshotService:',
+            'def snapshot_group',
+            'def snapshot_group_details',
+            'def normalize_group_status',
+            'def existing_order_batch_result',
+            'DEFAULT_FACTORY_RECEIVE_SITE',
+        ]:
+            self.assertIn(marker, snapshot_service)
+
+        for marker in [
+            "snapshot_fields = (",
+            "return f'PO{value[2:]}'",
+            "return 'weight_based'",
+            "return 'detail_sum'",
+        ]:
+            self.assertNotIn(marker, decision_service)
+            self.assertIn(marker, snapshot_service)
+
     def test_decision_confirm_logic_is_owned_by_confirm_service(self):
         decision_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_service.py'
