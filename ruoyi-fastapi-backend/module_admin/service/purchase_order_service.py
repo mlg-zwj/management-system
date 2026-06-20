@@ -43,6 +43,7 @@ from module_admin.entity.vo.purchase_order_vo import (
 from module_admin.service.purchase_order_execution_snapshot_service import PurchaseOrderExecutionSnapshotService
 from module_admin.service.purchase_order_number_service import PurchaseOrderNumberService
 from module_admin.service.purchase_order_prepare_service import PurchaseOrderPrepareService
+from module_admin.service.purchase_order_read_facade_service import PurchaseOrderReadFacadeService
 from module_admin.service.purchase_order_split_preview_service import PurchaseOrderSplitPreviewService
 from module_admin.service.purchase_request_detail_service import PurchaseRequestDetailService
 from module_admin.service.purchase_request_service import PurchaseRequestService
@@ -630,14 +631,12 @@ class PurchaseOrderService:
     async def get_purchase_order_list_services(
         cls, db: AsyncSession, query_object: PurchaseOrderPageQueryModel, is_page: bool = False
     ) -> PageModel | list[PurchaseOrderModel]:
-        purchase_order_list_result = await PurchaseOrderDao.get_purchase_order_list(db, query_object, is_page)
-        if isinstance(purchase_order_list_result, PageModel):
-            purchase_order_list_result.rows = await cls._enrich_order_execution_rows(
-                db, list(purchase_order_list_result.rows or [])
-            )
-        elif isinstance(purchase_order_list_result, list):
-            purchase_order_list_result = await cls._enrich_order_execution_rows(db, purchase_order_list_result)
-        return purchase_order_list_result
+        return await PurchaseOrderReadFacadeService.get_purchase_order_list_services(
+            db,
+            query_object,
+            is_page,
+            order_service=cls,
+        )
 
     @classmethod
     async def add_purchase_order_services(cls, db: AsyncSession, purchase_order: PurchaseOrderModel) -> PurchaseOrder:
@@ -725,15 +724,18 @@ class PurchaseOrderService:
 
     @classmethod
     async def get_purchase_order_detail_services(cls, db: AsyncSession, purchase_order_id: int) -> dict | None:
-        purchase_order = await PurchaseOrderDao.get_purchase_order_by_id(db, purchase_order_id)
-        if purchase_order:
-            detail_list = await PurchaseOrderDetailDao.get_purchase_order_detail_list_by_order_id(db, purchase_order_id)
-            purchase_order['detail_list'] = await cls._fill_detail_inbound_metrics(db, detail_list)
-        return purchase_order
+        return await PurchaseOrderReadFacadeService.get_purchase_order_detail_services(
+            db,
+            purchase_order_id,
+            order_service=cls,
+        )
 
     @classmethod
     async def get_purchase_order_detail_list_services(
         cls, db: AsyncSession, order_id: int
     ) -> list[PurchaseOrderDetailModel]:
-        detail_list = await PurchaseOrderDetailDao.get_purchase_order_detail_list_by_order_id(db, order_id)
-        return await cls._fill_detail_inbound_metrics(db, detail_list)
+        return await PurchaseOrderReadFacadeService.get_purchase_order_detail_list_services(
+            db,
+            order_id,
+            order_service=cls,
+        )

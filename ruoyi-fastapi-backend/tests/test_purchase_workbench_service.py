@@ -76,6 +76,7 @@ pydantic_validation_stub.Xss = _passthrough_validator
 sys.modules['pydantic_validation_decorator'] = pydantic_validation_stub
 
 from module_admin.service.purchase_workbench_service import PurchaseWorkbenchService
+from module_admin.service.purchase_workbench_summary_service import PurchaseWorkbenchSummaryService
 from module_admin.service.purchase_workbench_overview_snapshot_service import PurchaseWorkbenchOverviewSnapshotService
 from module_admin.service.purchase_group_supplier_candidate_service import PurchaseGroupSupplierCandidateService
 
@@ -297,6 +298,20 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         ]:
             self.assertNotIn(marker, workbench_service)
             self.assertIn(marker, summary_service)
+
+    async def test_get_summary_services_delegates_to_summary_service_with_facade(self):
+        db = SimpleNamespace()
+        expected = SimpleNamespace(summary='delegated')
+
+        with patch.object(
+            PurchaseWorkbenchSummaryService,
+            'get_summary_services',
+            AsyncMock(return_value=expected),
+        ) as get_summary:
+            result = await PurchaseWorkbenchService.get_summary_services(db)
+
+        self.assertIs(result, expected)
+        get_summary.assert_awaited_once_with(db, workbench_service=PurchaseWorkbenchService)
 
     def test_workbench_overview_logic_is_owned_by_overview_service(self):
         workbench_service = (

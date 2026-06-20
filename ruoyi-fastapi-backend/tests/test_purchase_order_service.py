@@ -33,6 +33,7 @@ sys.modules['utils.common_util'] = common_util_stub
 from module_admin.entity.vo.purchase_order_detail_vo import PurchaseOrderDetailModel
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderModel, PurchaseOrderSplitRequestModel
 from module_admin.service.purchase_order_execution_metrics_query_service import PurchaseOrderExecutionMetricsQueryService
+from module_admin.service.purchase_order_read_facade_service import PurchaseOrderReadFacadeService
 from module_admin.service.purchase_order_service import PurchaseOrderService
 
 
@@ -195,6 +196,39 @@ class PurchaseOrderServiceTestCase(unittest.TestCase):
             self.assertNotIn(marker, order_service)
             self.assertIn(marker, prepare_service)
 
+    def test_order_read_facade_owns_list_and_detail_queries(self):
+        order_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_service.py'
+        ).read_text(encoding='utf-8')
+        read_facade_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_read_facade_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'class PurchaseOrderReadFacadeService:',
+            'async def get_purchase_order_list_services',
+            'async def get_purchase_order_detail_services',
+            'async def get_purchase_order_detail_list_services',
+            'PurchaseOrderDao.get_purchase_order_list',
+            'PurchaseOrderDao.get_purchase_order_by_id',
+            'PurchaseOrderDetailDao.get_purchase_order_detail_list_by_order_id',
+        ]:
+            self.assertIn(marker, read_facade_service)
+
+        for marker in [
+            'PurchaseOrderReadFacadeService.get_purchase_order_list_services',
+            'PurchaseOrderReadFacadeService.get_purchase_order_detail_services',
+            'PurchaseOrderReadFacadeService.get_purchase_order_detail_list_services',
+        ]:
+            self.assertIn(marker, order_service)
+
+        for marker in [
+            'PurchaseOrderDao.get_purchase_order_list',
+            "purchase_order['detail_list']",
+        ]:
+            self.assertNotIn(marker, order_service)
+            self.assertIn(marker, read_facade_service)
+
     def test_build_purchase_order_groups_supports_auto_and_no_split_modes(self):
         candidates = [
             {
@@ -332,6 +366,22 @@ class PurchaseOrderServiceTestCase(unittest.TestCase):
 
 
 class PurchaseOrderServiceAsyncTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_main_facade_delegates_order_list_to_read_facade_with_stable_order_service(self):
+        db = SimpleNamespace()
+        query = SimpleNamespace()
+
+        with patch.object(
+            PurchaseOrderReadFacadeService,
+            'get_purchase_order_list_services',
+            AsyncMock(return_value=['ok']),
+        ) as get_order_list:
+            result = await PurchaseOrderService.get_purchase_order_list_services(db, query, is_page=True)
+
+        self.assertEqual(result, ['ok'])
+        get_order_list.assert_awaited_once()
+        self.assertEqual(get_order_list.await_args.args, (db, query, True))
+        self.assertIs(get_order_list.await_args.kwargs['order_service'], PurchaseOrderService)
+
     async def test_order_execution_metrics_query_returns_empty_without_querying_for_empty_ids(self):
         db = SimpleNamespace(execute=AsyncMock())
 
