@@ -16,6 +16,9 @@ from backend.app.modules.procurement.adapters.role_queue import (
 from backend.app.modules.procurement.handlers.role_queue_summary import (
     build_role_queue_summary,
 )
+from backend.app.modules.role_queue import (
+    register_default_role_queue_providers as default_role_queue_providers,
+)
 from backend.app.platform.tasks.role_queue import (
     RoleQueueTaskItem,
     role_queue_item_from_agent_task,
@@ -257,6 +260,28 @@ def test_role_queue_registry_merges_providers_and_skips_failed_provider() -> Non
 
     assert summary.pending_count == 1
     assert summary.items[0].title == "采购审批：PR-1"
+
+
+def test_default_role_queue_registration_skips_failed_registrar(monkeypatch: Any) -> None:
+    calls: list[str] = []
+
+    def failed_registrar() -> None:
+        calls.append("failed")
+        raise RuntimeError("registration failed")
+
+    def working_registrar() -> None:
+        calls.append("working")
+
+    monkeypatch.setattr(default_role_queue_providers, "_registered", False)
+    monkeypatch.setattr(
+        default_role_queue_providers,
+        "DEFAULT_ROLE_QUEUE_REGISTRARS",
+        (failed_registrar, working_registrar),
+    )
+
+    default_role_queue_providers.ensure_default_role_queue_providers_registered()
+
+    assert calls == ["failed", "working"]
 
 
 def test_session_role_queue_dedupes_legacy_task_and_agent_task() -> None:

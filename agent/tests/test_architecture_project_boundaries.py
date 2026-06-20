@@ -357,6 +357,7 @@ def test_backend_role_queue_entrypoint_uses_provider_registry() -> None:
         "后端 role queue provider 样板",
         "RoleQueueLoadContext.dependency()",
         "supports_role` 或 `load` 失败",
+        "单个 provider 注册失败",
         "register_default_role_queue_providers.py",
         "session_role_queue.py",
     ):
@@ -965,6 +966,8 @@ def test_sessions_router_delegates_role_queue_entry_to_domain_handler() -> None:
     assert "RoleQueueLoadContext(" in handler
     assert "register_approval_role_queue_provider" in default_registry
     assert "register_procurement_role_queue_provider" in default_registry
+    assert "DEFAULT_ROLE_QUEUE_REGISTRARS" in default_registry
+    assert "role_queue_provider_registration_failed" in default_registry
     assert "class RoleQueueRegistry" in platform_registry
     assert "dependencies: Mapping[str, Any]" in platform_registry
     for marker in (
