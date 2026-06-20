@@ -115,6 +115,44 @@ def test_procurement_trace_card_marks_loaded_traces_read() -> None:
     assert "`/api/procurement/traces/read" in api
 
 
+def test_session_conversation_uses_session_card_registry_for_procurement_trace() -> None:
+    conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8",
+    )
+    registry = (FRONTEND_ROOT / "platform" / "sessionCards" / "registry.ts").read_text(
+        encoding="utf-8",
+    )
+    region = (
+        FRONTEND_ROOT / "platform" / "sessionCards" / "SessionCardsRegion.tsx"
+    ).read_text(encoding="utf-8")
+    defaults = (
+        FRONTEND_ROOT / "modules" / "sessionCards" / "registerDefaultSessionCards.ts"
+    ).read_text(encoding="utf-8")
+    procurement = (
+        FRONTEND_ROOT
+        / "modules"
+        / "procurement"
+        / "trace"
+        / "registerProcurementTraceSessionCard.tsx"
+    ).read_text(encoding="utf-8")
+
+    assert "@/platform/sessionCards/SessionCardsRegion" in conversation
+    assert "@/modules/sessionCards/registerDefaultSessionCards" in conversation
+    assert "ensureDefaultSessionCardsRegistered();" in conversation
+    assert "<SessionCardsRegion" in conversation
+    assert "@/modules/procurement/trace/ProcurementTraceCard" not in conversation
+    assert "@/modules/procurement/trace/access" not in conversation
+    assert "isProcurementTraceRole(effectiveRoleResidentKey)" not in conversation
+    assert "class SessionCardRegistry" in registry
+    assert "listSupported(context: SessionCardContext)" in registry
+    assert "entry.supports?.(context) ?? true" in registry
+    assert "const Card = entry.renderer" in region
+    assert "registerProcurementTraceSessionCard" in defaults
+    assert 'id: "procurement_trace"' in procurement
+    assert "supports: ({ roleKey }) => isProcurementTraceRole(roleKey)" in procurement
+    assert "<ProcurementTraceCard enabled roleKey={roleKey} />" in procurement
+
+
 def test_session_conversation_uses_shared_role_profile_capabilities() -> None:
     conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8",

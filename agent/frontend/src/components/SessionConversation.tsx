@@ -88,10 +88,9 @@ import {
   submitSupplierOrderExceptionReport,
 } from "@/modules/procurement/exceptionReport/procurementExceptionReportActions";
 import { ProcurementReceiveSiteConversationPanel } from "@/modules/procurement/receiveSite/ProcurementReceiveSiteConversationPanel";
-import { isProcurementTraceRole } from "@/modules/procurement/trace/access";
-import { ProcurementTraceCard } from "@/modules/procurement/trace/ProcurementTraceCard";
 import { procurementConversationInteractionRequest } from "@/modules/procurement/conversationInteractionActions";
 import { usePurchaseWorkbenchConversationBridge } from "@/modules/procurement/workbench/usePurchaseWorkbenchConversationBridge";
+import { ensureDefaultSessionCardsRegistered } from "@/modules/sessionCards/registerDefaultSessionCards";
 import { SupplierInquiryResponsePanel } from "@/modules/supplier/SupplierInquiryResponsePanel";
 import { useSupplierInquiryResponse } from "@/modules/supplier/useSupplierInquiryResponse";
 import {
@@ -155,6 +154,7 @@ import { SessionConversationTimeline } from "@/components/SessionConversationTim
 import { useSessionConversationRoleState } from "@/components/useSessionConversationRoleState";
 import { useSessionConversationTimelineState } from "@/components/useSessionConversationTimelineState";
 import type { ChatMessage, WorkflowToast } from "@/components/sessionConversationTypes";
+import { SessionCardsRegion } from "@/platform/sessionCards/SessionCardsRegion";
 import {
   designUploadActionLabel,
   designUploadSheetTypeForFile,
@@ -192,6 +192,8 @@ import {
   isSchedulingConversationRole,
 } from "@/lib/roleProfiles";
 import { useSessionStore, type PendingSessionLaunch } from "@/stores/session";
+
+ensureDefaultSessionCardsRegistered();
 
 export function SessionConversation({
   sessionId,
@@ -309,7 +311,6 @@ export function SessionConversation({
     capability,
     approvalProfile,
   );
-  const canShowProcurementTrace = isProcurementTraceRole(effectiveRoleResidentKey);
   const procurementExceptionReportEnabled =
     !outsourceConversationEnabled &&
     !schedulingInlineToolsEnabled &&
@@ -1552,9 +1553,9 @@ export function SessionConversation({
           showFeatureLabels={showRoleFeatureLabels}
           workbench={roleWorkbench}
         />
-        <ProcurementTraceCard
-          enabled={canShowProcurementTrace}
+        <SessionCardsRegion
           roleKey={effectiveRoleResidentKey}
+          sessionId={sessionId}
         />
         <PurchaseWorkbenchSurface
           busy={workflowSubmitting}
