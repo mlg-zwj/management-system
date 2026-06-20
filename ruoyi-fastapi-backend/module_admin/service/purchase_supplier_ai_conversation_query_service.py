@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -259,6 +260,17 @@ class PurchaseSupplierAiConversationQueryService:
             if hasattr(payload, key):
                 return getattr(payload, key)
         return None
+
+    @classmethod
+    def number(cls, value: Any, *, default: float) -> float:
+        if value is None:
+            return default
+        if isinstance(value, Decimal):
+            return float(value)
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return default
 
     @classmethod
     def parse_datetime(cls, value: Any) -> datetime | None:

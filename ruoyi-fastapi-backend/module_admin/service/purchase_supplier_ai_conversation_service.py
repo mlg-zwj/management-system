@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
-from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import or_, select, update
@@ -945,14 +944,7 @@ class PurchaseSupplierAiConversationService:
 
     @classmethod
     def _number(cls, value: Any, *, default: float) -> float:
-        if value is None:
-            return default
-        if isinstance(value, Decimal):
-            return float(value)
-        try:
-            return float(value)
-        except (TypeError, ValueError):
-            return default
+        return PurchaseSupplierAiConversationQueryService.number(value, default=default)
 
     @classmethod
     def _parse_datetime(cls, value: Any) -> datetime | None:

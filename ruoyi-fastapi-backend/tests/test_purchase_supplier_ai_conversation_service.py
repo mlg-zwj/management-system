@@ -125,6 +125,9 @@ class PurchaseSupplierAiConversationServiceTestCase(unittest.IsolatedAsyncioTest
             'async def detail_services',
             'async def refresh_external_model',
             'def map_external_order',
+            'def value',
+            'def number',
+            'def parse_datetime',
             'refreshed_models',
             '采购 AI 决策接单状态同步失败',
             'created_at=service._parse_datetime',
@@ -136,8 +139,11 @@ class PurchaseSupplierAiConversationServiceTestCase(unittest.IsolatedAsyncioTest
             '采购 AI 决策接单状态同步失败',
             'created_at=cls._parse_datetime',
             'rows = await ProcurementAiAdapter.list_orders',
+            'if isinstance(value, Decimal):',
         ]:
             self.assertNotIn(marker, conversation_service)
+
+        self.assertIn('PurchaseSupplierAiConversationQueryService.number(value, default=default)', conversation_service)
 
     def test_active_supplier_order_sync_logic_is_owned_by_active_sync_service(self):
         conversation_service = (
