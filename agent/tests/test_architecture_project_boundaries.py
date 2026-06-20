@@ -80,6 +80,7 @@ def test_developer_docs_are_indexed_and_cover_current_targets() -> None:
         "新增 `ProcurementEventType`",
         "source id 常量",
         "session card `id`",
+        "registry 会归一 source id",
     ):
         assert marker in task_workflow_template
     assert "modules/procurement/dependencies.py" in migration_plan

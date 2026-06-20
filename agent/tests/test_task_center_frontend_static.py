@@ -142,6 +142,8 @@ def test_app_sidebar_uses_role_attention_registry_for_attention_dot() -> None:
         "class RoleAttentionRegistry",
         "Promise.allSettled",
         "export function loadRoleAttentionSummary(",
+        "normalizeRoleAttentionSourceId(source.id, provider.id)",
+        "Role attention provider already registered",
     ):
         assert marker in registry
     assert "registerRoleQueueAttentionProvider" in defaults

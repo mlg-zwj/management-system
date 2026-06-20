@@ -13,6 +13,13 @@ function normalizeRoleKey(roleKey: string | null | undefined): string {
   return String(roleKey || "").trim().toLowerCase();
 }
 
+function normalizeRoleAttentionSourceId(
+  sourceId: string | null | undefined,
+  fallback = "",
+): string {
+  return String(sourceId || fallback).trim().toLowerCase();
+}
+
 function normalizePendingCount(value: number | null | undefined): number {
   return Number.isFinite(value) ? Math.max(Number(value), 0) : 0;
 }
@@ -21,7 +28,7 @@ export class RoleAttentionRegistry {
   private readonly providers = new Map<string, RoleAttentionProvider>();
 
   register(provider: RoleAttentionProvider, options: RoleAttentionRegistryOptions = {}): () => boolean {
-    const providerId = normalizeRoleKey(provider.id);
+    const providerId = normalizeRoleAttentionSourceId(provider.id);
     if (!providerId) {
       throw new Error("Role attention provider id is required.");
     }
@@ -36,7 +43,7 @@ export class RoleAttentionRegistry {
   }
 
   unregister(providerId: string): boolean {
-    return this.providers.delete(normalizeRoleKey(providerId));
+    return this.providers.delete(normalizeRoleAttentionSourceId(providerId));
   }
 
   list(): RoleAttentionProvider[] {
@@ -49,11 +56,17 @@ export class RoleAttentionRegistry {
       return roleAttentionSummary(roleKey, []);
     }
     const providers = this.list().filter((provider) => provider.supportsRole?.(roleKey) !== false);
-    const results = await Promise.allSettled(providers.map((provider) => provider.load({ roleKey })));
+    const results = await Promise.allSettled(
+      providers.map(async (provider) => {
+        const source = await provider.load({ roleKey });
+        return source ? { provider, source } : null;
+      }),
+    );
     const sources = results
       .flatMap((result) => (result.status === "fulfilled" && result.value ? [result.value] : []))
-      .map((source) => ({
+      .map(({ provider, source }) => ({
         ...source,
+        id: normalizeRoleAttentionSourceId(source.id, provider.id),
         pendingCount: normalizePendingCount(source.pendingCount),
       }))
       .filter((source) => source.pendingCount > 0);
