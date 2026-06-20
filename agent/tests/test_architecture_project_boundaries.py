@@ -401,6 +401,8 @@ def test_session_conversation_timeline_uses_domain_renderer_registry() -> None:
     for marker in (
         "ensureDefaultSessionTimelineRenderersRegistered();",
         "sessionTimelineRendererRegistry.render({",
+        "class TimelineItemErrorBoundary",
+        "getDerivedStateFromError",
         "renderMessage",
         "renderAssistantBubble",
     ):

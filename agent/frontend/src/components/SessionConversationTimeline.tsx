@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { Component, type ReactNode } from "react";
 import { Bot, UserRound } from "lucide-react";
 import {
   AiRichMessage,
@@ -34,6 +34,39 @@ type SessionTimelineItem =
   | SupplierMessageTimelineItem<ChatMessage>
   | SupplierOrderConversationTimelineItem
   | BuyerQuoteConversationTimelineItem;
+
+type TimelineItemErrorBoundaryProps = {
+  children: ReactNode;
+  fallback: ReactNode;
+  itemKey: string;
+};
+
+type TimelineItemErrorBoundaryState = {
+  hasError: boolean;
+  itemKey: string;
+};
+
+class TimelineItemErrorBoundary extends Component<
+  TimelineItemErrorBoundaryProps,
+  TimelineItemErrorBoundaryState
+> {
+  state: TimelineItemErrorBoundaryState = { hasError: false, itemKey: this.props.itemKey };
+
+  static getDerivedStateFromError(): Partial<TimelineItemErrorBoundaryState> {
+    return { hasError: true };
+  }
+
+  static getDerivedStateFromProps(
+    props: TimelineItemErrorBoundaryProps,
+    state: TimelineItemErrorBoundaryState,
+  ): Partial<TimelineItemErrorBoundaryState> | null {
+    return props.itemKey === state.itemKey ? null : { hasError: false, itemKey: props.itemKey };
+  }
+
+  render() {
+    return this.state.hasError ? this.props.fallback : this.props.children;
+  }
+}
 
 ensureDefaultSessionTimelineRenderersRegistered();
 
@@ -136,10 +169,20 @@ export function SessionConversationTimeline({
           renderAssistantBubble,
           renderMessage,
         });
-        return rendered ?? (item.kind === "message" ? renderMessage(item) : null);
+        const itemKey = timelineItemKey(item);
+        const fallback = item.kind === "message" ? renderMessage(item) : null;
+        return (
+          <TimelineItemErrorBoundary fallback={fallback} itemKey={itemKey} key={itemKey}>
+            {rendered ?? fallback}
+          </TimelineItemErrorBoundary>
+        );
       })}
     </>
   );
+}
+
+function timelineItemKey(item: SessionTimelineItem): string {
+  return item.key;
 }
 
 function renderSessionConversationMessage(
