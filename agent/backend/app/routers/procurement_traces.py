@@ -13,7 +13,10 @@ from backend.app.dependencies import (
     get_current_erp_user_optional,
     get_procurement_trace_service,
 )
-from backend.app.modules.procurement.tracing.schemas import ProcurementTraceRead
+from backend.app.modules.procurement.tracing.schemas import (
+    ProcurementTraceRead,
+    ProcurementTraceSummaryRead,
+)
 from backend.app.modules.procurement.tracing.service import (
     ProcurementTraceAccessContext,
     ProcurementTraceService,
@@ -21,6 +24,17 @@ from backend.app.modules.procurement.tracing.service import (
 from backend.app.platform.tasks.access import task_access_context
 
 router = APIRouter(prefix="/api/procurement/traces", tags=["procurement-traces"])
+
+
+@router.get("/summary", response_model=ProcurementTraceSummaryRead)
+async def procurement_trace_summary(
+    service: Annotated[ProcurementTraceService, Depends(get_procurement_trace_service)],
+    current_user: Annotated[AuthUser | None, Depends(get_current_auth_user_optional)],
+    erp_user: Annotated[ErpUserContext | None, Depends(get_current_erp_user_optional)],
+    role_key: str | None = None,
+) -> ProcurementTraceSummaryRead:
+    access = _trace_access_context(current_user=current_user, erp_user=erp_user)
+    return await service.trace_summary(access=access, role_key=role_key)
 
 
 @router.get("", response_model=list[ProcurementTraceRead])

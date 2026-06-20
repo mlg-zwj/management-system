@@ -755,6 +755,12 @@ export type ProcurementTrace = {
   events: ProcurementTraceEvent[];
 };
 
+export type ProcurementTraceSummary = {
+  trace_count: number;
+  unread_count: number;
+  latest_occurred_at: string | null;
+};
+
 export type ProcurementTraceListOptions = {
   q?: string | null;
   role_key?: string | null;
@@ -2916,6 +2922,14 @@ function procurementTraceQuery(options: ProcurementTraceListOptions = {}): strin
 
 export async function listProcurementTraces(options: ProcurementTraceListOptions = {}): Promise<ProcurementTrace[]> {
   return requestJson<ProcurementTrace[]>(`/api/procurement/traces${procurementTraceQuery(options)}`, {
+    method: "GET",
+  });
+}
+
+export async function getProcurementTraceSummary(
+  options: Pick<ProcurementTraceListOptions, "role_key"> = {},
+): Promise<ProcurementTraceSummary> {
+  return requestJson<ProcurementTraceSummary>(`/api/procurement/traces/summary${procurementTraceQuery(options)}`, {
     method: "GET",
   });
 }

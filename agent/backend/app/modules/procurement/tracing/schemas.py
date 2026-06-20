@@ -73,3 +73,11 @@ class ProcurementTraceRead(BaseModel):
     unread_count: int
     identifiers: dict[str, str | None]
     events: list[ProcurementTraceEventRead]
+
+
+class ProcurementTraceSummaryRead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    trace_count: int
+    unread_count: int
+    latest_occurred_at: datetime | None = None

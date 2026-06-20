@@ -15,6 +15,7 @@ from backend.app.modules.procurement.tracing.service import (
     ProcurementTraceAccessContext,
     ProcurementTraceService,
     event_to_read,
+    trace_summary_to_read,
     trace_to_read,
 )
 
@@ -117,6 +118,28 @@ def test_supplier_trace_access_sees_only_public_payload_fields() -> None:
         "orderNo": "PO20260620004",
         "nextAction": "供应商生产或备货",
     }
+
+
+def test_trace_summary_counts_distinct_traces_and_role_unread_events() -> None:
+    access = ProcurementTraceAccessContext(allowed_role_keys=("design_user",))
+    first = _trace_row(
+        payload={"requestNo": "PR20260620005"},
+        unread_roles=["design_user", "purchase_user"],
+    )
+    second = _trace_row(
+        payload={"requestNo": "PR20260620005"},
+        unread_roles=["purchase_user"],
+    )
+    third = _trace_row(
+        payload={"requestNo": "PR20260620006"},
+        unread_roles=["design_user"],
+    )
+
+    summary = trace_summary_to_read([first, second, third], access=access)
+
+    assert summary.trace_count == 2
+    assert summary.unread_count == 2
+    assert summary.latest_occurred_at == NOW
 
 
 def _trace_row(

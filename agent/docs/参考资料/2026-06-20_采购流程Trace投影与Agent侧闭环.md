@@ -6,6 +6,8 @@
 
 设计、采购、供应商、仓库等角色共用一条 `procurement_trace_events` 流程追踪投影，通过 `correlation_id`、`requestNo`、`orderNo`、`partNo`、`moldNo`、`designOrderId` 关联。
 
+当前阶段重点是 Agent 底层设施稳定，不是继续细拆采购/设计内部工作。采购与设计默认作为同一个 `modules/procurement` 维护边界，由同一负责人维护；后续不同 workflow 有专人维护时，再按真实职责拆出更细 owner。
+
 ## 角色可见边界
 
 - 设计角色只看流程状态、责任角色、当前阻塞点和下一步动作。
@@ -49,6 +51,7 @@ ERP 回写失败 / 待重试
 - Trace 服务：`agent/backend/app/modules/procurement/tracing/service.py`
 - 事件投影：`agent/backend/app/modules/procurement/handlers/trace_projection.py`
 - API：`GET /api/procurement/traces`
+- 小蓝点轻量汇总 API：`GET /api/procurement/traces/summary`
 - 前端卡片：`agent/frontend/src/modules/procurement/trace/ProcurementTraceCard.tsx`
 
 ## 后续开发模板
@@ -61,6 +64,8 @@ ERP 回写失败 / 待重试
 4. 根据角色设置 `visible_roles` 和 `unread_roles`。
 5. 给投影映射和角色过滤补最小单元测试。
 6. 前端只消费 trace API，不再从大组件里拼采购内部状态。
+
+如果只是为了小蓝点或侧边栏预加载，优先读 `/api/procurement/traces/summary`，不要拉完整 trace 列表。
 
 ## 验收口径
 

@@ -17,6 +17,7 @@ from backend.app.modules.procurement.tracing.schemas import (
     ProcurementTraceEventCreate,
     ProcurementTraceEventRead,
     ProcurementTraceRead,
+    ProcurementTraceSummaryRead,
 )
 
 UTC = timezone.utc
@@ -120,6 +121,29 @@ class ProcurementTraceService:
         )
         return traces[: max(min(limit, 200), 1)]
 
+    async def trace_summary(
+        self,
+        *,
+        access: ProcurementTraceAccessContext,
+        role_key: str | None = None,
+        limit: int = 1000,
+    ) -> ProcurementTraceSummaryRead:
+        stmt: Select[tuple[ProcurementTraceEvent]] = select(ProcurementTraceEvent).where(
+            self._visibility_clause(access)
+        )
+        normalized_role = _normalize_role_key(role_key) if role_key else None
+        if normalized_role and not access.is_admin:
+            stmt = stmt.where(ProcurementTraceEvent.visible_roles.contains([normalized_role]))
+        stmt = stmt.order_by(
+            ProcurementTraceEvent.occurred_at.desc(),
+            ProcurementTraceEvent.created_at.desc(),
+        ).limit(max(min(limit, 5000), 50))
+
+        async with self._session_factory() as session:
+            result = await session.execute(stmt)
+            rows = [row for row in result.scalars().all() if self.can_view(row, access)]
+        return trace_summary_to_read(rows, access=access)
+
     def can_view(self, row: ProcurementTraceEvent, access: ProcurementTraceAccessContext) -> bool:
         if access.is_admin:
             return True
@@ -203,6 +227,31 @@ def trace_to_read(
             "designOrderId": current.design_order_id,
         },
         events=[event_to_read(event, access=access) for event in ordered],
+    )
+
+
+def trace_summary_to_read(
+    events: list[ProcurementTraceEvent],
+    *,
+    access: ProcurementTraceAccessContext,
+) -> ProcurementTraceSummaryRead:
+    actor_roles = set(access.role_keys)
+    if access.is_supplier:
+        actor_roles.add("supplier")
+    trace_keys: set[str] = set()
+    unread_count = 0
+    latest_occurred_at: datetime | None = None
+    for event in events:
+        trace_keys.add(event.trace_key)
+        if latest_occurred_at is None or event.occurred_at > latest_occurred_at:
+            latest_occurred_at = event.occurred_at
+        unread = {_normalize_role_key(item) for item in _list_str(event.unread_roles)}
+        if access.is_admin or unread.intersection(actor_roles):
+            unread_count += 1
+    return ProcurementTraceSummaryRead(
+        trace_count=len(trace_keys),
+        unread_count=unread_count,
+        latest_occurred_at=latest_occurred_at,
     )
 
 

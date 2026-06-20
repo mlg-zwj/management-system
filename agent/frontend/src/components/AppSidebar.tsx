@@ -30,7 +30,7 @@ import {
   ApiError,
   deleteSession as deleteBackendSession,
   getRoleQueueSummary,
-  listProcurementTraces,
+  getProcurementTraceSummary,
   listSidebarSessionSummaries,
 } from "@/lib/api";
 import { withEmbeddedErpParams } from "@/lib/auth";
@@ -377,13 +377,12 @@ export function AppSidebar() {
     }
 
     let cancelled = false;
-    listProcurementTraces({ role_key: roleResidentKey, limit: 20 })
-      .then((traces) => {
+    getProcurementTraceSummary({ role_key: roleResidentKey })
+      .then((summary) => {
         if (cancelled) {
           return;
         }
-        const unread = traces.reduce((sum, trace) => sum + Math.max(trace.unread_count || 0, 0), 0);
-        setProcurementTraceUnreadCount(unread);
+        setProcurementTraceUnreadCount(Math.max(summary.unread_count || 0, 0));
       })
       .catch(() => {
         if (!cancelled) {
