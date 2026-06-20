@@ -17,6 +17,9 @@ def test_task_center_page_uses_unified_task_queue() -> None:
     assert "taskCardRegistry" in component
     assert "ensureDefaultTaskCardsRegistered" in component
     assert "GenericAgentTaskCard" in component
+    assert "class TaskCardErrorBoundary" in component
+    assert "getDerivedStateFromError" in component
+    assert "<TaskCardErrorBoundary task={task} onRefresh={onRefresh}>" in component
     assert (
         "const { tasks, status, loading, emptyState, errorState, refresh } = useTaskQueue"
         in component

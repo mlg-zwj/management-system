@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertCircle, CheckCircle2, Clock3, ListChecks, RefreshCw } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { Component, useCallback, useMemo, useState, type ReactNode } from "react";
 
 import type { AgentTask, AgentTaskStatus } from "@/lib/api";
 import { ensureDefaultTaskCardsRegistered } from "@/modules/taskCards/registerDefaultTaskCards";
@@ -26,6 +26,42 @@ const STATUS_FILTERS: Array<{ key: StatusFilter; label: string }> = [
 
 const ACTIVE_STATUSES = new Set<AgentTaskStatus>(["pending", "in_progress", "waiting_external"]);
 
+type TaskCardErrorBoundaryProps = {
+  task: AgentTask;
+  onRefresh: () => void | Promise<void>;
+  children: ReactNode;
+};
+
+type TaskCardErrorBoundaryState = {
+  hasError: boolean;
+  taskId: string;
+};
+
+class TaskCardErrorBoundary extends Component<
+  TaskCardErrorBoundaryProps,
+  TaskCardErrorBoundaryState
+> {
+  state: TaskCardErrorBoundaryState = { hasError: false, taskId: this.props.task.id };
+
+  static getDerivedStateFromError(): Partial<TaskCardErrorBoundaryState> {
+    return { hasError: true };
+  }
+
+  static getDerivedStateFromProps(
+    props: TaskCardErrorBoundaryProps,
+    state: TaskCardErrorBoundaryState,
+  ): Partial<TaskCardErrorBoundaryState> | null {
+    return props.task.id === state.taskId ? null : { hasError: false, taskId: props.task.id };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return <GenericAgentTaskCard task={this.props.task} onRefresh={this.props.onRefresh} />;
+    }
+    return this.props.children;
+  }
+}
+
 function TaskCenterCard({
   task,
   onRefresh,
@@ -36,7 +72,11 @@ function TaskCenterCard({
   const RegisteredRenderer = taskCardRegistry.getRenderer(task);
 
   if (RegisteredRenderer) {
-    return <RegisteredRenderer task={task} onRefresh={onRefresh} />;
+    return (
+      <TaskCardErrorBoundary task={task} onRefresh={onRefresh}>
+        <RegisteredRenderer task={task} onRefresh={onRefresh} />
+      </TaskCardErrorBoundary>
+    );
   }
 
   return <GenericAgentTaskCard task={task} onRefresh={onRefresh} />;
