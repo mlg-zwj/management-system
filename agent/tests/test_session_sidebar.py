@@ -4,13 +4,20 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import uuid4
 
+from backend.app.modules.sidebar_visibility import (
+    ensure_default_sidebar_visibility_extensions_registered,
+)
 from backend.app.platform.sessions.sidebar import (
+    sidebar_conversation_kind,
     sidebar_session_visible_for_role,
+    sidebar_state_visible_for_role,
     sidebar_summary_payload,
 )
 
 
 UTC = timezone.utc
+
+ensure_default_sidebar_visibility_extensions_registered()
 
 
 def _snapshot(
@@ -74,3 +81,30 @@ def test_sidebar_visibility_normalizes_purchase_role_aliases() -> None:
     assert sidebar_session_visible_for_role(snapshot, "purchase_user")
     assert sidebar_session_visible_for_role(snapshot, "purchase_staff")
     assert sidebar_summary_payload(snapshot)["hasUnread"] is True
+
+
+def test_sidebar_visibility_skips_failed_extensions() -> None:
+    def failed_extension(_state: dict[str, object], _role_key: str) -> bool:
+        raise RuntimeError("extension failed")
+
+    def visible_extension(_state: dict[str, object], _role_key: str) -> bool:
+        return True
+
+    assert sidebar_state_visible_for_role(
+        {"sessionKind": "external"},
+        "purchase_user",
+        extensions=(failed_extension, visible_extension),
+    )
+
+
+def test_sidebar_conversation_kind_skips_failed_resolver() -> None:
+    from backend.app.platform.sessions import sidebar
+
+    def failed_resolver(_state: dict[str, object]) -> str | None:
+        raise RuntimeError("resolver failed")
+
+    unregister = sidebar.register_sidebar_conversation_kind_resolver(failed_resolver)
+    try:
+        assert sidebar_conversation_kind({"sessionKind": "external"}) == "chat"
+    finally:
+        unregister()

@@ -81,6 +81,7 @@ def test_developer_docs_are_indexed_and_cover_current_targets() -> None:
         "source id 常量",
         "session card `id`",
         "registry 会归一 source id",
+        "sidebar visibility 扩展",
     ):
         assert marker in task_workflow_template
     assert "modules/procurement/dependencies.py" in migration_plan
@@ -903,6 +904,7 @@ def test_sessions_router_delegates_sidebar_projection_to_platform_module() -> No
         "def list_sidebar_conversation_kind_resolvers(",
         "def register_sidebar_session_visibility_extension(",
         "def list_sidebar_session_visibility_extensions(",
+        "单个业务扩展失败不应阻断侧边栏",
     ):
         assert marker in sidebar, marker
     for marker in (

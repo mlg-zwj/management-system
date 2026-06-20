@@ -70,7 +70,9 @@ def test_app_sidebar_uses_session_visibility_extensions_for_supplier_order() -> 
     assert "registerSidebarSessionVisibilityExtension(" in platform_visibility
     assert "listSidebarSessionVisibilityExtensions(" in platform_visibility
     assert "export function isSidebarSessionVisibleForRole(" in platform_visibility
-    assert "extensions.some((extension) => extension(session, currentRole))" in platform_visibility
+    assert "for (const extension of extensions)" in platform_visibility
+    assert "extension(session, currentRole)" in platform_visibility
+    assert "catch {" in platform_visibility
     assert "isPurchaseWorkbenchRole" not in platform_visibility
     assert "registerProcurementSidebarSessionVisibility" in defaults
     assert "@/modules/procurement/workbench/access" in procurement_visibility

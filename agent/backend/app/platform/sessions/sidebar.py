@@ -19,7 +19,10 @@ def sidebar_conversation_kind(state: Mapping[str, Any]) -> str:
     if session_kind.endswith("_resident"):
         return "todo"
     for resolver in list_sidebar_conversation_kind_resolvers():
-        kind = resolver(state)
+        try:
+            kind = resolver(state)
+        except Exception:  # noqa: BLE001 - 单个业务 resolver 失败不应阻断侧边栏。
+            continue
         if kind:
             return kind
     return "chat"
@@ -43,9 +46,7 @@ def sidebar_summary_payload(snapshot: Any) -> dict[str, Any]:
     }
 
 
-def register_sidebar_session_visibility_extension(
-    extension: SidebarSessionVisibilityExtension,
-) -> Callable[[], bool]:
+def register_sidebar_session_visibility_extension(extension: SidebarSessionVisibilityExtension) -> Callable[[], bool]:
     _sidebar_session_visibility_extensions.add(extension)
 
     def unregister() -> bool:
@@ -57,9 +58,7 @@ def register_sidebar_session_visibility_extension(
     return unregister
 
 
-def register_sidebar_conversation_kind_resolver(
-    resolver: SidebarConversationKindResolver,
-) -> Callable[[], bool]:
+def register_sidebar_conversation_kind_resolver(resolver: SidebarConversationKindResolver) -> Callable[[], bool]:
     _sidebar_conversation_kind_resolvers.add(resolver)
 
     def unregister() -> bool:
@@ -84,11 +83,7 @@ def sidebar_session_visible_for_role(snapshot: Any, role_key: str) -> bool:
     return sidebar_state_visible_for_role(state, role_key)
 
 
-def sidebar_state_visible_for_role(
-    state: Mapping[str, Any],
-    role_key: str,
-    extensions: tuple[SidebarSessionVisibilityExtension, ...] | None = None,
-) -> bool:
+def sidebar_state_visible_for_role(state: Mapping[str, Any], role_key: str, extensions: tuple[SidebarSessionVisibilityExtension, ...] | None = None) -> bool:
     session_kind = str(state.get("sessionKind") or "")
     session_role = sidebar_role_key(state)
     normalized_role = _normalize_role_key(role_key)
@@ -99,7 +94,13 @@ def sidebar_state_visible_for_role(
     elif normalized_session_role == normalized_role or session_kind == f"{normalized_role}_resident":
         return True
     active_extensions = extensions if extensions is not None else list_sidebar_session_visibility_extensions()
-    return any(extension(state, normalized_role) for extension in active_extensions)
+    for extension in active_extensions:
+        try:
+            if extension(state, normalized_role):
+                return True
+        except Exception:  # noqa: BLE001 - 单个业务扩展失败不应阻断侧边栏。
+            continue
+    return False
 
 
 def _first_non_empty_str(source: Mapping[str, Any], *keys: str) -> str | None:

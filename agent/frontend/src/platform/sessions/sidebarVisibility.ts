@@ -55,5 +55,14 @@ export function isSidebarSessionVisibleForRole(
   if (sessionRole === currentRole) {
     return true;
   }
-  return extensions.some((extension) => extension(session, currentRole));
+  for (const extension of extensions) {
+    try {
+      if (extension(session, currentRole)) {
+        return true;
+      }
+    } catch {
+      // 单个业务扩展失败不应阻断侧边栏基础可见性。
+    }
+  }
+  return false;
 }
