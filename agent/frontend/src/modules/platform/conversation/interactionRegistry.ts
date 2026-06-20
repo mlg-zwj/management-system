@@ -82,7 +82,11 @@ export class ConversationInteractionRegistry {
   prepareValues(context: ConversationInteractionContext): Record<string, unknown> {
     let values = context.values;
     for (const provider of this.valueProviders.values()) {
-      values = provider({ ...context, values }) ?? values;
+      try {
+        values = provider({ ...context, values }) ?? values;
+      } catch {
+        continue;
+      }
     }
     return values;
   }
@@ -92,8 +96,12 @@ export class ConversationInteractionRegistry {
     deps: ConversationLocalActionDeps,
   ): boolean {
     for (const handler of this.localActionHandlers.values()) {
-      if (handler(context, deps)) {
-        return true;
+      try {
+        if (handler(context, deps)) {
+          return true;
+        }
+      } catch {
+        continue;
       }
     }
     return false;
@@ -101,7 +109,12 @@ export class ConversationInteractionRegistry {
 
   resolveRequest(context: ConversationInteractionRequestContext): Promise<unknown> | null {
     for (const resolver of this.requestResolvers.values()) {
-      const request = resolver(context);
+      let request: Promise<unknown> | null;
+      try {
+        request = resolver(context);
+      } catch {
+        continue;
+      }
       if (request) {
         return request;
       }

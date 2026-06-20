@@ -60,7 +60,12 @@ export class ConversationInputRouteRegistry {
       return null;
     }
     for (const resolver of stageResolvers.values()) {
-      const route = resolver(context);
+      let route: ConversationInputRouteResult | null | undefined;
+      try {
+        route = resolver(context);
+      } catch {
+        continue;
+      }
       if (route) {
         return route;
       }

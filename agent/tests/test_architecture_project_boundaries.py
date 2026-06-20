@@ -83,6 +83,8 @@ def test_developer_docs_are_indexed_and_cover_current_targets() -> None:
         "registry 会归一 source id",
         "sidebar visibility 扩展",
         "timeline renderer 失败",
+        "conversation interaction",
+        "conversation input route resolver",
     ):
         assert marker in task_workflow_template
     assert "modules/procurement/dependencies.py" in migration_plan
@@ -570,6 +572,7 @@ def test_session_conversation_interactions_use_domain_registry() -> None:
         "registerValueProvider(",
         "registerLocalActionHandler(",
         "registerRequestResolver(",
+        "continue;",
     ):
         assert marker in registry
     for marker in (
@@ -628,6 +631,7 @@ def test_session_conversation_input_router_uses_domain_registry() -> None:
         "class ConversationInputRouteRegistry",
         "register(",
         "resolve(",
+        "continue;",
     ):
         assert marker in registry
     for marker in (
