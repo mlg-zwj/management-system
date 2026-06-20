@@ -9,7 +9,7 @@ import {
   markProcurementTracesRead,
   type ProcurementTrace,
 } from "@/lib/api";
-import { notifyRoleAttentionChanged } from "@/platform/roleAttention";
+import { notifyRoleAttentionChangedSafely } from "@/platform/roleAttention";
 
 import { normalizeProcurementTraceRoleKey } from "./access";
 import { PROCUREMENT_TRACE_ATTENTION_SOURCE_ID } from "./sourceIds";
@@ -39,7 +39,7 @@ export function ProcurementTraceCard({
           return;
         }
         setTraces((current) => clearTraceUnreadForRole(current, normalizedRoleKey));
-        notifyRoleAttentionChanged({
+        notifyRoleAttentionChangedSafely({
           roleKey: normalizedRoleKey,
           sourceId: PROCUREMENT_TRACE_ATTENTION_SOURCE_ID,
         });

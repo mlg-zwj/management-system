@@ -31,7 +31,7 @@ def test_task_center_page_uses_unified_task_queue() -> None:
     assert "notifyRoleAttentionChanged" not in component
     assert "waiting_external" in component
     assert "AgentTaskStatus" in component
-    assert "notifyRoleAttentionChanged" in queue_hook
+    assert "notifyRoleAttentionChangedSafely" in queue_hook
     assert 'ROLE_QUEUE_ATTENTION_SOURCE_ID = "role_queue"' in role_attention_source_ids
     assert "ROLE_QUEUE_ATTENTION_SOURCE_ID" in queue_hook
     assert "sourceId: ROLE_QUEUE_ATTENTION_SOURCE_ID" in queue_hook
@@ -172,6 +172,7 @@ def test_app_sidebar_uses_role_attention_registry_for_attention_dot() -> None:
     assert "id: PROCUREMENT_TRACE_ATTENTION_SOURCE_ID" in procurement
     assert "supportsRole: isProcurementTraceRole" in procurement
     assert "notifyRoleAttentionChanged" in events
+    assert "notifyRoleAttentionChangedSafely" in events
     assert "source.label || source.id" in title
     assert "summary.pendingCount" in title
 
@@ -186,7 +187,7 @@ def test_procurement_trace_card_marks_loaded_traces_read() -> None:
     api = (FRONTEND_ROOT / "lib" / "api.ts").read_text(encoding="utf-8")
 
     assert "markProcurementTracesRead({ role_key: normalizedRoleKey })" in card
-    assert "notifyRoleAttentionChanged" in card
+    assert "notifyRoleAttentionChangedSafely" in card
     assert 'PROCUREMENT_TRACE_SOURCE_ID = "procurement_trace"' in source_ids
     assert "PROCUREMENT_TRACE_ATTENTION_SOURCE_ID = PROCUREMENT_TRACE_SOURCE_ID" in source_ids
     assert "sourceId: PROCUREMENT_TRACE_ATTENTION_SOURCE_ID" in card
@@ -1011,7 +1012,7 @@ def test_approval_card_submits_workflow_step_actions() -> None:
     assert 'from "@/platform/tasks"' in approval_card
     assert "transitionWorkflowStep(" not in approval_card
     assert "transitionWorkflowStep(" in task_actions
-    assert "notifyRoleAttentionChanged" in task_actions
+    assert "notifyRoleAttentionChangedSafely" in task_actions
     assert "sourceId: ROLE_QUEUE_ATTENTION_SOURCE_ID" in task_actions
     assert 'submit("approved")' in approval_card
     assert 'submit("rejected")' in approval_card
@@ -1043,7 +1044,7 @@ def test_task_card_action_helpers_refresh_role_attention() -> None:
     assert "await onRefresh?.();" in refresh_body
     assert "catch {" in refresh_body
     assert (
-        "notifyRoleAttentionChanged({ sourceId: ROLE_QUEUE_ATTENTION_SOURCE_ID });"
+        "notifyRoleAttentionChangedSafely({ sourceId: ROLE_QUEUE_ATTENTION_SOURCE_ID });"
         in refresh_body
     )
     assert "sourceId: ROLE_QUEUE_ATTENTION_SOURCE_ID" in task_actions

@@ -15,7 +15,7 @@ import {
 } from "@/lib/api";
 import {
   ROLE_QUEUE_ATTENTION_SOURCE_ID,
-  notifyRoleAttentionChanged,
+  notifyRoleAttentionChangedSafely,
 } from "@/platform/roleAttention";
 
 export type TaskActionRefresh = () => void | Promise<void>;
@@ -68,9 +68,5 @@ async function refreshTaskAction(onRefresh?: TaskActionRefresh): Promise<void> {
     // The task action already succeeded; refresh failures must stay best-effort.
   }
 
-  try {
-    notifyRoleAttentionChanged({ sourceId: ROLE_QUEUE_ATTENTION_SOURCE_ID });
-  } catch {
-    // Role attention refresh is a post-action side effect.
-  }
+  notifyRoleAttentionChangedSafely({ sourceId: ROLE_QUEUE_ATTENTION_SOURCE_ID });
 }

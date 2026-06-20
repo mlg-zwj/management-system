@@ -11,3 +11,11 @@ export function notifyRoleAttentionChanged(detail: RoleAttentionRefreshDetail = 
   }
   window.dispatchEvent(new CustomEvent<RoleAttentionRefreshDetail>(ROLE_ATTENTION_REFRESH_EVENT, { detail }));
 }
+
+export function notifyRoleAttentionChangedSafely(detail: RoleAttentionRefreshDetail = {}): void {
+  try {
+    notifyRoleAttentionChanged(detail);
+  } catch {
+    return;
+  }
+}

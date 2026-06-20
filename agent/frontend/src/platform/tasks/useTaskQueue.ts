@@ -6,7 +6,7 @@ import { listAgentTasks } from "@/lib/api";
 import type { AgentTask, AgentTaskListOptions } from "@/lib/api";
 import {
   ROLE_QUEUE_ATTENTION_SOURCE_ID,
-  notifyRoleAttentionChanged,
+  notifyRoleAttentionChangedSafely,
 } from "@/platform/roleAttention";
 
 import { createTaskQueueEmptyState, normalizeTaskQueueError } from "./state";
@@ -119,7 +119,7 @@ export function useTaskQueue(options: UseTaskQueueOptions = {}): UseTaskQueueRes
       if (mountedRef.current && requestSeqRef.current === requestSeq) {
         setTasks(nextTasks);
         setHasLoaded(true);
-        notifyRoleAttentionChanged({ sourceId: ROLE_QUEUE_ATTENTION_SOURCE_ID });
+        notifyRoleAttentionChangedSafely({ sourceId: ROLE_QUEUE_ATTENTION_SOURCE_ID });
       }
       return nextTasks;
     } catch (nextError) {
