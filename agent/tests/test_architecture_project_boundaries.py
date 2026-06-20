@@ -203,6 +203,8 @@ def test_workflow_platform_service_delegates_access_state_and_task_projection() 
     )
     assert "AgentTaskCreate" not in service
     assert "AgentTaskCreate" in task_projection
+    assert "workflow_step_task_projection_failed" in service
+    assert "project_steps_to_tasks(" in service
     for marker in (
         "def _task_from_workflow_step(",
         "def _workflow_step_title(",

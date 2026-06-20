@@ -110,6 +110,11 @@ class _FakeAgentTaskService:
         return body
 
 
+class _FailingAgentTaskService:
+    async def upsert_task_by_source(self, *_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("task projection failed")
+
+
 def _run(awaitable: Any) -> Any:
     return asyncio.run(awaitable)
 
@@ -229,6 +234,34 @@ def test_create_workflow_requires_admin_when_access_is_provided() -> None:
                 access=AgentTaskAccessContext(allowed_role_keys=("purchase_user",)),
             )
         )
+
+
+def test_create_workflow_does_not_fail_when_task_projection_fails() -> None:
+    factory = _FakeSessionFactory()
+    service = WorkflowService(factory, agent_tasks=_FailingAgentTaskService())  # type: ignore[arg-type]
+
+    result = _run(
+        service.create_workflow(
+            WorkflowInstanceCreate(
+                workflow_key="procurement.approval",
+                domain="procurement",
+                owner_role_key="purchase_user",
+                steps=[
+                    WorkflowStepCreate(
+                        step_key="buyer_confirm",
+                        step_type="approval",
+                        role_key="purchase_user",
+                    )
+                ],
+            ),
+            access=AgentTaskAccessContext(is_admin=True),
+        )
+    )
+
+    assert result.workflow_key == "procurement.approval"
+    assert len(factory.instances) == 1
+    assert len(factory.steps) == 1
+    assert [event.event_type for event in factory.events] == ["workflow.created"]
 
 
 def test_supplier_can_only_list_workflows_with_own_partner_step() -> None:

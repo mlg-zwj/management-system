@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
@@ -33,6 +34,7 @@ from backend.app.platform.workflows.utils import (
 )
 
 UTC = timezone.utc
+logger = logging.getLogger(__name__)
 
 
 class WorkflowNotFound(Exception):
@@ -325,11 +327,17 @@ class WorkflowService:
         instance: WorkflowInstance,
         steps: Iterable[WorkflowStep],
     ) -> None:
-        await workflow_task_projection.project_steps_to_tasks(
-            agent_tasks=self._agent_tasks,
-            instance=instance,
-            steps=steps,
-        )
+        try:
+            await workflow_task_projection.project_steps_to_tasks(
+                agent_tasks=self._agent_tasks,
+                instance=instance,
+                steps=steps,
+            )
+        except Exception:  # noqa: BLE001 - 任务投影是副作用，不应阻断 workflow 主流程。
+            logger.exception(
+                "workflow_step_task_projection_failed",
+                extra={"workflow_id": str(instance.id), "workflow_key": instance.workflow_key},
+            )
 
     async def _steps_for_instance(
         self,
