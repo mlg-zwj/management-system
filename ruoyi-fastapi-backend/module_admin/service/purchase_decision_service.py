@@ -40,8 +40,10 @@ from module_admin.service.purchase_request_detail_service import PurchaseRequest
 from module_admin.service.purchase_request_service import PurchaseRequestService
 from module_admin.service.purchase_group_supplier_candidate_service import PurchaseGroupSupplierCandidateService
 from module_admin.service.purchase_decision_candidate_service import PurchaseDecisionCandidateService
+from module_admin.service.purchase_decision_hardware_quote_service import PurchaseDecisionHardwareQuoteService
 from module_admin.service.purchase_decision_idle_service import PurchaseDecisionIdleService
 from module_admin.service.purchase_decision_inquiry_service import PurchaseDecisionInquiryService
+from module_admin.service.purchase_decision_order_service import PurchaseDecisionOrderService
 from module_admin.service.purchase_decision_route_preview_service import PurchaseDecisionRoutePreviewService
 from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
 from module_admin.service.purchase_workbench_service import PurchaseWorkbenchService
@@ -715,91 +717,12 @@ class PurchaseDecisionService:
         payload: PurchaseDecisionHardwareQuoteSubmitModel,
         operator_id: int,
     ) -> PurchaseDecisionHardwareQuoteSubmitResultModel:
-        group = await PurchaseRequestSplitGroupDao.get_group_by_id(db, group_id)
-        if not group:
-            raise ValueError(f'采购决策分组不存在: {group_id}')
-        group_snapshot = cls._snapshot_group(group)
-        if not PurchaseWorkbenchService._is_hardware_biz_type(group_snapshot.get('biz_type')):
-            raise ValueError('只有五金拆单组支持提交报价审批')
-        if cls._clean_text(group_snapshot.get('group_status')) == PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED:
-            raise ValueError('当前五金组已具备下单价格，无需重复提交报价审批')
-        if not payload.lines:
-            raise ValueError('请至少填写一条报价明细')
-
-        supplier = await ProcurePriceDao.get_supplier_by_id(db, int(payload.supplier_id))
-        if not supplier:
-            raise ValueError('报价供应商不存在')
-        supplier_name = getattr(supplier, 'partner_name', None)
-        supplier_code = getattr(supplier, 'partner_code', None)
-        detail_rows = await PurchaseRequestSplitGroupDao.list_group_details(db, group_id)
-        detail_map = {int(getattr(item, 'request_detail_id')): item for item in detail_rows}
-        approval_ids: list[int] = []
-        now = datetime.now()
-
-        for line in payload.lines:
-            if float(line.unit_price or 0) <= 0:
-                raise ValueError('报价单价必须大于 0')
-            detail = detail_map.get(int(line.request_detail_id))
-            if detail is None:
-                raise ValueError(f'报价明细不属于当前拆单组: {line.request_detail_id}')
-            material_name = cls._clean_text(getattr(detail, 'material_name', None)) or f'明细{line.request_detail_id}'
-            hardware_price = await ProcurePriceDao.add_hardware_price(
-                db,
-                ProcureHardwarePriceModel(
-                    material_no=cls._clean_text(getattr(detail, 'material_no', None)),
-                    material_name=material_name,
-                    specification=cls._clean_text(getattr(detail, 'specification', None)),
-                    unit_price=Decimal(str(line.unit_price)),
-                    supplier_id=int(payload.supplier_id),
-                    supplier_code=supplier_code,
-                    supplier_name=supplier_name,
-                    effective_status='active',
-                    approval_status='pending',
-                    source_type='split_group_quote',
-                    source_ref=f'split_group:{int(group_id)}:detail:{int(line.request_detail_id)}',
-                    remark=payload.remark,
-                    created_by=operator_id,
-                    created_at=now,
-                    updated_by=operator_id,
-                    updated_at=now,
-                ),
-            )
-            approval = await ProcurePriceDao.add_price_approval(
-                db,
-                ProcurePriceApprovalModel(
-                    price_type='hardware',
-                    price_id=int(hardware_price.id),
-                    action_type='create',
-                    material_no=hardware_price.material_no,
-                    material_name=hardware_price.material_name,
-                    supplier_id=int(payload.supplier_id),
-                    supplier_name=supplier_name,
-                    before_price=None,
-                    after_price=Decimal(str(line.unit_price)),
-                    status='pending',
-                    apply_reason=payload.remark or f'五金拆单组 {group_snapshot.get("group_no")} 询价报价',
-                    applied_by=operator_id,
-                    applied_at=now,
-                ),
-            )
-            approval_ids.append(int(approval.id))
-
-        await PurchaseRequestSplitGroupDao.update_group(
+        return await PurchaseDecisionHardwareQuoteService.submit_hardware_quote_for_approval_services(
             db,
-            group_id,
-            {
-                'group_status': PurchaseStatusRegistry.GROUP_STATUS_PENDING_PRICING_CONFIRM,
-                'pricing_mode': 'hardware_quote',
-                'pricing_remark': f'Hardware quote approval pending: {",".join(str(item) for item in approval_ids)}',
-                'updated_by': operator_id,
-                'updated_at': now,
-            },
-        )
-        await db.commit()
-        return PurchaseDecisionHardwareQuoteSubmitResultModel(
-            group_id=int(group_id),
-            approval_count=len(approval_ids),
-            approval_ids=approval_ids,
+            group_id=group_id,
+            payload=payload,
+            operator_id=operator_id,
+            decision_service=cls,
         )
 
     @classmethod
@@ -877,146 +800,10 @@ class PurchaseDecisionService:
         operator_id: int,
         operator_name: str | None = None,
     ) -> PurchaseOrderBatchCreateResultModel:
-        group = await PurchaseRequestSplitGroupDao.get_group_by_id_for_update(db, group_id)
-        if not group:
-            raise ValueError(f'采购决策分组不存在: {group_id}')
-        group_snapshot = cls._snapshot_group(group)
-        normalized_status = cls._normalize_group_status(group_snapshot)
-        if (
-            normalized_status == PurchaseStatusRegistry.GROUP_STATUS_ORDERED
-            and group_snapshot.get('order_id') is not None
-            and group_snapshot.get('order_no')
-        ):
-            return cls._existing_order_batch_result(
-                group_snapshot,
-                int(group_snapshot['order_id']),
-                str(group_snapshot['order_no']),
-            )
-        if group_snapshot.get('order_id') is not None or group_snapshot.get('order_no'):
-            raise ValueError('当前拆单组已生成采购订单，不能重复下单')
-        if normalized_status != PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED:
-            raise ValueError('当前分组尚未完成采购决策，不能生成采购订单')
-
-        if bool(group_snapshot.get('abnormal_flag', False)):
-            raise ValueError('异常分组未处理完成，不能生成采购订单')
-        if group_snapshot.get('supplier_id') is None:
-            raise ValueError('当前拆单组未确认供应商，不能生成采购订单')
-        if group_snapshot.get('delivery_date') is None:
-            raise ValueError('当前拆单组未确认交期，不能生成采购订单')
-        if group_snapshot.get('final_confirmed_price') is None:
-            raise ValueError('当前拆单组未确认最终价格，不能生成采购订单')
-
-        purchase_request = await PurchaseRequestDao.get_purchase_request_by_id(db, int(group_snapshot['request_id']))
-        if not purchase_request:
-            raise ValueError(f'当前拆单组关联的采购申请已失效，请重新拆单: {int(group_snapshot["request_id"])}')
-
-        derived_order_no = cls.derive_order_no_from_group_no(group_snapshot.get('group_no'))
-        existing_order = await PurchaseOrderDao.get_purchase_order_entity_by_order_no(db, derived_order_no)
-        if existing_order is not None:
-            existing_group = await PurchaseRequestSplitGroupDao.get_group_by_order_id(db, int(existing_order.id))
-            if int(getattr(group, 'order_id', 0) or 0) == int(existing_order.id) or (
-                existing_group is not None and int(existing_group.id) == int(group_id)
-            ):
-                return cls._existing_order_batch_result(group_snapshot, int(existing_order.id), derived_order_no)
-            raise ValueError(f'Derived purchase order no already exists: {derived_order_no}')
-
-        details = cls._snapshot_group_details(await PurchaseRequestSplitGroupDao.list_group_details(db, group_id))
-        idle_decision_map = await cls._load_active_idle_decision_map(db, details)
-        order_details, applied_idle_decisions = cls._apply_idle_decisions_to_group_details(details, idle_decision_map)
-        if not order_details and not applied_idle_decisions:
-            raise ValueError('当前分组没有可下单明细')
-        pricing_payload = await cls._resolve_group_pricing(db, group_snapshot, order_details)
-        pricing_detail_map = {
-            int(item.get('request_detail_id')): item
-            for item in pricing_payload.get('detail_rows', [])
-            if item.get('request_detail_id') is not None
-        }
-        group_mold_id, group_mold_no = await cls._resolve_group_mold_snapshot(db, group_snapshot)
-        adjusted_total_quantity = round(sum(cls._to_number(item.get('group_quantity', 0)) for item in order_details), 3)
-        adjusted_total_amount = pricing_payload.get('group_total_amount')
-        if adjusted_total_amount is None:
-            adjusted_total_amount = 0 if applied_idle_decisions else float(group_snapshot.get('final_confirmed_price') or group_snapshot.get('total_amount') or 0)
-        group_payload = {
-            'order_no': derived_order_no,
-            'supplier_id': int(group_snapshot['supplier_id']),
-            'supplier_name': group_snapshot.get('supplier_name'),
-            'mold_id': group_mold_id,
-            'mold_no': group_mold_no,
-            'receive_mode': group_snapshot.get('receive_mode') or 'company_warehouse',
-            'receive_party_type': 'company',
-            'receive_party_id': None,
-            'receive_party_name': None,
-            'request_ids': [int(group_snapshot['request_id'])],
-            'request_nos': [group_snapshot['request_no']] if group_snapshot.get('request_no') else [],
-            'request_expected_dates': [group_snapshot['delivery_date']] if group_snapshot.get('delivery_date') else [],
-            'detail_count': len(order_details),
-            'total_quantity': adjusted_total_quantity,
-            'total_amount': float(adjusted_total_amount or 0),
-            'details': [
-                {
-                    'request_detail_id': int(item['request_detail_id']),
-                    'request_id': int(group_snapshot['request_id']),
-                    'request_no': group_snapshot.get('request_no'),
-                    'supplier_id': int(group_snapshot['supplier_id']),
-                    'supplier_name': group_snapshot.get('supplier_name'),
-                    'mold_id': group_mold_id,
-                    'mold_no': group_mold_no,
-                    'receive_mode': group_snapshot.get('receive_mode') or 'company_warehouse',
-                    'receive_party_type': 'company',
-                    'receive_party_id': None,
-                    'receive_party_name': None,
-                    'material_no': item.get('material_no'),
-                    'material_name': item.get('material_name'),
-                    'specification': pricing_detail_map.get(int(item['request_detail_id']), {}).get('specification')
-                    or item.get('specification'),
-                    'part_name': item.get('part_name'),
-                    'remaining_quantity': cls._to_number(item.get('group_quantity', 0)),
-                    'unit_price': pricing_detail_map.get(int(item['request_detail_id']), {}).get('unit_price')
-                    if pricing_detail_map.get(int(item['request_detail_id']), {}).get('unit_price') is not None
-                    else (
-                        float(item.get('unit_price')) if item.get('unit_price') is not None else None
-                    ),
-                    'total_price': pricing_detail_map.get(int(item['request_detail_id']), {}).get('total_price')
-                    if pricing_detail_map.get(int(item['request_detail_id']), {}).get('total_price') is not None
-                    else float(item.get('total_price') or 0),
-                }
-                for item in order_details
-            ],
-        }
-        if group_payload['details']:
-            result = await PurchaseOrderService.create_purchase_orders_from_workbench_groups_services(
-                db,
-                [group_payload],
-                expected_date=group_snapshot.get('delivery_date'),
-                operator_id=operator_id,
-                operator_name=operator_name,
-                remark=group_snapshot.get('pricing_remark'),
-                commit=False,
-            )
-        else:
-            result = PurchaseOrderBatchCreateResultModel(
-                order_count=0,
-                total_detail_count=0,
-                total_quantity=0,
-                total_amount=0,
-                orders=[],
-            )
-        await cls._finalize_idle_decisions_for_order(db, applied_idle_decisions, operator_id)
-        first_order = result.orders[0] if result.orders else None
-        await PurchaseRequestSplitGroupDao.mark_group_ordered(
+        return await PurchaseDecisionOrderService.create_purchase_order_from_group_services(
             db,
             group_id=group_id,
-            order_id=int(first_order.order_id) if first_order else None,
-            order_no=getattr(first_order, 'order_no', None) if first_order else None,
             operator_id=operator_id,
+            operator_name=operator_name,
+            decision_service=cls,
         )
-        affected_detail_ids = {
-            int(cls._get_detail_value(item, 'request_detail_id', 0) or 0)
-            for item in details
-            if cls._get_detail_value(item, 'request_detail_id', None) is not None
-        }
-        await PurchaseRequestDetailService.sync_tracking_for_request_details(db, affected_detail_ids)
-        await PurchaseRequestService.sync_status_by_detail_services(db, {int(group_snapshot['request_id'])})
-        await PurchaseRequestService.refresh_purchase_request_flow_fields(db, int(group_snapshot['request_id']))
-        await db.commit()
-        return result

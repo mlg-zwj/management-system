@@ -218,6 +218,63 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(marker, decision_service)
             self.assertIn(marker, inquiry_service)
 
+    def test_hardware_quote_logic_is_owned_by_hardware_quote_service(self):
+        decision_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_service.py'
+        ).read_text(encoding='utf-8')
+        quote_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_hardware_quote_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn(
+            'PurchaseDecisionHardwareQuoteService.submit_hardware_quote_for_approval_services',
+            decision_service,
+        )
+        for marker in [
+            'class PurchaseDecisionHardwareQuoteService:',
+            'async def submit_hardware_quote_for_approval_services',
+            'add_hardware_price',
+            'add_price_approval',
+            'GROUP_STATUS_PENDING_PRICING_CONFIRM',
+        ]:
+            self.assertIn(marker, quote_service)
+
+        for marker in [
+            "raise ValueError('只有五金拆单组支持提交报价审批')",
+            "source_type='split_group_quote'",
+            "price_type='hardware'",
+            "'pricing_mode': 'hardware_quote'",
+        ]:
+            self.assertNotIn(marker, decision_service)
+            self.assertIn(marker, quote_service)
+
+    def test_purchase_order_creation_logic_is_owned_by_order_service(self):
+        decision_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_service.py'
+        ).read_text(encoding='utf-8')
+        order_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_order_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('PurchaseDecisionOrderService.create_purchase_order_from_group_services', decision_service)
+        for marker in [
+            'class PurchaseDecisionOrderService:',
+            'async def create_purchase_order_from_group_services',
+            'get_group_by_id_for_update',
+            'create_purchase_orders_from_workbench_groups_services',
+            'mark_group_ordered',
+        ]:
+            self.assertIn(marker, order_service)
+
+        for marker in [
+            "raise ValueError('当前分组尚未完成采购决策，不能生成采购订单')",
+            "'receive_party_type': 'company'",
+            'sync_tracking_for_request_details',
+            'refresh_purchase_request_flow_fields',
+        ]:
+            self.assertNotIn(marker, decision_service)
+            self.assertIn(marker, order_service)
+
     @staticmethod
     def _group_candidate_payload(
         *,
