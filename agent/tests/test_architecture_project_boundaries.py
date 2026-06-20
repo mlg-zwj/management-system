@@ -65,14 +65,21 @@ def test_developer_docs_are_indexed_and_cover_current_targets() -> None:
     task_workflow_template = (
         DEVELOPER_DOCS / "2026-06-18_任务与Workflow开发模板.md"
     ).read_text(encoding="utf-8")
+    migration_plan = (
+        DEVELOPER_DOCS / "2026-06-18_大文件迁移与事件化协作计划.md"
+    ).read_text(encoding="utf-8")
     for marker in (
         "Trace、提醒和会话入口",
         "modules/{domain}/.../roleAttention.ts",
         "register*SessionCard.tsx",
         "modules/{domain}/conversationTimelineRenderers.tsx",
         "modules/{domain}/session/sidebarVisibility.ts",
+        "modules/procurement/dependencies.py",
     ):
         assert marker in task_workflow_template
+    assert "modules/procurement/dependencies.py" in migration_plan
+    assert "get_external_order_workflow().create_external_procurement_order" in migration_plan
+    assert "get_procurement_order_service().create_external_procurement_order" not in migration_plan
     for marker in (
         "session card registry",
         "session timeline renderer registry",
