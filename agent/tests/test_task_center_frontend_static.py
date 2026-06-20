@@ -38,23 +38,35 @@ def test_app_sidebar_uses_session_visibility_extensions_for_supplier_order() -> 
     platform_visibility = (
         FRONTEND_ROOT / "platform" / "sessions" / "sidebarVisibility.ts"
     ).read_text(encoding="utf-8")
+    defaults = (
+        FRONTEND_ROOT
+        / "modules"
+        / "sidebarVisibility"
+        / "registerDefaultSidebarSessionVisibility.ts"
+    ).read_text(encoding="utf-8")
     procurement_visibility = (
         FRONTEND_ROOT / "modules" / "procurement" / "session" / "sidebarVisibility.ts"
     ).read_text(encoding="utf-8")
 
     assert "@/platform/sessions/sidebarVisibility" in sidebar
-    assert "@/modules/procurement/session/sidebarVisibility" in sidebar
+    assert "@/modules/sidebarVisibility/registerDefaultSidebarSessionVisibility" in sidebar
+    assert "@/modules/procurement/session/sidebarVisibility" not in sidebar
     assert "SIDEBAR_SESSION_VISIBILITY_EXTENSIONS" in sidebar
+    assert "listSidebarSessionVisibilityExtensions()" in sidebar
     assert "function isSessionVisibleForRole(" not in sidebar
     assert "function isTodoSession(" not in sidebar
     assert "@/modules/procurement/workbench/access" not in sidebar
+    assert "registerSidebarSessionVisibilityExtension(" in platform_visibility
+    assert "listSidebarSessionVisibilityExtensions(" in platform_visibility
     assert "export function isSidebarSessionVisibleForRole(" in platform_visibility
     assert "extensions.some((extension) => extension(session, currentRole))" in platform_visibility
     assert "isPurchaseWorkbenchRole" not in platform_visibility
+    assert "registerProcurementSidebarSessionVisibility" in defaults
     assert "@/modules/procurement/workbench/access" in procurement_visibility
     assert 'session.conversationKind === "supplier_order"' in procurement_visibility
     assert "isPurchaseWorkbenchRole(roleResidentKey)" in procurement_visibility
     assert "isPurchaseWorkbenchRole(sessionRole)" in procurement_visibility
+    assert "registerProcurementSidebarSessionVisibility" in procurement_visibility
     assert "purchaseConversationRoleKeys" not in sidebar
 
 

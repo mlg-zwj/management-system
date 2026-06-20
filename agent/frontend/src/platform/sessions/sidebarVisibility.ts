@@ -10,8 +10,21 @@ export type SidebarSessionVisibilityExtension = (
   roleResidentKey: string,
 ) => boolean;
 
+const sidebarSessionVisibilityExtensions = new Set<SidebarSessionVisibilityExtension>();
+
 function normalizedRoleKey(value: string | null | undefined) {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
+}
+
+export function registerSidebarSessionVisibilityExtension(
+  extension: SidebarSessionVisibilityExtension,
+): () => boolean {
+  sidebarSessionVisibilityExtensions.add(extension);
+  return () => sidebarSessionVisibilityExtensions.delete(extension);
+}
+
+export function listSidebarSessionVisibilityExtensions(): SidebarSessionVisibilityExtension[] {
+  return Array.from(sidebarSessionVisibilityExtensions);
 }
 
 export function isSidebarTodoSession(session: SidebarSessionVisibilityInput) {

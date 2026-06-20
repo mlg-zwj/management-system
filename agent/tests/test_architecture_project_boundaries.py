@@ -8,7 +8,12 @@ PROJECT_ROOT = AGENT_ROOT.parent
 BACKEND_APP = AGENT_ROOT / "backend" / "app"
 FRONTEND_SRC = AGENT_ROOT / "frontend" / "src"
 DEVELOPER_DOCS = PROJECT_ROOT / "docs" / "开发者"
-FRONTEND_REGISTRATION_MODULES = {"roleAttention", "sessionCards", "taskCards"}
+FRONTEND_REGISTRATION_MODULES = {
+    "roleAttention",
+    "sessionCards",
+    "sidebarVisibility",
+    "taskCards",
+}
 FRONTEND_NON_BUSINESS_MODULES = {"platform", *FRONTEND_REGISTRATION_MODULES}
 
 
@@ -158,6 +163,10 @@ def test_frontend_registration_modules_only_wire_registrars() -> None:
         / "roleAttention"
         / "registerDefaultRoleAttentionProviders.ts",
         FRONTEND_SRC / "modules" / "sessionCards" / "registerDefaultSessionCards.ts",
+        FRONTEND_SRC
+        / "modules"
+        / "sidebarVisibility"
+        / "registerDefaultSidebarSessionVisibility.ts",
     ]
     named_import_pattern = re.compile(
         r'import\s+\{\s*(?P<names>[^}]+?)\s*\}\s+from\s+"(?P<source>[^"]+)"'
@@ -170,6 +179,8 @@ def test_frontend_registration_modules_only_wire_registrars() -> None:
         "taskCardRegistry",
         "roleAttentionRegistry",
         "sessionCardRegistry",
+        "isProcurementSidebarSessionVisibleForRole",
+        "sidebarSessionVisibilityExtensions",
     ]
 
     for source_file in registration_files:

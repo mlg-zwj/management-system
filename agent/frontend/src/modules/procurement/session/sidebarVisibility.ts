@@ -1,5 +1,10 @@
-import type { SidebarSessionVisibilityInput } from "@/platform/sessions/sidebarVisibility";
+import {
+  registerSidebarSessionVisibilityExtension,
+  type SidebarSessionVisibilityInput,
+} from "@/platform/sessions/sidebarVisibility";
 import { isPurchaseWorkbenchRole } from "@/modules/procurement/workbench/access";
+
+let registered = false;
 
 export function isProcurementSidebarSessionVisibleForRole(
   session: SidebarSessionVisibilityInput,
@@ -11,4 +16,12 @@ export function isProcurementSidebarSessionVisibleForRole(
     isPurchaseWorkbenchRole(roleResidentKey) &&
     isPurchaseWorkbenchRole(sessionRole)
   );
+}
+
+export function registerProcurementSidebarSessionVisibility() {
+  if (registered) {
+    return;
+  }
+  registerSidebarSessionVisibilityExtension(isProcurementSidebarSessionVisibleForRole);
+  registered = true;
 }

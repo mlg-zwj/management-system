@@ -39,8 +39,8 @@ import {
   sessionHrefWithRoleResident,
 } from "@/lib/roleResidentNavigation";
 import { ensureDefaultRoleAttentionProvidersRegistered } from "@/modules/roleAttention/registerDefaultRoleAttentionProviders";
+import { ensureDefaultSidebarSessionVisibilityRegistered } from "@/modules/sidebarVisibility/registerDefaultSidebarSessionVisibility";
 import { isSessionWithinRetention } from "@/lib/settingsBehavior";
-import { isProcurementSidebarSessionVisibleForRole } from "@/modules/procurement/session/sidebarVisibility";
 import {
   ROLE_ATTENTION_REFRESH_EVENT,
   loadRoleAttentionSummary,
@@ -49,14 +49,14 @@ import {
 import {
   isSidebarSessionVisibleForRole,
   isSidebarTodoSession,
+  listSidebarSessionVisibilityExtensions,
 } from "@/platform/sessions/sidebarVisibility";
 import { useSessionStore } from "@/stores/session";
 
 ensureDefaultRoleAttentionProvidersRegistered();
+ensureDefaultSidebarSessionVisibilityRegistered();
 
-const SIDEBAR_SESSION_VISIBILITY_EXTENSIONS = [
-  isProcurementSidebarSessionVisibleForRole,
-];
+const SIDEBAR_SESSION_VISIBILITY_EXTENSIONS = listSidebarSessionVisibilityExtensions();
 
 type ChatEntry = "new";
 
