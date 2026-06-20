@@ -12,6 +12,7 @@ import {
 import { notifyRoleAttentionChanged } from "@/platform/roleAttention";
 
 import { normalizeProcurementTraceRoleKey } from "./access";
+import { PROCUREMENT_TRACE_ATTENTION_SOURCE_ID } from "./sourceIds";
 
 export function ProcurementTraceCard({
   enabled,
@@ -40,7 +41,7 @@ export function ProcurementTraceCard({
         setTraces((current) => clearTraceUnreadForRole(current, normalizedRoleKey));
         notifyRoleAttentionChanged({
           roleKey: normalizedRoleKey,
-          sourceId: "procurement_trace",
+          sourceId: PROCUREMENT_TRACE_ATTENTION_SOURCE_ID,
         });
       } catch {
         // 已读同步失败不影响流程追踪查看，下一次刷新会重试。

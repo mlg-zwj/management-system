@@ -9,6 +9,9 @@ def test_task_center_page_uses_unified_task_queue() -> None:
     queue_hook = (FRONTEND_ROOT / "platform" / "tasks" / "useTaskQueue.ts").read_text(
         encoding="utf-8",
     )
+    role_attention_source_ids = (
+        FRONTEND_ROOT / "platform" / "roleAttention" / "sourceIds.ts"
+    ).read_text(encoding="utf-8")
 
     assert "useTaskQueue" in component
     assert "taskCardRegistry" in component
@@ -26,7 +29,9 @@ def test_task_center_page_uses_unified_task_queue() -> None:
     assert "waiting_external" in component
     assert "AgentTaskStatus" in component
     assert "notifyRoleAttentionChanged" in queue_hook
-    assert 'sourceId: "role_queue"' in queue_hook
+    assert 'ROLE_QUEUE_ATTENTION_SOURCE_ID = "role_queue"' in role_attention_source_ids
+    assert "ROLE_QUEUE_ATTENTION_SOURCE_ID" in queue_hook
+    assert "sourceId: ROLE_QUEUE_ATTENTION_SOURCE_ID" in queue_hook
 
 
 def test_tasks_route_and_sidebar_entry_exist() -> None:
@@ -90,6 +95,15 @@ def test_app_sidebar_uses_role_attention_registry_for_attention_dot() -> None:
     procurement = (
         FRONTEND_ROOT / "modules" / "procurement" / "trace" / "roleAttention.ts"
     ).read_text(encoding="utf-8")
+    role_queue_provider = (
+        FRONTEND_ROOT / "platform" / "roleAttention" / "providers" / "roleQueueAttention.ts"
+    ).read_text(encoding="utf-8")
+    role_attention_source_ids = (
+        FRONTEND_ROOT / "platform" / "roleAttention" / "sourceIds.ts"
+    ).read_text(encoding="utf-8")
+    procurement_source_ids = (
+        FRONTEND_ROOT / "modules" / "procurement" / "trace" / "sourceIds.ts"
+    ).read_text(encoding="utf-8")
     events = (FRONTEND_ROOT / "platform" / "roleAttention" / "events.ts").read_text(
         encoding="utf-8",
     )
@@ -132,7 +146,14 @@ def test_app_sidebar_uses_role_attention_registry_for_attention_dot() -> None:
         assert marker in registry
     assert "registerRoleQueueAttentionProvider" in defaults
     assert "registerProcurementTraceRoleAttention" in defaults
+    assert 'ROLE_QUEUE_ATTENTION_SOURCE_ID = "role_queue"' in role_attention_source_ids
+    assert "id: ROLE_QUEUE_ATTENTION_SOURCE_ID" in role_queue_provider
+    assert (
+        'PROCUREMENT_TRACE_ATTENTION_SOURCE_ID = "procurement_trace"'
+        in procurement_source_ids
+    )
     assert "getProcurementTraceSummary" in procurement
+    assert "id: PROCUREMENT_TRACE_ATTENTION_SOURCE_ID" in procurement
     assert "supportsRole: isProcurementTraceRole" in procurement
     assert "notifyRoleAttentionChanged" in events
     assert "source.label || source.id" in title
@@ -143,11 +164,15 @@ def test_procurement_trace_card_marks_loaded_traces_read() -> None:
     card = (
         FRONTEND_ROOT / "modules" / "procurement" / "trace" / "ProcurementTraceCard.tsx"
     ).read_text(encoding="utf-8")
+    source_ids = (
+        FRONTEND_ROOT / "modules" / "procurement" / "trace" / "sourceIds.ts"
+    ).read_text(encoding="utf-8")
     api = (FRONTEND_ROOT / "lib" / "api.ts").read_text(encoding="utf-8")
 
     assert "markProcurementTracesRead({ role_key: normalizedRoleKey })" in card
     assert "notifyRoleAttentionChanged" in card
-    assert "sourceId: \"procurement_trace\"" in card
+    assert 'PROCUREMENT_TRACE_ATTENTION_SOURCE_ID = "procurement_trace"' in source_ids
+    assert "sourceId: PROCUREMENT_TRACE_ATTENTION_SOURCE_ID" in card
     assert "const [traceQuery, setTraceQuery] = useState(\"\")" in card
     assert "q: traceQuery || null" in card
     assert "limit: traceQuery ? 20 : 6" in card
@@ -961,7 +986,7 @@ def test_approval_card_submits_workflow_step_actions() -> None:
     assert "transitionWorkflowStep(" not in approval_card
     assert "transitionWorkflowStep(" in task_actions
     assert "notifyRoleAttentionChanged" in task_actions
-    assert 'sourceId: "role_queue"' in task_actions
+    assert "sourceId: ROLE_QUEUE_ATTENTION_SOURCE_ID" in task_actions
     assert 'submit("approved")' in approval_card
     assert 'submit("rejected")' in approval_card
 
@@ -983,7 +1008,7 @@ def test_task_card_action_helpers_refresh_role_attention() -> None:
         )
         assert match is not None, helper_name
         assert "await refreshTaskAction(options.onRefresh)" in match.group(0), helper_name
-    assert 'sourceId: "role_queue"' in task_actions
+    assert "sourceId: ROLE_QUEUE_ATTENTION_SOURCE_ID" in task_actions
 
 
 def test_production_upload_contract_is_shared_by_entry_and_conversation() -> None:

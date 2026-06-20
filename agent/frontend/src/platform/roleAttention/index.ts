@@ -3,6 +3,7 @@ export {
   notifyRoleAttentionChanged,
   type RoleAttentionRefreshDetail,
 } from "./events";
+export { ROLE_QUEUE_ATTENTION_SOURCE_ID } from "./sourceIds";
 export {
   RoleAttentionRegistry,
   loadRoleAttentionSummary,

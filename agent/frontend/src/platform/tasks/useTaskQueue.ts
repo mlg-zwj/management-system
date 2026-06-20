@@ -4,7 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { listAgentTasks } from "@/lib/api";
 import type { AgentTask, AgentTaskListOptions } from "@/lib/api";
-import { notifyRoleAttentionChanged } from "@/platform/roleAttention";
+import {
+  ROLE_QUEUE_ATTENTION_SOURCE_ID,
+  notifyRoleAttentionChanged,
+} from "@/platform/roleAttention";
 
 import { createTaskQueueEmptyState, normalizeTaskQueueError } from "./state";
 import type { TaskQueueEmptyState, TaskQueueErrorState, TaskQueueLoadResult, TaskQueueStatus } from "./types";
@@ -116,7 +119,7 @@ export function useTaskQueue(options: UseTaskQueueOptions = {}): UseTaskQueueRes
       if (mountedRef.current && requestSeqRef.current === requestSeq) {
         setTasks(nextTasks);
         setHasLoaded(true);
-        notifyRoleAttentionChanged({ sourceId: "role_queue" });
+        notifyRoleAttentionChanged({ sourceId: ROLE_QUEUE_ATTENTION_SOURCE_ID });
       }
       return nextTasks;
     } catch (nextError) {

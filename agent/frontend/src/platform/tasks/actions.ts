@@ -13,7 +13,10 @@ import {
   type WorkflowEventInput,
   type WorkflowStepTransitionInput,
 } from "@/lib/api";
-import { notifyRoleAttentionChanged } from "@/platform/roleAttention";
+import {
+  ROLE_QUEUE_ATTENTION_SOURCE_ID,
+  notifyRoleAttentionChanged,
+} from "@/platform/roleAttention";
 
 export type TaskActionRefresh = () => void | Promise<void>;
 
@@ -63,5 +66,5 @@ async function refreshTaskAction(onRefresh?: TaskActionRefresh): Promise<void> {
     await onRefresh();
     return;
   }
-  notifyRoleAttentionChanged({ sourceId: "role_queue" });
+  notifyRoleAttentionChanged({ sourceId: ROLE_QUEUE_ATTENTION_SOURCE_ID });
 }
