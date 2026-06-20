@@ -5,6 +5,7 @@ import type { SessionCardRendererProps } from "@/platform/sessionCards/types";
 
 import { isProcurementTraceRole } from "./access";
 import { ProcurementTraceCard } from "./ProcurementTraceCard";
+import { PROCUREMENT_TRACE_SESSION_CARD_ID } from "./sourceIds";
 
 let registered = false;
 
@@ -18,7 +19,7 @@ export function registerProcurementTraceSessionCard() {
   }
   sessionCardRegistry.register(
     {
-      id: "procurement_trace",
+      id: PROCUREMENT_TRACE_SESSION_CARD_ID,
       order: 10,
       label: "流程追踪",
       supports: ({ roleKey }) => isProcurementTraceRole(roleKey),

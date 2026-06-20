@@ -148,8 +148,9 @@ def test_app_sidebar_uses_role_attention_registry_for_attention_dot() -> None:
     assert "registerProcurementTraceRoleAttention" in defaults
     assert 'ROLE_QUEUE_ATTENTION_SOURCE_ID = "role_queue"' in role_attention_source_ids
     assert "id: ROLE_QUEUE_ATTENTION_SOURCE_ID" in role_queue_provider
+    assert 'PROCUREMENT_TRACE_SOURCE_ID = "procurement_trace"' in procurement_source_ids
     assert (
-        'PROCUREMENT_TRACE_ATTENTION_SOURCE_ID = "procurement_trace"'
+        "PROCUREMENT_TRACE_ATTENTION_SOURCE_ID = PROCUREMENT_TRACE_SOURCE_ID"
         in procurement_source_ids
     )
     assert "getProcurementTraceSummary" in procurement
@@ -171,7 +172,8 @@ def test_procurement_trace_card_marks_loaded_traces_read() -> None:
 
     assert "markProcurementTracesRead({ role_key: normalizedRoleKey })" in card
     assert "notifyRoleAttentionChanged" in card
-    assert 'PROCUREMENT_TRACE_ATTENTION_SOURCE_ID = "procurement_trace"' in source_ids
+    assert 'PROCUREMENT_TRACE_SOURCE_ID = "procurement_trace"' in source_ids
+    assert "PROCUREMENT_TRACE_ATTENTION_SOURCE_ID = PROCUREMENT_TRACE_SOURCE_ID" in source_ids
     assert "sourceId: PROCUREMENT_TRACE_ATTENTION_SOURCE_ID" in card
     assert "const [traceQuery, setTraceQuery] = useState(\"\")" in card
     assert "q: traceQuery || null" in card
@@ -204,6 +206,9 @@ def test_session_conversation_uses_session_card_registry_for_procurement_trace()
         / "trace"
         / "registerProcurementTraceSessionCard.tsx"
     ).read_text(encoding="utf-8")
+    source_ids = (
+        FRONTEND_ROOT / "modules" / "procurement" / "trace" / "sourceIds.ts"
+    ).read_text(encoding="utf-8")
 
     assert "@/platform/sessionCards/SessionCardsRegion" in conversation
     assert "@/modules/sessionCards/registerDefaultSessionCards" in conversation
@@ -217,7 +222,9 @@ def test_session_conversation_uses_session_card_registry_for_procurement_trace()
     assert "entry.supports?.(context) ?? true" in registry
     assert "const Card = entry.renderer" in region
     assert "registerProcurementTraceSessionCard" in defaults
-    assert 'id: "procurement_trace"' in procurement
+    assert 'PROCUREMENT_TRACE_SOURCE_ID = "procurement_trace"' in source_ids
+    assert "PROCUREMENT_TRACE_SESSION_CARD_ID = PROCUREMENT_TRACE_SOURCE_ID" in source_ids
+    assert "id: PROCUREMENT_TRACE_SESSION_CARD_ID" in procurement
     assert "supports: ({ roleKey }) => isProcurementTraceRole(roleKey)" in procurement
     assert "<ProcurementTraceCard enabled roleKey={roleKey} />" in procurement
 
