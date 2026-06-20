@@ -59,9 +59,11 @@ sys.modules['pydantic_validation_decorator'] = pydantic_validation_stub
 
 from module_admin.entity.vo.purchase_supplier_ai_conversation_vo import (
     ProcurementAiDecisionSyncResultModel,
+    ProcurementAiStatusCallbackModel,
     ProcurementAiSupplierOrderConfirmModel,
     PurchaseSupplierAiConversationModel,
 )
+from module_admin.service.purchase_supplier_ai_decision_sync_entry_service import PurchaseSupplierAiDecisionSyncEntryService
 from module_admin.service.purchase_supplier_ai_decision_sync_service import PurchaseSupplierAiDecisionSyncService
 from module_admin.service.purchase_supplier_ai_conversation_service import PurchaseSupplierAiConversationService
 
@@ -249,6 +251,9 @@ class PurchaseSupplierAiConversationServiceTestCase(unittest.IsolatedAsyncioTest
         decision_sync_context_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_decision_sync_context_service.py'
         ).read_text(encoding='utf-8')
+        decision_sync_entry_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_decision_sync_entry_service.py'
+        ).read_text(encoding='utf-8')
 
         for marker in [
             'PurchaseSupplierAiDecisionSyncService.sync_decision_order_from_callback_services',
@@ -261,6 +266,8 @@ class PurchaseSupplierAiConversationServiceTestCase(unittest.IsolatedAsyncioTest
             'class PurchaseSupplierAiDecisionSyncService:',
             'async def sync_decision_order_from_callback_services',
             'async def sync_pending_decision_ai_orders_services',
+            'PurchaseSupplierAiDecisionSyncEntryService.sync_decision_order_from_callback_services',
+            'PurchaseSupplierAiDecisionSyncEntryService.sync_pending_decision_ai_orders_services',
             'async def _sync_decision_accepted',
             'async def _sync_decision_rejected',
             'async def _sync_decision_order_from_external_payload',
@@ -296,6 +303,18 @@ class PurchaseSupplierAiConversationServiceTestCase(unittest.IsolatedAsyncioTest
         ]:
             self.assertNotIn(marker, decision_sync_service)
             self.assertIn(marker, decision_sync_context_service)
+
+        for marker in [
+            'class PurchaseSupplierAiDecisionSyncEntryService:',
+            'def build_external_order_from_callback',
+            'async def list_pending_decision_rows',
+            'def external_order_matches_index',
+            'ProcurementAiAdapter.list_orders',
+            'PurchaseSupplierAiConversationIndex.biz_stage.in_',
+            'payload.order_id or payload.external_order_id',
+        ]:
+            self.assertNotIn(marker, decision_sync_service)
+            self.assertIn(marker, decision_sync_entry_service)
 
         self.assertIn('async def confirm_buyer_order_services', conversation_service)
         self.assertNotIn('async def confirm_buyer_order_services', decision_sync_service)
@@ -425,6 +444,60 @@ class PurchaseSupplierAiConversationServiceTestCase(unittest.IsolatedAsyncioTest
 
         self.assertEqual(PurchaseSupplierAiDecisionSyncService._external_order_id(external_order), 'EO-1')
         self.assertEqual(PurchaseSupplierAiDecisionSyncService._external_group_no(external_order, None), 'PG202606050527')
+
+    def test_supplier_ai_decision_sync_entry_builds_callback_external_order(self):
+        payload = ProcurementAiStatusCallbackModel(
+            event_type='procurement.order_accepted',
+            order_id='EO-1',
+            external_order_id='BO-1',
+            external_inquiry_id='PG260001',
+            request_key='PG260001-QDHX-direct',
+            supplier_code='QDHX',
+            supplier_name='Qingdao Hongxing',
+            total_amount=125.5,
+            latest_quote={'totalAmount': 125.5},
+            items=[{'quantity': 1}],
+            payload={'raw': True},
+        )
+
+        external_order = PurchaseSupplierAiDecisionSyncEntryService.build_external_order_from_callback(
+            payload,
+            conversation_service=PurchaseSupplierAiConversationService,
+        )
+
+        self.assertEqual(external_order['id'], 'EO-1')
+        self.assertEqual(external_order['externalOrderId'], 'BO-1')
+        self.assertEqual(external_order['externalInquiryId'], 'PG260001')
+        self.assertEqual(external_order['supplierCode'], 'QDHX')
+        self.assertEqual(external_order['status'], 'order_accepted')
+        self.assertEqual(external_order['totalAmount'], 125.5)
+        self.assertEqual(external_order['latestQuote'], {'totalAmount': 125.5})
+        self.assertEqual(external_order['payload'], {'raw': True})
+
+    def test_supplier_ai_decision_sync_entry_matches_pending_by_session_or_order(self):
+        row = SimpleNamespace(external_session_id='session-1', external_order_id='order-1')
+
+        self.assertTrue(
+            PurchaseSupplierAiDecisionSyncEntryService.external_order_matches_index(
+                {'sessionId': 'session-1'},
+                row,
+                conversation_service=PurchaseSupplierAiConversationService,
+            )
+        )
+        self.assertTrue(
+            PurchaseSupplierAiDecisionSyncEntryService.external_order_matches_index(
+                {'id': 'order-1'},
+                row,
+                conversation_service=PurchaseSupplierAiConversationService,
+            )
+        )
+        self.assertFalse(
+            PurchaseSupplierAiDecisionSyncEntryService.external_order_matches_index(
+                {'sessionId': 'session-2', 'id': 'order-2'},
+                row,
+                conversation_service=PurchaseSupplierAiConversationService,
+            )
+        )
 
     async def test_ensure_supplier_user_returns_existing_bound_user(self):
         existing_user = SimpleNamespace(user_id=10012, partner_id=920208)

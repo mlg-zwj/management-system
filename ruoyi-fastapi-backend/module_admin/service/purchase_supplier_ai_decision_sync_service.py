@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from exceptions.exception import ServiceException
@@ -22,9 +22,11 @@ from module_admin.service.purchase_decision_service import PurchaseDecisionServi
 from module_admin.service.purchase_supplier_ai_decision_sync_context_service import (
     PurchaseSupplierAiDecisionSyncContextService,
 )
+from module_admin.service.purchase_supplier_ai_decision_sync_entry_service import (
+    PurchaseSupplierAiDecisionSyncEntryService,
+)
 from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
 from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
-from module_ai.service.procurement_ai_adapter import ProcurementAiAdapter
 from utils.log_util import logger
 
 
@@ -49,34 +51,12 @@ class PurchaseSupplierAiDecisionSyncService:
         operator_name: str | None = None,
         conversation_service=None,
     ) -> ProcurementAiDecisionSyncResultModel:
-        service = cls._conversation_service(conversation_service)
-        status = service._normalize_external_status(payload.status or payload.event_type)
-        external_order = {
-            'id': payload.order_id or payload.external_order_id,
-            'orderId': payload.order_id,
-            'externalOrderId': payload.external_order_id,
-            'external_inquiry_id': payload.external_inquiry_id,
-            'externalInquiryId': payload.external_inquiry_id,
-            'request_key': payload.request_key,
-            'requestKey': payload.request_key,
-            'supplier_code': payload.supplier_code,
-            'supplierCode': payload.supplier_code,
-            'supplier_name': payload.supplier_name,
-            'supplierName': payload.supplier_name,
-            'status': status,
-            'delivery_due_at': payload.delivery_due_at,
-            'deliveryDueAt': payload.delivery_due_at,
-            'totalAmount': payload.total_amount,
-            'latest_quote': payload.latest_quote,
-            'latestQuote': payload.latest_quote,
-            'items': payload.items,
-            'payload': payload.payload,
-        }
-        return await service._sync_decision_order_from_external_payload(
+        return await PurchaseSupplierAiDecisionSyncEntryService.sync_decision_order_from_callback_services(
             db,
-            external_order,
+            payload,
             operator_id=operator_id,
             operator_name=operator_name,
+            conversation_service=conversation_service,
         )
 
     @classmethod
@@ -89,57 +69,13 @@ class PurchaseSupplierAiDecisionSyncService:
         operator_name: str | None = None,
         conversation_service=None,
     ) -> list[ProcurementAiDecisionSyncResultModel]:
-        service = cls._conversation_service(conversation_service)
-        result = await db.execute(
-            select(PurchaseSupplierAiConversationIndex)
-            .where(
-                PurchaseSupplierAiConversationIndex.biz_stage.in_(['decision', 'direct_order']),
-                PurchaseSupplierAiConversationIndex.is_deleted == 0,
-                PurchaseSupplierAiConversationIndex.supplier_visible == 1,
-                or_(
-                    PurchaseSupplierAiConversationIndex.status.is_(None),
-                    PurchaseSupplierAiConversationIndex.status.notin_(
-                        ['order_created', 'buyer_rejected', 'not_awarded', 'order_finished', 'order_cancelled']
-                    ),
-                ),
-            )
-            .order_by(PurchaseSupplierAiConversationIndex.updated_at.desc())
-            .limit(int(limit or 200))
+        return await PurchaseSupplierAiDecisionSyncEntryService.sync_pending_decision_ai_orders_services(
+            db,
+            limit=limit,
+            operator_id=operator_id,
+            operator_name=operator_name,
+            conversation_service=conversation_service,
         )
-        sync_results: list[ProcurementAiDecisionSyncResultModel] = []
-        for row in result.scalars().all():
-            if not row.supplier_code or not row.external_inquiry_id:
-                continue
-            try:
-                external_rows = await ProcurementAiAdapter.list_orders(
-                    supplier_code=row.supplier_code,
-                    external_inquiry_id=row.external_inquiry_id,
-                )
-                model = service._index_to_model(row)
-                for external_order in external_rows:
-                    session_id = str(service._value(external_order, 'session_id', 'sessionId') or '')
-                    order_id = str(service._value(external_order, 'id') or '')
-                    if session_id != str(row.external_session_id) and (
-                        not row.external_order_id or order_id != str(row.external_order_id)
-                    ):
-                        continue
-                    sync_result = await service._sync_decision_order_from_external_payload(
-                        db,
-                        external_order,
-                        fallback_model=model,
-                        operator_id=operator_id,
-                        operator_name=operator_name,
-                    )
-                    if sync_result.group_id is not None:
-                        sync_results.append(sync_result)
-                    break
-            except Exception as exc:
-                logger.warning(
-                    '采购 AI 决策状态兜底同步失败: session={} error={}',
-                    row.external_session_id,
-                    exc,
-                )
-        return sync_results
 
     @classmethod
     async def _sync_decision_order_after_supplier_confirm(
