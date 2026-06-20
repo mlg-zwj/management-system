@@ -51,6 +51,9 @@ from module_admin.service.purchase_supplier_ai_conversation_index_service import
 from module_admin.service.purchase_supplier_ai_conversation_order_sync_service import (
     PurchaseSupplierAiConversationOrderSyncService,
 )
+from module_admin.service.purchase_supplier_ai_conversation_query_service import (
+    PurchaseSupplierAiConversationQueryService,
+)
 from module_admin.service.purchase_supplier_ai_conversation_resolve_service import (
     PurchaseSupplierAiConversationResolveService,
 )
@@ -195,79 +198,13 @@ class PurchaseSupplierAiConversationService:
         supplier_id: int | None = None,
         is_page: bool = True,
     ) -> PageModel[PurchaseSupplierAiConversationModel] | list[PurchaseSupplierAiConversationModel]:
-        supplier_code: str | None = None
-        local_context: dict[str, Any] = {'biz_stage': query_object.biz_stage or 'order'}
-
-        bound_supplier_id = supplier_id or query_object.supplier_id
-        if bound_supplier_id:
-            partner = await cls._get_partner(db, int(bound_supplier_id))
-            supplier_code = partner.partner_code
-            local_context.update(
-                {
-                    'supplier_id': int(partner.id),
-                    'supplier_code': supplier_code,
-                    'supplier_name': partner.partner_name,
-                }
-            )
-
-        external_inquiry_id: str | None = None
-        if query_object.order_id:
-            order = await cls._get_order(db, int(query_object.order_id))
-            source_group = await cls._get_group_by_order_id(db, int(order.id))
-            external_inquiry_id = source_group.group_no if source_group else order.order_no
-            local_context.update(
-                {
-                    'biz_stage': 'order',
-                    'order_id': int(order.id),
-                    'order_no': order.order_no,
-                    'group_id': int(source_group.id) if source_group else None,
-                    'group_no': source_group.group_no if source_group else None,
-                    'supplier_id': int(order.partner_id) if order.partner_id else local_context.get('supplier_id'),
-                    'supplier_name': order.partner_name,
-                }
-            )
-            if not supplier_code and order.partner_id:
-                partner = await cls._get_partner(db, int(order.partner_id))
-                supplier_code = partner.partner_code
-                local_context.update({'supplier_code': supplier_code})
-        elif query_object.group_id:
-            group = await cls._get_group(db, int(query_object.group_id))
-            external_inquiry_id = group.group_no
-            local_context.update(
-                {
-                    'biz_stage': 'decision',
-                    'group_id': int(group.id),
-                    'group_no': group.group_no,
-                    'order_id': int(group.order_id) if group.order_id else None,
-                    'order_no': group.order_no,
-                    'supplier_name': group.supplier_name,
-                }
-            )
-
-        indexed_models = await cls._list_index_models(
+        return await PurchaseSupplierAiConversationQueryService.list_services(
             db,
             query_object,
-            supplier_id=bound_supplier_id,
-            context=local_context,
+            supplier_id=supplier_id,
+            is_page=is_page,
+            conversation_service=cls,
         )
-        if indexed_models:
-            refreshed_models: list[PurchaseSupplierAiConversationModel] = []
-            for item in indexed_models:
-                try:
-                    refreshed_models.append(await cls._refresh_external_model(db, item))
-                except ServiceException:
-                    refreshed_models.append(item)
-            indexed_models = refreshed_models
-            indexed_models = cls._filter_models(indexed_models, query_object)
-            return cls._page_models(indexed_models, query_object, is_page=is_page)
-
-        rows = await ProcurementAiAdapter.list_orders(
-            supplier_code=supplier_code,
-            external_inquiry_id=external_inquiry_id,
-        )
-        models = [cls._map_external_order(row, local_context) for row in rows]
-        models = cls._filter_models(models, query_object)
-        return cls._page_models(models, query_object, is_page=is_page)
 
     @classmethod
     async def sync_active_supplier_order_conversations_services(
@@ -405,28 +342,12 @@ class PurchaseSupplierAiConversationService:
     async def detail_services(
         cls, db: AsyncSession, conversation_id: str, *, supplier_id: int | None = None
     ) -> PurchaseSupplierAiConversationModel:
-        supplier_code = None
-        local_context: dict[str, Any] = {}
-        if supplier_id is not None:
-            partner = await cls._get_partner(db, supplier_id)
-            supplier_code = partner.partner_code
-            local_context.update(
-                {
-                    'supplier_id': int(partner.id),
-                    'supplier_code': supplier_code,
-                    'supplier_name': partner.partner_name,
-                }
-            )
-        indexed = await cls._get_index_by_session(db, conversation_id, supplier_id=supplier_id)
-        if indexed is not None:
-            return await cls._refresh_external_model(db, cls._index_to_model(indexed, context=local_context))
-        rows = await ProcurementAiAdapter.list_orders(supplier_code=supplier_code)
-        for row in rows:
-            session_id = cls._value(row, 'session_id', 'sessionId')
-            if str(session_id or '') == str(conversation_id):
-                model = cls._map_external_order(row, local_context)
-                return await cls._upsert_conversation_index(db, model)
-        raise ServiceException(message='采购 AI 会话不存在或无权访问')
+        return await PurchaseSupplierAiConversationQueryService.detail_services(
+            db,
+            conversation_id,
+            supplier_id=supplier_id,
+            conversation_service=cls,
+        )
 
     @classmethod
     async def update_status_services(
@@ -942,30 +863,10 @@ class PurchaseSupplierAiConversationService:
     def _map_external_order(
         cls, external_order: dict[str, Any], context: dict[str, Any] | None = None
     ) -> PurchaseSupplierAiConversationModel:
-        context = context or {}
-        session_id = cls._value(external_order, 'session_id', 'sessionId')
-        supplier_code = cls._value(external_order, 'supplier_code', 'supplierCode') or context.get('supplier_code')
-        external_inquiry_id = cls._value(external_order, 'external_inquiry_id', 'externalInquiryId') or context.get(
-            'external_inquiry_id'
-        )
-        return PurchaseSupplierAiConversationModel(
-            id=str(session_id) if session_id else None,
-            biz_stage=context.get('biz_stage') or 'order',
-            group_id=context.get('group_id'),
-            group_no=context.get('group_no') if context.get('biz_stage') in {'decision', 'direct_order'} else None,
-            order_id=context.get('order_id'),
-            order_no=context.get('order_no') or external_inquiry_id,
-            supplier_id=context.get('supplier_id'),
-            supplier_code=supplier_code,
-            supplier_name=cls._value(external_order, 'supplier_name', 'supplierName') or context.get('supplier_name'),
-            external_provider=ProcurementAiAdapter.PROVIDER,
-            external_session_id=str(session_id) if session_id else None,
-            external_order_id=str(cls._value(external_order, 'id')) if cls._value(external_order, 'id') else None,
-            external_inquiry_id=external_inquiry_id,
-            request_key=cls._value(external_order, 'request_key', 'requestKey'),
-            status=cls._value(external_order, 'status') or 'unknown',
-            created_at=cls._parse_datetime(cls._value(external_order, 'created_at', 'createdAt')),
-            updated_at=cls._parse_datetime(cls._value(external_order, 'updated_at', 'updatedAt')),
+        return PurchaseSupplierAiConversationQueryService.map_external_order(
+            external_order,
+            context,
+            conversation_service=cls,
         )
 
     @classmethod
@@ -1029,49 +930,14 @@ class PurchaseSupplierAiConversationService:
         operator_name: str | None = None,
         sync_tracker: dict[str, list[int]] | None = None,
     ) -> PurchaseSupplierAiConversationModel:
-        if model.status in cls.HARD_TERMINAL_STATUSES:
-            return model
-        if not model.external_session_id:
-            return model
-        rows = await ProcurementAiAdapter.list_orders(
-            supplier_code=model.supplier_code,
-            external_inquiry_id=model.external_inquiry_id,
+        return await PurchaseSupplierAiConversationQueryService.refresh_external_model(
+            db,
+            model,
+            operator_id=operator_id,
+            operator_name=operator_name,
+            sync_tracker=sync_tracker,
+            conversation_service=cls,
         )
-        for row in rows:
-            session_id = str(cls._value(row, 'session_id', 'sessionId') or '')
-            order_id = str(cls._value(row, 'id') or '')
-            if session_id == str(model.external_session_id) or (
-                model.external_order_id and order_id == str(model.external_order_id)
-            ):
-                refreshed = cls._map_external_order(row, cls._model_context(model))
-                updated = await cls._upsert_conversation_index(db, refreshed)
-                try:
-                    await cls._sync_decision_order_from_external_payload(
-                        db,
-                        row,
-                        fallback_model=updated,
-                        operator_id=operator_id,
-                        operator_name=operator_name,
-                    )
-                    refreshed_index = await cls._get_index_by_session(db, updated.external_session_id or '')
-                    if refreshed_index is not None:
-                        updated = cls._index_to_model(refreshed_index, fallback=updated)
-                except Exception as exc:
-                    logger.warning(
-                        '采购 AI 决策接单状态同步失败: session={} order={} error={}',
-                        updated.external_session_id,
-                        updated.external_order_id,
-                        exc,
-                    )
-                await cls._sync_local_order_confirm_from_conversation(
-                    db,
-                    updated,
-                    operator_id=operator_id,
-                    operator_name=operator_name,
-                    sync_tracker=sync_tracker,
-                )
-                return updated
-        return model
 
     @classmethod
     async def _clear_unread(cls, db: AsyncSession, conversation_id: str, *, target: str) -> None:
@@ -1153,12 +1019,7 @@ class PurchaseSupplierAiConversationService:
 
     @classmethod
     def _value(cls, payload: Any, *keys: str) -> Any:
-        for key in keys:
-            if isinstance(payload, dict) and key in payload:
-                return payload.get(key)
-            if hasattr(payload, key):
-                return getattr(payload, key)
-        return None
+        return PurchaseSupplierAiConversationQueryService.value(payload, *keys)
 
     @classmethod
     def _number(cls, value: Any, *, default: float) -> float:
@@ -1173,11 +1034,4 @@ class PurchaseSupplierAiConversationService:
 
     @classmethod
     def _parse_datetime(cls, value: Any) -> datetime | None:
-        if isinstance(value, datetime):
-            return value
-        if not value:
-            return None
-        try:
-            return datetime.fromisoformat(str(value).replace('Z', '+00:00'))
-        except ValueError:
-            return None
+        return PurchaseSupplierAiConversationQueryService.parse_datetime(value)

@@ -101,6 +101,42 @@ class PurchaseSupplierAiConversationServiceTestCase(unittest.IsolatedAsyncioTest
             self.assertNotIn(old_marker, conversation_service)
             self.assertIn(new_marker, resolve_service)
 
+    def test_conversation_query_logic_is_owned_by_query_service(self):
+        conversation_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_service.py'
+        ).read_text(encoding='utf-8')
+        query_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_query_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSupplierAiConversationQueryService.list_services',
+            'PurchaseSupplierAiConversationQueryService.detail_services',
+            'PurchaseSupplierAiConversationQueryService.refresh_external_model',
+            'PurchaseSupplierAiConversationQueryService.map_external_order',
+        ]:
+            self.assertIn(marker, conversation_service)
+
+        for marker in [
+            'class PurchaseSupplierAiConversationQueryService:',
+            'async def list_services',
+            'async def detail_services',
+            'async def refresh_external_model',
+            'def map_external_order',
+            'refreshed_models',
+            '采购 AI 决策接单状态同步失败',
+            'created_at=service._parse_datetime',
+        ]:
+            self.assertIn(marker, query_service)
+
+        for marker in [
+            'refreshed_models',
+            '采购 AI 决策接单状态同步失败',
+            'created_at=cls._parse_datetime',
+            'rows = await ProcurementAiAdapter.list_orders',
+        ]:
+            self.assertNotIn(marker, conversation_service)
+
     def test_supplier_ai_user_logic_is_owned_by_user_service(self):
         conversation_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_service.py'
