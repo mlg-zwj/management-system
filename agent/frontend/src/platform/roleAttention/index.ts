@@ -10,6 +10,7 @@ export {
   loadRoleAttentionSummary,
   mergeRoleAttentionSourceSummary,
   normalizeRoleAttentionSourceId,
+  roleAttentionRoleKeysMatch,
   roleAttentionRegistry,
   roleAttentionSummary,
 } from "./registry";

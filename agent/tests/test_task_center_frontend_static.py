@@ -141,9 +141,10 @@ def test_app_sidebar_uses_role_attention_registry_for_attention_dot() -> None:
         "ROLE_ATTENTION_REFRESH_EVENT",
         "roleAttentionRefreshRequest",
         "sourceId: sourceId || null",
-        "normalizeRoleAttentionRoleKey(roleResidentKey)",
+        "roleAttentionRoleKeysMatch(detail.roleKey, roleResidentKey, sourceId)",
     ):
         assert marker in role_attention_hook
+    assert "function normalizeRoleAttentionRoleKey(" not in role_attention_hook
     assert "listSidebarSessionSummaries(roleResidentKey)" in preload_hook
     for marker in (
         "getRoleQueueSummary(",
@@ -166,6 +167,10 @@ def test_app_sidebar_uses_role_attention_registry_for_attention_dot() -> None:
         "sourceId: sourceId || null",
         "normalizeRoleAttentionSourceId(source.id, provider.id)",
         "Role attention provider already registered",
+        "export function roleAttentionRoleKeysMatch(",
+        'typeof provider.supportsRole === "function"',
+        "roleAttentionProviderSupportsRole(provider, left)",
+        "roleAttentionProviderSupportsRole(provider, right)",
     ):
         assert marker in registry
     assert "function mergeRoleAttentionSourceSummary(" not in role_attention_hook

@@ -122,6 +122,29 @@ export function mergeRoleAttentionSourceSummary(
   return roleAttentionSummary(roleKey, nextSources);
 }
 
+export function roleAttentionRoleKeysMatch(
+  leftRoleKey: string | null | undefined,
+  rightRoleKey: string | null | undefined,
+  sourceId?: string | null,
+): boolean {
+  const left = normalizeRoleKey(leftRoleKey);
+  const right = normalizeRoleKey(rightRoleKey);
+  if (!left || !right) {
+    return false;
+  }
+  if (left === right) {
+    return true;
+  }
+  const normalizedSourceId = normalizeRoleAttentionSourceId(sourceId);
+  return roleAttentionRegistry.list().some(
+    (provider) =>
+      typeof provider.supportsRole === "function" &&
+      (!normalizedSourceId || provider.id === normalizedSourceId) &&
+      roleAttentionProviderSupportsRole(provider, left) &&
+      roleAttentionProviderSupportsRole(provider, right),
+  );
+}
+
 export const roleAttentionRegistry = new RoleAttentionRegistry();
 
 export function loadRoleAttentionSummary(context: RoleAttentionLoadContext): Promise<RoleAttentionSummary> {

@@ -7,6 +7,7 @@ import {
   loadRoleAttentionSummary,
   mergeRoleAttentionSourceSummary,
   normalizeRoleAttentionSourceId,
+  roleAttentionRoleKeysMatch,
   roleAttentionTitle,
   type RoleAttentionRefreshDetail,
   type RoleAttentionSummary,
@@ -16,10 +17,6 @@ type RoleAttentionRefreshRequest = {
   version: number;
   sourceId: string | null;
 };
-
-function normalizeRoleAttentionRoleKey(roleKey: string | null | undefined): string {
-  return String(roleKey || "").trim().toLowerCase();
-}
 
 export function useAppSidebarRoleAttention({
   hydrated,
@@ -97,12 +94,13 @@ export function useAppSidebarRoleAttention({
 
     function refreshRoleAttention(event: Event) {
       const detail = (event as CustomEvent<RoleAttentionRefreshDetail>).detail;
-      const targetRole = normalizeRoleAttentionRoleKey(detail?.roleKey);
-      const currentRole = normalizeRoleAttentionRoleKey(roleResidentKey);
-      if (targetRole && targetRole !== currentRole) {
+      const sourceId = normalizeRoleAttentionSourceId(detail?.sourceId);
+      if (
+        detail?.roleKey &&
+        !roleAttentionRoleKeysMatch(detail.roleKey, roleResidentKey, sourceId)
+      ) {
         return;
       }
-      const sourceId = normalizeRoleAttentionSourceId(detail?.sourceId);
       setRoleAttentionRefreshRequest((request) => ({
         version: request.version + 1,
         sourceId: sourceId || null,
