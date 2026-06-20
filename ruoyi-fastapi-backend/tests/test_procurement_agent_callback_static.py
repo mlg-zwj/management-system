@@ -4,6 +4,8 @@ from pathlib import Path
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = BACKEND_ROOT.parent
+AGENT_SESSION_CONVERSATION = REPO_ROOT / 'agent' / 'frontend' / 'src' / 'components' / 'SessionConversation.tsx'
+AGENT_FRONTEND_SRC = REPO_ROOT / 'agent' / 'frontend' / 'src'
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 sys.argv = [sys.argv[0]]
@@ -31,22 +33,56 @@ class ProcurementAgentCallbackStaticTestCase(unittest.TestCase):
         content = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_callback_service.py'
         ).read_text(encoding='utf-8')
+        payload_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_callback_payload_service.py'
+        ).read_text(encoding='utf-8')
+        resolution_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_callback_resolution_service.py'
+        ).read_text(encoding='utf-8')
+        event_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_callback_event_service.py'
+        ).read_text(encoding='utf-8')
 
         self.assertIn('PurchaseSupplierAiDispatch', content)
         self.assertIn('PurchaseSupplierAiMessage', content)
+        self.assertIn('ProcurementAgentCallbackPayloadService.build_idempotency_key', content)
+        self.assertIn('ProcurementAgentCallbackResolutionService.resolve_partner', content)
+        self.assertIn('ProcurementAgentCallbackEventService.apply_quote_results', content)
+        self.assertIn('ProcurementAgentCallbackEventService.apply_order_acceptance', content)
+        self.assertIn('ProcurementAgentCallbackEventService.apply_exception_event', content)
+        self.assertIn('ProcurementAgentCallbackEventService.create_supplier_followup_exception', content)
+        self.assertNotIn('PurchaseRequestGroupSupplierCandidate', content)
+        self.assertNotIn('ProductionExceptionService', content)
+        self.assertNotIn('GROUP_STATUS_PENDING_PRICING_CONFIRM', content)
+
         self.assertIn('_build_idempotency_key', content)
         self.assertIn('external_message_id == idempotency_key', content)
-        self.assertIn('GROUP_STATUS_PENDING_PRICING_CONFIRM', content)
-        self.assertIn('SUPPLIER_CONFIRM_STATUS_ACCEPTED', content)
-        self.assertIn('SUPPLIER_CONFIRM_STATUS_REJECTED', content)
-        self.assertIn('GROUP_STATUS_PENDING_TRANSFER', content)
-        self.assertIn('quoteResults', content)
-        self.assertIn('requestKey', content)
-        self.assertIn('externalOrderId', content)
-        self.assertIn('orderSupplierId', content)
-        self.assertIn('taskId', content)
-        self.assertIn('normalize_datetime', content)
-        self.assertIn('parsed.astimezone().replace(tzinfo=None)', content)
+        for marker in [
+            'GROUP_STATUS_PENDING_PRICING_CONFIRM',
+            'SUPPLIER_CONFIRM_STATUS_ACCEPTED',
+            'SUPPLIER_CONFIRM_STATUS_REJECTED',
+            'GROUP_STATUS_PENDING_TRANSFER',
+            'class ProcurementAgentCallbackEventService:',
+        ]:
+            self.assertIn(marker, event_service)
+        for marker in [
+            'quoteResults',
+            'requestKey',
+            'externalOrderId',
+            'orderSupplierId',
+            'taskId',
+            'normalize_datetime',
+            'parsed.astimezone().replace(tzinfo=None)',
+            'class ProcurementAgentCallbackPayloadService:',
+        ]:
+            self.assertIn(marker, payload_service)
+        for marker in [
+            'class ProcurementAgentCallbackResolutionService:',
+            'Partner.partner_code == supplier_code',
+            'PurchaseOrder.order_no.in_(source_nos)',
+            'PurchaseRequestSplitGroup.group_no.in_(source_nos)',
+        ]:
+            self.assertIn(marker, resolution_service)
 
     def test_procurement_ai_adapter_uses_erp_callback_url_and_health_check(self):
         content = (BACKEND_ROOT / 'module_ai' / 'service' / 'procurement_ai_adapter.py').read_text(encoding='utf-8')
@@ -60,40 +96,32 @@ class ProcurementAgentCallbackStaticTestCase(unittest.TestCase):
         self.assertNotIn('demo://management-system-procurement-callback', content)
 
     def test_supplier_exception_report_card_uses_persisted_order_status(self):
-        content = (
-            REPO_ROOT
-            / 'ruoyi-fastapi-backend'
-            / 'agent'
-            / 'frontend'
-            / 'src'
-            / 'components'
-            / 'SessionConversation.tsx'
+        content = AGENT_SESSION_CONVERSATION.read_text(encoding='utf-8')
+        timeline_model = (
+            AGENT_FRONTEND_SRC / 'modules' / 'supplier' / 'supplierOrderTimelineModel.ts'
         ).read_text(encoding='utf-8')
 
-        self.assertIn('isSupplierExceptionReportedStatus', content)
-        self.assertIn('"exception_reported"', content)
+        self.assertIn('isSupplierExceptionReportedStatus', timeline_model)
+        self.assertIn('"exception_reported"', timeline_model)
         self.assertIn('supplierExceptionSubmittedOrderIds', content)
         self.assertIn('actionType === "procurement.supplier_exception.submit"', content)
         self.assertIn('supplierExceptionSubmitted ||', content)
 
     def test_purchase_workbench_uses_detail_execution_quantities(self):
-        content = (
-            REPO_ROOT
-            / 'ruoyi-fastapi-backend'
-            / 'agent'
-            / 'frontend'
-            / 'src'
-            / 'components'
-            / 'SessionConversation.tsx'
+        quantity_model = (
+            AGENT_FRONTEND_SRC / 'modules' / 'procurement' / 'workbench' / 'purchaseWorkbenchDetailQuantityModel.ts'
+        ).read_text(encoding='utf-8')
+        warehouse_model = (
+            AGENT_FRONTEND_SRC / 'modules' / 'procurement' / 'workbench' / 'purchaseWorkbenchWarehouseStatusModel.ts'
         ).read_text(encoding='utf-8')
 
-        self.assertIn('"supplierDeliveryQuantity"', content)
-        self.assertIn('"supplier_delivery_quantity"', content)
-        self.assertIn('"factoryDeliveryQuantity"', content)
-        self.assertIn('"outsourceDeliveryQuantity"', content)
-        self.assertIn('const executionRecords = detailRecords.length > 0 ? detailRecords : records;', content)
-        self.assertIn('firstPositiveNumber(executionRecords, PURCHASE_WORKBENCH_DELIVERY_QUANTITY_KEYS)', content)
-        self.assertIn('firstCompactText(executionRecords, PURCHASE_WORKBENCH_DELIVERY_STATUS_KEYS)', content)
+        self.assertIn('"supplierDeliveryQuantity"', quantity_model)
+        self.assertIn('"supplier_delivery_quantity"', quantity_model)
+        self.assertIn('"factoryDeliveryQuantity"', quantity_model)
+        self.assertIn('"outsourceDeliveryQuantity"', quantity_model)
+        self.assertIn('const executionRecords = detailRecords.length > 0 ? detailRecords : records;', warehouse_model)
+        self.assertIn('firstPositiveNumber(executionRecords, PURCHASE_WORKBENCH_DELIVERY_QUANTITY_KEYS)', warehouse_model)
+        self.assertIn('firstCompactText(executionRecords, PURCHASE_WORKBENCH_DELIVERY_STATUS_KEYS)', warehouse_model)
 
     def test_menu_sql_hides_legacy_ai_chat_model_skill_and_adds_procurement_conversation(self):
         content = (
@@ -117,22 +145,22 @@ class ProcurementAgentCallbackStaticTestCase(unittest.TestCase):
         self.assertIn('agent-backend', start_content)
         self.assertIn('agent-frontend', start_content)
         self.assertIn('backend.app.main:app', start_content)
-        self.assertIn("'db', 'auth_db', 'redis'", start_content)
+        self.assertIn("'up', '-d', 'postgres', 'redis'", start_content)
         self.assertIn('NEXT_PUBLIC_API_PORT', start_content)
         self.assertIn('VITE_AGENT_WEB_URL', start_content)
         self.assertIn("'--host', '0.0.0.0'", start_content)
-        self.assertIn("'run', 'dev', '--', '--hostname', '0.0.0.0'", start_content)
+        self.assertIn("'dev', '--hostname', '0.0.0.0'", start_content)
         self.assertIn('PROCUREMENT_TOKEN', start_content)
         self.assertIn('PROCUREMENT_BASE_URL', start_content)
         self.assertIn('PROCUREMENT_CALLBACK_QUOTE_PATH', start_content)
         self.assertIn('PROCUREMENT_AI_BASE_URL', start_content)
         self.assertIn('PROCUREMENT_AI_ADMIN_TOKEN', start_content)
-        self.assertIn("'http://127.0.0.1:9099'", start_content)
-        self.assertNotIn("'http://127.0.0.1:9099/dev-api'", start_content)
-        self.assertIn('AgentRedisPort = 19379', start_content)
-        self.assertIn('REDIS_DATABASE = $ErpRedisDatabase', start_content)
-        self.assertIn('ERP Redis reuses Agent Docker Redis', start_content)
-        self.assertIn('/api/agent/procurement/health', start_content)
+        self.assertIn('http://127.0.0.1:$ErpBackendPort', start_content)
+        self.assertNotIn('http://127.0.0.1:$ErpBackendPort/dev-api', start_content)
+        self.assertIn('DevRedisPort = 16379', start_content)
+        self.assertIn('REDIS_PORT = [string]$DevRedisPort', start_content)
+        self.assertIn('REDIS_DATABASE = \'2\'', start_content)
+        self.assertIn('$ProcurementAiBaseUrl/health', start_content)
         self.assertIn('*.pid.json', stop_content)
         self.assertIn('Stop-ProcessTree', stop_content)
         self.assertIn('19081', start_content)
