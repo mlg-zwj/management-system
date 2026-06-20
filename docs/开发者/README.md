@@ -36,6 +36,7 @@
 11. `SessionConversation.tsx` 不再新增业务卡片、业务交互 request import 或大段输入意图判断，只允许兼容旧能力和逐步迁移。
 12. 采购主流程是核心受控区，不做多人并发大重构。
 13. 后端新增业务分支只能进入 `modules/{domain}/handlers/` 或 `modules/{domain}/adapters/`。
+14. 采购/设计相关 FastAPI dependency getter 放到 `agent/backend/app/modules/procurement/dependencies.py`，不要把采购 workflow 构造逻辑写回全局 `agent/backend/app/dependencies.py`。
 
 ## 每次开发前检查
 

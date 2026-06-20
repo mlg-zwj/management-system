@@ -375,6 +375,45 @@ def test_backend_business_modules_do_not_depend_on_agent_service_or_cross_module
             assert illegal_imports == [], f"{source_file} imports {illegal_imports}"
 
 
+def test_global_dependencies_delegate_procurement_factories_to_domain_module() -> None:
+    dependencies = (BACKEND_APP / "dependencies.py").read_text(encoding="utf-8")
+    procurement_dependencies = (
+        BACKEND_APP / "modules" / "procurement" / "dependencies.py"
+    ).read_text(encoding="utf-8")
+
+    assert "from backend.app.modules.procurement.dependencies import (" in dependencies
+    for getter in [
+        "get_buyer_order_workflow",
+        "get_external_order_workflow",
+        "get_procurement_maintenance_workflow",
+        "get_procurement_order_service",
+        "get_procurement_supplier_inquiry_service",
+        "get_procurement_trace_service",
+        "get_supplier_order_workflow",
+        "get_supplier_registry_workflow",
+        "get_supplier_timeout_workflow",
+        "get_buyer_procurement_task_workflow",
+    ]:
+        assert getter in dependencies
+        assert f"def {getter}(" not in dependencies
+        assert f"def {getter}(" in procurement_dependencies
+
+    for marker in [
+        "BuyerOrderWorkflow(",
+        "ExternalOrderWorkflow(",
+        "ProcurementMaintenanceWorkflow(",
+        "ProcurementOrderService(",
+        "ProcurementSupplierInquiryService(",
+        "ProcurementTraceService(",
+        "SupplierOrderWorkflow(",
+        "SupplierRegistryWorkflow(",
+        "SupplierTimeoutWorkflow(",
+        "BuyerProcurementTaskWorkflow(",
+    ]:
+        assert marker not in dependencies
+        assert marker in procurement_dependencies
+
+
 def test_procurement_workbench_presentation_is_owned_by_frontend_module() -> None:
     session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8"
@@ -2536,7 +2575,9 @@ def test_procurement_supplier_registry_crud_is_owned_by_handler() -> None:
     procurement_router = (BACKEND_APP / "routers" / "procurement_orders.py").read_text(
         encoding="utf-8"
     )
-    dependencies = (BACKEND_APP / "dependencies.py").read_text(encoding="utf-8")
+    dependencies = (
+        BACKEND_APP / "modules" / "procurement" / "dependencies.py"
+    ).read_text(encoding="utf-8")
     workflow = (
         BACKEND_APP
         / "modules"
@@ -3504,7 +3545,9 @@ def test_supplier_order_write_routes_use_supplier_workflow() -> None:
     debug_router = (BACKEND_APP / "routers" / "debug_procurement.py").read_text(
         encoding="utf-8"
     )
-    dependencies = (BACKEND_APP / "dependencies.py").read_text(encoding="utf-8")
+    dependencies = (
+        BACKEND_APP / "modules" / "procurement" / "dependencies.py"
+    ).read_text(encoding="utf-8")
     workflow = (
         BACKEND_APP
         / "modules"
@@ -3629,7 +3672,9 @@ def test_supplier_timeout_route_uses_timeout_workflow() -> None:
     supplier_router = (
         BACKEND_APP / "routers" / "procurement_supplier_orders.py"
     ).read_text(encoding="utf-8")
-    dependencies = (BACKEND_APP / "dependencies.py").read_text(encoding="utf-8")
+    dependencies = (
+        BACKEND_APP / "modules" / "procurement" / "dependencies.py"
+    ).read_text(encoding="utf-8")
     service = (BACKEND_APP / "services" / "procurement_orders.py").read_text(
         encoding="utf-8"
     )
@@ -3681,7 +3726,9 @@ def test_supplier_order_reads_use_query_facade() -> None:
     debug_router = (BACKEND_APP / "routers" / "debug_procurement.py").read_text(
         encoding="utf-8"
     )
-    dependencies = (BACKEND_APP / "dependencies.py").read_text(encoding="utf-8")
+    dependencies = (
+        BACKEND_APP / "modules" / "procurement" / "dependencies.py"
+    ).read_text(encoding="utf-8")
     query = (
         BACKEND_APP
         / "modules"
@@ -3730,7 +3777,9 @@ def test_buyer_order_routes_and_sessions_use_buyer_workflow() -> None:
     debug_router = (
         BACKEND_APP / "routers" / "debug_procurement.py"
     ).read_text(encoding="utf-8")
-    dependencies = (BACKEND_APP / "dependencies.py").read_text(encoding="utf-8")
+    dependencies = (
+        BACKEND_APP / "modules" / "procurement" / "dependencies.py"
+    ).read_text(encoding="utf-8")
     workflow = (
         BACKEND_APP
         / "modules"
@@ -4190,7 +4239,9 @@ def test_procurement_external_order_projection_is_owned_by_handler() -> None:
     debug_router = (BACKEND_APP / "routers" / "debug_procurement.py").read_text(
         encoding="utf-8"
     )
-    dependencies = (BACKEND_APP / "dependencies.py").read_text(encoding="utf-8")
+    dependencies = (
+        BACKEND_APP / "modules" / "procurement" / "dependencies.py"
+    ).read_text(encoding="utf-8")
     workflow = (
         BACKEND_APP
         / "modules"
@@ -4633,7 +4684,9 @@ def test_buyer_procurement_task_routes_use_domain_workflow() -> None:
     router = (BACKEND_APP / "routers" / "buyer_procurement_tasks.py").read_text(
         encoding="utf-8"
     )
-    dependencies = (BACKEND_APP / "dependencies.py").read_text(encoding="utf-8")
+    dependencies = (
+        BACKEND_APP / "modules" / "procurement" / "dependencies.py"
+    ).read_text(encoding="utf-8")
     service = (BACKEND_APP / "services" / "buyer_procurement_tasks.py").read_text(
         encoding="utf-8"
     )
@@ -5003,7 +5056,9 @@ def test_procurement_maintenance_tick_is_owned_by_handler() -> None:
 
 
 def test_procurement_worker_uses_dedicated_maintenance_workflow() -> None:
-    dependencies = (BACKEND_APP / "dependencies.py").read_text(encoding="utf-8")
+    dependencies = (
+        BACKEND_APP / "modules" / "procurement" / "dependencies.py"
+    ).read_text(encoding="utf-8")
     main = (BACKEND_APP / "main.py").read_text(encoding="utf-8")
     debug_router = (
         BACKEND_APP / "routers" / "debug_procurement.py"
@@ -5156,7 +5211,9 @@ def test_buyer_task_service_uses_order_projection_port() -> None:
         / "handlers"
         / "buyer_task_workflow.py"
     ).read_text(encoding="utf-8")
-    dependencies = (BACKEND_APP / "dependencies.py").read_text(encoding="utf-8")
+    dependencies = (
+        BACKEND_APP / "modules" / "procurement" / "dependencies.py"
+    ).read_text(encoding="utf-8")
     port = (
         BACKEND_APP
         / "modules"
