@@ -32,6 +32,7 @@ sys.modules['utils.common_util'] = common_util_stub
 
 from module_admin.entity.vo.purchase_order_detail_vo import PurchaseOrderDetailModel
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderModel, PurchaseOrderSplitRequestModel
+from module_admin.service.purchase_order_execution_metrics_query_service import PurchaseOrderExecutionMetricsQueryService
 from module_admin.service.purchase_order_service import PurchaseOrderService
 
 
@@ -42,6 +43,9 @@ class PurchaseOrderServiceTestCase(unittest.TestCase):
         ).read_text(encoding='utf-8')
         snapshot_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_execution_snapshot_service.py'
+        ).read_text(encoding='utf-8')
+        metrics_query_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_execution_metrics_query_service.py'
         ).read_text(encoding='utf-8')
 
         for marker in [
@@ -56,18 +60,22 @@ class PurchaseOrderServiceTestCase(unittest.TestCase):
             'async def _fill_detail_inbound_metrics',
             'async def _load_order_execution_snapshot_map',
             'async def _enrich_order_execution_rows',
+            'PurchaseOrderExecutionMetricsQueryService.load_order_execution_snapshot_map',
             'SupplierProcessConfirmDao.get_latest_by_sources',
         ]:
             self.assertIn(marker, snapshot_service)
 
         for marker in [
-            'delivery_mode = func.coalesce(',
-            'direct_supplier_delivery_exists = exists().where(',
-            "PurchaseSupplierDeliveryDetail.purchase_order_detail_id.label('order_detail_id')",
+            'class PurchaseOrderExecutionMetricsQueryService:',
+            'async def load_order_execution_snapshot_map',
+            "PurchaseOrderDetail.order_id.label('order_id')",
             "PurchaseSupplierDeliveryDetail.purchase_order_id.label('order_id')",
+            "PurchaseDirectDelivery.purchase_order_id.label('order_id')",
+            "MaterialInboundDetail.order_id.label('order_id')",
         ]:
             self.assertNotIn(marker, order_service)
-            self.assertIn(marker, snapshot_service)
+            self.assertNotIn(marker, snapshot_service)
+            self.assertIn(marker, metrics_query_service)
 
         self.assertIn('async def sync_order_execution_snapshot_services', order_service)
         self.assertIn("PurchaseOrderDao.edit_purchase_order_dao(db, {'id': order_id, 'status': order_status})", order_service)
@@ -324,6 +332,14 @@ class PurchaseOrderServiceTestCase(unittest.TestCase):
 
 
 class PurchaseOrderServiceAsyncTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_order_execution_metrics_query_returns_empty_without_querying_for_empty_ids(self):
+        db = SimpleNamespace(execute=AsyncMock())
+
+        result = await PurchaseOrderExecutionMetricsQueryService.load_order_execution_snapshot_map(db, [None])
+
+        self.assertEqual(result, {})
+        db.execute.assert_not_awaited()
+
     async def test_sync_order_execution_snapshot_updates_persisted_status(self):
         db = SimpleNamespace()
 
