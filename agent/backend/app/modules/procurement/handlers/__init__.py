@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from typing import get_args
+
 from backend.app.modules.procurement.core.dispatcher import ProcurementEventDispatcher
+from backend.app.modules.procurement.core.events import ProcurementEventType
 
 from . import (
     buyer_notifications,
@@ -17,15 +20,7 @@ from . import (
 
 def build_procurement_event_dispatcher() -> ProcurementEventDispatcher:
     dispatcher = ProcurementEventDispatcher()
-    for event_type in (
-        "ProcurementOrderPublished",
-        "SupplierQuoteSubmitted",
-        "SupplierOrderAccepted",
-        "SupplierOrderRejected",
-        "SupplierReplyTimedOut",
-        "SupplierShipmentRecorded",
-        "SupplierExceptionReported",
-    ):
+    for event_type in get_args(ProcurementEventType):
         dispatcher.register(event_type, trace_projection.handle_procurement_event_trace)
     dispatcher.register("ProcurementOrderPublished", supplier_sessions.handle_order_published)
     dispatcher.register("ProcurementOrderPublished", buyer_notifications.handle_order_published)

@@ -3,12 +3,13 @@ from __future__ import annotations
 import asyncio
 import logging
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, get_args
 from uuid import UUID
 
 from backend.app.modules.procurement.core import (
     ProcurementEventContext,
     ProcurementEventDispatcher,
+    ProcurementEventType,
     procurement_order_published_event,
     supplier_order_accepted_event,
     supplier_order_shipment_recorded_event,
@@ -61,6 +62,17 @@ def test_default_procurement_dispatcher_registers_order_published_handlers() -> 
     assert "backend.app.modules.procurement.handlers.buyer_notifications" in handler_modules
     assert "backend.app.modules.procurement.handlers.supplier_tasks" in handler_modules
     assert "backend.app.modules.procurement.handlers.erp_callbacks" in handler_modules
+
+
+def test_default_procurement_dispatcher_registers_trace_handler_for_all_events() -> None:
+    dispatcher = build_procurement_event_dispatcher()
+
+    for event_type in get_args(ProcurementEventType):
+        handler_modules = {
+            getattr(handler, "__module__", "")
+            for handler in dispatcher.handlers_for(event_type)
+        }
+        assert "backend.app.modules.procurement.handlers.trace_projection" in handler_modules
 
 
 def test_default_procurement_dispatcher_registers_buyer_notification_handlers() -> None:
