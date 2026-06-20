@@ -22,14 +22,18 @@ async def project_steps_to_tasks(
 ) -> None:
     if agent_tasks is None:
         return
+    first_error: Exception | None = None
     for step in steps:
         role_key = normalize_role_key_or_none(step.role_key or instance.owner_role_key)
         if role_key is None:
             continue
-        await agent_tasks.upsert_task_by_source(
-            task_from_workflow_step(instance, step, role_key),
-            event_type="workflow.step.projected",
-        )
+        try:
+            task = task_from_workflow_step(instance, step, role_key)
+            await agent_tasks.upsert_task_by_source(task, event_type="workflow.step.projected")
+        except Exception as exc:  # noqa: BLE001 - 单个步骤投影失败不应阻断后续步骤。
+            first_error = first_error or exc
+    if first_error is not None:
+        raise first_error
 
 
 def task_from_workflow_step(
@@ -37,9 +41,6 @@ def task_from_workflow_step(
     step: WorkflowStep,
     role_key: str,
 ) -> AgentTaskCreate:
-    task_domain = "approval" if step.step_type == "approval" else instance.domain
-    task_type = "approval_step" if step.step_type == "approval" else f"workflow_{step.step_type}"
-    title = workflow_step_title(instance, step)
     payload = {
         "workflow": {
             "id": str(instance.id),
@@ -71,8 +72,8 @@ def task_from_workflow_step(
         },
     }
     return AgentTaskCreate(
-        domain=task_domain,
-        task_type=task_type,
+        domain="approval" if step.step_type == "approval" else instance.domain,
+        task_type="approval_step" if step.step_type == "approval" else f"workflow_{step.step_type}",
         source_system="agent_workflow",
         source_biz_type="workflow_step",
         source_biz_id=str(step.id),
@@ -80,7 +81,7 @@ def task_from_workflow_step(
         assignee_user_id=str_or_none(step.assignee_user_id),
         assignee_partner_id=str_or_none(step.assignee_partner_id),
         status=task_status_from_workflow_status(step.status),
-        title=title,
+        title=workflow_step_title(instance, step),
         summary=f"{instance.workflow_key} / {step.step_key}",
         payload=payload,
         correlation_id=instance.correlation_id,

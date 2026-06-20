@@ -77,6 +77,7 @@ def test_developer_docs_are_indexed_and_cover_current_targets() -> None:
         "modules/{domain}/conversationTimelineRenderers.tsx",
         "modules/{domain}/session/sidebarVisibility.ts",
         "modules/procurement/dependencies.py",
+        "单个 step 写入 `agent_tasks` 失败",
         "新增 `ProcurementEventType`",
         "source id 常量",
         "session card `id`",
@@ -715,6 +716,8 @@ def test_workflow_platform_service_delegates_access_state_and_task_projection() 
         "def project_steps_to_tasks(",
         "def task_from_workflow_step(",
         "def task_status_from_workflow_status(",
+        "单个步骤投影失败",
+        "first_error",
     ):
         assert marker in task_projection
     for source in (access, state, task_projection):
@@ -928,7 +931,10 @@ def test_sessions_router_delegates_role_queue_entry_to_domain_handler() -> None:
     sessions_router = (BACKEND_APP / "routers" / "sessions.py").read_text(
         encoding="utf-8"
     )
-    role_queue_route_block = sessions_router.split('@router.get("/role-queue/{role_key}"', 1)[1].split(
+    role_queue_route_block = sessions_router.split(
+        '@router.get("/role-queue/{role_key}"',
+        1,
+    )[1].split(
         '@router.get("/sidebar-summaries/{role_key}"',
         1,
     )[0]

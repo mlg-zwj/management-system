@@ -115,6 +115,19 @@ class _FailingAgentTaskService:
         raise RuntimeError("task projection failed")
 
 
+class _FailFirstAgentTaskService:
+    def __init__(self) -> None:
+        self.calls = 0
+        self.upserts: list[dict[str, Any]] = []
+
+    async def upsert_task_by_source(self, body: Any, *, event_type: str = "upserted") -> Any:
+        self.calls += 1
+        if self.calls == 1:
+            raise RuntimeError("first task projection failed")
+        self.upserts.append({"body": body, "event_type": event_type})
+        return body
+
+
 def _run(awaitable: Any) -> Any:
     return asyncio.run(awaitable)
 
@@ -262,6 +275,39 @@ def test_create_workflow_does_not_fail_when_task_projection_fails() -> None:
     assert len(factory.instances) == 1
     assert len(factory.steps) == 1
     assert [event.event_type for event in factory.events] == ["workflow.created"]
+
+
+def test_create_workflow_continues_projecting_later_steps_after_task_failure() -> None:
+    factory = _FakeSessionFactory()
+    agent_tasks = _FailFirstAgentTaskService()
+    service = WorkflowService(factory, agent_tasks=agent_tasks)  # type: ignore[arg-type]
+
+    _run(
+        service.create_workflow(
+            WorkflowInstanceCreate(
+                workflow_key="procurement.approval",
+                domain="procurement",
+                owner_role_key="purchase_user",
+                steps=[
+                    WorkflowStepCreate(
+                        step_key="buyer_confirm",
+                        step_type="approval",
+                        role_key="purchase_user",
+                    ),
+                    WorkflowStepCreate(
+                        step_key="manager_confirm",
+                        step_type="approval",
+                        role_key="purchase_manager",
+                    ),
+                ],
+            ),
+            access=AgentTaskAccessContext(is_admin=True),
+        )
+    )
+
+    assert agent_tasks.calls == 2
+    assert len(agent_tasks.upserts) == 1
+    assert agent_tasks.upserts[0]["body"].role_key == "purchase_manager"
 
 
 def test_supplier_can_only_list_workflows_with_own_partner_step() -> None:
