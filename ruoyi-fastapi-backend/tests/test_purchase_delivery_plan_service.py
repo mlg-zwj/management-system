@@ -94,6 +94,36 @@ class PurchaseDeliveryPlanServiceRuleTestCase(unittest.TestCase):
             self.assertNotIn(marker, delivery_plan_service)
             self.assertIn(marker, execution_service)
 
+    def test_split_logic_is_owned_by_split_service(self):
+        delivery_plan_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_delivery_plan_service.py'
+        ).read_text(encoding='utf-8')
+        split_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_delivery_plan_split_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseDeliveryPlanSplitService.validate_split_quantities',
+            'PurchaseDeliveryPlanSplitService.generate_plan_no',
+            'PurchaseDeliveryPlanSplitService.split_order_detail_services',
+        ]:
+            self.assertIn(marker, delivery_plan_service)
+
+        for marker in [
+            'class PurchaseDeliveryPlanSplitService:',
+            'async def split_order_detail_services',
+            'PurchaseDeliveryPlan(',
+            "'送货计划数量合计不能超过采购订单明细数量'",
+        ]:
+            self.assertIn(marker, split_service)
+
+        for marker in [
+            'PurchaseDeliveryPlan(',
+            'PurchaseOrderDetailDao.get_purchase_order_detail_by_id',
+        ]:
+            self.assertNotIn(marker, delivery_plan_service)
+            self.assertIn(marker, split_service)
+
 
 class PurchaseDeliveryPlanServiceAsyncTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_split_order_detail_creates_two_plans_with_snapshots(self):
@@ -138,18 +168,18 @@ class PurchaseDeliveryPlanServiceAsyncTestCase(unittest.IsolatedAsyncioTestCase)
 
         with (
             patch(
-                'module_admin.service.purchase_delivery_plan_service.PurchaseOrderDetailDao.get_purchase_order_detail_by_id',
+                'module_admin.service.purchase_delivery_plan_split_service.PurchaseOrderDetailDao.get_purchase_order_detail_by_id',
                 AsyncMock(return_value=order_detail),
             ),
             patch(
-                'module_admin.service.purchase_delivery_plan_service.PurchaseOrderDao.get_purchase_order_by_id',
+                'module_admin.service.purchase_delivery_plan_split_service.PurchaseOrderDao.get_purchase_order_by_id',
                 AsyncMock(return_value=purchase_order),
             ),
             patch(
-                'module_admin.service.purchase_delivery_plan_service.PurchaseDeliveryPlanDao.get_active_quantity_by_order_detail_id',
+                'module_admin.service.purchase_delivery_plan_split_service.PurchaseDeliveryPlanDao.get_active_quantity_by_order_detail_id',
                 AsyncMock(return_value=Decimal('0')),
             ),
-            patch('module_admin.service.purchase_delivery_plan_service.PurchaseDeliveryPlanDao.add_plan', AsyncMock()) as add_plan,
+            patch('module_admin.service.purchase_delivery_plan_split_service.PurchaseDeliveryPlanDao.add_plan', AsyncMock()) as add_plan,
         ):
             await PurchaseDeliveryPlanService.split_order_detail_services(
                 db=SimpleNamespace(commit=AsyncMock()),
