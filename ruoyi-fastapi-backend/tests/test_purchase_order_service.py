@@ -154,6 +154,40 @@ class PurchaseOrderServiceTestCase(unittest.TestCase):
             self.assertNotIn(marker, order_service)
             self.assertIn(marker, number_service)
 
+    def test_order_create_logic_is_owned_by_create_service(self):
+        order_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_service.py'
+        ).read_text(encoding='utf-8')
+        create_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_create_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseOrderCreateService.create_purchase_order_core',
+            'PurchaseOrderCreateService.create_purchase_orders_from_workbench_groups_services',
+            'PurchaseOrderCreateService.create_purchase_orders_from_split_services',
+            'PurchaseOrderCreateService.add_purchase_order_services',
+        ]:
+            self.assertIn(marker, order_service)
+
+        for marker in [
+            'class PurchaseOrderCreateService:',
+            'async def create_purchase_order_core',
+            'async def create_purchase_orders_from_workbench_groups_services',
+            'async def create_purchase_orders_from_split_services',
+            'async def add_purchase_order_services',
+            'created_orders: list[PurchaseOrderBatchCreateItemModel]',
+            'await service._create_purchase_order_core',
+        ]:
+            self.assertIn(marker, create_service)
+
+        for marker in [
+            'created_orders: list[PurchaseOrderBatchCreateItemModel]',
+            'PurchaseOrderBatchCreateItemModel(',
+        ]:
+            self.assertNotIn(marker, order_service)
+            self.assertIn(marker, create_service)
+
     def test_order_prepare_logic_is_owned_by_prepare_service(self):
         order_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_service.py'
