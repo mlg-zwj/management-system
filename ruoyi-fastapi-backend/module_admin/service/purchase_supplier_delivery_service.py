@@ -54,6 +54,7 @@ from module_admin.service.purchase_supplier_delivery_modify_service import Purch
 from module_admin.service.purchase_supplier_delivery_notice_service import PurchaseSupplierDeliveryNoticeService
 from module_admin.service.purchase_supplier_delivery_order_service import PurchaseSupplierDeliveryOrderService
 from module_admin.service.purchase_supplier_delivery_quantity_service import PurchaseSupplierDeliveryQuantityService
+from module_admin.service.purchase_supplier_delivery_query_service import PurchaseSupplierDeliveryQueryService
 from module_admin.service.purchase_supplier_delivery_tracking_service import PurchaseSupplierDeliveryTrackingService
 
 
@@ -516,45 +517,12 @@ class PurchaseSupplierDeliveryService:
         query_object: PurchaseSupplierDeliveryPageQueryModel,
         is_page: bool = False,
     ) -> PageModel | list[PurchaseSupplierDeliveryModel]:
-        result = await PurchaseSupplierDeliveryDao.get_list(db, query_object, is_page)
-        rows = result.rows if is_page else result
-        delivery_ids = [int(row.get('id')) for row in rows if row.get('id') is not None]
-        if delivery_ids:
-            await cls.sync_delivery_tracking(db, set(delivery_ids))
-            tracking_map = await cls._get_delivery_tracking_map(db, delivery_ids)
-            for row in rows:
-                delivery_id = row.get('id')
-                if delivery_id is None:
-                    continue
-                tracking = tracking_map.get(int(delivery_id))
-                if not tracking:
-                    continue
-                row['receivedQty'] = tracking.get('received_qty')
-                row['returnQty'] = tracking.get('return_qty')
-                row['status'] = tracking.get('status')
-                row['arrivalStatus'] = tracking.get('arrival_status')
-                row['pendingInboundQty'] = cls._build_delivery_pending_snapshot(row).get('pending_inbound_qty')
-        delivery_display_map = await cls._get_delivery_display_map(db, delivery_ids)
-        modify_request_map = {}
-        if delivery_ids and hasattr(db, 'execute'):
-            modify_request_map = await PurchaseSupplierDeliveryModifyRequestDao.get_latest_by_delivery_ids(db, delivery_ids)
-        for row in rows:
-            delivery_id = row.get('id')
-            if delivery_id is None:
-                continue
-            display = delivery_display_map.get(int(delivery_id), {})
-            if display.get('mold_no'):
-                row['moldNo'] = display.get('mold_no')
-            if display.get('material_no'):
-                row['materialNo'] = display.get('material_no')
-            if display.get('part_no'):
-                row['partNo'] = display.get('part_no')
-            modify_request = modify_request_map.get(int(delivery_id))
-            if modify_request and getattr(modify_request, 'status', None) == cls.MODIFY_PENDING:
-                row['pendingModifyRequestId'] = int(modify_request.id)
-                row['modifyConfirmStatus'] = cls.MODIFY_PENDING
-                row['pendingModifySummary'] = cls._clean_text(getattr(modify_request, 'change_reason', None)) or '发货单修改待确认'
-        return result
+        return await PurchaseSupplierDeliveryQueryService.get_delivery_list_services(
+            db,
+            query_object,
+            is_page,
+            delivery_service=cls,
+        )
 
     @classmethod
     async def get_delivery_detail_services(
@@ -563,31 +531,12 @@ class PurchaseSupplierDeliveryService:
         delivery_id: int,
         partner_id: int | None = None,
     ) -> PurchaseSupplierDelivery | None:
-        await cls.sync_delivery_tracking(db, {delivery_id})
-        delivery = await PurchaseSupplierDeliveryDao.get_by_id(db, delivery_id)
-        if delivery:
-            if partner_id is not None and int(delivery.partner_id or 0) != int(partner_id):
-                return None
-            detail_list = await PurchaseSupplierDeliveryDetailDao.get_list_by_delivery_id(db, delivery_id)
-            delivery.detail_list = await cls._enrich_delivery_detail_list(db, detail_list)
-            exception_list = await PurchaseSupplierDeliveryExceptionDao.get_list_by_delivery_id(db, delivery_id)
-            delivery.exception_list = [
-                PurchaseSupplierDeliveryExceptionModel.model_validate(item, from_attributes=True)
-                for item in exception_list
-            ]
-            modify_request_rows = await PurchaseSupplierDeliveryModifyRequestDao.get_list_by_delivery_id(db, delivery_id)
-            modify_request_list = [
-                PurchaseSupplierDeliveryModifyService.model_from_modify_request(item).model_dump(by_alias=True)
-                for item in modify_request_rows
-            ]
-            delivery.modify_request_list = modify_request_list
-            delivery.latest_modify_request = modify_request_list[0] if modify_request_list else None
-            delivery_display_map = await cls._get_delivery_display_map(db, [delivery_id])
-            display = delivery_display_map.get(int(delivery_id), {})
-            delivery.mold_no = display.get('mold_no')
-            delivery.material_no = display.get('material_no')
-            delivery.part_no = display.get('part_no')
-        return delivery
+        return await PurchaseSupplierDeliveryQueryService.get_delivery_detail_services(
+            db,
+            delivery_id,
+            partner_id,
+            delivery_service=cls,
+        )
 
     @classmethod
     async def get_delivery_exception_list_services(
@@ -623,10 +572,12 @@ class PurchaseSupplierDeliveryService:
     async def get_supplier_delivery_detail_services(
         cls, db: AsyncSession, delivery_id: int, partner_id: int
     ) -> PurchaseSupplierDelivery | None:
-        delivery = await cls.get_delivery_detail_services(db, delivery_id)
-        if delivery and int(delivery.partner_id or 0) != int(partner_id):
-            raise ValueError('无权访问该发货单')
-        return delivery
+        return await PurchaseSupplierDeliveryQueryService.get_supplier_delivery_detail_services(
+            db,
+            delivery_id,
+            partner_id,
+            delivery_service=cls,
+        )
 
     @classmethod
     async def cancel_delivery_services(cls, db: AsyncSession, delivery_id: int, partner_id: int | None, user_id: int | None) -> None:
@@ -845,18 +796,10 @@ class PurchaseSupplierDeliveryService:
     async def get_supplier_inbound_list_services(
         cls, db: AsyncSession, query_object: MaterialInboundPageQueryModel, partner_id: int, is_page: bool = False
     ) -> PageModel:
-        query_object.partner_id = partner_id
-        result = await MaterialInboundDao.get_material_inbound_list(db, query_object, is_page)
-        rows = result.rows if is_page else result
-        inbound_ids = [int(row.get('id')) for row in rows if row.get('id') is not None]
-        inbound_display_map = await cls._get_inbound_display_map(db, inbound_ids)
-        for row in rows:
-            inbound_id = row.get('id')
-            if inbound_id is None:
-                continue
-            display = inbound_display_map.get(int(inbound_id), {})
-            if display.get('mold_no'):
-                row['moldNo'] = display.get('mold_no')
-            if display.get('part_no'):
-                row['partNo'] = display.get('part_no')
-        return result
+        return await PurchaseSupplierDeliveryQueryService.get_supplier_inbound_list_services(
+            db,
+            query_object,
+            partner_id,
+            is_page,
+            delivery_service=cls,
+        )

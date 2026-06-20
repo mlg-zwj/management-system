@@ -342,6 +342,47 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(marker, delivery_service)
             self.assertIn(marker.replace('def _', 'def ').replace('_validate', 'validate').replace('_build', 'build'), modify_service)
 
+    def test_delivery_query_logic_is_owned_by_query_service(self):
+        delivery_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_service.py'
+        ).read_text(encoding='utf-8')
+        query_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_query_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSupplierDeliveryQueryService.get_delivery_list_services',
+            'PurchaseSupplierDeliveryQueryService.get_delivery_detail_services',
+            'PurchaseSupplierDeliveryQueryService.get_supplier_delivery_detail_services',
+            'PurchaseSupplierDeliveryQueryService.get_supplier_inbound_list_services',
+        ]:
+            self.assertIn(marker, delivery_service)
+
+        for marker in [
+            'class PurchaseSupplierDeliveryQueryService:',
+            'async def get_delivery_list_services',
+            'async def get_delivery_detail_services',
+            'async def get_supplier_inbound_list_services',
+            'get_latest_by_delivery_ids',
+            'get_material_inbound_list',
+        ]:
+            self.assertIn(marker, query_service)
+
+        for marker in [
+            'PurchaseSupplierDeliveryDao.get_list(',
+            'get_latest_by_delivery_ids',
+            'MaterialInboundDao.get_material_inbound_list',
+            "row['pendingModifySummary']",
+        ]:
+            self.assertNotIn(marker, delivery_service)
+        for marker in [
+            'delivery_dao.get_list(',
+            'modify_request_dao.get_latest_by_delivery_ids',
+            'inbound_dao.get_material_inbound_list',
+            "row['pendingModifySummary']",
+        ]:
+            self.assertIn(marker, query_service)
+
     def test_delivery_create_logic_is_owned_by_create_service(self):
         delivery_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_service.py'
