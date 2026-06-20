@@ -14,8 +14,7 @@ from backend.app.core.tracing import new_trace_id
 from backend.app.modules.procurement.adapters import design_import_erp_actions
 from backend.app.modules.procurement.adapters import design_import_payloads
 from backend.app.modules.procurement.adapters import design_import_presentation
-from backend.app.modules.procurement.handlers import design_import_mold_repair
-from backend.app.modules.procurement.handlers import design_import_transitions
+from backend.app.modules.procurement.handlers import design_import_mold_repair, design_import_transitions
 from backend.app.modules.procurement.handlers.trace_projection import record_design_imported_trace
 from backend.app.services.session_state import SessionSnapshot
 
@@ -34,11 +33,6 @@ class DesignImportDependencies:
     confirm_import: Callable[..., dict[str, Any]]
 
 
-parse_and_check_design_import = design_import_erp_actions.parse_and_check_design_import
-upload_mold_repair_drawing = design_import_erp_actions.upload_mold_repair_drawing
-confirm_import = design_import_erp_actions.confirm_import
-
-
 def dependencies(
     *,
     session_state: Any,
@@ -53,9 +47,9 @@ def dependencies(
         publish=publish,
         procurement_token=procurement_token,
         procurement_failure_message=procurement_failure_message,
-        parse_and_check_design_import=parse_and_check_design_import,
-        upload_mold_repair_drawing=upload_mold_repair_drawing,
-        confirm_import=confirm_import,
+        parse_and_check_design_import=design_import_erp_actions.parse_and_check_design_import,
+        upload_mold_repair_drawing=design_import_erp_actions.upload_mold_repair_drawing,
+        confirm_import=design_import_erp_actions.confirm_import,
     )
 
 

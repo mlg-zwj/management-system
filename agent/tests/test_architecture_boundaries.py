@@ -3785,6 +3785,9 @@ def test_buyer_order_routes_and_sessions_use_buyer_workflow() -> None:
     approval_role_queue = (
         BACKEND_APP / "modules" / "approval" / "adapters" / "role_queue.py"
     ).read_text(encoding="utf-8")
+    approval_role_queue_provider = (
+        BACKEND_APP / "modules" / "approval" / "adapters" / "role_queue_provider.py"
+    ).read_text(encoding="utf-8")
     role_queue_facade = (
         BACKEND_APP / "modules" / "procurement" / "adapters" / "role_queue.py"
     ).read_text(encoding="utf-8")
@@ -3819,7 +3822,8 @@ def test_buyer_order_routes_and_sessions_use_buyer_workflow() -> None:
     assert "role_queue_provider_failed" in role_queue_registry
     assert "register_approval_role_queue_provider" in role_queue_defaults
     assert "register_procurement_role_queue_provider" in role_queue_defaults
-    assert "RoleQueueProvider" in approval_role_queue
+    assert "RoleQueueProvider" not in approval_role_queue
+    assert "RoleQueueProvider" in approval_role_queue_provider
     assert "RoleQueueProvider" in role_queue_handler
     assert "adapters.role_queue import" not in role_queue_handler
     assert "adapters.buyer_role_queue" in role_queue_handler

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from backend.app.modules.approval.adapters.role_queue import register_approval_role_queue_provider
+from backend.app.modules.approval.adapters.role_queue_provider import (
+    register_approval_role_queue_provider,
+)
 from backend.app.modules.procurement.handlers.role_queue_summary import (
     register_procurement_role_queue_provider,
 )
