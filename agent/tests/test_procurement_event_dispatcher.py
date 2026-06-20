@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from typing import Any, get_args
 from uuid import UUID
 
+from backend.app.modules.procurement import handlers as procurement_handlers
 from backend.app.modules.procurement.core import (
     ProcurementEventContext,
     ProcurementEventDispatcher,
@@ -62,6 +63,38 @@ def test_default_procurement_dispatcher_registers_order_published_handlers() -> 
     assert "backend.app.modules.procurement.handlers.buyer_notifications" in handler_modules
     assert "backend.app.modules.procurement.handlers.supplier_tasks" in handler_modules
     assert "backend.app.modules.procurement.handlers.erp_callbacks" in handler_modules
+
+
+def test_default_procurement_dispatcher_skips_failed_handler_registration(monkeypatch: Any) -> None:
+    real_import_module = procurement_handlers.import_module
+
+    def flaky_import_module(module_name: str) -> Any:
+        if module_name.endswith(".buyer_notifications"):
+            raise RuntimeError("buyer notifications unavailable")
+        return real_import_module(module_name)
+
+    monkeypatch.setattr(procurement_handlers, "import_module", flaky_import_module)
+
+    dispatcher = procurement_handlers.build_procurement_event_dispatcher(
+        event_logger=logging.getLogger("test.procurement.registration"),
+    )
+
+    order_published_modules = {
+        getattr(handler, "__module__", "")
+        for handler in dispatcher.handlers_for("ProcurementOrderPublished")
+    }
+    quote_modules = {
+        getattr(handler, "__module__", "")
+        for handler in dispatcher.handlers_for("SupplierQuoteSubmitted")
+    }
+
+    assert (
+        "backend.app.modules.procurement.handlers.buyer_notifications"
+        not in order_published_modules
+    )
+    assert "backend.app.modules.procurement.handlers.supplier_sessions" in order_published_modules
+    assert "backend.app.modules.procurement.handlers.trace_projection" in order_published_modules
+    assert "backend.app.modules.procurement.handlers.supplier_tasks" in quote_modules
 
 
 def test_default_procurement_dispatcher_registers_trace_handler_for_all_events() -> None:

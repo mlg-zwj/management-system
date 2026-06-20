@@ -79,6 +79,7 @@ def test_developer_docs_are_indexed_and_cover_current_targets() -> None:
         "modules/procurement/dependencies.py",
         "单个 step 写入 `agent_tasks` 失败",
         "新增 `ProcurementEventType`",
+        "handler 模块导入或注册失败",
         "source id 常量",
         "session card `id`",
         "registry 会归一 source id",
@@ -369,6 +370,21 @@ def test_backend_role_queue_entrypoint_uses_provider_registry() -> None:
         "session_role_queue.py",
     ):
         assert marker in template
+
+
+def test_procurement_event_handler_registration_is_table_driven() -> None:
+    registration = (
+        BACKEND_APP / "modules" / "procurement" / "handlers" / "__init__.py"
+    ).read_text(encoding="utf-8")
+
+    for marker in (
+        "DEFAULT_HANDLER_SPECS",
+        "TRACE_HANDLER",
+        "import_module(",
+        "procurement_event_handler_registration_failed",
+    ):
+        assert marker in registration
+    assert "from . import (" not in registration
 
 
 def test_session_conversation_timeline_uses_domain_renderer_registry() -> None:
