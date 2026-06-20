@@ -243,6 +243,7 @@ def trace_to_read(
 ) -> ProcurementTraceRead:
     ordered = sorted(events, key=lambda item: item.occurred_at)
     current = ordered[-1]
+    identifiers = _trace_identifiers(ordered)
     unread_count = 0
     for event in ordered:
         unread = {_normalize_role_key(item) for item in _list_str(event.unread_roles)}
@@ -256,13 +257,7 @@ def trace_to_read(
         blocker=current.blocker,
         next_action=current.next_action,
         unread_count=unread_count,
-        identifiers={
-            "requestNo": current.request_no,
-            "orderNo": current.order_no,
-            "partNo": current.part_no,
-            "moldNo": current.mold_no,
-            "designOrderId": current.design_order_id,
-        },
+        identifiers=identifiers,
         events=[event_to_read(event, access=access) for event in ordered],
     )
 
@@ -371,6 +366,24 @@ def _filter_payload_for_access(
             if key in {"status", "stage", "orderNo", "requestNo", "nextAction", "blocker"}
         }
     return payload
+
+
+def _trace_identifiers(events: list[ProcurementTraceEvent]) -> dict[str, str | None]:
+    return {
+        "requestNo": _latest_event_text(events, "request_no"),
+        "orderNo": _latest_event_text(events, "order_no"),
+        "partNo": _latest_event_text(events, "part_no"),
+        "moldNo": _latest_event_text(events, "mold_no"),
+        "designOrderId": _latest_event_text(events, "design_order_id"),
+    }
+
+
+def _latest_event_text(events: list[ProcurementTraceEvent], attr: str) -> str | None:
+    for event in reversed(events):
+        value = _str_or_none(getattr(event, attr, None))
+        if value:
+            return value
+    return None
 
 
 def _read_roles_for_access(

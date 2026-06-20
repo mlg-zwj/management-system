@@ -202,6 +202,25 @@ def test_trace_read_admin_role_key_counts_only_requested_role() -> None:
     assert trace.unread_count == 1
 
 
+def test_trace_read_keeps_identifiers_when_latest_event_is_sparse() -> None:
+    access = ProcurementTraceAccessContext(allowed_role_keys=("design_user",))
+    first = _trace_row(payload={"requestNo": "PR20260620010"})
+    first.design_order_id = "DESIGN-20260620010"
+    later = _trace_row(payload={"requestNo": "PR20260620010"})
+    later.stage = "shipment_recorded"
+    later.status_label = "已发货"
+    later.design_order_id = None
+
+    trace = trace_to_read(
+        "PR20260620010",
+        [first, later],
+        access=access,
+    )
+
+    assert trace.current_status_label == "已发货"
+    assert trace.identifiers["designOrderId"] == "DESIGN-20260620010"
+
+
 def test_trace_read_receipt_clears_only_current_role() -> None:
     row = _trace_row(
         payload={"requestNo": "PR20260620007"},
