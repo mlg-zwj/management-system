@@ -33,10 +33,12 @@
 8. 新会话交互动作只能放到业务模块，并通过 `agent/frontend/src/modules/conversationInteractions/registerDefaultConversationInteractions.ts` 注册。
 9. 新输入文本到 workflow 的路由只能放到业务模块，并通过 `agent/frontend/src/modules/conversationInputRoutes/registerDefaultConversationInputRoutes.ts` 注册。
 10. `TaskCenter` 只能是平台 shell，不写采购、供应商、仓库、审批业务展示。
-11. `SessionConversation.tsx` 不再新增业务卡片、业务交互 request import 或大段输入意图判断，只允许兼容旧能力和逐步迁移。
-12. 采购主流程是核心受控区，不做多人并发大重构。
-13. 后端新增业务分支只能进入 `modules/{domain}/handlers/` 或 `modules/{domain}/adapters/`。
-14. 采购/设计相关 FastAPI dependency getter 放到 `agent/backend/app/modules/procurement/dependencies.py`，不要把采购 workflow 构造逻辑写回全局 `agent/backend/app/dependencies.py`。
+11. 业务 task card 可以 type import `AgentTask` 等 API 类型；运行时 task / workflow 动作必须使用 `agent/frontend/src/platform/tasks/actions.ts` 导出的 `transitionTaskFromCard()`、`appendTaskEventFromCard()`、`transitionWorkflowStepFromCard()`、`appendWorkflowEventFromCard()`，不要在业务卡片里直接 import 底层 API 或 `@/platform/roleAttention`。
+12. `SessionConversation.tsx` 不再新增业务卡片、业务交互 request import 或大段输入意图判断，只允许兼容旧能力和逐步迁移。
+13. `SessionConversation.tsx` 的历史业务直连 import 已冻结，只能删除或迁入 registry，不允许新增未登记业务模块 import。
+14. 采购主流程是核心受控区，不做多人并发大重构。
+15. 后端新增业务分支只能进入 `modules/{domain}/handlers/` 或 `modules/{domain}/adapters/`。
+16. 采购/设计相关 FastAPI dependency getter 放到 `agent/backend/app/modules/procurement/dependencies.py`，不要把采购 workflow 构造逻辑写回全局 `agent/backend/app/dependencies.py`。
 
 ## 每次开发前检查
 

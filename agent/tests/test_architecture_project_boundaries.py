@@ -60,6 +60,8 @@ def test_developer_docs_are_indexed_and_cover_current_targets() -> None:
         "会话时间线 renderer registry",
         "侧边栏会话可见性扩展点",
         "输入路由 registry",
+        "agent/frontend/src/platform/tasks/actions.ts",
+        "历史业务直连 import 已冻结",
     ):
         assert marker in (DEVELOPER_DOCS / "README.md").read_text(encoding="utf-8")
     task_workflow_template = (
