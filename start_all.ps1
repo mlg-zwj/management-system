@@ -13,7 +13,9 @@ param(
     [string]$ProcurementAiAdminToken = $(if ($env:PROCUREMENT_AI_ADMIN_TOKEN) { $env:PROCUREMENT_AI_ADMIN_TOKEN } else { 'change-me' }),
     [string]$ErpBackendBaseUrl = $(if ($env:PROCUREMENT_AI_CALLBACK_BASE_URL) { $env:PROCUREMENT_AI_CALLBACK_BASE_URL } else { "http://127.0.0.1:$ErpBackendPort" }),
     [Alias('SkipCaiGouApp')]
-    [switch]$SkipAgentApp
+    [switch]$SkipAgentApp,
+    [switch]$NoAgentReload,
+    [switch]$NoErpReload
 )
 
 $ErrorActionPreference = 'Stop'
@@ -595,10 +597,14 @@ function Start-AgentApp {
 
     Assert-AppPortAvailableOrManaged -Name 'Agent backend' -Port $CaiGouBackendPort
     if (-not (Test-PortListening -Port $CaiGouBackendPort)) {
+        $agentBackendArgs = @('-m', 'uvicorn', 'backend.app.main:app', '--host', '0.0.0.0', '--port', [string]$CaiGouBackendPort)
+        if (-not $NoAgentReload) {
+            $agentBackendArgs += @('--reload', '--reload-dir', 'backend')
+        }
         Start-HiddenProcess `
             -Name 'agent-backend' `
             -FilePath $python `
-            -ArgumentList @('-m', 'uvicorn', 'backend.app.main:app', '--host', '0.0.0.0', '--port', [string]$CaiGouBackendPort, '--reload', '--reload-dir', 'backend') `
+            -ArgumentList $agentBackendArgs `
             -WorkingDirectory $CaiGouRoot `
             -Environment $caiGouEnv
     }
@@ -736,7 +742,7 @@ $caiGouEnv = @{
 $erpEnv = @{
     APP_ENV = 'dev'
     APP_PORT = [string]$ErpBackendPort
-    APP_RELOAD = 'true'
+    APP_RELOAD = $(if ($NoErpReload) { 'false' } else { 'true' })
     DB_TYPE = 'postgresql'
     DB_HOST = '127.0.0.1'
     DB_PORT = [string]$DevPostgresPort

@@ -15,6 +15,7 @@ set "EXIT_CODE=%ERRORLEVEL%"
 echo.
 if not "%EXIT_CODE%"=="0" (
   echo [ERROR] start_all.ps1 failed. Exit code: %EXIT_CODE%
+  pause
 ) else (
   echo [OK] All services started.
 )
