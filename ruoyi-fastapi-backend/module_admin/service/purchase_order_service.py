@@ -6,7 +6,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
-from module_admin.dao.bom_dao import BomDao
 from module_admin.dao.contract_dao import ContractDao
 from module_admin.dao.material_dao import MaterialDao
 from module_admin.dao.mold_dao import MoldDao
@@ -24,8 +23,6 @@ from module_admin.entity.do.purchase_direct_delivery_do import PurchaseDirectDel
 from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_order_do import PurchaseOrder
 from module_admin.entity.do.purchase_reject_transfer_do import PurchaseRejectTransferTask
-from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
-from module_admin.entity.do.purchase_request_do import PurchaseRequest
 from module_admin.entity.do.purchase_supplier_delivery_do import PurchaseSupplierDelivery, PurchaseSupplierDeliveryDetail
 from module_admin.entity.do.purchase_supplier_return_do import PurchaseSupplierReturn, PurchaseSupplierReturnDetail
 from module_admin.entity.vo.purchase_order_detail_vo import PurchaseOrderDetailModel
@@ -40,6 +37,7 @@ from module_admin.entity.vo.purchase_order_vo import (
     PurchaseOrderSplitPreviewResultModel,
     PurchaseOrderSplitRequestModel,
 )
+from module_admin.service.purchase_order_bom_sync_service import PurchaseOrderBomSyncService
 from module_admin.service.purchase_order_execution_snapshot_service import PurchaseOrderExecutionSnapshotService
 from module_admin.service.purchase_order_number_service import PurchaseOrderNumberService
 from module_admin.service.purchase_order_prepare_service import PurchaseOrderPrepareService
@@ -336,70 +334,7 @@ class PurchaseOrderService:
 
     @classmethod
     async def _sync_bom_purchase_state(cls, db: AsyncSession, bom_ids: set[int]) -> None:
-        for bom_id in bom_ids:
-            bom = await BomDao.get_bom_by_id(db, bom_id)
-            if not bom:
-                continue
-
-            requested_quantity = float(
-                await db.scalar(
-                    select(func.coalesce(func.sum(PurchaseRequestDetail.quantity), 0))
-                    .select_from(PurchaseRequestDetail)
-                    .join(PurchaseRequest, PurchaseRequestDetail.request_id == PurchaseRequest.id)
-                    .where(
-                        PurchaseRequestDetail.bom_id == bom_id,
-                        PurchaseRequest.status != 4,
-                    )
-                )
-                or 0
-            )
-            ordered_quantity = float(
-                await db.scalar(
-                    select(func.coalesce(func.sum(PurchaseOrderDetail.quantity), 0)).where(PurchaseOrderDetail.bom_id == bom_id)
-                )
-                or 0
-            )
-            warehouse_inbound_quantity = float(
-                await db.scalar(
-                    select(
-                        func.coalesce(
-                            func.sum(func.coalesce(MaterialInboundDetail.qualified_quantity, MaterialInboundDetail.inbound_quantity, 0)),
-                            0,
-                        )
-                    ).where(MaterialInboundDetail.bom_id == bom_id)
-                )
-                or 0
-            )
-            direct_inbound_quantity = float(
-                await db.scalar(
-                    select(func.coalesce(func.sum(PurchaseDirectDelivery.company_confirmed_qty), 0))
-                    .select_from(PurchaseDirectDelivery)
-                    .join(PurchaseOrderDetail, PurchaseDirectDelivery.purchase_order_detail_id == PurchaseOrderDetail.id)
-                    .where(
-                        PurchaseOrderDetail.bom_id == bom_id,
-                        PurchaseDirectDelivery.status == 'company_confirmed',
-                        func.coalesce(PurchaseDirectDelivery.is_deleted, 0) != 1,
-                    )
-                )
-                or 0
-            )
-            inbound_quantity = round(warehouse_inbound_quantity + direct_inbound_quantity, 3)
-            latest_purchase_id = await db.scalar(
-                select(func.max(PurchaseOrderDetail.order_id)).where(PurchaseOrderDetail.bom_id == bom_id)
-            )
-            if latest_purchase_id is None:
-                latest_purchase_id = await db.scalar(
-                    select(func.max(PurchaseRequestDetail.request_id))
-                    .select_from(PurchaseRequestDetail)
-                    .join(PurchaseRequest, PurchaseRequestDetail.request_id == PurchaseRequest.id)
-                    .where(
-                        PurchaseRequestDetail.bom_id == bom_id,
-                        PurchaseRequest.status != 4,
-                    )
-                )
-
-            bom.is_purchased = 1 if requested_quantity > 0 or ordered_quantity > 0 or inbound_quantity > 0 else 0
-            bom.purchase_id = int(latest_purchase_id) if latest_purchase_id is not None else None
+        await PurchaseOrderBomSyncService.sync_bom_purchase_state(db, bom_ids)
 
     @staticmethod
     def _normalize_positive_ids(values: list[int] | None) -> list[int]:

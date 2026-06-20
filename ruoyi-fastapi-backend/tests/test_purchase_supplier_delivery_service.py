@@ -68,6 +68,7 @@ from module_admin.entity.vo.purchase_supplier_delivery_vo import (
     SupplierOrderConfirmModel,
 )
 from module_admin.service.purchase_supplier_delivery_create_service import PurchaseSupplierDeliveryCreateService
+from module_admin.service.purchase_supplier_delivery_lifecycle_service import PurchaseSupplierDeliveryLifecycleService
 from module_admin.service.purchase_supplier_delivery_modify_service import PurchaseSupplierDeliveryModifyService
 from module_admin.service.purchase_supplier_delivery_modify_snapshot_service import (
     PurchaseSupplierDeliveryModifySnapshotService,
@@ -373,6 +374,61 @@ class PurchaseSupplierDeliveryServiceTestCase(unittest.IsolatedAsyncioTestCase):
         ]:
             self.assertNotIn(marker, delivery_service)
             self.assertIn(marker, exception_service)
+
+    def test_delivery_lifecycle_logic_is_owned_by_lifecycle_service(self):
+        delivery_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_service.py'
+        ).read_text(encoding='utf-8')
+        lifecycle_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_delivery_lifecycle_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSupplierDeliveryLifecycleService.cancel_delivery_services',
+            'PurchaseSupplierDeliveryLifecycleService.delete_delivery_services',
+            'PurchaseSupplierDeliveryLifecycleService.delete_supplier_delivery_services',
+        ]:
+            self.assertIn(marker, delivery_service)
+
+        for marker in [
+            'class PurchaseSupplierDeliveryLifecycleService:',
+            'async def cancel_delivery_services',
+            'async def delete_delivery_services',
+            'async def delete_supplier_delivery_services',
+            'PurchaseSupplierDeliveryDao.edit(',
+            'PurchaseSupplierDeliveryDetailDao.delete_by_delivery_id',
+            'PurchaseSupplierDeliveryExceptionDao.delete_by_delivery_id',
+        ]:
+            self.assertIn(marker, lifecycle_service)
+
+        for marker in [
+            "raise ValueError('发货单存在待供应商确认的修改申请，不能取消')",
+            "raise ValueError('已有入库数量的发货单不能删除')",
+            "raise ValueError('无权删除该供应商发货单')",
+            'PurchaseSupplierDeliveryDao.edit(',
+            'PurchaseSupplierDeliveryDetailDao.delete_by_delivery_id(db, delivery_id)',
+        ]:
+            self.assertNotIn(marker, delivery_service)
+            self.assertIn(marker, lifecycle_service)
+
+    async def test_main_facade_delegates_cancel_delivery_to_lifecycle_service_with_stable_delivery_service(self):
+        db = object()
+
+        with patch.object(
+            PurchaseSupplierDeliveryLifecycleService,
+            'cancel_delivery_services',
+            AsyncMock(),
+        ) as cancel_delivery:
+            await PurchaseSupplierDeliveryService.cancel_delivery_services(
+                db,
+                delivery_id=31,
+                partner_id=88,
+                user_id=7,
+            )
+
+        cancel_delivery.assert_awaited_once()
+        self.assertEqual(cancel_delivery.await_args.args, (db, 31, 88, 7))
+        self.assertIs(cancel_delivery.await_args.kwargs['delivery_service'], PurchaseSupplierDeliveryService)
 
     def test_delivery_tracking_logic_is_owned_by_tracking_service(self):
         delivery_service = (

@@ -32,6 +32,7 @@ sys.modules['utils.common_util'] = common_util_stub
 
 from module_admin.entity.vo.purchase_order_detail_vo import PurchaseOrderDetailModel
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderModel, PurchaseOrderSplitRequestModel
+from module_admin.service.purchase_order_bom_sync_service import PurchaseOrderBomSyncService
 from module_admin.service.purchase_order_execution_metrics_query_service import PurchaseOrderExecutionMetricsQueryService
 from module_admin.service.purchase_order_read_facade_service import PurchaseOrderReadFacadeService
 from module_admin.service.purchase_order_service import PurchaseOrderService
@@ -195,6 +196,30 @@ class PurchaseOrderServiceTestCase(unittest.TestCase):
         ]:
             self.assertNotIn(marker, order_service)
             self.assertIn(marker, prepare_service)
+
+    def test_bom_purchase_state_logic_is_owned_by_bom_sync_service(self):
+        order_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_service.py'
+        ).read_text(encoding='utf-8')
+        bom_sync_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_bom_sync_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('PurchaseOrderBomSyncService.sync_bom_purchase_state', order_service)
+        self.assertIn('class PurchaseOrderBomSyncService:', bom_sync_service)
+        self.assertIn('async def sync_bom_purchase_state', bom_sync_service)
+
+        for marker in [
+            'BomDao.get_bom_by_id',
+            'PurchaseRequestDetail.quantity',
+            'PurchaseOrderDetail.quantity',
+            'MaterialInboundDetail.qualified_quantity',
+            'PurchaseDirectDelivery.company_confirmed_qty',
+            'bom.is_purchased =',
+            'bom.purchase_id =',
+        ]:
+            self.assertNotIn(marker, order_service)
+            self.assertIn(marker, bom_sync_service)
 
     def test_order_read_facade_owns_list_and_detail_queries(self):
         order_service = (
@@ -381,6 +406,19 @@ class PurchaseOrderServiceAsyncTestCase(unittest.IsolatedAsyncioTestCase):
         get_order_list.assert_awaited_once()
         self.assertEqual(get_order_list.await_args.args, (db, query, True))
         self.assertIs(get_order_list.await_args.kwargs['order_service'], PurchaseOrderService)
+
+    async def test_main_facade_delegates_bom_purchase_state_to_bom_sync_service(self):
+        db = SimpleNamespace()
+        bom_ids = {3, 5}
+
+        with patch.object(
+            PurchaseOrderBomSyncService,
+            'sync_bom_purchase_state',
+            AsyncMock(),
+        ) as sync_bom_purchase_state:
+            await PurchaseOrderService._sync_bom_purchase_state(db, bom_ids)
+
+        sync_bom_purchase_state.assert_awaited_once_with(db, bom_ids)
 
     async def test_order_execution_metrics_query_returns_empty_without_querying_for_empty_ids(self):
         db = SimpleNamespace(execute=AsyncMock())

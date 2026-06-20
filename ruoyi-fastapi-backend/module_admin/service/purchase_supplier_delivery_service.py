@@ -50,6 +50,7 @@ from module_admin.service.purchase_supplier_delivery_availability_service import
 from module_admin.service.purchase_supplier_delivery_create_service import PurchaseSupplierDeliveryCreateService
 from module_admin.service.purchase_supplier_delivery_display_service import PurchaseSupplierDeliveryDisplayService
 from module_admin.service.purchase_supplier_delivery_exception_service import PurchaseSupplierDeliveryExceptionService
+from module_admin.service.purchase_supplier_delivery_lifecycle_service import PurchaseSupplierDeliveryLifecycleService
 from module_admin.service.purchase_supplier_delivery_modify_service import PurchaseSupplierDeliveryModifyService
 from module_admin.service.purchase_supplier_delivery_notice_service import PurchaseSupplierDeliveryNoticeService
 from module_admin.service.purchase_supplier_delivery_order_service import PurchaseSupplierDeliveryOrderService
@@ -583,43 +584,21 @@ class PurchaseSupplierDeliveryService:
 
     @classmethod
     async def cancel_delivery_services(cls, db: AsyncSession, delivery_id: int, partner_id: int | None, user_id: int | None) -> None:
-        await cls.sync_delivery_tracking(db, {delivery_id})
-        delivery = await PurchaseSupplierDeliveryDao.get_by_id(db, delivery_id)
-        if not delivery:
-            raise ValueError('供应商发货单不存在')
-        if partner_id is not None and int(delivery.partner_id or 0) != int(partner_id):
-            raise ValueError('无权取消该发货单')
-        if cls._clean_text(getattr(delivery, 'modify_confirm_status', None)) == cls.MODIFY_PENDING:
-            raise ValueError('发货单存在待供应商确认的修改申请，不能取消')
-        if float(delivery.received_qty or 0) > 0 or float(delivery.return_qty or 0) > 0:
-            raise ValueError('已有入库数量的发货单不能取消')
-        await PurchaseSupplierDeliveryDao.edit(
+        await PurchaseSupplierDeliveryLifecycleService.cancel_delivery_services(
             db,
-            {
-                'id': delivery_id,
-                'status': cls.CANCELLED,
-                'updated_at': datetime.now(),
-                'updated_by': user_id,
-            },
+            delivery_id,
+            partner_id,
+            user_id,
+            delivery_service=cls,
         )
-        await db.commit()
 
     @classmethod
     async def delete_delivery_services(cls, db: AsyncSession, delete_delivery: DeletePurchaseSupplierDeliveryModel) -> None:
-        delivery_ids = [int(item) for item in delete_delivery.ids.split(',') if item]
-        if delivery_ids:
-            await cls.sync_delivery_tracking(db, set(delivery_ids))
-        for delivery_id in delivery_ids:
-            delivery = await PurchaseSupplierDeliveryDao.get_by_id(db, delivery_id)
-            if delivery and cls._clean_text(getattr(delivery, 'modify_confirm_status', None)) == cls.MODIFY_PENDING:
-                raise ValueError('发货单存在待供应商确认的修改申请，不能删除')
-            if delivery and (float(delivery.received_qty or 0) > 0 or float(delivery.return_qty or 0) > 0):
-                raise ValueError('已有入库数量的发货单不能删除')
-        for delivery_id in delivery_ids:
-            await PurchaseSupplierDeliveryDetailDao.delete_by_delivery_id(db, delivery_id)
-            await PurchaseSupplierDeliveryExceptionDao.delete_by_delivery_id(db, delivery_id)
-        await PurchaseSupplierDeliveryDao.delete(db, delivery_ids)
-        await db.commit()
+        await PurchaseSupplierDeliveryLifecycleService.delete_delivery_services(
+            db,
+            delete_delivery,
+            delivery_service=cls,
+        )
 
     @classmethod
     async def delete_supplier_delivery_services(
@@ -628,21 +607,12 @@ class PurchaseSupplierDeliveryService:
         delivery_id: int,
         partner_id: int,
     ) -> None:
-        await cls.sync_delivery_tracking(db, {delivery_id})
-        delivery = await PurchaseSupplierDeliveryDao.get_by_id(db, delivery_id)
-        if not delivery:
-            raise ValueError('供应商发货单不存在')
-        if int(delivery.partner_id or 0) != int(partner_id):
-            raise ValueError('无权删除该供应商发货单')
-        if cls._clean_text(getattr(delivery, 'modify_confirm_status', None)) == cls.MODIFY_PENDING:
-            raise ValueError('发货单存在待供应商确认的修改申请，不能删除')
-        if float(delivery.received_qty or 0) > 0 or float(delivery.return_qty or 0) > 0:
-            raise ValueError('已入库或已退回的供应商发货单不能删除')
-
-        await PurchaseSupplierDeliveryDetailDao.delete_by_delivery_id(db, delivery_id)
-        await PurchaseSupplierDeliveryExceptionDao.delete_by_delivery_id(db, delivery_id)
-        await PurchaseSupplierDeliveryDao.delete(db, [delivery_id])
-        await db.commit()
+        await PurchaseSupplierDeliveryLifecycleService.delete_supplier_delivery_services(
+            db,
+            delivery_id,
+            partner_id,
+            delivery_service=cls,
+        )
 
     @classmethod
     async def assert_delivery_editable(
