@@ -13,6 +13,7 @@ FRONTEND_REGISTRATION_MODULES = {
     "conversationInteractions",
     "roleAttention",
     "sessionCards",
+    "sessionTimelineRenderers",
     "sidebarVisibility",
     "taskCards",
 }
@@ -52,6 +53,7 @@ def test_developer_docs_are_indexed_and_cover_current_targets() -> None:
         "流程追踪 trace",
         "小蓝点预加载",
         "会话顶部卡片 registry",
+        "会话时间线 renderer registry",
         "侧边栏会话可见性扩展点",
         "输入路由 registry",
     ):
@@ -63,11 +65,13 @@ def test_developer_docs_are_indexed_and_cover_current_targets() -> None:
         "Trace、提醒和会话入口",
         "modules/{domain}/.../roleAttention.ts",
         "register*SessionCard.tsx",
+        "modules/{domain}/conversationTimelineRenderers.tsx",
         "modules/{domain}/session/sidebarVisibility.ts",
     ):
         assert marker in task_workflow_template
     for marker in (
         "session card registry",
+        "session timeline renderer registry",
         "role attention",
         "conversation input route registry",
         "采购/设计当前同一维护边界",
@@ -177,6 +181,10 @@ def test_frontend_registration_modules_only_wire_registrars() -> None:
         FRONTEND_SRC / "modules" / "sessionCards" / "registerDefaultSessionCards.ts",
         FRONTEND_SRC
         / "modules"
+        / "sessionTimelineRenderers"
+        / "registerDefaultSessionTimelineRenderers.ts",
+        FRONTEND_SRC
+        / "modules"
         / "sidebarVisibility"
         / "registerDefaultSidebarSessionVisibility.ts",
     ]
@@ -191,6 +199,7 @@ def test_frontend_registration_modules_only_wire_registrars() -> None:
         "taskCardRegistry",
         "roleAttentionRegistry",
         "sessionCardRegistry",
+        "sessionTimelineRendererRegistry",
         "isProcurementSidebarSessionVisibleForRole",
         "sidebarSessionVisibilityExtensions",
         "accountPermissionInteractionValues",
@@ -219,6 +228,54 @@ def test_frontend_registration_modules_only_wire_registrars() -> None:
                 assert imported_name.startswith("register"), (
                     f"{source_file} imports non-registrar {imported_name}"
                 )
+
+
+def test_session_conversation_timeline_uses_domain_renderer_registry() -> None:
+    timeline = (
+        FRONTEND_SRC / "components" / "SessionConversationTimeline.tsx"
+    ).read_text(encoding="utf-8")
+    registry = (
+        FRONTEND_SRC
+        / "modules"
+        / "platform"
+        / "conversation"
+        / "timelineRendererRegistry.ts"
+    ).read_text(encoding="utf-8")
+    defaults = (
+        FRONTEND_SRC
+        / "modules"
+        / "sessionTimelineRenderers"
+        / "registerDefaultSessionTimelineRenderers.ts"
+    ).read_text(encoding="utf-8")
+
+    for marker in (
+        "CostSheetPreviewCard",
+        "DesignUploadFilePreview",
+        "PurchaseWorkbenchConversationTimelineItemView",
+        "SupplierOrderSessionPanel",
+        "ProductionWorkOrderGenerationCard",
+        "GeneratedWorkOrdersCard",
+    ):
+        assert marker not in timeline
+    for marker in (
+        "ensureDefaultSessionTimelineRenderersRegistered();",
+        "sessionTimelineRendererRegistry.render({",
+        "renderMessage",
+        "renderAssistantBubble",
+    ):
+        assert marker in timeline
+    for marker in (
+        "class SessionTimelineRendererRegistry",
+        "register(id: string",
+        "render(context: SessionTimelineRendererContext)",
+    ):
+        assert marker in registry
+    for marker in (
+        "registerProcurementSessionTimelineRenderers",
+        "registerProductionSessionTimelineRenderers",
+        "registerSupplierSessionTimelineRenderers",
+    ):
+        assert marker in defaults
 
 
 def test_frontend_platform_conversation_does_not_import_business_modules() -> None:

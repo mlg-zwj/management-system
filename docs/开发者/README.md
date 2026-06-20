@@ -9,7 +9,7 @@
 
 ## 当前结论
 
-当前项目已经具备统一任务底座、模块化 TaskCenter、workflow 最小 API、流程追踪 trace、小蓝点预加载、会话顶部卡片 registry、侧边栏会话可见性扩展点 registry、会话交互 registry 和输入路由 registry，但仍处于过渡期。采购/设计当前作为同一个 `modules/procurement` 维护边界，采购主流程保持核心受控区，由 1-2 人维护；其他人围绕统一任务、workflow、trace、role queue、session card 和模块 adapter 并行开发。
+当前项目已经具备统一任务底座、模块化 TaskCenter、workflow 最小 API、流程追踪 trace、小蓝点预加载、会话顶部卡片 registry、会话时间线 renderer registry、侧边栏会话可见性扩展点 registry、会话交互 registry 和输入路由 registry，但仍处于过渡期。采购/设计当前作为同一个 `modules/procurement` 维护边界，采购主流程保持核心受控区，由 1-2 人维护；其他人围绕统一任务、workflow、trace、role queue、session card 和模块 adapter 并行开发。
 
 ## 先读顺序
 
@@ -28,13 +28,14 @@
 3. 新流程状态要能进入 trace 或明确说明不需要追踪；小蓝点预加载优先走 role attention / trace summary，不等用户点进会话后再临时加载。
 4. 新前端任务卡只能放到 `agent/frontend/src/modules/{domain}/taskCards/`。
 5. 新会话顶部卡片只能通过 `agent/frontend/src/platform/sessionCards/` registry 挂载，业务注册项放在 `agent/frontend/src/modules/{domain}/.../register*SessionCard.tsx`。
-6. 新侧边栏会话可见性例外只能放到 `agent/frontend/src/modules/{domain}/session/sidebarVisibility.ts`，并通过 `agent/frontend/src/modules/sidebarVisibility/registerDefaultSidebarSessionVisibility.ts` 注册。
-7. 新会话交互动作只能放到业务模块，并通过 `agent/frontend/src/modules/conversationInteractions/registerDefaultConversationInteractions.ts` 注册。
-8. 新输入文本到 workflow 的路由只能放到业务模块，并通过 `agent/frontend/src/modules/conversationInputRoutes/registerDefaultConversationInputRoutes.ts` 注册。
-9. `TaskCenter` 只能是平台 shell，不写采购、供应商、仓库、审批业务展示。
-10. `SessionConversation.tsx` 不再新增业务卡片、业务交互 request import 或大段输入意图判断，只允许兼容旧能力和逐步迁移。
-11. 采购主流程是核心受控区，不做多人并发大重构。
-10. 后端新增业务分支只能进入 `modules/{domain}/handlers/` 或 `modules/{domain}/adapters/`。
+6. 新会话时间线业务渲染只能通过 `agent/frontend/src/modules/platform/conversation/timelineRendererRegistry.ts` 挂载，业务渲染器放在 `agent/frontend/src/modules/{domain}/conversationTimelineRenderers.tsx`。
+7. 新侧边栏会话可见性例外只能放到 `agent/frontend/src/modules/{domain}/session/sidebarVisibility.ts`，并通过 `agent/frontend/src/modules/sidebarVisibility/registerDefaultSidebarSessionVisibility.ts` 注册。
+8. 新会话交互动作只能放到业务模块，并通过 `agent/frontend/src/modules/conversationInteractions/registerDefaultConversationInteractions.ts` 注册。
+9. 新输入文本到 workflow 的路由只能放到业务模块，并通过 `agent/frontend/src/modules/conversationInputRoutes/registerDefaultConversationInputRoutes.ts` 注册。
+10. `TaskCenter` 只能是平台 shell，不写采购、供应商、仓库、审批业务展示。
+11. `SessionConversation.tsx` 不再新增业务卡片、业务交互 request import 或大段输入意图判断，只允许兼容旧能力和逐步迁移。
+12. 采购主流程是核心受控区，不做多人并发大重构。
+13. 后端新增业务分支只能进入 `modules/{domain}/handlers/` 或 `modules/{domain}/adapters/`。
 
 ## 每次开发前检查
 

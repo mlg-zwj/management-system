@@ -1805,6 +1805,12 @@ def test_supplier_order_session_panel_is_owned_by_supplier_module() -> None:
     timeline = (
         FRONTEND_SRC / "components" / "SessionConversationTimeline.tsx"
     ).read_text(encoding="utf-8")
+    supplier_timeline_renderers = (
+        FRONTEND_SRC
+        / "modules"
+        / "supplier"
+        / "conversationTimelineRenderers.tsx"
+    ).read_text(encoding="utf-8")
     old_panel_path = FRONTEND_SRC / "components" / "SupplierOrderSessionPanel.tsx"
     panel = (
         FRONTEND_SRC
@@ -1816,7 +1822,9 @@ def test_supplier_order_session_panel_is_owned_by_supplier_module() -> None:
     assert not old_panel_path.exists()
     assert "@/components/SupplierOrderSessionPanel" not in session_conversation
     assert "@/modules/supplier/SupplierOrderSessionPanel" not in session_conversation
-    assert "@/modules/supplier/SupplierOrderSessionPanel" in timeline
+    assert "@/modules/supplier/SupplierOrderSessionPanel" not in timeline
+    assert "@/modules/supplier/SupplierOrderSessionPanel" in supplier_timeline_renderers
+    assert "registerSupplierSessionTimelineRenderers" in supplier_timeline_renderers
     for marker in [
         "replySupplierOrder",
         "createSupplierShipment",
