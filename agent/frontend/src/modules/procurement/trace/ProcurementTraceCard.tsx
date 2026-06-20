@@ -114,7 +114,7 @@ export function ProcurementTraceCard({
       <form className="procurement-trace-search" role="search" onSubmit={submitSearch}>
         <input
           aria-label="搜索流程追踪"
-          placeholder="模号 / 采购申请 / 订单 / 零件"
+          placeholder="设计单 / 模号 / 采购申请 / 订单 / 零件"
           value={queryDraft}
           onChange={(event) => setQueryDraft(event.target.value)}
         />
@@ -168,6 +168,7 @@ function TraceRow({ trace }: { trace: ProcurementTrace }) {
         </div>
       </div>
       <div className="procurement-trace-identifiers">
+        {identifierText("设计", trace.identifiers.designOrderId)}
         {identifierText("模号", trace.identifiers.moldNo)}
         {identifierText("零件", trace.identifiers.partNo)}
         {identifierText("申请", trace.identifiers.requestNo)}

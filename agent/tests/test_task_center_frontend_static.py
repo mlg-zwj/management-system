@@ -209,6 +209,8 @@ def test_procurement_trace_card_marks_loaded_traces_read() -> None:
     assert "limit: traceQuery ? 20 : 6" in card
     assert "traceQuery || !hasUnreadTrace(rows)" in card
     assert "className=\"procurement-trace-search\"" in card
+    assert 'placeholder="设计单 / 模号 / 采购申请 / 订单 / 零件"' in card
+    assert 'identifierText("设计", trace.identifiers.designOrderId)' in card
     assert "function clearTraceUnreadForRole(" in card
     assert "export type ProcurementTraceReadReceipt" in api
     assert "export async function markProcurementTracesRead(" in api
