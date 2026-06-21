@@ -7,6 +7,8 @@ param(
     [int]$CaiGouFrontendPort = 19081,
     [int]$DevPostgresPort = 15432,
     [int]$DevRedisPort = 16379,
+    [string]$DevInfraHost = $(if ($env:ERP_DEV_INFRA_HOST) { $env:ERP_DEV_INFRA_HOST } else { '127.0.0.1' }),
+    [switch]$UseSharedDevInfra = $(if ($env:USE_SHARED_DEV_INFRA -match '^(1|true|yes)$') { $true } else { $false }),
     [string]$DevComposeProject = $(if ($env:COMPOSE_PROJECT_NAME) { $env:COMPOSE_PROJECT_NAME } else { 'erpsystem-dev' }),
     [string]$CaiGouComposeProject = $(if ($env:AGENT_COMPOSE_PROJECT) { $env:AGENT_COMPOSE_PROJECT } elseif ($env:CAIGOU_COMPOSE_PROJECT) { $env:CAIGOU_COMPOSE_PROJECT } else { 'agent' }),
     [string]$LanHost = $(if ($env:LAN_HOST) { $env:LAN_HOST } else { '' }),
@@ -28,6 +30,11 @@ $ComposeFile = Join-Path $Root 'docker-compose.dev.yml'
 $RuntimeDir = Join-Path $Root '.runtime\merged'
 $LogDir = Join-Path $RuntimeDir 'logs'
 New-Item -ItemType Directory -Force -Path $RuntimeDir, $LogDir | Out-Null
+$DevInfraConnectHost = $(if ($UseSharedDevInfra) { $DevInfraHost.Trim() } else { '127.0.0.1' })
+
+if ([string]::IsNullOrWhiteSpace($DevInfraConnectHost)) {
+    throw 'DevInfraHost cannot be empty.'
+}
 
 function Resolve-LanHost {
     param([string]$ConfiguredHost)
@@ -543,11 +550,18 @@ function Start-DevInfra {
         throw "docker-compose.dev.yml not found: $ComposeFile"
     }
 
+    if ($UseSharedDevInfra) {
+        Write-Host "Step 1/5 using shared Docker PostgreSQL and Redis: $DevInfraConnectHost"
+        Wait-TcpPort -Name 'Shared PostgreSQL' -HostName $DevInfraConnectHost -Port $DevPostgresPort -TimeoutSec 60
+        Wait-TcpPort -Name 'Shared Redis' -HostName $DevInfraConnectHost -Port $DevRedisPort -TimeoutSec 60
+        return
+    }
+
     Write-Host 'Step 1/5 starting Docker PostgreSQL and Redis...'
     Invoke-DockerCompose -Name 'dev-compose-up' -Arguments @('up', '-d', 'postgres', 'redis')
     Invoke-DockerCompose -Name 'dev-compose-ensure-db' -Arguments @('exec', '-T', 'postgres', 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-f', '/docker-entrypoint-initdb.d/01-create-dev-databases.sql')
-    Wait-TcpPort -Name 'Dev PostgreSQL' -HostName '127.0.0.1' -Port $DevPostgresPort -TimeoutSec 60
-    Wait-TcpPort -Name 'Dev Redis' -HostName '127.0.0.1' -Port $DevRedisPort -TimeoutSec 60
+    Wait-TcpPort -Name 'Dev PostgreSQL' -HostName $DevInfraConnectHost -Port $DevPostgresPort -TimeoutSec 60
+    Wait-TcpPort -Name 'Dev Redis' -HostName $DevInfraConnectHost -Port $DevRedisPort -TimeoutSec 60
 }
 
 function Copy-Hashtable {
@@ -700,6 +714,8 @@ $state = [pscustomobject]@{
     agentRoot = $CaiGouRoot
     caiGouRoot = $CaiGouRoot
     devComposeProject = $DevComposeProject
+    useSharedDevInfra = [bool]$UseSharedDevInfra
+    devInfraHost = $DevInfraConnectHost
     devPostgresPort = $DevPostgresPort
     devRedisPort = $DevRedisPort
     erpBackendPort = $ErpBackendPort
@@ -729,10 +745,10 @@ $caiGouEnv = @{
     SCHEDULING_BASE_URL = $ErpBackendBaseUrl
     PROCUREMENT_AI_ADMIN_TOKEN = $ProcurementAiAdminToken
     PROCUREMENT_AGENT_CALLBACK_TOKEN = $ProcurementAiAdminToken
-    DATABASE_URL = "postgresql+asyncpg://agent:agent@127.0.0.1:$DevPostgresPort/agent"
-    AUTH_DATABASE_URL = "postgresql+asyncpg://agent_auth:agent_auth@127.0.0.1:$DevPostgresPort/agent_auth"
-    REDIS_URL = "redis://127.0.0.1:$DevRedisPort/0"
-    DB_HOST = '127.0.0.1'
+    DATABASE_URL = "postgresql+asyncpg://agent:agent@$DevInfraConnectHost`:$DevPostgresPort/agent"
+    AUTH_DATABASE_URL = "postgresql+asyncpg://agent_auth:agent_auth@$DevInfraConnectHost`:$DevPostgresPort/agent_auth"
+    REDIS_URL = "redis://$DevInfraConnectHost`:$DevRedisPort/0"
+    DB_HOST = $DevInfraConnectHost
     DB_PORT = [string]$DevPostgresPort
     DB_USERNAME = 'postgres'
     DB_PASSWORD = 'postgres'
@@ -744,14 +760,14 @@ $erpEnv = @{
     APP_PORT = [string]$ErpBackendPort
     APP_RELOAD = $(if ($NoErpReload) { 'false' } else { 'true' })
     DB_TYPE = 'postgresql'
-    DB_HOST = '127.0.0.1'
+    DB_HOST = $DevInfraConnectHost
     DB_PORT = [string]$DevPostgresPort
     DB_USERNAME = 'postgres'
     DB_PASSWORD = 'postgres'
     DB_DATABASE = 'erp'
     DB_POOL_SIZE = '10'
     DB_MAX_OVERFLOW = '5'
-    REDIS_HOST = '127.0.0.1'
+    REDIS_HOST = $DevInfraConnectHost
     REDIS_PORT = [string]$DevRedisPort
     REDIS_DATABASE = '2'
     COST_DB_ENABLED = 'false'
@@ -781,9 +797,14 @@ Start-ErpFrontend
 
 Write-Host 'Step 5/5 runtime summary...'
 & (Join-Path $Root 'scripts\check_runtime.ps1') `
-    -Ports @($ErpFrontendPort, $ErpBackendPort, $CaiGouBackendPort, $CaiGouFrontendPort, $DevPostgresPort, $DevRedisPort) `
+    -Ports $(if ($UseSharedDevInfra) { @($ErpFrontendPort, $ErpBackendPort, $CaiGouBackendPort, $CaiGouFrontendPort) } else { @($ErpFrontendPort, $ErpBackendPort, $CaiGouBackendPort, $CaiGouFrontendPort, $DevPostgresPort, $DevRedisPort) }) `
+    -ErpFrontendPort $ErpFrontendPort `
+    -ErpBackendPort $ErpBackendPort `
+    -AgentBackendPort $CaiGouBackendPort `
+    -AgentFrontendPort $CaiGouFrontendPort `
     -ComposeProject $DevComposeProject `
-    -ComposeFile $ComposeFile
+    -ComposeFile $ComposeFile `
+    -SkipCompose:$UseSharedDevInfra
 
 Write-Host ''
 Write-Host 'All managed services started.'

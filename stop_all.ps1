@@ -158,7 +158,15 @@ if ($state -and $state.devComposeProject) {
     $ComposeProject = [string]$state.devComposeProject
 }
 
-if (-not $KeepDevInfra -and -not $KeepErpComposeInfra -and (Test-Path $ComposeFile)) {
+$useSharedDevInfra = $false
+if ($state -and $null -ne $state.useSharedDevInfra) {
+    $useSharedDevInfra = [bool]$state.useSharedDevInfra
+}
+
+if ($useSharedDevInfra) {
+    Write-Host 'Shared Docker infrastructure is not stopped by this checkout.'
+}
+elseif (-not $KeepDevInfra -and -not $KeepErpComposeInfra -and (Test-Path $ComposeFile)) {
     & docker compose --project-name $ComposeProject -f $ComposeFile stop postgres redis
 }
 

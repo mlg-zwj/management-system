@@ -1,7 +1,12 @@
 param(
     [int[]]$Ports = @(18080, 9099, 19080, 19081, 15432, 16379, 19432, 19433, 19379, 6379),
     [string]$ComposeProject = $(if ($env:COMPOSE_PROJECT_NAME) { $env:COMPOSE_PROJECT_NAME } else { 'erpsystem-dev' }),
-    [string]$ComposeFile = $(Join-Path (Split-Path -Parent $PSScriptRoot) 'docker-compose.dev.yml')
+    [string]$ComposeFile = $(Join-Path (Split-Path -Parent $PSScriptRoot) 'docker-compose.dev.yml'),
+    [int]$ErpFrontendPort = 18080,
+    [int]$ErpBackendPort = 9099,
+    [int]$AgentBackendPort = 19080,
+    [int]$AgentFrontendPort = 19081,
+    [switch]$SkipCompose
 )
 
 $ErrorActionPreference = 'Continue'
@@ -128,7 +133,10 @@ Get-PortRows -TargetPorts $Ports | Format-Table -AutoSize
 
 Write-Host ''
 Write-Host 'Docker compose'
-if (Test-Path -LiteralPath $ComposeFile) {
+if ($SkipCompose) {
+    Write-Host 'skipped because shared Docker infrastructure is managed outside this checkout'
+}
+elseif (Test-Path -LiteralPath $ComposeFile) {
     & docker compose --project-name $ComposeProject -f $ComposeFile ps
 }
 else {
@@ -138,8 +146,8 @@ else {
 Write-Host ''
 Write-Host 'HTTP checks'
 @(
-    (Test-Http -Name 'ERP frontend' -Url 'http://127.0.0.1:18080'),
-    (Test-Http -Name 'ERP backend docs' -Url 'http://127.0.0.1:9099/docs'),
-    (Test-Http -Name 'Agent backend' -Url 'http://127.0.0.1:19080/health'),
-    (Test-Http -Name 'Agent frontend' -Url 'http://127.0.0.1:19081/ai/agent/chat')
+    (Test-Http -Name 'ERP frontend' -Url "http://127.0.0.1:$ErpFrontendPort"),
+    (Test-Http -Name 'ERP backend docs' -Url "http://127.0.0.1:$ErpBackendPort/docs"),
+    (Test-Http -Name 'Agent backend' -Url "http://127.0.0.1:$AgentBackendPort/health"),
+    (Test-Http -Name 'Agent frontend' -Url "http://127.0.0.1:$AgentFrontendPort/ai/agent/chat")
 ) | Format-Table -AutoSize -Wrap
