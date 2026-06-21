@@ -40,7 +40,7 @@ BEGIN
 
     INSERT INTO public.sys_role(role_id,role_name,role_key,role_sort,data_scope,menu_check_strictly,dept_check_strictly,status,del_flag,create_by,create_time,update_by,update_time,remark) VALUES
     (31,U&'\59d4\5916\8bbe\8ba1\4eba\5458','entrust_designer',31,'1',1,1,'0','0','admin',v_now,'admin',v_now,U&'\8bbe\8ba1\4eba\5458'),
-    (32,U&'\59d4\5916\8bbe\8ba1\4e3b\7ba1','entrust_design_manager',32,'1',1,1,'0','0','admin',v_now,'admin',v_now,U&'\8bbe\8ba1\4e3b\7ba1'),
+    (32,U&'\8bbe\8ba1\4e3b\7ba1','design_manager',32,'1',1,1,'0','0','admin',v_now,'admin',v_now,U&'\8bbe\8ba1\4e3b\7ba1'),
     (33,U&'\59d4\5916\91c7\8d2d\5458','entrust_purchaser',33,'1',1,1,'0','0','admin',v_now,'admin',v_now,U&'\91c7\8d2d\4eba\5458'),
     (34,U&'\59d4\5916\91c7\8d2d\4e3b\7ba1','entrust_purchase_manager',34,'1',1,1,'0','0','admin',v_now,'admin',v_now,U&'\91c7\8d2d\4e3b\7ba1'),
     (35,U&'\603b\7ecf\7406','entrust_general_manager',35,'1',1,1,'0','0','admin',v_now,'admin',v_now,U&'\603b\7ecf\7406'),
@@ -258,10 +258,7 @@ BEGIN
     SELECT DISTINCT design_manager.role_id, approve_menu.menu_id
       FROM public.sys_role design_manager
       JOIN public.sys_menu approve_menu ON approve_menu.perms = 'design:order:approve'
-     WHERE (
-           design_manager.role_key IN ('design_manager', 'design_supervisor', 'design_director', 'entrust_design_manager')
-           OR design_manager.role_name LIKE '%设计主管%'
-       )
+     WHERE design_manager.role_key = 'design_manager'
        AND design_manager.status = '0'
        AND design_manager.del_flag = '0'
     ON CONFLICT DO NOTHING;

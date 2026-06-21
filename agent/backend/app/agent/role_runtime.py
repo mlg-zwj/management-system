@@ -65,11 +65,6 @@ WAREHOUSE_QUERY_ROLE_KEYS = WAREHOUSE_ROLE_KEYS | {
     "procurement_manager",
     "entrust_purchase_manager",
     "design_manager",
-    "design_approver",
-    "design_supervisor",
-    "design_director",
-    "entrust_design_manager",
-    "entrust_design_approver",
 }
 
 
@@ -169,8 +164,6 @@ def can_use_warehouse_query(
         role_key in WAREHOUSE_QUERY_ROLE_KEYS
         or "仓库" in role_label
         or "仓储" in role_label
-        or "设计主管" in role_label
-        or "采购主管" in role_label
         or normalized_actor in {"admin", "dev"}
         or normalized_actor in WAREHOUSE_QUERY_ROLE_KEYS
     )

@@ -45,16 +45,7 @@ ROLE_RESIDENT_PROFILES: tuple[RoleResidentProfile, ...] = (
         key="design_manager",
         label="设计主管",
         title="设计主管常驻会话",
-        role_keys=frozenset(
-            {
-                "design_approver",
-                "design_manager",
-                "design_supervisor",
-                "design_director",
-                "entrust_design_approver",
-                "entrust_design_manager",
-            }
-        ),
+        role_keys=frozenset({"design_manager"}),
         permission_prefixes=("design:order:approve",),
     ),
     RoleResidentProfile(
@@ -181,7 +172,6 @@ ROLE_RESIDENT_ALIASES = {
     "purchase_supervisor": "purchase_manager",
     "procurement_manager": "purchase_manager",
     "entrust_purchase_manager": "purchase_manager",
-    "design_approver": "design_manager",
     "warehouse": "warehouse_user",
     "warehouse-user": "warehouse_user",
     "quality": "quality_user",

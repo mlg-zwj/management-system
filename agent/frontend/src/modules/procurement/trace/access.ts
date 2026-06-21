@@ -1,7 +1,6 @@
 const TRACE_ROLES = new Set([
   "design_user",
   "design_manager",
-  "design_approver",
   "purchase_user",
   "purchase_manager",
   "supplier",
@@ -13,12 +12,6 @@ const DESIGN_USER_ROLE_ALIASES = new Set([
   "design_staff",
   "entrust_designer",
   "entrust_design_user",
-]);
-const DESIGN_MANAGER_ROLE_ALIASES = new Set([
-  "design_supervisor",
-  "design_approver",
-  "entrust_design_approver",
-  "entrust_design_manager",
 ]);
 const PURCHASE_USER_ROLE_ALIASES = new Set([
   "buyer",
@@ -48,7 +41,6 @@ export function isProcurementTraceRole(roleKey: string | null | undefined) {
 export function normalizeProcurementTraceRoleKey(roleKey: string | null | undefined) {
   const value = String(roleKey || "").trim().toLowerCase();
   if (DESIGN_USER_ROLE_ALIASES.has(value)) return "design_user";
-  if (DESIGN_MANAGER_ROLE_ALIASES.has(value)) return "design_manager";
   if (PURCHASE_USER_ROLE_ALIASES.has(value)) return "purchase_user";
   if (PURCHASE_MANAGER_ROLE_ALIASES.has(value)) return "purchase_manager";
   if (SUPPLIER_ROLE_ALIASES.has(value)) return "supplier";

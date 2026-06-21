@@ -117,9 +117,6 @@ class WorkflowSeedService:
             db,
             (
                 'design_manager',
-                'design_supervisor',
-                'design_director',
-                'entrust_design_manager',
             ),
         )
         return role_ids or await cls._resolve_role_ids_by_keys(db, ('admin',)) or '1'
@@ -143,9 +140,6 @@ class WorkflowSeedService:
             db,
             (
                 'design_manager',
-                'design_supervisor',
-                'design_director',
-                'entrust_design_manager',
                 'general_manager',
                 'vice_general_manager',
                 'deputy_general_manager',

@@ -34,7 +34,6 @@ const ROLE_RESIDENT_LABELS: Record<string, string> = {
   production_outsource_manager: "委外主管",
   production_planner: "排产人员",
   design_user: "设计人员",
-  design_approver: "设计主管",
   design_manager: "设计主管",
   warehouse: "仓库人员",
   warehouse_user: "仓库人员",

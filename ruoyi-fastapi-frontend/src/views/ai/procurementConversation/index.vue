@@ -627,11 +627,6 @@ const roleResidentProfiles = {
     roleLabel: "设计主管",
     roleTitle: "设计主管常驻会话",
   },
-  design_approver: {
-    roleResident: "design_manager",
-    roleLabel: "设计主管",
-    roleTitle: "设计主管常驻会话",
-  },
   "design-manager": {
     roleResident: "design_manager",
     roleLabel: "设计主管",

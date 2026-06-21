@@ -22,7 +22,7 @@ from backend.app.modules.procurement.tracing.schemas import (
 )
 
 UTC = timezone.utc
-DESIGN_TRACE_ROLES = {"design_user", "design_manager", "design_approver"}
+DESIGN_TRACE_ROLES = {"design_user", "design_manager"}
 SUPPLIER_TRACE_ROLES = {"supplier"}
 DEFAULT_VISIBLE_ROLES = (
     "design_user",
@@ -428,13 +428,6 @@ def _normalize_role_key(value: str | None) -> str:
     role = str(value or "").strip().lower()
     if role in {"designer", "design_staff", "entrust_designer", "entrust_design_user"}:
         return "design_user"
-    if role in {
-        "design_supervisor",
-        "design_approver",
-        "entrust_design_approver",
-        "entrust_design_manager",
-    }:
-        return "design_manager"
     if role in {"buyer", "purchase", "purchaser", "purchase_staff"}:
         return "purchase_user"
     if role in {"purchase_supervisor", "procurement_manager", "entrust_purchase_manager"}:
