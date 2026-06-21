@@ -22,6 +22,49 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+function Import-LocalEnvFile {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) {
+        return
+    }
+
+    foreach ($line in Get-Content -LiteralPath $Path) {
+        $trimmed = $line.Trim()
+        if ([string]::IsNullOrWhiteSpace($trimmed) -or $trimmed.StartsWith('#')) {
+            continue
+        }
+        $match = [regex]::Match($trimmed, '^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$')
+        if (-not $match.Success) {
+            continue
+        }
+        $key = $match.Groups[1].Value
+        $value = $match.Groups[2].Value.Trim()
+        if (($value.StartsWith('"') -and $value.EndsWith('"')) -or ($value.StartsWith("'") -and $value.EndsWith("'"))) {
+            $value = $value.Substring(1, $value.Length - 2)
+        }
+        [Environment]::SetEnvironmentVariable($key, $value, 'Process')
+    }
+}
+
+Import-LocalEnvFile -Path (Join-Path $PSScriptRoot '.env.local')
+
+if (-not $PSBoundParameters.ContainsKey('ErpBackendPort') -and $env:ERP_BACKEND_PORT) { $ErpBackendPort = [int]$env:ERP_BACKEND_PORT }
+if (-not $PSBoundParameters.ContainsKey('ErpFrontendPort') -and $env:ERP_FRONTEND_PORT) { $ErpFrontendPort = [int]$env:ERP_FRONTEND_PORT }
+if (-not $PSBoundParameters.ContainsKey('CaiGouBackendPort') -and $env:AGENT_BACKEND_PORT) { $CaiGouBackendPort = [int]$env:AGENT_BACKEND_PORT }
+if (-not $PSBoundParameters.ContainsKey('CaiGouFrontendPort') -and $env:AGENT_FRONTEND_PORT) { $CaiGouFrontendPort = [int]$env:AGENT_FRONTEND_PORT }
+if (-not $PSBoundParameters.ContainsKey('DevPostgresPort') -and $env:ERP_DEV_POSTGRES_PORT) { $DevPostgresPort = [int]$env:ERP_DEV_POSTGRES_PORT }
+if (-not $PSBoundParameters.ContainsKey('DevRedisPort') -and $env:ERP_DEV_REDIS_PORT) { $DevRedisPort = [int]$env:ERP_DEV_REDIS_PORT }
+if (-not $PSBoundParameters.ContainsKey('DevInfraHost') -and $env:ERP_DEV_INFRA_HOST) { $DevInfraHost = $env:ERP_DEV_INFRA_HOST }
+if (-not $PSBoundParameters.ContainsKey('UseSharedDevInfra')) { $UseSharedDevInfra = $env:USE_SHARED_DEV_INFRA -match '^(1|true|yes)$' }
+if (-not $PSBoundParameters.ContainsKey('DevComposeProject') -and $env:COMPOSE_PROJECT_NAME) { $DevComposeProject = $env:COMPOSE_PROJECT_NAME }
+if (-not $PSBoundParameters.ContainsKey('CaiGouComposeProject')) {
+    if ($env:AGENT_COMPOSE_PROJECT) { $CaiGouComposeProject = $env:AGENT_COMPOSE_PROJECT }
+    elseif ($env:CAIGOU_COMPOSE_PROJECT) { $CaiGouComposeProject = $env:CAIGOU_COMPOSE_PROJECT }
+}
+if (-not $PSBoundParameters.ContainsKey('LanHost') -and $env:LAN_HOST) { $LanHost = $env:LAN_HOST }
+if (-not $PSBoundParameters.ContainsKey('ProcurementAiAdminToken') -and $env:PROCUREMENT_AI_ADMIN_TOKEN) { $ProcurementAiAdminToken = $env:PROCUREMENT_AI_ADMIN_TOKEN }
+if (-not $PSBoundParameters.ContainsKey('ErpBackendBaseUrl') -and $env:PROCUREMENT_AI_CALLBACK_BASE_URL) { $ErpBackendBaseUrl = $env:PROCUREMENT_AI_CALLBACK_BASE_URL }
+
 $Root = $PSScriptRoot
 $CaiGouRoot = (Resolve-Path -LiteralPath $CaiGouRoot).Path
 $ErpBackendRoot = Join-Path $Root 'ruoyi-fastapi-backend'
@@ -574,6 +617,11 @@ function Copy-Hashtable {
 }
 
 function Stop-AgentAppContainers {
+    if ($UseSharedDevInfra) {
+        Write-Host 'Skipping legacy Agent app container stop because shared dev infra mode does not require local Docker.'
+        return
+    }
+
     $compose = Join-Path $CaiGouRoot 'docker-compose.yml'
     if (-not (Test-Path $compose)) {
         return
