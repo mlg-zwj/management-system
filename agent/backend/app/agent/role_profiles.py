@@ -1,4 +1,14 @@
-"""Role profiles for Agent prompt, tool isolation and workbench capabilities."""
+"""Agent 角色画像。
+
+这个文件是“单 Agent 多角色”的后端真值之一：
+
+- ERP 入口或会话 state 决定当前 activeRole。
+- activeRole 映射到这里的 AgentRoleProfile。
+- AgentRoleProfile 再决定 system prompt、可见前端能力、允许调用的 skills/action。
+
+注意：这里不是正式权限中心。正式账号、角色、供应商归属和业务写入权限仍以 ERP
+token/handoff + ERP 服务端鉴权为准。
+"""
 
 from __future__ import annotations
 
@@ -14,6 +24,19 @@ TEMPLATE_VERSION = "role-profile-v1"
 
 @dataclass(frozen=True, slots=True)
 class AgentRoleProfile:
+    """单个 Agent 角色的运行画像。
+
+    字段含义：
+    - key: 后端内部使用的 canonical role key，例如 purchase_user。
+    - label/title: 给前端和 prompt 使用的中文展示名。
+    - aliases: ERP 历史 roleKey、URL 参数或旧系统角色名的兼容别名。
+    - focus: 注入 system prompt 的角色职责。
+    - boundaries: 注入 system prompt 的权限边界，防止模型跨角色答复或越权写入。
+    - workbench_layout/capabilities: 前端工作台和按钮能力的控制信息。
+    - allowed_skills: 当前角色允许暴露给 LLM router 的工具/动作白名单。
+    - proactive_topics: 后台任务可主动投递到该角色会话的事件主题。
+    """
+
     key: str
     label: str
     title: str
@@ -27,17 +50,21 @@ class AgentRoleProfile:
 
 
 def _action(name: str) -> str:
+    """采购 action skill 的完整名，和 skills registry 里的枚举保持一致。"""
     return f"{PROCUREMENT_ACTION_PREFIX}{name}"
 
 
 def _outsource_action(name: str) -> str:
+    """委外 action skill 的完整名。"""
     return f"{OUTSOURCE_ACTION_PREFIX}{name}"
 
 
 def _scheduling_action(name: str) -> str:
+    """排产 action skill 的完整名。"""
     return f"{SCHEDULING_ACTION_PREFIX}{name}"
 
 
+# 基础查询类 skill。查询通常只读 ERP，不直接改变业务事实。
 QUERY_SKILL = "procurement_query"
 OUTSOURCE_QUERY_SKILL = "outsource_query"
 WAREHOUSE_QUERY_SKILL = "warehouse_query"
@@ -58,6 +85,7 @@ WAREHOUSE_MOLD_QUERY_SKILL = "warehouse_mold_query"
 WAREHOUSE_PART_QUERY_SKILL = "warehouse_part_query"
 SCHEDULING_QUERY_SKILL = "scheduling_query"
 ACCOUNT_PERMISSION_QUERY_SKILL = "account_permission_query"
+# 始终可用的轻量查询 skill。这里主要用于解释当前账号/权限上下文。
 ALWAYS_AVAILABLE_QUERY_SKILLS = frozenset({ACCOUNT_PERMISSION_QUERY_SKILL})
 WAREHOUSE_QUERY_SKILLS = frozenset({WAREHOUSE_QUERY_SKILL})
 SCHEDULING_ACTION_SKILLS = frozenset(
@@ -72,6 +100,8 @@ SCHEDULING_ACTION_SKILLS = frozenset(
             }
 )
 ACCOUNT_PERMISSION_QUERY_SKILL = "account_permission_query"
+
+# 主管类角色常用的只读查询集合。写操作仍要通过各自 action skills 明确授权。
 SUPERVISOR_QUERY_SKILLS = frozenset(
     {
         QUERY_SKILL,
@@ -80,6 +110,8 @@ SUPERVISOR_QUERY_SKILLS = frozenset(
         ACCOUNT_PERMISSION_QUERY_SKILL,
     }
 )
+
+# 采购人员/采购主管可执行的采购动作。真正写入时还会带 ERP token 到 ERP 侧二次鉴权。
 BUYER_ACTION_SKILLS = frozenset(
     {
         _action("dispatch_quote"),
@@ -88,6 +120,8 @@ BUYER_ACTION_SKILLS = frozenset(
         _action("followup_status"),
     }
 )
+
+# 供应商可执行的采购动作。只能处理 ERP 身份绑定供应商可见的任务。
 SUPPLIER_ACTION_SKILLS = frozenset(
     {
         _action("supplier_reply"),
@@ -96,6 +130,8 @@ SUPPLIER_ACTION_SKILLS = frozenset(
     }
 )
 FOLLOWUP_ACTION_SKILL = _action("followup_status")
+
+# 后台任务或 ERP 入站事件可以主动投递给采购侧常驻会话的主题。
 BUYER_PROACTIVE_TOPICS = (
     "buyer_task_created",
     "supplier_quote_received",
@@ -104,6 +140,12 @@ BUYER_PROACTIVE_TOPICS = (
 )
 
 
+# 全部 canonical role 的集中配置。
+#
+# 新增角色时，一般要同步检查：
+# - agent/backend/app/erp_identity.py：ERP roleKeys/permissions 到 roleResident 的映射。
+# - agent/frontend/src/lib/roleProfiles.ts：前端兜底能力和工作台展示。
+# - docs/Agent子系统/参考资料/2026-06-12_角色能力矩阵.md：长期说明。
 ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
     AgentRoleProfile(
         key="design_user",
@@ -131,20 +173,14 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
             "design_detail_missing",
             "purchase_request_released",
         ),
+        # 预留给后台/ERP 主动投递到设计人员常驻会话的主题。
+        # 当前设计上传解析和确认申请主要在当前对话会话内完成，不依赖这些 topic。
     ),
     AgentRoleProfile(
         key="design_manager",
         label="设计主管",
         title="设计主管常驻会话",
-        aliases=frozenset(
-            {
-                "design_approver",
-                "design_supervisor",
-                "design_director",
-                "entrust_design_approver",
-                "entrust_design_manager",
-            }
-        ),
+        aliases=frozenset(),
         focus="处理设计审批、明细确认、采购需求放行和设计异常退回。",
         boundaries=(
             "审批结论必须通过 ERP 审批接口写入。",
@@ -422,13 +458,18 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
     ),
 )
 
+# 快速查找表：canonical key -> profile。
 ROLE_PROFILE_BY_KEY = {profile.key: profile for profile in ROLE_PROFILES}
+
+# 别名查找表：历史 roleKey/URL 参数/旧称 -> canonical key。
 ROLE_PROFILE_ALIASES = {
     alias: profile.key
     for profile in ROLE_PROFILES
     for alias in profile.aliases
 }
 ROLE_PROFILE_ALIASES.update({profile.key: profile.key for profile in ROLE_PROFILES})
+
+# actor_role 是接口层的粗角色，不能直接等同 ERP 角色；这里只做兜底映射。
 ACTOR_ROLE_ALIASES = {
     "buyer": "purchase_user",
     "purchaser": "purchase_user",
@@ -441,11 +482,16 @@ ACTOR_ROLE_ALIASES = {
 
 
 def normalize_role_profile_key(value: Any) -> str:
+    """把任意角色输入规范成 canonical role key。
+
+    这里兼容 ERP roleKey、URL query 里的 roleResident/aiRole，以及历史别名。
+    """
     normalized = str(value or "").strip().lower()
     return ROLE_PROFILE_ALIASES.get(normalized, normalized)
 
 
 def role_profile_for_key(value: Any) -> AgentRoleProfile | None:
+    """按 key 或别名取角色画像；取不到表示当前角色没有后端画像。"""
     key = normalize_role_profile_key(value)
     return ROLE_PROFILE_BY_KEY.get(key)
 
@@ -455,6 +501,15 @@ def active_role_key_from_state(
     *,
     actor_role: str | None = None,
 ) -> str:
+    """从会话 state 中解析当前 activeRole。
+
+    优先级从强到弱：
+    1. activeRole / activeRoleKey：当前会话已经明确设置的角色。
+    2. roleResidentKey：角色常驻/待办会话入口。
+    3. roleContextKey：个人长期对话携带的角色上下文。
+    4. agent_profile：历史兼容字段。
+    5. actor_role：接口层粗角色兜底。
+    """
     for key in (
         "activeRole",
         "activeRoleKey",
@@ -478,10 +533,12 @@ def resolve_active_role_profile(
     *,
     actor_role: str | None = None,
 ) -> AgentRoleProfile | None:
+    """返回当前会话最终使用的角色画像。"""
     return role_profile_for_key(active_role_key_from_state(state, actor_role=actor_role))
 
 
 def role_profile_payload(profile: AgentRoleProfile | str | None) -> dict[str, Any] | None:
+    """生成可下发到前端和会话 state 的角色画像快照。"""
     resolved = role_profile_for_key(profile) if isinstance(profile, str) else profile
     if resolved is None:
         return None
@@ -501,6 +558,11 @@ def role_profile_payload(profile: AgentRoleProfile | str | None) -> dict[str, An
 
 
 def role_state_payload(role_key: str, *, source: str = "role_profile") -> dict[str, Any]:
+    """生成写入 session.state 的角色运行字段。
+
+    新建角色会话、常驻会话、后台主动消息都会使用这个结构，确保前端和
+    AgentService 看到同一套 activeRole/capabilities/allowedSkills。
+    """
     profile = role_profile_for_key(role_key)
     payload = role_profile_payload(profile)
     if profile is None or payload is None:
@@ -524,12 +586,14 @@ def role_capability(
     key: str,
     default: Any = None,
 ) -> Any:
+    """读取单个前端能力开关。"""
     if profile is None:
         return default
     return profile.capabilities.get(key, default)
 
 
 def allowed_procurement_action_names(profile: AgentRoleProfile | None) -> set[str]:
+    """提取采购 action 工具允许的 skillName 枚举值。"""
     if profile is None:
         return set()
     names: set[str] = set()
@@ -540,6 +604,7 @@ def allowed_procurement_action_names(profile: AgentRoleProfile | None) -> set[st
 
 
 def allowed_outsource_action_names(profile: AgentRoleProfile | None) -> set[str]:
+    """提取委外 action 工具允许的 skillName 枚举值。"""
     if profile is None:
         return set()
     names: set[str] = set()
@@ -550,6 +615,7 @@ def allowed_outsource_action_names(profile: AgentRoleProfile | None) -> set[str]
 
 
 def allowed_scheduling_action_names(profile: AgentRoleProfile | None) -> set[str]:
+    """提取排产 action 工具允许的 action 枚举值。"""
     if profile is None:
         return set()
     names: set[str] = set()
@@ -560,6 +626,7 @@ def allowed_scheduling_action_names(profile: AgentRoleProfile | None) -> set[str
 
 
 def is_skill_allowed(profile: AgentRoleProfile | None, skill_name: str | None) -> bool:
+    """执行前的最后一道角色工具白名单检查。"""
     if profile is None or not skill_name:
         return True
     if skill_name.startswith(SCHEDULING_ACTION_PREFIX):
@@ -575,6 +642,11 @@ def filtered_skill_tools(
     tools: list[dict[str, Any]],
     profile: AgentRoleProfile | None,
 ) -> list[dict[str, Any]]:
+    """按当前角色裁剪 LLM 可见工具。
+
+    对 action 型工具不仅会过滤整个工具，还会缩小参数 enum，避免模型看到
+    当前角色不能执行的动作。
+    """
     if profile is None:
         return [deepcopy(tool) for tool in tools]
     next_tools: list[dict[str, Any]] = []
@@ -659,6 +731,11 @@ def build_agent_system_prompt(
     actor_role: str | None = None,
     fallback_title: str | None = None,
 ) -> str:
+    """把角色画像拼进最终 system prompt。
+
+    base_prompt 是通用 Agent 行为要求；本函数补充当前 activeRole 的职责、
+    前端能力、可用 tools 和权限边界。
+    """
     profile = resolve_active_role_profile(state, actor_role=actor_role)
     if profile is None:
         role_key = str(

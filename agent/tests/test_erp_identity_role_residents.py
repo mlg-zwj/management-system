@@ -247,7 +247,7 @@ def test_admin_can_open_supplier_role_resident_from_erp_menu() -> None:
 
 def test_admin_can_open_explicit_role_resident_from_erp_menu() -> None:
     assert _can_open_role_resident(
-        "design_approver",
+        "design_manager",
         current_user=None,
         erp_user=ErpUserContext(
             token="erp-token",

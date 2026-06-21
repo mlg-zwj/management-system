@@ -40,7 +40,7 @@ UTC = timezone.utc
 
 DESIGN_UPLOAD_ROLE_KEYS = {"designer", "design_user", "design_staff", "entrust_designer"}
 DESIGN_UPLOAD_PERMISSIONS = {"design:upload:parse", "design:upload:import"}
-DESIGN_APPROVAL_ROLE_KEYS = {"design_manager", "design_supervisor", "entrust_design_manager"}
+DESIGN_APPROVAL_ROLE_KEYS = {"design_manager"}
 PURCHASE_APPROVAL_ROLE_KEYS = {
     "purchase_manager",
     "purchase_supervisor",

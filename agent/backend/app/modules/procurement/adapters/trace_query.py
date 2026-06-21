@@ -199,13 +199,6 @@ def normalize_trace_role(value: Any) -> str:
     role = str(value or "").strip().lower()
     if role in {"designer", "design_staff", "entrust_designer", "entrust_design_user"}:
         return "design_user"
-    if role in {
-        "design_supervisor",
-        "design_approver",
-        "entrust_design_approver",
-        "entrust_design_manager",
-    }:
-        return "design_manager"
     if role in {"buyer", "purchase", "purchaser", "purchase_staff", "entrust_purchaser"}:
         return "purchase_user"
     if role in {"purchase_supervisor", "procurement_manager", "entrust_purchase_manager"}:

@@ -70,10 +70,7 @@ SELECT DISTINCT design_manager.role_id, approve_menu.menu_id
   FROM public.sys_role design_manager
   JOIN public.sys_menu approve_menu
     ON approve_menu.perms = 'design:order:approve'
- WHERE (
-       design_manager.role_key IN ('design_manager', 'design_supervisor', 'design_director', 'entrust_design_manager')
-       OR design_manager.role_name LIKE '%设计主管%'
-   )
+ WHERE design_manager.role_key = 'design_manager'
    AND design_manager.status = '0'
    AND design_manager.del_flag = '0'
    AND NOT EXISTS (

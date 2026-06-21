@@ -36,9 +36,6 @@ DESIGN_ORDER_APPROVE_PERMISSIONS = {"*:*:*", "design:order:approve", "design:ord
 DESIGN_ORDER_APPROVE_ROLE_KEYS = {
     "admin",
     "design_manager",
-    "design_supervisor",
-    "design_director",
-    "entrust_design_manager",
 }
 
 
@@ -48,11 +45,9 @@ def _is_design_manager_user(current_user: CurrentUserModel) -> bool:
         return True
     for role in list(getattr(current_user.user, "role", []) or []):
         role_key = str(getattr(role, "role_key", "") or "").strip()
-        role_name = str(getattr(role, "role_name", "") or "").strip()
-        if role_key in DESIGN_ORDER_APPROVE_ROLE_KEYS or "设计主管" in role_name:
+        if role_key in DESIGN_ORDER_APPROVE_ROLE_KEYS:
             return True
-    nick_name = str(getattr(current_user.user, "nick_name", "") or "").strip()
-    return "设计主管" in nick_name
+    return False
 
 
 def _is_design_order_admin_override(current_user: CurrentUserModel) -> bool:

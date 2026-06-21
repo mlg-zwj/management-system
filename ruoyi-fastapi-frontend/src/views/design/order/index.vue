@@ -335,10 +335,7 @@ const canOperateDesignOrder = computed(() => {
 });
 
 function isDesignManagerUser() {
-  if (checkRole(["design_manager", "design_supervisor", "design_director", "entrust_design_manager"])) {
-    return true;
-  }
-  return String(userStore.nickName || "").includes("设计主管");
+  return checkRole(["design_manager"]);
 }
 
 function normalizeOrder(source = {}) {
