@@ -246,6 +246,26 @@ class WorkflowDao:
             task.updated_at = datetime.now()
 
     @staticmethod
+    async def cancel_todo_tasks_by_instance_node(
+        db: AsyncSession,
+        instance_id: int,
+        node_id: int,
+    ):
+        tasks = (await db.execute(
+            select(TodoTask).where(
+                and_(
+                    TodoTask.instance_id == instance_id,
+                    TodoTask.node_id == node_id,
+                    TodoTask.status == 'pending',
+                    TodoTask.is_deleted == 0,
+                )
+            )
+        )).scalars().all()
+        for task in tasks:
+            task.status = 'cancelled'
+            task.updated_at = datetime.now()
+
+    @staticmethod
     async def cancel_pending_processes_by_business(
         db: AsyncSession,
         business_type: str,

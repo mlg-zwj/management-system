@@ -34,6 +34,7 @@ class ServiceException(Exception):
     """
 
     def __init__(self, data: str | None = None, message: str | None = None) -> None:
+        super().__init__(message)
         self.data = data
         self.message = message
 

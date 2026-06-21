@@ -1,0 +1,1668 @@
+"use client";
+
+/**
+ * 会话完整聊天界面，包含文件上传、采购决策提示、用户/助手消息
+ * 和实时工作流事件。
+ */
+
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
+import { useRouter } from "next/navigation";
+import {
+  type InteractionRequest,
+  type InteractionSubmission,
+  type InteractionState,
+  type MessageWidget,
+  type UIAction,
+} from "@/components/AiRichMessage";
+import { procurementPageContext } from "@/modules/procurement/conversationIntent";
+import {
+  completedDesignImportIdempotencyKeys,
+  designImportInteractionIdempotencyKey,
+  designUploadPreviewMap,
+  normalizeDesignImportAssistantContent,
+} from "@/modules/procurement/designUpload/DesignUploadPreview";
+import {
+  CurrentApprovalInboxPanel,
+  approvalOpenPayload,
+  compactApprovalMessages,
+  currentApprovalInbox,
+  type ApprovalProfile,
+  type ApprovalTodoRow,
+} from "@/modules/procurement/approval/ProcurementApprovalConversation";
+import {
+  extractMoldNoFromText,
+  extractPartNoFromText,
+  extractSchedulingMachineFromText,
+  extractSchedulingOrderFromText,
+  outsourcePageContext,
+  resolvePartProcessingQuery,
+  schedulingOutsourceScopeFromText,
+  schedulingPageContext,
+} from "@/modules/scheduling/conversationIntent";
+import {
+  SUGGESTED_QUESTION_ACTION,
+  extractSchedulingModeFromText,
+  extractSchedulingOrdersFromText,
+  mergeUiActionsWithSuggestions,
+  schedulingSuggestedQuestionActions,
+} from "@/modules/scheduling/conversationActions";
+import { embeddedPreplanFormalScheduleDecision } from "@/modules/scheduling/formalScheduleFromPreplan";
+import {
+  embeddedPreplanOpenDecision,
+  type EmbeddedPreplanModalState,
+} from "@/modules/scheduling/embeddedPreplanModalModel";
+import { EmbeddedPreplanDialog } from "@/modules/scheduling/EmbeddedPreplanDialog";
+import {
+  embeddedOutsourceChoicePrompt,
+  embeddedOutsourceChoiceResult,
+} from "@/modules/scheduling/embeddedOutsourceChoiceModel";
+import { schedulingPreplanSelectionConfirmation } from "@/modules/scheduling/preplanSelectionConfirmation";
+import {
+  schedulingWriteConfirmationAssistantMessage,
+  schedulingWriteConfirmationInteraction,
+  type SchedulingWriteConfirmationActionType,
+} from "@/modules/scheduling/writeConfirmationInteraction";
+import {
+  buildEmbeddedPreplanInteraction,
+  buildEmbeddedPreplanWidget,
+  embeddedPreplanAnalysisMessage,
+} from "@/modules/scheduling/embeddedPreplanPresentation";
+import { buildPartProcessingWidget, buildSchedulingOrderPartsWidget } from "@/modules/scheduling/queryPresentation";
+import { canUsePurchaseWorkbench } from "@/modules/procurement/workbench/access";
+import { PurchaseWorkbenchSurface, PurchaseWorkbenchToggleButton } from "@/modules/procurement/workbench/PurchaseWorkbenchConversationRegion";
+import {
+  openProcurementExceptionReportCardAction,
+  openSupplierOrderExceptionReportCardAction,
+  submitProcurementExceptionReport,
+  submitSupplierOrderExceptionReport,
+} from "@/modules/procurement/exceptionReport/procurementExceptionReportActions";
+import { usePurchaseWorkbenchConversationBridge } from "@/modules/procurement/workbench/usePurchaseWorkbenchConversationBridge";
+import { ensureDefaultSessionCardsRegistered } from "@/modules/sessionCards/registerDefaultSessionCards";
+import { useSupplierInquiryResponse } from "@/modules/supplier/useSupplierInquiryResponse";
+import {
+  exceptionLevelOptions,
+  openProductionExceptionReportCardAction,
+  submitProductionExceptionReport,
+} from "@/modules/production/exceptionReport/productionExceptionReportActions";
+import { openOutsourceExceptionReportCardAction, submitOutsourceExceptionReport } from "@/modules/outsource/exceptionReport/outsourceExceptionReportActions";
+import { executeMoldWholeOutsourceAction } from "@/modules/outsource/moldWholeOutsource/moldWholeOutsourceActions";
+import {
+  moldWholeOutsourceConfirmationInteraction,
+} from "@/modules/outsource/moldWholeOutsource/moldWholeOutsourceModel";
+import {
+  CostSheetPreviewModal,
+  normalizeCostSheetPreview,
+  type CostSheetPreview,
+} from "@/modules/production/costSheet/CostSheetPreview";
+import { useProductionMoldZipImport } from "@/modules/production/session/useProductionMoldZipImport";
+import {
+  productionUploadValidationMessage,
+  type ProductionUploadType,
+} from "@/modules/production/upload/productionUploadTypes";
+import { useProductionWorkOrderGeneration } from "@/modules/production/workOrders/useProductionWorkOrderGeneration";
+import { buildEventMessages } from "@/modules/platform/conversation/eventMessages";
+import {
+  interactionIdentity,
+  submitConversationInteraction,
+  type ConversationInteractionContext,
+} from "@/modules/platform/conversation/interactionRouter";
+import { requestSchedulingView } from "@/modules/platform/conversation/erpBridge";
+import {
+  handleSessionConversationInteractionRequestSuccess,
+  prepareSessionConversationInteractionValues,
+  resolveSessionConversationLocalAction,
+  resolveSessionConversationStandardRequest,
+} from "@/components/sessionConversationInteractions";
+import {
+  dispatchSessionConversationInputRoute,
+  dispatchSessionConversationPendingLaunchRoute,
+  dispatchSessionConversationSubmitRoute,
+} from "@/components/sessionConversationInputDispatch";
+import {
+  resolveSessionConversationInputRoute,
+  resolveSessionConversationPendingLaunchRoute,
+  resolveSessionConversationSubmitRoute,
+  type SessionConversationInputRoute,
+} from "@/components/sessionConversationInputRouter";
+import { SessionConversationWorkflowToast } from "@/components/SessionConversationInlineCards";
+import { SessionConversationAuxiliaryPanels } from "@/components/SessionConversationAuxiliaryPanels";
+import { SessionRoleContextBar, SessionTodoNotices } from "@/components/SessionConversationChrome";
+import { SessionConversationComposer } from "@/components/SessionConversationComposer";
+import { useSessionConversationFocus } from "@/components/useSessionConversationFocus";
+import { useSessionConversationNotifications } from "@/components/useSessionConversationNotifications";
+import { useSessionConversationPendingPrompts } from "@/components/useSessionConversationPendingPrompts";
+import { appendSessionConversationLocalMessage } from "@/components/sessionConversationLocalMessages";
+import { handleSessionConversationUiActionClick } from "@/components/sessionConversationUiActions";
+import {
+  createSessionConversation,
+  sessionConversationSessionPath,
+} from "@/components/sessionConversationNavigation";
+import { SessionConversationTimeline } from "@/components/SessionConversationTimeline";
+import { useSessionConversationRoleState } from "@/components/useSessionConversationRoleState";
+import { useSessionConversationTimelineState } from "@/components/useSessionConversationTimelineState";
+import type { ChatMessage, WorkflowToast } from "@/components/sessionConversationTypes";
+import { SessionCardsRegion } from "@/platform/sessionCards/SessionCardsRegion";
+import {
+  designUploadActionLabel,
+  designUploadSheetTypeForFile,
+  getBooleanLike,
+  getRecord,
+  getRecordArray,
+  getString,
+  isMissingSessionError,
+  replaceSessionIdInCurrentUrl,
+} from "@/components/sessionConversationModel";
+import {
+  sendMessage,
+  bootstrapProcurementApproval,
+  ensureRoleResidentSession,
+  getPartProcessingStatus,
+  listEmbeddedSchedulingOrderParts,
+  openProcurementApprovalDetail,
+  parseProcurementDesignUpload,
+  previewProductionCostSheet,
+  persistLocalSessionMessage,
+  runEmbeddedPreplanPreview,
+  listProcurementSuppliers,
+  type AttachmentRef,
+  type BuyerProcurementTask,
+  type DesignUploadSheetType,
+  type MoldZipImportTask,
+  type ProcurementSupplier,
+  type ProcurementOrderAssignment,
+  type ProcurementPurchaseOrder,
+  type StandardEvent,
+} from "@/lib/api";
+import { useLocalSettings } from "@/lib/useLocalSettings";
+import {
+  isOutsourceConversationRole,
+  isSchedulingConversationRole,
+} from "@/lib/roleProfiles";
+import { useSessionStore, type PendingSessionLaunch } from "@/stores/session";
+
+ensureDefaultSessionCardsRegistered();
+
+export function SessionConversation({
+  sessionId,
+  events,
+  sessionState,
+  defaultOpenPurchaseWorkbench = false,
+  todoOnly = false,
+  onSessionEventsRefresh,
+}: {
+  sessionId: string;
+  events: StandardEvent[];
+  connectionStatus: string;
+  sessionState?: Record<string, unknown>;
+  defaultOpenPurchaseWorkbench?: boolean;
+  todoOnly?: boolean;
+  onSessionEventsRefresh?: () => Promise<void> | void;
+}) {
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [uploadingFile, setUploadingFile] = useState(false);
+  const [designSheetType, setDesignSheetType] = useState<DesignUploadSheetType>("hardware");
+  const [productionUploadType, setProductionUploadType] = useState<ProductionUploadType>("mold_zip");
+  const [pendingAttachments, setPendingAttachments] = useState<AttachmentRef[]>([]);
+  const [localMessages, setLocalMessages] = useState<ChatMessage[]>([]);
+  const [costSheetPreviewsByMessageId, setCostSheetPreviewsByMessageId] = useState<Record<string, CostSheetPreview>>({});
+  const [selectedCostSheetPreview, setSelectedCostSheetPreview] = useState<CostSheetPreview | null>(null);
+  const [workflowToast, setWorkflowToast] = useState<WorkflowToast | null>(null);
+  const [workflowSubmitting, setWorkflowSubmitting] = useState(false);
+  const [submittingInteractionKey, setSubmittingInteractionKey] = useState<string | null>(null);
+  const [submittedInteractionKeys, setSubmittedInteractionKeys] = useState<Set<string>>(() => new Set());
+  const [embeddedPreplanModal, setEmbeddedPreplanModal] = useState<EmbeddedPreplanModalState | null>(null);
+  const [procurementSuppliers, setProcurementSuppliers] = useState<ProcurementSupplier[]>([]);
+  const [approvalBootstrapReady, setApprovalBootstrapReady] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const messageStreamRef = useRef<HTMLDivElement | null>(null);
+  const localMessageSeqRef = useRef(0);
+  // 组件只维护输入和上传等临时状态；持久化会话状态从状态存储和
+  // 后端事件快照读取。
+  const settings = useLocalSettings();
+  const router = useRouter();
+  const schedulingContext = useMemo(() => schedulingPageContext(sessionState), [sessionState]);
+  const outsourceContext = useMemo(() => outsourcePageContext(sessionState), [sessionState]);
+  const procurementContext = useMemo(() => procurementPageContext(sessionState), [sessionState]);
+  const addSession = useSessionStore((state) => state.addSession);
+  const touchSession = useSessionStore((state) => state.touchSession);
+  const setPendingLaunch = useSessionStore((state) => state.setPendingLaunch);
+  const takePendingLaunch = useSessionStore((state) => state.takePendingLaunch);
+  const takePendingConversationFocus = useSessionStore((state) => state.takePendingConversationFocus);
+  const appendSupplierSyncError = useCallback((message: ChatMessage) => {
+    setLocalMessages((current) => [...current, message]);
+  }, []);
+  const {
+    capability,
+    conversationRoleContext,
+    effectiveRoleLabel,
+    effectiveRoleResidentKey,
+    effectiveSessionState,
+    roleWorkbench,
+  } = useSessionConversationRoleState({
+    addSession,
+    appendSupplierSyncError,
+    sessionId,
+    sessionState,
+  });
+  const designUploadEnabled = capability.designUpload;
+  const moldZipUploadEnabled = capability.moldZipUpload === true;
+  const outsourceConversationEnabled = isOutsourceConversationRole(effectiveRoleResidentKey);
+  const workOrderGenerationEnabled = capability.workOrderGeneration === true;
+  const schedulingInlineToolsEnabled = isSchedulingConversationRole(effectiveRoleResidentKey);
+  const stateMoldZipImport = useMemo(
+    () => getRecord(sessionState?.production_mold_zip_import),
+    [sessionState],
+  );
+  const {
+    moldZipProgress,
+    moldZipDisplayPercent,
+    moldZipImportRunning,
+    uploadMoldZip: uploadProductionMoldZip,
+    markFailed: markMoldZipImportFailed,
+  } = useProductionMoldZipImport({
+    sessionId,
+    enabled: moldZipUploadEnabled,
+    stateImport: stateMoldZipImport,
+    appendAssistantMessage: appendLocalAssistantMessage,
+    touchSession,
+  });
+  const stateWorkOrderGeneration = useMemo(
+    () => getRecord(sessionState?.production_work_order_generation),
+    [sessionState],
+  );
+  const {
+    workOrderGenerationPanel,
+    generatedWorkOrderCard,
+    openPanel: openProductionWorkOrderGenerationPanel,
+    directGenerate: directGenerateProductionWorkOrders,
+    refreshPanel: refreshProductionWorkOrderGenerationPanel,
+    toggleCandidate: toggleProductionWorkOrderCandidate,
+    toggleAllCandidates: toggleAllProductionWorkOrderCandidates,
+    submit: submitProductionWorkOrderGeneration,
+    dismissForMessage: dismissWorkOrderGenerationPanelForMessage,
+  } = useProductionWorkOrderGeneration({
+    sessionId,
+    enabled: workOrderGenerationEnabled,
+    stateGeneration: stateWorkOrderGeneration,
+    fallbackMoldNo: moldZipProgress?.moldNo,
+    appendUserMessage: (content) => appendLocalMessage("user", content),
+    appendAssistantMessage: appendLocalAssistantMessage,
+    setBusy,
+    touchSession,
+  });
+  const approvalProfile = capability.approvalProfile;
+  const approvalBootstrapEnabled = approvalProfile !== null;
+  const canShowPurchaseWorkbench = canUsePurchaseWorkbench(
+    effectiveRoleResidentKey,
+    capability,
+    approvalProfile,
+  );
+  const procurementExceptionReportEnabled =
+    !outsourceConversationEnabled &&
+    !schedulingInlineToolsEnabled &&
+    (capability.buyerTasks === true || approvalProfile === "purchase_manager" || canShowPurchaseWorkbench);
+  const pushPurchaseWorkbenchSessionPath = useCallback(
+    (targetSessionId: string) => {
+      router.push(sessionConversationSessionPath(targetSessionId, conversationRoleContext));
+    },
+    [conversationRoleContext, router],
+  );
+  const {
+    workbench: purchaseWorkbench,
+    openChat: openPurchaseWorkbenchChat,
+  } = usePurchaseWorkbenchConversationBridge({
+    sessionId,
+    enabled: canShowPurchaseWorkbench,
+    defaultOpen: defaultOpenPurchaseWorkbench,
+    sessionState,
+    events,
+    workflowSubmitting,
+    appendAssistantMessage: appendLocalAssistantMessage,
+    showWorkflowToast,
+    setWorkflowSubmitting,
+    touchSession,
+    addSession,
+    setPendingLaunch,
+    pushSessionPath: pushPurchaseWorkbenchSessionPath,
+    roleContext: {
+      roleResidentKey: conversationRoleContext?.roleResidentKey ?? "",
+      roleLabel: conversationRoleContext?.roleLabel ?? null,
+    },
+  });
+  const purchaseWorkbenchOpen = purchaseWorkbench.open;
+  const purchaseWorkbenchLoading = purchaseWorkbench.loading;
+  const purchaseWorkbenchError = purchaseWorkbench.error;
+  const buyerReceiveSites = purchaseWorkbench.receiveSites;
+  const selectedBuyerQuote = purchaseWorkbench.selectedBuyerQuote;
+  const allBuyerQuoteTimelineItems = purchaseWorkbench.allBuyerQuoteTimelineItems;
+  const buyerQuoteTimelineItems = purchaseWorkbench.buyerQuoteTimelineItems;
+  const purchaseWorkbenchSnapshot = purchaseWorkbench.snapshot;
+  const purchaseWorkbenchSynced = purchaseWorkbench.synced;
+  const setSelectedBuyerQuote = purchaseWorkbench.setSelectedBuyerQuote;
+  const refreshPurchaseWorkbench = purchaseWorkbench.refresh;
+  const publishBuyerTaskInquiry = purchaseWorkbench.publishBuyerTaskInquiry;
+  const submitBuyerQuotes = purchaseWorkbench.submitBuyerQuotes;
+  const approvalBootstrapRef = useRef("");
+  const approvalDetailOpenAfterSeqRef = useRef<number | null>(null);
+  const approvalInbox = useMemo(
+    () => currentApprovalInbox(effectiveSessionState, approvalProfile),
+    [approvalProfile, effectiveSessionState],
+  );
+  const {
+    getPendingMoldOutsourcePrompt,
+    getPendingPartProcessingPartNo,
+    setPendingMoldOutsourcePromptValue,
+    setPendingPartProcessingPartNoValue,
+  } = useSessionConversationPendingPrompts(sessionId);
+
+  const latestEventSeq = useMemo(
+    () => events.reduce((maxSeq, event) => Math.max(maxSeq, event.seq), 0),
+    [events],
+  );
+
+  function refreshSessionEventsAfterAction(title: string) {
+    return Promise.resolve(onSessionEventsRefresh?.()).catch((error: unknown) => {
+      appendLocalAssistantMessage(
+        error instanceof Error ? `操作已提交，但页面刷新失败：${error.message}` : "操作已提交，但页面刷新失败。",
+        title,
+      );
+    });
+  }
+
+  const messages = useMemo(() => {
+    const eventMessages = buildEventMessages(events, settings, {
+      normalizeAssistantContent: normalizeDesignImportAssistantContent,
+    });
+    const eventIds = new Set(eventMessages.map((message) => message.id));
+    const pendingLocalMessages = localMessages.filter((message) => !eventIds.has(message.id));
+    return compactApprovalMessages([...eventMessages, ...pendingLocalMessages]);
+  }, [events, localMessages, settings]);
+  const messagesRef = useRef<ChatMessage[]>([]);
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+  const completedDesignImportKeys = useMemo(
+    () => completedDesignImportIdempotencyKeys(events, sessionState),
+    [events, sessionState],
+  );
+  const designUploadPreviews = useMemo(
+    () => designUploadPreviewMap(events, effectiveSessionState),
+    [events, effectiveSessionState],
+  );
+  const {
+    prompt: supplierPrompt,
+    form: supplierForm,
+    updateForm: updateSupplierForm,
+    submit: submitSupplierResponse,
+  } = useSupplierInquiryResponse({
+    events,
+    sessionId,
+    appendAssistantMessage: appendLocalAssistantMessage,
+    setWorkflowSubmitting,
+  });
+  const {
+    generatedWorkOrderAnchorKey,
+    lastAssistantMessageId,
+    messagesScrollKey,
+    moldZipCardAnchorKey,
+    supplierExceptionSubmittedOrderIds,
+    supplierOrderSession,
+    supplierOrderTimelineItems,
+    timelineItems,
+    visibleTimelineItems,
+    workOrderGenerationAnchorKey,
+  } = useSessionConversationTimelineState({
+    approvalDetailOpenAfterSeq: approvalDetailOpenAfterSeqRef.current,
+    buyerQuoteTimelineItems,
+    canShowPurchaseWorkbench,
+    costSheetPreviewsByMessageId,
+    events,
+    generatedWorkOrderCard,
+    messages,
+    moldZipProgress,
+    sessionState,
+    todoOnly,
+    workOrderGenerationPanel,
+  });
+  const showRoleSessionContext = Boolean(effectiveRoleResidentKey);
+  const showRoleFeatureLabels = !todoOnly && roleWorkbench.featureLabels.length > 0;
+  const showApprovalInboxPanel = Boolean(
+    approvalInbox && approvalBootstrapReady && (!todoOnly || approvalInbox.rows.length > 0),
+  );
+
+  const activeSuggestions = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const suggestions = schedulingSuggestedQuestionActions(messages[i]);
+      if (suggestions.length > 0) {
+        return suggestions;
+      }
+    }
+    return [];
+  }, [messages]);
+
+  const { applyConversationFocus } = useSessionConversationFocus({
+    messageStreamRef,
+    messagesScrollKey,
+    queuePreparedMessage,
+    sessionId,
+    takePendingConversationFocus,
+  });
+  useSessionConversationNotifications({
+    latestEventSeq,
+    localMessageSeqRef,
+    messagesRef,
+    sessionId,
+    setLocalMessages,
+    touchSession,
+  });
+
+  function appendLocalMessage(
+    role: "assistant" | "user",
+    content: string,
+    meta?: string,
+    widgets?: MessageWidget[],
+    interaction?: InteractionRequest,
+    uiActions?: UIAction[],
+  ) {
+    return appendSessionConversationLocalMessage({
+      role,
+      content,
+      meta,
+      widgets,
+      interaction,
+      uiActions,
+      latestEventSeq,
+      localMessageSeq: localMessageSeqRef.current,
+      setLocalMessageSeq: (seq) => {
+        localMessageSeqRef.current = seq;
+      },
+      appendMessage: (message) => {
+        setLocalMessages((current) => [...current, message]);
+      },
+      updateMessageSeq: (messageId, seq) => {
+        setLocalMessages((current) =>
+          current.map((item) => (item.id === messageId ? { ...item, seq } : item)),
+        );
+      },
+      persistLocalMessage: persistLocalSessionMessage,
+      sessionId,
+      touchSession,
+    });
+  }
+
+  function appendLocalAssistantMessage(
+    content: string,
+    meta: string,
+    widgets?: MessageWidget[],
+    interaction?: InteractionRequest,
+    uiActions?: UIAction[],
+  ) {
+    return appendLocalMessage("assistant", content, meta, widgets, interaction, uiActions);
+  }
+
+  function markInteractionSubmitted(interactionKey: string) {
+    setSubmittedInteractionKeys((current) => new Set(current).add(interactionKey));
+    setLocalMessages((current) =>
+      current.map((message) => {
+        if (!message.interaction || interactionIdentity(message.interaction) !== interactionKey) {
+          return message;
+        }
+        return {
+          ...message,
+          interaction: {
+            ...message.interaction,
+            values: {
+              ...(getRecord(message.interaction.values) ?? {}),
+              submitted: true,
+            },
+          },
+        };
+      }),
+    );
+  }
+
+  async function openTodoInputInChat(cleanContent: string, attachments: AttachmentRef[]) {
+    if (busy) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const session = await createSessionConversation({
+        addSession,
+        roleContext: conversationRoleContext,
+        title: cleanContent,
+      });
+      setPendingLaunch(session.session_id, { content: cleanContent, attachments });
+      setPendingAttachments([]);
+      router.push(sessionConversationSessionPath(session.session_id, conversationRoleContext));
+    } catch (error) {
+      appendLocalAssistantMessage(
+        error instanceof Error ? error.message : "普通会话创建失败。",
+        "会话创建",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function runEmbeddedPreplanFromChat(content: string) {
+    const cleanContent = content.trim();
+    if (!cleanContent || busy) {
+      return;
+    }
+    const orders = extractSchedulingOrdersFromText(cleanContent);
+    const order = orders.length === 1 ? orders[0] : null;
+    const scheduleMode = extractSchedulingModeFromText(cleanContent);
+    appendLocalMessage("user", cleanContent);
+    setBusy(true);
+    void runEmbeddedPreplanPreview({
+      orders: orders.length ? orders : undefined,
+      scheduleMode,
+      materialStatus: "unknown",
+    })
+      .then((result) => {
+        const widgets = [buildEmbeddedPreplanWidget(result, order)];
+        const interaction = buildEmbeddedPreplanInteraction(result, order, widgets[0]);
+        appendLocalAssistantMessage(
+          embeddedPreplanAnalysisMessage(result, order),
+          "内嵌预排产",
+          widgets,
+          interaction,
+        );
+        setPendingAttachments([]);
+        touchSession(sessionId);
+      })
+      .catch((error: unknown) => {
+        appendLocalAssistantMessage(
+          error instanceof Error ? error.message : "内嵌预排产请求失败。",
+          "内嵌预排产",
+        );
+      })
+      .finally(() => setBusy(false));
+  }
+
+  function showSchedulingOrderPartsFromChat(content: string) {
+    const cleanContent = content.trim();
+    if (!cleanContent || busy) {
+      return;
+    }
+    appendLocalMessage("user", cleanContent);
+    const orderNo = extractSchedulingOrderFromText(cleanContent);
+    if (!orderNo) {
+      appendLocalAssistantMessage("请提供要查看零件的排产工单号，例如：查看 WO202606130003 的零件。", "工单零件清单");
+      return;
+    }
+    setBusy(true);
+    void listEmbeddedSchedulingOrderParts(orderNo)
+      .then((parts) => {
+        appendLocalAssistantMessage(
+          parts.length ? `已查询到 ${orderNo} 的 ${parts.length} 个零件。` : `未查询到 ${orderNo} 的零件。`,
+          "工单零件清单",
+          [buildSchedulingOrderPartsWidget(orderNo, parts)],
+        );
+        touchSession(sessionId);
+      })
+      .catch((error: unknown) => {
+        appendLocalAssistantMessage(error instanceof Error ? error.message : "查询工单零件失败。", "工单零件清单");
+      })
+      .finally(() => setBusy(false));
+  }
+
+  function showPartProcessingStatusFromChat(
+    content: string,
+    options: { appendUser?: boolean; fallbackPartNo?: string | null } = {},
+  ) {
+    const cleanContent = content.trim();
+    if (!cleanContent || busy) {
+      return;
+    }
+    if (options.appendUser !== false) {
+      appendLocalMessage("user", cleanContent);
+    }
+    const query = resolvePartProcessingQuery(cleanContent, schedulingContext);
+    if (!query.partNo && options.fallbackPartNo) {
+      query.partNo = options.fallbackPartNo;
+    }
+    if (!query.partNo && !query.moldNo) {
+      appendLocalAssistantMessage(
+        "请同时提供模具号和零件号后再查询加工情况，例如：查看模具 M250238-P4 零件 LB-01 的加工情况。",
+        "零件加工情况",
+      );
+      return;
+    }
+    if (query.partNo && !query.moldNo) {
+      setPendingPartProcessingPartNoValue(query.partNo);
+      appendLocalAssistantMessage(
+        `要查询零件 ${query.partNo} 的加工情况，还需要补充模具号。可以直接回复：模具 M250238-P4。`,
+        "零件加工情况",
+      );
+      return;
+    }
+    if (query.moldNo && !query.partNo) {
+      appendLocalAssistantMessage(
+        `要查询模具 ${query.moldNo} 下的零件加工情况，还需要补充零件号。`,
+        "零件加工情况",
+      );
+      return;
+    }
+    const moldNo = query.moldNo;
+    const partNo = query.partNo;
+    if (!moldNo || !partNo) {
+      return;
+    }
+    setPendingPartProcessingPartNoValue(null);
+    setBusy(true);
+    void getPartProcessingStatus({
+      moldNo,
+      partNo,
+      projectNo: query.projectNo,
+    })
+      .then((result) => {
+        appendLocalAssistantMessage(
+          result.rows.length
+            ? `已查询到 ${result.moldNo} / ${result.partNo} 的加工情况。`
+            : `未查询到 ${result.moldNo} / ${result.partNo} 的加工信息。`,
+          "零件加工情况",
+          [buildPartProcessingWidget(result)],
+        );
+        touchSession(sessionId);
+      })
+      .catch((error: unknown) => {
+        appendLocalAssistantMessage(error instanceof Error ? error.message : "查询零件加工情况失败。", "零件加工情况");
+      })
+      .finally(() => setBusy(false));
+  }
+
+  function latestEmbeddedPreplanValues(): Record<string, unknown> | null {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const interaction = messages[index]?.interaction;
+      if (interaction?.actionType === "embedded.preplan.open") {
+        const values = getRecord(interaction.values);
+        if (values && getRecordArray(values.outsourceRows).length > 0) {
+          return values;
+        }
+      }
+    }
+    return null;
+  }
+
+  function showEmbeddedOutsourceSuggestionsFromChat(content: string) {
+    const cleanContent = content.trim();
+    if (!cleanContent || busy) {
+      return;
+    }
+    appendLocalMessage("user", cleanContent);
+    const values = latestEmbeddedPreplanValues();
+    if (!values) {
+      appendLocalAssistantMessage(
+        "当前会话还没有可用的预排产委外建议。请先生成预排产方案，例如：给 WO202606110001 做预排产。",
+        "委外建议",
+      );
+      return;
+    }
+    const title = getString(values.title) ?? "预排产方案";
+    const stats = getRecordArray(values.stats) as NonNullable<MessageWidget["stats"]>;
+    const outsourceSection = getRecord(values.outsourceSection);
+    const supplierSection = getRecord(values.supplierSection);
+    const sections = [outsourceSection, supplierSection].filter(Boolean) as NonNullable<MessageWidget["sections"]>;
+    const widget: MessageWidget = {
+      id: `embedded-outsource-suggestions-${Date.now()}`,
+      type: "scheduling.outsource.suggestion",
+      title: `${title} - 委外建议`,
+      subtitle: "来自最近一次预排产结果；阶段4先选择委外范围，确认前不写入",
+      badges: ["委外建议", "只读预览"],
+      stats,
+      sections,
+    };
+    appendLocalAssistantMessage(
+      "已从最近一次预排产结果中取出委外建议和候选供应商。当前只展示预览，不写入排产系统。",
+      "委外建议",
+      [widget],
+    );
+    if (/(选择|处理|供应商|接受|忽略|复核)/.test(cleanContent)) {
+      openEmbeddedOutsourceChoiceCard(values);
+    }
+  }
+
+  function showWorkflowToast(title: string, step: string, content: string) {
+    setWorkflowToast({
+      id: `workflow-toast:${Date.now()}`,
+      title,
+      step,
+      content,
+    });
+  }
+
+  useEffect(() => {
+    if (!workflowToast) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setWorkflowToast((current) => (current?.id === workflowToast.id ? null : current));
+    }, 5200);
+    return () => window.clearTimeout(timer);
+  }, [workflowToast]);
+
+  function getInteractionState(interaction?: InteractionRequest): InteractionState | undefined {
+    if (!interaction) {
+      return undefined;
+    }
+    const key = interactionIdentity(interaction);
+    const designImportKey = designImportInteractionIdempotencyKey(interaction);
+    const values = getRecord(interaction.values) ?? {};
+    const actionType = String(interaction.actionType ?? interaction.id ?? "").trim();
+    const supplierOrderId = getString(values.orderSupplierId);
+    const supplierExceptionSubmitted =
+      actionType === "procurement.supplier_exception.submit" &&
+      Boolean(supplierOrderId && supplierExceptionSubmittedOrderIds.has(supplierOrderId));
+    const reusableOpenAction =
+      actionType === "scheduling.view.open" ||
+      actionType === "scheduling.outsource_modal.open" ||
+      actionType === "scheduling.route_adjustment_modal.open";
+    return {
+      submitting: submittingInteractionKey === key,
+      submitted:
+        (!reusableOpenAction && submittedInteractionKeys.has(key)) ||
+        getBooleanLike(values.submitted) === true ||
+        supplierExceptionSubmitted ||
+        Boolean(designImportKey && completedDesignImportKeys.has(designImportKey)),
+    };
+  }
+
+  function sendPreparedMessage(
+    content: string,
+    attachments: AttachmentRef[] = [],
+    displayContent?: string,
+  ) {
+    setBusy(true);
+    void sendMessage(sessionId, content, attachments, effectiveRoleResidentKey || undefined, displayContent)
+      .then(() => {
+        setPendingAttachments([]);
+        touchSession(sessionId);
+      })
+      .catch((error: unknown) => {
+        appendLocalAssistantMessage(
+          error instanceof Error
+            ? error.message
+            : settings.language === "en-US"
+              ? "Send failed"
+              : "发送失败",
+          settings.language === "en-US" ? "Send failed" : "发送失败",
+        );
+      })
+      .finally(() => setBusy(false));
+  }
+
+  function openSchedulingViewRoute(route: Extract<SessionConversationInputRoute, { kind: "scheduling_view" }>) {
+    openSchedulingViewCard(route.view, route.content);
+  }
+
+  function openSchedulingWriteConfirmationRoute(
+    route: Extract<SessionConversationInputRoute, { kind: "scheduling_write" }>,
+  ) {
+    if (route.actionType === "scheduling.batch_schedule.confirm") {
+      openSchedulingWriteConfirmationCard(route.actionType, {
+        ...schedulingContext,
+        orders: route.orders.length > 0 ? route.orders : undefined,
+        batchScope: route.batchScope,
+        status: "pending",
+        action: "run",
+        query: route.content,
+      });
+      return;
+    }
+    openSchedulingWriteConfirmationCard(route.actionType, {
+      ...schedulingContext,
+      order: route.orders[0] ?? schedulingContext.order,
+      action: "run",
+      query: route.content,
+    });
+  }
+
+  function queuePreparedMessage(
+    messageContent: string,
+    attachments: AttachmentRef[] = [],
+    displayContent?: string,
+  ) {
+    const cleanContent = messageContent.trim();
+    if (!cleanContent) {
+      return;
+    }
+    dismissWorkOrderGenerationPanelForMessage(cleanContent);
+    const inputRoute = resolveSessionConversationInputRoute(cleanContent, {
+      attachmentsCount: attachments.length,
+      todoOnly,
+      schedulingInlineToolsEnabled,
+      procurementExceptionReportEnabled,
+      outsourceConversationEnabled,
+      messages: messagesRef.current,
+      pendingMoldOutsourcePrompt: getPendingMoldOutsourcePrompt(),
+      pendingPartProcessingPartNo: getPendingPartProcessingPartNo(),
+    });
+    dispatchSessionConversationInputRoute(inputRoute, {
+      appendUserMessage: (content) => appendLocalMessage("user", content),
+      attachments,
+      displayContent,
+      openTodoInputInChat,
+      setPendingMoldOutsourcePromptValue,
+      openMoldWholeOutsourceConfirmation,
+      openMoldWholeOutsourceFromChat,
+      showEmbeddedOutsourceSuggestionsFromChat,
+      openSchedulingOutsourceModalCard,
+      openSchedulingRouteAdjustmentModalCard,
+      openProcurementExceptionReportCard,
+      openOutsourceExceptionReportCard,
+      openExceptionReportCard,
+      showPartProcessingStatusFromChat,
+      showSchedulingOrderPartsFromChat,
+      openSchedulingViewCard: openSchedulingViewRoute,
+      openSchedulingWriteConfirmationCard: openSchedulingWriteConfirmationRoute,
+      runEmbeddedPreplanFromChat,
+      sendPreparedMessage,
+    });
+  }
+
+  function handleUiActionClick(action: UIAction) {
+    handleSessionConversationUiActionClick(action, {
+      disabled: busy || uploadingFile || workflowSubmitting,
+      applyConversationFocus,
+      appendAssistantMessage: appendLocalAssistantMessage,
+      queuePreparedMessage,
+    });
+  }
+
+  function handlePendingLaunch(launch: PendingSessionLaunch) {
+    const launchRoute = resolveSessionConversationPendingLaunchRoute(launch.content, {
+      workOrderGenerationEnabled,
+    });
+    dispatchSessionConversationPendingLaunchRoute(launchRoute, {
+      attachments: launch.attachments ?? [],
+      displayContent: launch.displayContent,
+      directGenerateProductionWorkOrders,
+      openProductionWorkOrderGenerationPanel,
+      queuePreparedMessage,
+    });
+  }
+
+  useEffect(() => {
+    const pendingLaunch = takePendingLaunch(sessionId);
+    if (pendingLaunch) {
+      handlePendingLaunch(pendingLaunch);
+    }
+  }, [sessionId, takePendingLaunch]);
+
+  useEffect(() => {
+    setApprovalBootstrapReady(!approvalBootstrapEnabled);
+  }, [approvalBootstrapEnabled, effectiveRoleResidentKey, sessionId]);
+
+  useEffect(() => {
+    if (!capability.buyerTasks) {
+      setProcurementSuppliers([]);
+      return;
+    }
+    let cancelled = false;
+    void listProcurementSuppliers()
+      .then((items) => {
+        if (!cancelled) {
+          setProcurementSuppliers(items);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setProcurementSuppliers([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [capability.buyerTasks]);
+
+  useEffect(() => {
+    if (!approvalBootstrapEnabled || !effectiveRoleResidentKey) {
+      return;
+    }
+    const bootstrapKey = `${sessionId}:${effectiveRoleResidentKey}`;
+    if (approvalBootstrapRef.current === bootstrapKey) {
+      return;
+    }
+    approvalBootstrapRef.current = bootstrapKey;
+    setWorkflowSubmitting(true);
+    void bootstrapProcurementApproval(sessionId)
+      .then(() => {
+        touchSession(sessionId);
+        setApprovalBootstrapReady(true);
+        return refreshSessionEventsAfterAction("审批待办");
+      })
+      .catch((error: unknown) => {
+        setApprovalBootstrapReady(true);
+        appendLocalAssistantMessage(
+          error instanceof Error ? error.message : "主管审批待办读取失败",
+          "审批待办",
+        );
+      })
+      .finally(() => setWorkflowSubmitting(false));
+  }, [approvalBootstrapEnabled, effectiveRoleResidentKey, onSessionEventsRefresh, sessionId, touchSession]);
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const content = draft.trim();
+    if (!content || busy || uploadingFile) {
+      return;
+    }
+    setDraft("");
+    const submitRoute = resolveSessionConversationSubmitRoute(content, {
+      attachmentsCount: pendingAttachments.length,
+      todoOnly,
+      schedulingInlineToolsEnabled,
+      workOrderGenerationEnabled,
+      messages: messagesRef.current,
+      pendingMoldOutsourcePrompt: getPendingMoldOutsourcePrompt(),
+    });
+    dispatchSessionConversationSubmitRoute(submitRoute, {
+      attachments: pendingAttachments,
+      openTodoInputInChat,
+      appendUserMessage: (routeContent) => appendLocalMessage("user", routeContent),
+      setPendingMoldOutsourcePromptValue,
+      openMoldWholeOutsourceConfirmation,
+      directGenerateProductionWorkOrders,
+      openProductionWorkOrderGenerationPanel,
+      queuePreparedMessage,
+    });
+  }
+
+  function handleAttachClick() {
+    fileInputRef.current?.click();
+  }
+
+  function handleRemoveAttachment(index: number) {
+    setPendingAttachments((current) => current.filter((_, itemIndex) => itemIndex !== index));
+  }
+
+  async function uploadProductionCostSheet(file: File) {
+    const validationMessage = productionUploadValidationMessage("cost_sheet", file.name);
+    if (validationMessage) {
+      appendLocalAssistantMessage(validationMessage, "核算清单预览");
+      return;
+    }
+    const response = await previewProductionCostSheet(sessionId, file);
+    const responseRecord = getRecord(response) ?? {};
+    const messageRecord = getRecord(responseRecord.message);
+    const messageId = getString(responseRecord.messageId) ?? getString(messageRecord?.id) ?? "";
+    const preview = normalizeCostSheetPreview(response, file.name, messageId);
+    if (messageId) {
+      setCostSheetPreviewsByMessageId((current) => ({
+        ...current,
+        [messageId]: preview,
+      }));
+    }
+    touchSession(sessionId);
+  }
+
+  async function uploadDesignSheet(file: File) {
+    const uploadSheetType = designUploadSheetTypeForFile(file, designSheetType);
+    if (todoOnly) {
+      const uploadTitle = `${designUploadActionLabel(uploadSheetType)}: ${file.name}`;
+      const session = await createSessionConversation({
+        addSession,
+        roleContext: conversationRoleContext,
+        title: uploadTitle,
+      });
+      await parseProcurementDesignUpload(session.session_id, file, uploadSheetType);
+      touchSession(session.session_id);
+      router.push(sessionConversationSessionPath(session.session_id, conversationRoleContext));
+      return;
+    }
+
+    try {
+      await parseProcurementDesignUpload(sessionId, file, uploadSheetType);
+      touchSession(sessionId);
+      return;
+    } catch (error) {
+      if (!isMissingSessionError(error)) {
+        throw error;
+      }
+    }
+
+    const resident = await ensureRoleResidentSession("design_user");
+    addSession({
+      sessionId: resident.session_id,
+      title: resident.title ?? "设计人员常驻会话",
+      roleResidentKey: "design_user",
+    });
+    await parseProcurementDesignUpload(resident.session_id, file, uploadSheetType);
+    touchSession(resident.session_id);
+    router.replace(replaceSessionIdInCurrentUrl(resident.session_id));
+  }
+
+  function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) {
+      return;
+    }
+    if (designUploadEnabled) {
+      setDesignSheetType(designUploadSheetTypeForFile(file, designSheetType));
+      setUploadingFile(true);
+      void uploadDesignSheet(file)
+        .catch((error: unknown) => {
+          appendLocalAssistantMessage(
+            error instanceof Error
+              ? error.message
+              : settings.language === "en-US"
+                ? "Design upload failed"
+                : "设计上传失败",
+            settings.language === "en-US" ? "Design upload failed" : "设计上传失败",
+          );
+        })
+        .finally(() => setUploadingFile(false));
+      return;
+    }
+    if (moldZipUploadEnabled) {
+      setUploadingFile(true);
+      const currentProductionUploadType = productionUploadType;
+      const uploadTask =
+        currentProductionUploadType === "cost_sheet"
+          ? uploadProductionCostSheet(file)
+          : uploadProductionMoldZip(file);
+      void uploadTask
+        .catch((error: unknown) => {
+          const message =
+            error instanceof Error
+              ? error.message
+              : currentProductionUploadType === "cost_sheet"
+                ? "核算清单预览请求失败。"
+                : "模具 ZIP 导入请求失败。";
+          if (currentProductionUploadType === "mold_zip") {
+            markMoldZipImportFailed(file.name, message);
+          }
+          appendLocalAssistantMessage(message, currentProductionUploadType === "cost_sheet" ? "核算清单预览" : "模具ZIP导入");
+        })
+        .finally(() => setUploadingFile(false));
+    }
+  }
+
+  function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) {
+      return;
+    }
+    event.preventDefault();
+    event.currentTarget.form?.requestSubmit();
+  }
+
+  function refreshApprovalInbox() {
+    if (!approvalBootstrapEnabled) {
+      return;
+    }
+    setWorkflowSubmitting(true);
+    void bootstrapProcurementApproval(sessionId)
+      .then(() => {
+        touchSession(sessionId);
+        return refreshSessionEventsAfterAction("审批待办");
+      })
+      .catch((error: unknown) => {
+        appendLocalAssistantMessage(
+          error instanceof Error ? error.message : "审批待办刷新失败",
+          "审批待办",
+        );
+      })
+      .finally(() => setWorkflowSubmitting(false));
+  }
+
+  function openApprovalTodo(row: ApprovalTodoRow) {
+    approvalDetailOpenAfterSeqRef.current = events.reduce((maxSeq, event) => Math.max(maxSeq, event.seq), 0);
+    setWorkflowSubmitting(true);
+    void openProcurementApprovalDetail(sessionId, approvalOpenPayload(row))
+      .then(() => {
+        touchSession(sessionId);
+        return refreshSessionEventsAfterAction("审批待办");
+      })
+      .catch((error: unknown) => {
+        appendLocalAssistantMessage(
+          error instanceof Error ? error.message : "审批详情打开失败",
+          "审批待办",
+        );
+      })
+      .finally(() => setWorkflowSubmitting(false));
+  }
+
+  function openEmbeddedOutsourceChoiceCard(values: Record<string, unknown>) {
+    const prompt = embeddedOutsourceChoicePrompt(values);
+    if (prompt.kind === "empty") {
+      appendLocalAssistantMessage(prompt.message, prompt.title);
+      return;
+    }
+    appendLocalAssistantMessage(prompt.message, prompt.title, undefined, prompt.interaction);
+  }
+
+  function openSchedulingViewCard(view: "gantt" | "machine_schedule" | "urgent_order", content: string) {
+    const title = view === "gantt" ? "甘特图" : view === "machine_schedule" ? "机台排程" : "紧急插单";
+    const submitLabel = view === "gantt" ? "打开甘特图" : view === "machine_schedule" ? "打开机台排程" : "打开紧急插单";
+    const machine = view === "machine_schedule" ? extractSchedulingMachineFromText(content) : null;
+    const query =
+      view === "machine_schedule"
+        ? {
+            ...schedulingContext,
+            ...(machine ? { resource: machine, machine } : {}),
+            fromAgent: "1",
+            readOnly: "1",
+          }
+        : view === "gantt"
+          ? {
+              ...schedulingContext,
+              fromAgent: "1",
+              readOnly: "1",
+            }
+        : {
+            ...schedulingContext,
+            fromAgent: "1",
+          };
+    const message =
+      view === "urgent_order"
+        ? "将在当前页面打开紧急插单弹窗，请在弹窗内确认后再提交。"
+        : "将在当前页面打开只读查看窗口，不会提交排产调整。";
+    const interaction: InteractionRequest = {
+      id: `scheduling-view-open-${view}-${Date.now()}`,
+      type: "form",
+      actionType: "scheduling.view.open",
+      title: `${view === "urgent_order" ? "打开" : "查看"}${title}`,
+      message,
+      riskLevel: "low",
+      submitLabel,
+      values: {
+        view,
+        title,
+        query,
+      },
+    };
+    appendLocalAssistantMessage(
+      `可以，点击下方按钮即可在弹窗中${view === "urgent_order" ? "打开" : "查看"}${title}。`,
+      "排产查看",
+      undefined,
+      interaction,
+    );
+  }
+
+  function openSchedulingViewDialog(values: Record<string, unknown>) {
+    const result = requestSchedulingView(values);
+    if (result.ok) {
+      return;
+    }
+    if (result.reason === "unsupported") {
+      appendLocalAssistantMessage("暂不支持这个排产视图。", "排产查看");
+      return;
+    }
+    appendLocalAssistantMessage("当前不在 management-system 内嵌会话中，无法打开排产弹窗。", "排产查看");
+  }
+
+  async function openExceptionReportCard(content: string) {
+    await openProductionExceptionReportCardAction({
+      content,
+      schedulingContext,
+      appendUserMessage: (message) => appendLocalMessage("user", message),
+      appendAssistantMessage: appendLocalAssistantMessage,
+    });
+  }
+
+  async function openOutsourceExceptionReportCard(content: string) {
+    await openOutsourceExceptionReportCardAction({
+      content,
+      outsourceContext,
+      levelOptions: exceptionLevelOptions(),
+      appendUserMessage: (message) => appendLocalMessage("user", message),
+      appendAssistantMessage: appendLocalAssistantMessage,
+    });
+  }
+
+  async function openProcurementExceptionReportCard(content: string) {
+    await openProcurementExceptionReportCardAction({
+      content,
+      procurementContext,
+      ensureOrders: purchaseWorkbench.ensureOrders,
+      levelOptions: exceptionLevelOptions(),
+      appendUserMessage: (message) => appendLocalMessage("user", message),
+      appendAssistantMessage: appendLocalAssistantMessage,
+    });
+  }
+
+  function openSupplierOrderExceptionReportCard(order: ProcurementOrderAssignment) {
+    openSupplierOrderExceptionReportCardAction({
+      order,
+      supplierOrderSession,
+      supplierOrderTimelineItems,
+      levelOptions: exceptionLevelOptions(),
+      appendAssistantMessage: appendLocalAssistantMessage,
+    });
+  }
+
+  function openSchedulingOutsourceModalCard(content: string) {
+    appendLocalMessage("user", content);
+    const scope = schedulingOutsourceScopeFromText(content);
+    const order = extractSchedulingOrderFromText(content) ?? schedulingContext.order;
+    const mold = extractMoldNoFromText(content) ?? schedulingContext.mold;
+    const part = extractPartNoFromText(content, mold) ?? schedulingContext.part;
+    const scopeTitle = scope === "operation" ? "工序委外" : scope === "part" ? "零件委外" : "批次委外";
+    const scopeHint =
+      scope === "operation"
+        ? "将优先带入工序委外视图。"
+        : scope === "part"
+          ? "将优先带入零件委外视图。"
+          : "可在弹窗里选择零件委外或工序委外。";
+    const interaction: InteractionRequest = {
+      id: `scheduling-outsource-batch-open-${Date.now()}`,
+      type: "form",
+      actionType: "scheduling.outsource_modal.open",
+      title: `打开排产${scopeTitle}弹窗`,
+      message: `将在当前页面打开排产工作台的${scopeTitle}弹窗。${scopeHint}`,
+      riskLevel: "low",
+      submitLabel: `打开${scopeTitle}弹窗`,
+      values: {
+        view: "outsource_batch",
+        title: scopeTitle,
+        ...(order ? { order } : {}),
+        ...(mold ? { mold } : {}),
+        ...(part ? { part } : {}),
+        query: {
+          ...schedulingContext,
+          modal: "outsource-batch",
+          ...(order ? { order } : {}),
+          ...(mold ? { mold, mold_no: mold } : {}),
+          ...(part ? { part, part_no: part } : {}),
+          ...(scope ? { outsource_scope: scope } : {}),
+          fromAgent: "1",
+        },
+      },
+    };
+    appendLocalAssistantMessage(
+      `可以，点击下方按钮会打开排产工作台里的${scopeTitle}弹窗；具体选择和提交仍在弹窗内完成。`,
+      "排产委外",
+      undefined,
+      interaction,
+    );
+  }
+
+  function openSchedulingRouteAdjustmentModalCard(content: string) {
+    appendLocalMessage("user", content);
+    const order = extractSchedulingOrderFromText(content) ?? schedulingContext.order;
+    const mold = extractMoldNoFromText(content) ?? schedulingContext.mold;
+    const part = extractPartNoFromText(content, mold) ?? schedulingContext.part;
+    const query = {
+      ...schedulingContext,
+      modal: "route-adjustment",
+      ...(order ? { order, work_id: order } : {}),
+      ...(mold ? { mold, mold_no: mold } : {}),
+      ...(part ? { part, part_no: part } : {}),
+      fromAgent: "1",
+    };
+    const interaction: InteractionRequest = {
+      id: `scheduling-route-adjustment-open-${Date.now()}`,
+      type: "form",
+      actionType: "scheduling.route_adjustment_modal.open",
+      title: "打开工艺路线调整弹窗",
+      message: "将在当前页面打开排产工艺路线调整弹窗。请先选择需要修改工序的工单，再选择当前工序、目标工艺和调整原因。",
+      riskLevel: "medium",
+      submitLabel: "打开工艺路线调整",
+      values: {
+        view: "route_adjustment",
+        title: "工艺路线调整",
+        ...(order ? { order, workId: order, work_id: order } : {}),
+        ...(mold ? { mold } : {}),
+        ...(part ? { part } : {}),
+        query,
+      },
+    };
+    appendLocalAssistantMessage(
+      "可以，点击下方按钮会打开工艺路线调整弹窗；先选工单，再选择要调整的工序和目标工艺。",
+      "工艺路线调整",
+      undefined,
+      interaction,
+    );
+  }
+
+  function openMoldWholeOutsourceConfirmation(moldNo: string) {
+    appendLocalAssistantMessage(
+      [`请确认是否发起整套模具委外。`, `模具号：${moldNo}`].join("\n"),
+      "模具委外",
+      undefined,
+      moldWholeOutsourceConfirmationInteraction(moldNo),
+    );
+  }
+
+  function openMoldWholeOutsourceFromChat(content: string) {
+    appendLocalMessage("user", content);
+    const moldNo = extractMoldNoFromText(content);
+    if (!moldNo) {
+      setPendingMoldOutsourcePromptValue(true);
+      appendLocalAssistantMessage(
+        "要发起哪套模具的整套委外？请告诉我模具号，例如：M250238-P4。",
+        "模具委外",
+      );
+      return;
+    }
+    setPendingMoldOutsourcePromptValue(false);
+    openMoldWholeOutsourceConfirmation(moldNo);
+  }
+
+  async function executeMoldWholeOutsource(values: Record<string, unknown>, interactionKey: string) {
+    setWorkflowSubmitting(true);
+    try {
+      const submitted = await executeMoldWholeOutsourceAction({
+        values,
+        appendAssistantMessage: appendLocalAssistantMessage,
+      });
+      if (submitted) {
+        markInteractionSubmitted(interactionKey);
+        touchSession(sessionId);
+      }
+    } finally {
+      setWorkflowSubmitting(false);
+    }
+  }
+
+  async function executeProductionExceptionReport(values: Record<string, unknown>, interactionKey: string) {
+    const sourceType = getString(values.sourceType);
+    if (sourceType === "purchase") {
+      setWorkflowSubmitting(true);
+      setSubmittingInteractionKey(interactionKey);
+      try {
+        const submitted = await submitProcurementExceptionReport({
+          values,
+          levelOptions: exceptionLevelOptions(),
+          appendAssistantMessage: appendLocalAssistantMessage,
+        });
+        if (submitted) {
+          setSubmittedInteractionKeys((current) => new Set(current).add(interactionKey));
+          touchSession(sessionId);
+        }
+      } finally {
+        setSubmittingInteractionKey(null);
+        setWorkflowSubmitting(false);
+      }
+      return;
+    }
+    setWorkflowSubmitting(true);
+    setSubmittingInteractionKey(interactionKey);
+    try {
+      const submitted =
+        sourceType === "outsourcing"
+          ? await submitOutsourceExceptionReport({
+              values,
+              levelOptions: exceptionLevelOptions(),
+              appendAssistantMessage: appendLocalAssistantMessage,
+            })
+          : await submitProductionExceptionReport({
+              values,
+              levelOptions: exceptionLevelOptions(),
+              appendAssistantMessage: appendLocalAssistantMessage,
+            });
+      if (submitted) {
+        setSubmittedInteractionKeys((current) => new Set(current).add(interactionKey));
+        touchSession(sessionId);
+      }
+    } finally {
+      setSubmittingInteractionKey(null);
+      setWorkflowSubmitting(false);
+    }
+  }
+
+  async function executeSupplierOrderExceptionReport(values: Record<string, unknown>, interactionKey: string) {
+    setWorkflowSubmitting(true);
+    setSubmittingInteractionKey(interactionKey);
+    try {
+      const submitted = await submitSupplierOrderExceptionReport({
+        values,
+        levelOptions: exceptionLevelOptions(),
+        appendAssistantMessage: appendLocalAssistantMessage,
+      });
+      if (submitted) {
+        setSubmittedInteractionKeys((current) => new Set(current).add(interactionKey));
+        touchSession(sessionId);
+      }
+    } finally {
+      setSubmittingInteractionKey(null);
+      setWorkflowSubmitting(false);
+    }
+  }
+
+  function openSchedulingWriteConfirmationCard(
+    actionType: SchedulingWriteConfirmationActionType,
+    values: Record<string, unknown>,
+  ) {
+    appendLocalAssistantMessage(
+      schedulingWriteConfirmationAssistantMessage(),
+      "排产确认",
+      undefined,
+      schedulingWriteConfirmationInteraction(actionType, values),
+    );
+  }
+
+  function maybeOpenSchedulingSelectionConfirmation(submission: InteractionSubmission, values: Record<string, unknown>) {
+    const confirmation = schedulingPreplanSelectionConfirmation(values, submission.value);
+    if (!confirmation) {
+      return false;
+    }
+    openSchedulingWriteConfirmationCard(confirmation.actionType, confirmation.values);
+    return true;
+  }
+
+  function handleEmbeddedOutsourceChoice(values: Record<string, unknown>, interactionKey: string) {
+    const result = embeddedOutsourceChoiceResult(values);
+    appendLocalAssistantMessage(result.message, result.title, result.widgets);
+    setSubmittedInteractionKeys((current) => new Set(current).add(interactionKey));
+    if (result.confirmation) {
+      openSchedulingWriteConfirmationCard(result.confirmation.actionType, result.confirmation.values);
+    }
+    touchSession(sessionId);
+  }
+
+  function openFormalScheduleFromEmbeddedPreplan(values: Record<string, unknown>) {
+    const decision = embeddedPreplanFormalScheduleDecision(values);
+    if (decision.kind === "missing_order") {
+      appendLocalAssistantMessage(decision.message, decision.title);
+      return;
+    }
+    openSchedulingWriteConfirmationCard(decision.actionType, decision.values);
+  }
+
+  function openEmbeddedPreplanModal(submission: InteractionSubmission, values: Record<string, unknown>) {
+    const decision = embeddedPreplanOpenDecision(submission.value, values);
+    if (decision.kind === "outsource_choice") {
+      openEmbeddedOutsourceChoiceCard(values);
+      return;
+    }
+    if (decision.kind === "formal_schedule") {
+      openFormalScheduleFromEmbeddedPreplan(values);
+      return;
+    }
+    setEmbeddedPreplanModal(decision.state);
+  }
+
+  function resolveStandardInteractionRequest(
+    actionType: string,
+    values: Record<string, unknown>,
+    context: ConversationInteractionContext,
+  ) {
+    if (actionType === "procurement.approval.detail.open") {
+      approvalDetailOpenAfterSeqRef.current = events.reduce((maxSeq, event) => Math.max(maxSeq, event.seq), 0);
+    }
+    return resolveSessionConversationStandardRequest({ ...context, values }, sessionId);
+  }
+
+  function handleInteractionSubmit(submission: InteractionSubmission) {
+    submitConversationInteraction(submission, {
+      sessionId,
+      getInteractionState,
+      markSubmitted: markInteractionSubmitted,
+      appendAssistantMessage: appendLocalAssistantMessage,
+      touchSession,
+      setWorkflowSubmitting,
+      setSubmittingInteractionKey,
+      prepareValues: prepareSessionConversationInteractionValues,
+      resolveLocalAction: (context) =>
+        resolveSessionConversationLocalAction(context, {
+          sessionId,
+          markInteractionSubmitted,
+          appendAssistantMessage: appendLocalAssistantMessage,
+          touchSession,
+          queuePreparedMessage,
+          openEmbeddedPreplanModal,
+          handleEmbeddedOutsourceChoice,
+          openSchedulingViewDialog,
+          executeProductionExceptionReport,
+          executeSupplierOrderExceptionReport,
+          executeMoldWholeOutsource,
+          maybeOpenSchedulingSelectionConfirmation,
+        }),
+      resolveStandardRequest: resolveStandardInteractionRequest,
+      handleRequestSuccess: (context) =>
+        handleSessionConversationInteractionRequestSuccess(context, {
+          sessionId,
+          touchSession,
+          refreshSessionEventsAfterAction,
+        }),
+    });
+  }
+
+  return (
+    <section className={todoOnly ? "chat-window todo-only" : "chat-window"}>
+      <SessionConversationWorkflowToast toast={workflowToast} />
+      <div className="message-stream" ref={messageStreamRef}>
+        <SessionRoleContextBar
+          action={
+            canShowPurchaseWorkbench ? (
+              <PurchaseWorkbenchToggleButton
+                busy={workflowSubmitting}
+                open={purchaseWorkbenchOpen}
+                onToggle={purchaseWorkbench.toggleOpen}
+              />
+            ) : null}
+          show={showRoleSessionContext}
+          showFeatureLabels={showRoleFeatureLabels}
+          workbench={roleWorkbench}
+        />
+        <SessionCardsRegion
+          roleKey={effectiveRoleResidentKey}
+          sessionId={sessionId}
+        />
+        <PurchaseWorkbenchSurface
+          busy={workflowSubmitting}
+          canShow={canShowPurchaseWorkbench}
+          error={purchaseWorkbenchError}
+          loading={purchaseWorkbenchLoading}
+          open={purchaseWorkbenchOpen}
+          quoteItems={allBuyerQuoteTimelineItems}
+          receiveSites={buyerReceiveSites}
+          selectedQuote={selectedBuyerQuote}
+          snapshot={purchaseWorkbenchSnapshot}
+          synced={purchaseWorkbenchSynced}
+          todoOnly={todoOnly}
+          onAction={openPurchaseWorkbenchChat}
+          onPublishSplit={publishBuyerTaskInquiry}
+          onRefresh={refreshPurchaseWorkbench}
+          onSelectQuote={setSelectedBuyerQuote}
+          onSubmitQuotes={submitBuyerQuotes}
+        />
+        {showApprovalInboxPanel && approvalInbox ? (
+          <CurrentApprovalInboxPanel
+            busy={workflowSubmitting}
+            inbox={approvalInbox}
+            onOpen={openApprovalTodo}
+            onRefresh={refreshApprovalInbox}
+          />
+        ) : null}
+        <SessionConversationTimeline
+          activeSuggestions={activeSuggestions}
+          approvalDetailOpenAfterSeq={approvalDetailOpenAfterSeqRef.current}
+          costSheetPreviewsByMessageId={costSheetPreviewsByMessageId}
+          designUploadPreviews={designUploadPreviews}
+          generatedWorkOrderAnchorKey={generatedWorkOrderAnchorKey}
+          generatedWorkOrderCard={generatedWorkOrderCard}
+          getInteractionState={getInteractionState}
+          handleInteractionSubmit={handleInteractionSubmit}
+          handleUiActionClick={handleUiActionClick}
+          lastAssistantMessageId={lastAssistantMessageId}
+          mergeUiActionsWithSuggestions={mergeUiActionsWithSuggestions}
+          openSupplierOrderExceptionReportCard={openSupplierOrderExceptionReportCard}
+          refreshProductionWorkOrderGenerationPanel={refreshProductionWorkOrderGenerationPanel}
+          setSelectedBuyerQuote={setSelectedBuyerQuote}
+          setSelectedCostSheetPreview={setSelectedCostSheetPreview}
+          submitProductionWorkOrderGeneration={submitProductionWorkOrderGeneration}
+          timelineItems={visibleTimelineItems}
+          toggleAllProductionWorkOrderCandidates={toggleAllProductionWorkOrderCandidates}
+          toggleProductionWorkOrderCandidate={toggleProductionWorkOrderCandidate}
+          workOrderGenerationAnchorKey={workOrderGenerationAnchorKey}
+          workOrderGenerationPanel={workOrderGenerationPanel}
+        />
+        <SessionConversationAuxiliaryPanels
+          appendAssistantMessage={appendLocalAssistantMessage}
+          events={events}
+          generatedWorkOrderAnchorKey={generatedWorkOrderAnchorKey}
+          generatedWorkOrderCard={generatedWorkOrderCard}
+          moldZipDisplayPercent={moldZipDisplayPercent}
+          moldZipProgress={moldZipProgress}
+          refreshProductionWorkOrderGenerationPanel={refreshProductionWorkOrderGenerationPanel}
+          sessionId={sessionId}
+          submitProductionWorkOrderGeneration={submitProductionWorkOrderGeneration}
+          submitSupplierResponse={submitSupplierResponse}
+          supplierForm={supplierForm}
+          supplierPrompt={supplierPrompt}
+          toggleAllProductionWorkOrderCandidates={toggleAllProductionWorkOrderCandidates}
+          toggleProductionWorkOrderCandidate={toggleProductionWorkOrderCandidate}
+          updateSupplierForm={updateSupplierForm}
+          workflowSubmitting={workflowSubmitting}
+          setWorkflowSubmitting={setWorkflowSubmitting}
+          workOrderGenerationAnchorKey={workOrderGenerationAnchorKey}
+          workOrderGenerationPanel={workOrderGenerationPanel}
+        />
+      </div>
+
+      <SessionTodoNotices messages={localMessages} show={todoOnly} />
+
+      {selectedCostSheetPreview ? (
+        <CostSheetPreviewModal
+          preview={selectedCostSheetPreview}
+          onClose={() => setSelectedCostSheetPreview(null)}
+        />
+      ) : null}
+
+      <EmbeddedPreplanDialog
+        state={embeddedPreplanModal}
+        onClose={() => setEmbeddedPreplanModal(null)}
+      />
+
+      {!todoOnly ? (
+        <SessionConversationComposer
+          busy={busy}
+          designSheetType={designSheetType}
+          designUploadEnabled={designUploadEnabled}
+          draft={draft}
+          fileInputRef={fileInputRef}
+          moldZipImportRunning={moldZipImportRunning}
+          moldZipUploadEnabled={moldZipUploadEnabled}
+          outsourceConversationEnabled={outsourceConversationEnabled}
+          pendingAttachments={pendingAttachments}
+          productionUploadType={productionUploadType}
+          settings={settings}
+          uploadingFile={uploadingFile}
+          onAttachClick={handleAttachClick}
+          onDesignSheetTypeChange={setDesignSheetType}
+          onDraftChange={setDraft}
+          onFileChange={handleFileChange}
+          onKeyDown={handleComposerKeyDown}
+          onProductionUploadTypeChange={setProductionUploadType}
+          onRemoveAttachment={handleRemoveAttachment}
+          onSubmit={handleSubmit}
+        />
+      ) : null}
+    </section>
+  );
+}

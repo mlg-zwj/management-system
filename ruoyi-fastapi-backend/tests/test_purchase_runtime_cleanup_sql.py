@@ -12,6 +12,13 @@ class PurchaseRuntimeCleanupSqlTestCase(unittest.TestCase):
     def _read_cleanup_sql(self) -> str:
         return (BACKEND_ROOT / 'sql' / '采购清数据.sql').read_text(encoding='utf-8')
 
+    def assertAppearsBefore(self, content: str, before: str, after: str):
+        self.assertLess(
+            content.index(before),
+            content.index(after),
+            msg=f'{before!r} should appear before {after!r}',
+        )
+
     def test_cleanup_sql_covers_procurement_runtime_tables_only(self):
         content = self._read_cleanup_sql()
 
@@ -23,8 +30,14 @@ class PurchaseRuntimeCleanupSqlTestCase(unittest.TestCase):
         self.assertIn('DELETE FROM public.purchase_request_group_supplier_candidate', content)
         self.assertNotIn('DELETE FROM public.purchase_request_supplier_candidate', content)
         self.assertIn('DELETE FROM public.purchase_request_supplier_decision', content)
+        self.assertIn('DELETE FROM public.purchase_delivery_plan', content)
+        self.assertIn('DELETE FROM public.outsource_delivery_receipt', content)
+        self.assertIn('DELETE FROM public.outsource_delivery_company_confirm', content)
+        self.assertIn('DELETE FROM public.purchase_virtual_stock_flow', content)
         self.assertIn('DELETE FROM public.purchase_order_detail', content)
         self.assertIn('DELETE FROM public.purchase_order', content)
+        self.assertIn('DELETE FROM public.purchase_supplier_delivery_change_log', content)
+        self.assertIn('DELETE FROM public.purchase_supplier_delivery_modify_request', content)
         self.assertIn('DELETE FROM public.purchase_supplier_delivery_detail', content)
         self.assertIn('DELETE FROM public.purchase_supplier_delivery_exception', content)
         self.assertIn('DELETE FROM public.purchase_supplier_delivery', content)
@@ -32,9 +45,57 @@ class PurchaseRuntimeCleanupSqlTestCase(unittest.TestCase):
         self.assertIn('DELETE FROM public.purchase_supplier_arrival_confirm', content)
         self.assertIn('DELETE FROM public.purchase_direct_delivery_confirm', content)
         self.assertIn('DELETE FROM public.purchase_direct_delivery', content)
+        self.assertIn('DELETE FROM public.purchase_supplier_return_detail', content)
+        self.assertIn('DELETE FROM public.purchase_supplier_return', content)
+        self.assertIn('DELETE FROM public.purchase_supplier_ai_message', content)
+        self.assertIn('DELETE FROM public.purchase_supplier_ai_conversation_index', content)
+        self.assertIn('DELETE FROM public.purchase_supplier_ai_dispatch', content)
+        self.assertIn('DELETE FROM public.purchase_reject_transfer_task_detail', content)
+        self.assertIn('DELETE FROM public.purchase_reject_transfer_task', content)
         self.assertIn('DELETE FROM public.purchase_request_detail', content)
         self.assertIn('DELETE FROM public.purchase_request_detail_scrap_decision', content)
         self.assertIn('DELETE FROM public.purchase_request', content)
+
+    def test_cleanup_sql_previews_procurement_runtime_tables(self):
+        content = self._read_cleanup_sql()
+
+        self.assertIn("SELECT 'purchase_delivery_plan' AS table_name", content)
+        self.assertIn("SELECT 'outsource_delivery_receipt' AS table_name", content)
+        self.assertIn("SELECT 'outsource_delivery_company_confirm' AS table_name", content)
+        self.assertIn("SELECT 'purchase_virtual_stock_flow' AS table_name", content)
+        self.assertIn("SELECT 'purchase_supplier_delivery_change_log' AS table_name", content)
+        self.assertIn("SELECT 'purchase_supplier_delivery_modify_request' AS table_name", content)
+        self.assertIn("SELECT 'purchase_supplier_return' AS table_name", content)
+        self.assertIn("SELECT 'purchase_supplier_return_detail' AS table_name", content)
+        self.assertIn("SELECT 'purchase_supplier_ai_dispatch' AS table_name", content)
+        self.assertIn("SELECT 'purchase_supplier_ai_message' AS table_name", content)
+        self.assertIn("SELECT 'purchase_supplier_ai_conversation_index' AS table_name", content)
+        self.assertIn("SELECT 'purchase_reject_transfer_task' AS table_name", content)
+        self.assertIn("SELECT 'purchase_reject_transfer_task_detail' AS table_name", content)
+
+    def test_cleanup_sql_deletes_runtime_children_before_heads(self):
+        content = self._read_cleanup_sql()
+
+        self.assertAppearsBefore(
+            content,
+            'DELETE FROM public.purchase_supplier_ai_message',
+            'DELETE FROM public.purchase_supplier_ai_dispatch',
+        )
+        self.assertAppearsBefore(
+            content,
+            'DELETE FROM public.purchase_reject_transfer_task_detail',
+            'DELETE FROM public.purchase_reject_transfer_task\n',
+        )
+        self.assertAppearsBefore(
+            content,
+            'DELETE FROM public.purchase_supplier_return_detail',
+            'DELETE FROM public.purchase_supplier_return\n',
+        )
+        self.assertAppearsBefore(
+            content,
+            'DELETE FROM public.material_inbound_detail',
+            'DELETE FROM public.material_inbound i',
+        )
 
     def test_cleanup_sql_includes_scoped_cross_domain_cleanup(self):
         content = self._read_cleanup_sql()

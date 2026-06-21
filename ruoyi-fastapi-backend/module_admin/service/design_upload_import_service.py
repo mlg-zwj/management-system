@@ -14,6 +14,8 @@ from module_admin.service.material_service import MaterialService
 from module_admin.service.purchase_request_detail_service import PurchaseRequestDetailService
 from module_admin.service.purchase_request_service import PurchaseRequestService
 from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
+from module_admin.service.workflow_service import WorkflowService
+from module_admin.entity.vo.workflow_vo import StartProcessModel
 
 
 class DesignUploadImportService:
@@ -69,7 +71,7 @@ class DesignUploadImportService:
     async def _load_session(cls, db: AsyncSession, session_id: int) -> DesignUploadSession:
         session = await db.get(DesignUploadSession, session_id)
         if not session:
-            raise ServiceException("Design upload session not found.")
+            raise ServiceException(message="Design upload session not found.")
         return session
 
     @classmethod
@@ -146,10 +148,10 @@ class DesignUploadImportService:
                 missing.append(material_mark)
         if invalid_specs:
             raise ServiceException(
-                f"规格格式异常：{'; '.join(invalid_specs)}，请检查长宽厚标识，例如 100L*50W*10T"
+                message=f"规格格式异常：{'; '.join(invalid_specs)}，请检查长宽厚标识，例如 100L*50W*10T"
             )
         if missing:
-            raise ServiceException(f"未维护密度材质：{', '.join(missing)}，请先在设计管理 > 材质密度维护后再下单")
+            raise ServiceException(message=f"未维护密度材质：{', '.join(missing)}，请先在设计管理 > 材质密度维护后再下单")
 
     @classmethod
     def _build_expected_date(cls, preview_rows: list[dict]) -> datetime:
@@ -167,7 +169,7 @@ class DesignUploadImportService:
                     return datetime.strptime(normalized, fmt)
                 except ValueError:
                     continue
-            raise ServiceException("交期格式异常，请使用 YYYY-MM-DD")
+            raise ServiceException(message="交期格式异常，请使用 YYYY-MM-DD")
         return cls._build_expected_date(preview_rows)
 
     @classmethod
@@ -198,14 +200,14 @@ class DesignUploadImportService:
     ) -> dict:
         session = await cls._load_session(db, session_id)
         if import_mode == "change_submit":
-            raise ServiceException("Use /design/upload/change-submit for change-submit imports.")
+            raise ServiceException(message="Use /design/upload/change-submit for change-submit imports.")
         if import_mode not in {"new_request", "append_request"}:
-            raise ServiceException(f"Unsupported design upload import mode: {import_mode}")
+            raise ServiceException(message=f"Unsupported design upload import mode: {import_mode}")
         del has_existing_purchase_context
 
         duplicate_context = await cls._get_duplicate_upload_context(db, sheet_type, mold_code, preview_rows)
         if duplicate_context.get("isDuplicate"):
-            raise ServiceException(f"duplicate upload: {duplicate_context.get('requestNo')}")
+            raise ServiceException(message=f"duplicate upload: {duplicate_context.get('requestNo')}")
         preview_rows = await cls._prepare_preview_rows_for_import(db, sheet_type, preview_rows)
         cls._validate_required_density(sheet_type, preview_rows)
 
@@ -244,6 +246,19 @@ class DesignUploadImportService:
         await db.flush()
         request_id = int(purchase_request.id or 0)
         await cls.create_request_details(db, request_id, request_no, mold_code, sheet_type, preview_rows, user_id)
+        workflow_instance = await WorkflowService.start_process_services(
+            db,
+            StartProcessModel(
+                process_code="design_order_approval",
+                business_type="design_order",
+                business_id=request_id,
+                business_no=request_no,
+                title=f"{mold_code or 'UNKNOWN-MOLD'} 设计订单审批",
+            ),
+            user_id,
+            user_name,
+        )
+        purchase_request.workflow_instance_id = workflow_instance.id
         session.status = "imported"
         session.mold_code = mold_code
         await db.commit()

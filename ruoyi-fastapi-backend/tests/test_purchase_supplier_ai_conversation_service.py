@@ -59,13 +59,452 @@ sys.modules['pydantic_validation_decorator'] = pydantic_validation_stub
 
 from module_admin.entity.vo.purchase_supplier_ai_conversation_vo import (
     ProcurementAiDecisionSyncResultModel,
+    ProcurementAiStatusCallbackModel,
     ProcurementAiSupplierOrderConfirmModel,
     PurchaseSupplierAiConversationModel,
 )
+from module_admin.service.purchase_supplier_ai_decision_sync_entry_service import PurchaseSupplierAiDecisionSyncEntryService
+from module_admin.service.purchase_supplier_ai_decision_sync_service import PurchaseSupplierAiDecisionSyncService
 from module_admin.service.purchase_supplier_ai_conversation_service import PurchaseSupplierAiConversationService
 
 
 class PurchaseSupplierAiConversationServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_conversation_resolve_logic_is_owned_by_resolve_service(self):
+        conversation_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_service.py'
+        ).read_text(encoding='utf-8')
+        resolve_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_resolve_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSupplierAiConversationResolveService.resolve_services',
+            'PurchaseSupplierAiConversationResolveService.build_context',
+            'PurchaseSupplierAiConversationResolveService.build_group_priced_items',
+        ]:
+            self.assertIn(marker, conversation_service)
+
+        for marker in [
+            'class PurchaseSupplierAiConversationResolveService:',
+            'async def resolve_services',
+            'async def build_context',
+            'resolve_order_session',
+            'resolve_supplier_session',
+        ]:
+            self.assertIn(marker, resolve_service)
+
+        for old_marker, new_marker in [
+            ('resolve_order_session', 'resolve_order_session'),
+            ('resolve_supplier_session', 'resolve_supplier_session'),
+            ('PurchaseDecisionService._resolve_group_pricing', '_resolve_group_pricing'),
+            ('PurchaseRequestGroupSupplierCandidate.split_group_id', 'candidate_model.split_group_id'),
+            ('该供应商当前没有完整价格', '该供应商当前没有完整价格'),
+        ]:
+            self.assertNotIn(old_marker, conversation_service)
+            self.assertIn(new_marker, resolve_service)
+
+    def test_conversation_query_logic_is_owned_by_query_service(self):
+        conversation_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_service.py'
+        ).read_text(encoding='utf-8')
+        query_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_query_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSupplierAiConversationQueryService.list_services',
+            'PurchaseSupplierAiConversationQueryService.detail_services',
+            'PurchaseSupplierAiConversationQueryService.refresh_external_model',
+            'PurchaseSupplierAiConversationQueryService.map_external_order',
+        ]:
+            self.assertIn(marker, conversation_service)
+
+        for marker in [
+            'class PurchaseSupplierAiConversationQueryService:',
+            'async def list_services',
+            'async def detail_services',
+            'async def refresh_external_model',
+            'def map_external_order',
+            'def value',
+            'def number',
+            'def parse_datetime',
+            'refreshed_models',
+            '采购 AI 决策接单状态同步失败',
+            'created_at=service._parse_datetime',
+        ]:
+            self.assertIn(marker, query_service)
+
+        for marker in [
+            'refreshed_models',
+            '采购 AI 决策接单状态同步失败',
+            'created_at=cls._parse_datetime',
+            'rows = await ProcurementAiAdapter.list_orders',
+            'if isinstance(value, Decimal):',
+        ]:
+            self.assertNotIn(marker, conversation_service)
+
+        self.assertIn('PurchaseSupplierAiConversationQueryService.number(value, default=default)', conversation_service)
+
+    def test_active_supplier_order_sync_logic_is_owned_by_active_sync_service(self):
+        conversation_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_service.py'
+        ).read_text(encoding='utf-8')
+        active_sync_service = (
+            BACKEND_ROOT
+            / 'module_admin'
+            / 'service'
+            / 'purchase_supplier_ai_conversation_active_sync_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn(
+            'PurchaseSupplierAiConversationActiveSyncService.sync_active_supplier_order_conversations_services',
+            conversation_service,
+        )
+        for marker in [
+            'class PurchaseSupplierAiConversationActiveSyncService:',
+            'async def sync_active_supplier_order_conversations_services',
+            'PurchaseOrderPageQueryModel',
+            'finish_inbound',
+            'refreshed_conversation_ids',
+            'has_active_orders=bool(active_order_ids)',
+        ]:
+            self.assertIn(marker, active_sync_service)
+
+        for marker in [
+            'PurchaseOrderPageQueryModel(',
+            'finish_inbound',
+            'refreshed_conversation_ids',
+            'has_active_orders=bool(active_order_ids)',
+        ]:
+            self.assertNotIn(marker, conversation_service)
+
+    def test_supplier_ai_user_logic_is_owned_by_user_service(self):
+        conversation_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_service.py'
+        ).read_text(encoding='utf-8')
+        user_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_user_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSupplierAiUserService._get_active_supplier_user',
+            'PurchaseSupplierAiUserService._resolve_supplier_role',
+            'PurchaseSupplierAiUserService._ensure_supplier_user',
+        ]:
+            self.assertIn(marker, conversation_service)
+
+        for marker in [
+            'class PurchaseSupplierAiUserService:',
+            'async def _get_active_supplier_user',
+            'async def _resolve_supplier_role',
+            'async def _resolve_unique_supplier_user_name',
+            'async def _ensure_supplier_user',
+        ]:
+            self.assertIn(marker, user_service)
+
+        for marker in [
+            "re.sub(r'[^a-z0-9]+'",
+            'user_dao.add_user_dao(',
+            'UserRoleModel(userId=user.user_id, roleId=role.role_id)',
+            'Auto-created for supplier chat, initial password 123456',
+        ]:
+            self.assertNotIn(marker, conversation_service)
+            self.assertIn(marker, user_service)
+
+    def test_supplier_ai_conversation_index_logic_is_owned_by_index_service(self):
+        conversation_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_service.py'
+        ).read_text(encoding='utf-8')
+        index_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_index_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSupplierAiConversationIndexService._upsert_conversation_index',
+            'PurchaseSupplierAiConversationIndexService._update_decision_sync_index',
+            'PurchaseSupplierAiConversationIndexService._mark_message_sent',
+            'PurchaseSupplierAiConversationIndexService._index_to_model',
+        ]:
+            self.assertIn(marker, conversation_service)
+
+        for marker in [
+            'class PurchaseSupplierAiConversationIndexService:',
+            'async def _get_index_for_decision_sync',
+            'async def _upsert_conversation_index',
+            'async def _list_index_models',
+            'def _index_to_model',
+            'def _page_models',
+            'def _filter_models',
+        ]:
+            self.assertIn(marker, index_service)
+
+        for marker in [
+            'row.external_order_id = model.external_order_id or row.external_order_id',
+            'PurchaseSupplierAiConversationIndex.order_no.like(keyword)',
+            'return PageModel(',
+            "last_message_preview = '采购方已确认下单，采购订单已生成'",
+        ]:
+            self.assertNotIn(marker, conversation_service)
+            self.assertIn(marker, index_service)
+
+    def test_supplier_ai_decision_sync_core_logic_is_owned_by_decision_sync_service(self):
+        conversation_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_service.py'
+        ).read_text(encoding='utf-8')
+        decision_sync_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_decision_sync_service.py'
+        ).read_text(encoding='utf-8')
+        decision_sync_context_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_decision_sync_context_service.py'
+        ).read_text(encoding='utf-8')
+        decision_sync_entry_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_decision_sync_entry_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSupplierAiDecisionSyncService.sync_decision_order_from_callback_services',
+            'PurchaseSupplierAiDecisionSyncService._sync_decision_order_after_supplier_confirm',
+            'PurchaseSupplierAiDecisionSyncService._sync_decision_order_from_external_payload',
+        ]:
+            self.assertIn(marker, conversation_service)
+
+        for marker in [
+            'class PurchaseSupplierAiDecisionSyncService:',
+            'async def sync_decision_order_from_callback_services',
+            'async def sync_pending_decision_ai_orders_services',
+            'PurchaseSupplierAiDecisionSyncEntryService.sync_decision_order_from_callback_services',
+            'PurchaseSupplierAiDecisionSyncEntryService.sync_pending_decision_ai_orders_services',
+            'async def _sync_decision_accepted',
+            'async def _sync_decision_rejected',
+            'async def _sync_decision_order_from_external_payload',
+            'PurchaseRequestSplitGroupDao.update_group',
+        ]:
+            self.assertIn(marker, decision_sync_service)
+
+        for marker in [
+            'class PurchaseSupplierAiDecisionSyncContextService:',
+            'def normalize_external_status',
+            'def external_order_id',
+            'def external_group_no',
+            'async def get_partner_by_code',
+            'async def get_group_by_no',
+            'async def external_total_amount',
+        ]:
+            self.assertIn(marker, decision_sync_context_service)
+
+        for marker in [
+            "message='external status does not require local decision sync'",
+            "pricing_remark='AI supplier accepted; auto-created purchase order'",
+            "PurchaseRequestSplitGroupDao.update_group(",
+        ]:
+            self.assertNotIn(marker, conversation_service)
+            self.assertIn(marker, decision_sync_service)
+
+        for marker in [
+            "re.search(r'(PG\\d+)'",
+            "latest_quote = service._value(external_order, 'latest_quote', 'latestQuote')",
+            'PurchaseDecisionService._resolve_group_pricing',
+            'Partner.partner_code == str(supplier_code)',
+            'PurchaseRequestSplitGroup.group_no == str(group_no)',
+        ]:
+            self.assertNotIn(marker, decision_sync_service)
+            self.assertIn(marker, decision_sync_context_service)
+
+        for marker in [
+            'class PurchaseSupplierAiDecisionSyncEntryService:',
+            'def build_external_order_from_callback',
+            'async def list_pending_decision_rows',
+            'def external_order_matches_index',
+            'ProcurementAiAdapter.list_orders',
+            'PurchaseSupplierAiConversationIndex.biz_stage.in_',
+            'payload.order_id or payload.external_order_id',
+        ]:
+            self.assertNotIn(marker, decision_sync_service)
+            self.assertIn(marker, decision_sync_entry_service)
+
+        self.assertIn('async def confirm_buyer_order_services', conversation_service)
+        self.assertNotIn('async def confirm_buyer_order_services', decision_sync_service)
+
+    def test_supplier_ai_buyer_order_logic_is_owned_by_buyer_order_service(self):
+        conversation_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_service.py'
+        ).read_text(encoding='utf-8')
+        buyer_order_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_buyer_order_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSupplierAiBuyerOrderService.confirm_buyer_order_services',
+            'PurchaseSupplierAiBuyerOrderService.reject_buyer_order_services',
+        ]:
+            self.assertIn(marker, conversation_service)
+
+        for marker in [
+            'class PurchaseSupplierAiBuyerOrderService:',
+            'async def confirm_buyer_order_services',
+            'async def reject_buyer_order_services',
+            'PurchaseDecisionService',
+            'PurchaseDecisionConfirmModel',
+            'PurchaseRequestGroupSupplierCandidate',
+            'ProcurementAiAdapter',
+        ]:
+            self.assertIn(marker, buyer_order_service)
+
+        for marker in [
+            "message='只有供应商提交正式报价后，采购方才能确认下单'",
+            "pricing_remark='AI报价表确认下单'",
+            "content=f'采购方已确认下单，采购订单",
+            "content = '采购方已拒绝本次报价，本次会话结束。'",
+            ".values(status='rejected', updated_by=operator_id, updated_at=datetime.now())",
+        ]:
+            self.assertNotIn(marker, conversation_service)
+            self.assertIn(marker, buyer_order_service)
+
+    def test_supplier_ai_conversation_actions_are_owned_by_action_service(self):
+        conversation_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_service.py'
+        ).read_text(encoding='utf-8')
+        action_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_action_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSupplierAiConversationActionService.list_message_services',
+            'PurchaseSupplierAiConversationActionService.send_message_services',
+            'PurchaseSupplierAiConversationActionService.award_services',
+            'PurchaseSupplierAiConversationActionService.upload_file_services',
+            'PurchaseSupplierAiConversationActionService.confirm_quote_draft_services',
+            'PurchaseSupplierAiConversationActionService.confirm_supplier_order_services',
+        ]:
+            self.assertIn(marker, conversation_service)
+
+        for marker in [
+            'class PurchaseSupplierAiConversationActionService:',
+            'async def list_message_services',
+            'async def send_message_services',
+            'async def award_services',
+            'async def upload_file_services',
+            'async def confirm_quote_draft_services',
+            'async def confirm_supplier_order_services',
+            'ProcurementAiAdapter.confirm_supplier_order(',
+        ]:
+            self.assertIn(marker, action_service)
+
+        for marker in [
+            'ProcurementAiAdapter.award_order(',
+            'ProcurementAiAdapter.upload_session_file(',
+            'ProcurementAiAdapter.confirm_quote_draft(',
+            'ProcurementAiAdapter.confirm_supplier_order(',
+            "message='拒绝接单必须填写原因'",
+        ]:
+            self.assertNotIn(marker, conversation_service)
+            self.assertIn(marker, action_service)
+
+    def test_supplier_ai_order_sync_logic_is_owned_by_order_sync_service(self):
+        conversation_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_service.py'
+        ).read_text(encoding='utf-8')
+        order_sync_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_supplier_ai_conversation_order_sync_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSupplierAiConversationOrderSyncService.latest_quote_artifact',
+            'PurchaseSupplierAiConversationOrderSyncService.sync_quote_artifact_to_group_details',
+            'PurchaseSupplierAiConversationOrderSyncService.sync_local_order_confirm_from_conversation',
+            'PurchaseSupplierAiConversationOrderSyncService.append_unique',
+        ]:
+            self.assertIn(marker, conversation_service)
+
+        for marker in [
+            'class PurchaseSupplierAiConversationOrderSyncService:',
+            'async def latest_quote_artifact',
+            'async def sync_quote_artifact_to_group_details',
+            'async def sync_local_order_confirm_from_conversation',
+            'def append_unique',
+            'PurchaseSupplierDeliveryService',
+            'SupplierOrderConfirmModel',
+            'PurchaseStatusRegistry',
+        ]:
+            self.assertIn(marker, order_sync_service)
+
+        for marker in [
+            "artifact.get('type') != 'quote_table'",
+            "detail.unit_price = service._number(unit_price, default=0)",
+            "supplier_order_confirm_model(remark='AI会话确认接单')",
+            "supplier_order_confirm_model(remark='供应商通过AI会话拒绝接单')",
+            "tracker.setdefault(key, [])",
+        ]:
+            self.assertNotIn(marker, conversation_service)
+            self.assertIn(marker, order_sync_service)
+
+    def test_supplier_ai_decision_sync_parses_external_payload_directly(self):
+        self.assertEqual(
+            PurchaseSupplierAiDecisionSyncService._normalize_external_status('procurement.order_accepted'),
+            'order_accepted',
+        )
+        external_order = {
+            'externalOrderId': 'EO-1',
+            'requestKey': 'PG202606050527-QDHX-direct',
+        }
+
+        self.assertEqual(PurchaseSupplierAiDecisionSyncService._external_order_id(external_order), 'EO-1')
+        self.assertEqual(PurchaseSupplierAiDecisionSyncService._external_group_no(external_order, None), 'PG202606050527')
+
+    def test_supplier_ai_decision_sync_entry_builds_callback_external_order(self):
+        payload = ProcurementAiStatusCallbackModel(
+            event_type='procurement.order_accepted',
+            order_id='EO-1',
+            external_order_id='BO-1',
+            external_inquiry_id='PG260001',
+            request_key='PG260001-QDHX-direct',
+            supplier_code='QDHX',
+            supplier_name='Qingdao Hongxing',
+            total_amount=125.5,
+            latest_quote={'totalAmount': 125.5},
+            items=[{'quantity': 1}],
+            payload={'raw': True},
+        )
+
+        external_order = PurchaseSupplierAiDecisionSyncEntryService.build_external_order_from_callback(
+            payload,
+            conversation_service=PurchaseSupplierAiConversationService,
+        )
+
+        self.assertEqual(external_order['id'], 'EO-1')
+        self.assertEqual(external_order['externalOrderId'], 'BO-1')
+        self.assertEqual(external_order['externalInquiryId'], 'PG260001')
+        self.assertEqual(external_order['supplierCode'], 'QDHX')
+        self.assertEqual(external_order['status'], 'order_accepted')
+        self.assertEqual(external_order['totalAmount'], 125.5)
+        self.assertEqual(external_order['latestQuote'], {'totalAmount': 125.5})
+        self.assertEqual(external_order['payload'], {'raw': True})
+
+    def test_supplier_ai_decision_sync_entry_matches_pending_by_session_or_order(self):
+        row = SimpleNamespace(external_session_id='session-1', external_order_id='order-1')
+
+        self.assertTrue(
+            PurchaseSupplierAiDecisionSyncEntryService.external_order_matches_index(
+                {'sessionId': 'session-1'},
+                row,
+                conversation_service=PurchaseSupplierAiConversationService,
+            )
+        )
+        self.assertTrue(
+            PurchaseSupplierAiDecisionSyncEntryService.external_order_matches_index(
+                {'id': 'order-1'},
+                row,
+                conversation_service=PurchaseSupplierAiConversationService,
+            )
+        )
+        self.assertFalse(
+            PurchaseSupplierAiDecisionSyncEntryService.external_order_matches_index(
+                {'sessionId': 'session-2', 'id': 'order-2'},
+                row,
+                conversation_service=PurchaseSupplierAiConversationService,
+            )
+        )
+
     async def test_ensure_supplier_user_returns_existing_bound_user(self):
         existing_user = SimpleNamespace(user_id=10012, partner_id=920208)
         partner = SimpleNamespace(id=920208, partner_code='QDKB', partner_name='Qingdao Kebao')

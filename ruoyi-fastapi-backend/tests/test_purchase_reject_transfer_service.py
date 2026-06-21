@@ -1,6 +1,7 @@
 import sys
 import types
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -186,32 +187,121 @@ class PurchaseRejectTransferServiceTestCase(unittest.IsolatedAsyncioTestCase):
         )
         new_group = SimpleNamespace(id=12, group_no='PG12')
 
-        with (
-            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRejectTransferDao.get_task_by_id', AsyncMock(return_value=task)),
-            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRejectTransferDao.list_task_details', AsyncMock(return_value=details)),
-            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRejectTransferDao.list_next_candidates', AsyncMock(return_value=[candidate, alternate_candidate])),
-            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRejectTransferDao.update_task', AsyncMock()),
-            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRejectTransferDao.update_task_detail', AsyncMock()) as update_task_detail,
-            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestSplitGroupDao.get_group_by_id', AsyncMock(return_value=source_group)),
-            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestSplitGroupDao.create_group', AsyncMock(return_value={'id': 12, 'group_no': 'PG12'})),
-            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestSplitGroupDao.get_group_detail_by_request_detail_id', AsyncMock(return_value=SimpleNamespace(id=501))),
-            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestSplitGroupDao.list_group_details', AsyncMock(return_value=[SimpleNamespace(request_detail_id=5001)])),
-            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestSplitGroupDao.update_group_detail_supplier_snapshot', AsyncMock()) as update_group_detail_supplier_snapshot,
-            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestDetailDao.get_purchase_request_detail_by_id', AsyncMock(return_value=SimpleNamespace(id=5001, supplier_id=88, supplier_name='A', supplier_confirmed_flag=1, updated_by=None, updated_at=None))) as get_purchase_request_detail_by_id,
-            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestSplitGroupDao.list_groups_by_source_group_id', AsyncMock(return_value=[new_group])),
-            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestSplitGroupDao.mark_group_ordered', AsyncMock()),
-            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestSplitGroupDao.update_group', AsyncMock()),
-            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRejectTransferService._find_existing_transfer_group', AsyncMock(return_value=None)),
-            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRejectTransferService._find_existing_transfer_order', AsyncMock(return_value=None)),
-            patch(
-                'module_admin.service.purchase_reject_transfer_service.PurchaseOrderService.create_purchase_orders_from_workbench_groups_services',
-                AsyncMock(return_value=SimpleNamespace(orders=[SimpleNamespace(order_id=500, order_no='PO-500')])),
-            ) as create_purchase_orders,
-            patch('module_admin.service.purchase_reject_transfer_service.PurchaseOrderDetailDao.get_purchase_order_detail_list_by_order_id', AsyncMock(return_value=[created_order_detail])),
-            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestSupplierCandidateDao.mark_group_candidate_selected', AsyncMock()) as mark_selected,
-            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestSupplierCandidateDao.add_group_candidate', AsyncMock()) as add_group_candidate,
-            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestSupplierCandidateDao.delete_group_candidates_by_split_group_id', AsyncMock()) as delete_group_candidates,
-        ):
+        with ExitStack() as stack:
+            stack.enter_context(
+                patch('module_admin.service.purchase_reject_transfer_service.PurchaseRejectTransferDao.get_task_by_id', AsyncMock(return_value=task))
+            )
+            stack.enter_context(
+                patch('module_admin.service.purchase_reject_transfer_service.PurchaseRejectTransferDao.list_task_details', AsyncMock(return_value=details))
+            )
+            stack.enter_context(
+                patch(
+                    'module_admin.service.purchase_reject_transfer_service.PurchaseRejectTransferDao.list_next_candidates',
+                    AsyncMock(return_value=[candidate, alternate_candidate]),
+                )
+            )
+            stack.enter_context(
+                patch('module_admin.service.purchase_reject_transfer_service.PurchaseRejectTransferDao.update_task', AsyncMock())
+            )
+            update_task_detail = stack.enter_context(
+                patch('module_admin.service.purchase_reject_transfer_service.PurchaseRejectTransferDao.update_task_detail', AsyncMock())
+            )
+            stack.enter_context(
+                patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestSplitGroupDao.get_group_by_id', AsyncMock(return_value=source_group))
+            )
+            stack.enter_context(
+                patch(
+                    'module_admin.service.purchase_reject_transfer_service.PurchaseRequestSplitGroupDao.create_group',
+                    AsyncMock(return_value={'id': 12, 'group_no': 'PG12'}),
+                )
+            )
+            stack.enter_context(
+                patch(
+                    'module_admin.service.purchase_reject_transfer_service.PurchaseRequestSplitGroupDao.get_group_detail_by_request_detail_id',
+                    AsyncMock(return_value=SimpleNamespace(id=501)),
+                )
+            )
+            stack.enter_context(
+                patch(
+                    'module_admin.service.purchase_reject_transfer_service.PurchaseRequestSplitGroupDao.list_group_details',
+                    AsyncMock(return_value=[SimpleNamespace(request_detail_id=5001)]),
+                )
+            )
+            update_group_detail_supplier_snapshot = stack.enter_context(
+                patch(
+                    'module_admin.service.purchase_reject_transfer_service.PurchaseRequestSplitGroupDao.update_group_detail_supplier_snapshot',
+                    AsyncMock(),
+                )
+            )
+            get_purchase_request_detail_by_id = stack.enter_context(
+                patch(
+                    'module_admin.service.purchase_reject_transfer_service.PurchaseRequestDetailDao.get_purchase_request_detail_by_id',
+                    AsyncMock(
+                        return_value=SimpleNamespace(
+                            id=5001,
+                            supplier_id=88,
+                            supplier_name='A',
+                            supplier_confirmed_flag=1,
+                            updated_by=None,
+                            updated_at=None,
+                        )
+                    ),
+                )
+            )
+            stack.enter_context(
+                patch(
+                    'module_admin.service.purchase_reject_transfer_service.PurchaseRequestSplitGroupDao.list_groups_by_source_group_id',
+                    AsyncMock(return_value=[new_group]),
+                )
+            )
+            stack.enter_context(
+                patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestSplitGroupDao.mark_group_ordered', AsyncMock())
+            )
+            stack.enter_context(
+                patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestSplitGroupDao.update_group', AsyncMock())
+            )
+            stack.enter_context(
+                patch(
+                    'module_admin.service.purchase_reject_transfer_service.PurchaseRejectTransferService._find_existing_transfer_group',
+                    AsyncMock(return_value=None),
+                )
+            )
+            stack.enter_context(
+                patch(
+                    'module_admin.service.purchase_reject_transfer_service.PurchaseRejectTransferService._find_existing_transfer_order',
+                    AsyncMock(return_value=None),
+                )
+            )
+            create_purchase_orders = stack.enter_context(
+                patch(
+                    'module_admin.service.purchase_reject_transfer_service.PurchaseOrderService.create_purchase_orders_from_workbench_groups_services',
+                    AsyncMock(return_value=SimpleNamespace(orders=[SimpleNamespace(order_id=500, order_no='PO-500')])),
+                )
+            )
+            stack.enter_context(
+                patch(
+                    'module_admin.service.purchase_reject_transfer_service.PurchaseOrderDetailDao.get_purchase_order_detail_list_by_order_id',
+                    AsyncMock(return_value=[created_order_detail]),
+                )
+            )
+            mark_selected = stack.enter_context(
+                patch(
+                    'module_admin.service.purchase_reject_transfer_service.PurchaseRequestSupplierCandidateDao.mark_group_candidate_selected',
+                    AsyncMock(),
+                )
+            )
+            add_group_candidate = stack.enter_context(
+                patch(
+                    'module_admin.service.purchase_reject_transfer_service.PurchaseRequestSupplierCandidateDao.add_group_candidate',
+                    AsyncMock(),
+                )
+            )
+            delete_group_candidates = stack.enter_context(
+                patch(
+                    'module_admin.service.purchase_reject_transfer_service.PurchaseRequestSupplierCandidateDao.delete_group_candidates_by_split_group_id',
+                    AsyncMock(),
+                )
+            )
             result = await PurchaseRejectTransferService.confirm_transfer_services(
                 db,
                 types.SimpleNamespace(task_id=1, supplier_id=99, remark='ok', delivery_date=None),
@@ -324,6 +414,8 @@ class PurchaseRejectTransferServiceTestCase(unittest.IsolatedAsyncioTestCase):
             ),
             patch('module_admin.service.purchase_reject_transfer_service.PurchaseOrderDetailDao.get_purchase_order_detail_list_by_order_id', AsyncMock(return_value=[created_order_detail])),
             patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestSupplierCandidateDao.mark_group_candidate_selected', AsyncMock()) as mark_selected,
+            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestSupplierCandidateDao.add_group_candidate', AsyncMock()),
+            patch('module_admin.service.purchase_reject_transfer_service.PurchaseRequestSupplierCandidateDao.delete_group_candidates_by_split_group_id', AsyncMock()),
         ):
             result = await PurchaseRejectTransferService.confirm_transfer_services(
                 db,

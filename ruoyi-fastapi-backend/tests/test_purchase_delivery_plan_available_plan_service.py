@@ -29,6 +29,7 @@ common_util_stub.bytes2human = lambda value: value
 sys.modules['utils.common_util'] = common_util_stub
 
 from module_admin.service.purchase_delivery_plan_service import PurchaseDeliveryPlanService
+from module_admin.service.purchase_delivery_plan_availability_service import PurchaseDeliveryPlanAvailabilityService
 
 
 class _ScalarResult:
@@ -57,6 +58,55 @@ class _FakeDb:
 
 
 class PurchaseDeliveryPlanAvailablePlanServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_available_plan_logic_is_owned_by_availability_service(self):
+        delivery_plan_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_delivery_plan_service.py'
+        ).read_text(encoding='utf-8')
+        availability_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_delivery_plan_availability_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseDeliveryPlanAvailabilityService.get_supplier_available_plan_list_services',
+            'PurchaseDeliveryPlanAvailabilityService.get_outsource_receive_site_match_map',
+            'PurchaseDeliveryPlanAvailabilityService.get_default_factory_receive_site',
+            'PurchaseDeliveryPlanAvailabilityService.get_supplier_delivered_quantity_map',
+        ]:
+            self.assertIn(marker, delivery_plan_service)
+
+        for marker in [
+            'class PurchaseDeliveryPlanAvailabilityService:',
+            'async def get_supplier_available_plan_list_services',
+            'async def get_outsource_receive_site_match_map',
+            'async def get_default_factory_receive_site',
+            'async def get_supplier_delivered_quantity_map',
+            'PurchaseDirectDelivery.material_supplier_id == partner_id',
+            'PurchaseOrder.receive_mode == cls.DIRECT_TO_OUTSOURCE',
+        ]:
+            self.assertIn(marker, availability_service)
+
+        for marker in [
+            'PurchaseDirectDelivery.material_supplier_id == partner_id',
+            'PurchaseOrderDetail.id.not_in(planned_detail_ids)',
+            'PurchaseSupplierDeliveryDetail.purchase_order_detail_id.label',
+        ]:
+            self.assertNotIn(marker, delivery_plan_service)
+            self.assertIn(marker, availability_service)
+
+    async def test_delivery_plan_service_delegates_available_plan_list_to_availability_service(self):
+        with patch(
+            'module_admin.service.purchase_delivery_plan_service.PurchaseDeliveryPlanAvailabilityService.get_supplier_available_plan_list_services',
+            AsyncMock(return_value=[{'id': 1}]),
+        ) as get_available:
+            rows = await PurchaseDeliveryPlanService.get_supplier_available_plan_list_services(
+                SimpleNamespace(),
+                partner_id=501,
+                query=SimpleNamespace(),
+            )
+
+        self.assertEqual(rows, [{'id': 1}])
+        get_available.assert_awaited_once()
+
     async def test_available_plan_list_includes_unsent_direct_delivery_destination(self):
         db = _FakeDb(
             [
@@ -83,15 +133,15 @@ class PurchaseDeliveryPlanAvailablePlanServiceTestCase(unittest.IsolatedAsyncioT
 
         with (
             patch(
-                'module_admin.service.purchase_delivery_plan_service.func.coalesce',
+                'module_admin.service.purchase_delivery_plan_availability_service.func.coalesce',
                 side_effect=lambda value, _default: value,
             ),
             patch(
-                'module_admin.service.purchase_delivery_plan_service.ReceiveSiteDao.list_by_type_status',
+                'module_admin.service.purchase_delivery_plan_availability_service.ReceiveSiteDao.list_by_type_status',
                 AsyncMock(return_value=[]),
             ),
         ):
-            rows = await PurchaseDeliveryPlanService.get_supplier_available_plan_list_services(
+            rows = await PurchaseDeliveryPlanAvailabilityService.get_supplier_available_plan_list_services(
                 db,
                 partner_id=501,
                 query=SimpleNamespace(),
@@ -100,7 +150,7 @@ class PurchaseDeliveryPlanAvailablePlanServiceTestCase(unittest.IsolatedAsyncioT
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]['id'], -18)
         self.assertEqual(rows[0]['planNo'], 'EO-1779861128-0052')
-        self.assertEqual(rows[0]['receiveMode'], PurchaseDeliveryPlanService.DIRECT_TO_OUTSOURCE)
+        self.assertEqual(rows[0]['receiveMode'], PurchaseDeliveryPlanAvailabilityService.DIRECT_TO_OUTSOURCE)
         direct_query_sql = str(db.statements[2])
         self.assertIn('purchase_order', direct_query_sql)
         self.assertIn('receive_mode', direct_query_sql)
@@ -148,15 +198,15 @@ class PurchaseDeliveryPlanAvailablePlanServiceTestCase(unittest.IsolatedAsyncioT
 
         with (
             patch(
-                'module_admin.service.purchase_delivery_plan_service.func.coalesce',
+                'module_admin.service.purchase_delivery_plan_availability_service.func.coalesce',
                 side_effect=lambda value, _default: value,
             ),
             patch(
-                'module_admin.service.purchase_delivery_plan_service.ReceiveSiteDao.list_by_type_status',
+                'module_admin.service.purchase_delivery_plan_availability_service.ReceiveSiteDao.list_by_type_status',
                 AsyncMock(return_value=[factory_site]),
             ),
         ):
-            rows = await PurchaseDeliveryPlanService.get_supplier_available_plan_list_services(
+            rows = await PurchaseDeliveryPlanAvailabilityService.get_supplier_available_plan_list_services(
                 db,
                 partner_id=501,
                 query=SimpleNamespace(),
@@ -164,7 +214,7 @@ class PurchaseDeliveryPlanAvailablePlanServiceTestCase(unittest.IsolatedAsyncioT
 
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]['planNo'], 'AUTO-COMPANY-30')
-        self.assertEqual(rows[0]['receiveMode'], PurchaseDeliveryPlanService.COMPANY_WAREHOUSE)
+        self.assertEqual(rows[0]['receiveMode'], PurchaseDeliveryPlanAvailabilityService.COMPANY_WAREHOUSE)
         self.assertEqual(rows[0]['receiveSiteName'], '青岛')
         self.assertEqual(rows[0]['receiverPartnerName'], '本公司')
         self.assertEqual(rows[0]['addressSnapshot'], '青岛城阳区政府')

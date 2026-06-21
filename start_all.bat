@@ -3,6 +3,8 @@ chcp 65001 >nul 2>&1
 setlocal
 
 set "ROOT=%~dp0"
+if not defined USE_SHARED_DEV_INFRA set "USE_SHARED_DEV_INFRA=true"
+if not defined ERP_DEV_INFRA_HOST set "ERP_DEV_INFRA_HOST=192.168.3.5"
 set "PAUSE_ON_EXIT=0"
 if /I "%~1"=="--pause" (
   set "PAUSE_ON_EXIT=1"
@@ -15,6 +17,7 @@ set "EXIT_CODE=%ERRORLEVEL%"
 echo.
 if not "%EXIT_CODE%"=="0" (
   echo [ERROR] start_all.ps1 failed. Exit code: %EXIT_CODE%
+  pause
 ) else (
   echo [OK] All services started.
 )

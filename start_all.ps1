@@ -1,21 +1,90 @@
 param(
     [Alias('AgentRoot')]
-    [string]$CaiGouRoot = $(Join-Path (Join-Path $PSScriptRoot 'ruoyi-fastapi-backend') 'agent'),
+    [string]$CaiGouRoot = $(Join-Path $PSScriptRoot 'agent'),
+    [int]$ErpBackendPort = 9099,
+    [int]$ErpFrontendPort = 18080,
     [int]$CaiGouBackendPort = 19080,
     [int]$CaiGouFrontendPort = 19081,
+    [int]$DevPostgresPort = 15432,
+    [int]$DevRedisPort = 16379,
+    [string]$DevInfraHost = $(if ($env:ERP_DEV_INFRA_HOST) { $env:ERP_DEV_INFRA_HOST } else { '192.168.3.5' }),
+    [switch]$UseSharedDevInfra = $(if ($env:USE_SHARED_DEV_INFRA -match '^(0|false|no)$') { $false } else { $true }),
+    [string]$DevComposeProject = $(if ($env:COMPOSE_PROJECT_NAME) { $env:COMPOSE_PROJECT_NAME } else { 'erpsystem-dev' }),
     [string]$CaiGouComposeProject = $(if ($env:AGENT_COMPOSE_PROJECT) { $env:AGENT_COMPOSE_PROJECT } elseif ($env:CAIGOU_COMPOSE_PROJECT) { $env:CAIGOU_COMPOSE_PROJECT } else { 'agent' }),
     [string]$LanHost = $(if ($env:LAN_HOST) { $env:LAN_HOST } else { '' }),
     [string]$ProcurementAiAdminToken = $(if ($env:PROCUREMENT_AI_ADMIN_TOKEN) { $env:PROCUREMENT_AI_ADMIN_TOKEN } else { 'change-me' }),
-    [string]$ErpBackendBaseUrl = $(if ($env:PROCUREMENT_AI_CALLBACK_BASE_URL) { $env:PROCUREMENT_AI_CALLBACK_BASE_URL } else { 'http://127.0.0.1:9099' }),
-    [switch]$SkipCaiGouApp
+    [string]$ErpBackendBaseUrl = $(if ($env:PROCUREMENT_AI_CALLBACK_BASE_URL) { $env:PROCUREMENT_AI_CALLBACK_BASE_URL } else { "http://127.0.0.1:$ErpBackendPort" }),
+    [Alias('SkipCaiGouApp')]
+    [switch]$SkipAgentApp,
+    [switch]$NoAgentReload,
+    [switch]$NoErpReload
 )
 
-$ErrorActionPreference = 'Stop'  
+$ErrorActionPreference = 'Stop'
+
+function Import-LocalEnvFile {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) {
+        return
+    }
+
+    foreach ($line in Get-Content -LiteralPath $Path) {
+        $trimmed = $line.Trim()
+        if ([string]::IsNullOrWhiteSpace($trimmed) -or $trimmed.StartsWith('#')) {
+            continue
+        }
+        $match = [regex]::Match($trimmed, '^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$')
+        if (-not $match.Success) {
+            continue
+        }
+        $key = $match.Groups[1].Value
+        $value = $match.Groups[2].Value.Trim()
+        if (($value.StartsWith('"') -and $value.EndsWith('"')) -or ($value.StartsWith("'") -and $value.EndsWith("'"))) {
+            $value = $value.Substring(1, $value.Length - 2)
+        }
+        [Environment]::SetEnvironmentVariable($key, $value, 'Process')
+    }
+}
+
+Import-LocalEnvFile -Path (Join-Path $PSScriptRoot '.env.local')
+
+if (-not $PSBoundParameters.ContainsKey('ErpBackendPort') -and $env:ERP_BACKEND_PORT) { $ErpBackendPort = [int]$env:ERP_BACKEND_PORT }
+if (-not $PSBoundParameters.ContainsKey('ErpFrontendPort') -and $env:ERP_FRONTEND_PORT) { $ErpFrontendPort = [int]$env:ERP_FRONTEND_PORT }
+if (-not $PSBoundParameters.ContainsKey('CaiGouBackendPort') -and $env:AGENT_BACKEND_PORT) { $CaiGouBackendPort = [int]$env:AGENT_BACKEND_PORT }
+if (-not $PSBoundParameters.ContainsKey('CaiGouFrontendPort') -and $env:AGENT_FRONTEND_PORT) { $CaiGouFrontendPort = [int]$env:AGENT_FRONTEND_PORT }
+if (-not $PSBoundParameters.ContainsKey('DevPostgresPort') -and $env:ERP_DEV_POSTGRES_PORT) { $DevPostgresPort = [int]$env:ERP_DEV_POSTGRES_PORT }
+if (-not $PSBoundParameters.ContainsKey('DevRedisPort') -and $env:ERP_DEV_REDIS_PORT) { $DevRedisPort = [int]$env:ERP_DEV_REDIS_PORT }
+if (-not $PSBoundParameters.ContainsKey('DevInfraHost') -and $env:ERP_DEV_INFRA_HOST) { $DevInfraHost = $env:ERP_DEV_INFRA_HOST }
+if (-not $PSBoundParameters.ContainsKey('UseSharedDevInfra')) {
+    $UseSharedDevInfra = if ($env:USE_SHARED_DEV_INFRA) {
+        $env:USE_SHARED_DEV_INFRA -match '^(1|true|yes)$'
+    }
+    else {
+        $true
+    }
+}
+if (-not $PSBoundParameters.ContainsKey('DevComposeProject') -and $env:COMPOSE_PROJECT_NAME) { $DevComposeProject = $env:COMPOSE_PROJECT_NAME }
+if (-not $PSBoundParameters.ContainsKey('CaiGouComposeProject')) {
+    if ($env:AGENT_COMPOSE_PROJECT) { $CaiGouComposeProject = $env:AGENT_COMPOSE_PROJECT }
+    elseif ($env:CAIGOU_COMPOSE_PROJECT) { $CaiGouComposeProject = $env:CAIGOU_COMPOSE_PROJECT }
+}
+if (-not $PSBoundParameters.ContainsKey('LanHost') -and $env:LAN_HOST) { $LanHost = $env:LAN_HOST }
+if (-not $PSBoundParameters.ContainsKey('ProcurementAiAdminToken') -and $env:PROCUREMENT_AI_ADMIN_TOKEN) { $ProcurementAiAdminToken = $env:PROCUREMENT_AI_ADMIN_TOKEN }
+if (-not $PSBoundParameters.ContainsKey('ErpBackendBaseUrl') -and $env:PROCUREMENT_AI_CALLBACK_BASE_URL) { $ErpBackendBaseUrl = $env:PROCUREMENT_AI_CALLBACK_BASE_URL }
 
 $Root = $PSScriptRoot
+$CaiGouRoot = (Resolve-Path -LiteralPath $CaiGouRoot).Path
+$ErpBackendRoot = Join-Path $Root 'ruoyi-fastapi-backend'
+$ErpFrontendRoot = Join-Path $Root 'ruoyi-fastapi-frontend'
+$ComposeFile = Join-Path $Root 'docker-compose.dev.yml'
 $RuntimeDir = Join-Path $Root '.runtime\merged'
 $LogDir = Join-Path $RuntimeDir 'logs'
 New-Item -ItemType Directory -Force -Path $RuntimeDir, $LogDir | Out-Null
+$DevInfraConnectHost = $(if ($UseSharedDevInfra) { $DevInfraHost.Trim() } else { '127.0.0.1' })
+
+if ([string]::IsNullOrWhiteSpace($DevInfraConnectHost)) {
+    throw 'DevInfraHost cannot be empty.'
+}
 
 function Resolve-LanHost {
     param([string]$ConfiguredHost)
@@ -53,48 +122,38 @@ function Resolve-LanHost {
     return $address
 }
 
-$ResolvedLanHost = Resolve-LanHost -ConfiguredHost $LanHost
-$AgentWebBasePath = '/ai/agent'
-$ProcurementAiBaseUrl = "http://127.0.0.1:$CaiGouBackendPort"
-$ProcurementAiBrowserBaseUrl = "http://$ResolvedLanHost`:$CaiGouBackendPort"
-$ProcurementAiWebUpstreamUrl = "http://127.0.0.1:$CaiGouFrontendPort"
-$ProcurementAiWebLanUrl = "http://$ResolvedLanHost`:$CaiGouFrontendPort"
-$ProcurementAiWebUrl = $AgentWebBasePath
-
 function Save-ProcessRecord {
     param(
         [string]$Name,
         [System.Diagnostics.Process]$Process,
-        [string]$WorkingDirectory
+        [string]$WorkingDirectory,
+        [string]$FilePath,
+        [string[]]$ArgumentList
     )
+
     [pscustomobject]@{
         name = $Name
         pid = $Process.Id
         workingDirectory = $WorkingDirectory
+        filePath = $FilePath
+        arguments = $ArgumentList
         startedAt = (Get-Date).ToString('o')
-    } | ConvertTo-Json | Set-Content -Path (Join-Path $RuntimeDir "$Name.pid.json") -Encoding UTF8
+    } | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $RuntimeDir "$Name.pid.json") -Encoding UTF8
 }
 
-function Start-BatScript {
-    param(
-        [string]$Name,
-        [string]$ScriptPath,
-        [hashtable]$Environment = @{}
-    )
-    if (-not (Test-Path $ScriptPath)) {
-        throw "$Name script not found: $ScriptPath"
-    }
+function Set-ProcessEnvironment {
+    param([hashtable]$Environment)
     foreach ($key in $Environment.Keys) {
         [Environment]::SetEnvironmentVariable($key, [string]$Environment[$key], 'Process')
     }
-    $process = Start-Process `
-        -FilePath 'cmd.exe' `
-        -ArgumentList @('/k', "`"$ScriptPath`"") `
-        -WorkingDirectory $Root `
-        -WindowStyle Normal `
-        -PassThru
-    Save-ProcessRecord -Name $Name -Process $process -WorkingDirectory $Root
-    Write-Host "started $Name pid=$($process.Id) script=$ScriptPath"
+}
+
+function Read-LastLogLines {
+    param([string]$Path)
+    if (Test-Path -LiteralPath $Path) {
+        return (Get-Content -LiteralPath $Path -Tail 40 -ErrorAction SilentlyContinue) -join "`n"
+    }
+    return ''
 }
 
 function Start-HiddenProcess {
@@ -105,11 +164,10 @@ function Start-HiddenProcess {
         [string]$WorkingDirectory,
         [hashtable]$Environment = @{}
     )
+
     $stdout = Join-Path $LogDir "$Name.out.log"
     $stderr = Join-Path $LogDir "$Name.err.log"
-    foreach ($key in $Environment.Keys) {
-        [Environment]::SetEnvironmentVariable($key, [string]$Environment[$key], 'Process')
-    }
+    Set-ProcessEnvironment -Environment $Environment
     $process = Start-Process `
         -FilePath $FilePath `
         -ArgumentList $ArgumentList `
@@ -118,7 +176,7 @@ function Start-HiddenProcess {
         -PassThru `
         -RedirectStandardOutput $stdout `
         -RedirectStandardError $stderr
-    Save-ProcessRecord -Name $Name -Process $process -WorkingDirectory $WorkingDirectory
+    Save-ProcessRecord -Name $Name -Process $process -WorkingDirectory $WorkingDirectory -FilePath $FilePath -ArgumentList $ArgumentList
     Write-Host "started $Name pid=$($process.Id)"
 }
 
@@ -127,10 +185,13 @@ function Invoke-CommandChecked {
         [string]$Name,
         [string]$FilePath,
         [string[]]$ArgumentList,
-        [string]$WorkingDirectory
+        [string]$WorkingDirectory,
+        [hashtable]$Environment = @{}
     )
+
     $stdout = Join-Path $LogDir "$Name.out.log"
     $stderr = Join-Path $LogDir "$Name.err.log"
+    Set-ProcessEnvironment -Environment $Environment
     $process = Start-Process `
         -FilePath $FilePath `
         -ArgumentList $ArgumentList `
@@ -141,46 +202,9 @@ function Invoke-CommandChecked {
         -RedirectStandardOutput $stdout `
         -RedirectStandardError $stderr
     if ($process.ExitCode -ne 0) {
-        $detail = ''
-        if (Test-Path $stderr) {
-            $detail = (Get-Content -Path $stderr -Tail 40 -ErrorAction SilentlyContinue) -join "`n"
-        }
+        $detail = Read-LastLogLines -Path $stderr
         throw "$Name failed with exit code $($process.ExitCode)`n$detail"
     }
-}
-
-function Test-DockerImageExists {
-    param([string]$Image)
-    return Test-CommandSucceeded -FilePath 'docker' -ArgumentList @('image', 'inspect', $Image)
-}
-
-function Test-AgentAppImagesExist {
-    $backendImage = "$CaiGouComposeProject-backend:latest"
-    $frontendImage = "$CaiGouComposeProject-frontend:latest"
-    return (Test-DockerImageExists -Image $backendImage) -and (Test-DockerImageExists -Image $frontendImage)
-}
-
-function Test-DockerRegistryNetworkFailure {
-    param([string]$Message)
-    if ([string]::IsNullOrWhiteSpace($Message)) {
-        return $false
-    }
-    $patterns = @(
-        'auth.docker.io',
-        'registry-1.docker.io',
-        'failed to fetch anonymous token',
-        'TLS handshake timeout',
-        'i/o timeout',
-        'connectex',
-        'connection attempt failed',
-        'Client.Timeout exceeded'
-    )
-    foreach ($pattern in $patterns) {
-        if ($Message -match [regex]::Escape($pattern)) {
-            return $true
-        }
-    }
-    return $false
 }
 
 function Test-CommandSucceeded {
@@ -200,6 +224,146 @@ function Test-CommandSucceeded {
     }
     finally {
         Set-Location -LiteralPath $previousLocation
+    }
+}
+
+function Get-ListeningProcessIdsByPort {
+    param([int]$Port)
+    $processIds = @()
+    try {
+        $connections = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
+        if ($connections) {
+            $processIds += $connections | ForEach-Object { [int]$_.OwningProcess }
+        }
+    }
+    catch {
+        $processIds = @()
+    }
+    return $processIds | Where-Object { $_ -gt 0 } | Select-Object -Unique
+}
+
+function Get-ProcessCommandLine {
+    param([int]$ProcessId)
+    try {
+        $process = Get-CimInstance Win32_Process -Filter "ProcessId=$ProcessId" -ErrorAction Stop
+        return [string]$process.CommandLine
+    }
+    catch {
+        return ''
+    }
+}
+
+function Test-CommandLineBelongsToRepo {
+    param([string]$CommandLine)
+    if ([string]::IsNullOrWhiteSpace($CommandLine)) {
+        return $false
+    }
+    return $CommandLine.ToLowerInvariant().Contains($Root.ToLowerInvariant())
+}
+
+function Test-ProcessBelongsToRepo {
+    param([int]$ProcessId)
+    $currentId = $ProcessId
+    for ($i = 0; $i -lt 8 -and $currentId -gt 0; $i++) {
+        try {
+            $process = Get-CimInstance Win32_Process -Filter "ProcessId=$currentId" -ErrorAction Stop
+        }
+        catch {
+            return $false
+        }
+        if (Test-CommandLineBelongsToRepo -CommandLine ([string]$process.CommandLine)) {
+            return $true
+        }
+        $currentId = [int]$process.ParentProcessId
+    }
+    return $false
+}
+
+function Test-PortListening {
+    param([int]$Port)
+    return @(Get-ListeningProcessIdsByPort -Port $Port).Count -gt 0
+}
+
+function Stop-RepoProcessesListeningOnPort {
+    param([int]$Port, [string]$Name)
+    $processIds = @(Get-ListeningProcessIdsByPort -Port $Port)
+    foreach ($processId in $processIds) {
+        if (Test-ProcessBelongsToRepo -ProcessId $processId) {
+            Write-Host "stopping unhealthy $Name process: port=$Port pid=$processId"
+            Stop-Process -Id $processId -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Assert-AppPortAvailableOrManaged {
+    param([string]$Name, [int]$Port)
+    $processIds = @(Get-ListeningProcessIdsByPort -Port $Port)
+    if ($processIds.Count -eq 0) {
+        return
+    }
+
+    foreach ($processId in $processIds) {
+        if (Test-ProcessBelongsToRepo -ProcessId $processId) {
+            Write-Host "$Name already listening from current repo: port=$Port pid=$processId"
+            return
+        }
+    }
+
+    $details = $processIds | ForEach-Object {
+        "pid=$_ command=$(Get-ProcessCommandLine -ProcessId $_)"
+    }
+    throw "$Name port $Port is already used by a process outside this repo:`n$($details -join "`n")"
+}
+
+function Clear-ErpFrontendViteCache {
+    $cacheDir = Join-Path $ErpFrontendRoot 'node_modules\.vite'
+    if (-not (Test-Path -LiteralPath $cacheDir)) {
+        return
+    }
+    $resolvedCache = (Resolve-Path -LiteralPath $cacheDir).Path
+    $resolvedFrontendRoot = (Resolve-Path -LiteralPath $ErpFrontendRoot).Path
+    if (-not $resolvedCache.StartsWith($resolvedFrontendRoot, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing to clear Vite cache outside ERP frontend root: $resolvedCache"
+    }
+    Write-Host "clearing ERP frontend Vite cache: $cacheDir"
+    Remove-Item -LiteralPath $cacheDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+function Test-ErpFrontendDevAppHealthy {
+    param([int]$Port)
+    try {
+        Invoke-WebRequest -Uri "http://127.0.0.1:$Port" -UseBasicParsing -TimeoutSec 3 | Out-Null
+    }
+    catch {
+        return $false
+    }
+
+    try {
+        Invoke-WebRequest -Uri "http://127.0.0.1:$Port/src/views/login.vue" -UseBasicParsing -TimeoutSec 5 | Out-Null
+    }
+    catch {
+        return $false
+    }
+
+    try {
+        $response = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/node_modules/.vite/deps/jsencrypt_bin_jsencrypt__min.js" -UseBasicParsing -TimeoutSec 5
+        return [int]$response.StatusCode -ge 200 -and [int]$response.StatusCode -lt 400
+    }
+    catch {
+        return $false
+    }
+}
+
+function Test-AgentFrontendDevAppHealthy {
+    param([int]$Port, [string]$BasePath)
+    $normalizedBasePath = $BasePath.Trim().TrimEnd('/')
+    $path = if ([string]::IsNullOrWhiteSpace($normalizedBasePath)) { '/chat' } else { "$normalizedBasePath/chat" }
+    try {
+        $response = Invoke-WebRequest -Uri "http://127.0.0.1:$Port$path" -UseBasicParsing -TimeoutSec 5
+        return [int]$response.StatusCode -ge 200 -and [int]$response.StatusCode -lt 400
+    }
+    catch {
+        return $false
     }
 }
 
@@ -278,109 +442,130 @@ function Wait-HttpAny {
     throw "$Name health check failed: $($Urls -join ', ')"
 }
 
-function Test-PortListening {
-    param([int]$Port)
-    $connection = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue |
-        Select-Object -First 1
-    return $null -ne $connection
+function Resolve-BootstrapPython {
+    $pythonCommand = Get-Command python -ErrorAction SilentlyContinue
+    if ($null -ne $pythonCommand -and (Test-Path $pythonCommand.Source)) {
+        return $pythonCommand.Source
+    }
+
+    $pyCommand = Get-Command py -ErrorAction SilentlyContinue
+    if ($null -ne $pyCommand) {
+        return $pyCommand.Source
+    }
+
+    throw 'Python not found. Install Python 3.10+ and make python available on PATH.'
 }
 
-function Get-AgentProjectSetting {
+function Resolve-UvInvocation {
+    $uvCommand = Get-Command uv -ErrorAction SilentlyContinue
+    if ($null -ne $uvCommand -and (Test-Path $uvCommand.Source)) {
+        return [pscustomobject]@{ FilePath = $uvCommand.Source; PrefixArgs = @() }
+    }
+
+    $python = Resolve-BootstrapPython
+    if (-not (Test-CommandSucceeded -FilePath $python -ArgumentList @('-m', 'uv', '--version') -WorkingDirectory $Root)) {
+        Write-Host 'uv module not found; running python -m pip install --upgrade uv...'
+        Invoke-CommandChecked `
+            -Name 'install-uv' `
+            -FilePath $python `
+            -ArgumentList @('-m', 'pip', 'install', '--upgrade', 'uv') `
+            -WorkingDirectory $Root
+    }
+
+    return [pscustomobject]@{ FilePath = $python; PrefixArgs = @('-m', 'uv') }
+}
+
+function Invoke-UvChecked {
     param(
         [string]$Name,
-        [string]$Default
+        [string[]]$ArgumentList,
+        [string]$WorkingDirectory
     )
-
-    foreach ($fileName in @('.env', '.env.example')) {
-        $path = Join-Path $CaiGouRoot $fileName
-        if (-not (Test-Path $path)) {
-            continue
-        }
-        $line = Get-Content -LiteralPath $path -ErrorAction SilentlyContinue |
-            Where-Object { $_ -match "^\s*$([regex]::Escape($Name))\s*=" } |
-            Select-Object -Last 1
-        if (-not $line) {
-            continue
-        }
-        $parts = $line -split '=', 2
-        if ($parts.Count -lt 2) {
-            continue
-        }
-        $value = $parts[1].Trim()
-        if (($value.StartsWith('"') -and $value.EndsWith('"')) -or ($value.StartsWith("'") -and $value.EndsWith("'"))) {
-            $value = $value.Substring(1, $value.Length - 2)
-        }
-        if (-not [string]::IsNullOrWhiteSpace($value)) {
-            return $value
-        }
-    }
-
-    return $Default
+    $uv = Resolve-UvInvocation
+    Invoke-CommandChecked `
+        -Name $Name `
+        -FilePath $uv.FilePath `
+        -ArgumentList @($uv.PrefixArgs + $ArgumentList) `
+        -WorkingDirectory $WorkingDirectory
 }
 
-function Get-AgentCondaEnvPythonPath {
-    param([string]$EnvName)
-
-    if ([string]::IsNullOrWhiteSpace($EnvName)) {
-        return $null
-    }
-
-    $roots = @()
-    if (-not [string]::IsNullOrWhiteSpace($env:CONDA_ENVS_PATH)) {
-        $roots += $env:CONDA_ENVS_PATH -split ';' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
-    }
-    $roots += @(
-        (Join-Path $env:USERPROFILE '.conda\envs'),
-        (Join-Path $env:USERPROFILE 'miniconda3\envs'),
-        (Join-Path $env:USERPROFILE 'anaconda3\envs'),
-        'C:\ProgramData\miniconda3\envs',
-        'C:\ProgramData\anaconda3\envs'
-    )
-
-    foreach ($root in ($roots | Select-Object -Unique)) {
-        $candidate = Join-Path $root "$EnvName\python.exe"
+function Resolve-NodeCommand {
+    foreach ($candidate in @('D:\Nodejs\node.exe', 'C:\Program Files\nodejs\node.exe')) {
         if (Test-Path $candidate) {
             return $candidate
         }
     }
-
-    return $null
+    $nodeCommand = Get-Command node -ErrorAction SilentlyContinue
+    if ($nodeCommand) {
+        return $nodeCommand.Source
+    }
+    return 'node.exe'
 }
 
-function Resolve-AgentBootstrapPython {
-    $pythonEnv = Get-AgentProjectSetting -Name 'PYTHON_ENV' -Default ''
-    if (-not [string]::IsNullOrWhiteSpace($pythonEnv)) {
-        foreach ($candidate in @(
-                (Join-Path $pythonEnv 'python.exe'),
-                (Join-Path $pythonEnv 'Scripts\python.exe')
-            )) {
-            if (Test-Path $candidate) {
-                Write-Host "using Agent PYTHON_ENV bootstrap: $candidate"
-                return $candidate
-            }
+function Resolve-NpmCommand {
+    foreach ($candidate in @('D:\Nodejs\npm.cmd', 'C:\Program Files\nodejs\npm.cmd')) {
+        if (Test-Path $candidate) {
+            return $candidate
         }
-        throw "Configured PYTHON_ENV does not contain python.exe: $pythonEnv"
+    }
+    $npmCommand = Get-Command npm.cmd -ErrorAction SilentlyContinue
+    if ($npmCommand) {
+        return $npmCommand.Source
+    }
+    return 'npm.cmd'
+}
+
+function Test-NodeDependency {
+    param([string]$WorkingDirectory, [string]$ModuleName)
+    $node = Resolve-NodeCommand
+    return Test-CommandSucceeded -FilePath $node -ArgumentList @('-e', "require.resolve('$ModuleName')") -WorkingDirectory $WorkingDirectory
+}
+
+function Ensure-NpmDependency {
+    param([string]$Name, [string]$WorkingDirectory, [string]$ModuleName)
+    if (Test-NodeDependency -WorkingDirectory $WorkingDirectory -ModuleName $ModuleName) {
+        return
     }
 
-    $condaEnv = Get-AgentProjectSetting -Name 'CONDA_ENV' -Default 'rljqlc'
-    $condaPython = Get-AgentCondaEnvPythonPath -EnvName $condaEnv
-    if (-not [string]::IsNullOrWhiteSpace($condaPython)) {
-        Write-Host "using Agent conda bootstrap ($condaEnv): $condaPython"
-        return $condaPython
+    Write-Host "$Name dependencies missing; running npm install..."
+    $npm = Resolve-NpmCommand
+    $npmCache = Join-Path $WorkingDirectory '.npm-cache'
+    New-Item -ItemType Directory -Force -Path $npmCache | Out-Null
+    Invoke-CommandChecked `
+        -Name "$Name-npm-install" `
+        -FilePath $npm `
+        -ArgumentList @('install', '--cache', $npmCache) `
+        -WorkingDirectory $WorkingDirectory
+}
+
+function Ensure-ErpPython {
+    $python = Join-Path $ErpBackendRoot '.venv\Scripts\python.exe'
+    if (Test-Path $python) {
+        return $python
     }
 
-    $pythonCommand = Get-Command python -ErrorAction SilentlyContinue
-    if ($null -ne $pythonCommand -and (Test-Path $pythonCommand.Source)) {
-        Write-Host "using Agent PATH bootstrap: $($pythonCommand.Source)"
-        return $pythonCommand.Source
+    Write-Host 'ERP backend .venv not found; creating it with uv...'
+    Invoke-UvChecked -Name 'erp-uv-venv' -ArgumentList @('venv', '.venv') -WorkingDirectory $ErpBackendRoot
+    Invoke-UvChecked -Name 'erp-uv-install' -ArgumentList @('pip', 'install', '--python', $python, '-r', 'requirements.txt') -WorkingDirectory $ErpBackendRoot
+
+    if (-not (Test-Path $python)) {
+        throw "ERP backend .venv was not created: $python"
+    }
+    return $python
+}
+
+function Ensure-AgentPython {
+    $python = Join-Path $CaiGouRoot '.venv\Scripts\python.exe'
+    if (Test-Path $python) {
+        return $python
     }
 
-    throw @"
-Agent Python not found. Configure one of:
-  1. CONDA_ENV=rljqlc in $($CaiGouRoot)\.env
-  2. PYTHON_ENV=C:\path\to\conda\envs\rljqlc in .env
-  3. Add python to PATH
-"@
+    Write-Host 'Agent .venv not found; running uv sync --frozen...'
+    Invoke-UvChecked -Name 'agent-uv-sync' -ArgumentList @('sync', '--frozen') -WorkingDirectory $CaiGouRoot
+    if (-not (Test-Path $python)) {
+        throw "Agent .venv was not created: $python"
+    }
+    return $python
 }
 
 function Ensure-AgentEnvFile {
@@ -391,137 +576,42 @@ function Ensure-AgentEnvFile {
             throw "Agent .env.example not found: $example"
         }
         Copy-Item -LiteralPath $example -Destination $envFile
-        Write-Host "created Agent .env from .env.example"
-    }
-
-    $content = Get-Content -LiteralPath $envFile -Raw
-    $updated = $content.
-        Replace(
-            'postgresql+asyncpg://platform1:platform1@localhost:19432/platform1',
-            'postgresql+asyncpg://agent:agent@localhost:19432/agent'
-        ).
-        Replace(
-            'postgresql+asyncpg://platform1_auth:platform1_auth@localhost:19433/platform1_auth',
-            'postgresql+asyncpg://agent_auth:agent_auth@localhost:19433/agent_auth'
-        )
-    if ($updated -ne $content) {
-        Set-Content -LiteralPath $envFile -Value $updated -Encoding UTF8
-        Write-Host 'updated Agent .env legacy database URLs'
+        Write-Host 'created Agent .env from .env.example'
     }
 }
 
-function Ensure-AgentPython {
-    $python = Join-Path $CaiGouRoot '.venv\Scripts\python.exe'
-    if (Test-Path $python) {
-        return $python
-    }
-
-    $bootstrapPython = Resolve-AgentBootstrapPython
-    if (-not (Test-CommandSucceeded -FilePath $bootstrapPython -ArgumentList @('-m', 'uv', '--version') -WorkingDirectory $CaiGouRoot)) {
-        Write-Host 'Python uv module not found; running python -m pip install --upgrade uv...'
-        Invoke-CommandChecked `
-            -Name 'agent-install-uv' `
-            -FilePath $bootstrapPython `
-            -ArgumentList @('-m', 'pip', 'install', '--upgrade', 'uv') `
-            -WorkingDirectory $CaiGouRoot
-    }
-    Write-Host 'Agent .venv not found; running python -m uv sync --frozen...'
-    Invoke-CommandChecked `
-        -Name 'agent-uv-sync' `
-        -FilePath $bootstrapPython `
-        -ArgumentList @('-m', 'uv', 'sync', '--frozen') `
-        -WorkingDirectory $CaiGouRoot
-    if (-not (Test-Path $python)) {
-        throw "Agent .venv was not created: $python"
-    }
-    return $python
-}
-
-function Resolve-NodeCommand {
-    $candidates = @(
-        'D:\Nodejs\node.exe',
-        'C:\Program Files\nodejs\node.exe'
-    )
-    foreach ($candidate in $candidates) {
-        if (Test-Path $candidate) {
-            return $candidate
-        }
-    }
-    return 'node.exe'
-}
-
-function Test-AgentFrontendDepsReady {
-    param(
-        [string]$FrontendDir,
-        [string]$NextBin
-    )
-    if (-not (Test-Path $NextBin)) {
-        return $false
-    }
-    $node = Resolve-NodeCommand
-    $script = "for (const m of ['next/dist/bin/next','react','react-dom','@swc/helpers/_/_interop_require_default']) require.resolve(m);"
-    return Test-CommandSucceeded -FilePath $node -ArgumentList @('-e', $script) -WorkingDirectory $FrontendDir
-}
-
-function Ensure-AgentFrontendDeps {
-    $frontendDir = Join-Path $CaiGouRoot 'frontend'
-    $nextBin = Join-Path $frontendDir 'node_modules\next\dist\bin\next'
-    if (Test-AgentFrontendDepsReady -FrontendDir $frontendDir -NextBin $nextBin) {
-        return $nextBin
-    }
-
-    Write-Host 'Agent frontend dependencies missing or incomplete; running npm install...'
-    $npm = if (Test-Path 'D:\Nodejs\npm.cmd') { 'D:\Nodejs\npm.cmd' } else { 'npm.cmd' }
-    $npmCache = Join-Path $frontendDir '.npm-cache'
-    New-Item -ItemType Directory -Force -Path $npmCache | Out-Null
-    $installArgs = @('install', '--cache', $npmCache)
-    Invoke-CommandChecked `
-        -Name 'agent-npm-install' `
-        -FilePath $npm `
-        -ArgumentList $installArgs `
-        -WorkingDirectory $frontendDir
-
-    if (-not (Test-AgentFrontendDepsReady -FrontendDir $frontendDir -NextBin $nextBin)) {
-        $nodeModules = Join-Path $frontendDir 'node_modules'
-        if (Test-Path $nodeModules) {
-            Write-Host 'Agent frontend node_modules is inconsistent; rebuilding it...'
-            Remove-Item -LiteralPath $nodeModules -Recurse -Force
-        }
-        Invoke-CommandChecked `
-            -Name 'agent-npm-reinstall' `
-            -FilePath $npm `
-            -ArgumentList $installArgs `
-            -WorkingDirectory $frontendDir
-    }
-
-    if (-not (Test-AgentFrontendDepsReady -FrontendDir $frontendDir -NextBin $nextBin)) {
-        throw "Agent frontend dependencies are still incomplete after npm install: $frontendDir"
-    }
-    return $nextBin
-}
-
-function Start-CaiGouInfra {
-    $compose = Join-Path $CaiGouRoot 'docker-compose.yml'
-    if (-not (Test-Path $compose)) {
-        throw "Agent docker-compose.yml not found: $compose"
+function Invoke-DockerCompose {
+    param([string]$Name, [string[]]$Arguments)
+    $composeEnv = @{
+        COMPOSE_PROJECT_NAME = $DevComposeProject
+        ERP_DEV_POSTGRES_PORT = [string]$DevPostgresPort
+        ERP_DEV_REDIS_PORT = [string]$DevRedisPort
     }
     Invoke-CommandChecked `
-        -Name 'agent-compose-infra' `
+        -Name $Name `
         -FilePath 'docker' `
-        -ArgumentList @('compose', '--project-name', $CaiGouComposeProject, '-f', $compose, 'up', '-d', 'db', 'auth_db', 'redis') `
-        -WorkingDirectory $CaiGouRoot
+        -ArgumentList (@('compose', '--project-name', $DevComposeProject, '-f', $ComposeFile) + $Arguments) `
+        -WorkingDirectory $Root `
+        -Environment $composeEnv
 }
 
-function Stop-CaiGouAppContainers {
-    $compose = Join-Path $CaiGouRoot 'docker-compose.yml'
-    if (-not (Test-Path $compose)) {
+function Start-DevInfra {
+    if (-not (Test-Path $ComposeFile)) {
+        throw "docker-compose.dev.yml not found: $ComposeFile"
+    }
+
+    if ($UseSharedDevInfra) {
+        Write-Host "Step 1/5 using shared Docker PostgreSQL and Redis: $DevInfraConnectHost"
+        Wait-TcpPort -Name 'Shared PostgreSQL' -HostName $DevInfraConnectHost -Port $DevPostgresPort -TimeoutSec 60
+        Wait-TcpPort -Name 'Shared Redis' -HostName $DevInfraConnectHost -Port $DevRedisPort -TimeoutSec 60
         return
     }
-    Invoke-CommandChecked `
-        -Name 'agent-compose-stop-app' `
-        -FilePath 'docker' `
-        -ArgumentList @('compose', '--project-name', $CaiGouComposeProject, '-f', $compose, 'stop', 'backend', 'frontend') `
-        -WorkingDirectory $CaiGouRoot
+
+    Write-Host 'Step 1/5 starting Docker PostgreSQL and Redis...'
+    Invoke-DockerCompose -Name 'dev-compose-up' -Arguments @('up', '-d', 'postgres', 'redis')
+    Invoke-DockerCompose -Name 'dev-compose-ensure-db' -Arguments @('exec', '-T', 'postgres', 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-f', '/docker-entrypoint-initdb.d/01-create-dev-databases.sql')
+    Wait-TcpPort -Name 'Dev PostgreSQL' -HostName $DevInfraConnectHost -Port $DevPostgresPort -TimeoutSec 60
+    Wait-TcpPort -Name 'Dev Redis' -HostName $DevInfraConnectHost -Port $DevRedisPort -TimeoutSec 60
 }
 
 function Copy-Hashtable {
@@ -533,6 +623,23 @@ function Copy-Hashtable {
     return $target
 }
 
+function Stop-AgentAppContainers {
+    if ($UseSharedDevInfra) {
+        Write-Host 'Skipping legacy Agent app container stop because shared dev infra mode does not require local Docker.'
+        return
+    }
+
+    $compose = Join-Path $CaiGouRoot 'docker-compose.yml'
+    if (-not (Test-Path $compose)) {
+        return
+    }
+    Invoke-CommandChecked `
+        -Name 'agent-compose-stop-app' `
+        -FilePath 'docker' `
+        -ArgumentList @('compose', '--project-name', $CaiGouComposeProject, '-f', $compose, 'stop', 'backend', 'frontend') `
+        -WorkingDirectory $CaiGouRoot
+}
+
 function Invoke-AgentDatabaseMigrations {
     param([string]$Python)
     Write-Host 'Agent applying database migrations...'
@@ -540,77 +647,136 @@ function Invoke-AgentDatabaseMigrations {
         -Name 'agent-alembic-upgrade' `
         -FilePath $Python `
         -ArgumentList @('-m', 'alembic', 'upgrade', 'head') `
-        -WorkingDirectory $CaiGouRoot
+        -WorkingDirectory $CaiGouRoot `
+        -Environment $caiGouEnv
 }
 
-function Start-CaiGouApp {
-    if ($SkipCaiGouApp) {
+function Start-AgentApp {
+    if ($SkipAgentApp) {
         Write-Host 'Agent app startup skipped.'
         return
     }
 
+    Write-Host 'Step 2/5 starting Agent backend and frontend...'
     Ensure-AgentEnvFile
-    Stop-CaiGouAppContainers
+    Stop-AgentAppContainers
 
     $python = Ensure-AgentPython
-    $backendEnv = Copy-Hashtable -Source $caiGouEnv
-    $backendEnv['AGENT_BACKEND_PORT'] = [string]$CaiGouBackendPort
-    $backendEnv['AGENT_FRONTEND_PORT'] = [string]$CaiGouFrontendPort
-    foreach ($key in $backendEnv.Keys) {
-        [Environment]::SetEnvironmentVariable($key, [string]$backendEnv[$key], 'Process')
-    }
-
     Invoke-AgentDatabaseMigrations -Python $python
 
+    Assert-AppPortAvailableOrManaged -Name 'Agent backend' -Port $CaiGouBackendPort
     if (-not (Test-PortListening -Port $CaiGouBackendPort)) {
+        $agentBackendArgs = @('-m', 'uvicorn', 'backend.app.main:app', '--host', '0.0.0.0', '--port', [string]$CaiGouBackendPort)
+        if (-not $NoAgentReload) {
+            $agentBackendArgs += @('--reload', '--reload-dir', 'backend')
+        }
         Start-HiddenProcess `
             -Name 'agent-backend' `
             -FilePath $python `
-            -ArgumentList @('-m', 'uvicorn', 'backend.app.main:app', '--host', '0.0.0.0', '--port', [string]$CaiGouBackendPort) `
+            -ArgumentList $agentBackendArgs `
             -WorkingDirectory $CaiGouRoot `
-            -Environment $backendEnv
+            -Environment $caiGouEnv
     }
-    else {
-        Write-Host "Agent backend already listening: 127.0.0.1:$CaiGouBackendPort"
-    }
-
     Wait-Http -Name 'Agent backend' -Url "$ProcurementAiBaseUrl/health" -TimeoutSec 60
 
-    $nextBin = Ensure-AgentFrontendDeps
+    $agentFrontendRoot = Join-Path $CaiGouRoot 'frontend'
+    Ensure-NpmDependency -Name 'agent-frontend' -WorkingDirectory $agentFrontendRoot -ModuleName 'next/dist/bin/next'
     $node = Resolve-NodeCommand
+    $nextBin = Join-Path $agentFrontendRoot 'node_modules\next\dist\bin\next'
     $frontendEnv = Copy-Hashtable -Source $caiGouEnv
     $frontendEnv['NEXT_PUBLIC_BASE_PATH'] = $AgentWebBasePath
     $frontendEnv['NEXT_PUBLIC_API_PORT'] = [string]$CaiGouBackendPort
     $frontendEnv['AGENT_BACKEND_BASE_URL'] = $ProcurementAiBaseUrl
     $frontendEnv['PROCUREMENT_AI_BASE_URL'] = $ProcurementAiBaseUrl
+    $frontendEnv['NEXT_PUBLIC_ERP_ENTRY_URL'] = "http://127.0.0.1:$ErpFrontendPort"
+    $frontendEnv['NEXT_PUBLIC_AGENT_STANDALONE_AUTH'] = $(if ($env:NEXT_PUBLIC_AGENT_STANDALONE_AUTH) { $env:NEXT_PUBLIC_AGENT_STANDALONE_AUTH } else { 'false' })
     $frontendEnv['LAN_HOST'] = $ResolvedLanHost
     $frontendEnv['NEXT_ALLOWED_DEV_ORIGINS'] = (@('localhost', '127.0.0.1', $ResolvedLanHost) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) -join ','
 
+    Assert-AppPortAvailableOrManaged -Name 'Agent frontend' -Port $CaiGouFrontendPort
+    if ((Test-PortListening -Port $CaiGouFrontendPort) -and -not (Test-AgentFrontendDevAppHealthy -Port $CaiGouFrontendPort -BasePath $AgentWebBasePath)) {
+        Write-Host "Agent frontend is listening but not serving $AgentWebBasePath; restarting with NEXT_PUBLIC_BASE_PATH..."
+        Stop-RepoProcessesListeningOnPort -Port $CaiGouFrontendPort -Name 'Agent frontend'
+        Start-Sleep -Seconds 1
+    }
     if (-not (Test-PortListening -Port $CaiGouFrontendPort)) {
         Start-HiddenProcess `
             -Name 'agent-frontend' `
             -FilePath $node `
             -ArgumentList @($nextBin, 'dev', '--hostname', '0.0.0.0', '--port', [string]$CaiGouFrontendPort) `
-            -WorkingDirectory (Join-Path $CaiGouRoot 'frontend') `
+            -WorkingDirectory $agentFrontendRoot `
             -Environment $frontendEnv
-    }
-    else {
-        Write-Host "Agent frontend already listening: 127.0.0.1:$CaiGouFrontendPort"
     }
 
     Wait-HttpAny `
         -Name 'Agent frontend' `
         -Urls @(
-            "http://127.0.0.1:$CaiGouFrontendPort$AgentWebBasePath/chat",
-            "http://127.0.0.1:$CaiGouFrontendPort/chat"
+            "http://127.0.0.1:$CaiGouFrontendPort$AgentWebBasePath/chat"
         ) `
         -TimeoutSec 90
 }
 
+function Start-ErpBackend {
+    Write-Host 'Step 3/5 starting ERP backend with uv-managed .venv...'
+    $python = Ensure-ErpPython
+    Assert-AppPortAvailableOrManaged -Name 'ERP backend' -Port $ErpBackendPort
+    if (-not (Test-PortListening -Port $ErpBackendPort)) {
+        Start-HiddenProcess `
+            -Name 'erp-backend' `
+            -FilePath $python `
+            -ArgumentList @('app.py', '--env=dev') `
+            -WorkingDirectory $ErpBackendRoot `
+            -Environment $erpEnv
+    }
+    Wait-TcpPort -Name 'ERP backend' -HostName '127.0.0.1' -Port $ErpBackendPort -TimeoutSec 90
+}
+
+function Start-ErpFrontend {
+    Write-Host 'Step 4/5 starting ERP frontend...'
+    Ensure-NpmDependency -Name 'erp-frontend' -WorkingDirectory $ErpFrontendRoot -ModuleName 'vite'
+    $npm = Resolve-NpmCommand
+    Assert-AppPortAvailableOrManaged -Name 'ERP frontend' -Port $ErpFrontendPort
+    if ((Test-PortListening -Port $ErpFrontendPort) -and -not (Test-ErpFrontendDevAppHealthy -Port $ErpFrontendPort)) {
+        Write-Host 'ERP frontend is listening but Vite optimized deps are unhealthy; restarting after cache cleanup...'
+        Stop-RepoProcessesListeningOnPort -Port $ErpFrontendPort -Name 'ERP frontend'
+        Start-Sleep -Seconds 1
+        Clear-ErpFrontendViteCache
+    }
+    if (-not (Test-PortListening -Port $ErpFrontendPort)) {
+        Clear-ErpFrontendViteCache
+        Start-HiddenProcess `
+            -Name 'erp-frontend' `
+            -FilePath $npm `
+            -ArgumentList @('run', 'dev', '--', '--host', '0.0.0.0', '--port', [string]$ErpFrontendPort) `
+            -WorkingDirectory $ErpFrontendRoot `
+            -Environment $erpFrontendEnv
+    }
+    Wait-Http -Name 'ERP frontend' -Url "http://127.0.0.1:$ErpFrontendPort" -TimeoutSec 90
+    if (-not (Test-ErpFrontendDevAppHealthy -Port $ErpFrontendPort)) {
+        throw 'ERP frontend HTTP is reachable, but Vite optimized dependencies are still unhealthy.'
+    }
+}
+
+$ResolvedLanHost = Resolve-LanHost -ConfiguredHost $LanHost
+$AgentWebBasePath = '/ai/agent'
+$ProcurementAiBaseUrl = "http://127.0.0.1:$CaiGouBackendPort"
+$ProcurementAiBrowserBaseUrl = "http://$ResolvedLanHost`:$CaiGouBackendPort"
+$ProcurementAiWebUpstreamUrl = "http://127.0.0.1:$CaiGouFrontendPort"
+$ProcurementAiWebLanUrl = "http://$ResolvedLanHost`:$CaiGouFrontendPort"
+$ProcurementAiWebUrl = $AgentWebBasePath
+
 $state = [pscustomobject]@{
     agentRoot = $CaiGouRoot
     caiGouRoot = $CaiGouRoot
-    caiGouComposeProject = $CaiGouComposeProject
+    devComposeProject = $DevComposeProject
+    useSharedDevInfra = [bool]$UseSharedDevInfra
+    devInfraHost = $DevInfraConnectHost
+    devPostgresPort = $DevPostgresPort
+    devRedisPort = $DevRedisPort
+    erpBackendPort = $ErpBackendPort
+    erpFrontendPort = $ErpFrontendPort
+    caiGouBackendPort = $CaiGouBackendPort
+    caiGouFrontendPort = $CaiGouFrontendPort
     procurementAiBaseUrl = $ProcurementAiBaseUrl
     procurementAiBrowserBaseUrl = $ProcurementAiBrowserBaseUrl
     procurementAiWebUrl = $ProcurementAiWebUrl
@@ -622,6 +788,7 @@ $state = [pscustomobject]@{
 $state | ConvertTo-Json | Set-Content -Path (Join-Path $RuntimeDir 'compose_state.json') -Encoding UTF8
 
 $caiGouEnv = @{
+    ENV = 'dev'
     ADMIN_TOKEN = $ProcurementAiAdminToken
     PROCUREMENT_TOKEN = $ProcurementAiAdminToken
     PROCUREMENT_BASE_URL = $ErpBackendBaseUrl
@@ -630,11 +797,40 @@ $caiGouEnv = @{
     PROCUREMENT_CALLBACK_EXCEPTION_PATH = '/api/agent/procurement/exceptions'
     PROCUREMENT_CALLBACK_FOLLOWUP_PATH = '/api/agent/procurement/followups'
     PROCUREMENT_DEFAULT_ACCEPTANCE_TIMEOUT_MINUTES = '30'
+    SCHEDULING_BASE_URL = $ErpBackendBaseUrl
     PROCUREMENT_AI_ADMIN_TOKEN = $ProcurementAiAdminToken
     PROCUREMENT_AGENT_CALLBACK_TOKEN = $ProcurementAiAdminToken
+    DATABASE_URL = "postgresql+asyncpg://agent:agent@$DevInfraConnectHost`:$DevPostgresPort/agent"
+    AUTH_DATABASE_URL = "postgresql+asyncpg://agent_auth:agent_auth@$DevInfraConnectHost`:$DevPostgresPort/agent_auth"
+    REDIS_URL = "redis://$DevInfraConnectHost`:$DevRedisPort/0"
+    DB_HOST = $DevInfraConnectHost
+    DB_PORT = [string]$DevPostgresPort
+    DB_USERNAME = 'postgres'
+    DB_PASSWORD = 'postgres'
+    DB_DATABASE = 'erp'
 }
 
 $erpEnv = @{
+    APP_ENV = 'dev'
+    APP_PORT = [string]$ErpBackendPort
+    APP_RELOAD = $(if ($NoErpReload) { 'false' } else { 'true' })
+    DB_TYPE = 'postgresql'
+    DB_HOST = $DevInfraConnectHost
+    DB_PORT = [string]$DevPostgresPort
+    DB_USERNAME = 'postgres'
+    DB_PASSWORD = 'postgres'
+    DB_DATABASE = 'erp'
+    DB_POOL_SIZE = '10'
+    DB_MAX_OVERFLOW = '5'
+    REDIS_HOST = $DevInfraConnectHost
+    REDIS_PORT = [string]$DevRedisPort
+    REDIS_DATABASE = '2'
+    COST_DB_ENABLED = 'false'
+    OUTSOURCE_DB_ENABLED = 'false'
+    WORK_ORDER_BRIDGE_ENABLED = $(if ($env:WORK_ORDER_BRIDGE_ENABLED) { $env:WORK_ORDER_BRIDGE_ENABLED } else { 'false' })
+    SCHEDULING_EXTERNAL_PROXY_ENABLED = $(if ($env:SCHEDULING_EXTERNAL_PROXY_ENABLED) { $env:SCHEDULING_EXTERNAL_PROXY_ENABLED } else { 'false' })
+    SCHEDULING_EXTERNAL_BASE_URL = $(if ($env:SCHEDULING_EXTERNAL_BASE_URL) { $env:SCHEDULING_EXTERNAL_BASE_URL } else { '' })
+    SCHEDULING_EXTERNAL_API_TOKEN = $(if ($env:SCHEDULING_EXTERNAL_API_TOKEN) { $env:SCHEDULING_EXTERNAL_API_TOKEN } else { '' })
     PROCUREMENT_AI_BASE_URL = $ProcurementAiBaseUrl
     PROCUREMENT_AI_WEB_URL = $ProcurementAiWebUpstreamUrl
     PROCUREMENT_AI_WEB_BASE_PATH = $AgentWebBasePath
@@ -646,37 +842,30 @@ $erpEnv = @{
 $erpFrontendEnv = @{
     VITE_AGENT_WEB_URL = $ProcurementAiWebUrl
     VITE_CAIGOU_WEB_URL = $ProcurementAiWebUrl
+    VITE_ERP_BACKEND_URL = "http://127.0.0.1:$ErpBackendPort"
 }
 
-if (-not (Test-PortListening -Port 6379)) {
-    Start-BatScript -Name 'management-redis' -ScriptPath (Join-Path $Root '0.redis_start.bat')
-}
-else {
-    Write-Host 'management Redis already listening: 127.0.0.1:6379'
-}
-Start-CaiGouInfra
-Wait-TcpPort -Name 'Agent Postgres' -HostName '127.0.0.1' -Port 19432 -TimeoutSec 60
-Wait-TcpPort -Name 'Agent auth Postgres' -HostName '127.0.0.1' -Port 19433 -TimeoutSec 60
-Wait-TcpPort -Name 'Agent Redis' -HostName '127.0.0.1' -Port 19379 -TimeoutSec 60
-Start-CaiGouApp
-if (-not (Test-PortListening -Port 9099)) {
-    Start-BatScript -Name 'management-backend' -ScriptPath (Join-Path $Root '1.backend_start.bat') -Environment $erpEnv
-}
-else {
-    Write-Host 'management-system backend already listening: 127.0.0.1:9099'
-}
-Wait-TcpPort -Name 'management-system backend' -HostName '127.0.0.1' -Port 9099 -TimeoutSec 90
-if (-not (Test-PortListening -Port 80)) {
-    Start-BatScript -Name 'management-frontend' -ScriptPath (Join-Path $Root '2.frontend_start.bat') -Environment $erpFrontendEnv
-}
-else {
-    Write-Host 'management-system frontend already listening: 127.0.0.1:80'
-}
-Wait-TcpPort -Name 'management-system frontend' -HostName '127.0.0.1' -Port 80 -TimeoutSec 90
+Start-DevInfra
+Start-AgentApp
+Start-ErpBackend
+Start-ErpFrontend
+
+Write-Host 'Step 5/5 runtime summary...'
+& (Join-Path $Root 'scripts\check_runtime.ps1') `
+    -Ports $(if ($UseSharedDevInfra) { @($ErpFrontendPort, $ErpBackendPort, $CaiGouBackendPort, $CaiGouFrontendPort) } else { @($ErpFrontendPort, $ErpBackendPort, $CaiGouBackendPort, $CaiGouFrontendPort, $DevPostgresPort, $DevRedisPort) }) `
+    -ErpFrontendPort $ErpFrontendPort `
+    -ErpBackendPort $ErpBackendPort `
+    -AgentBackendPort $CaiGouBackendPort `
+    -AgentFrontendPort $CaiGouFrontendPort `
+    -ComposeProject $DevComposeProject `
+    -ComposeFile $ComposeFile `
+    -SkipCompose:$UseSharedDevInfra
 
 Write-Host ''
 Write-Host 'All managed services started.'
-Write-Host 'management-system: http://127.0.0.1 or LAN address'
-Write-Host "Agent frontend: http://$ResolvedLanHost$AgentWebBasePath"
+Write-Host "ERP frontend: http://127.0.0.1:$ErpFrontendPort"
+Write-Host "ERP frontend LAN: http://$ResolvedLanHost`:$ErpFrontendPort"
+Write-Host "ERP backend: http://127.0.0.1:$ErpBackendPort"
+Write-Host "Agent frontend via ERP proxy: http://127.0.0.1:$ErpFrontendPort$AgentWebBasePath"
 Write-Host "Agent frontend direct: $ProcurementAiWebLanUrl"
 Write-Host "Agent backend LAN: $ProcurementAiBrowserBaseUrl"

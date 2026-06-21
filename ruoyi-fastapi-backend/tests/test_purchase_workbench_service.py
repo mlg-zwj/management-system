@@ -18,8 +18,21 @@ class _TestBase(DeclarativeBase):
     pass
 
 
+class _FakeAsyncEngine:
+    class _BeginContext:
+        async def __aenter__(self):
+            return SimpleNamespace(execute=AsyncMock())
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    def begin(self):
+        return self._BeginContext()
+
+
 config_database_stub = types.ModuleType('config.database')
 config_database_stub.Base = _TestBase
+config_database_stub.async_engine = _FakeAsyncEngine()
 sys.modules['config.database'] = config_database_stub
 
 common_util_stub = types.ModuleType('utils.common_util')
@@ -63,6 +76,8 @@ pydantic_validation_stub.Xss = _passthrough_validator
 sys.modules['pydantic_validation_decorator'] = pydantic_validation_stub
 
 from module_admin.service.purchase_workbench_service import PurchaseWorkbenchService
+from module_admin.service.purchase_workbench_summary_service import PurchaseWorkbenchSummaryService
+from module_admin.service.purchase_workbench_overview_snapshot_service import PurchaseWorkbenchOverviewSnapshotService
 from module_admin.service.purchase_group_supplier_candidate_service import PurchaseGroupSupplierCandidateService
 
 
@@ -109,6 +124,311 @@ class _CaptureScalarExecuteDb:
 
 
 class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_split_pricing_logic_is_owned_by_pricing_service(self):
+        workbench_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_service.py'
+        ).read_text(encoding='utf-8')
+        pricing_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_split_pricing_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('PurchaseSplitPricingService._enrich_rows_with_split_pricing', workbench_service)
+        for marker in [
+            'class PurchaseSplitPricingService:',
+            'async def _load_active_steel_price_rows',
+            'async def _load_active_hardware_price_rows',
+            'def _calculate_split_total_price',
+            'async def _enrich_rows_with_split_pricing',
+        ]:
+            self.assertIn(marker, pricing_service)
+
+        for marker in [
+            "final_price_source or f\"hardware_price:{getattr(matched_price, 'id', '')}\"",
+            "final_price_source or ('steel_weight_price+steel_long_fee' if long_fee_price else 'steel_weight_price')",
+            'select(ProcureSteelLongFeeRule)',
+        ]:
+            self.assertNotIn(marker, workbench_service)
+            self.assertIn(marker, pricing_service)
+
+    def test_split_grouping_logic_is_owned_by_grouping_service(self):
+        workbench_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_service.py'
+        ).read_text(encoding='utf-8')
+        grouping_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_split_grouping_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('PurchaseSplitGroupingService._build_workbench_split_groups', workbench_service)
+        for marker in [
+            'class PurchaseSplitGroupingService:',
+            'def _build_group_key',
+            'def _build_split_candidates_from_workbench_rows',
+            'def _build_workbench_split_groups',
+        ]:
+            self.assertIn(marker, grouping_service)
+
+        for marker in [
+            "base_key = f'pc:{normalized_biz_type}:{normalized_category}:{normalized_mold}:{receive_mode}'",
+            "abnormal_reason = 'hardware_price_missing'",
+            "group['detail_count'] += 1",
+        ]:
+            self.assertNotIn(marker, workbench_service)
+            self.assertIn(marker, grouping_service)
+
+    def test_split_auto_route_logic_is_owned_by_auto_route_service(self):
+        workbench_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_service.py'
+        ).read_text(encoding='utf-8')
+        auto_route_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_split_auto_route_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('PurchaseSplitAutoRouteService._auto_route_confirmed_split_groups', workbench_service)
+        for marker in [
+            'class PurchaseSplitAutoRouteService:',
+            'def _load_action_service',
+            'async def _auto_route_confirmed_split_groups',
+            "payload['createOrder'] = True",
+        ]:
+            self.assertIn(marker, auto_route_service)
+
+        for marker in [
+            'from module_admin.service.procurement_agent_action_service import ProcurementAgentActionService',
+            "message='已有价格，已自动生成采购订单并派发供应商接单'",
+            "payload['autoAwardPriced'] = True",
+        ]:
+            self.assertNotIn(marker, workbench_service)
+            self.assertIn(marker, auto_route_service)
+
+    def test_split_workbench_logic_is_owned_by_split_workbench_service(self):
+        workbench_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_service.py'
+        ).read_text(encoding='utf-8')
+        split_workbench_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_split_workbench_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSplitWorkbenchService.get_split_workbench_detail_services',
+            'PurchaseSplitWorkbenchService.list_split_workbench_rows_services',
+            'PurchaseSplitWorkbenchService._load_request_detail_rows',
+            'PurchaseSplitWorkbenchService._decorate_rule_match_snapshots',
+            'PurchaseSplitWorkbenchService._build_split_workbench_row',
+        ]:
+            self.assertIn(marker, workbench_service)
+
+        for marker in [
+            'class PurchaseSplitWorkbenchService:',
+            'async def _load_request_detail_rows',
+            'async def _decorate_rule_match_snapshots',
+            'def _build_workbench_pending_detail',
+            'def _build_split_workbench_row',
+            'async def get_split_workbench_detail_services',
+            'async def list_split_workbench_rows_services',
+        ]:
+            self.assertIn(marker, split_workbench_service)
+
+        for marker in [
+            "PurchaseRequestDetail.material_mark.label('material_mark')",
+            'dao.list_rules(',
+            'PurchaseWorkbenchSplitDetailModel(',
+            'PurchaseWorkbenchSplitRowModel(',
+            'selected_matches = specific_matches if specific_matches else fallback_matches',
+        ]:
+            self.assertNotIn(marker, workbench_service)
+            self.assertIn(marker, split_workbench_service)
+
+    def test_split_workbench_submit_logic_is_owned_by_submit_service(self):
+        workbench_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_service.py'
+        ).read_text(encoding='utf-8')
+        submit_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_split_workbench_submit_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseSplitWorkbenchSubmitService._persist_group_supplier_candidates',
+            'PurchaseSplitWorkbenchSubmitService._apply_group_assignments',
+            'PurchaseSplitWorkbenchSubmitService.confirm_split_workbench_services',
+        ]:
+            self.assertIn(marker, workbench_service)
+
+        for marker in [
+            'class PurchaseSplitWorkbenchSubmitService:',
+            'async def _persist_group_supplier_candidates',
+            'def _apply_group_assignments',
+            'def _validate_split_groups_have_receive_sites',
+            'async def confirm_split_workbench_services',
+        ]:
+            self.assertIn(marker, submit_service)
+
+        for marker in [
+            'supplier_candidate_dao.delete_group_candidates_by_split_group_id',
+            'group_supplier_candidate_service.build_payloads(',
+            'split_group_dao.create_group(',
+            'PurchaseDecisionSubmitGroupModel(',
+            'await db.commit()',
+            '五金有价格和无价格明细不能合并到同一拆单组',
+        ]:
+            self.assertNotIn(marker, workbench_service)
+            self.assertIn(marker, submit_service)
+
+    def test_workbench_summary_logic_is_owned_by_summary_service(self):
+        workbench_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_service.py'
+        ).read_text(encoding='utf-8')
+        summary_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_summary_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('PurchaseWorkbenchSummaryService.get_summary_services', workbench_service)
+        for marker in [
+            'class PurchaseWorkbenchSummaryService:',
+            'async def _load_arrival_rows',
+            'async def _load_supplement_request_rows',
+            'async def get_summary_services',
+            'PurchaseWorkbenchMetricModel(',
+        ]:
+            self.assertIn(marker, summary_service)
+
+        for marker in [
+            'DesignChange.id.label',
+            'PurchaseRequest.request_type.in_(cls.SUPPLEMENT_REQUEST_TYPES)',
+            'PurchaseWorkbenchMetricModel(',
+        ]:
+            self.assertNotIn(marker, workbench_service)
+            self.assertIn(marker, summary_service)
+
+    async def test_get_summary_services_delegates_to_summary_service_with_facade(self):
+        db = SimpleNamespace()
+        expected = SimpleNamespace(summary='delegated')
+
+        with patch.object(
+            PurchaseWorkbenchSummaryService,
+            'get_summary_services',
+            AsyncMock(return_value=expected),
+        ) as get_summary:
+            result = await PurchaseWorkbenchService.get_summary_services(db)
+
+        self.assertIs(result, expected)
+        get_summary.assert_awaited_once_with(db, workbench_service=PurchaseWorkbenchService)
+
+    def test_workbench_overview_logic_is_owned_by_overview_service(self):
+        workbench_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_service.py'
+        ).read_text(encoding='utf-8')
+        overview_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_overview_service.py'
+        ).read_text(encoding='utf-8')
+        display_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_overview_display_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseWorkbenchOverviewService.list_mold_overview_rows_services',
+            'PurchaseWorkbenchOverviewService.get_mold_node_history_services',
+            'PurchaseWorkbenchOverviewService._build_request_node',
+        ]:
+            self.assertIn(marker, workbench_service)
+
+        for marker in [
+            'class PurchaseWorkbenchOverviewService:',
+            'def _build_request_node',
+            'def _build_delivery_node',
+            'async def list_mold_overview_rows_services',
+            'async def get_mold_node_history_services',
+            "path='/purchase/arrival-confirm'",
+            "path='/purchase/supplierDeliveryException'",
+        ]:
+            self.assertIn(marker, overview_service)
+
+        for marker in [
+            'class PurchaseWorkbenchOverviewDisplayService:',
+            'OVERVIEW_NODE_TITLES = {',
+            'def _build_overview_node',
+            'def _request_status_label',
+            'def _order_status_label',
+            'def _delivery_status_label',
+            'def _inbound_status_label',
+            'def _build_request_node',
+            'def _build_exception_node',
+            'PurchaseWorkbenchHistoryItemModel(',
+        ]:
+            self.assertIn(marker, display_service)
+
+        for marker in [
+            'PurchaseWorkbenchOverviewRowModel(',
+            'PurchaseWorkbenchNodeHistoryModel(',
+            "summary=f\"明细 {len(rows)} 条\"",
+            "path='/purchase/arrival-confirm'",
+            "path='/purchase/supplierDeliveryException'",
+        ]:
+            self.assertNotIn(marker, workbench_service)
+            self.assertIn(marker, overview_service)
+
+        for marker in [
+            'PurchaseWorkbenchHistoryItemModel(',
+            'PurchaseStatusRegistry.label_order_status',
+            "return cls._build_overview_node('exception'",
+        ]:
+            self.assertNotIn(marker, workbench_service)
+            self.assertNotIn(marker, overview_service)
+            self.assertIn(marker, display_service)
+
+    def test_workbench_overview_snapshot_logic_is_owned_by_snapshot_service(self):
+        workbench_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_service.py'
+        ).read_text(encoding='utf-8')
+        snapshot_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_overview_snapshot_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseWorkbenchOverviewSnapshotService._load_order_overview_rows',
+            'PurchaseWorkbenchOverviewSnapshotService._load_delivery_overview_rows',
+            'PurchaseWorkbenchOverviewSnapshotService._load_inbound_overview_rows',
+            'PurchaseWorkbenchOverviewSnapshotService._load_exception_overview_rows',
+            'PurchaseWorkbenchOverviewSnapshotService._load_mold_overview_rows',
+        ]:
+            self.assertIn(marker, workbench_service)
+
+        for marker in [
+            'class PurchaseWorkbenchOverviewSnapshotService:',
+            'async def _load_order_overview_rows',
+            'async def _load_delivery_overview_rows',
+            'async def _load_inbound_overview_rows',
+            'async def _load_exception_overview_rows',
+            'async def _load_mold_overview_rows',
+            "PurchaseOrder.id.label('order_id')",
+            "PurchaseSupplierDelivery.id.label('delivery_id')",
+            "MaterialInbound.id.label('inbound_id')",
+            "PurchaseSupplierDeliveryException.id.label('exception_id')",
+            "Mold.id.label('mold_id')",
+        ]:
+            self.assertIn(marker, snapshot_service)
+
+        for marker in [
+            "PurchaseOrder.id.label('order_id')",
+            "PurchaseSupplierDelivery.id.label('delivery_id')",
+            "MaterialInbound.id.label('inbound_id')",
+            "PurchaseSupplierDeliveryException.id.label('exception_id')",
+            "Mold.id.label('mold_id')",
+        ]:
+            self.assertNotIn(marker, workbench_service)
+            self.assertIn(marker, snapshot_service)
+
+    async def test_workbench_overview_order_snapshot_loader_keeps_facade_path(self):
+        db = SimpleNamespace()
+        with patch.object(
+            PurchaseWorkbenchOverviewSnapshotService,
+            '_load_order_overview_rows',
+            AsyncMock(return_value=[{'order_id': 1}]),
+        ) as load_rows:
+            rows = await PurchaseWorkbenchService._load_order_overview_rows(db)
+
+        self.assertEqual(rows, [{'order_id': 1}])
+        load_rows.assert_awaited_once_with(db)
+
     def test_resolve_steel_length_uses_longest_specification_dimension_when_length_missing(self):
         result = PurchaseWorkbenchService._resolve_steel_length(
             length=None,
@@ -195,16 +515,19 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_auto_route_confirmed_split_groups_dispatches_priced_group_to_acceptance(self):
         db = SimpleNamespace()
-        with patch(
-            'module_admin.service.procurement_agent_action_service.ProcurementAgentActionService.award_supplier_acceptance',
-            AsyncMock(
+        action_service = SimpleNamespace(
+            award_supplier_acceptance=AsyncMock(
                 return_value={
                     'dispatchId': 701,
                     'orderId': 300,
                     'order': {'orders': [{'orderNo': 'PO202606120008'}]},
                 }
-            ),
-        ) as award_supplier_acceptance:
+            )
+        )
+        with patch(
+            'module_admin.service.purchase_split_auto_route_service.PurchaseSplitAutoRouteService._load_action_service',
+            return_value=action_service,
+        ):
             result = await PurchaseWorkbenchService._auto_route_confirmed_split_groups(
                 db,
                 groups=[
@@ -227,21 +550,24 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result[0].dispatch_id, 701)
         self.assertEqual(result[0].order_id, 300)
         self.assertEqual(result[0].order_no, 'PO202606120008')
-        award_payload = award_supplier_acceptance.await_args.kwargs['payload']
+        award_payload = action_service.award_supplier_acceptance.await_args.kwargs['payload']
         self.assertEqual(award_payload['supplierId'], 88)
         self.assertTrue(award_payload['createOrder'])
 
     async def test_auto_route_confirmed_split_groups_dispatches_unpriced_group_to_quote(self):
         db = SimpleNamespace()
-        with patch(
-            'module_admin.service.procurement_agent_action_service.ProcurementAgentActionService.dispatch_quote',
-            AsyncMock(
+        action_service = SimpleNamespace(
+            dispatch_quote=AsyncMock(
                 return_value={
                     'dispatchIds': [801, 802],
                     'routePreview': {'routeStatus': 'inquiry_required'},
                 }
-            ),
-        ) as dispatch_quote:
+            )
+        )
+        with patch(
+            'module_admin.service.purchase_split_auto_route_service.PurchaseSplitAutoRouteService._load_action_service',
+            return_value=action_service,
+        ):
             result = await PurchaseWorkbenchService._auto_route_confirmed_split_groups(
                 db,
                 groups=[
@@ -263,20 +589,23 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result[0].strategy, 'inquiry')
         self.assertEqual(result[0].status, 'routed')
         self.assertEqual(result[0].dispatch_ids, [801, 802])
-        dispatch_payload = dispatch_quote.await_args.kwargs['payload']
+        dispatch_payload = action_service.dispatch_quote.await_args.kwargs['payload']
         self.assertEqual(dispatch_payload['supplierIds'], [88, 89])
         self.assertTrue(dispatch_payload['autoAwardPriced'])
 
     async def test_auto_route_confirmed_split_groups_marks_blocked_quote_route(self):
         db = SimpleNamespace()
-        with patch(
-            'module_admin.service.procurement_agent_action_service.ProcurementAgentActionService.dispatch_quote',
-            AsyncMock(
+        action_service = SimpleNamespace(
+            dispatch_quote=AsyncMock(
                 return_value={
                     'blocked': True,
                     'routePreview': {'routeStatus': 'blocked'},
                 }
-            ),
+            )
+        )
+        with patch(
+            'module_admin.service.purchase_split_auto_route_service.PurchaseSplitAutoRouteService._load_action_service',
+            return_value=action_service,
         ):
             result = await PurchaseWorkbenchService._auto_route_confirmed_split_groups(
                 db,
@@ -294,14 +623,17 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_auto_route_confirmed_split_groups_marks_manual_review_quote_route(self):
         db = SimpleNamespace()
-        with patch(
-            'module_admin.service.procurement_agent_action_service.ProcurementAgentActionService.dispatch_quote',
-            AsyncMock(
+        action_service = SimpleNamespace(
+            dispatch_quote=AsyncMock(
                 return_value={
                     'manualReview': True,
                     'routePreview': {'routeStatus': 'manual_review'},
                 }
-            ),
+            )
+        )
+        with patch(
+            'module_admin.service.purchase_split_auto_route_service.PurchaseSplitAutoRouteService._load_action_service',
+            return_value=action_service,
         ):
             result = await PurchaseWorkbenchService._auto_route_confirmed_split_groups(
                 db,
@@ -1649,7 +1981,7 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock(), execute=AsyncMock())
         detail_rows = [
             {
-                'detail_id': 46W,
+                'detail_id': 46,
                 'request_id': 451,
                 'request_no': 'PR451',
                 'quantity': 4,
@@ -1691,10 +2023,6 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
             patch(
                 'module_admin.service.purchase_workbench_service.PurchaseRequestSplitGroupDao.create_group',
                 AsyncMock(return_value={'id': 6, 'group_no': 'PG20260512002'}),
-            ),
-            patch(
-                'module_admin.service.purchase_workbench_service.PurchaseWorkbenchService._persist_group_supplier_candidates',
-                AsyncMock(return_value={6: []}),
             ),
             patch(
                 'module_admin.service.purchase_workbench_service.PurchaseRequestSupplierCandidateDao.delete_group_candidates_by_split_group_id',

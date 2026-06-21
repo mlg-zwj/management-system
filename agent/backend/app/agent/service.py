@@ -1,0 +1,1179 @@
+"""聊天和采购工作流的 Agent 编排服务。
+
+Agent 负责判断用户消息是普通聊天还是采购意图，记录会话事件，
+在长流程需要用户输入时暂停，并从已保存的工作流状态继续执行。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel
+
+from backend.app.agent import attachments as attachment_runtime
+from backend.app.agent import chat_runtime, role_runtime, session_runtime
+from backend.app.agent.policy import (
+    CAPABILITY_CHAT,
+    policy_for_role,
+)
+from backend.app.agent.role_profiles import AgentRoleProfile
+from backend.app.agent.routing import dependencies as routing_dependencies
+from backend.app.agent.routing import message_preflight, skill_execution, skill_router
+from backend.app.agent.routing.types import SkillRoutingDecision
+from backend.app.agent.skills import (
+    apply_account_permission_change,
+    run_account_permission_query_skill,
+    run_outsource_action_sequence,
+    run_outsource_action_skill,
+    run_outsource_exception_skill,
+    run_outsource_followup_skill,
+    run_outsource_query_skill,
+    run_part_status_query_skill,
+    run_scheduling_query_skill,
+    run_warehouse_query_skill,
+)
+from backend.app.agent.skills.scheduling_action import run_scheduling_action_skill
+from backend.app.config.settings import get_settings
+from backend.app.core.tracing import new_trace_id
+from backend.app.db.session import async_session_factory
+from backend.app.events import EventBus, EventLayer
+from backend.app.llm import LLMAdapter
+from backend.app.modules.account.handlers import permission as account_permission_handler
+from backend.app.modules.outsource.handlers import actions as outsource_action_handler
+from backend.app.modules.outsource.handlers import query as outsource_query_handler
+from backend.app.modules.part_status.handlers import (
+    conversation_query as part_status_conversation_query,
+)
+from backend.app.modules.procurement.handlers import (
+    agent_entrypoints as procurement_agent_entrypoints,
+    approval_entry,
+    conversation_actions,
+    conversation_query,
+    conversation_workflow_runtime,
+    design_import,
+    supplier_followup_notifications,
+    supplier_order_query,
+    supplier_sessions,
+)
+from backend.app.modules.scheduling.adapters import query_intent as scheduling_query_intent
+from backend.app.modules.scheduling.adapters import runtime_context as scheduling_runtime_context
+from backend.app.modules.scheduling.handlers import actions as scheduling_action_handler
+from backend.app.modules.scheduling.handlers import (
+    preplan_interactions as scheduling_interaction_handler,
+)
+from backend.app.modules.scheduling.handlers import query as scheduling_query_handler
+from backend.app.modules.warehouse.adapters import query_intent as warehouse_query_intent
+from backend.app.modules.warehouse.adapters import (
+    query_presentation as warehouse_query_presentation,
+)
+from backend.app.modules.warehouse.adapters import query_routing as warehouse_query_routing
+from backend.app.modules.warehouse.handlers import (
+    conversation_query as warehouse_conversation_query,
+)
+from backend.app.services.session_state import SessionSnapshot, SessionStateService
+
+WAREHOUSE_NAMES = warehouse_query_intent.WAREHOUSE_NAMES
+WAREHOUSE_CONTEXT_STATE_KEY = "warehouse_query_context"
+ACCOUNT_PERMISSION_CONTEXT_STATE_KEY = "account_permission_query_context"
+PROCUREMENT_FILE_EXTENSIONS = procurement_agent_entrypoints.PROCUREMENT_FILE_EXTENSIONS
+run_erp_context_skill = procurement_agent_entrypoints.run_erp_context_skill
+run_procurement_action_skill = procurement_agent_entrypoints.run_procurement_action_skill
+run_procurement_query_skill = procurement_agent_entrypoints.run_procurement_query_skill
+
+
+class AgentMessageResponse(BaseModel):
+    """Agent 单轮处理后返回给前端的 HTTP 响应结构。"""
+
+    session_id: str
+    decision: str
+    assistant_message: str
+    status: str
+
+
+class AttachmentRef(BaseModel):
+    """前端提供的会话已上传文件引用。"""
+
+    file_id: str | None = None
+    relative_path: str | None = None
+    original_filename: str | None = None
+
+
+@dataclass(slots=True)
+class AgentService:
+    """协调会话状态、事件发布、LLM 调用和工作流执行。"""
+
+    session_state: SessionStateService
+    event_bus: EventBus
+    llm: LLMAdapter | None = None
+
+    async def handle_message(
+        self,
+        *,
+        session_id: str,
+        content: str,
+        display_content: str | None = None,
+        trace_id: str | None = None,
+        attachments: list[AttachmentRef] | None = None,
+        bearer_token: str | None = None,
+        actor_role: str | None = None,
+        active_role_key: str | None = None,
+    ) -> AgentMessageResponse:
+        """追加用户消息、路由意图，并返回助手响应。"""
+
+        trace_id = trace_id or new_trace_id()
+        snapshot = await self.session_state.get_session(session_id)
+        policy = policy_for_role(actor_role or "dev")
+        clean_content = content.strip()
+        if not clean_content:
+            return await self._assistant_only(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                decision="reject_empty",
+                assistant_message="消息不能为空。",
+                status=str(snapshot.state.get("status") or "created"),
+            )
+
+        await self._append_message(
+            snapshot=snapshot,
+            role="user",
+            content=(display_content or "").strip() or clean_content,
+            trace_id=trace_id,
+            event_type="message.user.created",
+            attachments=attachments or [],
+        )
+        snapshot = await self.session_state.get_session(session_id)
+        snapshot = await self._ensure_explicit_active_role(snapshot, active_role_key)
+        if not policy.allows(CAPABILITY_CHAT):
+            return await self._assistant_only(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                decision="permission.denied.chat",
+                assistant_message="当前角色没有对话权限，请联系管理员调整账号角色。",
+                status=str(snapshot.state.get("status") or "created"),
+            )
+
+        active_role = self._active_role_profile(snapshot, actor_role)
+        active_role_key = active_role.key if active_role is not None else None
+        preflight = await message_preflight.resolve_role_preflight(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            clean_content=clean_content,
+            active_role_key=active_role_key,
+            actor_role=actor_role,
+            bearer_token=bearer_token,
+            deps=self._message_preflight_dependencies(),
+        )
+        if preflight.response is not None:
+            return preflight.response
+        if preflight.skill_decision is not None:
+            skill_decision = preflight.skill_decision
+        else:
+            skill_decision = await self._route_skill_with_llm(
+                snapshot=snapshot,
+                trace_id=trace_id,
+                content=clean_content,
+                active_role_key=active_role_key,
+                actor_role=actor_role,
+            )
+        return await skill_execution.execute_skill_decision(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            clean_content=clean_content,
+            bearer_token=bearer_token,
+            actor_role=actor_role,
+            active_role_key=active_role_key,
+            active_role=active_role,
+            policy=policy,
+            skill_decision=skill_decision,
+            deps=self._skill_execution_dependencies(),
+        )
+
+    def _procurement_workflow_runtime_dependencies(
+        self,
+    ) -> Any:
+        return procurement_agent_entrypoints.workflow_runtime_dependencies(
+            session_state=self.session_state,
+            assistant_only=self._assistant_only,
+            publish=self._publish,
+            append_message=self._append_message,
+            resolve_procurement_attachment=self._resolve_procurement_attachment,
+            publish_purchase_order_from_file=self._publish_local_purchase_order_from_file,
+            notify_supplier_resident_sessions=self._notify_supplier_resident_sessions,
+            supplier_inquiry_service_factory=self._procurement_supplier_inquiry_service,
+            send_supplier_inquiry=self._send_supplier_inquiry,
+            get_settings_fn=get_settings,
+        )
+
+    def _procurement_conversation_query_dependencies(
+        self,
+    ) -> Any:
+        return procurement_agent_entrypoints.conversation_query_dependencies(
+            session_state=self.session_state,
+            assistant_only=self._assistant_only,
+            publish=self._publish,
+            run_query_skill=run_procurement_query_skill,
+            get_settings_fn=get_settings,
+        )
+
+    def _procurement_conversation_action_dependencies(
+        self,
+    ) -> Any:
+        return procurement_agent_entrypoints.conversation_action_dependencies(
+            assistant_only=self._assistant_only,
+            publish=self._publish,
+            notify_supplier_followup_request=self._notify_supplier_followup_request,
+            run_erp_context_skill=run_erp_context_skill,
+            run_action_skill=run_procurement_action_skill,
+            get_settings_fn=get_settings,
+        )
+
+    def _warehouse_conversation_query_dependencies(
+        self,
+    ) -> warehouse_conversation_query.WarehouseConversationQueryDependencies:
+        return warehouse_conversation_query.WarehouseConversationQueryDependencies(
+            session_state=self.session_state,
+            assistant_only=self._assistant_only,
+            publish=self._publish,
+            get_settings=get_settings,
+            procurement_token=procurement_agent_entrypoints.procurement_token,
+            run_query_skill=run_warehouse_query_skill,
+            warehouse_decision_from_context=lambda snapshot, content, fallback_skill_name, fallback_payload: (
+                warehouse_query_routing.decision_from_context_skill(
+                    snapshot,
+                    content,
+                    fallback_skill_name=fallback_skill_name,
+                    fallback_payload=fallback_payload,
+                    decision_factory=SkillRoutingDecision,
+                )
+            ),
+            normalize_warehouse_name=warehouse_query_intent.normalize_warehouse_name,
+            extract_warehouse_name=warehouse_query_intent.extract_warehouse_name,
+            extract_warehouse_mold_no=warehouse_query_intent.extract_warehouse_mold_no,
+            extract_warehouse_item_code=warehouse_query_intent.extract_warehouse_item_code,
+            warehouse_incomplete_code_parts=warehouse_query_intent.warehouse_incomplete_code_parts,
+            incomplete_code_message=warehouse_query_presentation.incomplete_code_message,
+            warehouse_context=warehouse_query_routing.warehouse_context,
+            warehouse_result_matches=warehouse_query_presentation.warehouse_result_matches,
+            warehouse_query_message=lambda result: (
+                warehouse_query_presentation.warehouse_query_message(
+                    result,
+                    warehouse_names=WAREHOUSE_NAMES,
+                )
+            ),
+            warehouse_query_ui_actions=warehouse_query_presentation.warehouse_query_ui_actions,
+            warehouse_query_widgets=warehouse_query_presentation.warehouse_query_widgets,
+            warehouse_matched_warehouses_interaction=(
+                warehouse_query_presentation.warehouse_matched_warehouses_interaction
+            ),
+            context_state_key=WAREHOUSE_CONTEXT_STATE_KEY,
+        )
+
+    def _part_status_conversation_query_dependencies(
+        self,
+    ) -> part_status_conversation_query.PartStatusConversationQueryDependencies:
+        return part_status_conversation_query.PartStatusConversationQueryDependencies(
+            session_state=self.session_state,
+            assistant_only=self._assistant_only,
+            publish=self._publish,
+            get_settings=get_settings,
+            procurement_token=procurement_agent_entrypoints.procurement_token,
+            run_query_skill=run_part_status_query_skill,
+        )
+
+    def _account_permission_dependencies(
+        self,
+    ) -> account_permission_handler.AccountPermissionDependencies:
+        return account_permission_handler.AccountPermissionDependencies(
+            session_state=self.session_state,
+            assistant_only=self._assistant_only,
+            publish=self._publish,
+            get_settings=get_settings,
+            new_trace_id=new_trace_id,
+            procurement_token=procurement_agent_entrypoints.procurement_token,
+            run_query_skill=run_account_permission_query_skill,
+            apply_permission_change=apply_account_permission_change,
+            context_state_key=ACCOUNT_PERMISSION_CONTEXT_STATE_KEY,
+        )
+
+    def _outsource_query_dependencies(self) -> outsource_query_handler.OutsourceQueryDependencies:
+        return outsource_query_handler.OutsourceQueryDependencies(
+            session_state=self.session_state,
+            assistant_only=self._assistant_only,
+            publish=self._publish,
+            get_settings=get_settings,
+            procurement_token=procurement_agent_entrypoints.procurement_token,
+            run_query_skill=run_outsource_query_skill,
+            run_followup_skill=run_outsource_followup_skill,
+            run_exception_skill=run_outsource_exception_skill,
+        )
+
+    def _outsource_action_dependencies(self) -> outsource_action_handler.OutsourceActionDependencies:
+        return outsource_action_handler.OutsourceActionDependencies(
+            assistant_only=self._assistant_only,
+            publish=self._publish,
+            get_settings=get_settings,
+            procurement_token=procurement_agent_entrypoints.procurement_token,
+            run_action_skill=run_outsource_action_skill,
+            run_action_sequence=run_outsource_action_sequence,
+        )
+
+    def _scheduling_query_dependencies(self) -> scheduling_query_handler.SchedulingQueryDependencies:
+        return scheduling_query_handler.SchedulingQueryDependencies(
+            session_state=self.session_state,
+            assistant_only=self._assistant_only,
+            publish=self._publish,
+            get_settings=get_settings,
+            procurement_token=procurement_agent_entrypoints.procurement_token,
+            run_query_skill=run_scheduling_query_skill,
+            infer_query_intent=scheduling_query_intent.infer_scheduling_query_intent,
+            scheduling_context=scheduling_runtime_context.scheduling_context,
+        )
+
+    def _scheduling_action_dependencies(self) -> scheduling_action_handler.SchedulingActionDependencies:
+        return scheduling_action_handler.SchedulingActionDependencies(
+            session_state=self.session_state,
+            assistant_only=self._assistant_only,
+            publish=self._publish,
+            get_settings=get_settings,
+            run_action_skill=run_scheduling_action_skill,
+            can_run_action=self._can_run_scheduling_action,
+        )
+
+    def _scheduling_interaction_dependencies(
+        self,
+    ) -> scheduling_interaction_handler.SchedulingInteractionDependencies:
+        return scheduling_interaction_handler.SchedulingInteractionDependencies(
+            assistant_only=self._assistant_only,
+            query_scheduling_status=self._query_scheduling_status,
+            action_deps=self._scheduling_action_dependencies(),
+        )
+
+    def _routing_dependency_context(self) -> routing_dependencies.RoutingDependencyContext:
+        return routing_dependencies.RoutingDependencyContext(
+            llm=getattr(self, "llm", None),
+            assistant_only=self._assistant_only,
+            publish=self._publish,
+            next_turn_id=self._next_turn_id,
+            can_use_skill=self._can_use_skill,
+            role_skill_denied_message=self._role_skill_denied_message,
+            can_use_warehouse_query=self._can_use_warehouse_query,
+            query_part_status=self._query_part_status,
+            query_account_permission=self._query_account_permission,
+            query_warehouse_inventory=self._query_warehouse_inventory,
+            query_outsource_status=self._query_outsource_status,
+            run_outsource_followup=self._run_outsource_followup,
+            run_outsource_exception=self._run_outsource_exception,
+            run_outsource_action=self._run_outsource_action,
+            query_scheduling_status=self._query_scheduling_status,
+            scheduling_action_confirmation=self._scheduling_action_confirmation,
+            query_procurement_status=self._query_procurement_status,
+            run_procurement_action=self._run_procurement_action,
+            chat_with_llm=self._chat_with_llm,
+            run_scheduling_action_from_pending=self._run_scheduling_action_from_pending,
+            scheduling_action_confirmation_from_text=(
+                self._scheduling_action_confirmation_from_text
+            ),
+        )
+
+    def _skill_router_dependencies(self) -> skill_router.SkillRouterDependencies:
+        return routing_dependencies.skill_router_dependencies(
+            self._routing_dependency_context()
+        )
+
+    def _skill_execution_dependencies(self) -> skill_execution.SkillExecutionDependencies:
+        return routing_dependencies.skill_execution_dependencies(
+            self._routing_dependency_context()
+        )
+
+    def _message_preflight_dependencies(
+        self,
+    ) -> message_preflight.MessagePreflightDependencies:
+        return routing_dependencies.message_preflight_dependencies(
+            self._routing_dependency_context()
+        )
+
+    async def _publish_local_purchase_order_from_file(self, **kwargs: Any) -> dict[str, Any]:
+        return await procurement_agent_entrypoints.publish_local_purchase_order_from_file(**kwargs)
+
+    def _procurement_supplier_inquiry_service(self) -> Any:
+        return procurement_agent_entrypoints.procurement_supplier_inquiry_service()
+
+    async def _run_procurement_workflow(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        content: str,
+        attachments: list[AttachmentRef],
+        bearer_token: str | None,
+    ) -> AgentMessageResponse:
+        return await conversation_workflow_runtime.run_procurement_workflow(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            content=content,
+            attachments=attachments,
+            bearer_token=bearer_token,
+            deps=self._procurement_workflow_runtime_dependencies(),
+        )
+
+    async def _notify_supplier_resident_sessions(
+        self,
+        *,
+        assignments: Any,
+        trace_id: str,
+    ) -> None:
+        _ = trace_id
+        await supplier_sessions.notify_supplier_resident_orders(
+            session_state=self.session_state,
+            event_store=self.event_bus,
+            assignments=assignments,
+        )
+
+    async def _notify_supplier_followup_request(
+        self,
+        *,
+        action_payload: dict[str, Any],
+        result: dict[str, Any],
+        trace_id: str,
+    ) -> None:
+        supplier_orders = supplier_order_query.SupplierOrderQuery(async_session_factory)
+        await supplier_followup_notifications.notify_supplier_followup_request(
+            action_payload=action_payload,
+            result=result,
+            trace_id=trace_id,
+            session_state=self.session_state,
+            get_supplier_order_by_id=supplier_orders.get_supplier_order_by_id,
+            publish=self._publish,
+        )
+
+    async def _query_procurement_status(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        content: str,
+        bearer_token: str | None,
+        actor_role: str | None,
+        active_role_key: str | None = None,
+        routed_query: str | None = None,
+        routed_payload: dict[str, Any] | None = None,
+    ) -> AgentMessageResponse:
+        return await conversation_query.handle_procurement_query(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            content=content,
+            bearer_token=bearer_token,
+            actor_role=actor_role,
+            active_role_key=active_role_key,
+            routed_query=routed_query,
+            routed_payload=routed_payload,
+            deps=self._procurement_conversation_query_dependencies(),
+        )
+
+    async def _query_part_status(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        content: str,
+        bearer_token: str | None,
+        payload: dict[str, Any],
+    ) -> AgentMessageResponse:
+        return await part_status_conversation_query.handle_part_status_query(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            content=content,
+            bearer_token=bearer_token,
+            payload=payload,
+            deps=self._part_status_conversation_query_dependencies(),
+        )
+
+    async def _query_warehouse_inventory(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        content: str,
+        bearer_token: str | None,
+        payload: dict[str, Any],
+        skill_name: str = "warehouse_query",
+    ) -> AgentMessageResponse:
+        return await warehouse_conversation_query.handle_warehouse_query(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            content=content,
+            bearer_token=bearer_token,
+            payload=payload,
+            skill_name=skill_name,
+            deps=self._warehouse_conversation_query_dependencies(),
+        )
+
+    async def _query_account_permission(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        content: str,
+        bearer_token: str | None,
+        payload: dict[str, Any],
+    ) -> AgentMessageResponse:
+        return await account_permission_handler.handle_account_permission_query(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            content=content,
+            bearer_token=bearer_token,
+            payload=payload,
+            deps=self._account_permission_dependencies(),
+        )
+
+    async def submit_account_permission_apply(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        payload: dict[str, Any],
+        trace_id: str | None = None,
+        bearer_token: str | None = None,
+    ) -> AgentMessageResponse:
+        return await account_permission_handler.submit_account_permission_apply(
+            snapshot=snapshot,
+            payload=payload,
+            trace_id=trace_id,
+            bearer_token=bearer_token,
+            deps=self._account_permission_dependencies(),
+        )
+
+    async def _query_outsource_status(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        content: str,
+        bearer_token: str | None,
+        routed_query: str | None = None,
+    ) -> AgentMessageResponse:
+        return await outsource_query_handler.query_outsource_status(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            content=content,
+            bearer_token=bearer_token,
+            routed_query=routed_query,
+            deps=self._outsource_query_dependencies(),
+        )
+
+    async def _run_outsource_followup(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        content: str,
+        bearer_token: str | None,
+        routed_query: str | None = None,
+    ) -> AgentMessageResponse:
+        return await outsource_query_handler.run_outsource_followup(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            content=content,
+            bearer_token=bearer_token,
+            routed_query=routed_query,
+            deps=self._outsource_query_dependencies(),
+        )
+
+    async def _run_outsource_exception(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        content: str,
+        bearer_token: str | None,
+        routed_query: str | None = None,
+    ) -> AgentMessageResponse:
+        return await outsource_query_handler.run_outsource_exception(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            content=content,
+            bearer_token=bearer_token,
+            routed_query=routed_query,
+            deps=self._outsource_query_dependencies(),
+        )
+
+    async def _run_outsource_action(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        content: str,
+        bearer_token: str | None,
+        skill_name: str,
+        payload: dict[str, Any],
+    ) -> AgentMessageResponse:
+        return await outsource_action_handler.run_outsource_action(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            content=content,
+            bearer_token=bearer_token,
+            skill_name=skill_name,
+            payload=payload,
+            deps=self._outsource_action_dependencies(),
+        )
+
+    async def _query_scheduling_status(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        content: str,
+        bearer_token: str | None,
+        routed_query: str | None = None,
+        routed_payload: dict[str, Any] | None = None,
+    ) -> AgentMessageResponse:
+        return await scheduling_query_handler.query_scheduling_status(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            content=content,
+            bearer_token=bearer_token,
+            routed_query=routed_query,
+            routed_payload=routed_payload,
+            deps=self._scheduling_query_dependencies(),
+        )
+
+    async def submit_scheduling_interaction(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        payload: dict[str, Any],
+        trace_id: str | None = None,
+    ) -> AgentMessageResponse:
+        trace_id = trace_id or new_trace_id()
+        return await scheduling_interaction_handler.submit_scheduling_interaction(
+            snapshot=snapshot,
+            payload=payload,
+            trace_id=trace_id,
+            deps=self._scheduling_interaction_dependencies(),
+        )
+
+    async def _handle_scheduling_action_interaction(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        action_type: str,
+        payload: dict[str, Any],
+    ) -> AgentMessageResponse:
+        return await scheduling_action_handler.handle_scheduling_action_interaction(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            action_type=action_type,
+            payload=payload,
+            deps=self._scheduling_action_dependencies(),
+        )
+
+    async def _scheduling_action_confirmation_from_text(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        content: str,
+    ) -> AgentMessageResponse:
+        return await scheduling_action_handler.scheduling_action_confirmation_from_text(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            content=content,
+            deps=self._scheduling_action_dependencies(),
+        )
+
+    async def _run_scheduling_action_from_pending(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        pending: dict[str, Any],
+        content: str,
+    ) -> AgentMessageResponse:
+        return await scheduling_action_handler.run_scheduling_action_from_pending(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            pending=pending,
+            content=content,
+            deps=self._scheduling_action_dependencies(),
+        )
+
+    async def _scheduling_action_confirmation(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        action_type: str,
+        action: str,
+        values: dict[str, Any],
+        reason: str,
+    ) -> AgentMessageResponse:
+        return await scheduling_action_handler.scheduling_action_confirmation(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            action_type=action_type,
+            action=action,
+            values=values,
+            reason=reason,
+            deps=self._scheduling_action_dependencies(),
+        )
+
+    async def _run_confirmed_scheduling_action(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        action_type: str,
+        action: str,
+        values: dict[str, Any],
+    ) -> AgentMessageResponse:
+        return await scheduling_action_handler.run_confirmed_scheduling_action(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            action_type=action_type,
+            action=action,
+            values=values,
+            deps=self._scheduling_action_dependencies(),
+        )
+
+    async def _run_procurement_action(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        content: str,
+        bearer_token: str | None,
+        skill_name: str,
+        payload: dict[str, Any],
+        active_role_key: str | None = None,
+    ) -> AgentMessageResponse:
+        return await conversation_actions.handle_procurement_action(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            content=content,
+            bearer_token=bearer_token,
+            skill_name=skill_name,
+            payload=payload,
+            active_role_key=active_role_key,
+            deps=self._procurement_conversation_action_dependencies(),
+        )
+
+    async def _route_skill_with_llm(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        content: str,
+        active_role_key: str | None,
+        actor_role: str | None = None,
+    ) -> SkillRoutingDecision:
+        return await skill_router.route_skill_with_llm(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            content=content,
+            active_role_key=active_role_key,
+            actor_role=actor_role,
+            deps=self._skill_router_dependencies(),
+        )
+
+    async def resume_procurement_with_receive_sites(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        assignments: list[dict[str, Any]],
+        trace_id: str | None = None,
+        bearer_token: str | None = None,
+    ) -> AgentMessageResponse:
+        """用户选择收货点后，恢复暂停的采购流程。"""
+
+        return await conversation_workflow_runtime.resume_with_receive_sites(
+            snapshot=snapshot,
+            assignments=assignments,
+            trace_id=trace_id,
+            bearer_token=bearer_token,
+            deps=self._procurement_workflow_runtime_dependencies(),
+        )
+
+    async def resume_procurement_with_supplier_response(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        response: dict[str, Any],
+        trace_id: str | None = None,
+        bearer_token: str | None = None,
+    ) -> AgentMessageResponse:
+        """用户确认供应商报价后，恢复暂停的采购流程。"""
+
+        return await conversation_workflow_runtime.resume_with_supplier_response(
+            snapshot=snapshot,
+            response=response,
+            trace_id=trace_id,
+            bearer_token=bearer_token,
+            deps=self._procurement_workflow_runtime_dependencies(),
+        )
+
+    async def _chat_with_llm(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        actor_role: str | None = None,
+    ) -> AgentMessageResponse:
+        return await chat_runtime.chat_with_llm(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            llm=self.llm,
+            actor_role=actor_role,
+            assistant_only=self._assistant_only,
+            publish=self._publish,
+            get_session=self.session_state.get_session,
+            system_prompt=self._system_prompt,
+            conversation_history=self._conversation_history,
+            next_turn_id=self._next_turn_id,
+        )
+
+    async def parse_procurement_design_upload(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        file_path: Path,
+        original_filename: str,
+        sheet_type: str,
+        bearer_token: str | None,
+    ) -> AgentMessageResponse:
+        return await design_import.parse_procurement_design_upload(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            file_path=file_path,
+            original_filename=original_filename,
+            sheet_type=sheet_type,
+            bearer_token=bearer_token,
+            settings=get_settings(),
+            deps=self._procurement_design_import_dependencies(),
+        )
+
+    async def confirm_procurement_design_import(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        payload: dict[str, Any],
+        trace_id: str | None,
+        bearer_token: str | None,
+    ) -> AgentMessageResponse:
+        return await design_import.confirm_procurement_design_import(
+            snapshot=snapshot,
+            payload=payload,
+            trace_id=trace_id,
+            bearer_token=bearer_token,
+            settings=get_settings(),
+            deps=self._procurement_design_import_dependencies(),
+        )
+
+    async def bootstrap_procurement_approval(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str | None,
+        bearer_token: str | None,
+    ) -> AgentMessageResponse:
+        return await approval_entry.bootstrap_procurement_approval(
+            snapshot=snapshot,
+            trace_id=trace_id,
+            bearer_token=bearer_token,
+            settings=get_settings(),
+            deps=self._approval_entry_dependencies(),
+        )
+
+    async def open_procurement_approval_detail(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        payload: dict[str, Any],
+        trace_id: str | None,
+        bearer_token: str | None,
+    ) -> AgentMessageResponse:
+        return await approval_entry.open_procurement_approval_detail(
+            snapshot=snapshot,
+            payload=payload,
+            trace_id=trace_id,
+            bearer_token=bearer_token,
+            settings=get_settings(),
+            deps=self._approval_entry_dependencies(),
+        )
+
+    async def submit_procurement_approval_action(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        payload: dict[str, Any],
+        trace_id: str | None,
+        bearer_token: str | None,
+    ) -> AgentMessageResponse:
+        return await approval_entry.submit_procurement_approval_action(
+            snapshot=snapshot,
+            payload=payload,
+            trace_id=trace_id,
+            bearer_token=bearer_token,
+            settings=get_settings(),
+            deps=self._approval_entry_dependencies(),
+        )
+
+    async def _project_purchase_approval_to_buyer_task(
+        self,
+        *,
+        approval: dict[str, Any],
+        trace_id: str,
+    ) -> dict[str, Any]:
+        return await procurement_agent_entrypoints.project_purchase_approval_to_buyer_task(
+            approval=approval,
+            trace_id=trace_id,
+            session_state=self.session_state,
+            event_store=self.event_bus,
+            publish=self._publish,
+        )
+
+    def _approval_entry_dependencies(
+        self,
+    ) -> Any:
+        return procurement_agent_entrypoints.approval_entry_dependencies(
+            active_role_profile=self._active_role_profile,
+            approval_conversation_dependencies=self._approval_conversation_dependencies,
+        )
+
+    def _approval_conversation_dependencies(
+        self,
+    ) -> Any:
+        return procurement_agent_entrypoints.approval_conversation_dependencies(
+            session_state=self.session_state,
+            assistant_only=self._assistant_only,
+            publish=self._publish,
+            project_purchase_approval_to_buyer_task=self._project_purchase_approval_to_buyer_task,
+        )
+
+    def _procurement_design_import_dependencies(
+        self,
+    ) -> Any:
+        return procurement_agent_entrypoints.design_import_dependencies(
+            session_state=self.session_state,
+            assistant_only=self._assistant_only,
+            publish=self._publish,
+        )
+
+    async def _assistant_only(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        decision: str,
+        assistant_message: str,
+        status: str,
+        message_id: str | None = None,
+        created_at: str | None = None,
+        reasoning_content: str | None = None,
+        metrics: dict[str, Any] | None = None,
+        ui_actions: list[dict[str, Any]] | None = None,
+        interaction: dict[str, Any] | None = None,
+        widgets: list[dict[str, Any]] | None = None,
+    ) -> AgentMessageResponse:
+        await self._append_message(
+            snapshot=snapshot,
+            role="assistant",
+            content=assistant_message,
+            trace_id=trace_id,
+            event_type="message.assistant.created",
+            message_id=message_id,
+            created_at=created_at,
+            reasoning_content=reasoning_content,
+            metrics=metrics,
+            ui_actions=ui_actions,
+            interaction=interaction,
+            widgets=widgets,
+        )
+        return AgentMessageResponse(
+            session_id=str(snapshot.id),
+            decision=decision,
+            assistant_message=assistant_message,
+            status=status,
+        )
+
+    async def _append_message(
+        self,
+        *,
+        snapshot: SessionSnapshot,
+        role: str,
+        content: str,
+        trace_id: str,
+        event_type: str,
+        message_id: str | None = None,
+        created_at: str | None = None,
+        attachments: list[AttachmentRef] | None = None,
+        reasoning_content: str | None = None,
+        metrics: dict[str, Any] | None = None,
+        ui_actions: list[dict[str, Any]] | None = None,
+        interaction: dict[str, Any] | None = None,
+        widgets: list[dict[str, Any]] | None = None,
+    ) -> None:
+        await session_runtime.append_message(
+            self.session_state,
+            self.event_bus,
+            snapshot=snapshot,
+            role=role,
+            content=content,
+            trace_id=trace_id,
+            event_type=event_type,
+            message_id=message_id,
+            created_at=created_at,
+            attachments=attachments,
+            reasoning_content=reasoning_content,
+            metrics=metrics,
+            ui_actions=ui_actions,
+            interaction=interaction,
+            widgets=widgets,
+        )
+
+    async def _publish(
+        self,
+        event_type: str,
+        *,
+        snapshot: SessionSnapshot,
+        trace_id: str,
+        payload: dict[str, Any],
+        layer: EventLayer = "agent",
+    ) -> None:
+        await session_runtime.publish_event(
+            self.event_bus,
+            event_type,
+            snapshot=snapshot,
+            trace_id=trace_id,
+            payload=payload,
+            layer=layer,
+        )
+
+    def _conversation_history(self, snapshot: SessionSnapshot) -> list[dict[str, Any]]:
+        return session_runtime.conversation_history(snapshot)
+
+    def _active_role_profile(
+        self,
+        snapshot: SessionSnapshot,
+        actor_role: str | None = None,
+    ) -> AgentRoleProfile | None:
+        return role_runtime.active_role_profile(snapshot, actor_role=actor_role)
+
+    async def _ensure_explicit_active_role(
+        self,
+        snapshot: SessionSnapshot,
+        active_role_key: str | None,
+    ) -> SessionSnapshot:
+        return await role_runtime.ensure_explicit_active_role(
+            self.session_state,
+            snapshot,
+            active_role_key,
+        )
+
+    def _infer_role_profile_from_session_context(self, snapshot: SessionSnapshot) -> AgentRoleProfile | None:
+        return role_runtime.infer_role_profile_from_session_context(snapshot)
+
+    def _active_role_key(
+        self,
+        snapshot: SessionSnapshot,
+        actor_role: str | None = None,
+    ) -> str | None:
+        return role_runtime.active_role_key(snapshot, actor_role=actor_role)
+
+    def _can_use_skill(
+        self,
+        profile: AgentRoleProfile | None,
+        skill_name: str | None,
+    ) -> bool:
+        return role_runtime.can_use_skill(profile, skill_name)
+
+    def _role_skill_denied_message(
+        self,
+        profile: AgentRoleProfile | None,
+        skill_name: str | None,
+    ) -> str:
+        return role_runtime.role_skill_denied_message(profile, skill_name)
+
+    def _system_prompt(self, snapshot: SessionSnapshot, *, actor_role: str | None = None) -> str:
+        return role_runtime.system_prompt(snapshot, actor_role=actor_role)
+
+    def _fallback_skill_route(
+        self,
+        content: str,
+        *,
+        reason: str,
+        snapshot: SessionSnapshot | None = None,
+    ) -> SkillRoutingDecision:
+        return skill_router.fallback_skill_route(
+            content,
+            reason=reason,
+            snapshot=snapshot,
+            deps=self._skill_router_dependencies(),
+        )
+
+    def _role_scoped_preflight_route(
+        self,
+        content: str,
+        *,
+        active_role_key: str | None,
+        reason: str,
+        snapshot: SessionSnapshot | None = None,
+    ) -> SkillRoutingDecision:
+        return skill_router.role_scoped_preflight_route(
+            content,
+            active_role_key=active_role_key,
+            reason=reason,
+            snapshot=snapshot,
+            deps=self._skill_router_dependencies(),
+        )
+
+    def _can_run_scheduling_action(self, snapshot: SessionSnapshot) -> bool:
+        profile = self._active_role_profile(snapshot)
+        return role_runtime.can_run_scheduling_action(profile)
+
+    def _can_use_warehouse_query(self, snapshot: SessionSnapshot, actor_role: str | None) -> bool:
+        profile = self._active_role_profile(snapshot, actor_role)
+        return role_runtime.can_use_warehouse_query(
+            snapshot,
+            actor_role,
+            active_role_profile=profile,
+        )
+
+    def _resolve_procurement_attachment(
+        self,
+        snapshot: SessionSnapshot,
+        attachments: list[AttachmentRef],
+    ) -> tuple[AttachmentRef, Path]:
+        return procurement_agent_entrypoints.resolve_procurement_attachment(
+            snapshot=snapshot,
+            attachments=attachments,
+            resolve_attachment_path=self._resolve_attachment_path,
+            attachment_factory=AttachmentRef,
+        )
+
+    def _resolve_attachment_path(
+        self,
+        snapshot: SessionSnapshot,
+        attachment: AttachmentRef,
+    ) -> Path | None:
+        return attachment_runtime.resolve_attachment_path(
+            snapshot,
+            attachment,
+            workspace_root=get_settings().workspace_root,
+        )
+
+    async def _send_supplier_inquiry(
+        self,
+        *,
+        inquiry_id: str,
+        payload: dict[str, Any],
+    ) -> str | None:
+        return await procurement_agent_entrypoints.send_supplier_inquiry(
+            inquiry_id=inquiry_id,
+            payload=payload,
+        )
+
+    def _next_turn_id(self, snapshot: SessionSnapshot) -> int:
+        return session_runtime.next_turn_id(snapshot)
