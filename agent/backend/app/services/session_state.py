@@ -175,7 +175,7 @@ class SessionStateService:
     async def find_role_resident_session(self, role_key: str) -> SessionSnapshot | None:
         """Return an existing shared role resident session without creating one."""
 
-        requested = str(role_key or "").strip().lower() or "buyer"
+        requested = str(role_key or "").strip().lower() or "purchase_user"
         normalized = _normalize_role_resident_key(role_key)
         stable_id = uuid5(NAMESPACE_URL, f"agent:role-resident:{normalized}")
         accepted_session_kinds = {f"{normalized}_resident", f"{requested}_resident"}
@@ -494,7 +494,7 @@ class SessionStateService:
     ) -> SessionSnapshot:
         """Return a shared long-lived conversation for a non-supplier role."""
 
-        requested = str(role_key or "").strip().lower() or "buyer"
+        requested = str(role_key or "").strip().lower() or "purchase_user"
         normalized = _normalize_role_resident_key(role_key)
         session_kind = f"{normalized}_resident"
         accepted_session_kinds = {session_kind, f"{requested}_resident"}
@@ -701,7 +701,7 @@ class SessionStateService:
 
 
 def _normalize_role_resident_key(role_key: str) -> str:
-    normalized = str(role_key or "").strip().lower() or "buyer"
+    normalized = str(role_key or "").strip().lower() or "purchase_user"
     return ROLE_RESIDENT_ALIASES.get(normalized, normalized)
 
 

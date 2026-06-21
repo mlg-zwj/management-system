@@ -13,29 +13,19 @@ class NotificationRecipientService:
 
     PURCHASE_ROLE_KEYS = {
         'purchase_user',
-        'purchase_staff',
-        'purchaser',
         'purchase_manager',
-        'purchase_supervisor',
         'admin',
     }
     WAREHOUSE_ROLE_KEYS = {
-        'warehouse',
         'warehouse_user',
-        'warehouse_staff',
-        'warehouse_manager',
-        'entrust_warehouse_user',
         'admin',
     }
     SCHEDULING_ROLE_KEYS = {
-        'entrust_production_user',
         'production_planner',
-        'planner',
-        'scheduling_planner',
         'admin',
     }
-    SUPPLIER_ROLE_KEYS = {'supplier', 'supplier_user', 'entrust_supplier', 'entrust_supplier_user'}
-    PROCESSOR_ROLE_KEYS = {'processor', 'outsource_processor', 'machining_vendor', 'entrust_processor'}
+    SUPPLIER_ROLE_KEYS = {'supplier'}
+    PROCESSOR_ROLE_KEYS = {'processor'}
 
     @classmethod
     def normalize_user_ids(cls, values: Iterable[int | str | None] | None) -> list[int]:

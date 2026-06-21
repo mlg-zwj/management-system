@@ -49,10 +49,10 @@ def test_purchase_manager_profile_syncs_buyer_capabilities_with_extra_approval()
     assert manager_payload["workbenchLayout"] == "buyer_manager_board"
 
 
-def test_aliases_resolve_to_canonical_role_profile() -> None:
-    assert role_profile_for_key("buyer").key == "purchase_user"  # type: ignore[union-attr]
-    assert role_profile_for_key("outsource_supervisor").key == "outsource_manager"  # type: ignore[union-attr]
-    assert role_state_payload("buyer")["activeRole"]["key"] == "purchase_user"
+def test_legacy_aliases_do_not_resolve_to_canonical_role_profile() -> None:
+    assert role_profile_for_key("buyer") is None
+    assert role_profile_for_key("outsource_supervisor") is None
+    assert role_state_payload("purchase_user")["activeRole"]["key"] == "purchase_user"
 
 
 def test_available_skill_tools_filters_procurement_action_enum_by_role() -> None:

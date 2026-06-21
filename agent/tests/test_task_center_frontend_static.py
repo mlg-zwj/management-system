@@ -225,10 +225,19 @@ def test_procurement_trace_card_marks_loaded_traces_read() -> None:
     assert "markProcurementTracesRead" in legacy_api
 
 
-def test_procurement_trace_access_normalizes_erp_role_aliases() -> None:
+def test_procurement_trace_access_keeps_only_canonical_role_keys() -> None:
     access = (
         FRONTEND_ROOT / "modules" / "procurement" / "trace" / "access.ts"
     ).read_text(encoding="utf-8")
+
+    for role_key in (
+        '"design_user"',
+        '"purchase_user"',
+        '"purchase_manager"',
+        '"supplier"',
+        '"warehouse_user"',
+    ):
+        assert role_key in access
 
     for marker in (
         "DESIGN_USER_ROLE_ALIASES",
@@ -245,7 +254,7 @@ def test_procurement_trace_access_normalizes_erp_role_aliases() -> None:
         '"entrust_supplier_user"',
         'if (SUPPLIER_ROLE_ALIASES.has(value)) return "supplier"',
     ):
-        assert marker in access
+        assert marker not in access
 
 
 def test_session_conversation_uses_session_card_registry_for_procurement_trace() -> None:
@@ -356,12 +365,18 @@ def test_session_conversation_uses_shared_role_profile_capabilities() -> None:
     for role_key in (
         "purchase_user",
         "purchase_manager",
+        "production_planner",
+        "outsource_manager",
+    ):
+        assert role_key in role_profiles
+
+    for legacy_role_key in (
         "entrust_purchaser",
         "entrust_production_user",
         "scheduling_planner",
-        "planner",
     ):
-        assert role_key in role_profiles
+        assert legacy_role_key not in role_profiles
+    assert re.search(r'(^|[,{]\s*)"?planner"?\s*[: ,\]]', role_profiles) is None
 
 
 def test_session_conversation_composer_is_split_from_shell() -> None:

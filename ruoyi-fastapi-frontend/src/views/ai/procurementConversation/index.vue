@@ -562,92 +562,37 @@ const agentOrigin = computed(() => {
 });
 
 const roleResidentProfiles = {
-  "purchase-user": {
-    roleResident: "purchase_user",
-    roleLabel: "采购人员",
-    roleTitle: "采购人员常驻会话",
-  },
   purchase_user: {
     roleResident: "purchase_user",
     roleLabel: "采购人员",
     roleTitle: "采购人员常驻会话",
-  },
-  buyer: {
-    roleResident: "purchase_user",
-    roleLabel: "采购人员",
-    roleTitle: "采购人员常驻会话",
-  },
-  "purchase-manager": {
-    roleResident: "purchase_manager",
-    roleLabel: "采购主管",
-    roleTitle: "采购主管常驻会话",
   },
   purchase_manager: {
     roleResident: "purchase_manager",
     roleLabel: "采购主管",
     roleTitle: "采购主管常驻会话",
   },
-  "outsource-manager": {
-    roleResident: "outsource_manager",
-    roleLabel: "委外主管",
-    roleTitle: "委外主管常驻会话",
-  },
   outsource_manager: {
     roleResident: "outsource_manager",
     roleLabel: "委外主管",
     roleTitle: "委外主管常驻会话",
-  },
-  outsource_supervisor: {
-    roleResident: "outsource_manager",
-    roleLabel: "委外主管",
-    roleTitle: "委外主管常驻会话",
-  },
-  "production-planner": {
-    roleResident: "production_planner",
-    roleLabel: "排产人员",
-    roleTitle: "排产人员常驻会话",
   },
   production_planner: {
     roleResident: "production_planner",
     roleLabel: "排产人员",
     roleTitle: "排产人员常驻会话",
   },
-  "design-user": {
-    roleResident: "design_user",
-    roleLabel: "设计人员",
-    roleTitle: "设计人员常驻会话",
-  },
   design_user: {
     roleResident: "design_user",
     roleLabel: "设计人员",
     roleTitle: "设计人员常驻会话",
-  },
-  "design-approver": {
-    roleResident: "design_manager",
-    roleLabel: "设计主管",
-    roleTitle: "设计主管常驻会话",
-  },
-  "design-manager": {
-    roleResident: "design_manager",
-    roleLabel: "设计主管",
-    roleTitle: "设计主管常驻会话",
   },
   design_manager: {
     roleResident: "design_manager",
     roleLabel: "设计主管",
     roleTitle: "设计主管常驻会话",
   },
-  "warehouse-user": {
-    roleResident: "warehouse_user",
-    roleLabel: "仓库人员",
-    roleTitle: "仓库人员常驻会话",
-  },
   warehouse_user: {
-    roleResident: "warehouse_user",
-    roleLabel: "仓库人员",
-    roleTitle: "仓库人员常驻会话",
-  },
-  warehouse: {
     roleResident: "warehouse_user",
     roleLabel: "仓库人员",
     roleTitle: "仓库人员常驻会话",
@@ -662,17 +607,7 @@ const roleResidentProfiles = {
     roleLabel: "加工方",
     roleTitle: "加工方常驻会话",
   },
-  "quality-user": {
-    roleResident: "quality_user",
-    roleLabel: "品质人员",
-    roleTitle: "品质人员常驻会话",
-  },
   quality_user: {
-    roleResident: "quality_user",
-    roleLabel: "品质人员",
-    roleTitle: "品质人员常驻会话",
-  },
-  quality: {
     roleResident: "quality_user",
     roleLabel: "品质人员",
     roleTitle: "品质人员常驻会话",

@@ -19,8 +19,6 @@ PRODUCTION_PLANNER_CONTEXT_MARKERS = (
     "排产",
     "生产计划",
     "production_planner",
-    "scheduling_user",
-    "scheduler",
 )
 
 GENERAL_CHAT_SYSTEM_PROMPT = (
@@ -47,23 +45,10 @@ _LEGACY_WAREHOUSE_QUERY_SKILLS = {
 }
 WAREHOUSE_ROLE_KEYS = {
     "warehouse_user",
-    "warehouse",
-    "warehouse_staff",
-    "warehouse_manager",
-    "entrust_warehouse_user",
 }
 WAREHOUSE_QUERY_ROLE_KEYS = WAREHOUSE_ROLE_KEYS | {
     "purchase_user",
-    "buyer",
-    "purchaser",
-    "purchase_staff",
-    "entrust_purchaser",
-    "entrust_purchase_user",
     "purchase_manager",
-    "purchase_approver",
-    "purchase_supervisor",
-    "procurement_manager",
-    "entrust_purchase_manager",
     "design_manager",
 }
 

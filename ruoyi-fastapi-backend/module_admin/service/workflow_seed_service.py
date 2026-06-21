@@ -104,9 +104,6 @@ class WorkflowSeedService:
             db,
             (
                 'purchase_manager',
-                'purchase_supervisor',
-                'purchase_director',
-                'entrust_purchase_manager',
             ),
         )
         return role_ids or await cls._resolve_role_ids_by_keys(db, ('admin',)) or '1'

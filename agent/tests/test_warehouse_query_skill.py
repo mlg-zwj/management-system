@@ -609,7 +609,7 @@ def test_key_internal_roles_can_execute_warehouse_query(monkeypatch: Any) -> Non
     assert calls == [("find_mold_warehouses", "M250238-P4")] * len(role_cases)
 
 
-def test_entrust_warehouse_actor_can_use_warehouse_query() -> None:
+def test_legacy_entrust_warehouse_actor_cannot_use_warehouse_query() -> None:
     snapshot = SessionSnapshot(
         id=uuid4(),
         user_id=uuid4(),
@@ -621,7 +621,7 @@ def test_entrust_warehouse_actor_can_use_warehouse_query() -> None:
             "messages": [],
         },
     )
-    assert role_runtime.can_use_warehouse_query(snapshot, "entrust_warehouse_user") is True
+    assert role_runtime.can_use_warehouse_query(snapshot, "entrust_warehouse_user") is False
 
 
 def test_run_warehouse_query_skill_calls_erp_endpoint(monkeypatch: Any) -> None:

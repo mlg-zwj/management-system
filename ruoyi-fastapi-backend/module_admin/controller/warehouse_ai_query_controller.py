@@ -55,16 +55,8 @@ async def query_warehouse_inventory(
 
 
 WAREHOUSE_ROLE_KEYS = {
-    "entrust_warehouse_user",
     "warehouse_user",
-    "warehouse",
-    "warehouse_staff",
-    "warehouse_manager",
     "purchase_manager",
-    "purchase_approver",
-    "purchase_supervisor",
-    "procurement_manager",
-    "entrust_purchase_manager",
     "design_manager",
 }
 WAREHOUSE_QUERY_PERMISSIONS = {

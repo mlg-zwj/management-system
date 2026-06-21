@@ -4,11 +4,10 @@ setlocal
 
 set "ROOT=%~dp0"
 if not defined START_DEV_INFRA set "START_DEV_INFRA=false"
-if not defined USE_SHARED_DEV_INFRA set "USE_SHARED_DEV_INFRA=false"
-if not defined ERP_DB_HOST set "ERP_DB_HOST=192.168.3.56"
-if not defined AGENT_DB_HOST set "AGENT_DB_HOST=192.168.3.56"
-if not defined ERP_REDIS_HOST set "ERP_REDIS_HOST=127.0.0.1"
-if not defined ERP_REDIS_PORT set "ERP_REDIS_PORT=6379"
+if not defined USE_SHARED_DEV_INFRA set "USE_SHARED_DEV_INFRA=true"
+if not defined ERP_DEV_INFRA_HOST set "ERP_DEV_INFRA_HOST=192.168.3.5"
+if not defined ERP_DEV_POSTGRES_PORT set "ERP_DEV_POSTGRES_PORT=15432"
+if not defined ERP_DEV_REDIS_PORT set "ERP_DEV_REDIS_PORT=16379"
 set "PAUSE_ON_EXIT=0"
 if /I "%~1"=="--pause" (
   set "PAUSE_ON_EXIT=1"

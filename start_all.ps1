@@ -7,24 +7,24 @@ param(
     [int]$CaiGouFrontendPort = 19081,
     [int]$DevPostgresPort = 15432,
     [int]$DevRedisPort = 16379,
-    [string]$ErpDbHost = $(if ($env:ERP_DB_HOST) { $env:ERP_DB_HOST } else { '192.168.3.56' }),
-    [int]$ErpDbPort = $(if ($env:ERP_DB_PORT) { [int]$env:ERP_DB_PORT } else { 5432 }),
+    [string]$ErpDbHost = $(if ($env:ERP_DB_HOST) { $env:ERP_DB_HOST } else { '' }),
+    [int]$ErpDbPort = $(if ($env:ERP_DB_PORT) { [int]$env:ERP_DB_PORT } else { 0 }),
     [string]$ErpDbUsername = $(if ($env:ERP_DB_USERNAME) { $env:ERP_DB_USERNAME } else { 'postgres' }),
     [string]$ErpDbPassword = $(if ($env:ERP_DB_PASSWORD) { $env:ERP_DB_PASSWORD } else { '123' }),
     [string]$ErpDbDatabase = $(if ($env:ERP_DB_DATABASE) { $env:ERP_DB_DATABASE } else { 'postgres' }),
-    [string]$AgentDbHost = $(if ($env:AGENT_DB_HOST) { $env:AGENT_DB_HOST } else { '192.168.3.56' }),
-    [int]$AgentDbPort = $(if ($env:AGENT_DB_PORT) { [int]$env:AGENT_DB_PORT } else { 5432 }),
+    [string]$AgentDbHost = $(if ($env:AGENT_DB_HOST) { $env:AGENT_DB_HOST } else { '' }),
+    [int]$AgentDbPort = $(if ($env:AGENT_DB_PORT) { [int]$env:AGENT_DB_PORT } else { 0 }),
     [string]$AgentDbUsername = $(if ($env:AGENT_DB_USERNAME) { $env:AGENT_DB_USERNAME } else { 'agent' }),
     [string]$AgentDbPassword = $(if ($env:AGENT_DB_PASSWORD) { $env:AGENT_DB_PASSWORD } else { 'agent' }),
     [string]$AgentDbDatabase = $(if ($env:AGENT_DB_DATABASE) { $env:AGENT_DB_DATABASE } else { 'agent' }),
     [string]$AgentAuthDbUsername = $(if ($env:AGENT_AUTH_DB_USERNAME) { $env:AGENT_AUTH_DB_USERNAME } else { 'agent_auth' }),
     [string]$AgentAuthDbPassword = $(if ($env:AGENT_AUTH_DB_PASSWORD) { $env:AGENT_AUTH_DB_PASSWORD } else { 'agent_auth' }),
     [string]$AgentAuthDbDatabase = $(if ($env:AGENT_AUTH_DB_DATABASE) { $env:AGENT_AUTH_DB_DATABASE } else { 'agent_auth' }),
-    [string]$RedisHost = $(if ($env:ERP_REDIS_HOST) { $env:ERP_REDIS_HOST } else { '127.0.0.1' }),
-    [int]$RedisPort = $(if ($env:ERP_REDIS_PORT) { [int]$env:ERP_REDIS_PORT } else { 6379 }),
+    [string]$RedisHost = $(if ($env:ERP_REDIS_HOST) { $env:ERP_REDIS_HOST } else { '' }),
+    [int]$RedisPort = $(if ($env:ERP_REDIS_PORT) { [int]$env:ERP_REDIS_PORT } else { 0 }),
     [bool]$StartDevInfra = $(if ($env:START_DEV_INFRA -match '^(1|true|yes)$') { $true } else { $false }),
     [bool]$RunAgentMigrations = $(if ($env:RUN_AGENT_MIGRATIONS -match '^(1|true|yes)$') { $true } else { $false }),
-    [string]$DevInfraHost = $(if ($env:ERP_DEV_INFRA_HOST) { $env:ERP_DEV_INFRA_HOST } else { '127.0.0.1' }),
+    [string]$DevInfraHost = $(if ($env:ERP_DEV_INFRA_HOST) { $env:ERP_DEV_INFRA_HOST } else { '192.168.3.5' }),
     [switch]$UseSharedDevInfra = $(if ($env:USE_SHARED_DEV_INFRA -match '^(1|true|yes)$') { $true } else { $false }),
     [string]$DevComposeProject = $(if ($env:COMPOSE_PROJECT_NAME) { $env:COMPOSE_PROJECT_NAME } else { 'erpsystem-dev' }),
     [string]$CaiGouComposeProject = $(if ($env:AGENT_COMPOSE_PROJECT) { $env:AGENT_COMPOSE_PROJECT } elseif ($env:CAIGOU_COMPOSE_PROJECT) { $env:CAIGOU_COMPOSE_PROJECT } else { 'agent' }),
@@ -101,6 +101,31 @@ $DevInfraConnectHost = $(if ($UseSharedDevInfra) { $DevInfraHost.Trim() } else {
 
 if ([string]::IsNullOrWhiteSpace($DevInfraConnectHost)) {
     throw 'DevInfraHost cannot be empty.'
+}
+
+if ($UseSharedDevInfra) {
+    if (-not $PSBoundParameters.ContainsKey('ErpDbHost') -and -not $env:ERP_DB_HOST) { $ErpDbHost = $DevInfraConnectHost }
+    if (-not $PSBoundParameters.ContainsKey('ErpDbPort') -and -not $env:ERP_DB_PORT) { $ErpDbPort = $DevPostgresPort }
+    if (-not $PSBoundParameters.ContainsKey('AgentDbHost') -and -not $env:AGENT_DB_HOST) { $AgentDbHost = $DevInfraConnectHost }
+    if (-not $PSBoundParameters.ContainsKey('AgentDbPort') -and -not $env:AGENT_DB_PORT) { $AgentDbPort = $DevPostgresPort }
+    if (-not $PSBoundParameters.ContainsKey('RedisHost') -and -not $env:ERP_REDIS_HOST) { $RedisHost = $DevInfraConnectHost }
+    if (-not $PSBoundParameters.ContainsKey('RedisPort') -and -not $env:ERP_REDIS_PORT) { $RedisPort = $DevRedisPort }
+}
+elseif ($StartDevInfra) {
+    if (-not $PSBoundParameters.ContainsKey('ErpDbHost') -and -not $env:ERP_DB_HOST) { $ErpDbHost = $DevInfraConnectHost }
+    if (-not $PSBoundParameters.ContainsKey('ErpDbPort') -and -not $env:ERP_DB_PORT) { $ErpDbPort = $DevPostgresPort }
+    if (-not $PSBoundParameters.ContainsKey('AgentDbHost') -and -not $env:AGENT_DB_HOST) { $AgentDbHost = $DevInfraConnectHost }
+    if (-not $PSBoundParameters.ContainsKey('AgentDbPort') -and -not $env:AGENT_DB_PORT) { $AgentDbPort = $DevPostgresPort }
+    if (-not $PSBoundParameters.ContainsKey('RedisHost') -and -not $env:ERP_REDIS_HOST) { $RedisHost = $DevInfraConnectHost }
+    if (-not $PSBoundParameters.ContainsKey('RedisPort') -and -not $env:ERP_REDIS_PORT) { $RedisPort = $DevRedisPort }
+}
+else {
+    if ([string]::IsNullOrWhiteSpace($ErpDbHost)) { $ErpDbHost = '127.0.0.1' }
+    if ($ErpDbPort -le 0) { $ErpDbPort = 5432 }
+    if ([string]::IsNullOrWhiteSpace($AgentDbHost)) { $AgentDbHost = $ErpDbHost }
+    if ($AgentDbPort -le 0) { $AgentDbPort = $ErpDbPort }
+    if ([string]::IsNullOrWhiteSpace($RedisHost)) { $RedisHost = '127.0.0.1' }
+    if ($RedisPort -le 0) { $RedisPort = 6379 }
 }
 
 function Resolve-LanHost {

@@ -10,11 +10,7 @@ from backend.app.agent.role_profiles import role_profile_for_key, role_state_pay
 from backend.app.erp_identity import role_resident_profile, user_can_access_role_resident
 
 BUYER_ROLE_KEYS = {
-    "buyer",
     "purchase_user",
-    "purchase_staff",
-    "entrust_purchaser",
-    "entrust_purchase_user",
 }
 
 

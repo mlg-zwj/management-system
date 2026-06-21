@@ -253,7 +253,7 @@ def test_design_trace_access_hides_payload() -> None:
         },
         unread_roles=["design_user", "purchase_user"],
     )
-    access = ProcurementTraceAccessContext(allowed_role_keys=("designer",))
+    access = ProcurementTraceAccessContext(allowed_role_keys=("design_user",))
 
     event = event_to_read(row, access=access)
     trace = trace_to_read(row.trace_key, [row], access=access)
@@ -287,7 +287,7 @@ def test_supplier_trace_access_sees_only_public_payload_fields() -> None:
     }
 
 
-def test_trace_access_normalizes_erp_role_aliases_for_visibility() -> None:
+def test_trace_access_does_not_normalize_erp_role_aliases_for_visibility() -> None:
     row = _trace_row(
         payload={"requestNo": "PR20260620014"},
         visible_roles=["design_user", "purchase_manager", "supplier"],
@@ -295,12 +295,12 @@ def test_trace_access_normalizes_erp_role_aliases_for_visibility() -> None:
     service = ProcurementTraceService(lambda: None)  # type: ignore[arg-type]
 
     assert ProcurementTraceAccessContext(allowed_role_keys=("entrust_designer",)).role_keys == (
-        "design_user",
+        "entrust_designer",
     )
     assert ProcurementTraceAccessContext(
         allowed_role_keys=("entrust_purchase_manager",)
-    ).role_keys == ("purchase_manager",)
-    assert service.can_view(
+    ).role_keys == ("entrust_purchase_manager",)
+    assert not service.can_view(
         row,
         ProcurementTraceAccessContext(allowed_role_keys=("supplier_user",)),
     )
@@ -416,7 +416,7 @@ def test_trace_read_receipt_clears_only_current_role() -> None:
         payload={"requestNo": "PR20260620007"},
         unread_roles=["design_user", "purchase_user"],
     )
-    access = ProcurementTraceAccessContext(allowed_role_keys=("designer",))
+    access = ProcurementTraceAccessContext(allowed_role_keys=("design_user",))
 
     changed = clear_unread_roles_for_access(row, access=access, role_key="design_user")
 
@@ -429,7 +429,7 @@ def test_trace_read_receipt_rejects_other_role() -> None:
         payload={"requestNo": "PR20260620008"},
         unread_roles=["design_user", "purchase_user"],
     )
-    access = ProcurementTraceAccessContext(allowed_role_keys=("designer",))
+    access = ProcurementTraceAccessContext(allowed_role_keys=("design_user",))
 
     changed = clear_unread_roles_for_access(row, access=access, role_key="purchase_user")
 
@@ -507,7 +507,7 @@ def test_trace_query_adapter_extracts_query_and_keeps_design_role_scope() -> Non
     assert access.role_keys == ("design_user",)
 
     supplier_access = trace_access_context_for_role(
-        active_role_key="entrust_supplier_user",
+        active_role_key="supplier",
         actor_role="supplier",
     )
     assert supplier_access.is_supplier is True

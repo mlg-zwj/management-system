@@ -25,24 +25,16 @@ const EMBEDDED_QUERY_PARAM_KEYS = ["embedded", "handoff", "erpHandoff"] as const
 const EMPTY_PAUSED_ROLE_RESIDENT_KEYS = new Set<string>();
 
 const ROLE_RESIDENT_LABELS: Record<string, string> = {
-  buyer: "采购人员",
   purchase_user: "采购人员",
   purchase_manager: "采购主管",
   outsource_manager: "委外主管",
-  "outsource-manager": "委外主管",
-  outsource_supervisor: "委外主管",
-  production_outsource_manager: "委外主管",
   production_planner: "排产人员",
   design_user: "设计人员",
   design_manager: "设计主管",
-  warehouse: "仓库人员",
   warehouse_user: "仓库人员",
-  "warehouse-user": "仓库人员",
   supplier: "供应商",
   processor: "加工方",
-  quality: "品质人员",
   quality_user: "品质人员",
-  production_user: "排产人员",
 };
 
 function queryText(value: string | null) {

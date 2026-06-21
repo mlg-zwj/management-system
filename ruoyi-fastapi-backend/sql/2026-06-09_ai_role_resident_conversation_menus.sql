@@ -46,25 +46,25 @@ BEGIN
         SELECT *
           FROM (
             VALUES
-              ('设计人员AI对话', 'procurement-conversation/design-user', 'AiProcurementConversationDesignUser', 1,
+              ('设计人员AI对话', 'procurement-conversation/design_user', 'AiProcurementConversationDesignUser', 1,
                'ai:procurementConversation:designUser', 'design_user',
                '{"roleResident":"design_user","roleTitle":"设计人员常驻会话","roleLabel":"设计人员"}'),
-              ('设计主管AI对话', 'procurement-conversation/design-manager', 'AiProcurementConversationDesignManager', 2,
+              ('设计主管AI对话', 'procurement-conversation/design_manager', 'AiProcurementConversationDesignManager', 2,
                'ai:procurementConversation:designManager', 'design_manager',
                '{"roleResident":"design_manager","roleTitle":"设计主管常驻会话","roleLabel":"设计主管"}'),
-              ('采购人员AI对话', 'procurement-conversation/purchase-user', 'AiProcurementConversationPurchaseUser', 3,
+              ('采购人员AI对话', 'procurement-conversation/purchase_user', 'AiProcurementConversationPurchaseUser', 3,
                'ai:procurementConversation:purchaseUser', 'purchase_user',
                '{"roleResident":"purchase_user","roleTitle":"采购人员常驻会话","roleLabel":"采购人员"}'),
-              ('采购主管AI对话', 'procurement-conversation/purchase-manager', 'AiProcurementConversationPurchaseManager', 4,
+              ('采购主管AI对话', 'procurement-conversation/purchase_manager', 'AiProcurementConversationPurchaseManager', 4,
                'ai:procurementConversation:purchaseManager', 'purchase_manager',
                '{"roleResident":"purchase_manager","roleTitle":"采购主管常驻会话","roleLabel":"采购主管"}'),
-              ('委外AI对话', 'procurement-conversation/outsource-manager', 'AiProcurementConversationOutsourceManager', 5,
+              ('委外AI对话', 'procurement-conversation/outsource_manager', 'AiProcurementConversationOutsourceManager', 5,
                'ai:procurementConversation:outsourceManager', 'outsource_manager',
                '{"roleResident":"outsource_manager","roleTitle":"委外主管常驻会话","roleLabel":"委外主管"}'),
-              ('仓库人员AI对话', 'procurement-conversation/warehouse-user', 'AiProcurementConversationWarehouseUser', 6,
+              ('仓库人员AI对话', 'procurement-conversation/warehouse_user', 'AiProcurementConversationWarehouseUser', 6,
                'ai:procurementConversation:warehouseUser', 'warehouse_user',
                '{"roleResident":"warehouse_user","roleTitle":"仓库人员常驻会话","roleLabel":"仓库人员"}'),
-              ('排产人员AI对话', 'procurement-conversation/production-planner', 'AiProcurementConversationProductionPlanner', 7,
+              ('排产人员AI对话', 'procurement-conversation/production_planner', 'AiProcurementConversationProductionPlanner', 7,
                'ai:procurementConversation:productionPlanner', 'production_planner',
                '{"roleResident":"production_planner","roleTitle":"排产人员常驻会话","roleLabel":"排产人员"}'),
               ('供应商AI对话', 'procurement-conversation/supplier', 'AiProcurementConversationSupplier', 8,
@@ -73,7 +73,7 @@ BEGIN
               ('加工方AI对话', 'procurement-conversation/processor', 'AiProcurementConversationProcessor', 9,
                'ai:procurementConversation:processor', 'processor',
                '{"roleResident":"processor","roleTitle":"加工方常驻会话","roleLabel":"加工方"}'),
-              ('品质人员AI对话', 'procurement-conversation/quality-user', 'AiProcurementConversationQualityUser', 10,
+              ('品质人员AI对话', 'procurement-conversation/quality_user', 'AiProcurementConversationQualityUser', 10,
                'ai:procurementConversation:qualityUser', 'quality_user',
                '{"roleResident":"quality_user","roleTitle":"品质人员常驻会话","roleLabel":"品质人员"}')
           ) AS seed(menu_name, path, route_name, order_num, perms, role_key, query)
@@ -127,25 +127,25 @@ BEGIN
 
     WITH role_seed(menu_name, path, perms, role_key) AS (
         VALUES
-          ('设计人员AI对话', 'procurement-conversation/design-user',
+          ('设计人员AI对话', 'procurement-conversation/design_user',
            'ai:procurementConversation:designUser', 'design_user'),
-          ('设计主管AI对话', 'procurement-conversation/design-manager',
+          ('设计主管AI对话', 'procurement-conversation/design_manager',
            'ai:procurementConversation:designManager', 'design_manager'),
-          ('采购人员AI对话', 'procurement-conversation/purchase-user',
+          ('采购人员AI对话', 'procurement-conversation/purchase_user',
            'ai:procurementConversation:purchaseUser', 'purchase_user'),
-          ('采购主管AI对话', 'procurement-conversation/purchase-manager',
+          ('采购主管AI对话', 'procurement-conversation/purchase_manager',
            'ai:procurementConversation:purchaseManager', 'purchase_manager'),
-          ('委外AI对话', 'procurement-conversation/outsource-manager',
+          ('委外AI对话', 'procurement-conversation/outsource_manager',
            'ai:procurementConversation:outsourceManager', 'outsource_manager'),
-          ('仓库人员AI对话', 'procurement-conversation/warehouse-user',
+          ('仓库人员AI对话', 'procurement-conversation/warehouse_user',
            'ai:procurementConversation:warehouseUser', 'warehouse_user'),
-          ('排产人员AI对话', 'procurement-conversation/production-planner',
+          ('排产人员AI对话', 'procurement-conversation/production_planner',
            'ai:procurementConversation:productionPlanner', 'production_planner'),
           ('供应商AI对话', 'procurement-conversation/supplier',
            'ai:procurementConversation:supplier', 'supplier'),
           ('加工方AI对话', 'procurement-conversation/processor',
            'ai:procurementConversation:processor', 'processor'),
-          ('品质人员AI对话', 'procurement-conversation/quality-user',
+          ('品质人员AI对话', 'procurement-conversation/quality_user',
            'ai:procurementConversation:qualityUser', 'quality_user')
     ),
     ranked_role_menus AS (
@@ -248,7 +248,7 @@ BEGIN
       FROM public.sys_role role
       JOIN public.sys_menu menu
         ON menu.perms = 'ai:procurementConversation:outsourceManager'
-     WHERE role.role_key IN ('outsource_manager', 'outsource_supervisor', 'production_outsource_manager', 'entrust_outsource_manager')
+     WHERE role.role_key IN ('outsource_manager')
        AND role.status = '0'
        AND menu.visible = '0'
        AND menu.status = '0'

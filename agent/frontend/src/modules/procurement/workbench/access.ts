@@ -1,15 +1,6 @@
 const BUYER_WORKBENCH_ROLE_KEYS = new Set([
   "purchase_user",
-  "buyer",
-  "purchaser",
-  "purchase_staff",
-  "entrust_purchaser",
-  "entrust_purchase_user",
   "purchase_manager",
-  "purchase_approver",
-  "purchase_supervisor",
-  "procurement_manager",
-  "entrust_purchase_manager",
 ]);
 
 export function normalizedPurchaseWorkbenchRoleKey(value: unknown) {

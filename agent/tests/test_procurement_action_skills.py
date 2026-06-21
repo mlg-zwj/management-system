@@ -60,7 +60,7 @@ def test_normalize_erp_context_from_get_info_payload() -> None:
                 "dept": {"deptId": 3, "deptName": "供应商门户"},
                 "role": [{"roleKey": "supplier"}],
             },
-            "roles": ["supplier_user"],
+            "roles": ["supplier"],
             "permissions": ["purchase:ai:reply"],
         }
     )
@@ -68,7 +68,7 @@ def test_normalize_erp_context_from_get_info_payload() -> None:
     assert context["scopeType"] == "supplier"
     assert context["userId"] == 8
     assert context["partnerId"] == 920207
-    assert context["roleKeys"] == ["supplier", "supplier_user"]
+    assert context["roleKeys"] == ["supplier"]
     assert context["dept"] == {"deptId": 3, "deptName": "供应商门户"}
     assert context["permissions"] == ["purchase:ai:reply"]
 

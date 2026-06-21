@@ -113,7 +113,7 @@ def test_external_role_message_uses_shared_role_resident_profile() -> None:
     result = _run(
         create_external_role_message(
             ExternalRoleMessageBody(
-                roleKey="buyer",
+                roleKey="purchase_user",
                 topic="supplier_quote_received",
                 content="供应商已提交报价，请查看。",
                 payload={"orderNo": "PO-1"},

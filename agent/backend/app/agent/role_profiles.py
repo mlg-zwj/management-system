@@ -29,7 +29,7 @@ class AgentRoleProfile:
     字段含义：
     - key: 后端内部使用的 canonical role key，例如 purchase_user。
     - label/title: 给前端和 prompt 使用的中文展示名。
-    - aliases: ERP 历史 roleKey、URL 参数或旧系统角色名的兼容别名。
+    - aliases: 角色别名集合。当前开发阶段已清空历史兼容，只接受 canonical key。
     - focus: 注入 system prompt 的角色职责。
     - boundaries: 注入 system prompt 的权限边界，防止模型跨角色答复或越权写入。
     - workbench_layout/capabilities: 前端工作台和按钮能力的控制信息。
@@ -97,9 +97,8 @@ SCHEDULING_ACTION_SKILLS = frozenset(
         _scheduling_action("move_gantt_item"),
         _scheduling_action("create_exception"),
         _scheduling_action("schedule_urgent_order"),
-            }
+    }
 )
-ACCOUNT_PERMISSION_QUERY_SKILL = "account_permission_query"
 
 # 主管类角色常用的只读查询集合。写操作仍要通过各自 action skills 明确授权。
 SUPERVISOR_QUERY_SKILLS = frozenset(
@@ -151,7 +150,7 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
         key="design_user",
         label="设计人员",
         title="设计人员常驻会话",
-        aliases=frozenset({"designer", "design_staff", "entrust_design_user"}),
+        aliases=frozenset(),
         focus="处理设计上传、料单解析、采购明细确认和设计侧补充说明。",
         boundaries=(
             "只负责设计侧输入和确认，不替代设计主管审批。",
@@ -209,15 +208,7 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
         key="purchase_user",
         label="采购人员",
         title="采购人员常驻会话",
-        aliases=frozenset(
-            {
-                "buyer",
-                "purchaser",
-                "purchase_staff",
-                "entrust_purchaser",
-                "entrust_purchase_user",
-            }
-        ),
+        aliases=frozenset(),
         focus="处理采购任务读取、固定拆单分组地区确认、询价发布、报价汇总、截单比价和跟单异常。",
         boundaries=(
             "采购写操作必须带真实业务 ID，并由 ERP 当前登录态再次鉴权。",
@@ -243,14 +234,7 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
         key="purchase_manager",
         label="采购主管",
         title="采购主管常驻会话",
-        aliases=frozenset(
-            {
-                "purchase_approver",
-                "purchase_supervisor",
-                "procurement_manager",
-                "entrust_purchase_manager",
-            }
-        ),
+        aliases=frozenset(),
         focus=(
             "处理采购任务读取、固定拆单分组地区确认、询价发布、报价汇总、截单比价、"
             "跟单异常、采购审批、采购员分派和采购异常升级。"
@@ -283,15 +267,7 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
         key="outsource_manager",
         label="委外主管",
         title="委外主管常驻会话",
-        aliases=frozenset(
-            {
-                "outsource-manager",
-                "outsource_supervisor",
-                "outsourcing_manager",
-                "production_outsource_manager",
-                "entrust_outsource_manager",
-            }
-        ),
+        aliases=frozenset(),
         focus="处理内部委外项目决策、加工商匹配、委外工单和委外批次跟进。",
         boundaries=(
             "委外主管是内部管理视角，不替加工方接单、报价或上报进度。",
@@ -329,9 +305,7 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
         key="warehouse_user",
         label="仓库人员",
         title="仓库人员常驻会话",
-        aliases=frozenset(
-            {"warehouse", "warehouse_staff", "warehouse_manager", "entrust_warehouse_user"}
-        ),
+        aliases=frozenset(),
         focus="处理库存查询、到货、入库、收货异常和仓库侧协同反馈。",
         boundaries=(
             "库存写操作必须走 ERP 仓库接口，当前对话只开放只读库存查询。",
@@ -355,7 +329,7 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
         key="production_planner",
         label="排产人员",
         title="排产人员常驻会话",
-        aliases=frozenset({"production_user", "scheduling_user", "scheduler"}),
+        aliases=frozenset(),
         focus="处理排产计划、交期影响、产能协调和生产需求确认。",
         boundaries=(
             "只处理排产计划、生产工单、产能、工序、机台和交期相关事项。",
@@ -383,9 +357,7 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
         key="supplier",
         label="供应商",
         title="供应商常驻会话",
-        aliases=frozenset(
-            {"supplier_user", "supplier_manager", "entrust_supplier", "entrust_supplier_user"}
-        ),
+        aliases=frozenset(),
         focus="处理供应商报价、接单、拒单、发货进度更新和交付异常反馈。",
         boundaries=(
             "只能查看和操作 ERP token 绑定供应商可见的任务。",
@@ -413,7 +385,7 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
         key="processor",
         label="加工方",
         title="加工方常驻会话",
-        aliases=frozenset({"outsource_processor", "machining_vendor"}),
+        aliases=frozenset(),
         focus="处理加工任务、交付进度、异常反馈和外协协同确认。",
         boundaries=(
             "只处理绑定加工方可见任务。",
@@ -436,7 +408,7 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
         key="quality_user",
         label="品质人员",
         title="品质人员常驻会话",
-        aliases=frozenset({"quality", "quality_manager", "qc", "qc_user", "inspector"}),
+        aliases=frozenset(),
         focus="处理质检、验收、质量异常和质量结果协同。",
         boundaries=(
             "质检结论必须由 ERP 质检接口写入。",
@@ -469,12 +441,10 @@ ROLE_PROFILE_ALIASES = {
 }
 ROLE_PROFILE_ALIASES.update({profile.key: profile.key for profile in ROLE_PROFILES})
 
-# actor_role 是接口层的粗角色，不能直接等同 ERP 角色；这里只做兜底映射。
+# actor_role 是接口层的粗角色，不能直接等同 ERP roleResident。
+# 开发阶段已清理历史会话和旧 roleKey 别名，这里不再把旧称兜底成 activeRole。
 ACTOR_ROLE_ALIASES = {
-    "buyer": "purchase_user",
-    "purchaser": "purchase_user",
     "supplier": "supplier",
-    "warehouse": "warehouse_user",
     "user": "",
     "admin": "",
     "dev": "",
@@ -484,7 +454,7 @@ ACTOR_ROLE_ALIASES = {
 def normalize_role_profile_key(value: Any) -> str:
     """把任意角色输入规范成 canonical role key。
 
-    这里兼容 ERP roleKey、URL query 里的 roleResident/aiRole，以及历史别名。
+    这里只规范大小写和空白；旧 roleKey 别名不再映射到 canonical role。
     """
     normalized = str(value or "").strip().lower()
     return ROLE_PROFILE_ALIASES.get(normalized, normalized)

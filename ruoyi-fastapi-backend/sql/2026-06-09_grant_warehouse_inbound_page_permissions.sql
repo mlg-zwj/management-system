@@ -10,7 +10,7 @@ warehouse_roles AS (
      WHERE status = '0'
        AND del_flag = '0'
        AND (
-           role_key IN ('entrust_warehouse_user', 'warehouse_user', 'warehouse_staff', 'warehouse_manager')
+           role_key IN ('warehouse_user')
            OR role_name LIKE U&'%\4ed3\5e93\4eba\5458%'
        )
 ),
