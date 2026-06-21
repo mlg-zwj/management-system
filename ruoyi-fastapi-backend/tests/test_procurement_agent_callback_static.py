@@ -154,6 +154,7 @@ class ProcurementAgentCallbackStaticTestCase(unittest.TestCase):
     def test_start_stop_scripts_manage_agent_backend_and_frontend(self):
         start_content = (REPO_ROOT / 'start_all.ps1').read_text(encoding='utf-8')
         stop_content = (REPO_ROOT / 'stop_all.ps1').read_text(encoding='utf-8')
+        start_bat_content = (REPO_ROOT / 'start_all.bat').read_text(encoding='utf-8')
 
         self.assertIn('agent-backend', start_content)
         self.assertIn('agent-frontend', start_content)
@@ -175,9 +176,12 @@ class ProcurementAgentCallbackStaticTestCase(unittest.TestCase):
         self.assertIn('REDIS_DATABASE = \'2\'', start_content)
         self.assertIn('UseSharedDevInfra', start_content)
         self.assertIn('DevInfraHost', start_content)
+        self.assertIn('192.168.3.5', start_content)
         self.assertIn('Import-LocalEnvFile', start_content)
         self.assertIn(".env.local", start_content)
         self.assertIn('shared dev infra mode does not require local Docker', start_content)
+        self.assertIn('USE_SHARED_DEV_INFRA=true', start_bat_content)
+        self.assertIn('ERP_DEV_INFRA_HOST=192.168.3.5', start_bat_content)
         self.assertIn('Shared Docker infrastructure is not stopped by this checkout.', stop_content)
         self.assertIn('$ProcurementAiBaseUrl/health', start_content)
         self.assertIn('*.pid.json', stop_content)

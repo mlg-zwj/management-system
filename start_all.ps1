@@ -7,8 +7,8 @@ param(
     [int]$CaiGouFrontendPort = 19081,
     [int]$DevPostgresPort = 15432,
     [int]$DevRedisPort = 16379,
-    [string]$DevInfraHost = $(if ($env:ERP_DEV_INFRA_HOST) { $env:ERP_DEV_INFRA_HOST } else { '127.0.0.1' }),
-    [switch]$UseSharedDevInfra = $(if ($env:USE_SHARED_DEV_INFRA -match '^(1|true|yes)$') { $true } else { $false }),
+    [string]$DevInfraHost = $(if ($env:ERP_DEV_INFRA_HOST) { $env:ERP_DEV_INFRA_HOST } else { '192.168.3.5' }),
+    [switch]$UseSharedDevInfra = $(if ($env:USE_SHARED_DEV_INFRA -match '^(0|false|no)$') { $false } else { $true }),
     [string]$DevComposeProject = $(if ($env:COMPOSE_PROJECT_NAME) { $env:COMPOSE_PROJECT_NAME } else { 'erpsystem-dev' }),
     [string]$CaiGouComposeProject = $(if ($env:AGENT_COMPOSE_PROJECT) { $env:AGENT_COMPOSE_PROJECT } elseif ($env:CAIGOU_COMPOSE_PROJECT) { $env:CAIGOU_COMPOSE_PROJECT } else { 'agent' }),
     [string]$LanHost = $(if ($env:LAN_HOST) { $env:LAN_HOST } else { '' }),
@@ -55,7 +55,14 @@ if (-not $PSBoundParameters.ContainsKey('CaiGouFrontendPort') -and $env:AGENT_FR
 if (-not $PSBoundParameters.ContainsKey('DevPostgresPort') -and $env:ERP_DEV_POSTGRES_PORT) { $DevPostgresPort = [int]$env:ERP_DEV_POSTGRES_PORT }
 if (-not $PSBoundParameters.ContainsKey('DevRedisPort') -and $env:ERP_DEV_REDIS_PORT) { $DevRedisPort = [int]$env:ERP_DEV_REDIS_PORT }
 if (-not $PSBoundParameters.ContainsKey('DevInfraHost') -and $env:ERP_DEV_INFRA_HOST) { $DevInfraHost = $env:ERP_DEV_INFRA_HOST }
-if (-not $PSBoundParameters.ContainsKey('UseSharedDevInfra')) { $UseSharedDevInfra = $env:USE_SHARED_DEV_INFRA -match '^(1|true|yes)$' }
+if (-not $PSBoundParameters.ContainsKey('UseSharedDevInfra')) {
+    $UseSharedDevInfra = if ($env:USE_SHARED_DEV_INFRA) {
+        $env:USE_SHARED_DEV_INFRA -match '^(1|true|yes)$'
+    }
+    else {
+        $true
+    }
+}
 if (-not $PSBoundParameters.ContainsKey('DevComposeProject') -and $env:COMPOSE_PROJECT_NAME) { $DevComposeProject = $env:COMPOSE_PROJECT_NAME }
 if (-not $PSBoundParameters.ContainsKey('CaiGouComposeProject')) {
     if ($env:AGENT_COMPOSE_PROJECT) { $CaiGouComposeProject = $env:AGENT_COMPOSE_PROJECT }
