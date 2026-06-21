@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import type {
   InteractionRequest,
@@ -17,9 +17,13 @@ import {
   EMPTY_GENERATED_WORK_ORDER_CARD,
   EMPTY_WORK_ORDER_GENERATION_PANEL,
   blockedWorkOrderReasonMessage,
+  buildGeneratedWorkOrdersWidget,
+  buildWorkOrderGenerationWidget,
   extractWorkOrderCandidateQuery,
   formatGeneratedWorkOrderNumbers,
+  generatedWorkOrderCardStateFromWidget,
   normalizeProductionWorkOrderCandidate,
+  workOrderGenerationStateFromWidget,
   workOrderGenerateCount,
   workOrderGenerationIntent,
   workOrderPreplanSuggestionActions,
@@ -42,6 +46,7 @@ type UseProductionWorkOrderGenerationOptions = {
   enabled: boolean;
   stateGeneration: Record<string, unknown> | null;
   fallbackMoldNo?: string | null;
+  messages?: Array<{ id: string; role: "assistant" | "user"; widgets?: MessageWidget[] }>;
   appendUserMessage: (content: string) => void;
   appendAssistantMessage: AppendAssistantMessage;
   setBusy: (busy: boolean) => void;
@@ -57,6 +62,7 @@ export function useProductionWorkOrderGeneration({
   enabled,
   stateGeneration,
   fallbackMoldNo,
+  messages = [],
   appendUserMessage,
   appendAssistantMessage,
   setBusy,
@@ -68,11 +74,37 @@ export function useProductionWorkOrderGeneration({
   const [generatedWorkOrderCard, setGeneratedWorkOrderCard] = useState<GeneratedWorkOrderCardState>(
     EMPTY_GENERATED_WORK_ORDER_CARD,
   );
+  const restoredFromMessagesRef = useRef(false);
 
   useEffect(() => {
+    restoredFromMessagesRef.current = false;
     setWorkOrderGenerationPanel(EMPTY_WORK_ORDER_GENERATION_PANEL);
     setGeneratedWorkOrderCard(EMPTY_GENERATED_WORK_ORDER_CARD);
   }, [enabled, sessionId]);
+
+  useEffect(() => {
+    if (!enabled || restoredFromMessagesRef.current || messages.length === 0) {
+      return;
+    }
+    restoredFromMessagesRef.current = true;
+    let restoredPanel: WorkOrderGenerationPanelState | null = null;
+    let restoredResult: GeneratedWorkOrderCardState | null = null;
+    for (const message of messages) {
+      if (message.role !== "assistant") {
+        continue;
+      }
+      for (const widget of message.widgets ?? []) {
+        restoredPanel = workOrderGenerationStateFromWidget(widget, message.id) ?? restoredPanel;
+        restoredResult = generatedWorkOrderCardStateFromWidget(widget, message.id) ?? restoredResult;
+      }
+    }
+    if (restoredPanel) {
+      setWorkOrderGenerationPanel((current) => (current.visible ? current : restoredPanel));
+    }
+    if (restoredResult) {
+      setGeneratedWorkOrderCard((current) => (current.visible ? current : restoredResult));
+    }
+  }, [enabled, messages]);
 
   useEffect(() => {
     if (!enabled || !stateGeneration) {
@@ -83,7 +115,7 @@ export function useProductionWorkOrderGeneration({
       return;
     }
     const query = (getRecord(stateGeneration.query) ?? {}) as ProductionWorkOrderCandidateQuery;
-    setWorkOrderGenerationPanel({
+    setWorkOrderGenerationPanel((current) => current.visible ? current : {
       visible: true,
       mode: "inline",
       loading: false,
@@ -95,7 +127,7 @@ export function useProductionWorkOrderGeneration({
       result: result as ProductionWorkOrderGenerateResult,
       anchorMessageId: null,
     });
-    setGeneratedWorkOrderCard(EMPTY_GENERATED_WORK_ORDER_CARD);
+    setGeneratedWorkOrderCard((current) => (current.visible ? current : EMPTY_GENERATED_WORK_ORDER_CARD));
   }, [enabled, stateGeneration]);
 
   const setWorkOrderGenerationLoading = useCallback(
@@ -157,6 +189,13 @@ export function useProductionWorkOrderGeneration({
         const anchorMessageId = appendAssistantMessage(
           `找到 ${selectableIds.length} 个可下工单零件，已在下方卡片展示，可全选或调整后批量下达。`,
           "生产工单",
+          [
+            buildWorkOrderGenerationWidget({
+              candidates: rows,
+              query,
+              selectedPartIds: selectableIds,
+            }),
+          ],
         );
         setWorkOrderGenerationPanel((current) => ({ ...current, anchorMessageId }));
       } catch (error) {
@@ -218,7 +257,7 @@ export function useProductionWorkOrderGeneration({
             skippedCount > 0 ? `；未下达 ${skippedCount} 个零件` : ""
           }。下方卡片可查看本次工单。`,
           "生产工单",
-          undefined,
+          [buildGeneratedWorkOrdersWidget({ query, result })],
           undefined,
           workOrderPreplanSuggestionActions(query, result),
         );
@@ -300,7 +339,7 @@ export function useProductionWorkOrderGeneration({
             skippedCount > 0 ? `；未生成 ${skippedCount} 个零件` : ""
           }。`,
           "生产工单",
-          undefined,
+          [buildGeneratedWorkOrdersWidget({ query: candidateQuery, result })],
           undefined,
           workOrderPreplanSuggestionActions(candidateQuery, result),
         );

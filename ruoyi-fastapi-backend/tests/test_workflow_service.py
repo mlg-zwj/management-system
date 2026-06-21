@@ -56,14 +56,17 @@ class WorkflowServiceTestCase(unittest.IsolatedAsyncioTestCase):
             process_name='Purchase Request Approval',
             status='active',
         )
-        start_node = SimpleNamespace(id=100, node_type='start', node_name='Start')
+        start_node = SimpleNamespace(id=100, node_code='START', node_type='start', node_name='Start', node_order=1)
         approval_node = SimpleNamespace(
             id=101,
+            node_code='MANAGER_APPROVAL',
             node_type='approval',
             node_name='Manager Approval',
+            node_order=2,
             approver_type='role',
             role_ids='5',
             approver_ids=None,
+            selection_mode='role_auto',
         )
         users_for_role = [SimpleNamespace(user_id=7), SimpleNamespace(user_id=8)]
         todo_tasks: list = []
@@ -95,6 +98,14 @@ class WorkflowServiceTestCase(unittest.IsolatedAsyncioTestCase):
             ),
             patch(
                 'module_admin.service.workflow_service.WorkflowDao.add_approval_record',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.add_instance_node',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.add_cc_task',
                 AsyncMock(),
             ),
             patch(
@@ -140,14 +151,17 @@ class WorkflowServiceTestCase(unittest.IsolatedAsyncioTestCase):
             process_name='Design Order Approval',
             status='active',
         )
-        start_node = SimpleNamespace(id=100, node_type='start', node_name='Start')
+        start_node = SimpleNamespace(id=100, node_code='START', node_type='start', node_name='Start', node_order=1)
         approval_node = SimpleNamespace(
             id=101,
+            node_code='DESIGN_JOINT_APPROVAL',
             node_type='approval',
             node_name='Design Joint Approval',
+            node_order=2,
             approver_type='role',
             role_ids='5',
             approver_ids=None,
+            selection_mode='role_auto',
         )
 
         async def _add_process_instance(_db, instance):
@@ -173,6 +187,14 @@ class WorkflowServiceTestCase(unittest.IsolatedAsyncioTestCase):
             ),
             patch(
                 'module_admin.service.workflow_service.WorkflowDao.add_approval_record',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.add_instance_node',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.add_cc_task',
                 AsyncMock(),
             ),
             patch(
@@ -236,6 +258,10 @@ class WorkflowServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(),
             ) as update_todo_task,
             patch(
+                'module_admin.service.workflow_service.WorkflowDao.get_instance_node_by_node_id',
+                AsyncMock(return_value=None),
+            ),
+            patch(
                 'module_admin.service.workflow_service.WorkflowDao.cancel_todo_tasks_by_instance_node',
                 AsyncMock(),
             ) as cancel_todo_tasks_by_instance_node,
@@ -293,6 +319,10 @@ class WorkflowServiceTestCase(unittest.IsolatedAsyncioTestCase):
             patch(
                 'module_admin.service.workflow_service.WorkflowDao.update_todo_task',
                 AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.get_instance_node_by_node_id',
+                AsyncMock(return_value=None),
             ),
             patch(
                 'module_admin.service.workflow_service.WorkflowDao.cancel_todo_tasks_by_instance_node',

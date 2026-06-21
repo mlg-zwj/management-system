@@ -1,15 +1,19 @@
+import json
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from module_admin.entity.do.workflow_do import (
-    ProcessDefinition, NodeDefinition, ProcessInstance, ApprovalRecord, TodoTask
+    ProcessDefinition, NodeDefinition, ProcessInstance, ApprovalRecord, TodoTask, InstanceNode, CcTask
 )
 from module_admin.entity.vo.workflow_vo import (
     ProcessDefinitionModel, ProcessDefinitionPageQueryModel,
     NodeDefinitionModel, ProcessInstanceModel, ProcessInstancePageQueryModel,
-    ApprovalRecordModel, TodoTaskModel, TodoTaskPageQueryModel, StartProcessModel, ApproveModel
+    ApprovalRecordModel, TodoTaskModel, TodoTaskPageQueryModel, StartProcessModel, ApproveModel,
+    CcTaskPageQueryModel
 )
 from module_admin.dao.workflow_dao import WorkflowDao
+from module_admin.dao.user_dao import UserDao
+from module_admin.service.message_center_service import MessageCenterService
 from module_admin.service.workflow_business_hooks import WorkflowBusinessHookRegistry
 from utils.common_util import CamelCaseUtil
 
@@ -140,13 +144,24 @@ class WorkflowService:
         start_node = next((n for n in nodes if n.node_type == 'start'), None)
         if not start_node:
             raise ValueError('流程缺少开始节点')
-        first_approval_node = next((n for n in nodes if n.node_type == 'approval'), None)
+        first_approval_node = None
+        if getattr(start_node, 'next_node_id', None):
+            next_node = await WorkflowDao.get_node_definition_by_id(db, start_node.next_node_id)
+            if next_node and next_node.node_type == 'approval':
+                first_approval_node = next_node
+        if not first_approval_node:
+            first_approval_node = next((n for n in nodes if n.node_type == 'approval'), None)
         if not first_approval_node:
             raise ValueError('流程缺少审批节点')
+        override_map = cls._build_approver_override_map(start_data)
+        node_assignee_map = await cls._build_node_assignee_map(db, nodes, override_map)
+        cc_user_ids = await cls._normalize_existing_user_ids(db, getattr(start_data, 'cc_user_ids', []) or [])
         instance = ProcessInstance(
             process_id=process_def.id,
             process_code=process_def.process_code,
             process_name=process_def.process_name,
+            template_code=process_def.process_code,
+            template_version=getattr(process_def, 'version', None) or 1,
             business_type=start_data.business_type,
             business_id=start_data.business_id,
             business_no=start_data.business_no,
@@ -156,9 +171,23 @@ class WorkflowService:
             current_node_id=first_approval_node.id,
             current_node_name=first_approval_node.node_name,
             status='pending',
+            approval_plan_json=cls._json_dumps({
+                'templateCode': process_def.process_code,
+                'templateVersion': getattr(process_def, 'version', None) or 1,
+                'payload': getattr(start_data, 'payload', {}) or {},
+            }),
+            cc_plan_json=cls._json_dumps({'ccUserIds': cc_user_ids}),
             start_time=datetime.now()
         )
         await WorkflowDao.add_process_instance(db, instance)
+        await cls._create_instance_node_snapshots(
+            db,
+            instance,
+            nodes,
+            first_approval_node,
+            node_assignee_map,
+        )
+        await cls._create_cc_tasks(db, instance, cc_user_ids)
         record = ApprovalRecord(
             instance_id=instance.id,
             node_id=start_node.id,
@@ -170,23 +199,37 @@ class WorkflowService:
             action_time=datetime.now()
         )
         await WorkflowDao.add_approval_record(db, record)
-        await cls._create_todo_task(db, instance, first_approval_node)
+        await cls._create_todo_task(
+            db,
+            instance,
+            first_approval_node,
+            assignee_ids=node_assignee_map.get(first_approval_node.id),
+        )
+        await cls._emit_approval_notice(
+            db,
+            event='approval.submitted',
+            instance=instance,
+            operator_name=user_name,
+            operation_label='提交审批',
+            status_label='审批中',
+            recipient_user_ids=[user_id],
+            action_label='查看审批',
+        )
         return instance
 
     @classmethod
-    async def _create_todo_task(cls, db: AsyncSession, instance: ProcessInstance, node: NodeDefinition):
-        assignee_ids = []
-        if node.approver_type == 'user' and node.approver_ids:
-            assignee_ids = [int(x) for x in node.approver_ids.split(',') if x.strip()]
-        elif node.approver_type == 'role' and node.role_ids:
-            from module_admin.dao.user_dao import UserDao
-            role_ids = [int(x) for x in node.role_ids.split(',') if x.strip()]
-            for role_id in role_ids:
-                users = await UserDao.get_user_list_by_role_id(db, role_id)
-                assignee_ids.extend([u.user_id for u in users])
+    async def _create_todo_task(
+        cls,
+        db: AsyncSession,
+        instance: ProcessInstance,
+        node: NodeDefinition,
+        assignee_ids: list[int] | None = None,
+    ):
+        if assignee_ids is None:
+            assignee_ids = await cls._resolve_node_assignee_ids(db, node)
         created_count = 0
+        created_user_ids = []
         for assignee_id in set(assignee_ids):
-            from module_admin.dao.user_dao import UserDao
             user = await UserDao.get_user_basic_by_id(db, assignee_id)
             if user:
                 task = TodoTask(
@@ -203,6 +246,7 @@ class WorkflowService:
                 )
                 await WorkflowDao.add_todo_task(db, task)
                 created_count += 1
+                created_user_ids.append(assignee_id)
         if created_count == 0:
             raise ValueError(f'流程节点 {node.node_name} 未找到候选审批人，请检查审批人配置')
 
@@ -241,9 +285,52 @@ class WorkflowService:
         await WorkflowDao.update_todo_task(db, task)
         if approve_data.action == 'approve':
             await WorkflowDao.cancel_todo_tasks_by_instance_node(db, instance.id, task.node_id)
+            await cls._complete_instance_node(
+                db,
+                instance,
+                task,
+                status='approved',
+                user_id=user_id,
+                user_name=user_name,
+                comment=approve_data.comment,
+            )
+            await cls._emit_approval_notice(
+                db,
+                event='approval.step.approved',
+                instance=instance,
+                node_name=task.node_name,
+                operator_name=user_name,
+                operation_label='审批通过',
+                status_label='已通过',
+                recipient_user_ids=[getattr(instance, 'initiator_id', None)],
+                action_label='查看审批',
+            )
             await cls._handle_approve(db, instance, task, user_id, user_name)
         elif approve_data.action == 'reject':
             await WorkflowDao.cancel_todo_tasks_by_instance_node(db, instance.id, task.node_id)
+            await cls._complete_instance_node(
+                db,
+                instance,
+                task,
+                status='rejected',
+                user_id=user_id,
+                user_name=user_name,
+                comment=approve_data.comment,
+            )
+            await cls._emit_approval_notice(
+                db,
+                event='approval.step.rejected',
+                instance=instance,
+                node_name=task.node_name,
+                operator_name=user_name,
+                operation_label='审批驳回',
+                status_label='已驳回',
+                recipient_user_ids=cls._merge_user_ids(
+                    [getattr(instance, 'initiator_id', None)],
+                    await cls._get_instance_cc_user_ids(db, instance.id),
+                ),
+                action_label='查看审批',
+            )
             await cls._handle_reject(db, instance, user_id, user_name, approve_data.comment)
         elif approve_data.action == 'transfer':
             await cls._handle_transfer(db, instance, task, approve_data.transfer_to, user_id)
@@ -290,16 +377,46 @@ class WorkflowService:
                 instance.current_node_name = next_node.node_name
                 await WorkflowDao.update_process_instance(db, instance)
                 await WorkflowDao.cancel_todo_tasks_by_instance(db, instance.id)
+                await cls._mark_instance_node_started(db, instance.id, next_node)
+                await cls._complete_end_instance_node(db, instance.id, next_node)
+                await cls._emit_approval_notice(
+                    db,
+                    event='approval.finished',
+                    instance=instance,
+                    node_name=next_node.node_name,
+                    operator_name=user_name,
+                    operation_label='审批完成',
+                    status_label='已通过',
+                    recipient_user_ids=cls._merge_user_ids(
+                        [getattr(instance, 'initiator_id', None)],
+                        await cls._get_instance_cc_user_ids(db, instance.id),
+                    ),
+                    action_label='查看审批',
+                )
                 await cls._handle_business_approved(db, instance, user_id, user_name)
             else:
                 instance.current_node_id = next_node.id
                 instance.current_node_name = next_node.node_name
                 await WorkflowDao.update_process_instance(db, instance)
+                await cls._mark_instance_node_started(db, instance.id, next_node)
                 await cls._create_todo_task(db, instance, next_node)
         else:
             instance.status = 'approved'
             instance.end_time = datetime.now()
             await WorkflowDao.update_process_instance(db, instance)
+            await cls._emit_approval_notice(
+                db,
+                event='approval.finished',
+                instance=instance,
+                operator_name=user_name,
+                operation_label='审批完成',
+                status_label='已通过',
+                recipient_user_ids=cls._merge_user_ids(
+                    [getattr(instance, 'initiator_id', None)],
+                    await cls._get_instance_cc_user_ids(db, instance.id),
+                ),
+                action_label='查看审批',
+            )
             await cls._handle_business_approved(db, instance, user_id, user_name)
 
     @classmethod
@@ -439,3 +556,337 @@ class WorkflowService:
             'instance': CamelCaseUtil.transform_result(instance),
             'records': [CamelCaseUtil.transform_result(r) for r in records]
         }
+
+    @classmethod
+    async def get_process_progress_services(cls, db: AsyncSession, instance_id: int) -> dict | None:
+        instance = await WorkflowDao.get_process_instance_by_id(db, instance_id)
+        if not instance:
+            return None
+        return await cls._build_process_progress(db, instance)
+
+    @classmethod
+    async def get_business_progress_services(
+        cls,
+        db: AsyncSession,
+        business_type: str,
+        business_id: int,
+    ) -> dict | None:
+        instance = await WorkflowDao.get_process_instance_by_business(db, business_type, business_id)
+        if not instance:
+            return None
+        return await cls._build_process_progress(db, instance)
+
+    @classmethod
+    async def get_my_cc_list_services(
+        cls,
+        db: AsyncSession,
+        query: CcTaskPageQueryModel,
+        user_id: int,
+    ):
+        query.cc_user_id = user_id
+        return await WorkflowDao.get_cc_task_list(db, query)
+
+    @classmethod
+    async def get_role_users_services(cls, db: AsyncSession, role_id: int) -> list[dict]:
+        users = await UserDao.get_user_list_by_role_id(db, role_id)
+        return [
+            {
+                'userId': int(user.user_id),
+                'userName': user.user_name,
+                'nickName': getattr(user, 'nick_name', None),
+                'roleId': role_id,
+            }
+            for user in users
+        ]
+
+    @classmethod
+    async def _build_process_progress(cls, db: AsyncSession, instance: ProcessInstance) -> dict:
+        nodes = await WorkflowDao.get_instance_nodes_by_instance_id(db, instance.id)
+        records = await WorkflowDao.get_approval_records_by_instance_id(db, instance.id)
+        pending_tasks = await WorkflowDao.get_pending_tasks_by_instance(db, instance.id)
+        cc_tasks = await WorkflowDao.get_cc_tasks_by_instance_id(db, instance.id)
+        return {
+            'instance': CamelCaseUtil.transform_result(instance),
+            'nodes': [CamelCaseUtil.transform_result(node) for node in nodes],
+            'records': [CamelCaseUtil.transform_result(record) for record in records],
+            'pendingTasks': [CamelCaseUtil.transform_result(task) for task in pending_tasks],
+            'ccTasks': [CamelCaseUtil.transform_result(task) for task in cc_tasks],
+        }
+
+    @classmethod
+    def _build_approver_override_map(cls, start_data: StartProcessModel) -> dict[str, dict[str, list[int]]]:
+        override_map: dict[str, dict[str, list[int]]] = {}
+        for item in getattr(start_data, 'approver_overrides', []) or []:
+            node_code = str(item.node_code or '').strip()
+            if not node_code:
+                continue
+            override_map[node_code] = {
+                'role_ids': cls._normalize_ids(item.role_ids),
+                'user_ids': cls._normalize_ids(item.user_ids),
+            }
+        return override_map
+
+    @classmethod
+    async def _build_node_assignee_map(
+        cls,
+        db: AsyncSession,
+        nodes: list[NodeDefinition],
+        override_map: dict[str, dict[str, list[int]]],
+    ) -> dict[int, list[int]]:
+        result: dict[int, list[int]] = {}
+        for node in nodes:
+            if node.node_type != 'approval':
+                continue
+            result[node.id] = await cls._resolve_node_assignee_ids(
+                db,
+                node,
+                override_map.get(node.node_code),
+            )
+        return result
+
+    @classmethod
+    async def _resolve_node_assignee_ids(
+        cls,
+        db: AsyncSession,
+        node: NodeDefinition,
+        override: dict[str, list[int]] | None = None,
+    ) -> list[int]:
+        selection_mode = getattr(node, 'selection_mode', None) or 'role_auto'
+        override = override or {}
+        override_user_ids = cls._normalize_ids(override.get('user_ids'))
+        override_role_ids = cls._normalize_ids(override.get('role_ids'))
+        configured_role_ids = override_role_ids or cls._split_ids(getattr(node, 'role_ids', None))
+        configured_user_ids = cls._split_ids(getattr(node, 'approver_ids', None))
+
+        if getattr(node, 'approver_type', None) == 'user':
+            return override_user_ids or configured_user_ids
+
+        role_user_ids: set[int] = set()
+        for role_id in configured_role_ids:
+            users = await UserDao.get_user_list_by_role_id(db, role_id)
+            role_user_ids.update(int(user.user_id) for user in users if getattr(user, 'user_id', None))
+
+        if selection_mode == 'role_user_select':
+            if not override_user_ids:
+                raise ValueError(f'流程节点 {node.node_name} 需要从角色下指定审批人')
+            invalid_user_ids = [user_id for user_id in override_user_ids if user_id not in role_user_ids]
+            if invalid_user_ids:
+                raise ValueError(f'流程节点 {node.node_name} 指定的审批人不属于配置角色')
+            return override_user_ids
+
+        if override_user_ids:
+            invalid_user_ids = [user_id for user_id in override_user_ids if role_user_ids and user_id not in role_user_ids]
+            if invalid_user_ids:
+                raise ValueError(f'流程节点 {node.node_name} 指定的审批人不属于配置角色')
+            return override_user_ids
+        return sorted(role_user_ids)
+
+    @classmethod
+    async def _create_instance_node_snapshots(
+        cls,
+        db: AsyncSession,
+        instance: ProcessInstance,
+        nodes: list[NodeDefinition],
+        first_approval_node: NodeDefinition,
+        node_assignee_map: dict[int, list[int]],
+    ) -> None:
+        for node in nodes:
+            if node.node_type == 'start':
+                continue
+            status = 'pending' if node.id == first_approval_node.id else 'waiting'
+            started_at = datetime.now() if status == 'pending' else None
+            instance_node = InstanceNode(
+                instance_id=instance.id,
+                process_code=instance.process_code,
+                node_id=node.id,
+                node_code=node.node_code,
+                node_name=node.node_name,
+                node_order=node.node_order,
+                node_type=node.node_type,
+                selection_mode=getattr(node, 'selection_mode', None) or 'role_auto',
+                approver_type=getattr(node, 'approver_type', None),
+                approver_role_ids=getattr(node, 'role_ids', None),
+                approver_user_ids=cls._join_ids(node_assignee_map.get(node.id, [])),
+                status=status,
+                started_at=started_at,
+                extra_json=cls._json_dumps({}),
+                created_at=datetime.now(),
+                updated_at=datetime.now(),
+                is_deleted=0,
+            )
+            await WorkflowDao.add_instance_node(db, instance_node)
+
+    @classmethod
+    async def _create_cc_tasks(cls, db: AsyncSession, instance: ProcessInstance, cc_user_ids: list[int]) -> None:
+        for user_id in cc_user_ids:
+            user = await UserDao.get_user_basic_by_id(db, user_id)
+            if not user:
+                continue
+            await WorkflowDao.add_cc_task(
+                db,
+                CcTask(
+                    instance_id=instance.id,
+                    business_type=instance.business_type,
+                    business_id=instance.business_id,
+                    business_no=instance.business_no,
+                    cc_user_id=user_id,
+                    cc_user_name=user.user_name,
+                    status='unread',
+                    created_at=datetime.now(),
+                    is_deleted=0,
+                ),
+            )
+
+    @classmethod
+    async def _complete_instance_node(
+        cls,
+        db: AsyncSession,
+        instance: ProcessInstance,
+        task: TodoTask,
+        *,
+        status: str,
+        user_id: int,
+        user_name: str,
+        comment: str | None,
+    ) -> None:
+        instance_node = await WorkflowDao.get_instance_node_by_node_id(db, instance.id, task.node_id)
+        if not instance_node:
+            return
+        instance_node.status = status
+        instance_node.completed_at = datetime.now()
+        instance_node.action_user_id = user_id
+        instance_node.action_user_name = user_name
+        instance_node.action_comment = comment
+        await WorkflowDao.update_instance_node(db, instance_node)
+
+    @classmethod
+    async def _mark_instance_node_started(
+        cls,
+        db: AsyncSession,
+        instance_id: int,
+        node: NodeDefinition,
+    ) -> None:
+        instance_node = await WorkflowDao.get_instance_node_by_node_id(db, instance_id, node.id)
+        if not instance_node:
+            return
+        if instance_node.status == 'waiting':
+            instance_node.status = 'pending'
+        if not instance_node.started_at:
+            instance_node.started_at = datetime.now()
+        await WorkflowDao.update_instance_node(db, instance_node)
+
+    @classmethod
+    async def _complete_end_instance_node(
+        cls,
+        db: AsyncSession,
+        instance_id: int,
+        node: NodeDefinition,
+    ) -> None:
+        instance_node = await WorkflowDao.get_instance_node_by_node_id(db, instance_id, node.id)
+        if not instance_node:
+            return
+        instance_node.status = 'approved'
+        instance_node.started_at = instance_node.started_at or datetime.now()
+        instance_node.completed_at = datetime.now()
+        await WorkflowDao.update_instance_node(db, instance_node)
+
+    @classmethod
+    async def _get_instance_cc_user_ids(cls, db: AsyncSession, instance_id: int) -> list[int]:
+        tasks = await WorkflowDao.get_cc_tasks_by_instance_id(db, instance_id)
+        return cls._normalize_ids([task.cc_user_id for task in tasks])
+
+    @classmethod
+    async def _normalize_existing_user_ids(cls, db: AsyncSession, values: list[int]) -> list[int]:
+        result: list[int] = []
+        for user_id in cls._normalize_ids(values):
+            user = await UserDao.get_user_basic_by_id(db, user_id)
+            if user and user_id not in result:
+                result.append(user_id)
+        return result
+
+    @classmethod
+    async def _emit_approval_notice(
+        cls,
+        db: AsyncSession,
+        *,
+        event: str,
+        instance: ProcessInstance,
+        operator_name: str,
+        operation_label: str,
+        status_label: str,
+        recipient_user_ids: list[int],
+        node_name: str | None = None,
+        action_label: str | None = None,
+    ) -> None:
+        recipient_ids = cls._normalize_ids(recipient_user_ids)
+        if not recipient_ids or not hasattr(MessageCenterService, 'create_targeted_business_notice'):
+            return
+        title = f'{operation_label}-{instance.business_no or instance.title or instance.id}'
+        content_node = f'，当前节点：{node_name}' if node_name else ''
+        await MessageCenterService.create_targeted_business_notice(
+            db,
+            title=title,
+            content=f'{operator_name} {operation_label} {instance.title or instance.business_no or instance.id}{content_node}。',
+            module_name='审批流程',
+            business_type=instance.business_type,
+            business_id=int(instance.business_id),
+            business_no=instance.business_no,
+            operator_name=operator_name,
+            operation_type=event,
+            operation_type_label=operation_label,
+            operation_status=instance.status,
+            operation_status_label=status_label,
+            recipient_user_ids=recipient_ids,
+            message_type='approval',
+            action_code=event,
+            action_label=action_label,
+            route_path='/workflow/myApplication',
+            route_query={
+                'instanceId': str(instance.id),
+                'businessType': instance.business_type,
+                'businessId': str(instance.business_id),
+                'businessNo': str(instance.business_no or ''),
+                'from': 'message',
+            },
+        )
+
+    @staticmethod
+    def _split_ids(value: str | list[int] | None) -> list[int]:
+        if isinstance(value, list):
+            raw_values = value
+        else:
+            raw_values = str(value or '').split(',')
+        result: list[int] = []
+        for item in raw_values:
+            try:
+                item_id = int(str(item).strip())
+            except (TypeError, ValueError):
+                continue
+            if item_id > 0 and item_id not in result:
+                result.append(item_id)
+        return result
+
+    @classmethod
+    def _normalize_ids(cls, values: Any) -> list[int]:
+        if values is None:
+            return []
+        if not isinstance(values, list):
+            values = [values]
+        return cls._split_ids(values)
+
+    @staticmethod
+    def _join_ids(values: list[int]) -> str:
+        return ','.join(str(value) for value in values if value)
+
+    @staticmethod
+    def _merge_user_ids(*groups: list[int]) -> list[int]:
+        result: list[int] = []
+        for group in groups:
+            for user_id in group:
+                if user_id and int(user_id) not in result:
+                    result.append(int(user_id))
+        return result
+
+    @staticmethod
+    def _json_dumps(value: Any) -> str:
+        return json.dumps(value or {}, ensure_ascii=False, default=str)

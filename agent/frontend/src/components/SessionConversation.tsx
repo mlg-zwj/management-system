@@ -238,6 +238,14 @@ export function SessionConversation({
   const setPendingLaunch = useSessionStore((state) => state.setPendingLaunch);
   const takePendingLaunch = useSessionStore((state) => state.takePendingLaunch);
   const takePendingConversationFocus = useSessionStore((state) => state.takePendingConversationFocus);
+  const messages = useMemo(() => {
+    const eventMessages = buildEventMessages(events, settings, {
+      normalizeAssistantContent: normalizeDesignImportAssistantContent,
+    });
+    const eventIds = new Set(eventMessages.map((message) => message.id));
+    const pendingLocalMessages = localMessages.filter((message) => !eventIds.has(message.id));
+    return compactApprovalMessages([...eventMessages, ...pendingLocalMessages]);
+  }, [events, localMessages, settings]);
   const appendSupplierSyncError = useCallback((message: ChatMessage) => {
     setLocalMessages((current) => [...current, message]);
   }, []);
@@ -295,6 +303,7 @@ export function SessionConversation({
     enabled: workOrderGenerationEnabled,
     stateGeneration: stateWorkOrderGeneration,
     fallbackMoldNo: moldZipProgress?.moldNo,
+    messages,
     appendUserMessage: (content) => appendLocalMessage("user", content),
     appendAssistantMessage: appendLocalAssistantMessage,
     setBusy,
@@ -379,14 +388,6 @@ export function SessionConversation({
     });
   }
 
-  const messages = useMemo(() => {
-    const eventMessages = buildEventMessages(events, settings, {
-      normalizeAssistantContent: normalizeDesignImportAssistantContent,
-    });
-    const eventIds = new Set(eventMessages.map((message) => message.id));
-    const pendingLocalMessages = localMessages.filter((message) => !eventIds.has(message.id));
-    return compactApprovalMessages([...eventMessages, ...pendingLocalMessages]);
-  }, [events, localMessages, settings]);
   const messagesRef = useRef<ChatMessage[]>([]);
   useEffect(() => {
     messagesRef.current = messages;

@@ -41,6 +41,7 @@ async def _start_background_tasks(app: FastAPI) -> None:
 
 async def _seed_system_data() -> None:
     async with AsyncSessionLocal() as db:
+        await WorkflowSeedService.ensure_workflow_phase1_schema(db)
         await WorkflowSeedService.ensure_purchase_request_approval_process(db)
         await WorkflowSeedService.ensure_design_order_approval_process(db)
         await db.commit()

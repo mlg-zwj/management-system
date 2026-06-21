@@ -11,6 +11,7 @@ import {
 import {
   GeneratedWorkOrdersCard,
   ProductionWorkOrderGenerationCard,
+  withoutProductionWorkOrderWidgets,
   type GeneratedWorkOrderCardState,
   type WorkOrderGenerationPanelState,
 } from "@/modules/production/workOrders/WorkOrderGenerationCards";
@@ -43,17 +44,20 @@ function renderProductionTimelineItem(context: SessionTimelineRendererContext): 
     context.item.message,
     context.data.costSheetPreviewsByMessageId as Record<string, CostSheetPreview>,
   );
-  const filteredWidgets = withoutCostSheetPreviewWidgets(context.item.message.widgets);
-  const costSheetWidgetRemoved =
-    (context.item.message.widgets?.length ?? 0) !== (filteredWidgets?.length ?? 0);
   const workOrderGenerationPanel = context.data.workOrderGenerationPanel as WorkOrderGenerationPanelState | null;
   const generatedWorkOrderCard = context.data.generatedWorkOrderCard as GeneratedWorkOrderCardState | null;
   const showWorkOrderGenerationPanel =
     context.item.key === context.data.workOrderGenerationAnchorKey && workOrderGenerationPanel !== null;
   const showGeneratedWorkOrderCard =
     context.item.key === context.data.generatedWorkOrderAnchorKey && generatedWorkOrderCard !== null;
+  const widgetsWithoutCostSheet = withoutCostSheetPreviewWidgets(context.item.message.widgets);
+  const filteredWidgets =
+    showWorkOrderGenerationPanel || showGeneratedWorkOrderCard
+      ? withoutProductionWorkOrderWidgets(widgetsWithoutCostSheet)
+      : widgetsWithoutCostSheet;
+  const widgetRemoved = (context.item.message.widgets?.length ?? 0) !== (filteredWidgets?.length ?? 0);
 
-  if (!costSheetPreview && !costSheetWidgetRemoved && !showWorkOrderGenerationPanel && !showGeneratedWorkOrderCard) {
+  if (!costSheetPreview && !widgetRemoved && !showWorkOrderGenerationPanel && !showGeneratedWorkOrderCard) {
     return null;
   }
 

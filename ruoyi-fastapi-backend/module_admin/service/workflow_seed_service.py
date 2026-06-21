@@ -5,6 +5,70 @@ from module_admin.entity.do.workflow_do import NodeDefinition, ProcessDefinition
 
 
 class WorkflowSeedService:
+    @classmethod
+    async def ensure_workflow_phase1_schema(cls, db: AsyncSession) -> None:
+        statements = [
+            "ALTER TABLE wf_node_definition ADD COLUMN IF NOT EXISTS selection_mode VARCHAR(32) DEFAULT 'role_auto'",
+            "ALTER TABLE wf_node_definition ADD COLUMN IF NOT EXISTS allow_submitter_override SMALLINT DEFAULT 0",
+            "ALTER TABLE wf_node_definition ADD COLUMN IF NOT EXISTS comment_required SMALLINT DEFAULT 0",
+            "ALTER TABLE wf_node_definition ADD COLUMN IF NOT EXISTS node_config_json TEXT",
+            "ALTER TABLE wf_process_instance ADD COLUMN IF NOT EXISTS template_code VARCHAR(50)",
+            "ALTER TABLE wf_process_instance ADD COLUMN IF NOT EXISTS template_version INTEGER",
+            "ALTER TABLE wf_process_instance ADD COLUMN IF NOT EXISTS approval_plan_json TEXT",
+            "ALTER TABLE wf_process_instance ADD COLUMN IF NOT EXISTS cc_plan_json TEXT",
+            """
+            CREATE TABLE IF NOT EXISTS wf_instance_node (
+                id BIGSERIAL PRIMARY KEY,
+                instance_id BIGINT NOT NULL,
+                process_code VARCHAR(50) NOT NULL,
+                node_id BIGINT,
+                node_code VARCHAR(50) NOT NULL,
+                node_name VARCHAR(100) NOT NULL,
+                node_order INTEGER NOT NULL,
+                node_type VARCHAR(20) NOT NULL,
+                selection_mode VARCHAR(32),
+                approver_type VARCHAR(20),
+                approver_role_ids TEXT,
+                approver_user_ids TEXT,
+                status VARCHAR(32) DEFAULT 'waiting',
+                started_at TIMESTAMP,
+                completed_at TIMESTAMP,
+                action_user_id BIGINT,
+                action_user_name VARCHAR(100),
+                action_comment TEXT,
+                extra_json TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                is_deleted SMALLINT DEFAULT 0
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_wf_instance_node_instance_order ON wf_instance_node(instance_id, node_order)",
+            "CREATE INDEX IF NOT EXISTS idx_wf_instance_node_status ON wf_instance_node(status)",
+            "CREATE INDEX IF NOT EXISTS idx_wf_instance_node_process ON wf_instance_node(process_code)",
+            """
+            CREATE TABLE IF NOT EXISTS wf_cc_task (
+                id BIGSERIAL PRIMARY KEY,
+                instance_id BIGINT NOT NULL,
+                business_type VARCHAR(50) NOT NULL,
+                business_id BIGINT NOT NULL,
+                business_no VARCHAR(100),
+                cc_user_id BIGINT NOT NULL,
+                cc_user_name VARCHAR(100),
+                message_id BIGINT,
+                status VARCHAR(32) DEFAULT 'unread',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                read_at TIMESTAMP,
+                is_deleted SMALLINT DEFAULT 0
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_wf_cc_task_user_status ON wf_cc_task(cc_user_id, status)",
+            "CREATE INDEX IF NOT EXISTS idx_wf_cc_task_instance ON wf_cc_task(instance_id)",
+            "CREATE INDEX IF NOT EXISTS idx_wf_cc_task_business ON wf_cc_task(business_type, business_id)",
+        ]
+        for statement in statements:
+            await db.execute(text(statement))
+        await db.flush()
+
     @staticmethod
     def _role_ids_from_result(result) -> list[str]:
         if hasattr(result, 'fetchall'):
@@ -77,6 +141,7 @@ class WorkflowSeedService:
                 approval_node.approver_type = 'role'
                 approval_node.approver_ids = ''
                 approval_node.role_ids = role_ids
+                approval_node.selection_mode = 'role_auto'
                 await db.flush()
             return
 
@@ -114,6 +179,7 @@ class WorkflowSeedService:
             approver_type='role',
             approver_ids='',
             role_ids=role_ids,
+            selection_mode='role_auto',
         )
         db.add(approval_node)
         await db.flush()
@@ -157,6 +223,7 @@ class WorkflowSeedService:
                 approval_node.approver_type = 'role'
                 approval_node.approver_ids = ''
                 approval_node.role_ids = role_ids
+                approval_node.selection_mode = 'role_auto'
                 await db.flush()
             return
 
@@ -194,6 +261,7 @@ class WorkflowSeedService:
             approver_type='role',
             approver_ids='',
             role_ids=role_ids,
+            selection_mode='role_auto',
         )
         db.add(approval_node)
         await db.flush()

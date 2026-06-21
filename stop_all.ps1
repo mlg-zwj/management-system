@@ -163,7 +163,15 @@ if ($state -and $null -ne $state.useSharedDevInfra) {
     $useSharedDevInfra = [bool]$state.useSharedDevInfra
 }
 
-if ($useSharedDevInfra) {
+$startDevInfra = $true
+if ($state -and $null -ne $state.startDevInfra) {
+    $startDevInfra = [bool]$state.startDevInfra
+}
+
+if (-not $startDevInfra) {
+    Write-Host 'Docker infrastructure was not started by this checkout; skipping Docker stop.'
+}
+elseif ($useSharedDevInfra) {
     Write-Host 'Shared Docker infrastructure is not stopped by this checkout.'
 }
 elseif (-not $KeepDevInfra -and -not $KeepErpComposeInfra -and (Test-Path $ComposeFile)) {
