@@ -77,7 +77,6 @@ async def ensure_explicit_active_role(
     if not snapshot.state.get("roleResidentKey") and not snapshot.state.get("roleContextKey"):
         patch.update(
             {
-                "agent_profile": profile.key,
                 "roleContextKey": profile.key,
                 "roleContextLabel": profile.label,
                 "roleContextTitle": profile.title,
@@ -98,7 +97,6 @@ def infer_role_profile_from_session_context(snapshot: SessionSnapshot) -> AgentR
             snapshot.state.get("roleResidentLabel"),
             snapshot.state.get("roleContextTitle"),
             snapshot.state.get("roleContextLabel"),
-            snapshot.state.get("agent_profile"),
         )
     ).lower()
     if any(marker.lower() in context for marker in PRODUCTION_PLANNER_CONTEXT_MARKERS):
@@ -138,7 +136,6 @@ def can_use_warehouse_query(
     role_key = str(
         snapshot.state.get("roleResidentKey")
         or snapshot.state.get("roleContextKey")
-        or snapshot.state.get("agent_profile")
         or ""
     ).strip().lower()
     role_label = str(

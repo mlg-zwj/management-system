@@ -268,7 +268,7 @@ def available_role_resident_payloads(
             source = ""
 
         if source:
-            agent_profile = role_profile_payload(profile.key)
+            profile_payload = role_profile_payload(profile.key)
             payloads.append(
                 {
                     "key": profile.key,
@@ -278,10 +278,10 @@ def available_role_resident_payloads(
                     "matchedPermissions": matched_permissions,
                     "source": source,
                     "isPrimary": profile.key == primary_key,
-                    "roleProfile": agent_profile,
-                    "capabilities": agent_profile.get("capabilities", {}) if agent_profile else {},
-                    "allowedSkills": agent_profile.get("allowedSkills", []) if agent_profile else [],
-                    "proactiveTopics": agent_profile.get("proactiveTopics", []) if agent_profile else [],
+                    "roleProfile": profile_payload,
+                    "capabilities": profile_payload.get("capabilities", {}) if profile_payload else {},
+                    "allowedSkills": profile_payload.get("allowedSkills", []) if profile_payload else [],
+                    "proactiveTopics": profile_payload.get("proactiveTopics", []) if profile_payload else [],
                 }
             )
 
@@ -293,7 +293,7 @@ def available_role_resident_payloads(
     normalized_scope = str(scope_type or "").strip().lower()
     if normalized_scope in {"buyer", "purchase", "procurement"}:
         profile = ROLE_RESIDENT_PROFILE_BY_KEY["purchase_user"]
-        agent_profile = role_profile_payload(profile.key)
+        profile_payload = role_profile_payload(profile.key)
         return [
             {
                 "key": profile.key,
@@ -303,10 +303,10 @@ def available_role_resident_payloads(
                 "matchedPermissions": [],
                 "source": "erp_scope_type",
                 "isPrimary": True,
-                "roleProfile": agent_profile,
-                "capabilities": agent_profile.get("capabilities", {}) if agent_profile else {},
-                "allowedSkills": agent_profile.get("allowedSkills", []) if agent_profile else [],
-                "proactiveTopics": agent_profile.get("proactiveTopics", []) if agent_profile else [],
+                "roleProfile": profile_payload,
+                "capabilities": profile_payload.get("capabilities", {}) if profile_payload else {},
+                "allowedSkills": profile_payload.get("allowedSkills", []) if profile_payload else [],
+                "proactiveTopics": profile_payload.get("proactiveTopics", []) if profile_payload else [],
             }
         ]
 

@@ -146,10 +146,10 @@ class ProcurementMockApi {
       this.json(response, {
         roleKey,
         label: roleKey,
-        pendingCount: roleKey.includes("purchase") || roleKey === "buyer" ? 1 : 0,
-        hasPending: roleKey.includes("purchase") || roleKey === "buyer",
-        items: roleKey.includes("purchase") || roleKey === "buyer"
-          ? [{ id: "purchase-staff-task-e2e", kind: "buyer_procurement_task", title: "待拆单：REQ-E2E-STAFF" }]
+        pendingCount: normalizedPurchaseRole(roleKey) ? 1 : 0,
+        hasPending: normalizedPurchaseRole(roleKey),
+        items: normalizedPurchaseRole(roleKey)
+          ? [{ id: "purchase-user-task-e2e", kind: "buyer_procurement_task", title: "待拆单：REQ-E2E-STAFF" }]
           : [],
       });
       return;
@@ -638,17 +638,8 @@ function sidebarConversationKind(state: Record<string, unknown>) {
 
 function normalizedPurchaseRole(roleKey: string) {
   return [
-    "buyer",
     "purchase_user",
-    "purchaser",
-    "purchase_staff",
-    "entrust_purchaser",
-    "entrust_purchase_user",
     "purchase_manager",
-    "purchase_approver",
-    "purchase_supervisor",
-    "procurement_manager",
-    "entrust_purchase_manager",
   ].includes(roleKey.trim().toLowerCase());
 }
 
@@ -713,7 +704,7 @@ test.describe("ERP 当前状态轻量审批壳", () => {
       }),
     );
     mockApi.setSession(
-      sessionFixture("buyer-e2e", "buyer", {
+      sessionFixture("purchase-user-e2e", "purchase_user", {
         buyer_procurement_tasks: [
           {
             id: "buyer-task-e2e",
@@ -728,11 +719,11 @@ test.describe("ERP 当前状态轻量审批壳", () => {
       }),
     );
     mockApi.setSession(
-      sessionFixture("purchase-staff-e2e", "purchase_staff", {
-        sessionKind: "purchase_staff_resident",
+      sessionFixture("purchase-user-split-e2e", "purchase_user", {
+        sessionKind: "purchase_user_resident",
         buyer_procurement_tasks: [
           {
-            id: "purchase-staff-task-e2e",
+            id: "purchase-user-task-e2e",
             status: "pending_split",
             externalRequestId: "REQ-E2E-STAFF",
             details: [
@@ -935,7 +926,7 @@ test.describe("ERP 当前状态轻量审批壳", () => {
     await page.getByRole("button", { name: "审批通过" }).click();
     await expect(page.locator(".approval-current-list button").filter({ hasText: "PR-E2E-PURCHASE" })).toHaveCount(0);
 
-    await gotoRoleSession(page.goto.bind(page), "buyer-e2e", "buyer");
+    await gotoRoleSession(page.goto.bind(page), "purchase-user-e2e", "purchase_user");
     await expect(page.locator(".approval-current-panel")).toHaveCount(0);
     await page.getByRole("button", { name: "采购工作台" }).click();
     const buyerTaskOrder = page.locator(".purchase-workbench-order").filter({ hasText: "PR-E2E-PURCHASE" });
@@ -966,8 +957,8 @@ test.describe("ERP 当前状态轻量审批壳", () => {
     );
   });
 
-  test("采购人员别名也能打开采购工作台并处理待拆单任务", async ({ page }) => {
-    await gotoRoleSession(page.goto.bind(page), "purchase-staff-e2e", "purchase_staff");
+  test("采购人员 canonical 角色能打开采购工作台并处理待拆单任务", async ({ page }) => {
+    await gotoRoleSession(page.goto.bind(page), "purchase-user-split-e2e", "purchase_user");
 
     await expect(page.getByRole("button", { name: "采购工作台" })).toBeVisible();
     await expect(page.locator(".purchase-workbench-panel")).toBeVisible();
@@ -1001,8 +992,8 @@ test.describe("ERP 当前状态轻量审批壳", () => {
     await expect(page.locator(".buyer-task-card")).toHaveCount(0);
   });
 
-  test("采购人员别名刷新后预加载供应商跟单会话小蓝点", async ({ page }) => {
-    await gotoRoleSession(page.goto.bind(page), "purchase-staff-e2e", "purchase_staff");
+  test("采购人员 canonical 角色刷新后预加载供应商跟单会话小蓝点", async ({ page }) => {
+    await gotoRoleSession(page.goto.bind(page), "purchase-user-split-e2e", "purchase_user");
 
     const followupItem = page.locator(".sidebar-session-item").filter({ hasText: "供应商A跟单" });
     await expect(followupItem).toBeVisible();
@@ -1015,7 +1006,7 @@ test.describe("ERP 当前状态轻量审批壳", () => {
 
   test("采购订单供应商列表按询价、截单和接单阶段收敛", async ({ page }) => {
     mockApi.setSession(
-      sessionFixture("buyer-quotes-e2e", "buyer", {
+      sessionFixture("buyer-quotes-e2e", "purchase_user", {
         sessionKind: "chat",
       }),
     );
@@ -1197,7 +1188,7 @@ test.describe("ERP 当前状态轻量审批壳", () => {
       },
     ];
 
-    await gotoRoleSession(page.goto.bind(page), "buyer-quotes-e2e", "buyer");
+    await gotoRoleSession(page.goto.bind(page), "buyer-quotes-e2e", "purchase_user");
     await page.getByRole("button", { name: "采购工作台" }).click();
     await expect(page.locator(".purchase-workbench-panel")).toBeVisible();
 

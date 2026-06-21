@@ -36,7 +36,6 @@ export function purchaseWorkbenchRoleKeyFromSessionState(
   return (
     normalizedPurchaseWorkbenchRoleKey(state.roleResidentKey) ||
     normalizedPurchaseWorkbenchRoleKey(state.roleContextKey) ||
-    normalizedPurchaseWorkbenchRoleKey(state.agent_profile) ||
     normalizedPurchaseWorkbenchRoleKey(activeRole.key)
   );
 }

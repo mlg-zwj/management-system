@@ -50,7 +50,6 @@ def approval_profile_for_snapshot(
     role_key = str(
         snapshot.state.get("roleResidentKey")
         or snapshot.state.get("roleContextKey")
-        or snapshot.state.get("agent_profile")
         or ""
     )
     title = str(snapshot.title or "")

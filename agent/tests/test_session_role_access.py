@@ -41,6 +41,11 @@ def test_can_open_role_resident_uses_erp_role_context() -> None:
     assert can_open_role_resident(
         "outsource_manager",
         current_user=None,
+        erp_user=_erp_user(scope_type="buyer", role_keys=("outsource_manager",)),
+    )
+    assert not can_open_role_resident(
+        "outsource_manager",
+        current_user=None,
         erp_user=_erp_user(scope_type="buyer", role_keys=("purchase_manager",)),
     )
     assert not can_open_role_resident(

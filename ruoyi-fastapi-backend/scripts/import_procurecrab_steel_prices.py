@@ -10,8 +10,8 @@ from psycopg2.extras import RealDictCursor
 
 
 NEW_DB_CONFIG = {
-    'host': '192.168.3.178',
-    'port': 5432,
+    'host': '192.168.3.5',
+    'port': 15432,
     'user': 'postgres',
     'password': '123',
     'dbname': 'postgres',

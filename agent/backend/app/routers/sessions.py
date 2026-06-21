@@ -211,7 +211,6 @@ async def create_session(
         )
         initial_state.update(
             {
-                "agent_profile": normalized_role,
                 "roleContextKey": normalized_role,
                 "roleContextLabel": role_label,
                 "roleContextTitle": role_title,

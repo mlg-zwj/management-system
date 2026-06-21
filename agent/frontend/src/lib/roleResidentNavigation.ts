@@ -173,7 +173,6 @@ export function sessionBoundRoleResidentKey(state: Record<string, unknown>) {
   return (
     normalizeRoleResidentKey(state.roleResidentKey) ||
     normalizeRoleResidentKey(state.roleContextKey) ||
-    normalizeRoleResidentKey(state.agent_profile) ||
     normalizeRoleResidentKey(activeRole?.key)
   );
 }

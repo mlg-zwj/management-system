@@ -50,7 +50,7 @@ const DEFAULT_CAPABILITIES: NormalizedRoleCapabilities = {
 };
 
 const FALLBACK_ROLE_CAPABILITIES: Record<string, Partial<NormalizedRoleCapabilities>> = {
-  design_user: { designUpload: true, proactiveConversation: true, workbenchLayout: "design_intake" },
+  design_user: { designUpload: true, proactiveConversation: false, workbenchLayout: "design_intake" },
   design_manager: {
     approvalProfile: "design_manager",
     warehouseQuery: true,
