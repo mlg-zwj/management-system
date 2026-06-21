@@ -178,7 +178,7 @@ const approvalTimelineNodes = computed(() => {
     const completedAt = node.completedAt ?? node.completed_at ?? '';
     const nodeStatus = node.status ?? '';
     const nodeType = node.nodeType ?? node.node_type ?? '';
-    const people = resolveNodePeople(node);
+    const people = resolveTimelinePeople(node);
     if (nodeType === 'end' && !people.length && (nodeStatus === 'approved' || nodeStatus === 'completed')) {
       people.push('系统');
     }
@@ -187,7 +187,7 @@ const approvalTimelineNodes = computed(() => {
       nodeName: node.nodeName ?? node.node_name ?? '-',
       nodeType,
       status: nodeStatus,
-      people: actionUserName && !people.includes(actionUserName) ? [actionUserName, ...people] : people,
+      people,
       timeText: formatDateTimeMinute(completedAt || node.startedAt || node.started_at),
       comment: node.actionComment ?? node.action_comment ?? ''
     };
@@ -330,6 +330,15 @@ function resolveNodePeople(node = {}) {
   const approverUsers = node.approverUsers || node.approver_users || [];
   const sourceUsers = approverUsers.length ? approverUsers : pendingUsers;
   return sourceUsers.map(formatUserName).filter(Boolean);
+}
+
+function resolveTimelinePeople(node = {}) {
+  const status = node.status ?? '';
+  const actionUserName = node.actionUserName ?? node.action_user_name ?? '';
+  if (['approved', 'completed', 'rejected'].includes(status) && actionUserName) {
+    return [actionUserName];
+  }
+  return resolveNodePeople(node);
 }
 
 function formatUserName(user = {}) {

@@ -15,6 +15,13 @@ export function getProcessDefinition(processId) {
   })
 }
 
+export function getProcessLaunchConfig(processCode) {
+  return request({
+    url: '/workflow/process/' + processCode + '/launchConfig',
+    method: 'get'
+  })
+}
+
 export function addProcessDefinition(data) {
   return request({
     url: '/workflow/process',
@@ -93,6 +100,21 @@ export function getMyApplicationList(query) {
     url: '/workflow/myApplication',
     method: 'get',
     params: query
+  })
+}
+
+export function getMyCcList(query) {
+  return request({
+    url: '/workflow/myCc',
+    method: 'get',
+    params: query
+  })
+}
+
+export function getRoleUsers(roleId) {
+  return request({
+    url: '/workflow/roles/' + roleId + '/users',
+    method: 'get'
   })
 }
 

@@ -351,25 +351,35 @@ class PurchaseApprovalService:
     async def get_todo_list_services(cls, db, query: PurchaseApprovalTodoQueryModel, user_id: int, is_admin: bool = False):
         await cls._bootstrap_unbootstrapped_design_upload_approval_requests(db, query, user_id, is_admin)
 
-        todo_query = TodoTaskPageQueryModel(
-            business_type='purchase_request',
-            status='pending',
-            assignee_id=None if is_admin else user_id,
-            page_num=1,
-            page_size=max(int(query.page_size or 10), 1000),
-        )
-        result = await WorkflowDao.get_todo_task_list(db, todo_query)
-
-        if isinstance(result, PageModel):
-            rows = list(result.rows or [])
-        else:
-            rows = list(result or [])
+        rows = []
+        seen_task_ids: set[int] = set()
+        for business_type in ('purchase_request', 'design_order'):
+            todo_query = TodoTaskPageQueryModel(
+                business_type=business_type,
+                status='pending',
+                assignee_id=None if is_admin else user_id,
+                page_num=1,
+                page_size=max(int(query.page_size or 10), 1000),
+            )
+            result = await WorkflowDao.get_todo_task_list(db, todo_query)
+            result_rows = list(result.rows or []) if isinstance(result, PageModel) else list(result or [])
+            for item in result_rows:
+                task_id = int(cls._value(item, 'id') or 0)
+                if task_id and task_id in seen_task_ids:
+                    continue
+                if task_id:
+                    seen_task_ids.add(task_id)
+                rows.append(item)
 
         business_ids = [int(cls._value(item, 'business_id') or 0) for item in rows if cls._value(item, 'business_id')]
         request_map = await PurchaseRequestDao.get_purchase_request_map_by_ids(db, business_ids)
 
         workflow_rows = []
         for item in rows:
+            business_type = str(cls._value(item, 'business_type') or '')
+            node_name = str(cls._value(item, 'node_name') or '')
+            if business_type == 'design_order' and '采购' not in node_name:
+                continue
             business_id = int(cls._value(item, 'business_id') or 0)
             purchase_request = request_map.get(business_id)
             if not purchase_request:

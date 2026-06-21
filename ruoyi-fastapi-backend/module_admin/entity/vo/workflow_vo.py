@@ -194,3 +194,48 @@ class RoleUserModel(BaseModel):
     nick_name: Optional[str] = None
     role_id: int
     role_name: Optional[str] = None
+
+
+class WorkflowLaunchCandidateUserModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    user_id: int
+    user_name: str
+    nick_name: Optional[str] = None
+    role_id: Optional[int] = None
+    role_name: Optional[str] = None
+
+
+class WorkflowLaunchRoleModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    role_id: int
+    role_name: Optional[str] = None
+    role_key: Optional[str] = None
+    candidate_users: list[WorkflowLaunchCandidateUserModel] = Field(default_factory=list)
+
+
+class WorkflowLaunchNodeModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    node_id: int
+    node_code: Optional[str] = None
+    node_name: Optional[str] = None
+    node_type: Optional[str] = None
+    node_order: Optional[int] = None
+    approver_type: Optional[str] = None
+    role_ids: list[int] = Field(default_factory=list)
+    approver_user_ids: list[int] = Field(default_factory=list)
+    selection_mode: str = 'role_auto'
+    allow_submitter_override: bool = False
+    comment_required: bool = False
+    node_config: dict[str, Any] = Field(default_factory=dict)
+    roles: list[WorkflowLaunchRoleModel] = Field(default_factory=list)
+    candidate_users: list[WorkflowLaunchCandidateUserModel] = Field(default_factory=list)
+
+
+class WorkflowLaunchConfigModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    process: ProcessDefinitionModel
+    nodes: list[WorkflowLaunchNodeModel] = Field(default_factory=list)

@@ -69,6 +69,14 @@ async def get_process_definition(process_id: int, db: AsyncSession = Depends(get
     return ResponseUtil.success(data=result)
 
 
+@workflow_controller.get('/process/{process_code}/launchConfig', response_model=ResponseBaseModel)
+async def get_process_launch_config(process_code: str, db: AsyncSession = Depends(get_db)):
+    result = await WorkflowService.get_launch_config_services(db, process_code)
+    if not result:
+        return ResponseUtil.error(msg='流程定义不存在')
+    return ResponseUtil.success(data=result.model_dump(by_alias=True))
+
+
 @workflow_controller.post('/process', response_model=ResponseBaseModel)
 async def add_process_definition(
     process: ProcessDefinitionModel,

@@ -12,6 +12,18 @@ class WorkflowBusinessHook(Protocol):
     async def ensure_todo_valid(self, db: AsyncSession, instance: ProcessInstance) -> None:
         ...
 
+    async def on_node_approved(
+        self,
+        db: AsyncSession,
+        instance: ProcessInstance,
+        node_code: str | None,
+        node_name: str | None,
+        last_record: ApprovalRecord | None,
+        user_id: int,
+        user_name: str,
+    ) -> None:
+        ...
+
     async def on_approved(
         self,
         db: AsyncSession,
@@ -36,6 +48,18 @@ class WorkflowBusinessHook(Protocol):
 
 class BaseWorkflowBusinessHook:
     async def ensure_todo_valid(self, db: AsyncSession, instance: ProcessInstance) -> None:
+        return None
+
+    async def on_node_approved(
+        self,
+        db: AsyncSession,
+        instance: ProcessInstance,
+        node_code: str | None,
+        node_name: str | None,
+        last_record: ApprovalRecord | None,
+        user_id: int,
+        user_name: str,
+    ) -> None:
         return None
 
     async def on_approved(
@@ -114,6 +138,28 @@ class PurchaseRequestWorkflowHook(BaseWorkflowBusinessHook):
 
 
 class DesignOrderWorkflowHook(BaseWorkflowBusinessHook):
+    async def on_node_approved(
+        self,
+        db: AsyncSession,
+        instance: ProcessInstance,
+        node_code: str | None,
+        node_name: str | None,
+        last_record: ApprovalRecord | None,
+        user_id: int,
+        user_name: str,
+    ) -> None:
+        if node_code != 'DESIGN_MANAGER_APPROVAL':
+            return
+        from module_admin.service.design_order_service import DesignOrderService
+
+        await DesignOrderService.on_design_manager_node_approved(
+            db,
+            int(instance.business_id),
+            user_id,
+            user_name,
+            last_record.comment if last_record else None,
+        )
+
     async def on_approved(
         self,
         db: AsyncSession,
@@ -168,6 +214,21 @@ class WorkflowBusinessHookRegistry:
         hook = cls.get(instance.business_type)
         if hook:
             await hook.ensure_todo_valid(db, instance)
+
+    @classmethod
+    async def on_node_approved(
+        cls,
+        db: AsyncSession,
+        instance: ProcessInstance,
+        node_code: str | None,
+        node_name: str | None,
+        last_record: ApprovalRecord | None,
+        user_id: int,
+        user_name: str,
+    ) -> None:
+        hook = cls.get(instance.business_type)
+        if hook:
+            await hook.on_node_approved(db, instance, node_code, node_name, last_record, user_id, user_name)
 
     @classmethod
     async def on_approved(

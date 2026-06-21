@@ -283,6 +283,16 @@
 
           <div class="detail-footer">
             <span>创建：{{ formatFullTime(detailData.createdAt) }}</span>
+            <div class="detail-footer__actions">
+              <el-button
+                v-if="detailData.canDesignApprove"
+                type="primary"
+                :loading="approving"
+                @click="handleApproveDesignOrder"
+              >
+                审批通过
+              </el-button>
+            </div>
           </div>
         </template>
       </div>
@@ -297,6 +307,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { checkPermi, checkRole } from "@/utils/permission";
 import useUserStore from "@/store/modules/user";
 import {
+  approveDesignOrder,
   deleteDesignOrder,
   getDesignOrderDetail,
   listDesignOrder,
@@ -317,6 +328,7 @@ const userStore = useUserStore();
 const editingItemId = ref(null);
 const savingItemId = ref(null);
 const deletingRequestId = ref(null);
+const approving = ref(false);
 const currentDetailRequestId = ref(null);
 const editDraft = reactive({
   materialMark: "",
@@ -615,6 +627,31 @@ async function handleDelete(row = {}) {
     ElMessage.error(error?.message || "删除失败");
   } finally {
     deletingRequestId.value = null;
+  }
+}
+
+async function handleApproveDesignOrder() {
+  const requestId = detailData.value?.requestId || currentDetailRequestId.value;
+  if (!requestId || approving.value) return;
+  try {
+    await ElMessageBox.confirm(
+      "确认通过当前设计审批？通过后将进入后续采购审批流程。",
+      "设计审批",
+      {
+        type: "warning",
+        confirmButtonText: "审批通过",
+        cancelButtonText: "取消",
+      }
+    );
+    approving.value = true;
+    await approveDesignOrder(requestId);
+    ElMessage.success("设计审批已通过");
+    await Promise.all([refreshCurrentDetail(), getList()]);
+  } catch (error) {
+    if (error === "cancel" || error === "close") return;
+    ElMessage.error(error?.message || "审批失败");
+  } finally {
+    approving.value = false;
   }
 }
 
@@ -1089,6 +1126,13 @@ onMounted(() => {
   color: #909399;
   font-size: 13px;
   flex-wrap: wrap;
+}
+
+.detail-footer__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-left: auto;
 }
 
 @media (max-width: 768px) {

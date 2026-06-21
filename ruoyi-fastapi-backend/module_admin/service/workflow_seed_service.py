@@ -168,11 +168,15 @@ class WorkflowSeedService:
         result = await db.execute(
             select(ProcessDefinition).where(
                 ProcessDefinition.process_code == process_code,
-                ProcessDefinition.is_deleted == 0,
             )
         )
         process = result.scalar_one_or_none()
         if process:
+            process.process_name = process_name
+            process.process_type = process_type
+            process.description = description
+            process.status = 'active'
+            process.is_deleted = 0
             for node_code, _node_name, role_ids in approval_nodes:
                 node_result = await db.execute(
                     select(NodeDefinition).where(
@@ -444,6 +448,5 @@ class WorkflowSeedService:
 
     @classmethod
     async def ensure_design_approval_template_processes(cls, db: AsyncSession) -> None:
-        await cls.ensure_design_order_approval_process(db)
         await cls.ensure_design_new_model_approval_process(db)
         await cls.ensure_design_modify_model_approval_process(db)

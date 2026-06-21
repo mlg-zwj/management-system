@@ -206,6 +206,7 @@ class DesignUploadImportService:
         expected_date: str | datetime | None = None,
         import_mode: str = "new_request",
         has_existing_purchase_context: bool = False,
+        approver_overrides: list | None = None,
     ) -> dict:
         session = await cls._load_session(db, session_id)
         if import_mode == "change_submit":
@@ -226,6 +227,7 @@ class DesignUploadImportService:
         raw_design_order_type = str(design_order_type or "new_model").strip()
         normalized_design_order_type = cls._normalize_design_order_type(raw_design_order_type)
         process_code = cls._resolve_design_approval_process_code(raw_design_order_type)
+        process_name = "设计新模审批" if process_code == cls.DESIGN_NEW_MODEL_PROCESS_CODE else "设计修改模审批"
         normalized_design_order_sub_type = str(design_order_sub_type or "").strip() or None
         is_legacy_process_abnormal = raw_design_order_type == "process_abnormal"
         design_pending_snapshot = UnifiedProcurementFlowService._build_snapshot({"upload_import"}, "approval_confirm")
@@ -263,7 +265,9 @@ class DesignUploadImportService:
                 business_type="design_order",
                 business_id=request_id,
                 business_no=request_no,
-                title=f"{mold_code or 'UNKNOWN-MOLD'} 设计订单审批",
+                title=f"{mold_code or 'UNKNOWN-MOLD'} {process_name}",
+                approver_overrides=approver_overrides or [],
+                payload={"submitLabel": "设计上传提交"},
             ),
             user_id,
             user_name,
@@ -272,7 +276,14 @@ class DesignUploadImportService:
         session.status = "imported"
         session.mold_code = mold_code
         await db.commit()
-        return {"requestId": request_id, "requestNo": request_no, "createdMode": import_mode, "message": "Import succeeded"}
+        return {
+            "requestId": request_id,
+            "requestNo": request_no,
+            "createdMode": import_mode,
+            "processName": process_name,
+            "currentNodeName": workflow_instance.current_node_name,
+            "message": f"已提交{process_name}",
+        }
 
     @classmethod
     async def create_request_details(

@@ -1994,16 +1994,39 @@ class DesignOrderService:
         request = await db.get(PurchaseRequest, int(request_id))
         if not request or getattr(request, "source_system", None) != "design_upload":
             raise ValueError("设计订单不存在")
-        if not cls._can_design_approve(
-            {
-                "status": getattr(request, "status", None),
-                "approval_status": getattr(request, "approval_status", None),
-                "purchase_order_count": 0,
-            }
-        ):
-            raise ValueError("当前设计订单不能重复转采购审批")
+        approval_status = str(getattr(request, "approval_status", None) or "").strip()
+        if approval_status == "approved" and int(getattr(request, "status", 0) or 0) >= 1:
+            return
 
         cls._mark_design_template_workflow_approved(request, user_id, user_name, comment)
+
+    @classmethod
+    async def on_design_manager_node_approved(
+        cls,
+        db: AsyncSession,
+        request_id: int,
+        user_id: int,
+        user_name: str,
+        comment: str | None = None,
+    ) -> None:
+        request = await db.get(PurchaseRequest, int(request_id))
+        if not request or getattr(request, "source_system", None) != "design_upload":
+            raise ValueError("设计订单不存在")
+        approval_status = str(getattr(request, "approval_status", None) or "").strip()
+        if approval_status in {"approved", "design_approved", "converted"} or int(getattr(request, "status", 0) or 0) >= 1:
+            return
+
+        now = datetime.now()
+        request.approval_status = "pending"
+        request.approval_comment = comment
+        request.last_approval_time = now
+        request.current_stage_code = "approval_confirm"
+        request.stage_snapshot = UnifiedProcurementFlowService._build_snapshot(
+            {"upload_import"},
+            "approval_confirm",
+        )
+        request.updated_by = user_id
+        request.updated_at = now
 
     @classmethod
     def _mark_design_template_workflow_approved(

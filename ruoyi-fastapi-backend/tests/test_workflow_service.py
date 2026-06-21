@@ -44,10 +44,29 @@ message_center_service_stub.MessageCenterService = type('MessageCenterService', 
 sys.modules['module_admin.service.message_center_service'] = message_center_service_stub
 
 from module_admin.service.workflow_service import WorkflowService
-from module_admin.entity.vo.workflow_vo import ApproveModel, StartProcessModel, TodoTaskPageQueryModel
+from module_admin.entity.vo.workflow_vo import ApproveModel, NodeDefinitionModel, StartProcessModel, TodoTaskPageQueryModel
 
 
 class WorkflowServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_non_approval_definition_node_uses_non_null_approver_type(self):
+        node = NodeDefinitionModel(
+            node_code='START',
+            node_name='发起',
+            node_type='start',
+            approver_type=None,
+            approver_ids='',
+            role_ids='',
+            selection_mode='role_auto',
+        )
+
+        payload = WorkflowService._normalize_definition_node_payload(node)
+
+        self.assertEqual(payload['approver_type'], 'user')
+        self.assertEqual(payload['approver_ids'], '')
+        self.assertEqual(payload['role_ids'], '')
+        self.assertEqual(payload['selection_mode'], 'role_auto')
+        self.assertEqual(payload['allow_submitter_override'], 0)
+
     async def test_my_todo_list_filters_to_current_user_for_normal_user(self):
         db = SimpleNamespace()
         query = TodoTaskPageQueryModel()
@@ -87,6 +106,76 @@ class WorkflowServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(query.assignee_id)
         self.assertEqual(query.status, 'pending')
         get_todo_task_list.assert_awaited_once_with(db, query)
+
+    async def test_get_launch_config_returns_approval_nodes_with_role_candidates(self):
+        db = SimpleNamespace()
+        process_definition = SimpleNamespace(
+            id=10,
+            process_code='purchase_request_approval',
+            process_name='Purchase Request Approval',
+            process_type='purchase',
+            description='Purchase approval template',
+            status='active',
+            version=3,
+        )
+        start_node = SimpleNamespace(id=100, node_type='start', node_order=1)
+        approval_node = SimpleNamespace(
+            id=101,
+            node_code='MANAGER_APPROVAL',
+            node_type='approval',
+            node_name='Manager Approval',
+            node_order=2,
+            approver_type='role',
+            role_ids='5,6',
+            approver_ids=None,
+            selection_mode='role_user_select',
+            allow_submitter_override=1,
+            comment_required=1,
+            node_config_json='{"stage":"manager"}',
+        )
+        role_5 = SimpleNamespace(role_id=5, role_name='采购主管', role_key='purchase_manager')
+        role_6 = SimpleNamespace(role_id=6, role_name='总经理', role_key='general_manager')
+        user_7 = SimpleNamespace(user_id=7, user_name='alice', nick_name='Alice')
+        user_8 = SimpleNamespace(user_id=8, user_name='bob', nick_name='Bob')
+        user_9 = SimpleNamespace(user_id=9, user_name='carol', nick_name='Carol')
+
+        with (
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.get_process_definition_by_code',
+                AsyncMock(return_value=process_definition),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.get_node_definitions_by_process_id',
+                AsyncMock(return_value=[start_node, approval_node]),
+            ),
+            patch(
+                'module_admin.service.workflow_service.RoleDao.get_role_by_id',
+                AsyncMock(side_effect=[role_5, role_6]),
+            ) as get_role_by_id,
+            patch(
+                'module_admin.service.workflow_service.UserDao.get_user_list_by_role_id',
+                AsyncMock(side_effect=[[user_7, user_8], [user_8, user_9]]),
+            ) as get_user_list_by_role_id,
+        ):
+            result = await WorkflowService.get_launch_config_services(db, 'purchase_request_approval')
+
+        payload = result.model_dump(by_alias=True)
+        self.assertEqual(payload['process']['processCode'], 'purchase_request_approval')
+        self.assertEqual(len(payload['nodes']), 1)
+        node = payload['nodes'][0]
+        self.assertEqual(node['nodeCode'], 'MANAGER_APPROVAL')
+        self.assertEqual(node['selectionMode'], 'role_user_select')
+        self.assertTrue(node['allowSubmitterOverride'])
+        self.assertTrue(node['commentRequired'])
+        self.assertEqual(node['nodeConfig'], {'stage': 'manager'})
+        self.assertEqual(node['roleIds'], [5, 6])
+        self.assertEqual([role['roleName'] for role in node['roles']], ['采购主管', '总经理'])
+        self.assertEqual([user['userId'] for user in node['roles'][0]['candidateUsers']], [7, 8])
+        self.assertEqual([user['userId'] for user in node['candidateUsers']], [7, 8, 9])
+        get_role_by_id.assert_any_await(db, 5)
+        get_role_by_id.assert_any_await(db, 6)
+        get_user_list_by_role_id.assert_any_await(db, 5)
+        get_user_list_by_role_id.assert_any_await(db, 6)
 
     async def test_start_process_creates_role_based_todo_tasks(self):
         db = SimpleNamespace()
@@ -424,6 +513,55 @@ class WorkflowServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         get_records.assert_awaited_once_with(db, 502)
         on_approved.assert_awaited_once_with(db, instance, last_record, 7, 'alice')
+
+    async def test_handle_approve_uses_instance_snapshot_assignees_for_next_node(self):
+        db = SimpleNamespace()
+        instance = SimpleNamespace(
+            id=502,
+            process_id=10,
+            current_node_id=101,
+            current_node_name='First Approval',
+            status='pending',
+        )
+        task = SimpleNamespace(node_id=101)
+        current_node = SimpleNamespace(id=101, node_type='approval', next_node_id=None)
+        first_node = SimpleNamespace(id=101, node_type='approval', node_order=1)
+        next_node = SimpleNamespace(id=102, node_type='approval', node_order=2, node_name='Second Approval')
+        started_instance_node = SimpleNamespace(status='waiting', started_at=None)
+        next_instance_node = SimpleNamespace(approver_user_ids='88,99')
+
+        with (
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.get_node_definition_by_id',
+                AsyncMock(return_value=current_node),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.get_node_definitions_by_process_id',
+                AsyncMock(return_value=[first_node, next_node]),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.update_process_instance',
+                AsyncMock(),
+            ) as update_process_instance,
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.get_instance_node_by_node_id',
+                AsyncMock(side_effect=[started_instance_node, next_instance_node]),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.update_instance_node',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowService._create_todo_task',
+                AsyncMock(),
+            ) as create_todo_task,
+        ):
+            await WorkflowService._handle_approve(db, instance, task, user_id=7, user_name='alice')
+
+        self.assertEqual(instance.current_node_id, 102)
+        self.assertEqual(instance.current_node_name, 'Second Approval')
+        update_process_instance.assert_awaited_once_with(db, instance)
+        create_todo_task.assert_awaited_once_with(db, instance, next_node, assignee_ids=[88, 99])
 
 
 if __name__ == '__main__':
