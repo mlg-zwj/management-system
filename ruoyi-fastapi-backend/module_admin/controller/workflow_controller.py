@@ -43,6 +43,15 @@ def _split_workbench_reminder_item_keys(value: str | None) -> list[str]:
     return [item.strip() for item in str(value or '').split(',') if item.strip()]
 
 
+def _current_user_display_name(current_user: CurrentUserModel) -> str:
+    user = current_user.user
+    return (
+        getattr(user, 'nick_name', None)
+        or getattr(user, 'user_name', None)
+        or str(getattr(user, 'user_id', '') or '')
+    )
+
+
 @workflow_controller.get('/process/list', response_model=ResponseBaseModel)
 async def list_process_definition(
     query: ProcessDefinitionPageQueryModel = Depends(),
@@ -117,7 +126,7 @@ async def start_process(
         await WorkflowService.start_process_services(
             db, start_data,
             current_user.user.user_id,
-            current_user.user.user_name
+            _current_user_display_name(current_user)
         )
         await db.commit()
         return ResponseUtil.success(msg='提交审批成功')
@@ -136,7 +145,7 @@ async def start_process_instance(
         instance = await WorkflowService.start_process_services(
             db, start_data,
             current_user.user.user_id,
-            current_user.user.user_name
+            _current_user_display_name(current_user)
         )
         await db.commit()
         return ResponseUtil.success(data={
@@ -162,7 +171,8 @@ async def approve(
         await WorkflowService.approve_services(
             db, approve_data,
             current_user.user.user_id,
-            current_user.user.user_name
+            _current_user_display_name(current_user),
+            current_user.user.admin
         )
         await db.commit()
         return ResponseUtil.success(msg='处理成功')
@@ -186,7 +196,8 @@ async def approve_task(
             db,
             payload,
             current_user.user.user_id,
-            current_user.user.user_name
+            _current_user_display_name(current_user),
+            current_user.user.admin
         )
         await db.commit()
         return ResponseUtil.success(msg='审批通过')
@@ -210,7 +221,8 @@ async def reject_task(
             db,
             payload,
             current_user.user.user_id,
-            current_user.user.user_name
+            _current_user_display_name(current_user),
+            current_user.user.admin
         )
         await db.commit()
         return ResponseUtil.success(msg='审批驳回')
@@ -243,7 +255,7 @@ async def get_my_todo_list(
     current_user: CurrentUserModel = Depends(LoginService.get_current_user)
 ):
     result = await WorkflowService.get_my_todo_list_services(
-        db, query, current_user.user.user_id
+        db, query, current_user.user.user_id, current_user.user.admin
     )
     return ResponseUtil.success(model_content=result)
 

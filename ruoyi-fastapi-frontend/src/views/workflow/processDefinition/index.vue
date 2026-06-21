@@ -9,6 +9,7 @@
       </el-form-item>
       <el-form-item label="流程类型" prop="processType">
         <el-select v-model="queryParams.processType" placeholder="请选择流程类型" clearable style="width: 200px">
+          <el-option label="设计订单审批" value="design_order" />
           <el-option label="采购申请审批" value="purchase_request" />
           <el-option label="交期变更审批" value="delivery_change" />
           <el-option label="设变申请审批" value="design_change" />
@@ -82,6 +83,7 @@
           <el-col :span="12">
             <el-form-item label="流程类型" prop="processType">
               <el-select v-model="form.processType" placeholder="请选择流程类型" style="width: 100%">
+                <el-option label="设计订单审批" value="design_order" />
                 <el-option label="采购申请审批" value="purchase_request" />
                 <el-option label="交期变更审批" value="delivery_change" />
                 <el-option label="设变申请审批" value="design_change" />
@@ -215,6 +217,7 @@ const data = reactive({
 
 const { queryParams, form, rules } = toRefs(data);
 const process_type_options = [
+  { label: '设计订单审批', value: 'design_order' },
   { label: '采购申请审批', value: 'purchase_request' },
   { label: '交期变更审批', value: 'delivery_change' },
   { label: '设变申请审批', value: 'design_change' }

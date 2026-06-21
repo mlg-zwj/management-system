@@ -44,10 +44,50 @@ message_center_service_stub.MessageCenterService = type('MessageCenterService', 
 sys.modules['module_admin.service.message_center_service'] = message_center_service_stub
 
 from module_admin.service.workflow_service import WorkflowService
-from module_admin.entity.vo.workflow_vo import ApproveModel, StartProcessModel
+from module_admin.entity.vo.workflow_vo import ApproveModel, StartProcessModel, TodoTaskPageQueryModel
 
 
 class WorkflowServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_my_todo_list_filters_to_current_user_for_normal_user(self):
+        db = SimpleNamespace()
+        query = TodoTaskPageQueryModel()
+
+        with patch(
+            'module_admin.service.workflow_service.WorkflowDao.get_todo_task_list',
+            AsyncMock(return_value={'rows': []}),
+        ) as get_todo_task_list:
+            result = await WorkflowService.get_my_todo_list_services(
+                db,
+                query,
+                user_id=7,
+                is_admin=False,
+            )
+
+        self.assertEqual(result, {'rows': []})
+        self.assertEqual(query.assignee_id, 7)
+        self.assertEqual(query.status, 'pending')
+        get_todo_task_list.assert_awaited_once_with(db, query)
+
+    async def test_my_todo_list_shows_all_pending_tasks_for_admin(self):
+        db = SimpleNamespace()
+        query = TodoTaskPageQueryModel()
+
+        with patch(
+            'module_admin.service.workflow_service.WorkflowDao.get_todo_task_list',
+            AsyncMock(return_value={'rows': []}),
+        ) as get_todo_task_list:
+            result = await WorkflowService.get_my_todo_list_services(
+                db,
+                query,
+                user_id=1,
+                is_admin=True,
+            )
+
+        self.assertEqual(result, {'rows': []})
+        self.assertIsNone(query.assignee_id)
+        self.assertEqual(query.status, 'pending')
+        get_todo_task_list.assert_awaited_once_with(db, query)
+
     async def test_start_process_creates_role_based_todo_tasks(self):
         db = SimpleNamespace()
         process_definition = SimpleNamespace(

@@ -123,6 +123,20 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
             )
         )
 
+    def test_resolve_design_approval_process_code_routes_by_order_type(self):
+        self.assertEqual(
+            DesignOrderService._resolve_design_approval_process_code("new_model"),
+            "design_new_model_approval",
+        )
+        self.assertEqual(
+            DesignOrderService._resolve_design_approval_process_code("repair_other"),
+            "design_modify_model_approval",
+        )
+        self.assertEqual(
+            DesignOrderService._resolve_design_approval_process_code(None),
+            "design_order_approval",
+        )
+
     def test_build_detail_summary_groups_items_by_unified_status(self):
         summary = DesignOrderService._build_detail_summary(
             [
@@ -853,7 +867,7 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(update_payload["converted_request_id"], 3301)
         fake_db.commit.assert_awaited_once()
 
-    async def test_design_workflow_approved_starts_purchase_approval_workflow(self):
+    async def test_design_workflow_approved_marks_request_approved_without_purchase_workflow(self):
         request = SimpleNamespace(
             id=18,
             request_no="PR202606040001",
@@ -872,15 +886,64 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         with patch(
             "module_admin.service.design_order_service.WorkflowService.start_process_services",
-            AsyncMock(return_value=SimpleNamespace(id=8801)),
+            AsyncMock(),
         ) as start_process:
             await DesignOrderService.on_design_workflow_approved(fake_db, 18, 7, "alice", "同意")
 
-        start_process.assert_awaited_once()
-        self.assertEqual(request.approval_status, "pending")
+        start_process.assert_not_awaited()
+        self.assertEqual(request.status, 1)
+        self.assertEqual(request.approval_status, "approved")
         self.assertEqual(request.approval_comment, "同意")
-        self.assertEqual(request.workflow_instance_id, 8801)
-        self.assertEqual(request.current_stage_code, "approval_confirm")
+        self.assertEqual(request.approval_id, 7)
+        self.assertEqual(request.approval_name, "alice")
+        self.assertEqual(request.workflow_instance_id, 6601)
+        self.assertEqual(request.current_stage_code, "split_group")
+
+    async def test_design_template_workflow_approved_marks_request_approved_without_purchase_workflow(self):
+        request = SimpleNamespace(
+            id=18,
+            request_no="PR202606040001",
+            title="设计上传测试",
+            source_system="design_upload",
+            status=0,
+            approval_status="design_pending",
+            workflow_instance_id=6601,
+            approval_comment=None,
+            approval_id=None,
+            approval_name=None,
+            approval_time=None,
+            last_approval_time=None,
+            current_stage_code="approval_confirm",
+            stage_snapshot=None,
+            abnormal_flag=False,
+            abnormal_reason=None,
+            abnormal_note=None,
+            updated_by=None,
+            updated_at=None,
+        )
+        fake_db = SimpleNamespace(get=AsyncMock(return_value=request))
+
+        with patch(
+            "module_admin.service.design_order_service.WorkflowService.start_process_services",
+            AsyncMock(),
+        ) as start_process:
+            await DesignOrderService.on_design_workflow_approved(
+                fake_db,
+                18,
+                7,
+                "alice",
+                "同意",
+                "design_new_model_approval",
+            )
+
+        start_process.assert_not_awaited()
+        self.assertEqual(request.status, 1)
+        self.assertEqual(request.approval_status, "approved")
+        self.assertEqual(request.approval_comment, "同意")
+        self.assertEqual(request.approval_id, 7)
+        self.assertEqual(request.approval_name, "alice")
+        self.assertEqual(request.workflow_instance_id, 6601)
+        self.assertEqual(request.current_stage_code, "split_group")
 
     async def test_reject_design_order_marks_request_rejected(self):
         request = SimpleNamespace(

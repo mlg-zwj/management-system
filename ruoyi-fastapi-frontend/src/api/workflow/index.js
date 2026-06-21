@@ -109,3 +109,11 @@ export function getProcessInstanceDetail(instanceId) {
     method: 'get'
   })
 }
+
+export function getBusinessProcessProgress(businessType, businessId) {
+  return request({
+    url: `/workflow/business/${businessType}/${businessId}/progress`,
+    method: 'get',
+    showError: false
+  })
+}

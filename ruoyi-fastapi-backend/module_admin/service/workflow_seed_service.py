@@ -100,7 +100,41 @@ class WorkflowSeedService:
 
     @classmethod
     async def _resolve_purchase_manager_role_ids(cls, db: AsyncSession) -> str:
-        role_ids = await cls._resolve_role_ids_by_keys(db, ('purchase_manager',))
+        role_ids = await cls._resolve_role_ids_by_keys(
+            db,
+            (
+                'purchase_manager',
+                'purchase_supervisor',
+                'purchase_director',
+                'entrust_purchase_manager',
+            ),
+        )
+        return role_ids or await cls._resolve_role_ids_by_keys(db, ('admin',)) or '1'
+
+    @classmethod
+    async def _resolve_design_manager_role_ids(cls, db: AsyncSession) -> str:
+        role_ids = await cls._resolve_role_ids_by_keys(
+            db,
+            (
+                'design_manager',
+                'design_supervisor',
+                'design_director',
+                'entrust_design_manager',
+            ),
+        )
+        return role_ids or await cls._resolve_role_ids_by_keys(db, ('admin',)) or '1'
+
+    @classmethod
+    async def _resolve_general_manager_role_ids(cls, db: AsyncSession) -> str:
+        role_ids = await cls._resolve_role_ids_by_keys(
+            db,
+            (
+                'general_manager',
+                'vice_general_manager',
+                'deputy_general_manager',
+                'entrust_general_manager',
+            ),
+        )
         return role_ids or await cls._resolve_role_ids_by_keys(db, ('admin',)) or '1'
 
     @classmethod
@@ -113,10 +147,107 @@ class WorkflowSeedService:
                 'design_director',
                 'entrust_design_manager',
                 'general_manager',
+                'vice_general_manager',
+                'deputy_general_manager',
                 'entrust_general_manager',
             ),
         )
         return role_ids or await cls._resolve_role_ids_by_keys(db, ('admin',)) or '1'
+
+    @classmethod
+    async def _ensure_linear_approval_process(
+        cls,
+        db: AsyncSession,
+        *,
+        process_code: str,
+        process_name: str,
+        process_type: str,
+        description: str,
+        approval_nodes: list[tuple[str, str, str]],
+    ) -> None:
+        result = await db.execute(
+            select(ProcessDefinition).where(
+                ProcessDefinition.process_code == process_code,
+                ProcessDefinition.is_deleted == 0,
+            )
+        )
+        process = result.scalar_one_or_none()
+        if process:
+            for node_code, _node_name, role_ids in approval_nodes:
+                node_result = await db.execute(
+                    select(NodeDefinition).where(
+                        NodeDefinition.process_id == process.id,
+                        NodeDefinition.node_code == node_code,
+                        NodeDefinition.is_deleted == 0,
+                    )
+                )
+                approval_node = node_result.scalar_one_or_none()
+                if approval_node and approval_node.role_ids != role_ids:
+                    approval_node.approver_type = 'role'
+                    approval_node.approver_ids = ''
+                    approval_node.role_ids = role_ids
+                    approval_node.selection_mode = 'role_auto'
+            await db.flush()
+            return
+
+        process = ProcessDefinition(
+            process_code=process_code,
+            process_name=process_name,
+            process_type=process_type,
+            description=description,
+            status='active',
+            version=1,
+            created_by=1,
+        )
+        db.add(process)
+        await db.flush()
+
+        start_node = NodeDefinition(
+            process_id=process.id,
+            node_code='START',
+            node_name='发起',
+            node_type='start',
+            node_order=1,
+            approver_type='user',
+            approver_ids='',
+            role_ids='',
+        )
+        db.add(start_node)
+        await db.flush()
+
+        previous_node = start_node
+        for node_order, (node_code, node_name, role_ids) in enumerate(approval_nodes, start=2):
+            approval_node = NodeDefinition(
+                process_id=process.id,
+                node_code=node_code,
+                node_name=node_name,
+                node_type='approval',
+                node_order=node_order,
+                approver_type='role',
+                approver_ids='',
+                role_ids=role_ids,
+                selection_mode='role_auto',
+            )
+            db.add(approval_node)
+            await db.flush()
+            previous_node.next_node_id = approval_node.id
+            previous_node = approval_node
+
+        end_node = NodeDefinition(
+            process_id=process.id,
+            node_code='END',
+            node_name='结束',
+            node_type='end',
+            node_order=len(approval_nodes) + 2,
+            approver_type='user',
+            approver_ids='',
+            role_ids='',
+        )
+        db.add(end_node)
+        await db.flush()
+
+        previous_node.next_node_id = end_node.id
+        await db.flush()
 
     @classmethod
     async def ensure_purchase_request_approval_process(cls, db: AsyncSession) -> None:
@@ -281,3 +412,38 @@ class WorkflowSeedService:
 
         approval_node.next_node_id = end_node.id
         await db.flush()
+
+    @classmethod
+    async def ensure_design_new_model_approval_process(cls, db: AsyncSession) -> None:
+        await cls._ensure_linear_approval_process(
+            db,
+            process_code='design_new_model_approval',
+            process_name='设计新模审批',
+            process_type='design_order',
+            description='设计新模上传后按设计主管、采购主管顺序审批',
+            approval_nodes=[
+                ('DESIGN_MANAGER_APPROVAL', '设计主管审批', await cls._resolve_design_manager_role_ids(db)),
+                ('PURCHASE_MANAGER_APPROVAL', '采购主管审批', await cls._resolve_purchase_manager_role_ids(db)),
+            ],
+        )
+
+    @classmethod
+    async def ensure_design_modify_model_approval_process(cls, db: AsyncSession) -> None:
+        await cls._ensure_linear_approval_process(
+            db,
+            process_code='design_modify_model_approval',
+            process_name='修改模审批',
+            process_type='design_order',
+            description='修改模提交后按设计主管、总经理、采购主管顺序审批',
+            approval_nodes=[
+                ('DESIGN_MANAGER_APPROVAL', '设计主管审批', await cls._resolve_design_manager_role_ids(db)),
+                ('GENERAL_MANAGER_APPROVAL', '总经理审批', await cls._resolve_general_manager_role_ids(db)),
+                ('PURCHASE_MANAGER_APPROVAL', '采购主管审批', await cls._resolve_purchase_manager_role_ids(db)),
+            ],
+        )
+
+    @classmethod
+    async def ensure_design_approval_template_processes(cls, db: AsyncSession) -> None:
+        await cls.ensure_design_order_approval_process(db)
+        await cls.ensure_design_new_model_approval_process(db)
+        await cls.ensure_design_modify_model_approval_process(db)

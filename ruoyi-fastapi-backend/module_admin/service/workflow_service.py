@@ -241,7 +241,7 @@ class WorkflowService:
                     business_no=instance.business_no,
                     title=instance.title,
                     assignee_id=assignee_id,
-                    assignee_name=user.user_name,
+                    assignee_name=getattr(user, 'nick_name', None) or user.user_name,
                     status='pending'
                 )
                 await WorkflowDao.add_todo_task(db, task)
@@ -494,7 +494,7 @@ class WorkflowService:
             business_no=instance.business_no,
             title=instance.title,
             assignee_id=transfer_to,
-            assignee_name=user.user_name,
+            assignee_name=getattr(user, 'nick_name', None) or user.user_name,
             status='pending'
         )
         await WorkflowDao.add_todo_task(db, new_task)
@@ -523,9 +523,11 @@ class WorkflowService:
         cls,
         db: AsyncSession,
         query: TodoTaskPageQueryModel,
-        user_id: int
+        user_id: int,
+        is_admin: bool = False
     ):
-        query.assignee_id = user_id
+        if not is_admin:
+            query.assignee_id = user_id
         query.status = 'pending'
         result = await WorkflowDao.get_todo_task_list(db, query)
         return result
@@ -551,11 +553,7 @@ class WorkflowService:
         instance = await WorkflowDao.get_process_instance_by_id(db, instance_id)
         if not instance:
             return None
-        records = await WorkflowDao.get_approval_records_by_instance_id(db, instance_id)
-        return {
-            'instance': CamelCaseUtil.transform_result(instance),
-            'records': [CamelCaseUtil.transform_result(r) for r in records]
-        }
+        return await cls._build_process_progress(db, instance)
 
     @classmethod
     async def get_process_progress_services(cls, db: AsyncSession, instance_id: int) -> dict | None:
@@ -605,13 +603,161 @@ class WorkflowService:
         records = await WorkflowDao.get_approval_records_by_instance_id(db, instance.id)
         pending_tasks = await WorkflowDao.get_pending_tasks_by_instance(db, instance.id)
         cc_tasks = await WorkflowDao.get_cc_tasks_by_instance_id(db, instance.id)
+        pending_user_map: dict[int, list[dict]] = {}
+        for task in pending_tasks:
+            pending_user_map.setdefault(int(getattr(task, 'node_id', 0) or 0), []).append(
+                {
+                    'userId': int(getattr(task, 'assignee_id', 0) or 0),
+                    'userName': getattr(task, 'assignee_name', None),
+                    'nickName': getattr(task, 'assignee_name', None),
+                    'taskId': int(getattr(task, 'id', 0) or 0),
+                }
+            )
+
+        if nodes:
+            node_user_map = await cls._build_instance_node_user_map(db, nodes)
+            transformed_nodes = []
+            for node in nodes:
+                node_data = CamelCaseUtil.transform_result(node)
+                if not isinstance(node_data, dict):
+                    node_data = dict(vars(node_data))
+                node_id = int(getattr(node, 'node_id', 0) or 0)
+                node_data['approverUsers'] = node_user_map.get(node_id, [])
+                node_data['pendingUsers'] = pending_user_map.get(node_id, [])
+                transformed_nodes.append(node_data)
+        else:
+            transformed_nodes = await cls._build_definition_progress_nodes(db, instance, records, pending_user_map)
+
         return {
             'instance': CamelCaseUtil.transform_result(instance),
-            'nodes': [CamelCaseUtil.transform_result(node) for node in nodes],
+            'nodes': transformed_nodes,
             'records': [CamelCaseUtil.transform_result(record) for record in records],
             'pendingTasks': [CamelCaseUtil.transform_result(task) for task in pending_tasks],
             'ccTasks': [CamelCaseUtil.transform_result(task) for task in cc_tasks],
         }
+
+    @classmethod
+    async def _build_definition_progress_nodes(
+        cls,
+        db: AsyncSession,
+        instance: ProcessInstance,
+        records: list[ApprovalRecord],
+        pending_user_map: dict[int, list[dict]],
+    ) -> list[dict]:
+        definitions = await WorkflowDao.get_node_definitions_by_process_id(db, int(instance.process_id))
+        records_by_node_id: dict[int, ApprovalRecord] = {}
+        for record in records:
+            records_by_node_id[int(getattr(record, 'node_id', 0) or 0)] = record
+
+        approver_map = await cls._build_definition_node_user_map(db, definitions)
+        result = []
+        for node in definitions:
+            if getattr(node, 'node_type', None) == 'start':
+                continue
+            node_id = int(getattr(node, 'id', 0) or 0)
+            record = records_by_node_id.get(node_id)
+            status = cls._resolve_definition_node_status(instance, node, record)
+            result.append(
+                {
+                    'nodeId': node_id,
+                    'nodeCode': getattr(node, 'node_code', None),
+                    'nodeName': getattr(node, 'node_name', None),
+                    'nodeOrder': getattr(node, 'node_order', None),
+                    'nodeType': getattr(node, 'node_type', None),
+                    'selectionMode': getattr(node, 'selection_mode', None),
+                    'approverType': getattr(node, 'approver_type', None),
+                    'approverRoleIds': getattr(node, 'role_ids', None),
+                    'approverUserIds': cls._join_ids([
+                        user['userId'] for user in approver_map.get(node_id, []) if user.get('userId') is not None
+                    ]),
+                    'status': status,
+                    'startedAt': getattr(record, 'action_time', None) if record else None,
+                    'completedAt': getattr(record, 'action_time', None) if record else None,
+                    'actionUserId': getattr(record, 'approver_id', None) if record else None,
+                    'actionUserName': getattr(record, 'approver_name', None) if record else None,
+                    'actionComment': getattr(record, 'comment', None) if record else None,
+                    'approverUsers': approver_map.get(node_id, []),
+                    'pendingUsers': pending_user_map.get(node_id, []),
+                }
+            )
+        return result
+
+    @classmethod
+    def _resolve_definition_node_status(
+        cls,
+        instance: ProcessInstance,
+        node: NodeDefinition,
+        record: ApprovalRecord | None,
+    ) -> str:
+        node_id = int(getattr(node, 'id', 0) or 0)
+        node_type = getattr(node, 'node_type', None)
+        instance_status = getattr(instance, 'status', None)
+        if record:
+            if getattr(record, 'action', None) == 'reject':
+                return 'rejected'
+            return 'approved'
+        if instance_status == 'pending' and node_id == int(getattr(instance, 'current_node_id', 0) or 0):
+            return 'pending'
+        if node_type == 'end' and instance_status == 'approved':
+            return 'completed'
+        if node_type == 'end' and instance_status in {'rejected', 'cancelled'}:
+            return instance_status
+        return 'waiting'
+
+    @classmethod
+    async def _build_definition_node_user_map(cls, db: AsyncSession, nodes: list[NodeDefinition]) -> dict[int, list[dict]]:
+        result: dict[int, list[dict]] = {}
+        for node in nodes:
+            if getattr(node, 'node_type', None) != 'approval':
+                continue
+            node_id = int(getattr(node, 'id', 0) or 0)
+            user_ids = await cls._resolve_node_assignee_ids(db, node)
+            users = await UserDao.get_user_basic_list_by_ids(db, user_ids)
+            user_map = {
+                int(user.user_id): {
+                    'userId': int(user.user_id),
+                    'userName': user.user_name,
+                    'nickName': getattr(user, 'nick_name', None) or user.user_name,
+                }
+                for user in users
+                if getattr(user, 'user_id', None)
+            }
+            result[node_id] = [
+                user_map.get(user_id, {'userId': user_id, 'userName': str(user_id), 'nickName': str(user_id)})
+                for user_id in user_ids
+            ]
+        return result
+
+    @classmethod
+    async def _build_instance_node_user_map(cls, db: AsyncSession, nodes: list[InstanceNode]) -> dict[int, list[dict]]:
+        node_ids_by_user_id: dict[int, list[int]] = {}
+        for node in nodes:
+            node_id = int(getattr(node, 'node_id', 0) or 0)
+            for user_id in cls._split_ids(getattr(node, 'approver_user_ids', None)):
+                node_ids_by_user_id.setdefault(user_id, []).append(node_id)
+
+        if not node_ids_by_user_id:
+            return {}
+
+        users = await UserDao.get_user_basic_list_by_ids(db, sorted(node_ids_by_user_id))
+        user_map = {
+            int(user.user_id): {
+                'userId': int(user.user_id),
+                'userName': user.user_name,
+                'nickName': getattr(user, 'nick_name', None) or user.user_name,
+            }
+            for user in users
+            if getattr(user, 'user_id', None)
+        }
+
+        result: dict[int, list[dict]] = {}
+        for user_id, node_ids in node_ids_by_user_id.items():
+            user_data = user_map.get(user_id)
+            if not user_data:
+                user_data = {'userId': user_id, 'userName': str(user_id), 'nickName': str(user_id)}
+            for node_id in node_ids:
+                result.setdefault(node_id, []).append(user_data)
+        return result
 
     @classmethod
     def _build_approver_override_map(cls, start_data: StartProcessModel) -> dict[str, dict[str, list[int]]]:

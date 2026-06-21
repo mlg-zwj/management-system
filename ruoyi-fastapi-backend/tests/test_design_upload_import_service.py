@@ -178,6 +178,16 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
         columns = PurchaseRequest.__table__.columns.keys()
         self.assertIn("design_order_type", columns)
 
+    def test_resolve_design_approval_process_code_routes_new_model_and_repair(self):
+        self.assertEqual(
+            DesignUploadImportService._resolve_design_approval_process_code("new_model"),
+            "design_new_model_approval",
+        )
+        self.assertEqual(
+            DesignUploadImportService._resolve_design_approval_process_code("repair_other"),
+            "design_modify_model_approval",
+        )
+
     def test_purchase_request_detail_has_steel_process_fields(self):
         from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
 

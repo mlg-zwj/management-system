@@ -326,19 +326,6 @@ function Assert-AppPortAvailableOrManaged {
         }
     }
 
-    if (-not [string]::IsNullOrWhiteSpace($HealthUrl)) {
-        try {
-            $response = Invoke-WebRequest -Uri $HealthUrl -UseBasicParsing -TimeoutSec 3
-            if ($response.StatusCode -ge 200 -and $response.StatusCode -lt 500) {
-                Write-Host "$Name already healthy on port=$Port; reusing existing listener."
-                return
-            }
-        }
-        catch {
-            # Fall through to the explicit port conflict error below.
-        }
-    }
-
     $details = $processIds | ForEach-Object {
         "pid=$_ command=$(Get-ProcessCommandLine -ProcessId $_)"
     }
@@ -675,17 +662,15 @@ function Copy-Hashtable {
 }
 
 function Stop-AgentAppContainers {
-<<<<<<< HEAD
     if (-not $StartDevInfra) {
         return
     }
-=======
+
     if ($UseSharedDevInfra) {
         Write-Host 'Skipping legacy Agent app container stop because shared dev infra mode does not require local Docker.'
         return
     }
 
->>>>>>> bad54493932bb512035e429d11599bdb5027bd5c
     $compose = Join-Path $CaiGouRoot 'docker-compose.yml'
     if (-not (Test-Path $compose)) {
         return

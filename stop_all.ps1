@@ -118,6 +118,10 @@ function Stop-ProcessesListeningOnPorts {
                 Write-Host "stopping port=$port pid=$processId"
                 Stop-ProcessTree -ProcessId ([int]$processId)
             }
+            elseif ([string]::IsNullOrWhiteSpace($commandLine)) {
+                Write-Warning "stopping port=$port pid=$processId because command line is unavailable on a managed app port"
+                Stop-ProcessTree -ProcessId ([int]$processId)
+            }
             else {
                 Write-Warning "skip port=$port pid=$processId because it does not belong to this repo: $commandLine"
             }

@@ -142,6 +142,7 @@ const parentMenuBadgeCount = computed(() => {
 function getMessageMenuBadgeCount(route = {}, path = '') {
   if (isMessageManagementMenu(route, path)) return messageStore.managementTotal
   if (isMyTodoMenu(route, path)) return messageStore.todoPending
+  if (isMyApplicationMenu(route, path)) return messageStore.applicationPending
   if (isMessageCenterMenu(route, path)) return messageStore.messageUnread
   return 0
 }
@@ -154,9 +155,16 @@ function routeComponentOf(route = {}) {
   return typeof route.component === 'string' ? route.component : ''
 }
 
+function routeTitleOf(route = {}) {
+  return route.meta?.title || route.menuName || route.menu_name || ''
+}
+
 function isMessageManagementMenu(route = {}, path = '') {
   const routeName = routeNameOf(route)
-  return routeName === 'Workflow'
+  const title = routeTitleOf(route)
+  return title === '消息管理'
+    || title === '审批中心'
+    || routeName === 'Workflow'
     || route.path === 'workflow'
     || route.path === '/workflow'
     || (typeof path === 'string' && path === '/workflow')
@@ -165,7 +173,10 @@ function isMessageManagementMenu(route = {}, path = '') {
 function isMyTodoMenu(route = {}, path = '') {
   const routeName = routeNameOf(route)
   const component = routeComponentOf(route)
-  return routeName === 'MyTodo'
+  const title = routeTitleOf(route)
+  return title === '我的待办'
+    || title === '待我审批'
+    || routeName === 'MyTodo'
     || component === 'workflow/myTodo/index'
     || component === 'workflow/myTodo'
     || route.path === 'myTodo'
@@ -173,9 +184,25 @@ function isMyTodoMenu(route = {}, path = '') {
     || (typeof path === 'string' && path === '/workflow/myTodo')
 }
 
+function isMyApplicationMenu(route = {}, path = '') {
+  const routeName = routeNameOf(route)
+  const component = routeComponentOf(route)
+  const title = routeTitleOf(route)
+  return title === '我的申请'
+    || title === '我发起的'
+    || routeName === 'MyApplication'
+    || component === 'workflow/myApplication/index'
+    || component === 'workflow/myApplication'
+    || route.path === 'myApplication'
+    || route.path === '/workflow/myApplication'
+    || (typeof path === 'string' && path === '/workflow/myApplication')
+}
+
 function isMessageCenterMenu(route = {}, path = '') {
   const routeName = routeNameOf(route)
-  return routeName === 'ApprovalMessage'
+  const title = routeTitleOf(route)
+  return title === '消息中心'
+    || routeName === 'ApprovalMessage'
     || route.component === 'message/index'
     || routeComponentOf(route) === 'message/index'
     || route.path === 'approvalMessage'

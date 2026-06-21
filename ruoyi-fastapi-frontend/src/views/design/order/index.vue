@@ -283,14 +283,6 @@
 
           <div class="detail-footer">
             <span>创建：{{ formatFullTime(detailData.createdAt) }}</span>
-            <el-button
-              v-if="canShowDesignApproveButton"
-              type="primary"
-              :loading="approvingDesign"
-              @click="approveCurrentDesignOrder"
-            >
-              审批通过
-            </el-button>
           </div>
         </template>
       </div>
@@ -305,7 +297,6 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { checkPermi, checkRole } from "@/utils/permission";
 import useUserStore from "@/store/modules/user";
 import {
-  approveDesignOrder,
   deleteDesignOrder,
   getDesignOrderDetail,
   listDesignOrder,
@@ -318,7 +309,6 @@ import {
 
 const loading = ref(false);
 const detailLoading = ref(false);
-const approvingDesign = ref(false);
 const detailOpen = ref(false);
 const total = ref(0);
 const orderList = ref([]);
@@ -342,11 +332,6 @@ const queryParams = ref({
 
 const canOperateDesignOrder = computed(() => {
   return isDesignManagerUser() || checkPermi(["design:order:approve", "design:order:edit"]);
-});
-
-const canShowDesignApproveButton = computed(() => {
-  if (!detailData.value?.canDesignApprove) return false;
-  return canOperateDesignOrder.value;
 });
 
 function isDesignManagerUser() {
@@ -767,26 +752,6 @@ async function releaseIdleDecision(row = {}) {
   } catch (error) {
     if (error === "cancel" || error === "close") return;
     ElMessage.error(error?.message || "释放闲置料失败");
-  }
-}
-
-async function approveCurrentDesignOrder() {
-  if (!detailData.value?.requestId || approvingDesign.value) return;
-  try {
-    await ElMessageBox.confirm("确认审批通过？通过后会自动进入采购审批。", "设计审批", {
-      type: "warning",
-      confirmButtonText: "审批通过",
-      cancelButtonText: "取消"
-    });
-    approvingDesign.value = true;
-    await approveDesignOrder(detailData.value.requestId);
-    ElMessage.success("设计审批已通过");
-    await Promise.all([refreshCurrentDetail(), getList()]);
-  } catch (error) {
-    if (error === "cancel" || error === "close") return;
-    ElMessage.error(error?.message || "设计审批失败");
-  } finally {
-    approvingDesign.value = false;
   }
 }
 

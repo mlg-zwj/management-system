@@ -130,6 +130,7 @@ class DesignOrderWorkflowHook(BaseWorkflowBusinessHook):
             user_id,
             user_name,
             last_record.comment if last_record else None,
+            getattr(instance, 'process_code', None),
         )
 
     async def on_rejected(
