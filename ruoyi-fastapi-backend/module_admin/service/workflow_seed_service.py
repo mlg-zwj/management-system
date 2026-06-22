@@ -8,6 +8,29 @@ class WorkflowSeedService:
     LEGACY_APPROVAL_PROCESS_CODES = ('design_order_approval', 'purchase_request_approval')
 
     @classmethod
+    async def _get_seed_process_definition(cls, db: AsyncSession, process_code: str) -> ProcessDefinition | None:
+        result = await db.execute(
+            select(ProcessDefinition).where(ProcessDefinition.process_code == process_code).limit(1)
+        )
+        return result.scalar_one_or_none()
+
+    @staticmethod
+    def _activate_seed_process(
+        process: ProcessDefinition,
+        *,
+        process_name: str,
+        process_type: str,
+        description: str,
+    ) -> None:
+        process.process_name = process_name
+        process.process_type = process_type
+        process.description = description
+        process.status = 'active'
+        process.version = getattr(process, 'version', None) or 1
+        process.is_deleted = 0
+        process.updated_by = 1
+
+    @classmethod
     async def ensure_workflow_phase1_schema(cls, db: AsyncSession) -> None:
         statements = [
             "ALTER TABLE wf_node_definition ADD COLUMN IF NOT EXISTS selection_mode VARCHAR(32) DEFAULT 'role_auto'",
@@ -158,18 +181,14 @@ class WorkflowSeedService:
         description: str,
         approval_nodes: list[tuple[str, str, str, str]],
     ) -> None:
-        result = await db.execute(
-            select(ProcessDefinition).where(
-                ProcessDefinition.process_code == process_code,
-            )
-        )
-        process = result.scalar_one_or_none()
+        process = await cls._get_seed_process_definition(db, process_code)
         if process:
-            process.process_name = process_name
-            process.process_type = process_type
-            process.description = description
-            process.status = 'active'
-            process.is_deleted = 0
+            cls._activate_seed_process(
+                process,
+                process_name=process_name,
+                process_type=process_type,
+                description=description,
+            )
             for node_code, _node_name, approver_type, role_ids in approval_nodes:
                 node_result = await db.execute(
                     select(NodeDefinition).where(
