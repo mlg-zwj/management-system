@@ -50,6 +50,7 @@ import {
   getRecord,
   getRecordList,
   getString,
+  mergePersistedAndSnapshotEvents,
   mergeSessionStateFromEvent,
   supplierOrderSessionFromEvent,
   supplierOrderSessionsFromState,
@@ -709,7 +710,7 @@ export default function TodoPage() {
       const snapshotEvents = buildSnapshotEvents(resident.session_id, resident.state);
       const nextEvents = normalizeSessionEvents(
         resident.session_id,
-        persistedEvents.length > 0 ? persistedEvents : snapshotEvents,
+        mergePersistedAndSnapshotEvents(persistedEvents, snapshotEvents),
       );
       return { resident, nextEvents };
     }

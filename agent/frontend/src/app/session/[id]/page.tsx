@@ -18,6 +18,7 @@ import {
 } from "@/modules/procurement/workbench/access";
 import {
   buildSnapshotEvents,
+  mergePersistedAndSnapshotEvents,
   mergeSessionStateFromEvent,
   supplierOrderSessionFromEvent,
   supplierOrderSessionsFromState,
@@ -29,27 +30,6 @@ import {
 import { sessionSummaryUpdatedAt } from "@/lib/sessionSummary";
 import { useEventStore, type StandardEvent } from "@/stores/events";
 import { useSessionStore, type SessionStatusPatch } from "@/stores/session";
-
-function mergePersistedAndSnapshotEvents(
-  persistedEvents: StandardEvent[],
-  snapshotEvents: StandardEvent[],
-): StandardEvent[] {
-  if (snapshotEvents.length === 0) {
-    return persistedEvents;
-  }
-  const persistedKeys = new Set(
-    persistedEvents.map((event) => {
-      const id = typeof event.payload.id === "string" ? event.payload.id : "";
-      return id ? `${event.type}:${id}` : `${event.type}:${event.seq}`;
-    }),
-  );
-  const missingSnapshotEvents = snapshotEvents.filter((event) => {
-    const id = typeof event.payload.id === "string" ? event.payload.id : "";
-    const key = id ? `${event.type}:${id}` : `${event.type}:${event.seq}`;
-    return !persistedKeys.has(key);
-  });
-  return [...missingSnapshotEvents, ...persistedEvents].sort((left, right) => left.seq - right.seq);
-}
 
 function deriveSessionStatusPatch(): SessionStatusPatch {
   return {
@@ -166,7 +146,10 @@ export default function SessionPage() {
             activate: false,
           });
         }
-        setSessionEvents(session.session_id, persistedEvents.length > 0 ? persistedEvents : snapshotEvents);
+        setSessionEvents(
+          session.session_id,
+          mergePersistedAndSnapshotEvents(persistedEvents, snapshotEvents),
+        );
         setStatus("connecting");
         setHydrated(true);
       })

@@ -84,6 +84,23 @@ export function buildSnapshotEvents(sessionId: string, state: Record<string, unk
   return events;
 }
 
+function snapshotMergeKey(event: StandardEvent) {
+  const id = getString(event.payload.id);
+  return id ? `${event.type}:${id}` : `${event.type}:${event.seq}`;
+}
+
+export function mergePersistedAndSnapshotEvents(
+  persistedEvents: StandardEvent[],
+  snapshotEvents: StandardEvent[],
+): StandardEvent[] {
+  if (snapshotEvents.length === 0) {
+    return persistedEvents;
+  }
+  const persistedKeys = new Set(persistedEvents.map(snapshotMergeKey));
+  const missingSnapshotEvents = snapshotEvents.filter((event) => !persistedKeys.has(snapshotMergeKey(event)));
+  return [...missingSnapshotEvents, ...persistedEvents].sort((left, right) => left.seq - right.seq);
+}
+
 export function mergeSessionStateFromEvent(
   current: Record<string, unknown>,
   event: StandardEvent,

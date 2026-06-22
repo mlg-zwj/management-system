@@ -147,6 +147,11 @@ async def get_current_erp_user_optional(
         timeout=10.0,
     )
     if result.get("status") != "ok":
+        if handoff_context:
+            return _erp_user_context_from_payload(
+                handoff_context,
+                token=_token_value(x_procurement_handoff) or "",
+            )
         if result.get("status") == "connection_error":
             request.state.erp_user_context_status = "connection_error"
             request.state.erp_user_context_error = str(
