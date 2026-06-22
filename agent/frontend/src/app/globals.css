@@ -6329,8 +6329,8 @@ button.ai-action-chip:hover {
 
 .chat-input-bar {
   display: grid;
-  min-height: 100px;
-  grid-template-rows: minmax(34px, auto) auto auto;
+  min-height: 132px;
+  grid-template-rows: auto minmax(34px, auto) auto auto;
   align-content: start;
   gap: 7px;
   border: 1px solid var(--line);
@@ -6369,6 +6369,42 @@ button.ai-action-chip:hover {
   align-items: center;
   justify-content: space-between;
   gap: 14px;
+}
+
+.composer-toolbar {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 0 2px 1px;
+}
+
+.composer-toolbar-button {
+  display: inline-flex;
+  min-height: 30px;
+  max-width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface-muted);
+  color: var(--muted);
+  padding: 0 11px;
+  cursor: not-allowed;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.composer-toolbar-button:disabled {
+  opacity: 0.78;
+}
+
+.composer-toolbar-button svg {
+  flex: 0 0 auto;
 }
 
 .composer-attachments {
@@ -11408,8 +11444,8 @@ html[data-theme="dark"] .embedded-preplan-table td {
 
 .gemini-composer {
   display: grid;
-  min-height: 138px;
-  grid-template-rows: minmax(58px, auto) auto auto;
+  min-height: 178px;
+  grid-template-rows: auto minmax(58px, auto) auto auto;
   align-content: start;
   gap: 10px;
   border: 1px solid var(--line);
@@ -11449,6 +11485,11 @@ html[data-theme="dark"] .embedded-preplan-table td {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.gemini-composer .composer-toolbar-button {
+  min-height: 34px;
+  padding: 0 13px;
 }
 
 .gemini-tool-button,
