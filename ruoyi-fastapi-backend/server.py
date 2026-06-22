@@ -24,6 +24,22 @@ from utils.log_util import logger
 from utils.server_util import APIDocsUtil, IPUtil, StartupUtil
 
 
+async def _retry_startup_step(name: str, action, attempts: int = 5) -> None:
+    last_error: Exception | None = None
+    for attempt in range(1, attempts + 1):
+        try:
+            await action()
+            return
+        except Exception as exc:
+            last_error = exc
+            if attempt >= attempts:
+                break
+            logger.warning(f'{name} failed during startup, retrying {attempt}/{attempts}: {exc}')
+            await asyncio.sleep(min(attempt, 3))
+    if last_error is not None:
+        raise last_error
+
+
 async def _start_background_tasks(app: FastAPI) -> None:
     """
     启动应用后台任务
@@ -114,12 +130,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         logger.info(f'{AppConfig.app_name}开始启动')
         if startup_log_enabled:
             worship()
-        await init_create_table()
+        await _retry_startup_step('init_create_table', init_create_table)
         await RedisUtil.check_redis_connection(app.state.redis, log_enabled=startup_log_enabled)
         await RedisUtil.init_sys_dict(app.state.redis)
         await RedisUtil.init_sys_config(app.state.redis)
-        await _seed_system_data()
-        await _start_background_tasks(app)
+        await _retry_startup_step('seed_system_data', _seed_system_data)
+        await _retry_startup_step('start_background_tasks', lambda: _start_background_tasks(app))
 
     if startup_log_enabled:
         # 短暂等待确保下面的启动日志在最后打印

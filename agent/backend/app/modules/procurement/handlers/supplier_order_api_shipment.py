@@ -44,6 +44,27 @@ async def list_supplier_order_shipment_options(
     return {"order": order, "rows": rows}
 
 
+async def query_supplier_mold(
+    *,
+    mold_no: str,
+    page_size: int,
+    erp_user: Any | None,
+) -> dict[str, Any]:
+    api_context.require_erp_supplier(erp_user, "当前账号不能查询供应商订单。")
+    try:
+        return await supplier_erp_actions.query_supplier_mold_in_erp(
+            erp_user.token,
+            mold_no,
+            client_factory=api_context.erp_supplier_client,
+            page_size=page_size,
+        )
+    except ProcurementApiError as exc:
+        raise HTTPException(
+            status_code=exc.status_code if exc.status_code in {400, 401, 403, 404} else 502,
+            detail=f"供应商模号查询失败：{exc.message}",
+        ) from exc
+
+
 async def create_supplier_order_shipment(
     *,
     order_supplier_id: str,

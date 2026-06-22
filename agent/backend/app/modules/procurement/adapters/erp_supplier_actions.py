@@ -119,6 +119,58 @@ def supplier_shipment_erp_payload(raw: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def supplier_exception_erp_payload(
+    order: dict[str, Any],
+    exception: dict[str, Any],
+) -> dict[str, Any]:
+    order_id = erp_order_id_from_supplier_order(order)
+    if order_id is None:
+        raise ValueError("供应商异常缺少 ERP purchaseOrderId，不能回写 ERP。")
+    reason = str(
+        exception.get("reason")
+        or exception.get("remark")
+        or exception.get("description")
+        or ""
+    ).strip()
+    if not reason:
+        raise ValueError("异常或延期原因不能为空。")
+    order_detail_id = int_or_none(
+        exception.get("orderDetailId")
+        or exception.get("order_detail_id")
+        or exception.get("purchaseOrderDetailId")
+        or exception.get("purchase_order_detail_id")
+        or _matching_order_detail_id(order, exception)
+    )
+    return clean_payload(
+        {
+            "orderId": order_id,
+            "orderDetailId": order_detail_id,
+            "exceptionType": (
+                exception.get("exceptionType")
+                or exception.get("exception_type")
+                or exception.get("type")
+                or "delay"
+            ),
+            "reason": reason,
+            "affectedQty": exception.get("affectedQty") or exception.get("affected_qty"),
+            "requestedDeliveryDate": erp_datetime_text(
+                exception.get("requestedDeliveryDate")
+                or exception.get("requested_delivery_date")
+                or exception.get("deliveryDate")
+            ),
+            "remark": exception.get("remark"),
+            "attachments": exception.get("attachments"),
+        }
+    )
+
+
+def supplier_mold_query_params(mold_no: str, *, page_size: int = 50) -> dict[str, Any]:
+    raw = str(mold_no or "").strip()
+    if not raw:
+        raise ValueError("模具号不能为空。")
+    return {"moldNo": raw, "pageSize": page_size}
+
+
 def supplier_delivery_options_query(order: dict[str, Any]) -> dict[str, Any]:
     params: dict[str, Any] = {"limit": 500}
     erp_order_id = erp_order_id_from_supplier_order(order)
@@ -241,6 +293,53 @@ def _shipment_detail_material_keys(order: dict[str, Any]) -> set[str]:
             if key:
                 keys.add(key)
     return keys
+
+
+def _matching_order_detail_id(order: dict[str, Any], payload: dict[str, Any]) -> int | None:
+    material_no = str(
+        payload.get("affectedMaterialNo")
+        or payload.get("affected_material_no")
+        or payload.get("materialNo")
+        or payload.get("material_no")
+        or ""
+    ).strip()
+    part_name = str(payload.get("partName") or payload.get("part_name") or "").strip()
+    if not material_no and not part_name:
+        return None
+    assignment_payload = order.get("payload") if isinstance(order.get("payload"), dict) else {}
+    purchase_order = order.get("order") if isinstance(order.get("order"), dict) else {}
+    purchase_payload = (
+        purchase_order.get("payload") if isinstance(purchase_order.get("payload"), dict) else {}
+    )
+    for source in (assignment_payload, purchase_payload):
+        details = source.get("details")
+        if not isinstance(details, list):
+            continue
+        for detail in details:
+            if not isinstance(detail, dict):
+                continue
+            if material_no and material_no not in {
+                str(detail.get("materialNo") or "").strip(),
+                str(detail.get("material_no") or "").strip(),
+                str(detail.get("partNo") or "").strip(),
+                str(detail.get("part_no") or "").strip(),
+            }:
+                continue
+            if part_name and part_name not in {
+                str(detail.get("partName") or "").strip(),
+                str(detail.get("part_name") or "").strip(),
+                str(detail.get("materialName") or "").strip(),
+                str(detail.get("material_name") or "").strip(),
+            }:
+                continue
+            return int_or_none(
+                detail.get("purchaseOrderDetailId")
+                or detail.get("purchase_order_detail_id")
+                or detail.get("orderDetailId")
+                or detail.get("order_detail_id")
+                or detail.get("id")
+            )
+    return None
 
 
 def _shipment_material_key(row: dict[str, Any]) -> str | None:

@@ -45,6 +45,12 @@ class ProcurementFulfillmentClientMixin:
     def list_supplier_delivery_available_details(self, **params: Any) -> dict[str, Any]:
         return self._request("GET", "/supplier/delivery/available-details", params=_clean(params))
 
+    def query_supplier_by_mold(self, **params: Any) -> dict[str, Any]:
+        return self._request("GET", "/supplier/query/by-mold", params=_clean(params))
+
+    def submit_supplier_exception(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/supplier/exception", json=_clean(payload))
+
     def list_purchase_supplier_deliveries(self, **params: Any) -> dict[str, Any]:
         return self._request("GET", "/purchase/supplier-delivery/list", params=_clean(params))
 

@@ -50,7 +50,7 @@ def _current_partner_id(current_user: CurrentUserModel) -> int:
 @supplier_portal_controller.get(
     '/query/by-mold',
     summary='Supplier query own orders and deliveries by mold no',
-    response_model=DynamicResponseModel[dict],
+    response_model=ResponseBaseModel,
     dependencies=[UserInterfaceAuthDependency('supplier:purchaseOrder:list')],
 )
 async def get_supplier_query_by_mold(
@@ -71,7 +71,7 @@ async def get_supplier_query_by_mold(
 @supplier_portal_controller.post(
     '/exception',
     summary='Supplier submits order exception or delay request',
-    response_model=DynamicResponseModel[dict],
+    response_model=ResponseBaseModel,
     dependencies=[UserInterfaceAuthDependency('supplier:purchaseOrder:progress')],
 )
 @Log(title='Supplier Order Exception', business_type=BusinessType.INSERT)

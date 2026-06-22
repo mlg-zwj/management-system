@@ -108,6 +108,19 @@ async def list_supplier_order_shipment_options(
     )
 
 
+async def query_supplier_mold(
+    *,
+    mold_no: str,
+    page_size: int,
+    erp_user: Any | None,
+) -> dict[str, Any]:
+    return await supplier_order_api_shipment.query_supplier_mold(
+        mold_no=mold_no,
+        page_size=page_size,
+        erp_user=erp_user,
+    )
+
+
 async def create_supplier_order_shipment(
     *,
     order_supplier_id: str,

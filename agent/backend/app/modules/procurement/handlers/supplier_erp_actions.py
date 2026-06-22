@@ -9,7 +9,9 @@ from typing import Any
 from backend.app.modules.procurement.adapters.erp_supplier_actions import (
     erp_rows,
     filter_supplier_delivery_rows_for_order,
+    supplier_exception_erp_payload,
     supplier_delivery_options_query,
+    supplier_mold_query_params,
     supplier_reply_erp_payload,
     supplier_reply_idempotency_key,
     supplier_shipment_erp_payload,
@@ -79,6 +81,37 @@ async def create_supplier_delivery_in_erp(
         "payload": shipment_payload,
         "erpResult": erp_result,
     }
+
+
+async def submit_supplier_exception_to_erp(
+    token: str,
+    order: dict[str, Any],
+    exception_payload: dict[str, Any],
+    *,
+    client_factory: SupplierClientFactory,
+) -> dict[str, Any]:
+    erp_payload = supplier_exception_erp_payload(order, exception_payload)
+    erp_result = await asyncio.to_thread(
+        client_factory(token).submit_supplier_exception,
+        erp_payload,
+    )
+    return {
+        "payload": erp_payload,
+        "erpResult": erp_result,
+    }
+
+
+async def query_supplier_mold_in_erp(
+    token: str,
+    mold_no: str,
+    *,
+    client_factory: SupplierClientFactory,
+    page_size: int = 50,
+) -> dict[str, Any]:
+    return await asyncio.to_thread(
+        client_factory(token).query_supplier_by_mold,
+        **supplier_mold_query_params(mold_no, page_size=page_size),
+    )
 
 
 async def _fallback_delivery_options_payload(

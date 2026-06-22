@@ -367,6 +367,18 @@ function Assert-AppPortAvailableOrManaged {
         return
     }
 
+    if (-not [string]::IsNullOrWhiteSpace($HealthUrl)) {
+        try {
+            $response = Invoke-WebRequest -Uri $HealthUrl -UseBasicParsing -TimeoutSec 5
+            if ([int]$response.StatusCode -ge 200 -and [int]$response.StatusCode -lt 500) {
+                Write-Host "$Name already healthy: $HealthUrl"
+                return
+            }
+        }
+        catch {
+        }
+    }
+
     foreach ($processId in $processIds) {
         if (Test-ProcessBelongsToRepo -ProcessId $processId) {
             Write-Host "$Name already listening from current repo: port=$Port pid=$processId"
@@ -745,6 +757,86 @@ function Invoke-AgentDatabaseMigrations {
         -Environment $caiGouEnv
 }
 
+function Test-AgentDatabaseLogin {
+    param([string]$Python)
+
+    $script = @'
+import asyncio
+import os
+import sys
+from urllib.parse import urlsplit, urlunsplit
+
+import asyncpg
+
+
+def to_asyncpg_dsn(value: str) -> str:
+    if value.startswith("postgresql+asyncpg://"):
+        return "postgresql://" + value[len("postgresql+asyncpg://"):]
+    return value
+
+
+def redact(value: str) -> str:
+    parsed = urlsplit(to_asyncpg_dsn(value))
+    host = parsed.hostname or ""
+    port = f":{parsed.port}" if parsed.port else ""
+    username = parsed.username or ""
+    path = parsed.path or ""
+    netloc = f"{username}:***@{host}{port}" if username else f"{host}{port}"
+    return urlunsplit((parsed.scheme, netloc, path, "", ""))
+
+
+async def check(name: str, raw_dsn: str) -> str | None:
+    try:
+        connection = await asyncpg.connect(dsn=to_asyncpg_dsn(raw_dsn), timeout=8)
+        await connection.fetchval("select 1")
+        await connection.close()
+        print(f"{name} database login ok: {redact(raw_dsn)}")
+        return None
+    except Exception as exc:
+        return f"{name} database login failed: {redact(raw_dsn)} -> {type(exc).__name__}: {exc}"
+
+
+async def main() -> int:
+    failures = []
+    for name, env_name in (("Agent main", "DATABASE_URL"), ("Agent auth", "AUTH_DATABASE_URL")):
+        dsn = os.getenv(env_name, "").strip()
+        if not dsn:
+            failures.append(f"{env_name} is empty.")
+            continue
+        failure = await check(name, dsn)
+        if failure:
+            failures.append(failure)
+
+    if failures:
+        print("\n".join(failures), file=sys.stderr)
+        return 1
+    return 0
+
+
+raise SystemExit(asyncio.run(main()))
+'@
+
+    $stdout = Join-Path $LogDir 'agent-db-login-check.out.log'
+    $stderr = Join-Path $LogDir 'agent-db-login-check.err.log'
+    $scriptPath = Join-Path $RuntimeDir 'agent_db_login_check.py'
+    Set-Content -LiteralPath $scriptPath -Value $script -Encoding UTF8
+    Set-ProcessEnvironment -Environment $caiGouEnv
+    $process = Start-Process `
+        -FilePath $Python `
+        -ArgumentList @($scriptPath) `
+        -WorkingDirectory $CaiGouRoot `
+        -WindowStyle Hidden `
+        -Wait `
+        -PassThru `
+        -RedirectStandardOutput $stdout `
+        -RedirectStandardError $stderr
+    if ($process.ExitCode -ne 0) {
+        $detail = Read-LastLogLines -Path $stderr
+        throw "Agent database login check failed.`n$detail"
+    }
+    Get-Content -LiteralPath $stdout | ForEach-Object { Write-Host $_ }
+}
+
 function Start-AgentApp {
     if ($SkipAgentApp) {
         Write-Host 'Agent app startup skipped.'
@@ -756,6 +848,7 @@ function Start-AgentApp {
     Stop-AgentAppContainers
 
     $python = Ensure-AgentPython
+    Test-AgentDatabaseLogin -Python $python
     Invoke-AgentDatabaseMigrations -Python $python
 
     Assert-AppPortAvailableOrManaged -Name 'Agent backend' -Port $CaiGouBackendPort -HealthUrl "$ProcurementAiBaseUrl/health"
@@ -810,9 +903,77 @@ function Start-AgentApp {
         -TimeoutSec 90
 }
 
+function Test-ErpDatabaseLogin {
+    param([string]$Python)
+
+    $script = @'
+import asyncio
+import os
+import sys
+
+import asyncpg
+
+
+async def main() -> int:
+    db_type = os.getenv("DB_TYPE", "postgresql").strip()
+    if db_type != "postgresql":
+        print(f"ERP database login check skipped for DB_TYPE={db_type}")
+        return 0
+
+    host = os.getenv("DB_HOST", "").strip()
+    port = int(os.getenv("DB_PORT", "5432"))
+    user = os.getenv("DB_USERNAME", "").strip()
+    password = os.getenv("DB_PASSWORD", "")
+    database = os.getenv("DB_DATABASE", "").strip()
+    target = f"postgresql://{user}:***@{host}:{port}/{database}"
+
+    try:
+        connection = await asyncpg.connect(
+            host=host,
+            port=port,
+            user=user,
+            password=password,
+            database=database,
+            timeout=8,
+            statement_cache_size=0,
+        )
+        await connection.fetchval("select 1")
+        await connection.close()
+        print(f"ERP database login ok: {target}")
+        return 0
+    except Exception as exc:
+        print(f"ERP database login failed: {target} -> {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
+
+
+raise SystemExit(asyncio.run(main()))
+'@
+
+    $stdout = Join-Path $LogDir 'erp-db-login-check.out.log'
+    $stderr = Join-Path $LogDir 'erp-db-login-check.err.log'
+    $scriptPath = Join-Path $RuntimeDir 'erp_db_login_check.py'
+    Set-Content -LiteralPath $scriptPath -Value $script -Encoding UTF8
+    Set-ProcessEnvironment -Environment $erpEnv
+    $process = Start-Process `
+        -FilePath $Python `
+        -ArgumentList @($scriptPath) `
+        -WorkingDirectory $ErpBackendRoot `
+        -WindowStyle Hidden `
+        -Wait `
+        -PassThru `
+        -RedirectStandardOutput $stdout `
+        -RedirectStandardError $stderr
+    if ($process.ExitCode -ne 0) {
+        $detail = Read-LastLogLines -Path $stderr
+        throw "ERP database login check failed.`n$detail"
+    }
+    Get-Content -LiteralPath $stdout | ForEach-Object { Write-Host $_ }
+}
+
 function Start-ErpBackend {
     Write-Host 'Step 3/5 starting ERP backend with uv-managed .venv...'
     $python = Ensure-ErpPython
+    Test-ErpDatabaseLogin -Python $python
     Assert-AppPortAvailableOrManaged -Name 'ERP backend' -Port $ErpBackendPort -HealthUrl "http://127.0.0.1:$ErpBackendPort/captchaImage"
     if (-not (Test-PortListening -Port $ErpBackendPort)) {
         Start-HiddenProcess `
