@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from typing import Any
 
 from backend.app.modules.procurement.adapters import approval_presentation_common
+from backend.app.modules.procurement.adapters.design_import_payload_utils import (
+    json_snapshot,
+    stable_hash,
+)
 
 
 def approval_action(payload: dict[str, Any]) -> str:
@@ -55,6 +57,19 @@ def approval_action_task_scope(
             or first_non_empty(detail, "sourceMode")
             or first_non_empty(selected, "sourceMode")
         ),
+        "instanceId": (
+            payload.get("instanceId")
+            or payload.get("instance_id")
+            or first_non_empty(task_info, "instanceId")
+            or first_non_empty(detail, "instanceId")
+            or first_non_empty(selected, "instanceId")
+        ),
+        "processCode": (
+            payload.get("processCode")
+            or payload.get("process_code")
+            or first_non_empty(detail, "processCode", "templateCode")
+            or first_non_empty(selected, "processCode", "templateCode")
+        ),
     }
 
 
@@ -67,7 +82,7 @@ def approval_idempotency_key(
 ) -> str:
     return str(
         payload.get("idempotencyKey")
-        or _stable_hash({"profile": profile, "requestId": request_id, "action": action})
+        or stable_hash({"profile": profile, "requestId": request_id, "action": action})
     )
 
 
@@ -87,6 +102,8 @@ def approval_erp_payload(
         "expectedDate": payload.get("expectedDate") or payload.get("expected_date"),
         "comment": payload.get("comment") or ("同意" if action == "approve" else "驳回"),
         "idempotencyKey": idempotency_key,
+        "instanceId": payload.get("instanceId") or payload.get("instance_id"),
+        "processCode": payload.get("processCode") or payload.get("process_code"),
     }
     return {key: value for key, value in erp_payload.items() if value not in (None, "")}
 
@@ -229,35 +246,6 @@ def buyer_projection_summary(projection: dict[str, Any] | None) -> dict[str, Any
     )
 
 
-def json_snapshot(value: Any) -> Any:
-    seen: set[int] = set()
-
-    def normalize(item: Any) -> Any:
-        if item is None or isinstance(item, (str, int, float, bool)):
-            return item
-        if isinstance(item, dict):
-            obj_id = id(item)
-            if obj_id in seen:
-                return "<cycle>"
-            seen.add(obj_id)
-            try:
-                return {str(key): normalize(val) for key, val in item.items()}
-            finally:
-                seen.remove(obj_id)
-        if isinstance(item, (list, tuple, set)):
-            obj_id = id(item)
-            if obj_id in seen:
-                return ["<cycle>"]
-            seen.add(obj_id)
-            try:
-                return [normalize(val) for val in item]
-            finally:
-                seen.remove(obj_id)
-        return str(item)
-
-    return normalize(value)
-
-
 def first_list_dicts(source: dict[str, Any], *keys: str) -> list[dict[str, Any]]:
     for key in keys:
         rows = list_dicts(source.get(key))
@@ -295,8 +283,3 @@ def int_or_none(value: Any) -> int | None:
         return int(value)
     except (TypeError, ValueError):
         return None
-
-
-def _stable_hash(value: Any) -> str:
-    raw = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]

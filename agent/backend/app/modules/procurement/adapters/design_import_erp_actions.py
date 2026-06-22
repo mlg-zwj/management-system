@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from backend.app.workflow.approval.client import ApprovalWorkflowApiClient
 from backend.app.workflow.procurement.client import ProcurementApiClient
 
 
@@ -43,3 +44,12 @@ def confirm_import(
     payload: dict[str, Any],
 ) -> dict[str, Any]:
     return ProcurementApiClient(base_url, token=token).confirm_import(payload)
+
+
+def get_workflow_launch_config(
+    *,
+    base_url: str,
+    token: str,
+    process_code: str,
+) -> dict[str, Any]:
+    return ApprovalWorkflowApiClient(base_url, token=token).get_launch_config(process_code)

@@ -944,6 +944,11 @@ function InteractionCard({
     });
     return next;
   });
+  const [formError, setFormError] = useState("");
+
+  if (submitted && interaction.actionType === "procurement.design_import.confirm") {
+    return null;
+  }
 
   function resolveFieldOptionGroupKey(field: InteractionSchemaField) {
     const keys =
@@ -978,6 +983,7 @@ function InteractionCard({
       }
       return next;
     });
+    setFormError("");
   }
 
   function splitDateTimeValue(value: unknown) {
@@ -1019,6 +1025,13 @@ function InteractionCard({
   function submit(value?: string | number | boolean | null) {
     if (disabled) {
       return;
+    }
+    if (type === "form") {
+      const missing = schema.find((field, index) => field.required && !toInputValue(values[getFieldName(field, index)]));
+      if (missing) {
+        setFormError(`请先选择${missing.label ?? "必填项"}`);
+        return;
+      }
     }
     const effectiveValue = value ?? (type === "form" ? null : selectedValue);
     const option = options.find((item) => String(item.value) === String(effectiveValue)) ?? null;
@@ -1272,6 +1285,7 @@ function InteractionCard({
               </label>
             );
           })}
+          {formError ? <p className="ai-interaction-error">{formError}</p> : null}
         </div>
       ) : null}
 

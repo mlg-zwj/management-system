@@ -83,3 +83,24 @@ class ProcurementDesignProductionClientMixin:
     ) -> dict[str, Any]:
         headers = _idempotency_headers(idempotency_key)
         return self._request("POST", f"/design/order/{request_id}/reject", json=payload or {}, headers=headers)
+
+    def save_design_order_item_scrap_decision(
+        self,
+        detail_id: int,
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        return self._request("POST", f"/design/order/item/{detail_id}/scrap-decision", json=payload)
+
+    def save_design_order_draft_item_scrap_decision(
+        self,
+        draft_id: int,
+        seq: int,
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        return self._request("POST", f"/design/order/draft/{draft_id}/item/{seq}/scrap-decision", json=payload)
+
+    def release_design_order_item_scrap_decision(self, detail_id: int) -> dict[str, Any]:
+        return self._request("POST", f"/design/order/item/{detail_id}/scrap-release")
+
+    def release_design_order_draft_item_scrap_decision(self, draft_id: int, seq: int) -> dict[str, Any]:
+        return self._request("POST", f"/design/order/draft/{draft_id}/item/{seq}/scrap-release")

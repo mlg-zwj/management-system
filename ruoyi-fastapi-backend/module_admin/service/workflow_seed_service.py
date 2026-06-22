@@ -5,6 +5,8 @@ from module_admin.entity.do.workflow_do import NodeDefinition, ProcessDefinition
 
 
 class WorkflowSeedService:
+    LEGACY_APPROVAL_PROCESS_CODES = ('design_order_approval', 'purchase_request_approval')
+
     @classmethod
     async def ensure_workflow_phase1_schema(cls, db: AsyncSession) -> None:
         statements = [
@@ -249,167 +251,11 @@ class WorkflowSeedService:
 
     @classmethod
     async def ensure_purchase_request_approval_process(cls, db: AsyncSession) -> None:
-        result = await db.execute(
-            select(ProcessDefinition).where(
-                ProcessDefinition.process_code == 'purchase_request_approval',
-                ProcessDefinition.is_deleted == 0,
-            )
-        )
-        process = result.scalar_one_or_none()
-        role_ids = await cls._resolve_purchase_manager_role_ids(db)
-        if process:
-            node_result = await db.execute(
-                select(NodeDefinition).where(
-                    NodeDefinition.process_id == process.id,
-                    NodeDefinition.node_code == 'PURCHASE_MANAGER_APPROVAL',
-                    NodeDefinition.is_deleted == 0,
-                )
-            )
-            approval_node = node_result.scalar_one_or_none()
-            if approval_node and approval_node.role_ids != role_ids:
-                approval_node.approver_type = 'role'
-                approval_node.approver_ids = ''
-                approval_node.role_ids = role_ids
-                approval_node.selection_mode = 'role_auto'
-                await db.flush()
-            return
-
-        process = ProcessDefinition(
-            process_code='purchase_request_approval',
-            process_name='采购申请审批',
-            process_type='purchase_request',
-            description='采购申请单级角色审批流程',
-            status='active',
-            version=1,
-            created_by=1,
-        )
-        db.add(process)
-        await db.flush()
-
-        start_node = NodeDefinition(
-            process_id=process.id,
-            node_code='START',
-            node_name='发起',
-            node_type='start',
-            node_order=1,
-            approver_type='user',
-            approver_ids='',
-            role_ids='',
-        )
-        db.add(start_node)
-        await db.flush()
-
-        approval_node = NodeDefinition(
-            process_id=process.id,
-            node_code='PURCHASE_MANAGER_APPROVAL',
-            node_name='采购主管审批',
-            node_type='approval',
-            node_order=2,
-            approver_type='role',
-            approver_ids='',
-            role_ids=role_ids,
-            selection_mode='role_auto',
-        )
-        db.add(approval_node)
-        await db.flush()
-
-        end_node = NodeDefinition(
-            process_id=process.id,
-            node_code='END',
-            node_name='结束',
-            node_type='end',
-            node_order=3,
-            approver_type='user',
-            approver_ids='',
-            role_ids='',
-        )
-        db.add(end_node)
-        await db.flush()
-
-        approval_node.next_node_id = end_node.id
-        await db.flush()
+        await cls.retire_legacy_approval_processes(db)
 
     @classmethod
     async def ensure_design_order_approval_process(cls, db: AsyncSession) -> None:
-        result = await db.execute(
-            select(ProcessDefinition).where(
-                ProcessDefinition.process_code == 'design_order_approval',
-                ProcessDefinition.is_deleted == 0,
-            )
-        )
-        process = result.scalar_one_or_none()
-        role_ids = await cls._resolve_design_approval_role_ids(db)
-        if process:
-            node_result = await db.execute(
-                select(NodeDefinition).where(
-                    NodeDefinition.process_id == process.id,
-                    NodeDefinition.node_code == 'DESIGN_JOINT_APPROVAL',
-                    NodeDefinition.is_deleted == 0,
-                )
-            )
-            approval_node = node_result.scalar_one_or_none()
-            if approval_node and approval_node.role_ids != role_ids:
-                approval_node.approver_type = 'role'
-                approval_node.approver_ids = ''
-                approval_node.role_ids = role_ids
-                approval_node.selection_mode = 'role_auto'
-                await db.flush()
-            return
-
-        process = ProcessDefinition(
-            process_code='design_order_approval',
-            process_name='设计订单审批',
-            process_type='design_order',
-            description='设计提交后由设计主管或总经理任一审批通过',
-            status='active',
-            version=1,
-            created_by=1,
-        )
-        db.add(process)
-        await db.flush()
-
-        start_node = NodeDefinition(
-            process_id=process.id,
-            node_code='START',
-            node_name='发起',
-            node_type='start',
-            node_order=1,
-            approver_type='user',
-            approver_ids='',
-            role_ids='',
-        )
-        db.add(start_node)
-        await db.flush()
-
-        approval_node = NodeDefinition(
-            process_id=process.id,
-            node_code='DESIGN_JOINT_APPROVAL',
-            node_name='设计/总经理审批',
-            node_type='approval',
-            node_order=2,
-            approver_type='role',
-            approver_ids='',
-            role_ids=role_ids,
-            selection_mode='role_auto',
-        )
-        db.add(approval_node)
-        await db.flush()
-
-        end_node = NodeDefinition(
-            process_id=process.id,
-            node_code='END',
-            node_name='结束',
-            node_type='end',
-            node_order=3,
-            approver_type='user',
-            approver_ids='',
-            role_ids='',
-        )
-        db.add(end_node)
-        await db.flush()
-
-        approval_node.next_node_id = end_node.id
-        await db.flush()
+        await cls.retire_legacy_approval_processes(db)
 
     @classmethod
     async def ensure_design_new_model_approval_process(cls, db: AsyncSession) -> None:
@@ -417,7 +263,7 @@ class WorkflowSeedService:
             db,
             process_code='design_new_model_approval',
             process_name='设计新模审批',
-            process_type='design_order',
+            process_type='design_new_model',
             description='设计新模上传后按设计主管、采购主管顺序审批',
             approval_nodes=[
                 ('DESIGN_MANAGER_APPROVAL', '设计主管审批', await cls._resolve_design_manager_role_ids(db)),
@@ -430,8 +276,8 @@ class WorkflowSeedService:
         await cls._ensure_linear_approval_process(
             db,
             process_code='design_modify_model_approval',
-            process_name='修改模审批',
-            process_type='design_order',
+            process_name='设计修改模审批',
+            process_type='design_modify_model',
             description='修改模提交后按设计主管、总经理、采购主管顺序审批',
             approval_nodes=[
                 ('DESIGN_MANAGER_APPROVAL', '设计主管审批', await cls._resolve_design_manager_role_ids(db)),
@@ -441,6 +287,32 @@ class WorkflowSeedService:
         )
 
     @classmethod
+    async def retire_legacy_approval_processes(cls, db: AsyncSession) -> None:
+        result = await db.execute(
+            select(ProcessDefinition).where(
+                ProcessDefinition.process_code.in_(cls.LEGACY_APPROVAL_PROCESS_CODES),
+                ProcessDefinition.is_deleted == 0,
+            )
+        )
+        legacy_processes = list(result.scalars().all())
+        for process in legacy_processes:
+            process.status = 'inactive'
+            process.is_deleted = 1
+
+        legacy_process_ids = [process.id for process in legacy_processes if process.id]
+        if legacy_process_ids:
+            node_result = await db.execute(
+                select(NodeDefinition).where(
+                    NodeDefinition.process_id.in_(legacy_process_ids),
+                    NodeDefinition.is_deleted == 0,
+                )
+            )
+            for node in node_result.scalars().all():
+                node.is_deleted = 1
+        await db.flush()
+
+    @classmethod
     async def ensure_design_approval_template_processes(cls, db: AsyncSession) -> None:
+        await cls.retire_legacy_approval_processes(db)
         await cls.ensure_design_new_model_approval_process(db)
         await cls.ensure_design_modify_model_approval_process(db)

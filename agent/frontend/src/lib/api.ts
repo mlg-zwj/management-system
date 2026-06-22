@@ -2719,6 +2719,76 @@ export async function submitProcurementApprovalAction(
   );
 }
 
+export async function saveDesignOrderItemScrapDecision(
+  sessionId: string,
+  detailId: number | string,
+  input: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  return requestJson<Record<string, unknown>>(
+    `/api/sessions/${sessionId}/procurement/design-order/item/${detailId}/scrap-decision`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+    {
+      proxy: true,
+      fetchErrorMessage: "保存闲置料决策失败，请刷新后重试。",
+    },
+  );
+}
+
+export async function saveDesignOrderDraftItemScrapDecision(
+  sessionId: string,
+  draftId: number | string,
+  seq: number | string,
+  input: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  return requestJson<Record<string, unknown>>(
+    `/api/sessions/${sessionId}/procurement/design-order/draft/${draftId}/item/${seq}/scrap-decision`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+    {
+      proxy: true,
+      fetchErrorMessage: "保存闲置料决策失败，请刷新后重试。",
+    },
+  );
+}
+
+export async function releaseDesignOrderItemScrapDecision(
+  sessionId: string,
+  detailId: number | string,
+): Promise<Record<string, unknown>> {
+  return requestJson<Record<string, unknown>>(
+    `/api/sessions/${sessionId}/procurement/design-order/item/${detailId}/scrap-release`,
+    {
+      method: "POST",
+    },
+    {
+      proxy: true,
+      fetchErrorMessage: "释放闲置料失败，请刷新后重试。",
+    },
+  );
+}
+
+export async function releaseDesignOrderDraftItemScrapDecision(
+  sessionId: string,
+  draftId: number | string,
+  seq: number | string,
+): Promise<Record<string, unknown>> {
+  return requestJson<Record<string, unknown>>(
+    `/api/sessions/${sessionId}/procurement/design-order/draft/${draftId}/item/${seq}/scrap-release`,
+    {
+      method: "POST",
+    },
+    {
+      proxy: true,
+      fetchErrorMessage: "释放闲置料失败，请刷新后重试。",
+    },
+  );
+}
+
 export async function submitAccountPermissionApply(
   sessionId: string,
   input: Record<string, unknown>,

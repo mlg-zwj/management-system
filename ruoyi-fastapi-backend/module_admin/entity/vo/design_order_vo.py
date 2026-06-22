@@ -75,6 +75,11 @@ class DesignOrderItemDetailModel(BaseModel):
     scrap_decision_status: str | None = Field(default=None, description="Idle decision status")
     scrap_decision_label: str | None = Field(default=None, description="Idle decision label")
     scrap_inventory_id: int | None = Field(default=None, description="Selected idle inventory id")
+    scrap_inventory_no: str | None = Field(default=None, description="Selected idle inventory no")
+    scrap_inventory_name: str | None = Field(default=None, description="Selected idle inventory name")
+    scrap_inventory_specification: str | None = Field(
+        default=None, description="Selected idle inventory specification"
+    )
     scrap_reserved_quantity: float | None = Field(default=None, description="Reserved idle quantity")
     purchase_quantity_after_deduction: float | None = Field(
         default=None, description="Purchase quantity after idle deduction"

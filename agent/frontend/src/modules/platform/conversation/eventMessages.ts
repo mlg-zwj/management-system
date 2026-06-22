@@ -138,10 +138,10 @@ export function normalizeInteraction(payload: Record<string, unknown>): Interact
   if (actionType === "procurement.design_import.confirm") {
     return {
       ...interaction,
-      title: "提交采购申请",
-      message: "确认后会提交到 ERP。",
-      schema: [],
-      submitLabel: "提交申请",
+      title: interaction.title ?? "提交设计审批",
+      message: interaction.message ?? "确认后会发起设计上传审批。",
+      schema: interaction.schema ?? [],
+      submitLabel: interaction.submitLabel ?? "提交设计审批",
     };
   }
   if (actionType === "procurement.approval.detail.open") {

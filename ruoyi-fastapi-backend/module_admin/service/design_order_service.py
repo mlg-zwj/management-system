@@ -244,6 +244,22 @@ class DesignOrderService:
         }
 
     @classmethod
+    def _find_scrap_by_id(cls, scraps: list[ScrapInventory] | None, scrap_inventory_id) -> ScrapInventory | None:
+        if scrap_inventory_id in (None, ""):
+            return None
+        try:
+            target_id = int(scrap_inventory_id)
+        except (TypeError, ValueError):
+            return None
+        for scrap in scraps or []:
+            try:
+                if int(getattr(scrap, "id", 0) or 0) == target_id:
+                    return scrap
+            except (TypeError, ValueError):
+                continue
+        return None
+
+    @classmethod
     async def _load_available_scraps_for_detail_rows(
         cls, db: AsyncSession, detail_rows: list[dict]
     ) -> list[ScrapInventory]:
@@ -639,6 +655,10 @@ class DesignOrderService:
                 "scrap_match_candidates": [],
             }
         )
+        selected_scrap = cls._find_scrap_by_id(
+            scraps,
+            getattr(scrap_decision, "scrap_inventory_id", None),
+        )
         return DesignOrderItemDetailModel(
             id=row.get("id"),
             seq=seq,
@@ -669,6 +689,11 @@ class DesignOrderService:
                 else None
             ),
             scrap_inventory_id=getattr(scrap_decision, "scrap_inventory_id", None),
+            scrap_inventory_no=(
+                getattr(selected_scrap, "scrap_no", None) or getattr(selected_scrap, "material_no", None)
+            ),
+            scrap_inventory_name=getattr(selected_scrap, "material_name", None),
+            scrap_inventory_specification=getattr(selected_scrap, "specification", None),
             scrap_reserved_quantity=(
                 cls._to_number(getattr(scrap_decision, "used_quantity", None))
                 if scrap_decision
@@ -1344,6 +1369,7 @@ class DesignOrderService:
         status_label = "待审批"
         if scrap_decision_status == "active" and cls._to_number(remaining_quantity) <= 0:
             status_label = "已用闲置"
+        selected_scrap = cls._find_scrap_by_id(scraps, row.get("_scrap_inventory_id"))
         return DesignOrderItemDetailModel(
             id=seq,
             seq=seq,
@@ -1365,6 +1391,11 @@ class DesignOrderService:
             scrap_decision_status=scrap_decision_status or None,
             scrap_decision_label=scrap_decision_label,
             scrap_inventory_id=row.get("_scrap_inventory_id"),
+            scrap_inventory_no=(
+                getattr(selected_scrap, "scrap_no", None) or getattr(selected_scrap, "material_no", None)
+            ),
+            scrap_inventory_name=getattr(selected_scrap, "material_name", None),
+            scrap_inventory_specification=getattr(selected_scrap, "specification", None),
             scrap_reserved_quantity=cls._to_number(row.get("_scrap_reserved_quantity")),
             purchase_quantity_after_deduction=cls._to_number(row.get("_scrap_purchase_quantity_after_deduction")),
             is_draft_item=True,

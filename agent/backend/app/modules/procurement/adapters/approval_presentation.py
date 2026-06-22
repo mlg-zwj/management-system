@@ -8,21 +8,13 @@ from typing import Any
 from backend.app.modules.procurement.adapters.approval_presentation_common import (
     DESIGN_MANAGER_APPROVAL_PROFILE,
     PURCHASE_MANAGER_APPROVAL_PROFILE,
+    approval_label as _approval_label,
     approval_request_info,
     approval_request_no,
     approval_task_info,
-    int_or_none,
-)
-from backend.app.modules.procurement.adapters.approval_presentation_common import (
-    approval_label as _approval_label,
-)
-from backend.app.modules.procurement.adapters.approval_presentation_common import (
     first_non_empty as _first_non_empty,
-)
-from backend.app.modules.procurement.adapters.approval_presentation_common import (
+    int_or_none,
     list_dicts as _list_dicts,
-)
-from backend.app.modules.procurement.adapters.approval_presentation_common import (
     stable_hash as _stable_hash,
 )
 
@@ -98,11 +90,7 @@ def bool_or_none(value: Any) -> bool | None:
     if isinstance(value, bool):
         return value
     text = str(value or "").strip().lower()
-    if text in {"true", "1", "yes", "y"}:
-        return True
-    if text in {"false", "0", "no", "n"}:
-        return False
-    return None
+    return {"true": True, "1": True, "yes": True, "y": True, "false": False, "0": False, "no": False, "n": False}.get(text)
 
 
 def approval_total(payload: Any, rows: list[dict[str, Any]]) -> int:
@@ -122,16 +110,12 @@ def approval_selected_row(state: dict[str, Any], request_id: int) -> dict[str, A
 
 
 def approval_permission_message(profile: str) -> str:
-    if profile == PURCHASE_MANAGER_APPROVAL_PROFILE:
-        return "当前账号没有采购主管审批权限。"
-    return "当前账号没有设计主管审批权限。"
+    return "当前账号没有采购主管审批权限。" if profile == PURCHASE_MANAGER_APPROVAL_PROFILE else "当前账号没有设计主管审批权限。"
 
 
 def approval_list_message(profile: str, rows: list[dict[str, Any]]) -> str:
     label = _approval_label(profile)
-    if rows:
-        return f"已读取到 {len(rows)} 条{label}待办。"
-    return f"当前没有待处理的{label}待办。"
+    return f"已读取到 {len(rows)} 条{label}待办。" if rows else f"当前没有待处理的{label}待办。"
 
 
 def approval_detail_message(profile: str, detail: dict[str, Any]) -> str:
@@ -174,7 +158,21 @@ def approval_action_interaction(
         or _first_non_empty(detail, "sourceMode")
         or _first_non_empty(selected, "sourceMode")
     )
+    instance_id = (
+        _first_non_empty(request_info, "instanceId")
+        or _first_non_empty(detail, "instanceId")
+        or _first_non_empty(selected, "instanceId")
+    )
+    process_code = (
+        _first_non_empty(request_info, "processCode", "templateCode")
+        or _first_non_empty(detail, "processCode", "templateCode")
+        or _first_non_empty(selected, "processCode", "templateCode")
+    )
     if profile == DESIGN_MANAGER_APPROVAL_PROFILE:
+        values = {"action": "approve", "requestId": request_id, "comment": "同意", "rejectSupported": True}
+        for key, value in (("taskId", task_id), ("sourceMode", source_mode), ("instanceId", instance_id), ("processCode", process_code)):
+            if value not in (None, ""):
+                values[key] = value
         return {
             "id": f"approval-action:{profile}:{request_id or _stable_hash(detail)}",
             "type": "form",
@@ -183,19 +181,13 @@ def approval_action_interaction(
             "actionType": "procurement.approval.action",
             "riskLevel": "medium",
             "schema": [],
-            "values": {
-                "action": "approve",
-                "requestId": request_id,
-                "comment": "同意",
-                "rejectSupported": True,
-            },
+            "values": values,
             "submitLabel": "通过审批",
         }
     values = {"action": "approve", "requestId": request_id, "comment": "同意"}
-    if task_id not in (None, ""):
-        values["taskId"] = task_id
-    if source_mode not in (None, ""):
-        values["sourceMode"] = source_mode
+    for key, value in (("taskId", task_id), ("sourceMode", source_mode)):
+        if value not in (None, ""):
+            values[key] = value
     return {
         "id": f"approval-action:{profile}:{request_id or _stable_hash(detail)}",
         "type": "form",
@@ -232,6 +224,8 @@ def approval_list_interaction(profile: str, rows: list[dict[str, Any]]) -> dict[
             "requestNo": _first_non_empty(row, "requestNo", "businessNo", "orderNo"),
             "taskId": _first_non_empty(row, "taskId", "id"),
             "sourceMode": _first_non_empty(row, "sourceMode"),
+            "instanceId": _first_non_empty(row, "instanceId"),
+            "processCode": _first_non_empty(row, "processCode", "templateCode"),
         }
         options.append({
             "label": str(value.get("requestNo") or f"审批 {index + 1}"),

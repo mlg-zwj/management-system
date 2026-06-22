@@ -31,39 +31,33 @@ class _ScalarResult:
         return self._value
 
 
+class _ListResult:
+    def __init__(self, values):
+        self._values = values
+
+    def scalars(self):
+        return self
+
+    def all(self):
+        return self._values
+
+
 class WorkflowSeedServiceTestCase(unittest.IsolatedAsyncioTestCase):
-    async def test_ensure_purchase_request_approval_process_creates_definition_when_missing(self):
+    async def test_ensure_legacy_process_helpers_retire_instead_of_create(self):
+        legacy_process = SimpleNamespace(id=21, process_code='purchase_request_approval', status='active', is_deleted=0)
+        legacy_node = SimpleNamespace(process_id=21, is_deleted=0)
         db = SimpleNamespace(
-            execute=AsyncMock(return_value=_ScalarResult(None)),
+            execute=AsyncMock(side_effect=[_ListResult([legacy_process]), _ListResult([legacy_node])]),
             add=Mock(),
-            flush=AsyncMock(side_effect=self._assign_ids),
+            flush=AsyncMock(),
         )
 
-        self.created_ids = iter([11, 12, 13, 14])
         await WorkflowSeedService.ensure_purchase_request_approval_process(db)
 
-        self.assertGreaterEqual(db.add.call_count, 3)
-        self.assertGreaterEqual(db.flush.await_count, 3)
-        created_nodes = [call.args[0] for call in db.add.call_args_list if hasattr(call.args[0], 'node_code')]
-        approval_node = next(node for node in created_nodes if node.node_code == 'PURCHASE_MANAGER_APPROVAL')
-        self.assertEqual(approval_node.role_ids, '1')
-
-    async def test_ensure_design_order_approval_process_creates_joint_role_node(self):
-        db = SimpleNamespace(
-            execute=AsyncMock(return_value=_ScalarResult(None)),
-            add=Mock(),
-            flush=AsyncMock(side_effect=self._assign_ids),
-        )
-
-        await WorkflowSeedService.ensure_design_order_approval_process(db)
-
-        created_processes = [call.args[0] for call in db.add.call_args_list if hasattr(call.args[0], 'process_code')]
-        created_nodes = [call.args[0] for call in db.add.call_args_list if hasattr(call.args[0], 'node_code')]
-        process = next(item for item in created_processes if item.process_code == 'design_order_approval')
-        approval_node = next(node for node in created_nodes if node.node_code == 'DESIGN_JOINT_APPROVAL')
-        self.assertEqual(process.process_type, 'design_order')
-        self.assertEqual(approval_node.approver_type, 'role')
-        self.assertEqual(approval_node.role_ids, '1')
+        self.assertEqual(legacy_process.status, 'inactive')
+        self.assertEqual(legacy_process.is_deleted, 1)
+        self.assertEqual(legacy_node.is_deleted, 1)
+        db.add.assert_not_called()
 
     async def test_ensure_design_new_model_approval_process_creates_two_approval_nodes(self):
         db = SimpleNamespace(
@@ -78,7 +72,8 @@ class WorkflowSeedServiceTestCase(unittest.IsolatedAsyncioTestCase):
         created_nodes = [call.args[0] for call in db.add.call_args_list if hasattr(call.args[0], 'node_code')]
         process = next(item for item in created_processes if item.process_code == 'design_new_model_approval')
         approval_nodes = [node for node in created_nodes if node.node_type == 'approval']
-        self.assertEqual(process.process_type, 'design_order')
+        self.assertEqual(process.process_name, '设计新模审批')
+        self.assertEqual(process.process_type, 'design_new_model')
         self.assertEqual([node.node_code for node in approval_nodes], ['DESIGN_MANAGER_APPROVAL', 'PURCHASE_MANAGER_APPROVAL'])
 
     async def test_ensure_design_modify_model_approval_process_creates_three_approval_nodes(self):
@@ -94,7 +89,8 @@ class WorkflowSeedServiceTestCase(unittest.IsolatedAsyncioTestCase):
         created_nodes = [call.args[0] for call in db.add.call_args_list if hasattr(call.args[0], 'node_code')]
         process = next(item for item in created_processes if item.process_code == 'design_modify_model_approval')
         approval_nodes = [node for node in created_nodes if node.node_type == 'approval']
-        self.assertEqual(process.process_type, 'design_order')
+        self.assertEqual(process.process_name, '设计修改模审批')
+        self.assertEqual(process.process_type, 'design_modify_model')
         self.assertEqual(
             [node.node_code for node in approval_nodes],
             ['DESIGN_MANAGER_APPROVAL', 'GENERAL_MANAGER_APPROVAL', 'PURCHASE_MANAGER_APPROVAL'],

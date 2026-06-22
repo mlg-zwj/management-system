@@ -131,6 +131,7 @@ async def open_approval_detail(
 ) -> Any:
     trace_id = trace_id or new_trace_id()
     request_id = deps.int_or_none(payload.get("requestId") or payload.get("request_id"))
+    instance_id = deps.int_or_none(payload.get("instanceId") or payload.get("instance_id"))
     if request_id is None:
         return await deps.assistant_only(
             snapshot=snapshot,
@@ -154,6 +155,8 @@ async def open_approval_detail(
         token=token,
         query_type="request_detail",
         request_id=request_id,
+        instance_id=instance_id,
+        source_mode=payload.get("sourceMode") or payload.get("source_mode"),
     )
     current = deps.approval_state(snapshot, profile)
     selected = {**deps.approval_selected_row(current, request_id), **payload}

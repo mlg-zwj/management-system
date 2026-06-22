@@ -31,12 +31,11 @@ import {
   normalizeDesignImportAssistantContent,
 } from "@/modules/procurement/designUpload/DesignUploadPreview";
 import {
+  ApprovalToolDrawer,
   CurrentApprovalInboxPanel,
-  approvalOpenPayload,
   compactApprovalMessages,
-  currentApprovalInbox,
+  useApprovalDrawerController,
   type ApprovalProfile,
-  type ApprovalTodoRow,
 } from "@/modules/procurement/approval/ProcurementApprovalConversation";
 import {
   extractMoldNoFromText,
@@ -223,6 +222,7 @@ export function SessionConversation({
   const [embeddedPreplanModal, setEmbeddedPreplanModal] = useState<EmbeddedPreplanModalState | null>(null);
   const [procurementSuppliers, setProcurementSuppliers] = useState<ProcurementSupplier[]>([]);
   const [approvalBootstrapReady, setApprovalBootstrapReady] = useState(false);
+  const [clientReady, setClientReady] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messageStreamRef = useRef<HTMLDivElement | null>(null);
   const localMessageSeqRef = useRef(0);
@@ -238,14 +238,15 @@ export function SessionConversation({
   const setPendingLaunch = useSessionStore((state) => state.setPendingLaunch);
   const takePendingLaunch = useSessionStore((state) => state.takePendingLaunch);
   const takePendingConversationFocus = useSessionStore((state) => state.takePendingConversationFocus);
-  const messages = useMemo(() => {
+  const rawMessages = useMemo(() => {
     const eventMessages = buildEventMessages(events, settings, {
       normalizeAssistantContent: normalizeDesignImportAssistantContent,
     });
     const eventIds = new Set(eventMessages.map((message) => message.id));
     const pendingLocalMessages = localMessages.filter((message) => !eventIds.has(message.id));
-    return compactApprovalMessages([...eventMessages, ...pendingLocalMessages]);
+    return [...eventMessages, ...pendingLocalMessages];
   }, [events, localMessages, settings]);
+  const messages = useMemo(() => compactApprovalMessages(rawMessages), [rawMessages]);
   const appendSupplierSyncError = useCallback((message: ChatMessage) => {
     setLocalMessages((current) => [...current, message]);
   }, []);
@@ -363,10 +364,6 @@ export function SessionConversation({
   const submitBuyerQuotes = purchaseWorkbench.submitBuyerQuotes;
   const approvalBootstrapRef = useRef("");
   const approvalDetailOpenAfterSeqRef = useRef<number | null>(null);
-  const approvalInbox = useMemo(
-    () => currentApprovalInbox(effectiveSessionState, approvalProfile),
-    [approvalProfile, effectiveSessionState],
-  );
   const {
     getPendingMoldOutsourcePrompt,
     getPendingPartProcessingPartNo,
@@ -378,6 +375,24 @@ export function SessionConversation({
     () => events.reduce((maxSeq, event) => Math.max(maxSeq, event.seq), 0),
     [events],
   );
+  const approvalDrawer = useApprovalDrawerController({
+    appendAssistantMessage: appendLocalAssistantMessage,
+    enabled: approvalBootstrapEnabled,
+    getInteractionState,
+    latestEventSeq,
+    messages: rawMessages,
+    onDetailOpenSeq: (seq) => {
+      approvalDetailOpenAfterSeqRef.current = seq;
+    },
+    profile: approvalProfile,
+    refreshAfterAction: refreshSessionEventsAfterAction,
+    sessionId,
+    sessionState: effectiveSessionState,
+    setWorkflowSubmitting,
+    submitInteraction: handleInteractionSubmit,
+    touchSession,
+  });
+  const approvalInbox = approvalDrawer.inbox;
 
   function refreshSessionEventsAfterAction(title: string) {
     return Promise.resolve(onSessionEventsRefresh?.()).catch((error: unknown) => {
@@ -389,6 +404,10 @@ export function SessionConversation({
   }
 
   const messagesRef = useRef<ChatMessage[]>([]);
+  useEffect(() => {
+    setClientReady(true);
+  }, []);
+
   useEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
@@ -1100,42 +1119,6 @@ export function SessionConversation({
     event.currentTarget.form?.requestSubmit();
   }
 
-  function refreshApprovalInbox() {
-    if (!approvalBootstrapEnabled) {
-      return;
-    }
-    setWorkflowSubmitting(true);
-    void bootstrapProcurementApproval(sessionId)
-      .then(() => {
-        touchSession(sessionId);
-        return refreshSessionEventsAfterAction("审批待办");
-      })
-      .catch((error: unknown) => {
-        appendLocalAssistantMessage(
-          error instanceof Error ? error.message : "审批待办刷新失败",
-          "审批待办",
-        );
-      })
-      .finally(() => setWorkflowSubmitting(false));
-  }
-
-  function openApprovalTodo(row: ApprovalTodoRow) {
-    approvalDetailOpenAfterSeqRef.current = events.reduce((maxSeq, event) => Math.max(maxSeq, event.seq), 0);
-    setWorkflowSubmitting(true);
-    void openProcurementApprovalDetail(sessionId, approvalOpenPayload(row))
-      .then(() => {
-        touchSession(sessionId);
-        return refreshSessionEventsAfterAction("审批待办");
-      })
-      .catch((error: unknown) => {
-        appendLocalAssistantMessage(
-          error instanceof Error ? error.message : "审批详情打开失败",
-          "审批待办",
-        );
-      })
-      .finally(() => setWorkflowSubmitting(false));
-  }
-
   function openEmbeddedOutsourceChoiceCard(values: Record<string, unknown>) {
     const prompt = embeddedOutsourceChoicePrompt(values);
     if (prompt.kind === "empty") {
@@ -1537,19 +1520,21 @@ export function SessionConversation({
     <section className={todoOnly ? "chat-window todo-only" : "chat-window"}>
       <SessionConversationWorkflowToast toast={workflowToast} />
       <div className="message-stream" ref={messageStreamRef}>
-        <SessionRoleContextBar
-          action={
-            canShowPurchaseWorkbench ? (
-              <PurchaseWorkbenchToggleButton
-                busy={workflowSubmitting}
-                open={purchaseWorkbenchOpen}
-                onToggle={purchaseWorkbench.toggleOpen}
-              />
-            ) : null}
-          show={showRoleSessionContext}
-          showFeatureLabels={showRoleFeatureLabels}
-          workbench={roleWorkbench}
-        />
+        {clientReady ? (
+          <SessionRoleContextBar
+            action={
+              canShowPurchaseWorkbench ? (
+                <PurchaseWorkbenchToggleButton
+                  busy={workflowSubmitting}
+                  open={purchaseWorkbenchOpen}
+                  onToggle={purchaseWorkbench.toggleOpen}
+                />
+              ) : null}
+            show={showRoleSessionContext}
+            showFeatureLabels={showRoleFeatureLabels}
+            workbench={roleWorkbench}
+          />
+        ) : null}
         <SessionCardsRegion
           roleKey={effectiveRoleResidentKey}
           sessionId={sessionId}
@@ -1576,8 +1561,9 @@ export function SessionConversation({
           <CurrentApprovalInboxPanel
             busy={workflowSubmitting}
             inbox={approvalInbox}
-            onOpen={openApprovalTodo}
-            onRefresh={refreshApprovalInbox}
+            onOpen={approvalDrawer.openTodo}
+            onOpenTool={approvalDrawer.openTool}
+            onRefresh={approvalDrawer.refreshInbox}
           />
         ) : null}
         <SessionConversationTimeline
@@ -1638,6 +1624,21 @@ export function SessionConversation({
       <EmbeddedPreplanDialog
         state={embeddedPreplanModal}
         onClose={() => setEmbeddedPreplanModal(null)}
+      />
+
+        <ApprovalToolDrawer
+          actionState={approvalDrawer.actionState}
+          busy={workflowSubmitting}
+          detail={approvalDrawer.detail}
+          drawerError={approvalDrawer.drawerError}
+          inbox={approvalInbox}
+          open={approvalDrawer.open}
+        sessionId={sessionId}
+        selectedRow={approvalDrawer.selectedRow}
+        onAction={approvalDrawer.submitAction}
+        onClose={() => approvalDrawer.setOpen(false)}
+        onRefresh={approvalDrawer.refreshInbox}
+        onSelect={approvalDrawer.openTodo}
       />
 
       {!todoOnly ? (

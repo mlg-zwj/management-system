@@ -1,11 +1,15 @@
-"""Purchase-manager approval skills backed by ERP purchase-approval APIs."""
+"""Purchase-manager approval skills backed by ERP workflow approval APIs."""
 
 from __future__ import annotations
 
 from typing import Any
 
+from backend.app.agent.skills.approval_detail_enrichment import (
+    enrich_workflow_detail_with_business_detail,
+)
 from backend.app.agent.skills.erp_context import run_erp_context_skill
 from backend.app.workflow.procurement.client import ProcurementApiClient
+from backend.app.workflow.approval.client import ApprovalWorkflowApiClient
 
 PURCHASE_APPROVAL_ROLE_KEYS = {
     "admin",
@@ -15,7 +19,12 @@ PURCHASE_APPROVAL_ROLE_KEYS = {
     "entrust_purchase_manager",
     "purchase_approval_manager",
 }
-PURCHASE_APPROVAL_PERMISSIONS = {"purchase:approval:list", "purchase:approval:approve"}
+PURCHASE_APPROVAL_PERMISSIONS = {
+    "purchase:approval:list",
+    "purchase:approval:approve",
+    "workflow:todo:list",
+    "workflow:process:query",
+}
 
 
 def read_purchase_approval_context(
@@ -44,15 +53,44 @@ def run_purchase_approval_query(
     token: str,
     query_type: str,
     request_id: int | None = None,
+    instance_id: int | str | None = None,
+    source_mode: str | None = None,
     page_num: int = 1,
     page_size: int = 10,
 ) -> dict[str, Any]:
-    client = ProcurementApiClient(base_url, token=token)
     if query_type == "todo_list":
-        return client.list_approval_todos(pageNum=page_num, pageSize=page_size)
+        try:
+            return ApprovalWorkflowApiClient(base_url, token=token).list_design_order_approval_todos(
+                profile="purchase_manager_approval",
+                page_num=page_num,
+                page_size=page_size,
+            )
+        except Exception:
+            client = ProcurementApiClient(base_url, token=token)
+            return client.list_approval_todos(pageNum=page_num, pageSize=page_size)
     if query_type == "request_detail":
         if request_id is None:
             raise ValueError("request_id is required for purchase approval detail")
+        workflow_error: Exception | None = None
+        try:
+            workflow_detail = ApprovalWorkflowApiClient(
+                base_url,
+                token=token,
+            ).get_design_order_approval_detail(request_id, instance_id=instance_id)
+            client = ProcurementApiClient(base_url, token=token)
+            try:
+                business_detail = client.get_design_order(request_id)
+            except Exception:
+                business_detail = None
+            return enrich_workflow_detail_with_business_detail(
+                workflow_detail,
+                business_detail,
+            )
+        except Exception as exc:
+            workflow_error = exc
+        if str(source_mode or "").lower() == "workflow" or instance_id not in (None, ""):
+            raise workflow_error
+        client = ProcurementApiClient(base_url, token=token)
         return client.get_approval_request(request_id)
     raise ValueError(f"unsupported purchase approval query_type: {query_type}")
 
@@ -64,6 +102,15 @@ def run_purchase_approval_action(
     action: str,
     payload: dict[str, Any],
 ) -> dict[str, Any]:
+    task_id = payload.get("taskId") or payload.get("task_id")
+    source_mode = str(payload.get("sourceMode") or payload.get("source_mode") or "")
+    if task_id not in (None, "") and source_mode == "workflow":
+        workflow = ApprovalWorkflowApiClient(base_url, token=token)
+        if action == "approve":
+            return workflow.approve_task(int(task_id), payload)
+        if action == "reject":
+            return workflow.reject_task(int(task_id), payload)
+        raise ValueError(f"unsupported purchase approval action: {action}")
     client = ProcurementApiClient(base_url, token=token)
     if action == "approve":
         return client.approve_purchase_request(payload)

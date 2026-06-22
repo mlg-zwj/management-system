@@ -88,12 +88,24 @@ def design_import_imported_state(
         "importResult": result,
         "requestId": first_non_empty(result, "requestId", "id", "purchaseRequestId"),
         "requestNo": first_non_empty(result, "requestNo", "businessNo", "purchaseRequestNo"),
+        "processName": first_non_empty(result, "processName"),
+        "currentNodeName": first_non_empty(result, "currentNodeName"),
         "updatedAt": updated_at,
     }
 
 
+def design_import_with_launch_config(current: dict[str, Any], launch_config: dict[str, Any]) -> dict[str, Any]:
+    return {**current, "launchConfig": launch_config} if launch_config else current
+
+
 def design_import_confirm_payload(current: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
     parse_result = current.get("parseResult") if isinstance(current.get("parseResult"), dict) else {}
+    approver_overrides = [
+        normalize_approver_override(item)
+        for item in list_dicts(payload.get("approverOverrides") or payload.get("approver_overrides"))
+    ]
+    approver_overrides.extend(approver_overrides_from_fields(payload))
+    approver_overrides = [item for item in approver_overrides if item]
     return {
         "sessionId": current.get("parseSessionId") or parse_result.get("sessionId") or parse_result.get("parseSessionId"),
         "parseSessionId": current.get("parseSessionId"),
@@ -106,9 +118,44 @@ def design_import_confirm_payload(current: dict[str, Any], payload: dict[str, An
         "importMode": normalize_design_import_mode(payload.get("importMode")),
         "designOrderType": normalize_design_order_type(payload.get("designOrderType")),
         "designOrderSubType": payload.get("designOrderSubType") or "",
+        "approverOverrides": approver_overrides,
         "hasExistingPurchaseContext": bool(parse_result.get("hasExistingPurchaseContext")),
         "idempotencyKey": current.get("idempotencyKey"),
     }
+
+
+def normalize_approver_override(item: dict[str, Any]) -> dict[str, Any]:
+    node_code = str(first_non_empty(item, "nodeCode", "node_code") or "").strip()
+    if not node_code:
+        return {}
+    role_ids = normalize_id_list(first_non_empty(item, "roleIds", "role_ids"))
+    user_ids = normalize_id_list(first_non_empty(item, "userIds", "user_ids", "approverIds", "approver_ids"))
+    return {"nodeCode": node_code, "roleIds": role_ids, "userIds": user_ids}
+
+
+def approver_overrides_from_fields(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    result: list[dict[str, Any]] = []
+    for key, value in payload.items():
+        if not str(key).startswith("approverUser:"):
+            continue
+        user_id = int_or_none(value)
+        node_code = str(key).partition(":")[2].strip()
+        if node_code and user_id is not None:
+            result.append({"nodeCode": node_code, "roleIds": [], "userIds": [user_id]})
+    return result
+
+
+def normalize_id_list(value: Any) -> list[int]:
+    if isinstance(value, list):
+        values = value
+    else:
+        values = str(value or "").split(",")
+    result: list[int] = []
+    for item in values:
+        item_id = int_or_none(item)
+        if item_id is not None and item_id not in result:
+            result.append(item_id)
+    return result
 
 
 def normalize_design_import_mode(value: Any) -> str:
