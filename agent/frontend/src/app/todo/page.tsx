@@ -6,9 +6,11 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ClipboardList, Loader2, RefreshCw } from "lucide-react";
+import { Bell, ClipboardList, Loader2, Trash2 } from "lucide-react";
+import { RoleTaskQueuePanel } from "@/components/RoleTaskQueuePanel";
 import { SessionConversation } from "@/components/SessionConversation";
 import {
+  clearRoleNotifications,
   ensureBuyerResidentSession,
   ensureRoleResidentSession,
   ensureSupplierResidentSession,
@@ -28,13 +30,11 @@ import {
   ERP_TOKEN_EVENT,
   readEmbeddedHost,
   useAuthSession,
-  withEmbeddedErpParams,
 } from "@/lib/auth";
 import { t } from "@/lib/localization";
 import {
   residentCapabilities,
   roleCapabilities,
-  type ApprovalProfile,
   roleWorkbenchForRole,
 } from "@/lib/roleProfiles";
 import {
@@ -51,13 +51,70 @@ import {
   getRecordList,
   getString,
   mergeSessionStateFromEvent,
-  queueRecordFingerprint,
   supplierOrderSessionFromEvent,
   supplierOrderSessionsFromState,
 } from "@/modules/procurement/session/procurementSessionEvents";
 import { useSessionStore } from "@/stores/session";
 
 type EntryRoleResident = ErpRoleResident;
+type RoleNotification = {
+  id: string;
+  topic: string;
+  content: string;
+  createdAt: string | null;
+  payload: Record<string, unknown>;
+};
+
+const TODO_NOTIFICATION_ANCHORS = {
+  summary: "todo-task-queue",
+  purchaseWorkbench: "todo-purchase-workbench",
+  approvalInbox: "todo-approval-inbox",
+  timeline: "todo-session-timeline",
+} as const;
+
+type RoleNotificationTarget = {
+  anchorId: string;
+  label: string;
+};
+
+const PURCHASE_WORKBENCH_NOTIFICATION_TOPICS = new Set([
+  "buyer_task_created",
+  "supplier_quote_received",
+  "quote_deadline_reached",
+  "delivery_exception",
+  "buyer_assignment_needed",
+  "supplier_decision_needed",
+]);
+
+const APPROVAL_NOTIFICATION_TOPICS = new Set([
+  "purchase_approval_todo",
+  "design_approval_todo",
+  "design_approval_overdue",
+  "design_reject_followup",
+]);
+
+const ROLE_TASK_CARD_NOTIFICATION_TOPICS = new Set([
+  "arrival_notice",
+  "inbound_exception",
+  "inventory_check_needed",
+  "delivery_risk",
+  "capacity_conflict",
+  "schedule_followup",
+  "outsource_project_decision_needed",
+  "processor_inquiry_needed",
+  "outsource_delivery_risk",
+  "processor_task_received",
+  "processor_delivery_risk",
+  "quality_inspection_todo",
+  "quality_exception",
+]);
+
+const SUPPLIER_ORDER_NOTIFICATION_TOPICS = new Set([
+  "supplier_inquiry_received",
+  "award_received",
+  "delivery_followup",
+  "exception_reply_needed",
+]);
 
 const PAUSED_ROLE_RESIDENT_KEYS = new Set<string>();
 
@@ -82,7 +139,7 @@ function localRoleResident(
 }
 
 const DEFAULT_BUYER_ROLE_RESIDENT = localRoleResident("purchase_user", "采购人员", "采购人员常驻会话", true);
-const SUPPLIER_ROLE_RESIDENT = localRoleResident("supplier", "供应商", "供应商待办工作台", true);
+const SUPPLIER_ROLE_RESIDENT = localRoleResident("supplier", "供应商", "供应商待办事项", true);
 
 const LOCAL_ADMIN_ROLE_RESIDENTS: ErpRoleResident[] = [
   localRoleResident("purchase_user", "采购人员", "采购人员常驻会话", true),
@@ -136,73 +193,98 @@ function erpRoleEntryLabel(
   return `采购入口${actorSuffix}`;
 }
 
-function getBooleanLike(value: unknown): boolean | null {
-  if (typeof value === "boolean") {
-    return value;
-  }
-  const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
-  if (["true", "1", "yes", "y"].includes(normalized)) {
-    return true;
-  }
-  if (["false", "0", "no", "n"].includes(normalized)) {
-    return false;
-  }
-  return null;
+function roleNotificationsFromState(state: Record<string, unknown>): RoleNotification[] {
+  return getRecordList(state.role_notifications)
+    .map((notification, index) => ({
+      id: getString(notification.id) ?? `notification-${index}`,
+      topic: getString(notification.topic) ?? "system",
+      content: getString(notification.content) ?? "",
+      createdAt: getString(notification.created_at ?? notification.createdAt),
+      payload: getRecord(notification.payload) ?? {},
+    }))
+    .filter((notification) => notification.content)
+    .sort((left, right) => (right.createdAt ?? "").localeCompare(left.createdAt ?? ""));
 }
 
-function plainText(value: unknown, fallback = "") {
-  return getString(value) ?? fallback;
-}
-
-function isDesignApprovalQueueRow(row: Record<string, unknown>) {
-  const canApprove = getBooleanLike(row.canDesignApprove ?? row.can_design_approve);
-  if (canApprove !== null) {
-    return canApprove;
-  }
-  const approvalStatus = plainText(row.approvalStatus ?? row.approval_status).toLowerCase();
-  return ["design_pending", "pending_design"].includes(approvalStatus);
-}
-
-function approvalStateKey(profile: ApprovalProfile) {
-  return profile === "purchase_manager" ? "purchase_manager_approval" : "design_order_transfer";
-}
-
-function approvalQueueSummaryFromState(
-  profile: ApprovalProfile | null,
-  label: string,
-  state: Record<string, unknown>,
-): RoleQueueSummary | null {
-  if (!profile) {
-    return null;
-  }
-  const approvalState = getRecord(state[approvalStateKey(profile)]);
-  if (!approvalState) {
-    return null;
-  }
-  const rows = getRecordList(approvalState.rows).filter((row) =>
-    profile === "design_manager" ? isDesignApprovalQueueRow(row) : true,
-  );
-  const items = rows.map((row) => {
-    const id = getString(row.requestId ?? row.id ?? row.businessId);
-    const requestNo =
-      plainText(row.requestNo ?? row.businessNo ?? row.orderNo) ||
-      (id ? `审批 ${id}` : "当前审批");
-    const subtitle = plainText(row.title ?? row.moldCode ?? row.moldNo ?? row.applyUserName, "");
+function roleNotificationTarget(notification: RoleNotification): RoleNotificationTarget {
+  if (PURCHASE_WORKBENCH_NOTIFICATION_TOPICS.has(notification.topic)) {
     return {
-      id,
-      kind: "approval_todo",
-      title: requestNo,
-      subtitle: subtitle || null,
+      anchorId: TODO_NOTIFICATION_ANCHORS.purchaseWorkbench,
+      label: "订单中心",
     };
-  });
-  const pendingCount = items.length;
+  }
+  if (APPROVAL_NOTIFICATION_TOPICS.has(notification.topic)) {
+    return {
+      anchorId: TODO_NOTIFICATION_ANCHORS.approvalInbox,
+      label: "审批待办",
+    };
+  }
+  if (SUPPLIER_ORDER_NOTIFICATION_TOPICS.has(notification.topic)) {
+    return {
+      anchorId: TODO_NOTIFICATION_ANCHORS.timeline,
+      label: "供应商订单",
+    };
+  }
+  if (ROLE_TASK_CARD_NOTIFICATION_TOPICS.has(notification.topic)) {
+    return {
+      anchorId: TODO_NOTIFICATION_ANCHORS.summary,
+      label: "待办汇总",
+    };
+  }
   return {
-    roleKey: profile,
-    label,
-    pendingCount,
-    hasPending: pendingCount > 0,
-    items: items.slice(0, 3),
+    anchorId: TODO_NOTIFICATION_ANCHORS.summary,
+    label: "待办汇总",
   };
+}
+
+function roleNotificationTopicLabel(topic: string) {
+  return (
+    {
+      buyer_task_created: "采购任务",
+      supplier_quote_received: "供应商报价",
+      quote_deadline_reached: "报价截止",
+      delivery_exception: "交付异常",
+      purchase_approval_todo: "采购审批",
+      buyer_assignment_needed: "采购分派",
+      supplier_decision_needed: "供应商决策",
+      design_approval_todo: "设计审批",
+      design_approval_overdue: "设计审批逾期",
+      design_reject_followup: "设计驳回跟进",
+      outsource_project_decision_needed: "委外项目决策",
+      processor_inquiry_needed: "加工询价",
+      outsource_delivery_risk: "委外交付风险",
+      arrival_notice: "到货提醒",
+      inbound_exception: "入库异常",
+      inventory_check_needed: "库存核查",
+      delivery_risk: "交期风险",
+      capacity_conflict: "产能冲突",
+      schedule_followup: "排产跟进",
+      supplier_inquiry_received: "供应商询价",
+      award_received: "接单确认",
+      delivery_followup: "交付跟进",
+      exception_reply_needed: "异常回复",
+      processor_task_received: "加工任务",
+      processor_delivery_risk: "加工交付风险",
+      quality_inspection_todo: "质检待办",
+      quality_exception: "质量异常",
+    } as Record<string, string>
+  )[topic] ?? topic;
+}
+
+function roleNotificationTimeLabel(value: string | null) {
+  if (!value) {
+    return "";
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  return date.toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 function eventCacheKey(event: StandardEvent) {
@@ -313,6 +395,119 @@ function RoleTodoCard({
   );
 }
 
+function TodoNotificationBell({
+  clearing,
+  notifications,
+  onClear,
+  onOpenNotification,
+}: {
+  clearing: boolean;
+  notifications: RoleNotification[];
+  onClear: () => void;
+  onOpenNotification: (notification: RoleNotification) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+
+    function handleOutsidePointerDown(event: MouseEvent | TouchEvent) {
+      const target = event.target;
+      if (target instanceof Node && popoverRef.current?.contains(target)) {
+        return;
+      }
+      setOpen(false);
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setOpen(false);
+      }
+    }
+
+    document.addEventListener("mousedown", handleOutsidePointerDown);
+    document.addEventListener("touchstart", handleOutsidePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsidePointerDown);
+      document.removeEventListener("touchstart", handleOutsidePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [open]);
+
+  const countLabel = notifications.length > 99 ? "99+" : `${notifications.length}`;
+
+  return (
+    <div className="todo-notification-bell" ref={popoverRef}>
+      <button
+        className="todo-notification-bell-button"
+        data-active={open}
+        type="button"
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        aria-label={notifications.length ? `提醒中心，${notifications.length} 条提醒` : "提醒中心，暂无提醒"}
+        title={notifications.length ? `${notifications.length} 条提醒` : "暂无提醒"}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <Bell size={18} />
+        {notifications.length ? <span className="todo-notification-count">{countLabel}</span> : null}
+      </button>
+
+      {open ? (
+        <div className="todo-notification-popover" role="dialog" aria-label="提醒中心">
+          <div className="todo-notification-popover-header">
+            <div className="todo-notification-popover-title">
+              <strong>提醒中心</strong>
+              <span>{notifications.length ? `${notifications.length} 条提醒` : "暂无提醒"}</span>
+            </div>
+            <button
+              className="workflow-secondary-button compact todo-notification-clear-button"
+              disabled={!notifications.length || clearing}
+              type="button"
+              aria-label={clearing ? "正在清空提醒" : "清空提醒"}
+              title={clearing ? "正在清空提醒" : "清空提醒"}
+              onClick={onClear}
+            >
+              {clearing ? <Loader2 className="spin" size={15} /> : <Trash2 size={15} />}
+            </button>
+          </div>
+
+          {notifications.length ? (
+            <div className="todo-notification-list">
+              {notifications.slice(0, 8).map((notification) => {
+                const target = roleNotificationTarget(notification);
+                return (
+                  <button
+                    className="todo-notification-item"
+                    key={notification.id}
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      onOpenNotification(notification);
+                    }}
+                  >
+                    <div>
+                      <strong>{roleNotificationTopicLabel(notification.topic)}</strong>
+                      <span>{roleNotificationTimeLabel(notification.createdAt)}</span>
+                    </div>
+                    <p>{notification.content}</p>
+                    <span className="todo-notification-target">{target.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="todo-notification-empty">暂无提醒</div>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export default function TodoPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -325,9 +520,8 @@ export default function TodoPage() {
   const [events, setEvents] = useState<StandardEvent[]>([]);
   const [connectionStatus, setConnectionStatus] = useState("idle");
   const [loading, setLoading] = useState(false);
+  const [clearingNotifications, setClearingNotifications] = useState(false);
   const [status, setStatus] = useState("");
-  const [activeSummary, setActiveSummary] = useState<RoleQueueSummary | null>(null);
-  const [refreshKey, setRefreshKey] = useState(0);
   const lastSeqRef = useRef(0);
   const addSession = useSessionStore((state) => state.addSession);
 
@@ -421,7 +615,7 @@ export default function TodoPage() {
     return localRoleResident(
       requestedRoleKey,
       label,
-      requestedRoleTitle || `${label}待办工作台`,
+      requestedRoleTitle || `${label}待办事项`,
       true,
     );
   }, [requestedRoleKey, requestedRoleLabel, requestedRoleTitle, roleResidents]);
@@ -443,73 +637,10 @@ export default function TodoPage() {
         : null,
     [activeRoleCapabilities, activeRoleResident],
   );
-  const approvalSummary = useMemo(
-    () =>
-      approvalQueueSummaryFromState(
-        activeRoleCapabilities.approvalProfile,
-        activeRoleResident?.label ?? "审批待办",
-        sessionState,
-    ),
-    [activeRoleCapabilities.approvalProfile, activeRoleResident?.label, sessionState],
+  const roleNotifications = useMemo(
+    () => roleNotificationsFromState(sessionState),
+    [sessionState],
   );
-  const queueRefreshFingerprint = useMemo(() => {
-    if (!activeRoleResident) {
-      return "";
-    }
-    const parts: string[] = [activeRoleResident.key];
-    const approvalProfile = activeRoleCapabilities.approvalProfile;
-    if (approvalProfile) {
-      const approvalState = getRecord(sessionState[approvalStateKey(approvalProfile)]);
-      parts.push(
-        `approval:${plainText(approvalState?.status)}:${queueRecordFingerprint(
-          getRecordList(approvalState?.rows),
-          ["requestId", "id", "taskId", "approvalStatus", "approval_status", "canDesignApprove", "can_design_approve"],
-        )}`,
-      );
-    }
-    if (activeRoleCapabilities.buyerTasks) {
-      parts.push(
-        `buyer:${queueRecordFingerprint(getRecordList(sessionState.buyer_procurement_tasks), [
-          "id",
-          "status",
-          "requestNo",
-          "orderNo",
-          "updatedAt",
-        ])}`,
-      );
-      parts.push(
-        `quotes:${queueRecordFingerprint(getRecordList(sessionState.buyer_quote_notifications), [
-          "id",
-          "status",
-          "orderNo",
-          "requestNo",
-          "quotedAt",
-        ])}`,
-      );
-      parts.push(
-        `supplierReplies:${queueRecordFingerprint(
-          getRecordList(sessionState.buyer_supplier_reply_notifications),
-          ["id", "status", "orderNo", "requestNo", "repliedAt"],
-        )}`,
-      );
-    }
-    return parts.join("||");
-  }, [
-    activeRoleCapabilities.approvalProfile,
-    activeRoleCapabilities.buyerTasks,
-    activeRoleResident,
-    sessionState,
-  ]);
-  const displaySummary = activeSummary ?? approvalSummary;
-  const approvalClearedHint =
-    activeRoleCapabilities.approvalProfile === "purchase_manager" &&
-    approvalSummary &&
-    approvalSummary.pendingCount === 0 &&
-    activeSummary?.hasPending
-      ? "审批已处理完，仍有采购执行待办"
-      : "";
-  const displaySummaryLabel =
-    approvalClearedHint || displaySummary?.label || activeRoleResident?.label || "当前角色";
   const displayRoleLabel = isErpEmbedded
     ? erpRoleEntryLabel(erpContext, activeRoleResident)
     : user?.role === "supplier"
@@ -522,6 +653,35 @@ export default function TodoPage() {
     ? activeWorkbench.summary
     : "选择一个角色后查看对应待办，页面会动态读取当前待处理事项。";
 
+  function openRoleNotificationTarget(notification: RoleNotification) {
+    const target = roleNotificationTarget(notification);
+    window.requestAnimationFrame(() => {
+      const targetElement =
+        document.getElementById(target.anchorId) ??
+        document.getElementById(TODO_NOTIFICATION_ANCHORS.summary);
+      targetElement?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
+
+  async function clearActiveRoleNotifications() {
+    if (!activeRoleResident || clearingNotifications) {
+      return;
+    }
+    setClearingNotifications(true);
+    setStatus("");
+    try {
+      await clearRoleNotifications(activeRoleResident.key);
+      setSessionState((current) => ({
+        ...current,
+        role_notifications: [],
+      }));
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "提醒清空失败。");
+    } finally {
+      setClearingNotifications(false);
+    }
+  }
+
   useEffect(() => {
     if (!authReady || (isErpEmbedded && !erpContext && Boolean(erpToken || erpHandoff))) {
       return;
@@ -530,7 +690,6 @@ export default function TodoPage() {
       setTodoSessionId("");
       setSessionState({});
       setEvents([]);
-      setActiveSummary(null);
       setConnectionStatus("idle");
       return;
     }
@@ -552,23 +711,21 @@ export default function TodoPage() {
         resident.session_id,
         persistedEvents.length > 0 ? persistedEvents : snapshotEvents,
       );
-      const summary = await getRoleQueueSummary(role.key);
-      return { resident, nextEvents, summary };
+      return { resident, nextEvents };
     }
 
     loadTodoSession()
-      .then(({ resident, nextEvents, summary }) => {
+      .then(({ resident, nextEvents }) => {
         if (cancelled) {
           return;
         }
         setTodoSessionId(resident.session_id);
         setSessionState(resident.state);
         setEvents(nextEvents);
-        setActiveSummary(summary);
         lastSeqRef.current = lastPositiveSeq(nextEvents);
         addSession({
           sessionId: resident.session_id,
-          title: resident.title ?? `${role.label}待办工作台`,
+          title: resident.title ?? `${role.label}待办事项`,
           roleResidentKey: role.key,
           conversationKind: "todo",
           activate: false,
@@ -615,28 +772,7 @@ export default function TodoPage() {
     erpToken,
     hasActionCredential,
     isErpEmbedded,
-    refreshKey,
   ]);
-
-  useEffect(() => {
-    const roleKey = activeRoleResident?.key;
-    if (!roleKey || !hasActionCredential || !sessionId) {
-      return;
-    }
-    let cancelled = false;
-    getRoleQueueSummary(roleKey)
-      .then((summary) => {
-        if (!cancelled) {
-          setActiveSummary(summary);
-        }
-      })
-      .catch(() => {
-        // 待办卡片仍可使用当前会话状态渲染，聚合汇总失败时不打断页面。
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeRoleResident?.key, hasActionCredential, queueRefreshFingerprint, sessionId]);
 
   useEffect(() => {
     if (!sessionId) {
@@ -728,12 +864,22 @@ export default function TodoPage() {
   return (
     <section className="todo-page role-entry-home">
       <div className="todo-page-center">
-        <div className="new-chat-greeting todo-page-heading">
-          <div className="new-chat-role-badge" data-role={isSupplier ? "supplier" : "erp-buyer"}>
-            {displayRoleLabel}
+        <div className="todo-page-header">
+          <div className="new-chat-greeting todo-page-heading">
+            <div className="new-chat-role-badge" data-role={isSupplier ? "supplier" : "erp-buyer"}>
+              {displayRoleLabel}
+            </div>
+            <h1>{t(settings, displayTitle)}</h1>
+            <p>{heroDescription}</p>
           </div>
-          <h1>{t(settings, displayTitle)}</h1>
-          <p>{heroDescription}</p>
+          {activeRoleResident ? (
+            <TodoNotificationBell
+              clearing={clearingNotifications}
+              notifications={roleNotifications}
+              onClear={clearActiveRoleNotifications}
+              onOpenNotification={openRoleNotificationTarget}
+            />
+          ) : null}
         </div>
 
         {roleResidents.length > 1 ? (
@@ -766,39 +912,11 @@ export default function TodoPage() {
         ) : (
           <>
             <div className="todo-workbench-stack">
-              <section className="todo-summary-panel">
-                <div>
-                  <strong>
-                    {loading
-                      ? "正在读取待办"
-                      : displaySummary?.hasPending
-                        ? `${displaySummary.pendingCount} 项待办`
-                        : "当前没有待处理事项"}
-                  </strong>
-                  <span>{displaySummaryLabel}</span>
-                </div>
-                <button
-                  className="workflow-secondary-button compact"
-                  disabled={loading}
-                  type="button"
-                  onClick={() => setRefreshKey((value) => value + 1)}
-                >
-                  {loading ? <Loader2 className="spin" size={15} /> : <RefreshCw size={15} />}
-                  <span>刷新</span>
-                </button>
-                {displaySummary?.items.length ? (
-                  <div className="todo-summary-items">
-                    {displaySummary.items.map((item, index) => (
-                      <span key={`${item.kind}:${item.id ?? index}`}>
-                        {item.title}
-                        {item.subtitle ? ` · ${item.subtitle}` : ""}
-                      </span>
-                    ))}
-                  </div>
-                ) : null}
-              </section>
-
               {status ? <div className="new-chat-status todo-page-status">{status}</div> : null}
+              <RoleTaskQueuePanel
+                id={TODO_NOTIFICATION_ANCHORS.summary}
+                roleKey={activeRoleResident.key}
+              />
               {sessionId ? (
                 <SessionConversation
                   connectionStatus={connectionStatus}

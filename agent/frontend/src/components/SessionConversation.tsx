@@ -86,7 +86,6 @@ import {
   submitSupplierOrderExceptionReport,
 } from "@/modules/procurement/exceptionReport/procurementExceptionReportActions";
 import { usePurchaseWorkbenchConversationBridge } from "@/modules/procurement/workbench/usePurchaseWorkbenchConversationBridge";
-import { ensureDefaultSessionCardsRegistered } from "@/modules/sessionCards/registerDefaultSessionCards";
 import { useSupplierInquiryResponse } from "@/modules/supplier/useSupplierInquiryResponse";
 import {
   exceptionLevelOptions,
@@ -150,7 +149,6 @@ import { SessionConversationTimeline } from "@/components/SessionConversationTim
 import { useSessionConversationRoleState } from "@/components/useSessionConversationRoleState";
 import { useSessionConversationTimelineState } from "@/components/useSessionConversationTimelineState";
 import type { ChatMessage, WorkflowToast } from "@/components/sessionConversationTypes";
-import { SessionCardsRegion } from "@/platform/sessionCards/SessionCardsRegion";
 import {
   designUploadActionLabel,
   designUploadSheetTypeForFile,
@@ -188,8 +186,6 @@ import {
   isSchedulingConversationRole,
 } from "@/lib/roleProfiles";
 import { useSessionStore, type PendingSessionLaunch } from "@/stores/session";
-
-ensureDefaultSessionCardsRegistered();
 
 export function SessionConversation({
   sessionId,
@@ -1550,10 +1546,6 @@ export function SessionConversation({
           showFeatureLabels={showRoleFeatureLabels}
           workbench={roleWorkbench}
         />
-        <SessionCardsRegion
-          roleKey={effectiveRoleResidentKey}
-          sessionId={sessionId}
-        />
         <PurchaseWorkbenchSurface
           busy={workflowSubmitting}
           canShow={canShowPurchaseWorkbench}
@@ -1580,29 +1572,31 @@ export function SessionConversation({
             onRefresh={refreshApprovalInbox}
           />
         ) : null}
-        <SessionConversationTimeline
-          activeSuggestions={activeSuggestions}
-          approvalDetailOpenAfterSeq={approvalDetailOpenAfterSeqRef.current}
-          costSheetPreviewsByMessageId={costSheetPreviewsByMessageId}
-          designUploadPreviews={designUploadPreviews}
-          generatedWorkOrderAnchorKey={generatedWorkOrderAnchorKey}
-          generatedWorkOrderCard={generatedWorkOrderCard}
-          getInteractionState={getInteractionState}
-          handleInteractionSubmit={handleInteractionSubmit}
-          handleUiActionClick={handleUiActionClick}
-          lastAssistantMessageId={lastAssistantMessageId}
-          mergeUiActionsWithSuggestions={mergeUiActionsWithSuggestions}
-          openSupplierOrderExceptionReportCard={openSupplierOrderExceptionReportCard}
-          refreshProductionWorkOrderGenerationPanel={refreshProductionWorkOrderGenerationPanel}
-          setSelectedBuyerQuote={setSelectedBuyerQuote}
-          setSelectedCostSheetPreview={setSelectedCostSheetPreview}
-          submitProductionWorkOrderGeneration={submitProductionWorkOrderGeneration}
-          timelineItems={visibleTimelineItems}
-          toggleAllProductionWorkOrderCandidates={toggleAllProductionWorkOrderCandidates}
-          toggleProductionWorkOrderCandidate={toggleProductionWorkOrderCandidate}
-          workOrderGenerationAnchorKey={workOrderGenerationAnchorKey}
-          workOrderGenerationPanel={workOrderGenerationPanel}
-        />
+        <div id="todo-session-timeline">
+          <SessionConversationTimeline
+            activeSuggestions={activeSuggestions}
+            approvalDetailOpenAfterSeq={approvalDetailOpenAfterSeqRef.current}
+            costSheetPreviewsByMessageId={costSheetPreviewsByMessageId}
+            designUploadPreviews={designUploadPreviews}
+            generatedWorkOrderAnchorKey={generatedWorkOrderAnchorKey}
+            generatedWorkOrderCard={generatedWorkOrderCard}
+            getInteractionState={getInteractionState}
+            handleInteractionSubmit={handleInteractionSubmit}
+            handleUiActionClick={handleUiActionClick}
+            lastAssistantMessageId={lastAssistantMessageId}
+            mergeUiActionsWithSuggestions={mergeUiActionsWithSuggestions}
+            openSupplierOrderExceptionReportCard={openSupplierOrderExceptionReportCard}
+            refreshProductionWorkOrderGenerationPanel={refreshProductionWorkOrderGenerationPanel}
+            setSelectedBuyerQuote={setSelectedBuyerQuote}
+            setSelectedCostSheetPreview={setSelectedCostSheetPreview}
+            submitProductionWorkOrderGeneration={submitProductionWorkOrderGeneration}
+            timelineItems={visibleTimelineItems}
+            toggleAllProductionWorkOrderCandidates={toggleAllProductionWorkOrderCandidates}
+            toggleProductionWorkOrderCandidate={toggleProductionWorkOrderCandidate}
+            workOrderGenerationAnchorKey={workOrderGenerationAnchorKey}
+            workOrderGenerationPanel={workOrderGenerationPanel}
+          />
+        </div>
         <SessionConversationAuxiliaryPanels
           appendAssistantMessage={appendLocalAssistantMessage}
           events={events}

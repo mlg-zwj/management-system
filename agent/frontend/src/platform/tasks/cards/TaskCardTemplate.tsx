@@ -53,14 +53,14 @@ export function TaskCardFrame({
   const updatedAt = formatTaskDateTime(task.updated_at);
 
   return (
-    <article className="task-center-card task-card-template" data-status={task.status}>
+    <article className="task-card-frame task-card-template" data-status={task.status}>
       <div className="task-card-template-main">
-        <div className="task-center-card-title-row">
-          <span className="task-center-status-pill" data-status={task.status}>
+        <div className="task-card-template-title-row">
+          <span className="order-center-status-pill" data-status={task.status}>
             {TASK_STATUS_LABELS[task.status]}
           </span>
           {badges?.map((badge) => (
-            <span className="task-center-stage-pill" data-tone={badge.tone ?? "neutral"} key={badge.label}>
+            <span className="order-center-stage-pill" data-tone={badge.tone ?? "neutral"} key={badge.label}>
               {badge.label}
             </span>
           ))}
@@ -69,7 +69,7 @@ export function TaskCardFrame({
         <h2>{title}</h2>
         {summary ? <p>{summary}</p> : null}
         {meta && meta.length > 0 ? (
-          <dl className="task-center-meta">
+          <dl className="task-card-template-meta">
             {meta.map((item) => (
               <div key={item.label}>
                 <dt>{item.label}</dt>
@@ -81,14 +81,14 @@ export function TaskCardFrame({
         {children ? <div className="task-card-template-body">{children}</div> : null}
         {footer ? <div className="task-card-template-footer">{footer}</div> : null}
       </div>
-      <div className="task-center-card-side">
+      <div className="task-card-template-side">
         <span>{updatedAt}</span>
         {onRefresh ? (
           <button
             type="button"
-            className="task-center-icon-button"
-            aria-label="刷新任务"
-            title="刷新任务"
+            className="order-center-icon-button"
+            aria-label="刷新待办任务"
+            title="刷新待办任务"
             onClick={() => {
               void onRefresh();
             }}
@@ -140,7 +140,7 @@ export function TaskCardMetricStrip({ items }: { items: TaskCardMetaItem[] }) {
 export function TaskCardDetailTable<Row extends Record<string, unknown>>({
   columns,
   rows,
-  emptyText = "当前任务没有返回明细。",
+  emptyText = "当前待办没有返回明细。",
   maxRows = 5,
 }: {
   columns: Array<TaskCardDetailColumn<Row>>;
@@ -189,15 +189,21 @@ export function GenericAgentTaskCard({
   task: AgentTask;
   onRefresh?: () => void | Promise<void>;
 }) {
+  const stageLabel = taskStageLabel(task);
+  const statusLabel = TASK_STATUS_LABELS[task.status];
+  const badges = stageLabel && stageLabel !== statusLabel
+    ? [{ label: stageLabel, tone: "neutral" as const }]
+    : [];
+
   return (
     <TaskCardFrame
       task={task}
       title={task.title}
-      summary={task.summary ?? taskStageLabel(task)}
-      badges={[{ label: taskStageLabel(task), tone: "neutral" }]}
+      summary={task.summary ?? stageLabel}
+      badges={badges}
       meta={[
-        { label: "角色", value: task.role_key },
-        { label: "归属", value: taskAssigneeLabel(task) },
+        { label: "任务角色", value: task.role_key },
+        { label: "责任人", value: taskAssigneeLabel(task) },
         { label: "来源", value: taskSourceLabel(task) },
         { label: "截止", value: formatTaskDateTime(task.due_at) || "-" },
       ]}

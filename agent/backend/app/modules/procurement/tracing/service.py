@@ -41,6 +41,11 @@ TRACE_SURFACE_TEXT_REPLACEMENTS = (
     ("ERP", "系统"),
     ("erp", "系统"),
 )
+BACKGROUND_CURRENT_STAGES = {
+    "erp_callback_pending",
+    "erp_callback_retry",
+    "erp_callback_sent",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -251,7 +256,7 @@ def trace_to_read(
     role_key: str | None = None,
 ) -> ProcurementTraceRead:
     ordered = sorted(events, key=lambda item: item.occurred_at)
-    current = ordered[-1]
+    current = _current_event_for_trace(ordered)
     identifiers = _trace_identifiers(ordered)
     unread_count = 0
     for event in ordered:
@@ -394,6 +399,13 @@ def _trace_identifiers(events: list[ProcurementTraceEvent]) -> dict[str, str | N
         "moldNo": _latest_event_text(events, "mold_no"),
         "designOrderId": _latest_event_text(events, "design_order_id"),
     }
+
+
+def _current_event_for_trace(events: list[ProcurementTraceEvent]) -> ProcurementTraceEvent:
+    for event in reversed(events):
+        if event.stage not in BACKGROUND_CURRENT_STAGES:
+            return event
+    return events[-1]
 
 
 def _latest_event_text(events: list[ProcurementTraceEvent], attr: str) -> str | None:

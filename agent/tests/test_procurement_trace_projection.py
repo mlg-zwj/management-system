@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import get_args
 from uuid import uuid4
@@ -391,6 +391,31 @@ def test_trace_read_keeps_identifiers_when_latest_event_is_sparse() -> None:
 
     assert trace.current_status_label == "已发货"
     assert trace.identifiers["designOrderId"] == "DESIGN-20260620010"
+
+
+def test_trace_read_keeps_business_status_when_latest_event_is_sync_record() -> None:
+    access = ProcurementTraceAccessContext(allowed_role_keys=("purchase_user",))
+    business = _trace_row(payload={"requestNo": "PR20260620016"})
+    business.stage = "purchase_order_pending_supplier_acceptance"
+    business.status_label = "已下单 / 待供应商接单"
+    business.responsible_role = "supplier"
+    business.next_action = "供应商接单或拒单"
+    sync = _trace_row(payload={"requestNo": "PR20260620016"})
+    sync.stage = "erp_callback_sent"
+    sync.status_label = "ERP 已回写"
+    sync.responsible_role = "purchase_user"
+    sync.next_action = "继续采购流程跟进"
+    sync.occurred_at = NOW + timedelta(minutes=1)
+
+    trace = trace_to_read(
+        "PR20260620016",
+        [business, sync],
+        access=access,
+    )
+
+    assert trace.current_status_label == "已下单 / 待供应商接单"
+    assert trace.next_action == "供应商接单或拒单"
+    assert trace.events[-1].status_label == "系统已同步"
 
 
 def test_trace_read_hides_erp_surface_text_for_existing_events() -> None:

@@ -115,7 +115,7 @@ const WORKBENCH_LAYOUTS: Record<string, Omit<RoleWorkbenchView, "title" | "featu
       { key: "conversation", title: "长期对话", summary: "保存历史和角色上下文。" },
       { key: "followup", title: "协同跟进", summary: "整理问题、风险和下一步。" },
     ],
-    primaryTaskLabel: "打开待办工作台",
+    primaryTaskLabel: "打开待办事项",
     conversationLabel: "新建长期对话",
     composerPlaceholder: "输入问题、跟进事项或需要整理的内容...",
   },

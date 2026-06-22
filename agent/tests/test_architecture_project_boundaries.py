@@ -12,7 +12,6 @@ FRONTEND_REGISTRATION_MODULES = {
     "conversationInputRoutes",
     "conversationInteractions",
     "roleAttention",
-    "sessionCards",
     "sessionTimelineRenderers",
     "sidebarVisibility",
     "taskCards",
@@ -56,7 +55,7 @@ def test_developer_docs_are_indexed_and_cover_current_targets() -> None:
     for marker in (
         "流程追踪 trace",
         "小蓝点预加载",
-        "会话顶部卡片 registry",
+        "订单中心流程追踪挂载",
         "会话时间线 renderer registry",
         "侧边栏会话可见性扩展点",
         "输入路由 registry",
@@ -73,7 +72,6 @@ def test_developer_docs_are_indexed_and_cover_current_targets() -> None:
     for marker in (
         "Trace、提醒和会话入口",
         "modules/{domain}/.../roleAttention.ts",
-        "register*SessionCard.tsx",
         "modules/{domain}/conversationTimelineRenderers.tsx",
         "modules/{domain}/session/sidebarVisibility.ts",
         "modules/procurement/dependencies.py",
@@ -81,7 +79,6 @@ def test_developer_docs_are_indexed_and_cover_current_targets() -> None:
         "新增 `ProcurementEventType`",
         "handler 模块导入或注册失败",
         "source id 常量",
-        "session card `id`",
         "registry 会归一 source id",
         "sidebar visibility 扩展",
         "timeline renderer 失败",
@@ -93,7 +90,7 @@ def test_developer_docs_are_indexed_and_cover_current_targets() -> None:
     assert "get_external_order_workflow().create_external_procurement_order" in migration_plan
     assert "get_procurement_order_service().create_external_procurement_order" not in migration_plan
     for marker in (
-        "session card registry",
+        "订单中心流程追踪挂载",
         "session timeline renderer registry",
         "role attention",
         "conversation input route registry",
@@ -110,7 +107,7 @@ def test_controlled_files_are_declared_in_developer_rules() -> None:
 
     controlled_files = [
         "agent/frontend/src/components/SessionConversation.tsx",
-        "agent/frontend/src/components/TaskCenter.tsx",
+        "agent/frontend/src/components/OrderCenter.tsx",
         "agent/backend/app/agent/service.py",
         "agent/backend/app/services/procurement_orders.py",
         "agent/backend/app/services/buyer_procurement_tasks.py",
@@ -121,13 +118,15 @@ def test_controlled_files_are_declared_in_developer_rules() -> None:
         assert file_name in rules
 
 
-def test_task_center_shell_does_not_import_business_module_cards_directly() -> None:
-    task_center = (FRONTEND_SRC / "components" / "TaskCenter.tsx").read_text(
+def test_order_center_shell_does_not_import_business_module_cards_directly() -> None:
+    order_center = (FRONTEND_SRC / "components" / "OrderCenter.tsx").read_text(
         encoding="utf-8"
     )
+    role_task_queue_panel = (
+        FRONTEND_SRC / "components" / "RoleTaskQueuePanel.tsx"
+    ).read_text(encoding="utf-8")
 
     direct_business_imports = [
-        "@/modules/procurement/",
         "@/modules/supplier/",
         "@/modules/warehouse/",
         "@/modules/approval/",
@@ -135,8 +134,12 @@ def test_task_center_shell_does_not_import_business_module_cards_directly() -> N
         "@/modules/quality/",
     ]
     for import_path in direct_business_imports:
-        assert import_path not in task_center
-    assert "@/modules/taskCards/registerDefaultTaskCards" in task_center
+        assert import_path not in order_center
+    assert "@/modules/procurement/trace/" in order_center
+    assert "@/modules/procurement/taskCards/" not in order_center
+    assert "@/modules/procurement/workbench/" not in order_center
+    assert "@/modules/taskCards/registerDefaultTaskCards" not in order_center
+    assert "@/modules/taskCards/registerDefaultTaskCards" in role_task_queue_panel
 
 
 def test_business_task_cards_use_platform_task_actions() -> None:
@@ -289,7 +292,6 @@ def test_frontend_registration_modules_only_wire_registrars() -> None:
         / "modules"
         / "roleAttention"
         / "registerDefaultRoleAttentionProviders.ts",
-        FRONTEND_SRC / "modules" / "sessionCards" / "registerDefaultSessionCards.ts",
         FRONTEND_SRC
         / "modules"
         / "sessionTimelineRenderers"

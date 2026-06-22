@@ -14,6 +14,7 @@ from backend.app.routers.external_role_messages import (
     ExternalRoleMessageBody,
     create_external_role_message,
 )
+from backend.app.routers.role_notifications import clear_role_notifications
 from backend.app.services import SessionSnapshot
 
 
@@ -37,6 +38,9 @@ class _FakeSessionState:
         welcome: str | None = None,
         extra_state: dict[str, Any] | None = None,
     ) -> SessionSnapshot:
+        for snapshot in self.snapshots.values():
+            if snapshot.state.get("roleResidentKey") == role_key:
+                return snapshot
         snapshot = SessionSnapshot(
             id=uuid4(),
             user_id=user_id,
@@ -129,12 +133,15 @@ def test_external_role_message_uses_shared_role_resident_profile() -> None:
     assert result["activeRole"]["source"] == "system_proactive"
     assert session_state.patches[-1]["status"] == "purchase_user_resident_active"
     assert session_state.patches[-1]["messages"][-1]["content"] == "供应商已提交报价，请查看。"
+    assert session_state.patches[-1]["role_notifications"][-1]["content"] == "供应商已提交报价，请查看。"
+    assert session_state.patches[-1]["role_notifications"][-1]["topic"] == "supplier_quote_received"
     assert [event.type for event in event_store.events] == [
         "message.assistant.created",
         "workflow.role.proactive_message_created",
     ]
     assert event_store.events[-1].payload["roleProfile"]["key"] == "purchase_user"
     assert event_store.events[-1].payload["topic"] == "supplier_quote_received"
+    assert event_store.events[-1].payload["notification"]["topic"] == "supplier_quote_received"
 
 
 def test_external_role_message_rejects_topic_outside_role_profile() -> None:
@@ -158,6 +165,48 @@ def test_external_role_message_rejects_topic_outside_role_profile() -> None:
     assert session_state.role_identity_keys == []
     assert session_state.patches == []
     assert event_store.events == []
+
+
+def test_clear_role_notifications_only_clears_notification_state() -> None:
+    session_state = _FakeSessionState()
+    role_owner = uuid4()
+    snapshot = SessionSnapshot(
+        id=uuid4(),
+        user_id=role_owner,
+        title="采购人员常驻会话",
+        state={
+            "status": "purchase_user_resident_active",
+            "sessionKind": "purchase_user_resident",
+            "roleResidentKey": "purchase_user",
+            "messages": [{"id": "message-1", "content": "保留历史消息"}],
+            "buyer_procurement_tasks": [{"id": "task-1", "status": "pending_split"}],
+            "role_notifications": [
+                {
+                    "id": "notice-1",
+                    "topic": "supplier_quote_received",
+                    "content": "供应商已提交报价，请查看。",
+                    "created_at": "2026-06-22T00:00:00+00:00",
+                }
+            ],
+        },
+    )
+    session_state.snapshots[snapshot.id] = snapshot
+
+    result = _run(
+        clear_role_notifications(
+            "purchase_user",
+            session_state,  # type: ignore[arg-type]
+            SimpleNamespace(id=uuid4()),
+            SimpleNamespace(role="admin"),
+            None,
+        )
+    )
+
+    assert result["roleNotifications"] == []
+    assert session_state.patches[-1]["role_notifications"] == []
+    updated = session_state.snapshots[snapshot.id]
+    assert updated.state["messages"] == [{"id": "message-1", "content": "保留历史消息"}]
+    assert updated.state["buyer_procurement_tasks"] == [{"id": "task-1", "status": "pending_split"}]
 
 
 def test_supplier_external_role_message_requires_target_auth_user() -> None:

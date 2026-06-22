@@ -75,7 +75,7 @@ export function PurchaseWorkbenchSplitTaskCard({
               {group.statusLabel}
             </span>
           </div>
-          <p>当前工作台未同步到可直接提交的采购任务，请刷新采购工作台后再处理拆单。</p>
+          <p>订单中心未同步到可直接提交的采购任务，请刷新订单中心后再处理拆单。</p>
         </div>
         <button disabled type="button">
           <Send size={14} />

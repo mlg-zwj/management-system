@@ -11,7 +11,7 @@ param(
     [int]$ErpDbPort = $(if ($env:ERP_DB_PORT) { [int]$env:ERP_DB_PORT } else { 0 }),
     [string]$ErpDbUsername = $(if ($env:ERP_DB_USERNAME) { $env:ERP_DB_USERNAME } else { 'postgres' }),
     [string]$ErpDbPassword = $(if ($env:ERP_DB_PASSWORD) { $env:ERP_DB_PASSWORD } else { '123' }),
-    [string]$ErpDbDatabase = $(if ($env:ERP_DB_DATABASE) { $env:ERP_DB_DATABASE } else { 'postgres' }),
+    [string]$ErpDbDatabase = $(if ($env:ERP_DB_DATABASE) { $env:ERP_DB_DATABASE } else { 'erp' }),
     [string]$AgentDbHost = $(if ($env:AGENT_DB_HOST) { $env:AGENT_DB_HOST } else { '' }),
     [int]$AgentDbPort = $(if ($env:AGENT_DB_PORT) { [int]$env:AGENT_DB_PORT } else { 0 }),
     [string]$AgentDbUsername = $(if ($env:AGENT_DB_USERNAME) { $env:AGENT_DB_USERNAME } else { 'agent' }),
@@ -72,6 +72,21 @@ if (-not $PSBoundParameters.ContainsKey('CaiGouFrontendPort') -and $env:AGENT_FR
 if (-not $PSBoundParameters.ContainsKey('DevPostgresPort') -and $env:ERP_DEV_POSTGRES_PORT) { $DevPostgresPort = [int]$env:ERP_DEV_POSTGRES_PORT }
 if (-not $PSBoundParameters.ContainsKey('DevRedisPort') -and $env:ERP_DEV_REDIS_PORT) { $DevRedisPort = [int]$env:ERP_DEV_REDIS_PORT }
 if (-not $PSBoundParameters.ContainsKey('DevInfraHost') -and $env:ERP_DEV_INFRA_HOST) { $DevInfraHost = $env:ERP_DEV_INFRA_HOST }
+if (-not $PSBoundParameters.ContainsKey('ErpDbHost') -and $env:ERP_DB_HOST) { $ErpDbHost = $env:ERP_DB_HOST }
+if (-not $PSBoundParameters.ContainsKey('ErpDbPort') -and $env:ERP_DB_PORT) { $ErpDbPort = [int]$env:ERP_DB_PORT }
+if (-not $PSBoundParameters.ContainsKey('ErpDbUsername') -and $env:ERP_DB_USERNAME) { $ErpDbUsername = $env:ERP_DB_USERNAME }
+if (-not $PSBoundParameters.ContainsKey('ErpDbPassword') -and $env:ERP_DB_PASSWORD) { $ErpDbPassword = $env:ERP_DB_PASSWORD }
+if (-not $PSBoundParameters.ContainsKey('ErpDbDatabase') -and $env:ERP_DB_DATABASE) { $ErpDbDatabase = $env:ERP_DB_DATABASE }
+if (-not $PSBoundParameters.ContainsKey('AgentDbHost') -and $env:AGENT_DB_HOST) { $AgentDbHost = $env:AGENT_DB_HOST }
+if (-not $PSBoundParameters.ContainsKey('AgentDbPort') -and $env:AGENT_DB_PORT) { $AgentDbPort = [int]$env:AGENT_DB_PORT }
+if (-not $PSBoundParameters.ContainsKey('AgentDbUsername') -and $env:AGENT_DB_USERNAME) { $AgentDbUsername = $env:AGENT_DB_USERNAME }
+if (-not $PSBoundParameters.ContainsKey('AgentDbPassword') -and $env:AGENT_DB_PASSWORD) { $AgentDbPassword = $env:AGENT_DB_PASSWORD }
+if (-not $PSBoundParameters.ContainsKey('AgentDbDatabase') -and $env:AGENT_DB_DATABASE) { $AgentDbDatabase = $env:AGENT_DB_DATABASE }
+if (-not $PSBoundParameters.ContainsKey('AgentAuthDbUsername') -and $env:AGENT_AUTH_DB_USERNAME) { $AgentAuthDbUsername = $env:AGENT_AUTH_DB_USERNAME }
+if (-not $PSBoundParameters.ContainsKey('AgentAuthDbPassword') -and $env:AGENT_AUTH_DB_PASSWORD) { $AgentAuthDbPassword = $env:AGENT_AUTH_DB_PASSWORD }
+if (-not $PSBoundParameters.ContainsKey('AgentAuthDbDatabase') -and $env:AGENT_AUTH_DB_DATABASE) { $AgentAuthDbDatabase = $env:AGENT_AUTH_DB_DATABASE }
+if (-not $PSBoundParameters.ContainsKey('RedisHost') -and $env:ERP_REDIS_HOST) { $RedisHost = $env:ERP_REDIS_HOST }
+if (-not $PSBoundParameters.ContainsKey('RedisPort') -and $env:ERP_REDIS_PORT) { $RedisPort = [int]$env:ERP_REDIS_PORT }
 if (-not $PSBoundParameters.ContainsKey('UseSharedDevInfra')) {
     $UseSharedDevInfra = if ($env:USE_SHARED_DEV_INFRA) {
         $env:USE_SHARED_DEV_INFRA -match '^(1|true|yes)$'
@@ -126,6 +141,13 @@ else {
     if ($AgentDbPort -le 0) { $AgentDbPort = $ErpDbPort }
     if ([string]::IsNullOrWhiteSpace($RedisHost)) { $RedisHost = '127.0.0.1' }
     if ($RedisPort -le 0) { $RedisPort = 6379 }
+}
+
+if (($UseSharedDevInfra -or $StartDevInfra) -and -not $PSBoundParameters.ContainsKey('ErpDbUsername') -and -not $env:ERP_DB_USERNAME -and $env:ERP_DEV_POSTGRES_USER) {
+    $ErpDbUsername = $env:ERP_DEV_POSTGRES_USER
+}
+if (($UseSharedDevInfra -or $StartDevInfra) -and -not $PSBoundParameters.ContainsKey('ErpDbPassword') -and -not $env:ERP_DB_PASSWORD) {
+    $ErpDbPassword = $(if ($env:ERP_DEV_POSTGRES_PASSWORD) { $env:ERP_DEV_POSTGRES_PASSWORD } else { 'postgres' })
 }
 
 function Resolve-LanHost {

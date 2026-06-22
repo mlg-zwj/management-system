@@ -928,7 +928,7 @@ test.describe("ERP 当前状态轻量审批壳", () => {
 
     await gotoRoleSession(page.goto.bind(page), "purchase-user-e2e", "purchase_user");
     await expect(page.locator(".approval-current-panel")).toHaveCount(0);
-    await page.getByRole("button", { name: "采购工作台" }).click();
+    await page.getByRole("button", { name: "订单中心" }).click();
     const buyerTaskOrder = page.locator(".purchase-workbench-order").filter({ hasText: "PR-E2E-PURCHASE" });
     const buyerTaskGroup = buyerTaskOrder.locator(".purchase-workbench-group").first();
     await expect(buyerTaskGroup).toContainText("待拆单");
@@ -957,10 +957,10 @@ test.describe("ERP 当前状态轻量审批壳", () => {
     );
   });
 
-  test("采购人员 canonical 角色能打开采购工作台并处理待拆单任务", async ({ page }) => {
+  test("采购人员 canonical 角色能打开订单中心并处理待拆单任务", async ({ page }) => {
     await gotoRoleSession(page.goto.bind(page), "purchase-user-split-e2e", "purchase_user");
 
-    await expect(page.getByRole("button", { name: "采购工作台" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "订单中心" })).toBeVisible();
     await expect(page.locator(".purchase-workbench-panel")).toBeVisible();
     await expect(page.locator(".purchase-workbench-panel")).toContainText("REQ-E2E-STAFF");
     await expect(page.locator(".purchase-workbench-panel")).toContainText("待拆单");
@@ -1189,7 +1189,7 @@ test.describe("ERP 当前状态轻量审批壳", () => {
     ];
 
     await gotoRoleSession(page.goto.bind(page), "buyer-quotes-e2e", "purchase_user");
-    await page.getByRole("button", { name: "采购工作台" }).click();
+    await page.getByRole("button", { name: "订单中心" }).click();
     await expect(page.locator(".purchase-workbench-panel")).toBeVisible();
 
     const quoteOrder = page.locator(".purchase-workbench-order").filter({ hasText: "PG-E2E-QUOTE" });

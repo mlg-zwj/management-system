@@ -313,7 +313,7 @@ export function CurrentApprovalInboxPanel({
   onRefresh: () => void;
 }) {
   return (
-    <section className="approval-current-panel">
+    <section className="approval-current-panel" id="todo-approval-inbox">
       <div className="approval-current-header">
         <div>
           <strong>{inbox.label}</strong>

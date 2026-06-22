@@ -20,18 +20,18 @@ export function createTaskQueueEmptyState(options: AgentTaskListOptions = {}): T
 
   return {
     kind: "empty",
-    title: "暂无任务",
-    description: filterText ? `当前筛选条件下没有任务：${filterText}` : "当前没有待处理任务。",
+    title: "暂无待办任务",
+    description: filterText ? `当前筛选条件下没有待办任务：${filterText}` : "当前没有需要及时处理的任务。",
   };
 }
 
 export function normalizeTaskQueueError(error: unknown): TaskQueueErrorState {
   const message =
-    error instanceof Error ? error.message : typeof error === "string" ? error : "任务列表加载失败";
+    error instanceof Error ? error.message : typeof error === "string" ? error : "待办任务加载失败";
 
   return {
     kind: "error",
-    title: "任务加载失败",
+    title: "待办加载失败",
     message,
     error,
   };

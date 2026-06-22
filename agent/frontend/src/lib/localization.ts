@@ -19,6 +19,7 @@ const terms: Record<TermKey, { cn: string; en: string }> = {
 const uiText: Record<string, string> = {
   新对话: "New chat",
   待办事项: "To-dos",
+  订单中心: "Order center",
   "打开中...": "Opening...",
   对话: "Chats",
   今天: "Today",

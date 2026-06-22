@@ -102,7 +102,7 @@ export function SupplierOrderHome({
             onClick={() => onOpenResidentSession()}
           >
             {busy ? <Loader2 className="spin" size={16} /> : null}
-            <span>{busy ? "打开中" : "打开待办工作台"}</span>
+            <span>{busy ? "打开中" : "打开待办事项"}</span>
           </button>
         </div>
       </div>

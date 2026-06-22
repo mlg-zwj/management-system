@@ -34,7 +34,7 @@ export function isSidebarTodoSession(session: SidebarSessionVisibilityInput) {
   const title = (session.title ?? "").trim();
   return Boolean(
     session.roleResidentKey &&
-      (title.endsWith("常驻会话") || title.endsWith("待办工作台")),
+      (title.endsWith("常驻会话") || title.endsWith("待办事项")),
   );
 }
 

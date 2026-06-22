@@ -447,6 +447,11 @@ export type RoleQueueSummary = {
   }>;
 };
 
+export type RoleNotificationClearResponse = {
+  sessionId: string;
+  roleNotifications: Record<string, unknown>[];
+};
+
 export type SidebarSessionSummary = {
   sessionId: string;
   title: string;
@@ -864,6 +869,13 @@ export async function getRoleQueueSummary(roleKey: string): Promise<RoleQueueSum
   return requestJson<RoleQueueSummary>(`/api/sessions/role-queue/${encodeURIComponent(roleKey)}`, {
     method: "GET",
   });
+}
+
+export async function clearRoleNotifications(roleKey: string): Promise<RoleNotificationClearResponse> {
+  return requestJson<RoleNotificationClearResponse>(
+    `/api/role-notifications/${encodeURIComponent(roleKey)}/clear`,
+    { method: "POST" },
+  );
 }
 
 export async function listSidebarSessionSummaries(roleKey: string): Promise<SidebarSessionSummary[]> {
