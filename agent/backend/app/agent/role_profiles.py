@@ -33,7 +33,8 @@ class AgentRoleProfile:
     - boundaries: 注入 system prompt 的权限边界，防止模型跨角色答复或越权写入。
     - workbench_layout/capabilities: 前端工作台和按钮能力的控制信息。
     - allowed_skills: 当前角色允许暴露给 LLM router 的工具/动作白名单。
-    - proactive_topics: 后台任务可主动投递到该角色会话的事件主题。
+    - proactive_topics: 外部主动消息 topic 白名单。它只约束轻量通知和审计事件，
+      不自动生成待办；待办事项必须写入 AgentTask 或对应业务投影。
     """
 
     key: str
@@ -128,7 +129,9 @@ SUPPLIER_ACTION_SKILLS = frozenset(
 )
 FOLLOWUP_ACTION_SKILL = _action("followup_status")
 
-# 后台任务或 ERP 入站事件可以主动投递给采购侧常驻会话的主题。
+# 后台任务或 ERP 入站事件可投递给采购侧的轻量通知主题。
+# 这些 topic 不等同于待办任务；需要进入 /todo 任务列表的事项应写 AgentTask
+# 或采购领域 projection，再由 role-queue 汇总。
 BUYER_PROACTIVE_TOPICS = (
     "buyer_task_created",
     "supplier_quote_received",
@@ -188,11 +191,7 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
             "workbenchLayout": "approval_inbox",
         },
         allowed_skills=SUPERVISOR_QUERY_SKILLS,
-        proactive_topics=(
-            "design_approval_todo",
-            "design_approval_overdue",
-            "design_reject_followup",
-        ),
+        proactive_topics=(),
     ),
     AgentRoleProfile(
         key="purchase_user",

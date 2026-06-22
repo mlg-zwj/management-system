@@ -137,6 +137,29 @@ def test_external_role_message_uses_shared_role_resident_profile() -> None:
     assert event_store.events[-1].payload["topic"] == "supplier_quote_received"
 
 
+def test_external_role_message_rejects_topic_outside_role_profile() -> None:
+    session_state = _FakeSessionState()
+    event_store = _FakeEventStore()
+
+    with pytest.raises(HTTPException) as exc_info:
+        _run(
+            create_external_role_message(
+                ExternalRoleMessageBody(
+                    roleKey="purchase_user",
+                    topic="design_approval_todo",
+                    content="设计审批待办不应投给采购人员。",
+                ),
+                session_state,  # type: ignore[arg-type]
+                event_store,  # type: ignore[arg-type]
+            )
+        )
+
+    assert exc_info.value.status_code == 400
+    assert session_state.role_identity_keys == []
+    assert session_state.patches == []
+    assert event_store.events == []
+
+
 def test_supplier_external_role_message_requires_target_auth_user() -> None:
     with pytest.raises(HTTPException) as exc_info:
         _run(
