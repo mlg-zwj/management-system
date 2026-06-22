@@ -320,7 +320,13 @@ async def require_session_owner(
     else:
         raise HTTPException(status_code=401, detail="请先登录")
     state = dict(snapshot.state or {})
-    role_resident_key = str(state.get("roleResidentKey") or "").strip().lower()
+    active_role = state.get("activeRole") if isinstance(state.get("activeRole"), dict) else {}
+    role_resident_key = str(
+        state.get("roleResidentKey")
+        or state.get("roleContextKey")
+        or active_role.get("key")
+        or ""
+    ).strip().lower()
     if role_resident_key:
         if erp_user is not None:
             if erp_user.is_admin:
