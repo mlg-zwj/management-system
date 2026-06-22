@@ -39,16 +39,16 @@ BEGIN
     UPDATE public.sys_user SET dept_id=100, nick_name=U&'\8d85\7ea7\7ba1\7406\5458', status='0', del_flag='0', update_by='admin', update_time=v_now WHERE user_id=1;
 
     INSERT INTO public.sys_role(role_id,role_name,role_key,role_sort,data_scope,menu_check_strictly,dept_check_strictly,status,del_flag,create_by,create_time,update_by,update_time,remark) VALUES
-    (31,U&'\59d4\5916\8bbe\8ba1\4eba\5458','entrust_designer',31,'1',1,1,'0','0','admin',v_now,'admin',v_now,U&'\8bbe\8ba1\4eba\5458'),
-    (32,U&'\59d4\5916\8bbe\8ba1\4e3b\7ba1','entrust_design_manager',32,'1',1,1,'0','0','admin',v_now,'admin',v_now,U&'\8bbe\8ba1\4e3b\7ba1'),
-    (33,U&'\59d4\5916\91c7\8d2d\5458','entrust_purchaser',33,'1',1,1,'0','0','admin',v_now,'admin',v_now,U&'\91c7\8d2d\4eba\5458'),
-    (34,U&'\59d4\5916\91c7\8d2d\4e3b\7ba1','entrust_purchase_manager',34,'1',1,1,'0','0','admin',v_now,'admin',v_now,U&'\91c7\8d2d\4e3b\7ba1'),
+    (31,U&'\8bbe\8ba1\4eba\5458','design_user',31,'1',1,1,'0','0','admin',v_now,'admin',v_now,U&'\8bbe\8ba1\4eba\5458'),
+    (32,U&'\8bbe\8ba1\4e3b\7ba1','design_manager',32,'1',1,1,'0','0','admin',v_now,'admin',v_now,U&'\8bbe\8ba1\4e3b\7ba1'),
+    (33,U&'\91c7\8d2d\5458','purchase_user',33,'1',1,1,'0','0','admin',v_now,'admin',v_now,U&'\91c7\8d2d\4eba\5458'),
+    (34,U&'\91c7\8d2d\4e3b\7ba1','purchase_manager',34,'1',1,1,'0','0','admin',v_now,'admin',v_now,U&'\91c7\8d2d\4e3b\7ba1'),
     (35,U&'\603b\7ecf\7406','entrust_general_manager',35,'1',1,1,'0','0','admin',v_now,'admin',v_now,U&'\603b\7ecf\7406'),
     (36,U&'\9879\76ee\4eba\5458','entrust_project_user',36,'1',1,1,'0','0','admin',v_now,'admin',v_now,U&'\9879\76ee\4eba\5458'),
-    (37,U&'\4ed3\5e93\4eba\5458','entrust_warehouse_user',37,'1',1,1,'0','0','admin',v_now,'admin',v_now,U&'\4ed3\5e93\4eba\5458'),
-    (38,U&'\54c1\8d28\4eba\5458','entrust_quality_user',38,'1',1,1,'0','0','admin',v_now,'admin',v_now,U&'\54c1\8d28\4eba\5458'),
-    (39,U&'\751f\4ea7\6392\4ea7\4eba\5458','entrust_production_user',39,'1',1,1,'0','0','admin',v_now,'admin',v_now,U&'\751f\4ea7\6392\4ea7'),
-    (40,U&'\52a0\5de5\65b9\4f9b\5e94\5546','entrust_supplier_user',40,'1',1,1,'0','0','admin',v_now,'admin',v_now,U&'\4f9b\5e94\5546\7aef'),
+    (37,U&'\4ed3\5e93\4eba\5458','warehouse_user',37,'1',1,1,'0','0','admin',v_now,'admin',v_now,U&'\4ed3\5e93\4eba\5458'),
+    (38,U&'\54c1\8d28\4eba\5458','quality_user',38,'1',1,1,'0','0','admin',v_now,'admin',v_now,U&'\54c1\8d28\4eba\5458'),
+    (39,U&'\751f\4ea7\6392\4ea7\4eba\5458','production_planner',39,'1',1,1,'0','0','admin',v_now,'admin',v_now,U&'\751f\4ea7\6392\4ea7'),
+    (40,U&'\4f9b\5e94\5546','supplier',40,'1',1,1,'0','0','admin',v_now,'admin',v_now,U&'\4f9b\5e94\5546\7aef'),
     (41,U&'\59d4\5916\7ba1\7406\5458','entrust_admin',41,'1',1,1,'0','0','admin',v_now,'admin',v_now,U&'\59d4\5916\7ba1\7406\5458')
     ON CONFLICT (role_id) DO UPDATE SET role_name=EXCLUDED.role_name, role_key=EXCLUDED.role_key, role_sort=EXCLUDED.role_sort,
         status='0', del_flag='0', update_by='admin', update_time=v_now, remark=EXCLUDED.remark;
@@ -116,7 +116,7 @@ BEGIN
          WHERE status = '0'
            AND del_flag = '0'
            AND (
-               role_key IN ('entrust_warehouse_user', 'warehouse_user', 'warehouse_staff', 'warehouse_manager')
+               role_key IN ('warehouse_user')
                OR role_name LIKE U&'%\4ed3\5e93\4eba\5458%'
            )
     ),
@@ -204,7 +204,7 @@ BEGIN
      WHERE planner_role.status = '0'
        AND planner_role.del_flag = '0'
        AND (
-            planner_role.role_key IN ('entrust_production_user', 'production_planner', 'planner', 'scheduling_planner')
+            planner_role.role_key IN ('production_planner')
             OR planner_role.role_name LIKE U&'%\6392\4ea7%'
        )
     ON CONFLICT DO NOTHING;
@@ -216,7 +216,7 @@ BEGIN
          WHERE status = '0'
            AND del_flag = '0'
            AND (
-               role_key IN ('entrust_production_user', 'production_planner', 'planner', 'scheduling_planner')
+               role_key IN ('production_planner')
                OR role_name LIKE U&'%\6392\4ea7%'
            )
     ),
@@ -258,10 +258,7 @@ BEGIN
     SELECT DISTINCT design_manager.role_id, approve_menu.menu_id
       FROM public.sys_role design_manager
       JOIN public.sys_menu approve_menu ON approve_menu.perms = 'design:order:approve'
-     WHERE (
-           design_manager.role_key IN ('design_manager', 'design_supervisor', 'design_director', 'entrust_design_manager')
-           OR design_manager.role_name LIKE '%设计主管%'
-       )
+     WHERE design_manager.role_key = 'design_manager'
        AND design_manager.status = '0'
        AND design_manager.del_flag = '0'
     ON CONFLICT DO NOTHING;

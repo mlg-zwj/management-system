@@ -15,7 +15,7 @@ class WarehouseAiQueryStaticTestCase(unittest.TestCase):
             self.assertIn(f'"{role_key}"', content)
         self.assertIn('"ai:warehouse:query"', content)
         self.assertIn('any(permission.startswith("warehouse:")', content)
-        self.assertIn('_is_purchase_or_design_manager_role_name', content)
+        self.assertNotIn('_is_purchase_or_design_manager_role_name', content)
 
     def test_request_and_service_keep_warehouse_ai_query_read_only(self):
         controller_content = CONTROLLER_PATH.read_text(encoding='utf-8')

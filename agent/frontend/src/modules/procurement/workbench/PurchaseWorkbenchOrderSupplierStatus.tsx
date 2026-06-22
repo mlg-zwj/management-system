@@ -1,0 +1,80 @@
+import type { BuyerQuoteNotification } from "@/lib/api";
+import type {
+  BuyerQuoteTimelineItem,
+  PurchaseWorkbenchDetail,
+  PurchaseWorkbenchGroup,
+  PurchaseWorkbenchOrderNode,
+  PurchaseWorkbenchSupplierTask,
+} from "./types";
+import { PurchaseWorkbenchOrderDeliveryDetailTable } from "./PurchaseWorkbenchOrderDeliveryDetailTable";
+import { PurchaseWorkbenchSupplierProgressList } from "./PurchaseWorkbenchSupplierProgressList";
+import {
+  purchaseWorkbenchOrderGroupForSupplierTask,
+  purchaseWorkbenchOrderSupplierStatusView,
+} from "./purchaseWorkbenchSupplierStatusModel";
+
+export function PurchaseWorkbenchOrderSupplierStatus({
+  busy,
+  order,
+  quoteItems,
+  onFollowup,
+  onReportException,
+  onOpenQuote,
+  deliveryDetails,
+}: {
+  busy: boolean;
+  order: PurchaseWorkbenchOrderNode;
+  quoteItems: BuyerQuoteTimelineItem[];
+  deliveryDetails: PurchaseWorkbenchDetail[];
+  todoOnly?: boolean;
+  onFollowup: (group: PurchaseWorkbenchGroup) => void;
+  onReportException: (group: PurchaseWorkbenchGroup) => void;
+  onOpenQuote: (notification: BuyerQuoteNotification) => void;
+}) {
+  const view = purchaseWorkbenchOrderSupplierStatusView({ order, quoteItems });
+  if (view.kind === "empty") {
+    return (
+      <div className="purchase-workbench-detail-empty">
+        当前订单还没有同步到供应商询价任务。
+      </div>
+    );
+  }
+  return (
+    <div className="purchase-workbench-order-supplier-status">
+      <PurchaseWorkbenchSupplierProgressList
+        busy={busy}
+        supplierTasks={view.supplierTasks}
+        title={view.title}
+        onFollowup={
+          view.isAcceptanceFollowup
+            ? (task) => {
+                const group = supplierTaskGroup(order, task);
+                if (group) {
+                  onFollowup(group);
+                }
+              }
+            : undefined
+        }
+        onReportException={
+          view.isAcceptanceFollowup
+            ? (task) => {
+                const group = supplierTaskGroup(order, task);
+                if (group) {
+                  onReportException(group);
+                }
+              }
+            : undefined
+        }
+        onOpenQuote={onOpenQuote}
+      />
+      {view.showDeliveryDetails ? <PurchaseWorkbenchOrderDeliveryDetailTable details={deliveryDetails} /> : null}
+    </div>
+  );
+}
+
+function supplierTaskGroup(
+  order: PurchaseWorkbenchOrderNode,
+  task: PurchaseWorkbenchSupplierTask,
+) {
+  return purchaseWorkbenchOrderGroupForSupplierTask(order, task);
+}

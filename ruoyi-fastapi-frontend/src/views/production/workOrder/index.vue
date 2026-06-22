@@ -69,71 +69,145 @@
       </div>
     </div>
 
-    <el-table class="work-order-table" v-loading="loading" :data="filteredWorkOrderList" @selection-change="handleSelectionChange">
-      <el-table-column type="selection" width="55" align="center" />
-      <el-table-column label="工单号" align="center" prop="orderNo" min-width="170" show-overflow-tooltip />
-      <el-table-column label="项目编号" align="center" prop="projectNo" min-width="92" show-overflow-tooltip />
-      <el-table-column label="模具编号" align="center" prop="moldNo" min-width="128" show-overflow-tooltip />
-      <el-table-column label="模具类型" align="center" prop="moldType" min-width="100">
-        <template #default="scope">
-          <el-tag :type="moldTypeTag(scope.row.moldType)">{{ moldTypeLabel(scope.row.moldType) }}</el-tag>
+    <el-table
+      ref="workOrderTableRef"
+      class="work-order-table"
+      v-loading="loading"
+      :data="workOrderTreeFlatRows"
+      row-key="rowKey"
+      :row-class-name="workOrderTreeRowClassName"
+      @selection-change="handleSelectionChange"
+    >
+      <el-table-column type="selection" width="48" align="center" :selectable="workOrderTreeRowSelectable" />
+      <el-table-column label="项目编号" align="center" min-width="150" show-overflow-tooltip>
+        <template #default="{ row }">
+          <div v-if="row.rowType === 'project'" class="work-order-tree-cell work-order-tree-cell--group">
+            <el-button
+              v-if="workOrderTreeCanExpand(row)"
+              class="work-order-tree-toggle"
+              text
+              @click.stop="toggleWorkOrderTreeRow(row)"
+            >
+              <el-icon>
+                <ArrowDown v-if="workOrderTreeIsExpanded(row)" />
+                <ArrowRight v-else />
+              </el-icon>
+            </el-button>
+            <span v-else class="work-order-tree-toggle-spacer"></span>
+            <span class="work-order-tree-main">{{ row.projectNo || '-' }}</span>
+            <span class="work-order-tree-toggle-spacer"></span>
+          </div>
+          <span v-else>{{ row.rowType === 'order' ? row.projectNo || '-' : '-' }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="零件编号" align="center" prop="partNo" min-width="78" show-overflow-tooltip />
-      <el-table-column class-name="full-text-column" label="零件名称" align="center" prop="partName" min-width="140" />
-      <el-table-column label="零件数量" align="center" prop="partQuantity" width="88" />
-      <el-table-column label="计划数量" align="center" prop="planQuantity" width="88" />
-      <el-table-column label="完成数量" align="center" prop="completedQuantity" width="88" />
-      <el-table-column label="合格数量" align="center" prop="qualifiedQuantity" width="88" />
-      <el-table-column label="执行状态" align="center" prop="status" min-width="86">
-        <template #default="scope">
-          <el-tag v-if="scope.row.status === 0" type="info">待开工</el-tag>
-          <el-tag v-else-if="scope.row.status === 1" type="primary">进行中</el-tag>
-          <el-tag v-else-if="scope.row.status === 2" type="warning">暂停</el-tag>
-          <el-tag v-else-if="scope.row.status === 3" type="success">已完成</el-tag>
-          <el-tag v-else-if="scope.row.status === 4" type="danger">已关闭</el-tag>
-          <el-tag v-else-if="scope.row.status === 5" type="warning">待质检</el-tag>
-          <el-tag v-else type="info">未设置</el-tag>
+      <el-table-column label="模具编号" align="center" min-width="150" show-overflow-tooltip>
+        <template #default="{ row }">
+          <div v-if="row.rowType === 'mold'" class="work-order-tree-cell work-order-tree-cell--group">
+            <el-button
+              v-if="workOrderTreeCanExpand(row)"
+              class="work-order-tree-toggle"
+              text
+              @click.stop="toggleWorkOrderTreeRow(row)"
+            >
+              <el-icon>
+                <ArrowDown v-if="workOrderTreeIsExpanded(row)" />
+                <ArrowRight v-else />
+              </el-icon>
+            </el-button>
+            <span v-else class="work-order-tree-toggle-spacer"></span>
+            <span class="work-order-tree-main">{{ row.moldNo || '-' }}</span>
+            <span class="work-order-tree-toggle-spacer"></span>
+          </div>
+          <span v-else>{{ row.rowType === 'order' ? row.moldNo || '-' : '-' }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="异常状态" align="center" prop="abnormalStatus" min-width="86">
-        <template #default="scope">
-          <el-tag v-if="scope.row.abnormalStatus === 1" type="danger">异常挂起</el-tag>
-          <el-tag v-else-if="scope.row.abnormalStatus === 4" type="warning">申请重排</el-tag>
-          <el-tag v-else type="success">正常</el-tag>
+      <el-table-column label="工单号" align="center" min-width="170" show-overflow-tooltip>
+        <template #default="{ row }">
+          <span>{{ row.rowType === 'order' ? row.orderNo || '-' : '-' }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="计划开始" align="center" min-width="118">
-        <template #default="scope">
-          <el-tooltip :content="formatDateTime(resolvePlanStartTime(scope.row))" placement="top">
-            <span>{{ formatDate(resolvePlanStartTime(scope.row)) }}</span>
+      <el-table-column label="模具类型" align="center" min-width="96">
+        <template #default="{ row }">
+          <el-tag v-if="row.moldType" :type="moldTypeTag(row.moldType)">{{ moldTypeLabel(row.moldType) }}</el-tag>
+          <span v-else>-</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="零件编号" align="center" min-width="90" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.rowType === 'order' ? row.partNo || '-' : '-' }}</template>
+      </el-table-column>
+      <el-table-column label="零件数量" align="center" width="84">
+        <template #default="{ row }">{{ row.rowType === 'order' ? formatDisplayValue(row.partQuantity) : formatDisplayValue(row.partQuantity) }}</template>
+      </el-table-column>
+      <el-table-column label="计划数量" align="center" width="84">
+        <template #default="{ row }">{{ formatDisplayValue(row.planQuantity) }}</template>
+      </el-table-column>
+      <el-table-column label="完成数量" align="center" width="84">
+        <template #default="{ row }">{{ formatDisplayValue(row.completedQuantity) }}</template>
+      </el-table-column>
+      <el-table-column label="合格数量" align="center" width="84">
+        <template #default="{ row }">{{ formatDisplayValue(row.qualifiedQuantity) }}</template>
+      </el-table-column>
+      <el-table-column label="执行状态" align="center" min-width="86">
+        <template #default="{ row }">
+          <template v-if="row.rowType === 'order'">
+            <el-tag v-if="row.status === 0" type="info">待开工</el-tag>
+            <el-tag v-else-if="row.status === 1" type="primary">进行中</el-tag>
+            <el-tag v-else-if="row.status === 2" type="warning">暂停</el-tag>
+            <el-tag v-else-if="row.status === 3" type="success">已完成</el-tag>
+            <el-tag v-else-if="row.status === 4" type="danger">已关闭</el-tag>
+            <el-tag v-else-if="row.status === 5" type="warning">待质检</el-tag>
+            <el-tag v-else type="info">未设置</el-tag>
+          </template>
+          <span v-else>-</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="异常状态" align="center" min-width="86">
+        <template #default="{ row }">
+          <template v-if="row.rowType === 'order'">
+            <el-tag v-if="row.abnormalStatus === 1" type="danger">异常挂起</el-tag>
+            <el-tag v-else-if="row.abnormalStatus === 4" type="warning">申请重排</el-tag>
+            <el-tag v-else type="success">正常</el-tag>
+          </template>
+          <span v-else>-</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="计划开始" align="center" min-width="118" show-overflow-tooltip>
+        <template #default="{ row }">
+          <el-tooltip v-if="row.rowType === 'order'" :content="formatDateTime(resolvePlanStartTime(row))" placement="top">
+            <span>{{ formatDate(resolvePlanStartTime(row)) }}</span>
           </el-tooltip>
+          <span v-else>-</span>
         </template>
       </el-table-column>
-      <el-table-column label="实际开始" align="center" prop="actualStartTime" min-width="118">
-        <template #default="scope">
-          <el-tooltip :content="formatDateTime(scope.row.actualStartTime)" placement="top">
-            <span>{{ formatDate(scope.row.actualStartTime) }}</span>
+      <el-table-column label="实际开始" align="center" min-width="118" show-overflow-tooltip>
+        <template #default="{ row }">
+          <el-tooltip v-if="row.rowType === 'order'" :content="formatDateTime(row.actualStartTime)" placement="top">
+            <span>{{ formatDate(row.actualStartTime) }}</span>
           </el-tooltip>
+          <span v-else>-</span>
         </template>
       </el-table-column>
-      <el-table-column label="实际结束" align="center" prop="actualEndTime" min-width="118">
-        <template #default="scope">
-          <el-tooltip :content="formatDateTime(scope.row.actualEndTime)" placement="top">
-            <span>{{ formatDate(scope.row.actualEndTime) }}</span>
+      <el-table-column label="实际结束" align="center" min-width="118" show-overflow-tooltip>
+        <template #default="{ row }">
+          <el-tooltip v-if="row.rowType === 'order'" :content="formatDateTime(row.actualEndTime)" placement="top">
+            <span>{{ formatDate(row.actualEndTime) }}</span>
           </el-tooltip>
+          <span v-else>-</span>
         </template>
       </el-table-column>
       <el-table-column label="操作" align="center" fixed="right" width="220">
-        <template #default="scope">
-          <el-button link type="primary" @click="handleExecutionDetail(scope.row)" v-hasPermi="['production:workOrder:query']">执行详情</el-button>
-          <el-button link type="primary" @click="openElectronicOrderDialog(scope.row)" v-hasPermi="['production:workOrder:query']">电子工单</el-button>
-          <el-button link type="danger" @click="handleDelete(scope.row)" v-hasPermi="['production:workOrder:remove']">删除</el-button>
+        <template #default="{ row }">
+          <template v-if="row.rowType === 'order'">
+            <el-button link type="primary" @click="handleExecutionDetail(row)" v-hasPermi="['production:workOrder:query']">执行详情</el-button>
+            <el-button link type="primary" @click="openElectronicOrderDialog(row)" v-hasPermi="['production:workOrder:query']">电子工单</el-button>
+            <el-button link type="danger" @click="handleDelete(row)" v-hasPermi="['production:workOrder:remove']">删除</el-button>
+          </template>
+          <span v-else>-</span>
         </template>
       </el-table-column>
     </el-table>
 
-    <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum" v-model:limit="queryParams.pageSize" @pagination="handlePageChange" />
+    <pagination v-show="workOrderGroupTotal > 0" :total="workOrderGroupTotal" v-model:page="queryParams.pageNum" v-model:limit="queryParams.pageSize" @pagination="handlePageChange" />
 
     <el-dialog title="工单详情" v-model="detailOpen" width="960px" append-to-body>
       <div v-loading="detailLoading" class="detail-dialog-body">
@@ -955,6 +1029,7 @@ import { clearViewState, isViewStateDirty, loadViewState, markViewStateDirty, sa
 
 const VIEW_CACHE_KEY = 'production:workOrder:index'
 const VIEW_CACHE_TTL = 2 * 60 * 1000
+const WORK_ORDER_FETCH_PAGE_SIZE = 5000
 
 const { proxy } = getCurrentInstance()
 const route = useRoute()
@@ -970,9 +1045,12 @@ const selectedRows = ref([])
 const candidateIds = ref([])
 const candidateTargets = ref([])
 const workOrderList = ref([])
+const workOrderTableRef = ref()
 const candidateList = ref([])
 const generateCandidateTableRef = ref()
 const finishedWarehouseOptions = ref([])
+const expandedWorkOrderProjectKeys = ref(new Set())
+const expandedWorkOrderMoldKeys = ref(new Set())
 const expandedCandidateProjectKeys = ref(new Set())
 const expandedCandidateMoldKeys = ref(new Set())
 const expandedCandidateSharedKeys = ref(new Set())
@@ -1391,6 +1469,79 @@ const filteredWorkOrderList = computed(() => {
     }
     return true
   })
+})
+const workOrderTreeRows = computed(() => {
+  const projectMap = new Map()
+  filteredWorkOrderList.value.forEach((item, index) => {
+    const projectKey = item.projectNo || `NO_PROJECT_${index}`
+    if (!projectMap.has(projectKey)) {
+      projectMap.set(projectKey, new Map())
+    }
+    const moldMap = projectMap.get(projectKey)
+    const moldKey = item.moldNo || item.moldId || `NO_MOLD_${index}`
+    if (!moldMap.has(moldKey)) {
+      moldMap.set(moldKey, [])
+    }
+    moldMap.get(moldKey).push(item)
+  })
+
+  return Array.from(projectMap.entries()).map(([projectKey, moldMap], projectIndex) => {
+    const moldRows = Array.from(moldMap.entries()).map(([moldKey, orders], moldIndex) => {
+      const firstOrder = orders[0] || {}
+      const orderRows = orders.map((order, orderIndex) => ({
+        ...order,
+        rowType: 'order',
+        rowKey: `ORDER_${order.id || order.orderNo || orderIndex}`
+      }))
+      return {
+        rowType: 'mold',
+        rowKey: `PROJECT_${projectKey}_MOLD_${moldKey}_${moldIndex}`,
+        projectNo: firstOrder.projectNo,
+        moldNo: firstOrder.moldNo,
+        moldType: firstOrder.moldType,
+        orderCount: orderRows.length,
+        partQuantity: sumWorkOrderNumber(orderRows, 'partQuantity'),
+        planQuantity: sumWorkOrderNumber(orderRows, 'planQuantity'),
+        completedQuantity: sumWorkOrderNumber(orderRows, 'completedQuantity'),
+        qualifiedQuantity: sumWorkOrderNumber(orderRows, 'qualifiedQuantity'),
+        children: orderRows
+      }
+    })
+    const orderRows = moldRows.flatMap((item) => item.children || [])
+    return {
+      rowType: 'project',
+      rowKey: `PROJECT_${projectKey}_${projectIndex}`,
+      projectNo: moldRows[0]?.projectNo || projectKey,
+      orderCount: orderRows.length,
+      partQuantity: sumWorkOrderNumber(orderRows, 'partQuantity'),
+      planQuantity: sumWorkOrderNumber(orderRows, 'planQuantity'),
+      completedQuantity: sumWorkOrderNumber(orderRows, 'completedQuantity'),
+      qualifiedQuantity: sumWorkOrderNumber(orderRows, 'qualifiedQuantity'),
+      children: moldRows
+    }
+  })
+})
+const workOrderGroupTotal = computed(() => workOrderTreeRows.value.length)
+const pagedWorkOrderTreeRows = computed(() => {
+  const pageNum = Math.max(1, Number(queryParams.value.pageNum || 1))
+  const pageSize = Math.max(1, Number(queryParams.value.pageSize || 10))
+  const start = (pageNum - 1) * pageSize
+  return workOrderTreeRows.value.slice(start, start + pageSize)
+})
+const workOrderTreeFlatRows = computed(() => {
+  const rows = []
+  pagedWorkOrderTreeRows.value.forEach((projectRow) => {
+    rows.push(workOrderDisplayRow(projectRow))
+    if (!workOrderTreeIsExpanded(projectRow)) return
+    ;(projectRow.children || []).forEach((moldRow) => {
+      rows.push(workOrderDisplayRow(moldRow))
+      if (!workOrderTreeIsExpanded(moldRow)) return
+      ;(moldRow.children || []).forEach((orderRow) => {
+        rows.push(workOrderDisplayRow(orderRow))
+      })
+    })
+  })
+  return rows
 })
 const candidateSelectedExpectedWorkOrderCount = computed(() => {
   const selectedSet = new Set(candidateIds.value)
@@ -2017,6 +2168,75 @@ function applyWorkOrderGroupDisplayState(rows = []) {
   })
 }
 
+function sumWorkOrderNumber(rows = [], key) {
+  return rows.reduce((sum, item) => {
+    const value = Number(item?.[key] ?? 0)
+    return Number.isFinite(value) ? sum + value : sum
+  }, 0)
+}
+
+function workOrderDisplayRow(row = {}) {
+  const { children, ...displayRow } = row
+  return {
+    ...displayRow,
+    childCount: Array.isArray(children) ? children.length : 0,
+    _children: Array.isArray(children) ? children : []
+  }
+}
+
+function workOrderTreeCanExpand(row = {}) {
+  return ['project', 'mold'].includes(row.rowType) && Number(row.childCount || row.children?.length || 0) > 0
+}
+
+function workOrderTreeIsExpanded(row = {}) {
+  if (row.rowType === 'project') return expandedWorkOrderProjectKeys.value.has(row.rowKey)
+  if (row.rowType === 'mold') return expandedWorkOrderMoldKeys.value.has(row.rowKey)
+  return false
+}
+
+function toggleWorkOrderTreeRow(row = {}) {
+  if (!workOrderTreeCanExpand(row)) return
+  const targetRef = row.rowType === 'project' ? expandedWorkOrderProjectKeys : expandedWorkOrderMoldKeys
+  const next = new Set(targetRef.value)
+  if (next.has(row.rowKey)) {
+    next.delete(row.rowKey)
+  } else {
+    next.add(row.rowKey)
+  }
+  targetRef.value = next
+}
+
+function resetWorkOrderExpandedState() {
+  expandedWorkOrderProjectKeys.value = new Set()
+  expandedWorkOrderMoldKeys.value = new Set()
+}
+
+function workOrderTreeOrdersOf(row = {}) {
+  if (row.rowType === 'order') return row.id ? [row] : []
+  const children = Array.isArray(row._children) ? row._children : Array.isArray(row.children) ? row.children : []
+  return children.flatMap((child) => workOrderTreeOrdersOf(child))
+}
+
+function workOrderTreeRowSelectable(row = {}) {
+  if (row.rowType === 'order') return Boolean(row.id)
+  if (['project', 'mold'].includes(row.rowType)) return workOrderTreeOrdersOf(row).length > 0
+  return false
+}
+
+function workOrderTreeRowClassName({ row }) {
+  if (row.rowType === 'project') return 'work-order-tree-row is-project'
+  if (row.rowType === 'mold') return 'work-order-tree-row is-mold'
+  return 'work-order-tree-row is-order'
+}
+
+function normalizeWorkOrderGroupPage() {
+  const pageSize = Math.max(1, Number(queryParams.value.pageSize || 10))
+  const maxPage = Math.max(1, Math.ceil(workOrderGroupTotal.value / pageSize))
+  if (Number(queryParams.value.pageNum || 1) > maxPage) {
+    queryParams.value.pageNum = maxPage
+  }
+}
+
 function validatePlanQuantity(rule, value, callback) {
   if (value === undefined || value === null || value === '') {
     callback(new Error('计划数量不能为空'))
@@ -2206,9 +2426,16 @@ function invalidateWorkOrderViewCache() {
 
 function getList() {
   loading.value = true
-  return listWorkOrder(queryParams.value).then((response) => {
+  const requestParams = {
+    ...queryParams.value,
+    pageNum: 1,
+    pageSize: WORK_ORDER_FETCH_PAGE_SIZE
+  }
+  return listWorkOrder(requestParams).then((response) => {
     workOrderList.value = (response.rows || []).map((item) => normalizeWorkOrder(item))
     total.value = response.total || 0
+    normalizeWorkOrderGroupPage()
+    resetWorkOrderExpandedState()
     persistViewState()
   }).finally(() => {
     loading.value = false
@@ -2337,7 +2564,8 @@ function handleQuery() {
 }
 
 function handlePageChange() {
-  getList()
+  normalizeWorkOrderGroupPage()
+  persistViewState()
 }
 
 function applyDefaultQuery() {
@@ -2360,10 +2588,18 @@ function resetCandidateQuery() {
 }
 
 function handleSelectionChange(selection) {
-  selectedRows.value = selection
-  ids.value = selection.map((item) => item.id)
-  single.value = selection.length !== 1
-  multiple.value = !selection.length
+  const orderMap = new Map()
+  ;(selection || []).forEach((item) => {
+    workOrderTreeOrdersOf(item).forEach((order) => {
+      if (order?.id) {
+        orderMap.set(order.id, order)
+      }
+    })
+  })
+  selectedRows.value = Array.from(orderMap.values())
+  ids.value = selectedRows.value.map((item) => item.id)
+  single.value = selectedRows.value.length !== 1
+  multiple.value = !selectedRows.value.length
 }
 
 function handleCandidateSelectionChange(selection) {
@@ -3723,19 +3959,55 @@ onActivated(() => {
   white-space: nowrap;
 }
 
+.work-order-table :deep(.work-order-tree-row.is-project),
+.work-order-table :deep(.work-order-tree-row.is-mold) {
+  background: #f8fafc;
+  font-weight: 600;
+}
+
+.work-order-table :deep(.work-order-tree-row.is-project .el-table__cell),
+.work-order-table :deep(.work-order-tree-row.is-mold .el-table__cell) {
+  border-bottom-color: #dbeafe;
+}
+
+.work-order-tree-cell {
+  display: grid;
+  grid-template-columns: 20px minmax(0, auto) 20px;
+  align-items: center;
+  justify-content: center;
+  justify-items: center;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  gap: 4px;
+}
+
+.work-order-tree-toggle {
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
+  padding: 0;
+  color: #3b82f6;
+}
+
+.work-order-tree-toggle-spacer {
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+}
+
+.work-order-tree-main {
+  overflow: hidden;
+  color: #1f2937;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .work-order-table :deep(.el-table__body td .cell) {
   white-space: nowrap;
   word-break: normal;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.work-order-table :deep(.full-text-column .cell) {
-  white-space: normal;
-  word-break: break-all;
-  overflow: visible;
-  text-overflow: clip;
-  line-height: 1.5;
 }
 
 .work-order-table :deep(.el-table__fixed-right .el-button + .el-button) {

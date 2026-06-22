@@ -57,16 +57,16 @@ def env_or_int(default: int, *keys: str) -> int:
 
 
 DB_FALLBACKS = {
-    'host': env_or('192.168.3.178', 'DB_HOST'),
-    'port': env_or_int(5432, 'DB_PORT'),
+    'host': env_or('192.168.3.5', 'DB_HOST'),
+    'port': env_or_int(15432, 'DB_PORT'),
     'dbname': env_or('postgres', 'DB_DATABASE'),
     'user': env_or('postgres', 'DB_USERNAME'),
     'password': env_or('123', 'DB_PASSWORD'),
 }
 
 REMOTE_DB_FALLBACKS = {
-    'host': env_or('192.168.3.178', 'WORK_ORDER_BRIDGE_REMOTE_PG_HOST'),
-    'port': env_or_int(5432, 'WORK_ORDER_BRIDGE_REMOTE_PG_PORT'),
+    'host': env_or('192.168.3.5', 'WORK_ORDER_BRIDGE_REMOTE_PG_HOST'),
+    'port': env_or_int(15432, 'WORK_ORDER_BRIDGE_REMOTE_PG_PORT'),
     'dbname': env_or('postgres', 'WORK_ORDER_BRIDGE_REMOTE_PG_DB'),
     'user': env_or('postgres', 'WORK_ORDER_BRIDGE_REMOTE_PG_USER'),
     'password': env_or('123', 'WORK_ORDER_BRIDGE_REMOTE_PG_PASSWORD'),
@@ -91,6 +91,23 @@ REMOTE_DEFAULTS = {
 
 NOTIFY_CHANNEL = 'work_order_generated'
 QUALITY_OPERATION_KEYWORDS = ('\u8d28\u68c0', '\u68c0\u9a8c', '\u68c0\u67e5')
+OUTSOURCED_PROCESS_TYPES = {'PTR', 'ZKR', 'SL', 'CSL', 'NH', 'CJNH', 'PVD', 'DYG', 'DLC', 'NHGL'}
+KNOWN_PROCESS_TYPES = {
+    'S', 'SS', 'SS_PIN', 'CM', 'JM', 'M', 'PM', 'YM', 'MZ',
+    'Z', 'DG', 'WE', 'WZ', 'WC', 'EDM', 'DK', 'QC', 'BH', 'DH', 'PG',
+    *OUTSOURCED_PROCESS_TYPES,
+}
+PROCESS_NAME_TO_CODE = {
+    '\u666e\u901a\u70ed\u5904\u7406': 'PTR',
+    '\u70ed\u5904\u7406': 'PTR',
+    '\u771f\u7a7a\u70ed\u5904\u7406': 'ZKR',
+    '\u6df1\u51b7\u70ed\u5904\u7406': 'SL',
+    '\u6df1\u51b7': 'SL',
+    '\u8d85\u6df1\u51b7\u70ed\u5904\u7406': 'CSL',
+    '\u8d85\u6df1\u51b7': 'CSL',
+    '\u6c2e\u5316': 'NH',
+    '\u8d85\u7ea7\u6c2e\u5316': 'CJNH',
+}
 ENABLE_SYNC_WORK_ORDER = True
 ENABLE_SYNC_ITEM = True
 ENABLE_SYNC_DEMAND = True
@@ -790,6 +807,40 @@ def normalize_face_code(face_code: Any) -> str | None:
     return text or None
 
 
+def normalize_process_code(value: Any) -> str | None:
+    text = str(value or '').strip().upper()
+    if not text:
+        return None
+    return text if text in KNOWN_PROCESS_TYPES else None
+
+
+def resolve_operation_process_type(operation_item: dict[str, Any]) -> str:
+    for key in ('process_type', 'operation_no'):
+        code = normalize_process_code(operation_item.get(key))
+        if code:
+            return code
+
+    text_values = [
+        str(operation_item.get(key) or '').strip()
+        for key in ('parent_operation_name', 'operation_name', 'description')
+    ]
+    for text in text_values:
+        compact_text = ''.join(text.split())
+        if not compact_text:
+            continue
+        mapped = PROCESS_NAME_TO_CODE.get(compact_text)
+        if mapped:
+            return mapped
+        for name, code in PROCESS_NAME_TO_CODE.items():
+            if name and name in compact_text:
+                return code
+    return '\u6807\u51c6'
+
+
+def is_outsourced_process_type(process_type: Any) -> bool:
+    return str(process_type or '').strip().upper() in OUTSOURCED_PROCESS_TYPES
+
+
 def resolve_face_name(face_item: dict[str, Any]) -> str | None:
     face_name = str(face_item.get('face_name') or '').strip()
     if face_name:
@@ -1191,19 +1242,22 @@ def build_remote_operation_p_rows(
 
         process_hours = max(float(item.get('hours') or 0), 0.0)
         reserve_hours = max(float(item.get('reserve_hours') or 0), 0.0)
+        process_type = resolve_operation_process_type(item)
+        is_outsourced = is_outsourced_process_type(process_type)
+        operation_type = 'fixed_time' if is_outsourced else 'time_per'
         rows.append(
             {
                 'operation_no': operation_no[:50],
                 'name': operation_label,
-                'type': 'time_per',
+                'type': operation_type,
                 'description': str(item.get('parent_operation_name') or operation_name).strip() or None,
-                'duration': timedelta(0),
-                'duration_per': timedelta(hours=process_hours),
+                'duration': timedelta(hours=process_hours) if is_outsourced else timedelta(0),
+                'duration_per': timedelta(0) if is_outsourced else timedelta(hours=process_hours),
                 'item_id': operation_item_id,
                 'location_id': operation_location_id,
                 'source': 'ruoyi_bridge',
                 'lastmodified': now,
-                'process_type': '标准',
+                'process_type': process_type,
                 'reserve_hours': reserve_hours,
                 'sequence': int(item.get('sequence') or 0),
                 'face_code': face_code,
@@ -1211,6 +1265,7 @@ def build_remote_operation_p_rows(
                 'created_at': now,
                 'updated_at': now,
                 'is_deleted': 0,
+                'is_outsourced': is_outsourced,
             }
         )
     return rows
@@ -1250,6 +1305,8 @@ def build_remote_operationplans(
         face_name = str(item.get('face_name') or '').strip() or None
         is_face_dispatch = bool(item.get('is_face_dispatch'))
         base_operation_name = str(item.get('parent_operation_name') or item.get('operation_name') or '').strip()
+        process_type = resolve_operation_process_type(item)
+        is_outsourced = is_outsourced_process_type(process_type)
         operation_label = f"{work_order.get('part_no')} {base_operation_name}".strip()
         operation_id = f"{work_order.get('part_no')} {base_operation_name}".strip()
         reference_suffix = f'-{face_code}' if face_code else ''
@@ -1296,7 +1353,7 @@ def build_remote_operationplans(
                 'quantity_unqualified': max(quantity_completed - quantity_qualified, 0),
                 'check_status': None,
                 'result_status': None,
-                'is_outsourced': False,
+                'is_outsourced': is_outsourced,
                 'outsource_id': None,
                 'manual_notes': json.dumps(
                     {
@@ -1510,6 +1567,7 @@ def upsert_remote_operation_p_rows(
             'created_at',
             'updated_at',
             'is_deleted',
+            'is_outsourced',
         )
         if column in remote_operation_p_columns
     ]
@@ -1535,22 +1593,23 @@ def upsert_remote_operation_p_rows(
 
     with remote_conn.cursor() as cur:
         if 'source' in insert_columns and 'item_id' in insert_columns:
-            item_ids = sorted(
+            source_item_pairs = sorted(
                 {
-                    str(row.get('item_id')).strip()
+                    (str(row.get('source') or 'ruoyi_bridge').strip() or 'ruoyi_bridge', str(row.get('item_id')).strip())
                     for row in filtered_rows
                     if str(row.get('item_id') or '').strip()
                 }
             )
-            if item_ids:
-                cur.execute(
-                    """
-                    DELETE FROM public.operation_p
-                    WHERE source = 'ruoyi_bridge'
-                      AND item_id = ANY(%s)
-                    """,
-                    (item_ids,),
-                )
+            if source_item_pairs:
+                for row_source, row_item_id in source_item_pairs:
+                    cur.execute(
+                        """
+                        DELETE FROM public.operation_p
+                        WHERE source = %s
+                          AND item_id = %s
+                        """,
+                        (row_source, row_item_id),
+                    )
                 cur.executemany(insert_sql, filtered_rows)
                 return len(filtered_rows)
 
@@ -1660,6 +1719,8 @@ def delete_remote_work_order_artifacts(
     local_order_id: int | str | None = None,
     item_name: str | None = None,
     delete_item_master: bool = False,
+    delete_operation_master: bool | None = None,
+    source: str = 'ruoyi_bridge',
 ) -> dict[str, int]:
     normalized_order_no = str(order_no or '').strip()
     if not normalized_order_no:
@@ -1667,6 +1728,8 @@ def delete_remote_work_order_artifacts(
 
     normalized_local_order_id = str(local_order_id or '').strip()
     normalized_item_name = str(item_name or '').strip()
+    normalized_source = str(source or 'ruoyi_bridge').strip() or 'ruoyi_bridge'
+    should_delete_operation_master = delete_item_master if delete_operation_master is None else bool(delete_operation_master)
     remote_demand_columns = fetch_table_columns(remote_conn, 'demand')
     remote_operation_p_columns = fetch_table_columns(remote_conn, 'operation_p')
     remote_item_columns = fetch_table_columns(remote_conn, 'item')
@@ -1690,9 +1753,9 @@ def delete_remote_work_order_artifacts(
                         """
                         DELETE FROM public.demand
                         WHERE order_no = %s
-                          AND source = 'ruoyi_bridge'
+                          AND source = %s
                         """,
-                        (normalized_order_no,),
+                        (normalized_order_no, normalized_source),
                     )
                 else:
                     cur.execute(
@@ -1708,9 +1771,9 @@ def delete_remote_work_order_artifacts(
                         """
                         DELETE FROM public.demand
                         WHERE (name = ANY(%s) OR name LIKE %s)
-                          AND source = 'ruoyi_bridge'
+                          AND source = %s
                         """,
-                        (demand_names, f'{normalized_order_no}-%'),
+                        (demand_names, f'{normalized_order_no}-%', normalized_source),
                     )
                 else:
                     cur.execute(
@@ -1723,7 +1786,7 @@ def delete_remote_work_order_artifacts(
             deleted_counts['demandDeleted'] = cur.rowcount or 0
 
         if (
-            delete_item_master
+            should_delete_operation_master
             and normalized_item_name
             and remote_operation_p_columns
             and 'item_id' in remote_operation_p_columns
@@ -1733,9 +1796,9 @@ def delete_remote_work_order_artifacts(
                     """
                     DELETE FROM public.operation_p
                     WHERE item_id = %s
-                      AND source = 'ruoyi_bridge'
+                      AND source = %s
                     """,
-                    (normalized_item_name,),
+                    (normalized_item_name, normalized_source),
                 )
             else:
                 cur.execute(

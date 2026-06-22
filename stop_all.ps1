@@ -1,8 +1,10 @@
 param(
+    [switch]$KeepDevInfra,
     [switch]$KeepAgentInfra,
     [switch]$KeepErpComposeInfra,
     [switch]$SkipPortCleanup,
-    [int[]]$PortCleanupPorts = @(19080, 19081, 9099, 80)
+    [int[]]$PortCleanupPorts = @(19080, 19081, 9099, 18080),
+    [string]$ComposeProject = $(if ($env:COMPOSE_PROJECT_NAME) { $env:COMPOSE_PROJECT_NAME } else { 'erpsystem-dev' })
 )
 
 $ErrorActionPreference = 'Continue'
@@ -10,6 +12,44 @@ $ErrorActionPreference = 'Continue'
 $Root = $PSScriptRoot
 $RuntimeDir = Join-Path $Root '.runtime\merged'
 $StatePath = Join-Path $RuntimeDir 'compose_state.json'
+$ComposeFile = Join-Path $Root 'docker-compose.dev.yml'
+
+function Get-ProcessCommandLine {
+    param([int]$ProcessId)
+    try {
+        $process = Get-CimInstance Win32_Process -Filter "ProcessId=$ProcessId" -ErrorAction Stop
+        return [string]$process.CommandLine
+    }
+    catch {
+        return ''
+    }
+}
+
+function Test-CommandLineBelongsToRepo {
+    param([string]$CommandLine)
+    if ([string]::IsNullOrWhiteSpace($CommandLine)) {
+        return $false
+    }
+    return $CommandLine.ToLowerInvariant().Contains($Root.ToLowerInvariant())
+}
+
+function Test-ProcessBelongsToRepo {
+    param([int]$ProcessId)
+    $currentId = $ProcessId
+    for ($i = 0; $i -lt 8 -and $currentId -gt 0; $i++) {
+        try {
+            $process = Get-CimInstance Win32_Process -Filter "ProcessId=$currentId" -ErrorAction Stop
+        }
+        catch {
+            return $false
+        }
+        if (Test-CommandLineBelongsToRepo -CommandLine ([string]$process.CommandLine)) {
+            return $true
+        }
+        $currentId = [int]$process.ParentProcessId
+    }
+    return $false
+}
 
 function Stop-ProcessTree {
     param([int]$ProcessId)
@@ -33,6 +73,22 @@ function Stop-ProcessTree {
     }
 }
 
+function Stop-ManagedProcessTree {
+    param([int]$ProcessId, [string]$WorkingDirectory = '')
+    $commandLine = Get-ProcessCommandLine -ProcessId $ProcessId
+    $belongsToRepo = (Test-ProcessBelongsToRepo -ProcessId $ProcessId) -or (
+        -not [string]::IsNullOrWhiteSpace($WorkingDirectory) -and
+        $WorkingDirectory.ToLowerInvariant().StartsWith($Root.ToLowerInvariant())
+    )
+
+    if (-not $belongsToRepo) {
+        Write-Warning "skip pid=$ProcessId because it does not belong to this repo: $commandLine"
+        return
+    }
+
+    Stop-ProcessTree -ProcessId $ProcessId
+}
+
 function Get-ListeningProcessIdsByPort {
     param([int]$Port)
     $processIds = @()
@@ -45,23 +101,6 @@ function Get-ListeningProcessIdsByPort {
     catch {
         $processIds = @()
     }
-
-    if (-not $processIds) {
-        try {
-            $lines = & cmd /c "netstat -ano | findstr LISTENING | findstr :$Port"
-            foreach ($line in $lines) {
-                if ($line -match '^\s*TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)\s*$') {
-                    if ([int]$matches[1] -eq $Port) {
-                        $processIds += [int]$matches[2]
-                    }
-                }
-            }
-        }
-        catch {
-            $processIds = @()
-        }
-    }
-
     return $processIds | Where-Object { $_ -gt 0 } | Select-Object -Unique
 }
 
@@ -74,8 +113,18 @@ function Stop-ProcessesListeningOnPorts {
             continue
         }
         foreach ($processId in $processIds) {
-            Write-Host "stopping port=$port pid=$processId"
-            Stop-ProcessTree -ProcessId ([int]$processId)
+            $commandLine = Get-ProcessCommandLine -ProcessId $processId
+            if (Test-ProcessBelongsToRepo -ProcessId $processId) {
+                Write-Host "stopping port=$port pid=$processId"
+                Stop-ProcessTree -ProcessId ([int]$processId)
+            }
+            elseif ([string]::IsNullOrWhiteSpace($commandLine)) {
+                Write-Warning "stopping port=$port pid=$processId because command line is unavailable on a managed app port"
+                Stop-ProcessTree -ProcessId ([int]$processId)
+            }
+            else {
+                Write-Warning "skip port=$port pid=$processId because it does not belong to this repo: $commandLine"
+            }
         }
     }
 }
@@ -85,7 +134,7 @@ if (Test-Path $RuntimeDir) {
         try {
             $record = Get-Content -Path $_.FullName -Raw | ConvertFrom-Json
             if ($record.pid) {
-                Stop-ProcessTree -ProcessId ([int]$record.pid)
+                Stop-ManagedProcessTree -ProcessId ([int]$record.pid) -WorkingDirectory ([string]$record.workingDirectory)
             }
             Remove-Item -LiteralPath $_.FullName -Force
         }
@@ -109,40 +158,32 @@ if (Test-Path $StatePath) {
     }
 }
 
-if (-not $KeepAgentInfra) {
-    $defaultAgentRoot = Join-Path (Join-Path $Root 'ruoyi-fastapi-backend') 'agent'
-    $agentRoot = $defaultAgentRoot
-    if ($state -and $state.agentRoot) {
-        $stateAgentRoot = [string]$state.agentRoot
-        if (Test-Path (Join-Path $stateAgentRoot 'docker-compose.yml')) {
-            $agentRoot = $stateAgentRoot
-        }
-    }
-    $compose = Join-Path $agentRoot 'docker-compose.yml'
-    if (Test-Path $compose) {
-        Push-Location $agentRoot
-        try {
-            $composeProject = if ($state -and $state.caiGouComposeProject) {
-                [string]$state.caiGouComposeProject
-            }
-            else {
-                'platform1'
-            }
-            & docker compose --project-name $composeProject -f $compose stop db auth_db redis
-        }
-        finally {
-            Pop-Location
-        }
-    }
+if ($state -and $state.devComposeProject) {
+    $ComposeProject = [string]$state.devComposeProject
 }
 
-if (-not $KeepErpComposeInfra -and $state -and $state.erpDbMode) {
-    if ($state.erpDbMode -eq 'mysql-compose') {
-        & docker compose -f (Join-Path $Root 'docker-compose.my.yml') stop ruoyi-mysql ruoyi-redis
-    }
-    elseif ($state.erpDbMode -eq 'postgres-compose') {
-        & docker compose -f (Join-Path $Root 'docker-compose.pg.yml') stop ruoyi-pg ruoyi-redis
-    }
+$useSharedDevInfra = $false
+if ($state -and $null -ne $state.useSharedDevInfra) {
+    $useSharedDevInfra = [bool]$state.useSharedDevInfra
+}
+
+$startDevInfra = $true
+if ($state -and $null -ne $state.startDevInfra) {
+    $startDevInfra = [bool]$state.startDevInfra
+}
+
+if (-not $startDevInfra) {
+    Write-Host 'Docker infrastructure was not started by this checkout; skipping Docker stop.'
+}
+elseif ($useSharedDevInfra) {
+    Write-Host 'Shared Docker infrastructure is not stopped by this checkout.'
+}
+elseif (-not $KeepDevInfra -and -not $KeepErpComposeInfra -and (Test-Path $ComposeFile)) {
+    & docker compose --project-name $ComposeProject -f $ComposeFile stop postgres redis
+}
+
+if (-not $KeepAgentInfra) {
+    Write-Host 'Agent now uses the root dev PostgreSQL/Redis by default; no legacy Agent infra is stopped unless managed by the root compose state.'
 }
 
 Write-Host 'Managed services stopped.'

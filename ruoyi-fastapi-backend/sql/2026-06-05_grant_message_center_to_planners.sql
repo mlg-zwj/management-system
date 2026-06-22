@@ -91,7 +91,7 @@ BEGIN
      WHERE r.status = '0'
        AND r.del_flag = '0'
        AND (
-            r.role_key IN ('entrust_production_user', 'production_planner', 'planner', 'scheduling_planner')
+            r.role_key IN ('production_planner')
             OR r.role_name LIKE U&'%\6392\4ea7%'
        )
     ON CONFLICT DO NOTHING;
@@ -102,7 +102,7 @@ BEGIN
      WHERE r.status = '0'
        AND r.del_flag = '0'
        AND (
-            r.role_key IN ('entrust_production_user', 'production_planner', 'planner', 'scheduling_planner')
+            r.role_key IN ('production_planner')
             OR r.role_name LIKE U&'%\6392\4ea7%'
        )
     ON CONFLICT DO NOTHING;

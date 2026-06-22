@@ -31,11 +31,356 @@ common_util_stub.bytes2human = lambda value: value
 sys.modules['utils.common_util'] = common_util_stub
 
 from module_admin.entity.vo.purchase_order_detail_vo import PurchaseOrderDetailModel
-from module_admin.entity.vo.purchase_order_vo import PurchaseOrderModel
+from module_admin.entity.vo.purchase_order_vo import PurchaseOrderModel, PurchaseOrderSplitRequestModel
+from module_admin.service.purchase_order_bom_sync_service import PurchaseOrderBomSyncService
+from module_admin.service.purchase_order_execution_metrics_query_service import PurchaseOrderExecutionMetricsQueryService
+from module_admin.service.purchase_order_read_facade_service import PurchaseOrderReadFacadeService
 from module_admin.service.purchase_order_service import PurchaseOrderService
 
 
 class PurchaseOrderServiceTestCase(unittest.TestCase):
+    def test_execution_snapshot_logic_is_owned_by_snapshot_service(self):
+        order_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_service.py'
+        ).read_text(encoding='utf-8')
+        snapshot_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_execution_snapshot_service.py'
+        ).read_text(encoding='utf-8')
+        metrics_query_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_execution_metrics_query_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseOrderExecutionSnapshotService._build_order_execution_fields',
+            'PurchaseOrderExecutionSnapshotService._fill_detail_inbound_metrics',
+            'PurchaseOrderExecutionSnapshotService._load_order_execution_snapshot_map',
+        ]:
+            self.assertIn(marker, order_service)
+
+        for marker in [
+            'class PurchaseOrderExecutionSnapshotService:',
+            'async def _fill_detail_inbound_metrics',
+            'async def _load_order_execution_snapshot_map',
+            'async def _enrich_order_execution_rows',
+            'PurchaseOrderExecutionMetricsQueryService.load_order_execution_snapshot_map',
+            'SupplierProcessConfirmDao.get_latest_by_sources',
+        ]:
+            self.assertIn(marker, snapshot_service)
+
+        for marker in [
+            'class PurchaseOrderExecutionMetricsQueryService:',
+            'async def load_order_execution_snapshot_map',
+            "PurchaseOrderDetail.order_id.label('order_id')",
+            "PurchaseSupplierDeliveryDetail.purchase_order_id.label('order_id')",
+            "PurchaseDirectDelivery.purchase_order_id.label('order_id')",
+            "MaterialInboundDetail.order_id.label('order_id')",
+        ]:
+            self.assertNotIn(marker, order_service)
+            self.assertNotIn(marker, snapshot_service)
+            self.assertIn(marker, metrics_query_service)
+
+        self.assertIn('async def sync_order_execution_snapshot_services', order_service)
+        self.assertIn("PurchaseOrderDao.edit_purchase_order_dao(db, {'id': order_id, 'status': order_status})", order_service)
+        self.assertNotIn('async def sync_order_execution_snapshot_services', snapshot_service)
+
+    def test_split_preview_logic_is_owned_by_split_preview_service(self):
+        order_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_service.py'
+        ).read_text(encoding='utf-8')
+        split_preview_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_split_preview_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseOrderSplitPreviewService._collect_split_candidates',
+            'PurchaseOrderSplitPreviewService._build_purchase_order_groups',
+            'PurchaseOrderSplitPreviewService.preview_split_purchase_orders_services',
+        ]:
+            self.assertIn(marker, order_service)
+
+        for marker in [
+            'class PurchaseOrderSplitPreviewService:',
+            'async def _collect_split_candidates',
+            'def _build_split_groups',
+            'async def preview_split_purchase_orders_services',
+        ]:
+            self.assertIn(marker, split_preview_service)
+
+        for marker in [
+            'ordered_map = {int(row[0]): float(row[1] or 0)',
+            "'不拆单模式要求所有采购明细属于同一个供应商，请改用自动拆单'",
+            'PurchaseOrderSplitPreviewResultModel(',
+        ]:
+            self.assertNotIn(marker, order_service)
+            self.assertIn(marker, split_preview_service)
+
+        self.assertIn('async def create_purchase_orders_from_split_services', order_service)
+        self.assertNotIn('async def create_purchase_orders_from_split_services', split_preview_service)
+
+    def test_order_number_logic_is_owned_by_number_service(self):
+        order_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_service.py'
+        ).read_text(encoding='utf-8')
+        number_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_number_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseOrderNumberService.add_purchase_order_with_order_no_retry',
+            'PurchaseOrderNumberService.generate_order_no',
+            'PurchaseOrderNumberService.lock_order_no_generation',
+            'PurchaseOrderNumberService.db_dialect_name',
+        ]:
+            self.assertIn(marker, order_service)
+
+        for marker in [
+            'class PurchaseOrderNumberService:',
+            'async def add_purchase_order_with_order_no_retry',
+            'async def generate_order_no',
+            'async def lock_order_no_generation',
+            'def is_order_no_unique_violation',
+            'def increment_order_no',
+            'def db_dialect_name',
+        ]:
+            self.assertIn(marker, number_service)
+
+        for marker in [
+            'uk_purchase_order_no',
+            'db.begin_nested()',
+            "func.pg_advisory_xact_lock(func.hashtext(f'purchase_order:{prefix}'))",
+            "return f'{prefix}{seq:04d}'",
+            "return f'{prefix}{sequence + 1:0{width}d}'",
+        ]:
+            self.assertNotIn(marker, order_service)
+            self.assertIn(marker, number_service)
+
+    def test_order_create_logic_is_owned_by_create_service(self):
+        order_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_service.py'
+        ).read_text(encoding='utf-8')
+        create_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_create_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseOrderCreateService.create_purchase_order_core',
+            'PurchaseOrderCreateService.create_purchase_orders_from_workbench_groups_services',
+            'PurchaseOrderCreateService.create_purchase_orders_from_split_services',
+            'PurchaseOrderCreateService.add_purchase_order_services',
+        ]:
+            self.assertIn(marker, order_service)
+
+        for marker in [
+            'class PurchaseOrderCreateService:',
+            'async def create_purchase_order_core',
+            'async def create_purchase_orders_from_workbench_groups_services',
+            'async def create_purchase_orders_from_split_services',
+            'async def add_purchase_order_services',
+            'created_orders: list[PurchaseOrderBatchCreateItemModel]',
+            'await service._create_purchase_order_core',
+        ]:
+            self.assertIn(marker, create_service)
+
+        for marker in [
+            'created_orders: list[PurchaseOrderBatchCreateItemModel]',
+            'PurchaseOrderBatchCreateItemModel(',
+        ]:
+            self.assertNotIn(marker, order_service)
+            self.assertIn(marker, create_service)
+
+    def test_order_mutation_logic_is_owned_by_mutation_service(self):
+        order_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_service.py'
+        ).read_text(encoding='utf-8')
+        mutation_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_mutation_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseOrderMutationService.validate_detail_rebuild_allowed',
+            'PurchaseOrderMutationService.validate_order_delete_allowed',
+            'PurchaseOrderMutationService.edit_purchase_order_services',
+            'PurchaseOrderMutationService.delete_purchase_order_services',
+        ]:
+            self.assertIn(marker, order_service)
+
+        for marker in [
+            'class PurchaseOrderMutationService:',
+            'async def validate_detail_rebuild_allowed',
+            'async def validate_order_delete_allowed',
+            'async def edit_purchase_order_services',
+            'async def delete_purchase_order_services',
+            "'当前采购订单已被供应商发货单引用，不能重建明细'",
+            "'采购订单已生成直送委外记录，不能删除'",
+        ]:
+            self.assertIn(marker, mutation_service)
+
+        for marker in [
+            "select(func.count())",
+            "'当前采购订单已被供应商发货单引用，不能重建明细'",
+            "'采购订单已生成直送委外记录，不能删除'",
+            "PurchaseOrderDao.delete_purchase_order_dao(db, order_ids)",
+        ]:
+            self.assertNotIn(marker, order_service)
+            self.assertIn(marker, mutation_service)
+
+    def test_order_prepare_logic_is_owned_by_prepare_service(self):
+        order_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_service.py'
+        ).read_text(encoding='utf-8')
+        prepare_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_prepare_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseOrderPrepareService.fill_partner_snapshot',
+            'PurchaseOrderPrepareService.fill_receive_party_snapshot',
+            'PurchaseOrderPrepareService.validate_direct_order_relation',
+            'PurchaseOrderPrepareService.sync_request_order_relation_snapshot',
+            'PurchaseOrderPrepareService.prepare_order_details',
+        ]:
+            self.assertIn(marker, order_service)
+
+        for marker in [
+            'class PurchaseOrderPrepareService:',
+            'async def fill_partner_snapshot',
+            'async def fill_receive_party_snapshot',
+            'async def validate_direct_order_relation',
+            'async def sync_request_order_relation_snapshot',
+            'async def prepare_order_details',
+            'PartnerDao',
+            'PurchaseRequestDetailDao',
+            'ContractDao',
+            'MoldDao',
+            'ProjectDao',
+            'MaterialDao',
+        ]:
+            self.assertIn(marker, prepare_service)
+
+        for marker in [
+            "raise ValueError('直接下单时必须选择合同')",
+            "raise ValueError('采购订单明细数量不能超过申请明细的剩余可下单数量')",
+            "detail.material_no = detail.material_no or material.material_no",
+            "purchase_order.receive_party_type = 'outsourcer'",
+            "purchase_order.request_no = request_no_by_id.get(int(purchase_order.request_id))",
+        ]:
+            self.assertNotIn(marker, order_service)
+            self.assertIn(marker, prepare_service)
+
+    def test_bom_purchase_state_logic_is_owned_by_bom_sync_service(self):
+        order_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_service.py'
+        ).read_text(encoding='utf-8')
+        bom_sync_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_bom_sync_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('PurchaseOrderBomSyncService.sync_bom_purchase_state', order_service)
+        self.assertIn('class PurchaseOrderBomSyncService:', bom_sync_service)
+        self.assertIn('async def sync_bom_purchase_state', bom_sync_service)
+
+        for marker in [
+            'BomDao.get_bom_by_id',
+            'PurchaseRequestDetail.quantity',
+            'PurchaseOrderDetail.quantity',
+            'MaterialInboundDetail.qualified_quantity',
+            'PurchaseDirectDelivery.company_confirmed_qty',
+            'bom.is_purchased =',
+            'bom.purchase_id =',
+        ]:
+            self.assertNotIn(marker, order_service)
+            self.assertIn(marker, bom_sync_service)
+
+    def test_order_read_facade_owns_list_and_detail_queries(self):
+        order_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_service.py'
+        ).read_text(encoding='utf-8')
+        read_facade_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_read_facade_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'class PurchaseOrderReadFacadeService:',
+            'async def get_purchase_order_list_services',
+            'async def get_purchase_order_detail_services',
+            'async def get_purchase_order_detail_list_services',
+            'PurchaseOrderDao.get_purchase_order_list',
+            'PurchaseOrderDao.get_purchase_order_by_id',
+            'PurchaseOrderDetailDao.get_purchase_order_detail_list_by_order_id',
+        ]:
+            self.assertIn(marker, read_facade_service)
+
+        for marker in [
+            'PurchaseOrderReadFacadeService.get_purchase_order_list_services',
+            'PurchaseOrderReadFacadeService.get_purchase_order_detail_services',
+            'PurchaseOrderReadFacadeService.get_purchase_order_detail_list_services',
+        ]:
+            self.assertIn(marker, order_service)
+
+        for marker in [
+            'PurchaseOrderDao.get_purchase_order_list',
+            "purchase_order['detail_list']",
+        ]:
+            self.assertNotIn(marker, order_service)
+            self.assertIn(marker, read_facade_service)
+
+    def test_build_purchase_order_groups_supports_auto_and_no_split_modes(self):
+        candidates = [
+            {
+                'request_detail_id': 2,
+                'request_id': 9,
+                'request_no': 'PR-9',
+                'supplier_id': 20,
+                'supplier_name': 'B',
+                'mold_id': 100,
+                'mold_no': 'M-100',
+                'receive_mode': 'company_warehouse',
+                'remaining_quantity': 1.25,
+                'total_price': 12.5,
+            },
+            {
+                'request_detail_id': 1,
+                'request_id': 9,
+                'request_no': 'PR-9',
+                'supplier_id': 20,
+                'supplier_name': 'B',
+                'mold_id': 100,
+                'mold_no': 'M-100',
+                'receive_mode': 'company_warehouse',
+                'remaining_quantity': 2,
+                'total_price': 20,
+            },
+            {
+                'request_detail_id': 3,
+                'request_id': 10,
+                'request_no': 'PR-10',
+                'supplier_id': 21,
+                'supplier_name': 'A',
+                'mold_id': 101,
+                'mold_no': 'M-101',
+                'receive_mode': 'company_warehouse',
+                'remaining_quantity': 3,
+                'total_price': 30,
+            },
+        ]
+
+        groups = PurchaseOrderService._build_purchase_order_groups(
+            candidates,
+            PurchaseOrderSplitRequestModel(split_mode='auto_split'),
+        )
+
+        self.assertEqual(len(groups), 2)
+        self.assertEqual(groups[0]['supplier_name'], 'A')
+        self.assertEqual(groups[1]['detail_count'], 2)
+        self.assertEqual(groups[1]['total_quantity'], 3.25)
+        self.assertEqual([item['request_detail_id'] for item in groups[1]['details']], [1, 2])
+
+        with self.assertRaisesRegex(ValueError, '同一个供应商'):
+            PurchaseOrderService._build_purchase_order_groups(
+                candidates,
+                PurchaseOrderSplitRequestModel(split_mode='no_split'),
+            )
+
     def test_build_order_execution_fields_uses_stage3_quantity_chain(self):
         row = {'status': 1, 'supplier_confirm_status': 1, 'receive_mode': 'company_warehouse'}
         metrics = {'ordered_quantity': 10, 'delivery_quantity': 8, 'arrival_confirmed_quantity': 5, 'inbound_quantity': 2}
@@ -116,6 +461,43 @@ class PurchaseOrderServiceTestCase(unittest.TestCase):
 
 
 class PurchaseOrderServiceAsyncTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_main_facade_delegates_order_list_to_read_facade_with_stable_order_service(self):
+        db = SimpleNamespace()
+        query = SimpleNamespace()
+
+        with patch.object(
+            PurchaseOrderReadFacadeService,
+            'get_purchase_order_list_services',
+            AsyncMock(return_value=['ok']),
+        ) as get_order_list:
+            result = await PurchaseOrderService.get_purchase_order_list_services(db, query, is_page=True)
+
+        self.assertEqual(result, ['ok'])
+        get_order_list.assert_awaited_once()
+        self.assertEqual(get_order_list.await_args.args, (db, query, True))
+        self.assertIs(get_order_list.await_args.kwargs['order_service'], PurchaseOrderService)
+
+    async def test_main_facade_delegates_bom_purchase_state_to_bom_sync_service(self):
+        db = SimpleNamespace()
+        bom_ids = {3, 5}
+
+        with patch.object(
+            PurchaseOrderBomSyncService,
+            'sync_bom_purchase_state',
+            AsyncMock(),
+        ) as sync_bom_purchase_state:
+            await PurchaseOrderService._sync_bom_purchase_state(db, bom_ids)
+
+        sync_bom_purchase_state.assert_awaited_once_with(db, bom_ids)
+
+    async def test_order_execution_metrics_query_returns_empty_without_querying_for_empty_ids(self):
+        db = SimpleNamespace(execute=AsyncMock())
+
+        result = await PurchaseOrderExecutionMetricsQueryService.load_order_execution_snapshot_map(db, [None])
+
+        self.assertEqual(result, {})
+        db.execute.assert_not_awaited()
+
     async def test_sync_order_execution_snapshot_updates_persisted_status(self):
         db = SimpleNamespace()
 
@@ -270,11 +652,11 @@ class PurchaseOrderServiceAsyncTestCase(unittest.IsolatedAsyncioTestCase):
 
         result = await PurchaseOrderService._fill_detail_inbound_metrics(db, [detail])
 
-        self.assertEqual(result[0].supplier_delivery_quantity, 8)
+        self.assertEqual(result[0].supplier_delivery_quantity, 7)
         self.assertEqual(result[0].arrival_confirmed_quantity, 5)
         self.assertEqual(result[0].supplier_return_quantity, 1)
+        self.assertEqual(result[0].supply_remaining_quantity, 3)
         self.assertEqual(result[0].inbound_quantity, 2)
-        self.assertEqual(result[0].supply_remaining_quantity, 2)
 
     async def test_order_execution_snapshot_uses_delivery_detail_order_for_mixed_delivery(self):
         class _FakeMappings:

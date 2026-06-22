@@ -1,6 +1,8 @@
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
+from module_admin.entity.vo.workflow_vo import ApproverOverrideModel
+
 
 class DesignUploadParseResultModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
@@ -45,6 +47,7 @@ class DesignUploadConfirmImportRequestModel(BaseModel):
     expected_date: str | None = Field(default=None, description="Designer confirmed expected date")
     import_mode: str = Field(default="new_request", description="Import mode")
     has_existing_purchase_context: bool = Field(default=False, description="Whether purchase context already exists")
+    approver_overrides: list[ApproverOverrideModel] = Field(default_factory=list, description="Submitter selected approvers")
     preview_rows: list[dict] = Field(default_factory=list, description="Preview rows")
 
 

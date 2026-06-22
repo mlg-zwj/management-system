@@ -14,10 +14,14 @@ from module_admin.service.material_service import MaterialService
 from module_admin.service.purchase_request_detail_service import PurchaseRequestDetailService
 from module_admin.service.purchase_request_service import PurchaseRequestService
 from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
+from module_admin.service.workflow_service import WorkflowService
+from module_admin.entity.vo.workflow_vo import StartProcessModel
 
 
 class DesignUploadImportService:
     REPAIR_AND_OTHER_ORDER_TYPE = "repair_other"
+    DESIGN_NEW_MODEL_PROCESS_CODE = "design_new_model_approval"
+    DESIGN_MODIFY_MODEL_PROCESS_CODE = "design_modify_model_approval"
     LEGACY_REPAIR_AND_OTHER_TYPES = {
         "customer_change",
         "process_abnormal",
@@ -69,7 +73,7 @@ class DesignUploadImportService:
     async def _load_session(cls, db: AsyncSession, session_id: int) -> DesignUploadSession:
         session = await db.get(DesignUploadSession, session_id)
         if not session:
-            raise ServiceException("Design upload session not found.")
+            raise ServiceException(message="Design upload session not found.")
         return session
 
     @classmethod
@@ -146,10 +150,10 @@ class DesignUploadImportService:
                 missing.append(material_mark)
         if invalid_specs:
             raise ServiceException(
-                f"规格格式异常：{'; '.join(invalid_specs)}，请检查长宽厚标识，例如 100L*50W*10T"
+                message=f"规格格式异常：{'; '.join(invalid_specs)}，请检查长宽厚标识，例如 100L*50W*10T"
             )
         if missing:
-            raise ServiceException(f"未维护密度材质：{', '.join(missing)}，请先在设计管理 > 材质密度维护后再下单")
+            raise ServiceException(message=f"未维护密度材质：{', '.join(missing)}，请先在设计管理 > 材质密度维护后再下单")
 
     @classmethod
     def _build_expected_date(cls, preview_rows: list[dict]) -> datetime:
@@ -167,7 +171,7 @@ class DesignUploadImportService:
                     return datetime.strptime(normalized, fmt)
                 except ValueError:
                     continue
-            raise ServiceException("交期格式异常，请使用 YYYY-MM-DD")
+            raise ServiceException(message="交期格式异常，请使用 YYYY-MM-DD")
         return cls._build_expected_date(preview_rows)
 
     @classmethod
@@ -178,6 +182,13 @@ class DesignUploadImportService:
         if normalized in cls.LEGACY_REPAIR_AND_OTHER_TYPES:
             return cls.REPAIR_AND_OTHER_ORDER_TYPE
         return cls.REPAIR_AND_OTHER_ORDER_TYPE
+
+    @classmethod
+    def _resolve_design_approval_process_code(cls, value: str | None) -> str:
+        normalized = str(value or "new_model").strip()
+        if normalized == "new_model":
+            return cls.DESIGN_NEW_MODEL_PROCESS_CODE
+        return cls.DESIGN_MODIFY_MODEL_PROCESS_CODE
 
     @classmethod
     async def confirm_import_services(
@@ -195,17 +206,18 @@ class DesignUploadImportService:
         expected_date: str | datetime | None = None,
         import_mode: str = "new_request",
         has_existing_purchase_context: bool = False,
+        approver_overrides: list | None = None,
     ) -> dict:
         session = await cls._load_session(db, session_id)
         if import_mode == "change_submit":
-            raise ServiceException("Use /design/upload/change-submit for change-submit imports.")
+            raise ServiceException(message="Use /design/upload/change-submit for change-submit imports.")
         if import_mode not in {"new_request", "append_request"}:
-            raise ServiceException(f"Unsupported design upload import mode: {import_mode}")
+            raise ServiceException(message=f"Unsupported design upload import mode: {import_mode}")
         del has_existing_purchase_context
 
         duplicate_context = await cls._get_duplicate_upload_context(db, sheet_type, mold_code, preview_rows)
         if duplicate_context.get("isDuplicate"):
-            raise ServiceException(f"duplicate upload: {duplicate_context.get('requestNo')}")
+            raise ServiceException(message=f"duplicate upload: {duplicate_context.get('requestNo')}")
         preview_rows = await cls._prepare_preview_rows_for_import(db, sheet_type, preview_rows)
         cls._validate_required_density(sheet_type, preview_rows)
 
@@ -214,6 +226,8 @@ class DesignUploadImportService:
         resolved_expected_date = cls._resolve_expected_date(preview_rows, expected_date)
         raw_design_order_type = str(design_order_type or "new_model").strip()
         normalized_design_order_type = cls._normalize_design_order_type(raw_design_order_type)
+        process_code = cls._resolve_design_approval_process_code(raw_design_order_type)
+        process_name = "设计新模审批" if process_code == cls.DESIGN_NEW_MODEL_PROCESS_CODE else "设计修改模审批"
         normalized_design_order_sub_type = str(design_order_sub_type or "").strip() or None
         is_legacy_process_abnormal = raw_design_order_type == "process_abnormal"
         design_pending_snapshot = UnifiedProcurementFlowService._build_snapshot({"upload_import"}, "approval_confirm")
@@ -244,10 +258,32 @@ class DesignUploadImportService:
         await db.flush()
         request_id = int(purchase_request.id or 0)
         await cls.create_request_details(db, request_id, request_no, mold_code, sheet_type, preview_rows, user_id)
+        workflow_instance = await WorkflowService.start_process_services(
+            db,
+            StartProcessModel(
+                process_code=process_code,
+                business_type="design_order",
+                business_id=request_id,
+                business_no=request_no,
+                title=f"{mold_code or 'UNKNOWN-MOLD'} {process_name}",
+                approver_overrides=approver_overrides or [],
+                payload={"submitLabel": "设计上传提交"},
+            ),
+            user_id,
+            user_name,
+        )
+        purchase_request.workflow_instance_id = workflow_instance.id
         session.status = "imported"
         session.mold_code = mold_code
         await db.commit()
-        return {"requestId": request_id, "requestNo": request_no, "createdMode": import_mode, "message": "Import succeeded"}
+        return {
+            "requestId": request_id,
+            "requestNo": request_no,
+            "createdMode": import_mode,
+            "processName": process_name,
+            "currentNodeName": workflow_instance.current_node_name,
+            "message": f"已提交{process_name}",
+        }
 
     @classmethod
     async def create_request_details(

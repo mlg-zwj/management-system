@@ -133,6 +133,7 @@ async def confirm_design_upload_import(
         body.expected_date,
         body.import_mode,
         body.has_existing_purchase_context,
+        body.approver_overrides,
     )
     logger.info("设计上传确认导入成功")
     return ResponseUtil.success(data=result)

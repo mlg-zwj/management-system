@@ -1,0 +1,124 @@
+import { AlertTriangle, ClipboardList, Eye, Send } from "lucide-react";
+import type { BuyerQuoteNotification } from "@/lib/api";
+import type { PurchaseWorkbenchSupplierTask } from "./types";
+import {
+  supplierProgressHeaderSummary,
+  supplierProgressRowView,
+} from "./supplierProgressDisplayModel";
+
+export function PurchaseWorkbenchSupplierProgressList({
+  busy = false,
+  supplierTasks,
+  title = "供应商询价状态",
+  onOpenQuote,
+  onFollowup,
+  onReportException,
+}: {
+  busy?: boolean;
+  supplierTasks: PurchaseWorkbenchSupplierTask[];
+  title?: string;
+  onOpenQuote: (notification: BuyerQuoteNotification) => void;
+  onFollowup?: (task: PurchaseWorkbenchSupplierTask) => void;
+  onReportException?: (task: PurchaseWorkbenchSupplierTask) => void;
+}) {
+  if (supplierTasks.length === 0) {
+    return null;
+  }
+  const headerSummary = supplierProgressHeaderSummary({ supplierTasks, title });
+  return (
+    <section className="purchase-workbench-supplier-progress">
+      <div className="purchase-workbench-supplier-progress-toggle" data-static="true">
+        <ClipboardList size={16} />
+        <strong>{title}</strong>
+        <span>{headerSummary}</span>
+      </div>
+      <div className="purchase-workbench-supplier-list">
+        {supplierTasks.map((task) => (
+          <PurchaseWorkbenchSupplierProgressRow
+            busy={busy}
+            key={task.id}
+            task={task}
+            onFollowup={onFollowup}
+            onOpenQuote={onOpenQuote}
+            onReportException={onReportException}
+          />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function PurchaseWorkbenchSupplierProgressRow({
+  busy,
+  task,
+  onOpenQuote,
+  onFollowup,
+  onReportException,
+}: {
+  busy: boolean;
+  task: PurchaseWorkbenchSupplierTask;
+  onOpenQuote: (notification: BuyerQuoteNotification) => void;
+  onFollowup?: (task: PurchaseWorkbenchSupplierTask) => void;
+  onReportException?: (task: PurchaseWorkbenchSupplierTask) => void;
+}) {
+  const row = supplierProgressRowView({
+    canFollowup: Boolean(onFollowup),
+    canReportException: Boolean(onReportException),
+    task,
+  });
+  const acceptedAction = row.action.kind === "accepted" ? row.action : null;
+  const quoteNotification = row.action.kind === "quote" ? row.action.notification : null;
+  return (
+    <div className="purchase-workbench-supplier-row">
+      <div>
+        <strong>{task.supplierName}</strong>
+        <span>{row.supplierMeta}</span>
+      </div>
+      <div>
+        <strong>{task.statusLabel}</strong>
+        <span>{row.replyLabel}</span>
+      </div>
+      <div>
+        <strong>{row.priceLabel}</strong>
+        <span>{row.deliveryLabel}</span>
+      </div>
+      {acceptedAction ? (
+        <div className="purchase-workbench-supplier-actions">
+          {acceptedAction.canFollowup && onFollowup ? (
+            <button
+              className="workflow-secondary-button compact"
+              disabled={busy}
+              type="button"
+              onClick={() => onFollowup(task)}
+            >
+              <Send size={14} />
+              <span>跟单</span>
+            </button>
+          ) : null}
+          {acceptedAction.canReportException && onReportException ? (
+            <button
+              className="workflow-secondary-button compact danger"
+              disabled={busy}
+              type="button"
+              onClick={() => onReportException(task)}
+            >
+              <AlertTriangle size={14} />
+              <span>异常上报</span>
+            </button>
+          ) : null}
+        </div>
+      ) : quoteNotification ? (
+        <button
+          className="workflow-secondary-button compact"
+          type="button"
+          onClick={() => onOpenQuote(quoteNotification)}
+        >
+          <Eye size={14} />
+          <span>查看明细</span>
+        </button>
+      ) : (
+        <span className="purchase-workbench-supplier-placeholder">-</span>
+      )}
+    </div>
+  );
+}

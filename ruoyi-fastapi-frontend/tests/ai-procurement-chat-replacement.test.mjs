@@ -81,6 +81,13 @@ assert.match(procurementConversationPage, /\/production\/outsourceOrder\/index/)
 assert.match(procurementConversationPage, /\/production\/outsourceBatch\/index/);
 assert.match(procurementConversationPage, /appendRoleResidentQuery/);
 assert.match(procurementConversationPage, /navigateFromAgentAction/);
+const agentUrlBlock = procurementConversationPage
+  .split("const agentUrl = computed(() => {", 2)[1]
+  .split("});", 1)[0];
+assert.match(agentUrlBlock, /url\.searchParams\.set\("embedded",\s*"erp"\)/);
+assert.doesNotMatch(agentUrlBlock, /url\.searchParams\.set\("erpToken"/);
+assert.match(procurementConversationPage, /type:\s*"agent\.erpContext"/);
+assert.match(procurementConversationPage, /sanitizeRouteQuery\(route\.query\)/);
 assert.doesNotMatch(procurementConversationPage, /production_leader/);
 assert.doesNotMatch(procurementConversationPage, /project_user/);
 assert.doesNotMatch(procurementConversationPage, /general_manager/);

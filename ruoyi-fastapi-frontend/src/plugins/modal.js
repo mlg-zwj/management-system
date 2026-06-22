@@ -1,6 +1,13 @@
 import { ElMessage, ElMessageBox, ElNotification, ElLoading } from 'element-plus'
 
 let loadingInstance;
+const notifyOptions = (content) => (typeof content === 'string' ? { message: content } : { ...(content || {}) });
+const notifyBottomRight = (content, type = 'info') => ElNotification({
+  ...notifyOptions(content),
+  type,
+  position: 'bottom-right',
+  customClass: [notifyOptions(content).customClass, 'erp-soft-notification'].filter(Boolean).join(' ')
+});
 
 export default {
   // 消息提示
@@ -37,19 +44,19 @@ export default {
   },
   // 通知提示
   notify(content) {
-    ElNotification.info(content)
+    notifyBottomRight(content, 'info')
   },
   // 错误通知
   notifyError(content) {
-    ElNotification.error(content);
+    notifyBottomRight(content, 'error');
   },
   // 成功通知
   notifySuccess(content) {
-    ElNotification.success(content)
+    notifyBottomRight(content, 'success')
   },
   // 警告通知
   notifyWarning(content) {
-    ElNotification.warning(content)
+    notifyBottomRight(content, 'warning')
   },
   // 确认窗体
   confirm(content) {

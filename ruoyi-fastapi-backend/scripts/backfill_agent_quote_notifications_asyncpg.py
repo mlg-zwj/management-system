@@ -35,7 +35,7 @@ async def _target_user_ids(conn, inquiry_created_by: int) -> list[int]:
         FROM sys_user u
         JOIN sys_user_role ur ON u.user_id = ur.user_id
         JOIN sys_role r ON ur.role_id = r.role_id
-        WHERE r.role_key IN ('outsource_manager', 'outsource_supervisor', 'production_outsource_manager')
+        WHERE r.role_key = 'outsource_manager'
           AND u.status = '0'
           AND u.del_flag = '0'
         """
@@ -47,7 +47,7 @@ async def _target_user_ids(conn, inquiry_created_by: int) -> list[int]:
 
 
 async def main() -> None:
-    conn = await asyncpg.connect("postgresql://postgres:123@192.168.3.178:5432/postgres")
+    conn = await asyncpg.connect("postgresql://postgres:123@192.168.3.5:15432/postgres")
     try:
         existing_quote_ids = {
             int(row["quotationid"])

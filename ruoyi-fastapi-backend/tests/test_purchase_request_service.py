@@ -36,6 +36,10 @@ class _MessageCenterService:
     async def create_business_trace(*args, **kwargs):
         return None
 
+    @staticmethod
+    async def create_targeted_business_notice(*args, **kwargs):
+        return None
+
 
 message_center_service_stub.MessageCenterService = _MessageCenterService
 sys.modules['module_admin.service.message_center_service'] = message_center_service_stub
@@ -57,6 +61,10 @@ class _PurchaseRequestDetailService:
         return None
 
     @staticmethod
+    async def sync_tracking_for_request_details(*args, **kwargs):
+        return None
+
+    @staticmethod
     def _normalize_material_category(value):
         return value
 
@@ -69,10 +77,82 @@ purchase_request_detail_service_stub.PurchaseRequestDetailService = _PurchaseReq
 sys.modules['module_admin.service.purchase_request_detail_service'] = purchase_request_detail_service_stub
 
 from module_admin.entity.vo.purchase_request_vo import DeletePurchaseRequestModel
+from module_admin.service.purchase_request_execution_snapshot_service import PurchaseRequestExecutionSnapshotService
+from module_admin.service.purchase_request_read_model_service import PurchaseRequestReadModelService
 from module_admin.service.purchase_request_service import PurchaseRequestService
 
 
 class PurchaseRequestServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_purchase_request_read_side_is_owned_by_split_services(self):
+        service_source = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_request_service.py'
+        ).read_text(encoding='utf-8')
+        snapshot_source = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_request_execution_snapshot_service.py'
+        ).read_text(encoding='utf-8')
+        read_model_source = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_request_read_model_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'class PurchaseRequestExecutionSnapshotService:',
+            'def load_request_execution_snapshot_map',
+            'func.count(PurchaseRequestSplitGroup.id)',
+            'PurchaseSupplierDelivery.arrival_status.in_',
+            'PurchaseOrderDetail.inbound_quantity',
+        ]:
+            self.assertIn(marker, snapshot_source)
+            self.assertNotIn(marker, service_source)
+
+        for marker in [
+            'class PurchaseRequestReadModelService:',
+            'def build_request_summary',
+            'def build_request_progress_fields',
+            'def enrich_purchase_request_rows',
+            'DesignOrderService._build_stage_progress_payload',
+            'PurchaseRequestDetailDao.get_purchase_request_detail_list_by_request_ids',
+        ]:
+            self.assertIn(marker, read_model_source)
+            self.assertNotIn(marker, service_source)
+
+        for marker in [
+            'PurchaseRequestExecutionSnapshotService.load_request_execution_snapshot_map',
+            'PurchaseRequestReadModelService.get_purchase_request_list_services',
+            'PurchaseRequestReadModelService.enrich_purchase_request_rows',
+        ]:
+            self.assertIn(marker, service_source)
+
+    async def test_purchase_request_facade_delegates_read_model_services(self):
+        query_object = SimpleNamespace(keyword='PR202606')
+        with patch.object(
+            PurchaseRequestReadModelService,
+            'get_purchase_request_list_services',
+            AsyncMock(return_value=['row']),
+        ) as read_list:
+            result = await PurchaseRequestService.get_purchase_request_list_services(
+                SimpleNamespace(),
+                query_object,
+                is_page=True,
+            )
+
+        self.assertEqual(result, ['row'])
+        read_list.assert_awaited_once()
+        self.assertIs(read_list.await_args.args[1], query_object)
+        self.assertTrue(read_list.await_args.args[2])
+        self.assertIs(read_list.await_args.kwargs['snapshot_service'], PurchaseRequestService)
+
+    async def test_purchase_request_facade_delegates_execution_snapshot_service(self):
+        with patch.object(
+            PurchaseRequestExecutionSnapshotService,
+            'load_request_execution_snapshot_map',
+            AsyncMock(return_value={18: {'purchase_order_count': 1}}),
+        ) as load_snapshot:
+            result = await PurchaseRequestService._load_request_execution_snapshot_map(SimpleNamespace(), [18])
+
+        self.assertEqual(result, {18: {'purchase_order_count': 1}})
+        load_snapshot.assert_awaited_once()
+        self.assertEqual(load_snapshot.await_args.args[1], [18])
+
     async def test_add_purchase_request_starts_workflow_and_sets_pending_approval_fields(self):
         db = SimpleNamespace(commit=AsyncMock())
         purchase_request = SimpleNamespace(
@@ -299,6 +379,10 @@ class PurchaseRequestServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(),
             ) as release_scrap,
             patch(
+                'module_admin.service.purchase_request_service.WorkflowService.cancel_business_processes_services',
+                AsyncMock(),
+            ) as cancel_workflows,
+            patch(
                 'module_admin.service.purchase_request_service.PurchaseRequestDetailService.cleanup_stage4_artifacts_for_details',
                 AsyncMock(),
             ),
@@ -325,6 +409,7 @@ class PurchaseRequestServiceTestCase(unittest.IsolatedAsyncioTestCase):
             )
 
         release_scrap.assert_awaited_once_with(db, [501])
+        cancel_workflows.assert_awaited_once_with(db, 'purchase_request', [48])
         delete_groups.assert_awaited_once_with(db, [48])
         db.commit.assert_awaited_once()
 

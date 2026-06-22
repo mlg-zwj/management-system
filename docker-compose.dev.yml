@@ -1,0 +1,38 @@
+name: ${COMPOSE_PROJECT_NAME:-erpsystem-dev}
+
+services:
+  postgres:
+    image: ${ERP_DEV_POSTGRES_IMAGE:-postgres:16}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${ERP_DEV_POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${ERP_DEV_POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${ERP_DEV_POSTGRES_DB:-postgres}
+    ports:
+      - "${ERP_DEV_POSTGRES_PORT:-15432}:5432"
+    volumes:
+      - erpsystem-postgres-data:/var/lib/postgresql/data
+      - ./scripts/docker/postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${ERP_DEV_POSTGRES_USER:-postgres} -d ${ERP_DEV_POSTGRES_DB:-postgres}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: ${ERP_DEV_REDIS_IMAGE:-redis:7}
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${ERP_DEV_REDIS_PORT:-16379}:6379"
+    volumes:
+      - erpsystem-redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  erpsystem-postgres-data:
+  erpsystem-redis-data:

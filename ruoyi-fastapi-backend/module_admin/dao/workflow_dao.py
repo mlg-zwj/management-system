@@ -3,12 +3,12 @@ from sqlalchemy import select, and_, or_, exists
 from sqlalchemy.ext.asyncio import AsyncSession
 from module_admin.entity.do.purchase_request_do import PurchaseRequest
 from module_admin.entity.do.workflow_do import (
-    ProcessDefinition, NodeDefinition, ProcessInstance, ApprovalRecord, TodoTask
+    ProcessDefinition, NodeDefinition, ProcessInstance, ApprovalRecord, TodoTask, InstanceNode, CcTask
 )
 from module_admin.entity.vo.workflow_vo import (
-    ProcessDefinitionModel, ProcessDefinitionPageQueryModel,
-    NodeDefinitionModel, ProcessInstanceModel, ProcessInstancePageQueryModel,
-    ApprovalRecordModel, TodoTaskModel, TodoTaskPageQueryModel, StartProcessModel, ApproveModel
+    ProcessDefinitionPageQueryModel,
+    ProcessInstancePageQueryModel,
+    TodoTaskPageQueryModel, CcTaskPageQueryModel
 )
 from utils.page_util import PageUtil
 from datetime import datetime
@@ -246,6 +246,26 @@ class WorkflowDao:
             task.updated_at = datetime.now()
 
     @staticmethod
+    async def cancel_todo_tasks_by_instance_node(
+        db: AsyncSession,
+        instance_id: int,
+        node_id: int,
+    ):
+        tasks = (await db.execute(
+            select(TodoTask).where(
+                and_(
+                    TodoTask.instance_id == instance_id,
+                    TodoTask.node_id == node_id,
+                    TodoTask.status == 'pending',
+                    TodoTask.is_deleted == 0,
+                )
+            )
+        )).scalars().all()
+        for task in tasks:
+            task.status = 'cancelled'
+            task.updated_at = datetime.now()
+
+    @staticmethod
     async def cancel_pending_processes_by_business(
         db: AsyncSession,
         business_type: str,
@@ -285,3 +305,86 @@ class WorkflowDao:
         for task in tasks:
             task.status = 'cancelled'
             task.updated_at = now
+
+    @staticmethod
+    async def add_instance_node(db: AsyncSession, node: InstanceNode) -> InstanceNode:
+        db.add(node)
+        await db.flush()
+        return node
+
+    @staticmethod
+    async def get_instance_nodes_by_instance_id(db: AsyncSession, instance_id: int) -> list[InstanceNode]:
+        result = await db.execute(
+            select(InstanceNode).where(
+                and_(InstanceNode.instance_id == instance_id, InstanceNode.is_deleted == 0)
+            ).order_by(InstanceNode.node_order)
+        )
+        return list(result.scalars().all())
+
+    @staticmethod
+    async def get_instance_node_by_node_id(
+        db: AsyncSession,
+        instance_id: int,
+        node_id: int,
+    ) -> Optional[InstanceNode]:
+        result = await db.execute(
+            select(InstanceNode).where(
+                and_(
+                    InstanceNode.instance_id == instance_id,
+                    InstanceNode.node_id == node_id,
+                    InstanceNode.is_deleted == 0,
+                )
+            )
+        )
+        return result.scalar_one_or_none()
+
+    @staticmethod
+    async def update_instance_node(db: AsyncSession, node: InstanceNode) -> InstanceNode:
+        node.updated_at = datetime.now()
+        await db.flush()
+        return node
+
+    @staticmethod
+    async def add_cc_task(db: AsyncSession, task: CcTask) -> CcTask:
+        db.add(task)
+        await db.flush()
+        return task
+
+    @staticmethod
+    async def get_cc_tasks_by_instance_id(db: AsyncSession, instance_id: int) -> list[CcTask]:
+        result = await db.execute(
+            select(CcTask).where(
+                and_(CcTask.instance_id == instance_id, CcTask.is_deleted == 0)
+            ).order_by(CcTask.created_at.desc())
+        )
+        return list(result.scalars().all())
+
+    @staticmethod
+    async def get_cc_task_list(db: AsyncSession, query: CcTaskPageQueryModel):
+        conditions = [CcTask.is_deleted == 0]
+        if query.cc_user_id:
+            conditions.append(CcTask.cc_user_id == query.cc_user_id)
+        if query.status:
+            conditions.append(CcTask.status == query.status)
+        if query.business_type:
+            conditions.append(CcTask.business_type == query.business_type)
+        stmt = select(CcTask).where(and_(*conditions)).order_by(CcTask.created_at.desc())
+        return await PageUtil.paginate(db, stmt, query.page_num, query.page_size, is_page=True)
+
+    @staticmethod
+    async def get_pending_todo_tasks_by_instance_node(
+        db: AsyncSession,
+        instance_id: int,
+        node_id: int,
+    ) -> list[TodoTask]:
+        result = await db.execute(
+            select(TodoTask).where(
+                and_(
+                    TodoTask.instance_id == instance_id,
+                    TodoTask.node_id == node_id,
+                    TodoTask.status == 'pending',
+                    TodoTask.is_deleted == 0,
+                )
+            )
+        )
+        return list(result.scalars().all())

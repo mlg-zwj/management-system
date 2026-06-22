@@ -36,9 +36,6 @@ DESIGN_ORDER_APPROVE_PERMISSIONS = {"*:*:*", "design:order:approve", "design:ord
 DESIGN_ORDER_APPROVE_ROLE_KEYS = {
     "admin",
     "design_manager",
-    "design_supervisor",
-    "design_director",
-    "entrust_design_manager",
 }
 
 
@@ -48,11 +45,25 @@ def _is_design_manager_user(current_user: CurrentUserModel) -> bool:
         return True
     for role in list(getattr(current_user.user, "role", []) or []):
         role_key = str(getattr(role, "role_key", "") or "").strip()
-        role_name = str(getattr(role, "role_name", "") or "").strip()
-        if role_key in DESIGN_ORDER_APPROVE_ROLE_KEYS or "设计主管" in role_name:
+        if role_key in DESIGN_ORDER_APPROVE_ROLE_KEYS:
             return True
-    nick_name = str(getattr(current_user.user, "nick_name", "") or "").strip()
-    return "设计主管" in nick_name
+    return False
+
+
+def _is_design_order_admin_override(current_user: CurrentUserModel) -> bool:
+    if not current_user:
+        return False
+    permissions = set(current_user.permissions or [])
+    if "*:*:*" in permissions:
+        return True
+    roles = set(current_user.roles or [])
+    if "admin" in roles:
+        return True
+    for role in list(getattr(current_user.user, "role", []) or []):
+        role_key = str(getattr(role, "role_key", "") or "").strip()
+        if role_key == "admin":
+            return True
+    return False
 
 
 def _ensure_design_order_approve_auth(current_user: CurrentUserModel) -> None:
@@ -72,8 +83,15 @@ async def get_design_order_list(
     request: Request,
     query_object: Annotated[DesignOrderPageQueryModel, Query()],
     query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
 ) -> Response:
-    result = await DesignOrderService.get_design_order_list_services(query_db, query_object, is_page=True)
+    result = await DesignOrderService.get_design_order_list_services(
+        query_db,
+        query_object,
+        is_page=True,
+        user_id=current_user.user.user_id if current_user and current_user.user else None,
+        is_admin=_is_design_order_admin_override(current_user),
+    )
     logger.info("获取设计订单列表成功")
     return ResponseUtil.success(model_content=result)
 
@@ -88,8 +106,14 @@ async def get_design_order_detail(
     request: Request,
     request_id: int,
     query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
 ) -> Response:
-    result = await DesignOrderService.get_design_order_detail_services(query_db, request_id)
+    result = await DesignOrderService.get_design_order_detail_services(
+        query_db,
+        request_id,
+        user_id=current_user.user.user_id if current_user and current_user.user else None,
+        is_admin=_is_design_order_admin_override(current_user),
+    )
     logger.info("获取设计订单详情成功")
     return ResponseUtil.success(data=result)
 
@@ -133,9 +157,11 @@ async def approve_design_order(
         query_db,
         request_id,
         current_user.user.user_id if current_user and current_user.user else None,
+        current_user.user.user_name if current_user and current_user.user else None,
+        is_admin=_is_design_order_admin_override(current_user),
     )
-    logger.info("设计订单转采购审批成功")
-    return ResponseUtil.success(data=result, msg="已转采购审批")
+    logger.info("设计订单审批通过成功")
+    return ResponseUtil.success(data=result, msg="设计审批已通过")
 
 
 @design_order_controller.post(

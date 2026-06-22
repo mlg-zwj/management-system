@@ -1,11 +1,11 @@
 param(
-    [string]$ComposeProject = "agent"
+    [string]$ComposeProject = "erpsystem-dev"
 )
 
 $ErrorActionPreference = "Stop"
 
 $Root = Split-Path -Parent $PSScriptRoot
-$ComposeFile = Join-Path $Root "ruoyi-fastapi-backend\agent\docker-compose.yml"
+$ComposeFile = Join-Path $Root "docker-compose.dev.yml"
 
 function Invoke-Checked {
     param(
@@ -92,7 +92,7 @@ $composeArgs = @(
 
 Invoke-Checked `
     -FilePath "docker" `
-    -ArgumentList ($composeArgs + @("exec", "-T", "db", "sh", "-lc", 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"')) `
+    -ArgumentList ($composeArgs + @("exec", "-T", "postgres", "psql", "-v", "ON_ERROR_STOP=1", "-U", "agent", "-d", "agent")) `
     -InputText $sql
 
 Write-Host ""
@@ -100,7 +100,7 @@ Write-Host "Clearing Redis cached Agent session snapshots..."
 $redisLua = "local c=0 local cursor='0' repeat local r=redis.call('SCAN',cursor,'MATCH',ARGV[1],'COUNT',1000) cursor=r[1] for _,k in ipairs(r[2]) do redis.call('DEL',k) c=c+1 end until cursor=='0' return c"
 Invoke-Checked `
     -FilePath "docker" `
-    -ArgumentList ($composeArgs + @("exec", "-T", "redis", "redis-cli", "--raw", "EVAL", $redisLua, "0", "agent:session:*"))
+    -ArgumentList ($composeArgs + @("exec", "-T", "redis", "redis-cli", "-n", "0", "--raw", "EVAL", $redisLua, "0", "agent:session:*"))
 
 Write-Host ""
 Write-Host "Done. Please refresh the Agent page after cleanup."

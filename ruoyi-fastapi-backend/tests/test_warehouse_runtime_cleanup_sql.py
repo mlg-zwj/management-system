@@ -10,16 +10,29 @@ sys.argv = [sys.argv[0]]
 
 
 class WarehouseRuntimeCleanupSqlTestCase(unittest.TestCase):
+    def _read_cleanup_sql(self) -> str:
+        return (BACKEND_ROOT / 'sql' / '仓库清数据.sql').read_text(encoding='utf-8')
+
+    def assertAppearsBefore(self, content: str, before: str, after: str):
+        self.assertLess(
+            content.index(before),
+            content.index(after),
+            msg=f'{before!r} should appear before {after!r}',
+        )
+
     def test_cleanup_sql_covers_warehouse_runtime_tables(self):
-        sql_path = BACKEND_ROOT / 'sql' / '2026-05-28_warehouse_runtime_cleanup.sql'
-        content = sql_path.read_text(encoding='utf-8')
+        content = self._read_cleanup_sql()
 
         self.assertIn('BEGIN;', content)
         self.assertIn('COMMIT;', content)
         self.assertIn("SELECT 'inbound_allocation' AS table_name", content)
         self.assertIn('DELETE FROM public.work_order_material_action', content)
+        self.assertIn('DELETE FROM public.material_stock_flow', content)
         self.assertIn('DELETE FROM public.material_outbound_detail', content)
         self.assertIn('DELETE FROM public.material_outbound', content)
+        self.assertIn('DELETE FROM public.part_inventory_flow', content)
+        self.assertIn('DELETE FROM public.part_inventory_outbound_item', content)
+        self.assertIn('DELETE FROM public.part_inventory_outbound', content)
         self.assertIn('DELETE FROM public.part_inventory', content)
         self.assertIn('DELETE FROM public.work_order_material_reservation', content)
         self.assertIn('DELETE FROM public.inbound_allocation', content)
@@ -33,9 +46,44 @@ class WarehouseRuntimeCleanupSqlTestCase(unittest.TestCase):
         self.assertIn('DELETE FROM public.material_requirement', content)
         self.assertIn('DELETE FROM public.material', content)
 
+    def test_cleanup_sql_previews_new_inventory_runtime_tables(self):
+        content = self._read_cleanup_sql()
+
+        self.assertIn("SELECT 'material_stock_flow', COUNT(*)", content)
+        self.assertIn("SELECT 'part_inventory_flow', COUNT(*)", content)
+        self.assertIn("SELECT 'part_inventory_outbound', COUNT(*)", content)
+        self.assertIn("SELECT 'part_inventory_outbound_item', COUNT(*)", content)
+
+    def test_cleanup_sql_deletes_runtime_children_before_heads(self):
+        content = self._read_cleanup_sql()
+
+        self.assertAppearsBefore(
+            content,
+            'DELETE FROM public.part_inventory_flow',
+            'DELETE FROM public.part_inventory\n',
+        )
+        self.assertAppearsBefore(
+            content,
+            'DELETE FROM public.part_inventory_outbound_item',
+            'DELETE FROM public.part_inventory_outbound\n',
+        )
+
+    def test_cleanup_sql_preserves_idle_inventory_test_library(self):
+        content = self._read_cleanup_sql()
+
+        self.assertNotIn('tmp_scrap_inventory_ids', content)
+        self.assertNotIn('tmp_scrap_inventory_flow_ids', content)
+        self.assertIsNone(
+            re.search(r'DELETE\s+FROM\s+public\.scrap_inventory\b', content),
+            msg='闲置库主表用于测试样例，仓库全清不能删除。',
+        )
+        self.assertIsNone(
+            re.search(r'DELETE\s+FROM\s+public\.scrap_inventory_flow\b', content),
+            msg='闲置库流水用于测试样例，仓库全清不能删除。',
+        )
+
     def test_cleanup_sql_preserves_master_and_upstream_tables(self):
-        sql_path = BACKEND_ROOT / 'sql' / '2026-05-28_warehouse_runtime_cleanup.sql'
-        content = sql_path.read_text(encoding='utf-8')
+        content = self._read_cleanup_sql()
 
         protected_tables = [
             'warehouse',
@@ -54,8 +102,7 @@ class WarehouseRuntimeCleanupSqlTestCase(unittest.TestCase):
             )
 
     def test_cleanup_sql_includes_inbound_workflow_and_notice_cleanup(self):
-        sql_path = BACKEND_ROOT / 'sql' / '2026-05-28_warehouse_runtime_cleanup.sql'
-        content = sql_path.read_text(encoding='utf-8')
+        content = self._read_cleanup_sql()
 
         self.assertIn("business_type = 'material_inbound'", content)
         self.assertIn('DELETE FROM public.sys_notice_read', content)

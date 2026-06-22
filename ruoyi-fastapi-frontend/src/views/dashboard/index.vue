@@ -528,11 +528,11 @@ const canViewSupplierPurchaseOrder = computed(() => hasPermission('supplier:purc
 const canViewSupplierDelivery = computed(() => hasPermission('supplier:delivery:list'))
 const canViewSupplierDeliveryException = computed(() => hasPermission('supplier:delivery:list'))
 const isAdminRole = computed(() => permissionSet.value.has('*:*:*') || hasIdentityKeyword(['admin', 'super', '超级管理员', '系统管理员']))
-const hasPurchaseResponsibility = computed(() => hasIdentityKeyword(['purchase', 'purchaser', 'procurement', 'buyer', '采购']))
-const hasProductionResponsibility = computed(() => hasIdentityKeyword(['production', 'planner', 'scheduling', 'schedule', '生产', '排产']))
+const hasPurchaseResponsibility = computed(() => hasIdentityKeyword(['purchase', '采购']))
+const hasProductionResponsibility = computed(() => hasIdentityKeyword(['production', 'scheduling', '生产', '排产']))
 const hasSalesResponsibility = computed(() => hasIdentityKeyword(['sales', 'sale', 'customer', '销售']))
 const hasQualityResponsibility = computed(() => hasIdentityKeyword(['quality', 'qc', '质检', '质量']))
-const hasDesignResponsibility = computed(() => hasIdentityKeyword(['design', 'designer', '设计']))
+const hasDesignResponsibility = computed(() => hasIdentityKeyword(['design', '设计']))
 const hasDesignManagerResponsibility = computed(() => (
   hasPermission('design:order:approve') ||
   hasPermission('design:order:edit') ||
@@ -551,7 +551,7 @@ const hasEquipmentResponsibility = computed(() => hasIdentityKeyword(['equipment
 const hasOutboundResponsibility = computed(() => hasIdentityKeyword(['outbound', 'shipping', 'delivery', '出库', '发货']))
 const hasSupplierResponsibility = computed(() => (
   hasPermissionPrefix('supplier:') ||
-  hasIdentityKeyword(['supplier', 'vendor', '供应商']) ||
+  hasIdentityKeyword(['supplier', '供应商']) ||
   Boolean(userStore.partnerId || userStore.partner_id)
 ))
 const hasExplicitWorkbenchResponsibility = computed(() => (

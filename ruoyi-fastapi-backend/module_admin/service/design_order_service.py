@@ -32,7 +32,7 @@ from module_admin.entity.do.purchase_supplier_delivery_do import (
     PurchaseSupplierDeliveryDetail,
     PurchaseSupplierDeliveryException,
 )
-from module_admin.entity.do.workflow_do import ProcessInstance
+from module_admin.entity.do.workflow_do import ProcessInstance, TodoTask
 from module_admin.entity.vo.design_order_vo import (
     DesignOrderDetailModel,
     DesignOrderItemDetailModel,
@@ -44,6 +44,7 @@ from module_admin.entity.vo.design_order_vo import (
     DesignOrderSummaryModel,
 )
 from module_admin.entity.vo.workflow_vo import StartProcessModel
+from module_admin.entity.vo.workflow_vo import ApproveModel
 from module_admin.service.material_service import MaterialService
 from module_admin.service.purchase_supplier_ai_dispatch_lifecycle_service import (
     PurchaseSupplierAiDispatchLifecycleService,
@@ -53,6 +54,14 @@ from module_admin.service.workflow_service import WorkflowService
 
 
 class DesignOrderService:
+    LEGACY_DESIGN_APPROVAL_PROCESS_CODE = "design_order_approval"
+    DESIGN_NEW_MODEL_PROCESS_CODE = "design_new_model_approval"
+    DESIGN_MODIFY_MODEL_PROCESS_CODE = "design_modify_model_approval"
+    DESIGN_TEMPLATE_PROCESS_CODES = {
+        DESIGN_NEW_MODEL_PROCESS_CODE,
+        DESIGN_MODIFY_MODEL_PROCESS_CODE,
+    }
+
     CATEGORY_LABELS = {
         "steel": "钢料",
         "hardware": "五金",
@@ -233,6 +242,22 @@ class DesignOrderService:
             "scrap_match_summary": f"有{len(matched_candidates)}条闲置料可匹配，可用数量{total_available:g}，请确认是否使用闲置料后再下单",
             "scrap_match_candidates": matched_candidates[:3],
         }
+
+    @classmethod
+    def _find_scrap_by_id(cls, scraps: list[ScrapInventory] | None, scrap_inventory_id) -> ScrapInventory | None:
+        if scrap_inventory_id in (None, ""):
+            return None
+        try:
+            target_id = int(scrap_inventory_id)
+        except (TypeError, ValueError):
+            return None
+        for scrap in scraps or []:
+            try:
+                if int(getattr(scrap, "id", 0) or 0) == target_id:
+                    return scrap
+            except (TypeError, ValueError):
+                continue
+        return None
 
     @classmethod
     async def _load_available_scraps_for_detail_rows(
@@ -463,6 +488,46 @@ class DesignOrderService:
         return True
 
     @classmethod
+    def _resolve_design_approval_process_code(cls, design_order_type: str | None) -> str:
+        normalized = str(design_order_type or "").strip()
+        if not normalized:
+            return cls.LEGACY_DESIGN_APPROVAL_PROCESS_CODE
+        if normalized == "new_model":
+            return cls.DESIGN_NEW_MODEL_PROCESS_CODE
+        return cls.DESIGN_MODIFY_MODEL_PROCESS_CODE
+
+    @classmethod
+    def _can_design_approve_for_user(
+        cls,
+        row: dict,
+        *,
+        user_id: int | None = None,
+        is_admin: bool = False,
+    ) -> bool:
+        if not cls._can_design_approve(row):
+            return False
+        if is_admin:
+            return True
+        assignee_ids = row.get("pending_approval_assignee_ids")
+        if assignee_ids is None:
+            return True
+        if user_id is None:
+            return False
+        try:
+            current_user_id = int(user_id)
+        except (TypeError, ValueError):
+            return False
+        normalized_assignee_ids = set()
+        for item in assignee_ids:
+            if item in (None, ""):
+                continue
+            try:
+                normalized_assignee_ids.add(int(item))
+            except (TypeError, ValueError):
+                continue
+        return current_user_id in normalized_assignee_ids
+
+    @classmethod
     def _build_order_status_label(
         cls,
         *,
@@ -590,6 +655,10 @@ class DesignOrderService:
                 "scrap_match_candidates": [],
             }
         )
+        selected_scrap = cls._find_scrap_by_id(
+            scraps,
+            getattr(scrap_decision, "scrap_inventory_id", None),
+        )
         return DesignOrderItemDetailModel(
             id=row.get("id"),
             seq=seq,
@@ -620,6 +689,11 @@ class DesignOrderService:
                 else None
             ),
             scrap_inventory_id=getattr(scrap_decision, "scrap_inventory_id", None),
+            scrap_inventory_no=(
+                getattr(selected_scrap, "scrap_no", None) or getattr(selected_scrap, "material_no", None)
+            ),
+            scrap_inventory_name=getattr(selected_scrap, "material_name", None),
+            scrap_inventory_specification=getattr(selected_scrap, "specification", None),
             scrap_reserved_quantity=(
                 cls._to_number(getattr(scrap_decision, "used_quantity", None))
                 if scrap_decision
@@ -634,7 +708,13 @@ class DesignOrderService:
         ).model_dump(by_alias=True)
 
     @classmethod
-    def _serialize_design_order_row(cls, row: dict) -> dict:
+    def _serialize_design_order_row(
+        cls,
+        row: dict,
+        *,
+        user_id: int | None = None,
+        is_admin: bool = False,
+    ) -> dict:
         request_id = row.get("id")
         request_no = row.get("request_no")
         source_type = row.get("source_type")
@@ -659,7 +739,11 @@ class DesignOrderService:
             status_label=cls._resolve_order_status_label(row, progress_payload),
             approval_status=row.get("approval_status"),
             current_stage_code=progress_payload.get("currentStageCode"),
-            can_design_approve=cls._can_design_approve(row),
+            can_design_approve=cls._can_design_approve_for_user(
+                row,
+                user_id=user_id,
+                is_admin=is_admin,
+            ),
             purchase_order_count=int(row.get("purchase_order_count") or 0),
             total_amount=float(total_amount) if total_amount is not None else None,
             amount_display=cls._build_amount_display(total_amount),
@@ -775,6 +859,23 @@ class DesignOrderService:
             .group_by(PurchaseOrder.request_id)
             .subquery()
         )
+        pending_approval_task_subquery = (
+            select(
+                ProcessInstance.business_id.label("request_id"),
+                func.array_agg(TodoTask.assignee_id).label("pending_approval_assignee_ids"),
+            )
+            .select_from(ProcessInstance)
+            .join(TodoTask, TodoTask.instance_id == ProcessInstance.id)
+            .where(
+                ProcessInstance.business_type == "design_order",
+                ProcessInstance.status == "pending",
+                ProcessInstance.is_deleted == 0,
+                TodoTask.status == "pending",
+                TodoTask.is_deleted == 0,
+            )
+            .group_by(ProcessInstance.business_id)
+            .subquery()
+        )
 
         base_query = (
             select(
@@ -801,6 +902,7 @@ class DesignOrderService:
                 func.coalesce(delivery_subquery.c.delivery_count, 0).label("delivery_count"),
                 func.coalesce(arrival_subquery.c.arrival_count, 0).label("arrival_count"),
                 func.coalesce(inbound_subquery.c.inbound_count, 0).label("inbound_count"),
+                pending_approval_task_subquery.c.pending_approval_assignee_ids,
             )
             .outerjoin(detail_subquery, detail_subquery.c.request_id == PurchaseRequest.id)
             .outerjoin(idle_covered_subquery, idle_covered_subquery.c.request_id == PurchaseRequest.id)
@@ -809,6 +911,7 @@ class DesignOrderService:
             .outerjoin(delivery_subquery, delivery_subquery.c.request_id == PurchaseRequest.id)
             .outerjoin(arrival_subquery, arrival_subquery.c.request_id == PurchaseRequest.id)
             .outerjoin(inbound_subquery, inbound_subquery.c.request_id == PurchaseRequest.id)
+            .outerjoin(pending_approval_task_subquery, pending_approval_task_subquery.c.request_id == PurchaseRequest.id)
             .where(
                 and_(
                     PurchaseRequest.source_system == "design_upload",
@@ -993,6 +1096,23 @@ class DesignOrderService:
             .group_by(PurchaseOrder.request_id)
             .subquery()
         )
+        pending_approval_task_subquery = (
+            select(
+                ProcessInstance.business_id.label("request_id"),
+                func.array_agg(TodoTask.assignee_id).label("pending_approval_assignee_ids"),
+            )
+            .select_from(ProcessInstance)
+            .join(TodoTask, TodoTask.instance_id == ProcessInstance.id)
+            .where(
+                ProcessInstance.business_type == "design_order",
+                ProcessInstance.status == "pending",
+                ProcessInstance.is_deleted == 0,
+                TodoTask.status == "pending",
+                TodoTask.is_deleted == 0,
+            )
+            .group_by(ProcessInstance.business_id)
+            .subquery()
+        )
 
         result = await db.execute(
             select(
@@ -1019,6 +1139,7 @@ class DesignOrderService:
                 func.coalesce(delivery_subquery.c.delivery_count, 0).label("delivery_count"),
                 func.coalesce(arrival_subquery.c.arrival_count, 0).label("arrival_count"),
                 func.coalesce(inbound_subquery.c.inbound_count, 0).label("inbound_count"),
+                pending_approval_task_subquery.c.pending_approval_assignee_ids,
             )
             .outerjoin(detail_subquery, detail_subquery.c.request_id == PurchaseRequest.id)
             .outerjoin(idle_covered_subquery, idle_covered_subquery.c.request_id == PurchaseRequest.id)
@@ -1027,6 +1148,7 @@ class DesignOrderService:
             .outerjoin(delivery_subquery, delivery_subquery.c.request_id == PurchaseRequest.id)
             .outerjoin(arrival_subquery, arrival_subquery.c.request_id == PurchaseRequest.id)
             .outerjoin(inbound_subquery, inbound_subquery.c.request_id == PurchaseRequest.id)
+            .outerjoin(pending_approval_task_subquery, pending_approval_task_subquery.c.request_id == PurchaseRequest.id)
             .where(
                 PurchaseRequest.id == request_id,
                 PurchaseRequest.source_system == "design_upload",
@@ -1247,6 +1369,7 @@ class DesignOrderService:
         status_label = "待审批"
         if scrap_decision_status == "active" and cls._to_number(remaining_quantity) <= 0:
             status_label = "已用闲置"
+        selected_scrap = cls._find_scrap_by_id(scraps, row.get("_scrap_inventory_id"))
         return DesignOrderItemDetailModel(
             id=seq,
             seq=seq,
@@ -1268,6 +1391,11 @@ class DesignOrderService:
             scrap_decision_status=scrap_decision_status or None,
             scrap_decision_label=scrap_decision_label,
             scrap_inventory_id=row.get("_scrap_inventory_id"),
+            scrap_inventory_no=(
+                getattr(selected_scrap, "scrap_no", None) or getattr(selected_scrap, "material_no", None)
+            ),
+            scrap_inventory_name=getattr(selected_scrap, "material_name", None),
+            scrap_inventory_specification=getattr(selected_scrap, "specification", None),
             scrap_reserved_quantity=cls._to_number(row.get("_scrap_reserved_quantity")),
             purchase_quantity_after_deduction=cls._to_number(row.get("_scrap_purchase_quantity_after_deduction")),
             is_draft_item=True,
@@ -1636,6 +1764,8 @@ class DesignOrderService:
         db: AsyncSession,
         query_object: DesignOrderPageQueryModel,
         is_page: bool = False,
+        user_id: int | None = None,
+        is_admin: bool = False,
     ) -> PageModel | list[dict]:
         raw_result = await cls._query_design_order_rows(db, query_object, is_page)
         draft_rows = []
@@ -1647,13 +1777,25 @@ class DesignOrderService:
                 if getattr(draft, "status", None) in {"pending", "rejected", "cancelled"}
             ]
         if isinstance(raw_result, PageModel):
-            raw_result.rows = draft_rows + [cls._serialize_design_order_row(row) for row in list(raw_result.rows or [])]
+            raw_result.rows = draft_rows + [
+                cls._serialize_design_order_row(row, user_id=user_id, is_admin=is_admin)
+                for row in list(raw_result.rows or [])
+            ]
             raw_result.total = int(raw_result.total or 0) + len(draft_rows)
             return raw_result
-        return draft_rows + [cls._serialize_design_order_row(row) for row in raw_result]
+        return draft_rows + [
+            cls._serialize_design_order_row(row, user_id=user_id, is_admin=is_admin)
+            for row in raw_result
+        ]
 
     @classmethod
-    async def get_design_order_detail_services(cls, db: AsyncSession, request_id: int) -> dict:
+    async def get_design_order_detail_services(
+        cls,
+        db: AsyncSession,
+        request_id: int,
+        user_id: int | None = None,
+        is_admin: bool = False,
+    ) -> dict:
         if hasattr(db, "execute"):
             draft = await DesignOrderDraftDao.get_draft_by_id(db, request_id)
             if draft and getattr(draft, "status", None) in {"pending", "rejected", "cancelled"}:
@@ -1699,7 +1841,11 @@ class DesignOrderService:
             current_stage_code=progress_payload.get("currentStageCode"),
             current_stage_label=progress_payload.get("currentStageLabel"),
             approval_status=header.get("approval_status"),
-            can_design_approve=cls._can_design_approve(header),
+            can_design_approve=cls._can_design_approve_for_user(
+                header,
+                user_id=user_id,
+                is_admin=is_admin,
+            ),
             abnormal_flag=bool(header.get("abnormal_flag")),
             abnormal_reason=header.get("abnormal_reason"),
             created_at=header.get("created_at"),
@@ -1715,6 +1861,8 @@ class DesignOrderService:
         db: AsyncSession,
         request_id: int,
         user_id: int | None,
+        user_name: str | None = None,
+        is_admin: bool = False,
     ) -> dict:
         draft = await DesignOrderDraftDao.get_draft_by_id(db, request_id) if hasattr(db, "execute") else None
         if draft and getattr(draft, "status", None) == "pending":
@@ -1811,27 +1959,172 @@ class DesignOrderService:
         request = await db.get(PurchaseRequest, request_id)
         if not request or getattr(request, "source_system", None) != "design_upload":
             raise ServiceException(message="设计订单不存在")
-        now = datetime.now()
+        instance = await cls._ensure_design_approval_workflow(db, request, user_id, user_name)
+        pending_tasks = await WorkflowDao.get_pending_tasks_by_instance(db, int(instance.id))
+        current_user_task = next(
+            (task for task in pending_tasks if int(getattr(task, "assignee_id", 0) or 0) == int(user_id or 0)),
+            None,
+        )
+        approval_task = current_user_task or (pending_tasks[0] if is_admin and pending_tasks else None)
+        if not approval_task:
+            raise ServiceException(message="当前用户没有可处理的设计审批任务")
+        await WorkflowService.approve_services(
+            db,
+            ApproveModel(task_id=int(approval_task.id), action="approve", comment="设计审批通过"),
+            int(user_id or 0),
+            str(user_name or user_id or "系统"),
+            is_admin=is_admin,
+        )
+        await db.commit()
+        return {"requestId": request_id, "approvalStatus": "pending", "workflowInstanceId": request.workflow_instance_id}
+
+    @classmethod
+    async def _ensure_design_approval_workflow(
+        cls,
+        db: AsyncSession,
+        request: PurchaseRequest,
+        user_id: int | None,
+        user_name: str | None,
+    ) -> ProcessInstance:
+        request_id = int(getattr(request, "id", 0) or 0)
+        instance = await WorkflowDao.get_process_instance_by_business(db, "design_order", request_id)
+        if instance and getattr(instance, "status", None) == "pending":
+            if getattr(request, "workflow_instance_id", None) != getattr(instance, "id", None):
+                request.workflow_instance_id = instance.id
+                request.updated_by = user_id
+                request.updated_at = datetime.now()
+            return instance
+        process_code = cls._resolve_design_approval_process_code(getattr(request, "design_order_type", None))
         instance = await WorkflowService.start_process_services(
             db,
             StartProcessModel(
-                process_code="purchase_request_approval",
-                business_type="purchase_request",
+                process_code=process_code,
+                business_type="design_order",
                 business_id=request_id,
                 business_no=getattr(request, "request_no", None),
-                title=getattr(request, "title", None) or f"采购申请审批-{getattr(request, 'request_no', request_id)}",
+                title=getattr(request, "title", None) or f"设计订单审批-{getattr(request, 'request_no', request_id)}",
             ),
             user_id or int(getattr(request, "applicant_id", 0) or 0) or 0,
-            str(user_id or getattr(request, "applicant_name", None) or "系统"),
+            str(user_name or getattr(request, "applicant_name", None) or user_id or "系统"),
         )
-        request.approval_status = "pending"
         request.workflow_instance_id = instance.id
+        request.updated_by = user_id
+        request.updated_at = datetime.now()
+        return instance
+
+    @classmethod
+    async def on_design_workflow_approved(
+        cls,
+        db: AsyncSession,
+        request_id: int,
+        user_id: int,
+        user_name: str,
+        comment: str | None = None,
+        process_code: str | None = None,
+    ) -> None:
+        request = await db.get(PurchaseRequest, int(request_id))
+        if not request or getattr(request, "source_system", None) != "design_upload":
+            raise ValueError("设计订单不存在")
+        approval_status = str(getattr(request, "approval_status", None) or "").strip()
+        if approval_status == "approved" and int(getattr(request, "status", 0) or 0) >= 1:
+            return
+
+        cls._mark_design_template_workflow_approved(request, user_id, user_name, comment)
+
+    @classmethod
+    async def on_design_manager_node_approved(
+        cls,
+        db: AsyncSession,
+        request_id: int,
+        user_id: int,
+        user_name: str,
+        comment: str | None = None,
+    ) -> None:
+        request = await db.get(PurchaseRequest, int(request_id))
+        if not request or getattr(request, "source_system", None) != "design_upload":
+            raise ValueError("设计订单不存在")
+        approval_status = str(getattr(request, "approval_status", None) or "").strip()
+        if approval_status in {"approved", "design_approved", "converted"} or int(getattr(request, "status", 0) or 0) >= 1:
+            return
+
+        now = datetime.now()
+        request.approval_status = "pending"
+        request.approval_comment = comment
+        request.last_approval_time = now
         request.current_stage_code = "approval_confirm"
-        request.stage_snapshot = UnifiedProcurementFlowService._build_snapshot({"upload_import"}, "approval_confirm")
+        request.stage_snapshot = UnifiedProcurementFlowService._build_snapshot(
+            {"upload_import"},
+            "approval_confirm",
+        )
         request.updated_by = user_id
         request.updated_at = now
-        await db.commit()
-        return {"requestId": request_id, "approvalStatus": "pending"}
+
+    @classmethod
+    def _mark_design_template_workflow_approved(
+        cls,
+        request: PurchaseRequest,
+        user_id: int,
+        user_name: str,
+        comment: str | None = None,
+    ) -> None:
+        now = datetime.now()
+        flow_fields = UnifiedProcurementFlowService.build_request_flow_fields(
+            request_status=1,
+            approval_status="approved",
+            split_group_count=0,
+            supplier_decision_done=False,
+            purchase_order_count=0,
+            accepted_order_count=0,
+            delivery_count=0,
+            arrival_count=0,
+            inbound_count=0,
+            abnormal_flag=False,
+            abnormal_reason=None,
+            abnormal_note=None,
+        )
+        request.status = 1
+        request.approval_status = "approved"
+        request.approval_comment = comment
+        request.approval_id = user_id
+        request.approval_name = user_name
+        request.approval_time = now
+        request.last_approval_time = now
+        request.current_stage_code = flow_fields["current_stage_code"]
+        request.stage_snapshot = flow_fields["stage_snapshot"]
+        request.abnormal_flag = flow_fields["abnormal_flag"]
+        request.abnormal_reason = flow_fields["abnormal_reason"]
+        request.abnormal_note = flow_fields["abnormal_note"]
+        request.updated_by = user_id
+        request.updated_at = now
+
+    @classmethod
+    async def on_design_workflow_rejected(
+        cls,
+        db: AsyncSession,
+        request_id: int,
+        user_id: int,
+        user_name: str,
+        comment: str | None = None,
+    ) -> None:
+        request = await db.get(PurchaseRequest, int(request_id))
+        if not request or getattr(request, "source_system", None) != "design_upload":
+            raise ValueError("设计订单不存在")
+        now = datetime.now()
+        reject_comment = (comment or "").strip() or "设计审批驳回"
+        detail_ids = await cls._query_design_order_detail_ids(db, int(request_id))
+        await cls._release_active_scrap_decisions_for_details(db, detail_ids, user_id)
+        await PurchaseRequestSplitGroupDao.delete_groups_by_request_ids(db, [int(request_id)], operator_id=user_id)
+        request.status = 4
+        request.approval_status = "rejected"
+        request.approval_comment = reject_comment
+        request.approval_id = user_id
+        request.approval_name = user_name
+        request.approval_time = now
+        request.last_approval_time = now
+        request.current_stage_code = "cancelled"
+        request.stage_snapshot = None
+        request.updated_by = user_id
+        request.updated_at = now
 
     @classmethod
     async def reject_design_order_services(
@@ -1926,7 +2219,7 @@ class DesignOrderService:
     async def _cancel_pending_workflows_for_request(cls, db: AsyncSession, request_id: int) -> int:
         result = await db.execute(
             select(ProcessInstance).where(
-                ProcessInstance.business_type == "purchase_request",
+                ProcessInstance.business_type.in_(("design_order", "purchase_request")),
                 ProcessInstance.business_id == int(request_id),
                 ProcessInstance.status == "pending",
                 ProcessInstance.is_deleted == 0,

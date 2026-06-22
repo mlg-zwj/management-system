@@ -34,6 +34,15 @@ from module_admin.service.purchase_delivery_plan_service import PurchaseDelivery
 
 
 class PurchaseDeliveryPlanVirtualFlowTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_delivery_plan_facade_delegates_company_confirm_flow(self):
+        source = (BACKEND_ROOT / 'module_admin/service/purchase_delivery_plan_service.py').read_text(
+            encoding='utf-8'
+        )
+
+        self.assertIn('PurchaseDeliveryPlanCompanyConfirmService.company_confirm_services', source)
+        self.assertNotIn('OutsourceDeliveryCompanyConfirm(', source)
+        self.assertNotIn('PurchaseVirtualStockFlow(', source)
+
     async def test_company_confirm_creates_virtual_inbound_and_outbound_flows(self):
         plan = SimpleNamespace(
             id=10,
@@ -65,27 +74,27 @@ class PurchaseDeliveryPlanVirtualFlowTestCase(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch(
-                'module_admin.service.purchase_delivery_plan_service.PurchaseDeliveryPlanDao.get_by_id',
+                'module_admin.service.purchase_delivery_plan_company_confirm_service.PurchaseDeliveryPlanDao.get_by_id',
                 AsyncMock(return_value=plan),
             ),
             patch(
-                'module_admin.service.purchase_delivery_plan_service.OutsourceDeliveryReceiptDao.get_by_id',
+                'module_admin.service.purchase_delivery_plan_company_confirm_service.OutsourceDeliveryReceiptDao.get_by_id',
                 AsyncMock(return_value=receipt),
             ),
             patch(
-                'module_admin.service.purchase_delivery_plan_service.OutsourceDeliveryCompanyConfirmDao.add',
+                'module_admin.service.purchase_delivery_plan_company_confirm_service.OutsourceDeliveryCompanyConfirmDao.add',
                 AsyncMock(side_effect=lambda db, confirm: setattr(confirm, 'id', 80) or confirm),
             ),
             patch(
-                'module_admin.service.purchase_delivery_plan_service.OutsourceDeliveryCompanyConfirmDao.get_by_plan_receipt',
+                'module_admin.service.purchase_delivery_plan_company_confirm_service.OutsourceDeliveryCompanyConfirmDao.get_by_plan_receipt',
                 AsyncMock(return_value=None),
             ),
             patch(
-                'module_admin.service.purchase_delivery_plan_service.PurchaseVirtualStockFlowDao.get_by_company_confirm_and_type',
+                'module_admin.service.purchase_delivery_plan_company_confirm_service.PurchaseVirtualStockFlowDao.get_by_company_confirm_and_type',
                 AsyncMock(return_value=None),
             ),
             patch(
-                'module_admin.service.purchase_delivery_plan_service.PurchaseVirtualStockFlowDao.add',
+                'module_admin.service.purchase_delivery_plan_company_confirm_service.PurchaseVirtualStockFlowDao.add',
                 AsyncMock(
                     side_effect=lambda db, flow: setattr(
                         flow, 'id', 90 if flow.flow_type == 'virtual_purchase_inbound' else 91
@@ -94,7 +103,7 @@ class PurchaseDeliveryPlanVirtualFlowTestCase(unittest.IsolatedAsyncioTestCase):
                 ),
             ) as add_flow,
             patch(
-                'module_admin.service.purchase_delivery_plan_service.PurchaseDeliveryPlanDao.edit_plan',
+                'module_admin.service.purchase_delivery_plan_company_confirm_service.PurchaseDeliveryPlanDao.edit_plan',
                 AsyncMock(),
             ) as edit_plan,
         ):

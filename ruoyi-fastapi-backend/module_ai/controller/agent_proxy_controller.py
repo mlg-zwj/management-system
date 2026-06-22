@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterable
+from uuid import uuid4
 
 import httpx
 from fastapi import Request
@@ -28,6 +29,8 @@ _HOP_BY_HOP_HEADERS = {
     'upgrade',
 }
 _RESPONSE_DROP_HEADERS = _HOP_BY_HOP_HEADERS | {'content-encoding', 'content-length'}
+_CORRELATION_ID_HEADER = 'x-correlation-id'
+_TRACE_ID_HEADER = 'x-trace-id'
 
 
 @agent_proxy_controller.api_route(
@@ -65,9 +68,10 @@ async def proxy_agent_web(request: Request, path: str = '') -> Response:
 
 
 async def _proxy_request(request: Request, base_url: str, upstream_path: str) -> Response:
+    correlation_id = _request_correlation_id(request)
     target_url = httpx.URL(base_url.rstrip('/') + upstream_path).copy_with(query=request.url.query.encode())
     body = await request.body()
-    headers = _forward_headers(request.headers.items())
+    headers = _forward_headers(request.headers.items(), correlation_id)
     client = httpx.AsyncClient(timeout=None, trust_env=False)
     upstream_response = await client.send(
         client.build_request(
@@ -79,6 +83,7 @@ async def _proxy_request(request: Request, base_url: str, upstream_path: str) ->
         stream=True,
     )
     response_headers = dict(_response_headers(upstream_response.headers.items()))
+    response_headers.update(_correlation_response_headers(correlation_id))
     background = BackgroundTask(_close_proxy_response, upstream_response, client)
     if request.method == 'HEAD':
         await upstream_response.aclose()
@@ -110,9 +115,28 @@ def _web_base_url() -> str:
     ).rstrip('/')
 
 
-def _forward_headers(headers: Iterable[tuple[str, str]]) -> dict[str, str]:
-    skipped = _HOP_BY_HOP_HEADERS | {'host', 'content-length'}
-    return {key: value for key, value in headers if key.lower() not in skipped}
+def _request_correlation_id(request: Request) -> str:
+    correlation_id = str(
+        request.headers.get(_CORRELATION_ID_HEADER)
+        or request.headers.get(_TRACE_ID_HEADER)
+        or ''
+    ).strip()
+    return correlation_id or str(uuid4())
+
+
+def _correlation_response_headers(correlation_id: str) -> dict[str, str]:
+    return {
+        _CORRELATION_ID_HEADER: correlation_id,
+        _TRACE_ID_HEADER: correlation_id,
+    }
+
+
+def _forward_headers(headers: Iterable[tuple[str, str]], correlation_id: str) -> dict[str, str]:
+    skipped = _HOP_BY_HOP_HEADERS | {'host', 'content-length', _CORRELATION_ID_HEADER, _TRACE_ID_HEADER}
+    forwarded = {key: value for key, value in headers if key.lower() not in skipped}
+    forwarded.setdefault(_CORRELATION_ID_HEADER, correlation_id)
+    forwarded.setdefault(_TRACE_ID_HEADER, correlation_id)
+    return forwarded
 
 
 def _response_headers(headers: Iterable[tuple[str, str]]) -> dict[str, str]:

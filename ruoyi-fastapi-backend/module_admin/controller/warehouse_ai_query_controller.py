@@ -55,22 +55,9 @@ async def query_warehouse_inventory(
 
 
 WAREHOUSE_ROLE_KEYS = {
-    "entrust_warehouse_user",
     "warehouse_user",
-    "warehouse",
-    "warehouse_staff",
-    "warehouse_manager",
     "purchase_manager",
-    "purchase_approver",
-    "purchase_supervisor",
-    "procurement_manager",
-    "entrust_purchase_manager",
     "design_manager",
-    "design_approver",
-    "design_supervisor",
-    "design_director",
-    "entrust_design_manager",
-    "entrust_design_approver",
 }
 WAREHOUSE_QUERY_PERMISSIONS = {
     "ai:warehouse:query",
@@ -101,8 +88,6 @@ def _ensure_warehouse_query_auth(current_user: CurrentUserModel) -> None:
     if role_keys & WAREHOUSE_ROLE_KEYS:
         return
     if any("仓库" in name or "仓储" in name for name in role_names):
-        return
-    if any(_is_purchase_or_design_manager_role_name(name) for name in role_names):
         return
     raise PermissionException(message="当前用户无仓库库存 AI 查询权限")
 
@@ -145,7 +130,3 @@ def _add_role_object(item: Any, role_keys: set[str], role_names: set[str]) -> No
     name = str(getattr(item, "role_name", "") or "").strip()
     if name:
         role_names.add(name)
-
-
-def _is_purchase_or_design_manager_role_name(name: str) -> bool:
-    return ("采购" in name or "设计" in name) and any(keyword in name for keyword in ("主管", "经理", "负责人"))

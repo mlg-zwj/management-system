@@ -10,7 +10,7 @@ planner_roles AS (
      WHERE status = '0'
        AND del_flag = '0'
        AND (
-           role_key IN ('entrust_production_user', 'production_planner', 'planner', 'scheduling_planner')
+           role_key IN ('production_planner')
            OR role_name LIKE U&'%\6392\4ea7%'
        )
 ),

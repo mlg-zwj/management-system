@@ -31,6 +31,7 @@ sys.modules['utils.common_util'] = common_util_stub
 
 from module_admin.service.purchase_delivery_plan_service import PurchaseDeliveryPlanService
 from module_admin.entity.vo.purchase_delivery_plan_vo import (
+    OutsourceDeliveryReceiptModel,
     PurchaseDeliveryPlanSplitItemModel,
     PurchaseDeliveryPlanSplitModel,
 )
@@ -62,6 +63,66 @@ class PurchaseDeliveryPlanServiceRuleTestCase(unittest.TestCase):
         self.assertEqual(result['purchase_in_amount'], Decimal('87.50'))
         self.assertEqual(result['outsource_out_amount'], Decimal('92.40'))
         self.assertEqual(result['price_diff_amount'], Decimal('4.90'))
+
+    def test_execution_logic_is_owned_by_execution_service(self):
+        delivery_plan_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_delivery_plan_service.py'
+        ).read_text(encoding='utf-8')
+        execution_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_delivery_plan_execution_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseDeliveryPlanExecutionService.processor_receipt_services',
+            'PurchaseDeliveryPlanExecutionService.supplier_ship_plan_services',
+        ]:
+            self.assertIn(marker, delivery_plan_service)
+
+        for marker in [
+            'class PurchaseDeliveryPlanExecutionService:',
+            'async def processor_receipt_services',
+            'async def supplier_ship_plan_services',
+            'OutsourceDeliveryReceipt(',
+            "'只有待发货送货计划允许供应商发货'",
+        ]:
+            self.assertIn(marker, execution_service)
+
+        for marker in [
+            'OutsourceDeliveryReceipt(',
+            "'只有待发货送货计划允许供应商发货'",
+        ]:
+            self.assertNotIn(marker, delivery_plan_service)
+            self.assertIn(marker, execution_service)
+
+    def test_split_logic_is_owned_by_split_service(self):
+        delivery_plan_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_delivery_plan_service.py'
+        ).read_text(encoding='utf-8')
+        split_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_delivery_plan_split_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseDeliveryPlanSplitService.validate_split_quantities',
+            'PurchaseDeliveryPlanSplitService.generate_plan_no',
+            'PurchaseDeliveryPlanSplitService.split_order_detail_services',
+        ]:
+            self.assertIn(marker, delivery_plan_service)
+
+        for marker in [
+            'class PurchaseDeliveryPlanSplitService:',
+            'async def split_order_detail_services',
+            'PurchaseDeliveryPlan(',
+            "'送货计划数量合计不能超过采购订单明细数量'",
+        ]:
+            self.assertIn(marker, split_service)
+
+        for marker in [
+            'PurchaseDeliveryPlan(',
+            'PurchaseOrderDetailDao.get_purchase_order_detail_by_id',
+        ]:
+            self.assertNotIn(marker, delivery_plan_service)
+            self.assertIn(marker, split_service)
 
 
 class PurchaseDeliveryPlanServiceAsyncTestCase(unittest.IsolatedAsyncioTestCase):
@@ -107,18 +168,18 @@ class PurchaseDeliveryPlanServiceAsyncTestCase(unittest.IsolatedAsyncioTestCase)
 
         with (
             patch(
-                'module_admin.service.purchase_delivery_plan_service.PurchaseOrderDetailDao.get_purchase_order_detail_by_id',
+                'module_admin.service.purchase_delivery_plan_split_service.PurchaseOrderDetailDao.get_purchase_order_detail_by_id',
                 AsyncMock(return_value=order_detail),
             ),
             patch(
-                'module_admin.service.purchase_delivery_plan_service.PurchaseOrderDao.get_purchase_order_by_id',
+                'module_admin.service.purchase_delivery_plan_split_service.PurchaseOrderDao.get_purchase_order_by_id',
                 AsyncMock(return_value=purchase_order),
             ),
             patch(
-                'module_admin.service.purchase_delivery_plan_service.PurchaseDeliveryPlanDao.get_active_quantity_by_order_detail_id',
+                'module_admin.service.purchase_delivery_plan_split_service.PurchaseDeliveryPlanDao.get_active_quantity_by_order_detail_id',
                 AsyncMock(return_value=Decimal('0')),
             ),
-            patch('module_admin.service.purchase_delivery_plan_service.PurchaseDeliveryPlanDao.add_plan', AsyncMock()) as add_plan,
+            patch('module_admin.service.purchase_delivery_plan_split_service.PurchaseDeliveryPlanDao.add_plan', AsyncMock()) as add_plan,
         ):
             await PurchaseDeliveryPlanService.split_order_detail_services(
                 db=SimpleNamespace(commit=AsyncMock()),
@@ -146,10 +207,13 @@ class PurchaseDeliveryPlanServiceAsyncTestCase(unittest.IsolatedAsyncioTestCase)
 
         with (
             patch(
-                'module_admin.service.purchase_delivery_plan_service.PurchaseDeliveryPlanDao.get_by_id',
+                'module_admin.service.purchase_delivery_plan_execution_service.PurchaseDeliveryPlanDao.get_by_id',
                 AsyncMock(return_value=plan),
             ),
-            patch('module_admin.service.purchase_delivery_plan_service.PurchaseDeliveryPlanDao.edit_plan', AsyncMock()) as edit_plan,
+            patch(
+                'module_admin.service.purchase_delivery_plan_execution_service.PurchaseDeliveryPlanDao.edit_plan',
+                AsyncMock(),
+            ) as edit_plan,
         ):
             await PurchaseDeliveryPlanService.supplier_ship_plan_services(
                 db=SimpleNamespace(commit=AsyncMock()),
@@ -165,6 +229,60 @@ class PurchaseDeliveryPlanServiceAsyncTestCase(unittest.IsolatedAsyncioTestCase)
         self.assertEqual(payload['id'], 12)
         self.assertEqual(payload['shipped_quantity'], Decimal('7'))
         self.assertEqual(payload['status'], 'supplier_shipped')
+
+    async def test_processor_receipt_records_receipt_and_moves_to_company_confirm(self):
+        plan = SimpleNamespace(
+            id=12,
+            purchase_order_id=20,
+            purchase_order_detail_id=30,
+            supplier_id=88,
+            supplier_name='供应商A',
+            receiver_partner_id=99,
+            receiver_partner_name='委外商A',
+            shipped_quantity=Decimal('7'),
+            receive_mode='direct_to_outsource',
+            status='supplier_shipped',
+        )
+        payload = OutsourceDeliveryReceiptModel(
+            delivery_plan_id=12,
+            received_quantity=Decimal('6'),
+            qualified_quantity=Decimal('6'),
+            exception_quantity=Decimal('0'),
+            receipt_voucher='RV-1',
+            remark='委外已收',
+        )
+        db = SimpleNamespace(commit=AsyncMock())
+
+        with (
+            patch(
+                'module_admin.service.purchase_delivery_plan_execution_service.PurchaseDeliveryPlanDao.get_by_id',
+                AsyncMock(return_value=plan),
+            ),
+            patch(
+                'module_admin.service.purchase_delivery_plan_execution_service.OutsourceDeliveryReceiptDao.add',
+                AsyncMock(),
+            ) as add_receipt,
+            patch(
+                'module_admin.service.purchase_delivery_plan_execution_service.PurchaseDeliveryPlanDao.edit_plan',
+                AsyncMock(),
+            ) as edit_plan,
+        ):
+            await PurchaseDeliveryPlanService.processor_receipt_services(
+                db=db,
+                payload=payload,
+                operator_id=9,
+                operator_name='tester',
+            )
+
+        receipt = add_receipt.await_args.args[1]
+        self.assertEqual(receipt.delivery_plan_id, 12)
+        self.assertEqual(receipt.received_quantity, Decimal('6'))
+        self.assertEqual(receipt.receipt_status, 'processor_received')
+        plan_payload = edit_plan.await_args.args[1]
+        self.assertEqual(plan_payload['id'], 12)
+        self.assertEqual(plan_payload['received_quantity'], Decimal('6'))
+        self.assertEqual(plan_payload['status'], 'company_pending_confirm')
+        db.commit.assert_awaited_once()
 
 
 if __name__ == '__main__':

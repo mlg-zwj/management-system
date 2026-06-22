@@ -195,6 +195,7 @@ function showDrawingPathInfo(row) {
     title: "当前图纸路径",
     message: `drawing_id: ${drawingId}\nfile_path: ${filePath}\npreview: ${previewUrl}`,
     type: "info",
+    position: "bottom-right",
     duration: 12000,
     showClose: true,
     customClass: "drawing-path-notification",

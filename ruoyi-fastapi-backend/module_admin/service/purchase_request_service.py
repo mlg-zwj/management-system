@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
@@ -8,13 +8,7 @@ from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
 from module_admin.dao.purchase_request_detail_scrap_decision_dao import PurchaseRequestDetailScrapDecisionDao
 from module_admin.dao.purchase_request_split_group_dao import PurchaseRequestSplitGroupDao
-from module_admin.entity.do.material_inbound_do import MaterialInbound
-from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
-from module_admin.entity.do.purchase_order_do import PurchaseOrder
 from module_admin.entity.do.purchase_request_do import PurchaseRequest
-from module_admin.entity.do.purchase_request_split_group_do import PurchaseRequestSplitGroup
-from module_admin.entity.do.purchase_supplier_arrival_confirm_do import PurchaseSupplierArrivalConfirm
-from module_admin.entity.do.purchase_supplier_delivery_do import PurchaseSupplierDelivery
 from module_admin.entity.vo.purchase_request_vo import (
     PurchaseRequestModel,
     PurchaseRequestPageQueryModel,
@@ -24,6 +18,8 @@ from module_admin.entity.vo.workflow_vo import StartProcessModel
 from module_admin.service.design_order_service import DesignOrderService
 from module_admin.service.message_center_service import MessageCenterService
 from module_admin.service.purchase_request_detail_service import PurchaseRequestDetailService
+from module_admin.service.purchase_request_execution_snapshot_service import PurchaseRequestExecutionSnapshotService
+from module_admin.service.purchase_request_read_model_service import PurchaseRequestReadModelService
 from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
 from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
 from module_admin.service.workflow_service import WorkflowService
@@ -34,36 +30,12 @@ class PurchaseRequestService:
     采购申请单服务层
     """
 
-    PROCUREMENT_META_LABELS = {
-        'mold': '\u6a21\u5177',
-        'trial_material': '\u8bd5\u6a21\u6599',
-        'fixed_asset': '\u56fa\u5b9a\u8d44\u4ea7',
-        'office_supply': '\u529e\u516c\u7528\u54c1',
-        'service': '\u670d\u52a1',
-        'misc': '\u6742\u9879',
-        'packaging_material': '\u5305\u88c5\u7269\u6599',
-        'hardware_standard': '五金',
-        'steel_plate': '钢料',
-        'auxiliary': '辅料',
-        'project_custom': '项目非标',
-        'outsource_supply': '委外供料',
-    }
-
-    DECISION_STATUS_LABELS = {
-        'pending': '待决策',
-        'partial_confirmed': '部分确认',
-        'confirmed': '已确认',
-        'cancelled': '已取消',
-    }
+    PROCUREMENT_META_LABELS = PurchaseRequestReadModelService.PROCUREMENT_META_LABELS
+    DECISION_STATUS_LABELS = PurchaseRequestReadModelService.DECISION_STATUS_LABELS
 
     @classmethod
     def _label_procurement_meta(cls, value: str | None) -> str | None:
-        if not value:
-            return None
-        normalized = str(value).strip().lower()
-        if not normalized:
-            return None
-        return cls.PROCUREMENT_META_LABELS.get(normalized, value)
+        return PurchaseRequestReadModelService.label_procurement_meta(value)
 
     @classmethod
     def _is_design_upload_request(cls, purchase_request) -> bool:
@@ -97,238 +69,21 @@ class PurchaseRequestService:
 
     @classmethod
     def _join_summary_values(cls, values: list[str]) -> str | None:
-        summary_values: list[str] = []
-        for value in values:
-            text = str(value or '').strip()
-            if text and text not in summary_values:
-                summary_values.append(text)
-        if not summary_values:
-            return None
-        if len(summary_values) <= 3:
-            return '、'.join(summary_values)
-        return f"{'、'.join(summary_values[:3])}等{len(summary_values)}项"
+        return PurchaseRequestReadModelService.join_summary_values(values)
 
     @classmethod
     def _has_assigned_supplier(cls, detail) -> bool:
-        supplier_id = getattr(detail, 'supplier_id', None)
-        try:
-            if supplier_id is not None and int(supplier_id) > 0:
-                return True
-        except (TypeError, ValueError):
-            pass
-        return bool(str(getattr(detail, 'supplier_name', '') or '').strip())
+        return PurchaseRequestReadModelService.has_assigned_supplier(detail)
 
     @classmethod
     def _build_request_summary(cls, request_row: dict, request_details: list) -> dict:
-        detail_count = len(request_details)
-        confirmed_detail_count = sum(
-            1 for detail in request_details if int(getattr(detail, 'supplier_confirmed_flag', 0) or 0) == 1
-        )
-        assigned_detail_count = sum(1 for detail in request_details if cls._has_assigned_supplier(detail))
-
-        material_category_values: list[str] = []
-        procurement_strategy_values: list[str] = []
-        final_supplier_values: list[str] = []
-        for detail in request_details:
-            material_category = PurchaseRequestDetailService._normalize_material_category(
-                getattr(detail, 'material_category', None)
-            )
-            procurement_strategy = PurchaseRequestDetailService._normalize_procurement_strategy(
-                getattr(detail, 'procurement_strategy', None)
-            )
-            category_label = cls._label_procurement_meta(material_category)
-            strategy_label = cls._label_procurement_meta(procurement_strategy)
-            if category_label:
-                material_category_values.append(category_label)
-            if strategy_label:
-                procurement_strategy_values.append(strategy_label)
-            if int(getattr(detail, 'supplier_confirmed_flag', 0) or 0) == 1:
-                supplier_name = str(getattr(detail, 'supplier_name', '') or '').strip()
-                if supplier_name:
-                    final_supplier_values.append(supplier_name)
-
-        request_status = int(request_row.get('status') or 0)
-        if request_status == PurchaseStatusRegistry.REQUEST_STATUS_CANCELLED:
-            decision_status = 'cancelled'
-        elif detail_count == 0 or confirmed_detail_count == 0:
-            decision_status = 'pending'
-        elif confirmed_detail_count < detail_count:
-            decision_status = 'partial_confirmed'
-        else:
-            decision_status = 'confirmed'
-
-        return {
-            'materialCategorySummary': cls._join_summary_values(material_category_values) or '-',
-            'procurementStrategySummary': cls._join_summary_values(procurement_strategy_values) or '-',
-            'decisionStatus': decision_status,
-            'decisionStatusLabel': cls.DECISION_STATUS_LABELS.get(decision_status, decision_status),
-            'finalSupplierSummary': cls._join_summary_values(final_supplier_values) or '待确认',
-            'detailCount': detail_count,
-            'confirmedDetailCount': confirmed_detail_count,
-            'assignedDetailCount': assigned_detail_count,
-        }
+        return PurchaseRequestReadModelService.build_request_summary(request_row, request_details)
 
     @classmethod
     async def _load_request_execution_snapshot_map(
         cls, db: AsyncSession, request_ids: list[int]
-    ) -> dict[int, dict[str, int]]:
-        normalized_ids = [int(item) for item in request_ids if item is not None]
-        if not normalized_ids:
-            return {}
-
-        snapshot_map: dict[int, dict[str, int]] = {
-            request_id: {
-                'split_group_count': 0,
-                'purchase_order_count': 0,
-                'accepted_order_count': 0,
-                'delivery_count': 0,
-                'arrival_count': 0,
-                'inbound_count': 0,
-                'ordered_quantity': 0,
-                'inbound_quantity': 0,
-            }
-            for request_id in normalized_ids
-        }
-
-        split_rows = (
-            await db.execute(
-                select(
-                    PurchaseRequestSplitGroup.request_id.label('request_id'),
-                    func.count(PurchaseRequestSplitGroup.id).label('split_group_count'),
-                )
-                .where(
-                    PurchaseRequestSplitGroup.request_id.in_(normalized_ids),
-                    or_(PurchaseRequestSplitGroup.is_deleted.is_(None), PurchaseRequestSplitGroup.is_deleted == 0),
-                )
-                .group_by(PurchaseRequestSplitGroup.request_id)
-            )
-        ).mappings().all()
-        for row in split_rows:
-            request_id = row.get('request_id')
-            if request_id is None:
-                continue
-            snapshot_map[int(request_id)]['split_group_count'] = int(row.get('split_group_count') or 0)
-
-        order_rows = (
-            await db.execute(
-                select(
-                    PurchaseOrder.request_id.label('request_id'),
-                    func.count(PurchaseOrder.id).label('purchase_order_count'),
-                    func.sum(case((PurchaseOrder.supplier_confirm_status == 1, 1), else_=0)).label(
-                        'accepted_order_count'
-                    ),
-                )
-                .where(
-                    PurchaseOrder.request_id.in_(normalized_ids),
-                    or_(PurchaseOrder.is_deleted.is_(None), PurchaseOrder.is_deleted == 0),
-                )
-                .group_by(PurchaseOrder.request_id)
-            )
-        ).mappings().all()
-        for row in order_rows:
-            request_id = row.get('request_id')
-            if request_id is None:
-                continue
-            snapshot_map[int(request_id)]['purchase_order_count'] = int(row.get('purchase_order_count') or 0)
-            snapshot_map[int(request_id)]['accepted_order_count'] = int(row.get('accepted_order_count') or 0)
-
-        delivery_rows = (
-            await db.execute(
-                select(
-                    PurchaseOrder.request_id.label('request_id'),
-                    func.count(func.distinct(PurchaseSupplierDelivery.id)).label('delivery_count'),
-                )
-                .select_from(PurchaseSupplierDelivery)
-                .join(PurchaseOrder, PurchaseOrder.id == PurchaseSupplierDelivery.purchase_order_id)
-                .where(
-                    PurchaseOrder.request_id.in_(normalized_ids),
-                    or_(PurchaseOrder.is_deleted.is_(None), PurchaseOrder.is_deleted == 0),
-                    or_(PurchaseSupplierDelivery.is_deleted.is_(None), PurchaseSupplierDelivery.is_deleted == 0),
-                )
-                .group_by(PurchaseOrder.request_id)
-            )
-        ).mappings().all()
-        for row in delivery_rows:
-            request_id = row.get('request_id')
-            if request_id is None:
-                continue
-            snapshot_map[int(request_id)]['delivery_count'] = int(row.get('delivery_count') or 0)
-
-        arrival_rows = (
-            await db.execute(
-                select(
-                    PurchaseOrder.request_id.label('request_id'),
-                    func.count(func.distinct(PurchaseSupplierDelivery.id)).label('arrival_count'),
-                )
-                .select_from(PurchaseSupplierDelivery)
-                .join(PurchaseOrder, PurchaseOrder.id == PurchaseSupplierDelivery.purchase_order_id)
-                .where(
-                    PurchaseOrder.request_id.in_(normalized_ids),
-                    or_(PurchaseOrder.is_deleted.is_(None), PurchaseOrder.is_deleted == 0),
-                    or_(PurchaseSupplierDelivery.is_deleted.is_(None), PurchaseSupplierDelivery.is_deleted == 0),
-                    or_(
-                        PurchaseSupplierDelivery.arrival_status.in_(
-                            ['partial_arrival_confirmed', 'arrival_confirmed']
-                        ),
-                        PurchaseSupplierDelivery.status.in_(['partial_received', 'received']),
-                    ),
-                )
-                .group_by(PurchaseOrder.request_id)
-            )
-        ).mappings().all()
-        for row in arrival_rows:
-            request_id = row.get('request_id')
-            if request_id is None:
-                continue
-            snapshot_map[int(request_id)]['arrival_count'] = int(row.get('arrival_count') or 0)
-
-        inbound_rows = (
-            await db.execute(
-                select(
-                    PurchaseOrder.request_id.label('request_id'),
-                    func.count(func.distinct(MaterialInbound.id)).label('inbound_count'),
-                )
-                .select_from(MaterialInbound)
-                .join(PurchaseOrder, PurchaseOrder.id == MaterialInbound.order_id)
-                .where(
-                    PurchaseOrder.request_id.in_(normalized_ids),
-                    or_(PurchaseOrder.is_deleted.is_(None), PurchaseOrder.is_deleted == 0),
-                    or_(MaterialInbound.is_deleted.is_(None), MaterialInbound.is_deleted == 0),
-                    MaterialInbound.status == 1,
-                )
-                .group_by(PurchaseOrder.request_id)
-            )
-        ).mappings().all()
-        for row in inbound_rows:
-            request_id = row.get('request_id')
-            if request_id is None:
-                continue
-            snapshot_map[int(request_id)]['inbound_count'] = int(row.get('inbound_count') or 0)
-
-        quantity_rows = (
-            await db.execute(
-                select(
-                    PurchaseOrder.request_id.label('request_id'),
-                    func.coalesce(func.sum(PurchaseOrderDetail.quantity), 0).label('ordered_quantity'),
-                    func.coalesce(func.sum(PurchaseOrderDetail.inbound_quantity), 0).label('inbound_quantity'),
-                )
-                .select_from(PurchaseOrderDetail)
-                .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderDetail.order_id)
-                .where(
-                    PurchaseOrder.request_id.in_(normalized_ids),
-                    or_(PurchaseOrder.is_deleted.is_(None), PurchaseOrder.is_deleted == 0),
-                )
-                .group_by(PurchaseOrder.request_id)
-            )
-        ).mappings().all()
-        for row in quantity_rows:
-            request_id = row.get('request_id')
-            if request_id is None:
-                continue
-            snapshot_map[int(request_id)]['ordered_quantity'] = float(row.get('ordered_quantity') or 0)
-            snapshot_map[int(request_id)]['inbound_quantity'] = float(row.get('inbound_quantity') or 0)
-
-        return snapshot_map
+    ) -> dict[int, dict[str, int | float]]:
+        return await PurchaseRequestExecutionSnapshotService.load_request_execution_snapshot_map(db, request_ids)
 
     @classmethod
     async def refresh_purchase_request_flow_fields(
@@ -385,98 +140,26 @@ class PurchaseRequestService:
 
     @classmethod
     def _build_request_progress_fields(cls, row: dict, execution_snapshot: dict, summary: dict) -> dict:
-        current_stage_code = row.get('current_stage_code')
-        stage_snapshot = row.get('stage_snapshot')
-        if current_stage_code and stage_snapshot:
-            nodes = list(stage_snapshot.get('nodes', [])) if isinstance(stage_snapshot, dict) else []
-            current_stage_label = next(
-                (
-                    str(node.get('label'))
-                    for node in nodes
-                    if str(node.get('code') or '').strip() == str(current_stage_code).strip()
-                ),
-                UnifiedProcurementFlowService.stage_label(current_stage_code) or str(current_stage_code),
-            )
-            return {
-                'currentStageCode': current_stage_code,
-                'currentStageLabel': current_stage_label,
-                'currentStatusLabel': current_stage_label,
-            }
-
-        progress_payload = DesignOrderService._build_stage_progress_payload(
-            request_status=row.get('status'),
-            split_group_count=execution_snapshot.get('split_group_count'),
-            supplier_decision_done=summary.get('decisionStatus') == 'confirmed',
-            purchase_order_count=execution_snapshot.get('purchase_order_count'),
-            accepted_order_count=execution_snapshot.get('accepted_order_count'),
-            delivery_count=execution_snapshot.get('delivery_count'),
-            arrival_count=execution_snapshot.get('arrival_count'),
-            inbound_count=execution_snapshot.get('inbound_count'),
-        )
-        return {
-            'currentStageCode': progress_payload.get('currentStageCode'),
-            'currentStageLabel': progress_payload.get('currentStageLabel'),
-            'currentStatusLabel': DesignOrderService._build_order_status_label(
-                request_status=row.get('status'),
-                purchase_order_count=execution_snapshot.get('purchase_order_count'),
-                accepted_order_count=execution_snapshot.get('accepted_order_count'),
-                delivery_count=execution_snapshot.get('delivery_count'),
-                arrival_count=execution_snapshot.get('arrival_count'),
-                inbound_count=execution_snapshot.get('inbound_count'),
-            ),
-        }
+        return PurchaseRequestReadModelService.build_request_progress_fields(row, execution_snapshot, summary)
 
     @classmethod
     async def _enrich_purchase_request_rows(cls, db: AsyncSession, rows: list[dict]) -> list[dict]:
-        request_ids = [int(item.get('id')) for item in rows if item.get('id') is not None]
-        detail_map: dict[int, list] = {request_id: [] for request_id in request_ids}
-        detail_list = await PurchaseRequestDetailDao.get_purchase_request_detail_list_by_request_ids(db, request_ids)
-        for detail in detail_list:
-            request_id = int(getattr(detail, 'request_id', 0) or 0)
-            if request_id <= 0:
-                continue
-            detail_map.setdefault(request_id, []).append(detail)
-        execution_snapshot_map = await cls._load_request_execution_snapshot_map(db, request_ids)
-
-        enriched_rows: list[dict] = []
-        for row in rows:
-            request_id = int(row.get('id') or 0)
-            summary = cls._build_request_summary(row, detail_map.get(request_id, []))
-            execution_snapshot = execution_snapshot_map.get(
-                request_id,
-                {
-                    'split_group_count': 0,
-                    'purchase_order_count': 0,
-                    'accepted_order_count': 0,
-                    'delivery_count': 0,
-                    'arrival_count': 0,
-                    'inbound_count': 0,
-                },
-            )
-            progress_payload = cls._build_request_progress_fields(row, execution_snapshot, summary)
-            enriched_rows.append(
-                {
-                    **row,
-                    **summary,
-                    'currentStageCode': progress_payload.get('currentStageCode'),
-                    'currentStageLabel': progress_payload.get('currentStageLabel'),
-                    'currentStatusLabel': progress_payload.get('currentStatusLabel'),
-                }
-            )
-        return enriched_rows
+        return await PurchaseRequestReadModelService.enrich_purchase_request_rows(
+            db,
+            rows,
+            snapshot_service=cls,
+        )
 
     @classmethod
     async def get_purchase_request_list_services(
         cls, db: AsyncSession, query_object: PurchaseRequestPageQueryModel, is_page: bool = False
     ) -> PageModel | list[PurchaseRequestModel]:
-        purchase_request_list_result = await PurchaseRequestDao.get_purchase_request_list(db, query_object, is_page)
-        if isinstance(purchase_request_list_result, PageModel):
-            purchase_request_list_result.rows = await cls._enrich_purchase_request_rows(
-                db, list(purchase_request_list_result.rows or [])
-            )
-        elif isinstance(purchase_request_list_result, list):
-            purchase_request_list_result = await cls._enrich_purchase_request_rows(db, purchase_request_list_result)
-        return purchase_request_list_result
+        return await PurchaseRequestReadModelService.get_purchase_request_list_services(
+            db,
+            query_object,
+            is_page,
+            snapshot_service=cls,
+        )
 
     @classmethod
     async def add_purchase_request_services(cls, db: AsyncSession, purchase_request: PurchaseRequestModel) -> int:

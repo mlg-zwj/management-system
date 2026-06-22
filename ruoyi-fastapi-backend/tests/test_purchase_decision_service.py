@@ -68,6 +68,8 @@ from module_admin.entity.vo.purchase_decision_vo import (
     PurchaseDecisionHardwareQuoteSubmitModel,
 )
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderBatchCreateItemModel
+from module_admin.service.purchase_decision_confirm_service import PurchaseDecisionConfirmService
+from module_admin.service.purchase_decision_read_model_service import PurchaseDecisionReadModelService
 from module_admin.service.purchase_decision_service import PurchaseDecisionService
 
 
@@ -93,6 +95,369 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             PurchaseDecisionService.derive_order_no_from_group_no('PG20260605030'),
             'PO20260605030',
         )
+
+    def test_candidate_logic_is_owned_by_candidate_service(self):
+        decision_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_service.py'
+        ).read_text(encoding='utf-8')
+        candidate_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_candidate_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('PurchaseDecisionCandidateService.get_or_rebuild_group_candidates', decision_service)
+        for marker in [
+            'class PurchaseDecisionCandidateService:',
+            'async def get_or_rebuild_group_candidates',
+            'async def build_hardware_price_candidate_payloads',
+            'def build_group_candidate_models',
+            'async def apply_supplier_category_config_priority',
+        ]:
+            self.assertIn(marker, candidate_service)
+
+        for marker in [
+            'config_order_map = {}',
+            "'source_type': 'hardware_price'",
+            'PurchaseDecisionGroupCandidateModel.model_validate(item).model_dump()',
+        ]:
+            self.assertNotIn(marker, decision_service)
+            self.assertIn(marker, candidate_service)
+
+    def test_group_pricing_logic_is_owned_by_candidate_service(self):
+        decision_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_service.py'
+        ).read_text(encoding='utf-8')
+        candidate_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_candidate_service.py'
+        ).read_text(encoding='utf-8')
+        pricing_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_pricing_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('PurchaseDecisionCandidateService.resolve_group_pricing', decision_service)
+        self.assertIn('PurchaseDecisionPricingService.resolve_group_pricing', candidate_service)
+        for marker in [
+            'class PurchaseDecisionPricingService:',
+            'async def resolve_group_pricing',
+            'should_preview_hardware_supplier_price',
+            'should_lookup_steel_price',
+            '_load_active_hardware_price_rows',
+            "group_total_amount': round(total_amount, 2)",
+        ]:
+            self.assertIn(marker, pricing_service)
+
+        for marker in [
+            'should_preview_hardware_supplier_price',
+            'should_lookup_steel_price',
+            "group_total_amount': round(total_amount, 2)",
+        ]:
+            self.assertNotIn(marker, decision_service)
+            self.assertNotIn(marker, candidate_service)
+
+    def test_decision_read_model_logic_is_owned_by_read_model_service(self):
+        decision_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_service.py'
+        ).read_text(encoding='utf-8')
+        read_model_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_read_model_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseDecisionReadModelService.list_group_rows_services',
+            'PurchaseDecisionReadModelService.get_group_detail_services',
+            'async def confirm_group_decision_services',
+            'async def create_purchase_order_from_group_services',
+        ]:
+            self.assertIn(marker, decision_service)
+
+        for marker in [
+            'class PurchaseDecisionReadModelService:',
+            'async def list_group_rows_services',
+            'async def get_group_detail_services',
+            'PurchaseDecisionRowModel(',
+            'PurchaseDecisionDetailModel(',
+            'PurchaseSupplierAiConversationService.sync_pending_decision_ai_orders_services',
+        ]:
+            self.assertIn(marker, read_model_service)
+
+        for marker in [
+            'PurchaseDecisionRowModel(',
+            'PurchaseDecisionDetailModel(',
+            'PurchaseSupplierAiConversationService.sync_pending_decision_ai_orders_services',
+        ]:
+            self.assertNotIn(marker, decision_service)
+            self.assertIn(marker, read_model_service)
+
+    def test_receive_site_priority_logic_is_owned_by_receive_site_priority_service(self):
+        decision_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_service.py'
+        ).read_text(encoding='utf-8')
+        candidate_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_candidate_service.py'
+        ).read_text(encoding='utf-8')
+        priority_service = (
+            BACKEND_ROOT
+            / 'module_admin'
+            / 'service'
+            / 'purchase_decision_candidate_receive_site_priority_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('PurchaseDecisionCandidateService.apply_receive_site_priority', decision_service)
+        self.assertIn(
+            'PurchaseDecisionCandidateReceiveSitePriorityService.apply_receive_site_priority',
+            candidate_service,
+        )
+        for marker in [
+            'class PurchaseDecisionCandidateReceiveSitePriorityService:',
+            'def calculate_geo_rank_score',
+            'supplier_receive_site_priority_dao.list_by_receive_site_and_suppliers',
+            'receive_site_dao.get_by_id',
+            'partner_dao.list_partners_by_ids',
+            "ranking_reason'] = 'receive_site_priority'",
+        ]:
+            self.assertIn(marker, priority_service)
+
+        for marker in [
+            'SupplierReceiveSitePriorityDao.list_by_receive_site_and_suppliers',
+            'ReceiveSiteDao.get_by_id',
+            'PartnerDao.list_partners_by_ids',
+            'geo_rank, geo_reason =',
+        ]:
+            self.assertNotIn(marker, candidate_service)
+        for marker in [
+            'supplier_receive_site_priority_dao.list_by_receive_site_and_suppliers',
+            'receive_site_dao.get_by_id',
+            'partner_dao.list_partners_by_ids',
+            'geo_rank, geo_reason =',
+        ]:
+            self.assertIn(marker, priority_service)
+
+    def test_idle_decision_logic_is_owned_by_idle_service(self):
+        decision_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_service.py'
+        ).read_text(encoding='utf-8')
+        idle_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_idle_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseDecisionIdleService.load_active_idle_decision_map',
+            'PurchaseDecisionIdleService.apply_idle_decisions_to_group_details',
+            'PurchaseDecisionIdleService.finalize_idle_decisions_for_order',
+        ]:
+            self.assertIn(marker, decision_service)
+
+        for marker in [
+            'class PurchaseDecisionIdleService:',
+            'async def load_active_idle_decision_map',
+            'def apply_idle_decisions_to_group_details',
+            'async def finalize_idle_decisions_for_order',
+            'PurchaseRequestDetailScrapDecisionDao',
+            'ScrapInventoryDao',
+            'ScrapInventoryFlowDao',
+        ]:
+            self.assertIn(marker, idle_service)
+
+        for marker in [
+            'order_quantity = round(max(original_quantity - idle_quantity, 0), 3)',
+            "raise ValueError('闲置库存不存在，不能生成采购订单')",
+            "flow_type='use'",
+            "'reserved_quantity': after_reserved",
+            "'status': 'used'",
+        ]:
+            self.assertNotIn(marker, decision_service)
+            self.assertIn(marker, idle_service)
+
+    def test_supplier_inquiry_logic_is_owned_by_inquiry_service(self):
+        decision_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_service.py'
+        ).read_text(encoding='utf-8')
+        inquiry_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_inquiry_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseDecisionInquiryService.send_supplier_inquiry_services',
+            'PurchaseDecisionInquiryService.date_value',
+            'PurchaseDecisionInquiryService.build_supplier_inquiry_scope',
+        ]:
+            self.assertIn(marker, decision_service)
+
+        for marker in [
+            'class PurchaseDecisionInquiryService:',
+            'async def send_supplier_inquiry_services',
+            'def build_supplier_inquiry_scope',
+            'EntrustOutsourceRequest',
+            'EntrustInvitation',
+            'ProcurePriceDao',
+            'PurchaseRequestSplitGroupDao',
+        ]:
+            self.assertIn(marker, inquiry_service)
+
+        for marker in [
+            "raise ValueError('只有五金拆单组支持供应商询价')",
+            "title = f'采购询价信息 - {group_no}'",
+            "customer_name='采购'",
+            "status='sent'",
+            "'pricing_mode': 'detail_sum'",
+            "'purchase_group_no': group_snapshot.get('group_no')",
+        ]:
+            self.assertNotIn(marker, decision_service)
+            self.assertIn(marker, inquiry_service)
+
+    def test_hardware_quote_logic_is_owned_by_hardware_quote_service(self):
+        decision_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_service.py'
+        ).read_text(encoding='utf-8')
+        quote_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_hardware_quote_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn(
+            'PurchaseDecisionHardwareQuoteService.submit_hardware_quote_for_approval_services',
+            decision_service,
+        )
+        for marker in [
+            'class PurchaseDecisionHardwareQuoteService:',
+            'async def submit_hardware_quote_for_approval_services',
+            'add_hardware_price',
+            'add_price_approval',
+            'GROUP_STATUS_PENDING_PRICING_CONFIRM',
+        ]:
+            self.assertIn(marker, quote_service)
+
+        for marker in [
+            "raise ValueError('只有五金拆单组支持提交报价审批')",
+            "source_type='split_group_quote'",
+            "price_type='hardware'",
+            "'pricing_mode': 'hardware_quote'",
+        ]:
+            self.assertNotIn(marker, decision_service)
+            self.assertIn(marker, quote_service)
+
+    def test_purchase_order_creation_logic_is_owned_by_order_service(self):
+        decision_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_service.py'
+        ).read_text(encoding='utf-8')
+        order_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_order_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('PurchaseDecisionOrderService.create_purchase_order_from_group_services', decision_service)
+        for marker in [
+            'class PurchaseDecisionOrderService:',
+            'async def create_purchase_order_from_group_services',
+            'get_group_by_id_for_update',
+            'create_purchase_orders_from_workbench_groups_services',
+            'mark_group_ordered',
+        ]:
+            self.assertIn(marker, order_service)
+
+        for marker in [
+            "raise ValueError('当前分组尚未完成采购决策，不能生成采购订单')",
+            "'receive_party_type': 'company'",
+            'sync_tracking_for_request_details',
+            'refresh_purchase_request_flow_fields',
+        ]:
+            self.assertNotIn(marker, decision_service)
+            self.assertIn(marker, order_service)
+
+    def test_group_snapshot_logic_is_owned_by_group_snapshot_service(self):
+        decision_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_service.py'
+        ).read_text(encoding='utf-8')
+        snapshot_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_group_snapshot_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseDecisionGroupSnapshotService.snapshot_group',
+            'PurchaseDecisionGroupSnapshotService.snapshot_group_details',
+            'PurchaseDecisionGroupSnapshotService.normalize_group_status',
+            'PurchaseDecisionGroupSnapshotService.default_pricing_mode',
+        ]:
+            self.assertIn(marker, decision_service)
+
+        for marker in [
+            'class PurchaseDecisionGroupSnapshotService:',
+            'def snapshot_group',
+            'def snapshot_group_details',
+            'def normalize_group_status',
+            'def existing_order_batch_result',
+            'DEFAULT_FACTORY_RECEIVE_SITE',
+        ]:
+            self.assertIn(marker, snapshot_service)
+
+        for marker in [
+            "snapshot_fields = (",
+            "return f'PO{value[2:]}'",
+            "return 'weight_based'",
+            "return 'detail_sum'",
+        ]:
+            self.assertNotIn(marker, decision_service)
+            self.assertIn(marker, snapshot_service)
+
+    def test_decision_confirm_logic_is_owned_by_confirm_service(self):
+        decision_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_service.py'
+        ).read_text(encoding='utf-8')
+        confirm_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_confirm_service.py'
+        ).read_text(encoding='utf-8')
+
+        for marker in [
+            'PurchaseDecisionConfirmService.confirm_group_decision_services',
+            'PurchaseDecisionConfirmService.resolve_confirmed_supplier',
+        ]:
+            self.assertIn(marker, decision_service)
+
+        for marker in [
+            'class PurchaseDecisionConfirmService:',
+            'async def resolve_confirmed_supplier',
+            'async def confirm_group_decision_services',
+            'UnifiedProcurementFlowService.build_group_flow_fields',
+            'PurchaseRequestSupplierCandidateDao.mark_group_candidate_selected',
+            'PurchaseRequestSplitGroupDao.update_group_detail_supplier_snapshot',
+        ]:
+            self.assertIn(marker, confirm_service)
+
+        for marker in [
+            "raise ValueError('采购决策已完成，不支持再次确认')",
+            'UnifiedProcurementFlowService.build_group_flow_fields',
+            'PurchaseRequestSupplierCandidateDao.mark_group_candidate_selected(db, group_id, supplier_id)',
+            "'decision_confirmed_by': operator_id",
+        ]:
+            self.assertNotIn(marker, decision_service)
+            self.assertIn(marker, confirm_service)
+
+    async def test_confirm_group_decision_delegates_to_confirm_service_with_facade(self):
+        payload = PurchaseDecisionConfirmModel(
+            supplier_id=920205,
+            delivery_date=datetime(2026, 6, 20),
+            pricing_mode='system_price',
+            final_confirmed_price=12.5,
+        )
+        expected = SimpleNamespace(group_id=1)
+
+        with patch.object(
+            PurchaseDecisionConfirmService,
+            'confirm_group_decision_services',
+            AsyncMock(return_value=expected),
+        ) as confirm_group:
+            result = await PurchaseDecisionService.confirm_group_decision_services(
+                SimpleNamespace(),
+                group_id=1,
+                payload=payload,
+                operator_id=7,
+                operator_name='buyer',
+            )
+
+        self.assertIs(result, expected)
+        confirm_group.assert_awaited_once()
+        self.assertEqual(confirm_group.await_args.kwargs['group_id'], 1)
+        self.assertIs(confirm_group.await_args.kwargs['payload'], payload)
+        self.assertEqual(confirm_group.await_args.kwargs['operator_id'], 7)
+        self.assertEqual(confirm_group.await_args.kwargs['operator_name'], 'buyer')
+        self.assertIs(confirm_group.await_args.kwargs['decision_service'], PurchaseDecisionService)
 
     @staticmethod
     def _group_candidate_payload(

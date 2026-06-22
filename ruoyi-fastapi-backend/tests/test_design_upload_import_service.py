@@ -160,8 +160,14 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
             AsyncMock(return_value=None),
         )
         self.part_lookup_mock = self.part_lookup_patch.start()
+        self.workflow_patch = patch(
+            "module_admin.service.design_upload_import_service.WorkflowService.start_process_services",
+            AsyncMock(return_value=SimpleNamespace(id=6601)),
+        )
+        self.start_design_workflow_mock = self.workflow_patch.start()
 
     async def asyncTearDown(self):
+        self.workflow_patch.stop()
         self.part_lookup_patch.stop()
         self.mold_lookup_patch.stop()
         self.material_resolver_patch.stop()
@@ -171,6 +177,16 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         columns = PurchaseRequest.__table__.columns.keys()
         self.assertIn("design_order_type", columns)
+
+    def test_resolve_design_approval_process_code_routes_new_model_and_repair(self):
+        self.assertEqual(
+            DesignUploadImportService._resolve_design_approval_process_code("new_model"),
+            "design_new_model_approval",
+        )
+        self.assertEqual(
+            DesignUploadImportService._resolve_design_approval_process_code("repair_other"),
+            "design_modify_model_approval",
+        )
 
     def test_purchase_request_detail_has_steel_process_fields(self):
         from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
@@ -244,12 +260,14 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request.__class__.__name__, "PurchaseRequest")
         self.assertEqual(request.request_no, "PR202605060001")
         self.assertEqual(request.approval_status, "design_pending")
+        self.assertEqual(request.workflow_instance_id, 6601)
         self.assertEqual(request.current_stage_code, "approval_confirm")
         self.assertEqual(request.expected_date.strftime("%Y-%m-%d"), "2026-06-05")
         self.assertEqual(detail.request_id, 1001)
         self.assertEqual(detail.request_no, "PR202605060001")
         self.assertEqual(detail.material_no, "U1-01")
         self.assertEqual(session.status, "imported")
+        self.start_design_workflow_mock.assert_awaited()
         db.commit.assert_awaited_once()
 
     @unittest.skip("two-stage flow stores upload data as a design draft; details are created after design approval")
