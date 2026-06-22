@@ -6,6 +6,7 @@ from typing import Any
 
 from backend.app.agent.skills.approval_detail_enrichment import (
     enrich_workflow_detail_with_business_detail,
+    first_detail_rows,
 )
 from backend.app.agent.skills.erp_context import run_erp_context_skill
 from backend.app.workflow.procurement.client import ProcurementApiClient
@@ -78,10 +79,7 @@ def run_purchase_approval_query(
                 token=token,
             ).get_design_order_approval_detail(request_id, instance_id=instance_id)
             client = ProcurementApiClient(base_url, token=token)
-            try:
-                business_detail = client.get_design_order(request_id)
-            except Exception:
-                business_detail = None
+            business_detail = _load_purchase_approval_business_detail(client, request_id)
             return enrich_workflow_detail_with_business_detail(
                 workflow_detail,
                 business_detail,
@@ -121,3 +119,59 @@ def run_purchase_approval_action(
 
 def _list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else []
+
+
+def _load_purchase_approval_business_detail(
+    client: ProcurementApiClient,
+    request_id: int,
+) -> dict[str, Any] | None:
+    """Load material rows for a design-upload workflow in purchase-manager view.
+
+    Purchase managers may not have permission to read /design/order/{id}; when that
+    happens, fall back to the purchase-request detail list that belongs to the same
+    design-upload request id.
+    """
+
+    fallback_detail: dict[str, Any] | None = None
+    for loader in (client.get_design_order, client.get_approval_request):
+        try:
+            detail = loader(request_id)
+        except Exception:
+            continue
+        if isinstance(detail, dict):
+            fallback_detail = detail
+            if first_detail_rows(detail):
+                return detail
+
+    try:
+        detail_payload = client.list_purchase_request_details(
+            requestId=request_id,
+            pageNum=1,
+            pageSize=500,
+        )
+    except Exception:
+        return fallback_detail
+
+    rows = _rows(detail_payload)
+    if not rows:
+        return fallback_detail
+    return {
+        **(fallback_detail or {}),
+        "details": rows,
+        "items": rows,
+        "rows": rows,
+        "total": detail_payload.get("total") or len(rows),
+    }
+
+
+def _rows(payload: Any) -> list[dict[str, Any]]:
+    if isinstance(payload, list):
+        return [item for item in payload if isinstance(item, dict)]
+    if not isinstance(payload, dict):
+        return []
+    for key in ("rows", "records", "items", "list", "details"):
+        rows = _rows(payload.get(key))
+        if rows:
+            return rows
+    data = payload.get("data")
+    return _rows(data) if isinstance(data, (dict, list)) else []

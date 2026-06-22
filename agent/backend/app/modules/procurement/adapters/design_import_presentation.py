@@ -108,15 +108,15 @@ def design_import_widget(state: dict[str, Any]) -> dict[str, Any]:
 
 
 def design_import_interaction(state: dict[str, Any]) -> dict[str, Any]:
-    schema, values = design_import_approver_schema(state)
+    launch_config = state.get("launchConfig") if isinstance(state.get("launchConfig"), dict) else {}
     return {
         "id": f"design-import-confirm:{state.get('idempotencyKey') or payloads.stable_hash(state)}",
         "type": "form",
         "title": "提交设计审批",
-        "message": "确认后会发起设计上传审批。" if not schema else "请先选择本次审批人员，再提交设计审批。",
+        "message": "请选择新模或修改模，再按对应审批流程添加审批人员。",
         "actionType": "procurement.design_import.confirm",
         "riskLevel": "medium",
-        "schema": schema,
+        "schema": [],
         "values": {
             "accepted": True,
             "remark": "",
@@ -124,7 +124,8 @@ def design_import_interaction(state: dict[str, Any]) -> dict[str, Any]:
             "importMode": "new_request",
             "designOrderType": "new_model",
             "idempotencyKey": state.get("idempotencyKey"),
-            **values,
+            "launchConfig": launch_config,
+            "launchConfigs": launch_config.get("byDesignOrderType") or {},
         },
         "submitLabel": "提交设计审批",
     }
@@ -174,6 +175,11 @@ def launch_candidate_user_options(node: dict[str, Any]) -> list[dict[str, Any]]:
 def selected_approver_summary(state: dict[str, Any]) -> str:
     launch_config = state.get("launchConfig") if isinstance(state.get("launchConfig"), dict) else {}
     confirm_payload = state.get("confirmPayload") if isinstance(state.get("confirmPayload"), dict) else {}
+    design_order_type = payloads.normalize_design_order_type(confirm_payload.get("designOrderType"))
+    configs_by_type = launch_config.get("byDesignOrderType") if isinstance(launch_config.get("byDesignOrderType"), dict) else {}
+    typed_launch_config = configs_by_type.get(design_order_type)
+    if isinstance(typed_launch_config, dict):
+        launch_config = typed_launch_config
     overrides = [
         payloads.normalize_approver_override(item)
         for item in payloads.list_dicts(confirm_payload.get("approverOverrides"))

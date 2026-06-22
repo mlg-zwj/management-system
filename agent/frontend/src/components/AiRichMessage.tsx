@@ -11,6 +11,7 @@ import {
   ListChecks,
   X,
 } from "lucide-react";
+import { DesignApprovalLaunchDrawer } from "@/modules/procurement/designUpload/DesignApprovalLaunchDrawer";
 
 export type MessageMetrics = {
   model?: string | null;
@@ -948,6 +949,16 @@ function InteractionCard({
 
   if (submitted && interaction.actionType === "procurement.design_import.confirm") {
     return null;
+  }
+
+  if (interaction.actionType === "procurement.design_import.confirm") {
+    return (
+      <DesignApprovalLaunchDrawer
+        interaction={interaction}
+        state={state}
+        onSubmit={onSubmit}
+      />
+    );
   }
 
   function resolveFieldOptionGroupKey(field: InteractionSchemaField) {

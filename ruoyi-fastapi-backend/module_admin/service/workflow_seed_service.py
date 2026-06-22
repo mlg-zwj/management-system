@@ -159,7 +159,7 @@ class WorkflowSeedService:
         process_name: str,
         process_type: str,
         description: str,
-        approval_nodes: list[tuple[str, str, str]],
+        approval_nodes: list[tuple[str, str, str, str]],
     ) -> None:
         result = await db.execute(
             select(ProcessDefinition).where(
@@ -173,7 +173,7 @@ class WorkflowSeedService:
             process.description = description
             process.status = 'active'
             process.is_deleted = 0
-            for node_code, _node_name, role_ids in approval_nodes:
+            for node_code, _node_name, approver_type, role_ids in approval_nodes:
                 node_result = await db.execute(
                     select(NodeDefinition).where(
                         NodeDefinition.process_id == process.id,
@@ -182,11 +182,11 @@ class WorkflowSeedService:
                     )
                 )
                 approval_node = node_result.scalar_one_or_none()
-                if approval_node and approval_node.role_ids != role_ids:
-                    approval_node.approver_type = 'role'
+                if approval_node:
+                    approval_node.approver_type = approver_type
                     approval_node.approver_ids = ''
-                    approval_node.role_ids = role_ids
-                    approval_node.selection_mode = 'role_auto'
+                    approval_node.role_ids = role_ids if approver_type == 'role' else ''
+                    approval_node.selection_mode = 'role_user_select' if approver_type == 'role' else 'role_auto'
             await db.flush()
             return
 
@@ -216,17 +216,17 @@ class WorkflowSeedService:
         await db.flush()
 
         previous_node = start_node
-        for node_order, (node_code, node_name, role_ids) in enumerate(approval_nodes, start=2):
+        for node_order, (node_code, node_name, approver_type, role_ids) in enumerate(approval_nodes, start=2):
             approval_node = NodeDefinition(
                 process_id=process.id,
                 node_code=node_code,
                 node_name=node_name,
                 node_type='approval',
                 node_order=node_order,
-                approver_type='role',
+                approver_type=approver_type,
                 approver_ids='',
-                role_ids=role_ids,
-                selection_mode='role_auto',
+                role_ids=role_ids if approver_type == 'role' else '',
+                selection_mode='role_user_select' if approver_type == 'role' else 'role_auto',
             )
             db.add(approval_node)
             await db.flush()
@@ -266,8 +266,8 @@ class WorkflowSeedService:
             process_type='design_new_model',
             description='设计新模上传后按设计主管、采购主管顺序审批',
             approval_nodes=[
-                ('DESIGN_MANAGER_APPROVAL', '设计主管审批', await cls._resolve_design_manager_role_ids(db)),
-                ('PURCHASE_MANAGER_APPROVAL', '采购主管审批', await cls._resolve_purchase_manager_role_ids(db)),
+                ('DESIGN_MANAGER_APPROVAL', '设计主管审批', 'dept_head', ''),
+                ('PURCHASE_MANAGER_APPROVAL', '采购主管审批', 'role', await cls._resolve_purchase_manager_role_ids(db)),
             ],
         )
 
@@ -280,9 +280,9 @@ class WorkflowSeedService:
             process_type='design_modify_model',
             description='修改模提交后按设计主管、总经理、采购主管顺序审批',
             approval_nodes=[
-                ('DESIGN_MANAGER_APPROVAL', '设计主管审批', await cls._resolve_design_manager_role_ids(db)),
-                ('GENERAL_MANAGER_APPROVAL', '总经理审批', await cls._resolve_general_manager_role_ids(db)),
-                ('PURCHASE_MANAGER_APPROVAL', '采购主管审批', await cls._resolve_purchase_manager_role_ids(db)),
+                ('DESIGN_MANAGER_APPROVAL', '设计主管审批', 'dept_head', ''),
+                ('GENERAL_MANAGER_APPROVAL', '总经理审批', 'role', await cls._resolve_general_manager_role_ids(db)),
+                ('PURCHASE_MANAGER_APPROVAL', '采购主管审批', 'role', await cls._resolve_purchase_manager_role_ids(db)),
             ],
         )
 

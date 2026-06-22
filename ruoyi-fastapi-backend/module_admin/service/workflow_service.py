@@ -224,7 +224,7 @@ class WorkflowService:
         if not first_approval_node:
             raise ValueError('流程缺少审批节点')
         override_map = cls._build_approver_override_map(start_data)
-        node_assignee_map = await cls._build_node_assignee_map(db, nodes, override_map)
+        node_assignee_map = await cls._build_node_assignee_map(db, nodes, override_map, user_id)
         cc_user_ids = await cls._normalize_existing_user_ids(db, getattr(start_data, 'cc_user_ids', []) or [])
         instance = ProcessInstance(
             process_id=process_def.id,
@@ -298,7 +298,11 @@ class WorkflowService:
         assignee_ids: list[int] | None = None,
     ):
         if assignee_ids is None:
-            assignee_ids = await cls._resolve_node_assignee_ids(db, node)
+            assignee_ids = await cls._resolve_node_assignee_ids(
+                db,
+                node,
+                initiator_user_id=getattr(instance, 'initiator_id', None),
+            )
         created_count = 0
         created_user_ids = []
         for assignee_id in set(assignee_ids):
@@ -942,7 +946,11 @@ class WorkflowService:
         for record in records:
             records_by_node_id[int(getattr(record, 'node_id', 0) or 0)] = record
 
-        approver_map = await cls._build_definition_node_user_map(db, definitions)
+        approver_map = await cls._build_definition_node_user_map(
+            db,
+            definitions,
+            initiator_user_id=getattr(instance, 'initiator_id', None),
+        )
         result = []
         for node in definitions:
             if getattr(node, 'node_type', None) == 'start':
@@ -998,13 +1006,22 @@ class WorkflowService:
         return 'waiting'
 
     @classmethod
-    async def _build_definition_node_user_map(cls, db: AsyncSession, nodes: list[NodeDefinition]) -> dict[int, list[dict]]:
+    async def _build_definition_node_user_map(
+        cls,
+        db: AsyncSession,
+        nodes: list[NodeDefinition],
+        initiator_user_id: int | None = None,
+    ) -> dict[int, list[dict]]:
         result: dict[int, list[dict]] = {}
         for node in nodes:
             if getattr(node, 'node_type', None) != 'approval':
                 continue
             node_id = int(getattr(node, 'id', 0) or 0)
-            user_ids = await cls._resolve_node_assignee_ids(db, node)
+            user_ids = await cls._resolve_node_assignee_ids(
+                db,
+                node,
+                initiator_user_id=initiator_user_id,
+            )
             users = await UserDao.get_user_basic_list_by_ids(db, user_ids)
             user_map = {
                 int(user.user_id): {
@@ -1071,6 +1088,7 @@ class WorkflowService:
         db: AsyncSession,
         nodes: list[NodeDefinition],
         override_map: dict[str, dict[str, list[int]]],
+        initiator_user_id: int | None = None,
     ) -> dict[int, list[int]]:
         result: dict[int, list[int]] = {}
         for node in nodes:
@@ -1080,6 +1098,7 @@ class WorkflowService:
                 db,
                 node,
                 override_map.get(node.node_code),
+                initiator_user_id=initiator_user_id,
             )
         return result
 
@@ -1089,7 +1108,9 @@ class WorkflowService:
         db: AsyncSession,
         node: NodeDefinition,
         override: dict[str, list[int]] | None = None,
+        initiator_user_id: int | None = None,
     ) -> list[int]:
+        approver_type = getattr(node, 'approver_type', None) or 'role'
         selection_mode = getattr(node, 'selection_mode', None) or 'role_auto'
         override = override or {}
         override_user_ids = cls._normalize_ids(override.get('user_ids'))
@@ -1101,8 +1122,11 @@ class WorkflowService:
         configured_role_ids = override_role_ids or cls._split_ids(getattr(node, 'role_ids', None))
         configured_user_ids = cls._split_ids(getattr(node, 'approver_ids', None))
 
-        if getattr(node, 'approver_type', None) == 'user':
+        if approver_type == 'user':
             return override_user_ids or configured_user_ids
+
+        if approver_type == 'dept_head':
+            return await cls._resolve_dept_head_assignee_ids(db, node, initiator_user_id)
 
         role_user_ids: set[int] = set()
         for role_id in configured_role_ids:
@@ -1123,6 +1147,32 @@ class WorkflowService:
                 raise ValueError(f'流程节点 {node.node_name} 指定的审批人不属于配置角色')
             return override_user_ids
         return sorted(role_user_ids)
+
+    @classmethod
+    async def _resolve_dept_head_assignee_ids(
+        cls,
+        db: AsyncSession,
+        node: NodeDefinition,
+        initiator_user_id: int | None,
+    ) -> list[int]:
+        if not initiator_user_id:
+            raise ValueError(f'流程节点 {node.node_name} 需要发起人信息以匹配部门主管')
+        initiator = await UserDao.get_user_basic_by_id(db, int(initiator_user_id))
+        if not initiator:
+            raise ValueError(f'流程节点 {node.node_name} 未找到发起人信息')
+        initiator_dept_id = int(getattr(initiator, 'dept_id', 0) or 0)
+        if initiator_dept_id <= 0:
+            raise ValueError(f'流程节点 {node.node_name} 发起人未设置所属部门')
+        dept = await UserDao.get_user_dept_info(db, initiator_dept_id)
+        if not dept:
+            raise ValueError(f'流程节点 {node.node_name} 发起人所属部门不存在或已停用')
+        leader_name = str(getattr(dept, 'leader', None) or '').strip()
+        if not leader_name:
+            raise ValueError(f'流程节点 {node.node_name} 发起人所属部门未配置负责人')
+        leader = await UserDao.get_user_by_dept_and_display_name(db, initiator_dept_id, leader_name)
+        if not leader:
+            raise ValueError(f'流程节点 {node.node_name} 未找到部门负责人对应的启用用户')
+        return [int(leader.user_id)]
 
     @classmethod
     async def _create_instance_node_snapshots(

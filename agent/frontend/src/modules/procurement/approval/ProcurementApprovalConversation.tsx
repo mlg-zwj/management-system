@@ -1204,12 +1204,12 @@ function submitWorkflowRow(detail: ApprovalDrawerDetail | null, sections: Messag
   return approvalWorkflowRows(detail, sections)[0] ?? null;
 }
 
-function workflowContextButtonLabel(row: Record<string, unknown>, index: number) {
+function workflowContextButtonLabel(row: Record<string, unknown>, index: number, tone: string) {
   const title = workflowNodeTitle(row, index);
   if (isSubmitWorkflowRow(row, index)) {
     return "物料明细";
   }
-  if (title.includes("采购")) {
+  if (title.includes("采购") && tone !== "waiting") {
     return "采购明细";
   }
   return "";
@@ -1322,7 +1322,7 @@ function ApprovalWorkflowTimeline({
         const people = workflowNodePeople(row);
         const comment = workflowNodeComment(row);
         const time = workflowNodeTime(row);
-        const contextButtonLabel = workflowContextButtonLabel(row, index);
+        const contextButtonLabel = workflowContextButtonLabel(row, index, tone);
         const canOpenMaterial = Boolean(contextButtonLabel) && materialSections.length > 0;
         return (
           <div className="approval-workflow-node" data-tone={tone} key={`workflow-node-${rowIdentity(row, index)}`}>
