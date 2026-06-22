@@ -44,21 +44,12 @@ async def confirm_order_for_route(
     )
     idempotency_key = f"agent-route|order|{group_id}|{decision_payload.get('supplierId')}"
     try:
-        decision_result = await asyncio.to_thread(
-            client.confirm_decision,
-            group_id,
-            decision_payload,
-        )
-        order_result = await asyncio.to_thread(client.create_order, group_id)
-        order_id = _first_order_id(order_result)
         award_payload = {
             **decision_payload,
             "requestKey": f"agent-route:split:{group_id}:accept",
             "groupId": group_id,
             "groupNo": group_no,
-            "orderId": order_id,
-            "purchaseOrderId": order_id,
-            "createOrder": False,
+            "createOrder": True,
         }
         award_result = await asyncio.to_thread(
             client.call_agent_procurement_endpoint,
@@ -66,6 +57,8 @@ async def confirm_order_for_route(
             award_payload,
             idempotency_key=idempotency_key,
         )
+        order_result = award_result.get("order") if isinstance(award_result.get("order"), dict) else {}
+        order_id = _first_order_id(order_result) or _first_order_id(award_result)
         projection = await buyer_route_projection.create_projection_for_route(
             create_procurement_order=create_procurement_order,
             default_reply_timeout_minutes=default_reply_timeout_minutes,
@@ -73,7 +66,11 @@ async def confirm_order_for_route(
             group=group,
             preview=preview,
             order_type="purchase",
-            erp_action={**award_result, "order": order_result},
+            erp_action={
+                **award_result,
+                "order": order_result,
+                **({"orderId": order_id, "purchaseOrderId": order_id} if order_id is not None else {}),
+            },
         )
     except Exception as exc:
         return _route_action_error(preview, action="direct_award", message=str(exc))
@@ -83,11 +80,11 @@ async def confirm_order_for_route(
         "action": "direct_award",
         "status": "routed",
         "routePreview": preview,
-        "decision": decision_result,
+        "decision": award_result.get("decision"),
         "order": order_result,
         "erpAction": award_result,
         "projection": projection,
-        "message": "ERP 已确认决策、生成采购订单并派发供应商接单。",
+        "message": "ERP 已自动确认决策、生成采购订单并派发供应商接单。",
     }
 
 

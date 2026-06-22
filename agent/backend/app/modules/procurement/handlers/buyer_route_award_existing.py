@@ -54,10 +54,7 @@ async def award_confirmed_or_ordered_route(
                 action="direct_award",
                 message="已定标下单缺少供应商、价格或交期。",
             )
-        order_result: dict[str, Any] = {}
-        if create_order:
-            order_result = await asyncio.to_thread(client.create_order, group_id)
-        order_id = _first_order_id(order_result) or int_or_none(
+        existing_order_id = int_or_none(
             first_non_empty(
                 detail_payload,
                 "orderId",
@@ -74,24 +71,28 @@ async def award_confirmed_or_ordered_route(
             "requestKey": f"agent-route:split:{group_id}:accept",
             "groupId": group_id,
             "groupNo": group_no,
-            "createOrder": False,
+            "createOrder": create_order,
         }
-        if order_id is not None:
-            award_payload["orderId"] = order_id
-            award_payload["purchaseOrderId"] = order_id
+        if existing_order_id is not None:
+            award_payload["orderId"] = existing_order_id
+            award_payload["purchaseOrderId"] = existing_order_id
         award_result = await asyncio.to_thread(
             client.call_agent_procurement_endpoint,
             "/api/agent/procurement/actions/award",
             award_payload,
             idempotency_key=idempotency_key,
         )
-        if not order_result:
-            order_id = _first_order_id(award_result) or order_id
-            if order_id is not None and hasattr(client, "get_order"):
-                try:
-                    order_result = await asyncio.to_thread(client.get_order, order_id)
-                except Exception:
-                    order_result = {}
+        order_result = award_result.get("order") if isinstance(award_result.get("order"), dict) else {}
+        order_id = (
+            _first_order_id(order_result)
+            or _first_order_id(award_result)
+            or existing_order_id
+        )
+        if not order_result and order_id is not None and hasattr(client, "get_order"):
+            try:
+                order_result = await asyncio.to_thread(client.get_order, order_id)
+            except Exception:
+                order_result = {}
         projection = await buyer_route_projection.create_projection_for_route(
             create_procurement_order=create_procurement_order,
             default_reply_timeout_minutes=default_reply_timeout_minutes,
@@ -99,7 +100,11 @@ async def award_confirmed_or_ordered_route(
             group=group,
             preview=resolved_preview,
             order_type="purchase",
-            erp_action={**award_result, **({"order": order_result} if order_result else {})},
+            erp_action={
+                **award_result,
+                **({"order": order_result} if order_result else {}),
+                **({"orderId": order_id, "purchaseOrderId": order_id} if order_id is not None else {}),
+            },
         )
     except Exception as exc:
         return _route_action_error(preview, action="direct_award", message=str(exc))

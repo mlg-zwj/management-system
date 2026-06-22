@@ -151,7 +151,6 @@ function PurchaseWorkbenchGroupRow({
   const fixedGroupCount = relatedGroups.length;
   const primaryAction = purchaseWorkbenchPrimaryAction(group);
   const title = isPendingSplitGroup ? "拆单处理" : group.ruleLabel || group.label;
-  const canShowPrimaryAction = !todoOnly || primaryAction === "split";
 
   return (
     <div className="purchase-workbench-group">
@@ -171,18 +170,14 @@ function PurchaseWorkbenchGroupRow({
           <Eye size={14} />
           <span>明细</span>
         </button>
-        {todoOnly ? null : (
-          <button disabled={busy} type="button" onClick={() => onAction(group, "materials")}>
-            <ClipboardList size={14} />
-            <span>分析</span>
-          </button>
-        )}
-        {canShowPrimaryAction ? (
-          <button disabled={busy} type="button" onClick={() => onPrimaryAction(group)}>
-            <RefreshCw size={14} />
-            <span>{purchaseWorkbenchActionLabel(primaryAction)}</span>
-          </button>
-        ) : null}
+        <button disabled={busy} type="button" onClick={() => onAction(group, "materials")}>
+          <ClipboardList size={14} />
+          <span>分析</span>
+        </button>
+        <button disabled={busy} type="button" onClick={() => onPrimaryAction(group)}>
+          <RefreshCw size={14} />
+          <span>{purchaseWorkbenchActionLabel(primaryAction)}</span>
+        </button>
       </div>
       {isExpanded ? (
         <div className="purchase-workbench-detail-table-wrap">
