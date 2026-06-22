@@ -69,7 +69,9 @@ $BackendPort = Get-ProjectIntSetting "AGENT_BACKEND_PORT" 19080
 $FrontendPort = Get-ProjectIntSetting "AGENT_FRONTEND_PORT" 19081
 $PostgresPort = if ($UseRootCompose) { Get-ProjectIntSetting "ERP_DEV_POSTGRES_PORT" 15432 } else { Get-ProjectIntSetting "AGENT_DB_PORT" 19432 }
 $AuthPostgresPort = if ($UseRootCompose) { $PostgresPort } else { Get-ProjectIntSetting "AGENT_AUTH_DB_PORT" 19433 }
-$RedisPort = if ($UseRootCompose) { Get-ProjectIntSetting "ERP_DEV_REDIS_PORT" 16379 } else { Get-ProjectIntSetting "AGENT_REDIS_PORT" 19379 }
+$RedisHost = if ($UseRootCompose) { Get-ProjectSetting "ERP_REDIS_HOST" "192.168.3.5" } else { Get-ProjectSetting "AGENT_REDIS_HOST" (Get-ProjectSetting "ERP_REDIS_HOST" "192.168.3.5") }
+$RedisPort = if ($UseRootCompose) { Get-ProjectIntSetting "ERP_REDIS_PORT" 16379 } else { Get-ProjectIntSetting "AGENT_REDIS_PORT" 16379 }
+$RedisUrl = Get-ProjectSetting "REDIS_URL" "redis://$RedisHost`:$RedisPort/0"
 $ComposeFile = if ($UseRootCompose) { $RootComposeFile } else { $AgentComposeFile }
 $PostgresService = if ($UseRootCompose) { "postgres" } else { "db" }
 $AuthPostgresService = if ($UseRootCompose) { "" } else { "auth_db" }
@@ -543,18 +545,20 @@ function Initialize-AgentRuntimeEnvironment {
 
   Set-ProcessEnvironmentValue "DATABASE_URL" "postgresql+asyncpg://$dbUser`:$dbPassword@127.0.0.1:$PostgresPort/$dbName"
   Set-ProcessEnvironmentValue "AUTH_DATABASE_URL" "postgresql+asyncpg://$authDbUser`:$authDbPassword@127.0.0.1:$AuthPostgresPort/$authDbName"
-  Set-ProcessEnvironmentValue "REDIS_URL" "redis://127.0.0.1:$RedisPort/0"
+  Set-ProcessEnvironmentValue "REDIS_URL" $RedisUrl
   Set-ProcessEnvironmentValue "COMPOSE_PROJECT_NAME" $ComposeProject
 
   if ($UseRootCompose) {
     Set-ProcessEnvironmentValue "ERP_DEV_POSTGRES_PORT" ([string]$PostgresPort)
-    Set-ProcessEnvironmentValue "ERP_DEV_REDIS_PORT" ([string]$RedisPort)
-    Write-Info "Using shared ERP Docker infra project '$ComposeProject' on PostgreSQL $PostgresPort / Redis $RedisPort"
+    Set-ProcessEnvironmentValue "ERP_REDIS_HOST" $RedisHost
+    Set-ProcessEnvironmentValue "ERP_REDIS_PORT" ([string]$RedisPort)
+    Write-Info "Using shared ERP Docker infra project '$ComposeProject' on PostgreSQL $PostgresPort / Redis $RedisHost`:$RedisPort"
   } else {
     Set-ProcessEnvironmentValue "AGENT_DB_PORT" ([string]$PostgresPort)
     Set-ProcessEnvironmentValue "AGENT_AUTH_DB_PORT" ([string]$AuthPostgresPort)
     Set-ProcessEnvironmentValue "AGENT_REDIS_PORT" ([string]$RedisPort)
-    Write-Info "Using Agent Docker infra project '$ComposeProject' on PostgreSQL $PostgresPort / Auth PostgreSQL $AuthPostgresPort / Redis $RedisPort"
+    Set-ProcessEnvironmentValue "AGENT_REDIS_HOST" $RedisHost
+    Write-Info "Using Agent Docker infra project '$ComposeProject' on PostgreSQL $PostgresPort / Auth PostgreSQL $AuthPostgresPort / shared Redis $RedisHost`:$RedisPort"
   }
 }
 
@@ -699,13 +703,12 @@ function Start-Infra {
   if (-not $UseRootCompose) {
     Assert-InfraPortFreeOrCurrentCompose $AuthPostgresPort "Auth Postgres" $AuthPostgresService
   }
-  Assert-InfraPortFreeOrCurrentCompose $RedisPort "Redis" $RedisService
   if ($UseRootCompose) {
-    Write-Info "Starting root Docker infra (postgres/redis) with Compose project '$ComposeProject'..."
-    Invoke-Compose @("up", "-d", "postgres", "redis")
+    Write-Info "Starting root Docker PostgreSQL with Compose project '$ComposeProject'; Redis uses $RedisHost`:$RedisPort..."
+    Invoke-Compose @("up", "-d", "postgres")
   } else {
-    Write-Info "Starting Agent Docker infra (db/auth_db/redis) with Compose project '$ComposeProject'..."
-    Invoke-Compose @("up", "-d", "db", "auth_db", "redis")
+    Write-Info "Starting Agent Docker PostgreSQL infra (db/auth_db) with Compose project '$ComposeProject'; Redis uses $RedisHost`:$RedisPort..."
+    Invoke-Compose @("up", "-d", "db", "auth_db")
   }
 }
 
@@ -825,10 +828,10 @@ function Stop-All {
   Stop-ProjectProcessByPort $FrontendPort "frontend"
   Stop-ProjectProcessByPort $BackendPort "backend"
   if ($UseRootCompose) {
-    Write-Info "Root Docker PostgreSQL/Redis are shared with ERP and are left running."
+    Write-Info "Root Docker PostgreSQL is shared with ERP and is left running. Redis is shared at $RedisHost`:$RedisPort."
   } else {
     Write-Info "Stopping Agent Docker Compose services for project '$ComposeProject'..."
-    Invoke-Compose @("stop", "db", "auth_db", "redis")
+    Invoke-Compose @("stop", "db", "auth_db")
   }
   Write-Info "Stopped current project services only."
 }
@@ -843,7 +846,7 @@ function Show-Status {
   if (-not $UseRootCompose) {
     Write-Info "Auth Postgres configured host port $AuthPostgresPort, running published ports: $((Get-ComposePublishedPorts $AuthPostgresService 5432) -join ', ')"
   }
-  Write-Info "Redis configured host port $RedisPort, running published ports: $((Get-ComposePublishedPorts $RedisService 6379) -join ', ')"
+  Write-Info "Redis configured URL: $RedisUrl"
   Write-Info "Backend PID file running: $(Test-PidFileRunning $BackendPidFile)"
   Write-Info "Frontend PID file running: $(Test-PidFileRunning $FrontendPidFile)"
   Invoke-Compose @("ps")

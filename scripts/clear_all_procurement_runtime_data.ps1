@@ -40,6 +40,7 @@ function Import-LocalEnvFile {
 }
 
 Import-LocalEnvFile (Join-Path $Root ".env.local")
+Import-LocalEnvFile (Join-Path $Root ".env")
 
 if (-not $PSBoundParameters.ContainsKey("PostgresPort") -and $env:ERP_DEV_POSTGRES_PORT) {
     $PostgresPort = [int]$env:ERP_DEV_POSTGRES_PORT
@@ -77,9 +78,10 @@ if (-not $AgentDatabaseUrl -and $env:USE_SHARED_DEV_INFRA -eq "true") {
     $agentDbName = if ($env:AGENT_DB_DATABASE) { $env:AGENT_DB_DATABASE } else { "agent" }
     $AgentDatabaseUrl = "postgresql+asyncpg://$agentDbUser`:$agentDbPassword@$PostgresHost`:$PostgresPort/$agentDbName"
 }
-if (-not $AgentRedisUrl -and $env:USE_SHARED_DEV_INFRA -eq "true") {
-    $redisPort = if ($env:ERP_DEV_REDIS_PORT) { [int]$env:ERP_DEV_REDIS_PORT } else { 16379 }
-    $AgentRedisUrl = "redis://$PostgresHost`:$redisPort/0"
+if (-not $AgentRedisUrl) {
+    $redisHost = if ($env:ERP_REDIS_HOST) { $env:ERP_REDIS_HOST } else { "192.168.3.5" }
+    $redisPort = if ($env:ERP_REDIS_PORT) { [int]$env:ERP_REDIS_PORT } else { 16379 }
+    $AgentRedisUrl = "redis://$redisHost`:$redisPort/0"
 }
 
 if ($SkipAgent -or $SkipErpPurchase -or $SkipWarehouse) {

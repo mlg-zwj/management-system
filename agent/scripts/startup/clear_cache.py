@@ -351,7 +351,7 @@ def parse_env_file(path: Path) -> dict[str, str]:
 def get_redis_url(root: Path) -> str:
     values = parse_env_file(root / ".env.example")
     values.update(parse_env_file(root / ".env"))
-    return os.environ.get("REDIS_URL") or values.get("REDIS_URL") or "redis://localhost:19379/0"
+    return os.environ.get("REDIS_URL") or values.get("REDIS_URL") or "redis://192.168.3.5:16379/0"
 
 
 def chunked(items: Iterable[str], size: int) -> Iterable[list[str]]:

@@ -95,8 +95,8 @@ class RedisSettings(BaseSettings):
     Redis配置
     """
 
-    redis_host: str = '127.0.0.1'
-    redis_port: int = 6379
+    redis_host: str = '192.168.3.5'
+    redis_port: int = 16379
     redis_username: str = ''
     redis_password: str = ''
     redis_database: int = 2

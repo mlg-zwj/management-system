@@ -477,8 +477,9 @@ def resolve_redis_url(explicit: str | None, env: dict[str, str] | None = None) -
     if values.get("REDIS_URL"):
         return str(values["REDIS_URL"])
     if (REPO_ROOT / "docker-compose.dev.yml").exists():
-        port = values.get("ERP_DEV_REDIS_PORT") or "16379"
-        return f"redis://127.0.0.1:{port}/0"
+        host = values.get("ERP_REDIS_HOST") or "192.168.3.5"
+        port = values.get("ERP_REDIS_PORT") or values.get("ERP_DEV_REDIS_PORT") or "16379"
+        return f"redis://{host}:{port}/0"
     return get_settings().redis_url
 
 

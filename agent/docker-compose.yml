@@ -45,6 +45,8 @@ services:
 
   redis:
     image: redis:7
+    profiles:
+      - local-redis
     restart: unless-stopped
     ports:
       - "${AGENT_REDIS_PORT:-19379}:6379"
@@ -60,7 +62,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       DATABASE_URL: postgresql+asyncpg://${AGENT_DB_USER:-agent}:${AGENT_DB_PASSWORD:-agent}@db:5432/${AGENT_DB_NAME:-agent}
       AUTH_DATABASE_URL: postgresql+asyncpg://${AGENT_AUTH_DB_USER:-agent_auth}:${AGENT_AUTH_DB_PASSWORD:-agent_auth}@auth_db:5432/${AGENT_AUTH_DB_NAME:-agent_auth}
-      REDIS_URL: redis://redis:6379/0
+      REDIS_URL: ${REDIS_URL:-redis://192.168.3.5:16379/0}
       WORKSPACE_ROOT: ${WORKSPACE_ROOT:-data/workspaces}
       ADMIN_TOKEN: ${ADMIN_TOKEN:-change-me}
       AUTH_SECRET: ${AUTH_SECRET:-dev-auth-secret-change-me}
@@ -105,8 +107,6 @@ services:
         condition: service_healthy
       auth_db:
         condition: service_healthy
-      redis:
-        condition: service_started
     ports:
       - "${AGENT_BACKEND_PORT:-19080}:8000"
     volumes:

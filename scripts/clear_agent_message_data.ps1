@@ -1,5 +1,7 @@
 param(
-    [string]$ComposeProject = "erpsystem-dev"
+    [string]$ComposeProject = "erpsystem-dev",
+    [string]$RedisHost = "192.168.3.5",
+    [int]$RedisPort = 16379
 )
 
 $ErrorActionPreference = "Stop"
@@ -96,11 +98,17 @@ Invoke-Checked `
     -InputText $sql
 
 Write-Host ""
-Write-Host "Clearing Redis cached Agent session snapshots..."
+Write-Host "Clearing Redis cached Agent session snapshots from $RedisHost`:$RedisPort..."
 $redisLua = "local c=0 local cursor='0' repeat local r=redis.call('SCAN',cursor,'MATCH',ARGV[1],'COUNT',1000) cursor=r[1] for _,k in ipairs(r[2]) do redis.call('DEL',k) c=c+1 end until cursor=='0' return c"
-Invoke-Checked `
-    -FilePath "docker" `
-    -ArgumentList ($composeArgs + @("exec", "-T", "redis", "redis-cli", "-n", "0", "--raw", "EVAL", $redisLua, "0", "agent:session:*"))
+$redisCli = Get-Command redis-cli -ErrorAction SilentlyContinue
+if ($redisCli) {
+    Invoke-Checked `
+        -FilePath $redisCli.Source `
+        -ArgumentList @("-h", $RedisHost, "-p", [string]$RedisPort, "-n", "0", "--raw", "EVAL", $redisLua, "0", "agent:session:*")
+}
+else {
+    Write-Warning "redis-cli not found; skipped Redis cache cleanup for $RedisHost`:$RedisPort."
+}
 
 Write-Host ""
 Write-Host "Done. Please refresh the Agent page after cleanup."

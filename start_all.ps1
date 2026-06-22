@@ -6,7 +6,7 @@ param(
     [int]$CaiGouBackendPort = 19080,
     [int]$CaiGouFrontendPort = 19081,
     [int]$DevPostgresPort = 5432,
-    [int]$DevRedisPort = 6379,
+    [int]$DevRedisPort = 16379,
     [string]$ErpDbHost = $(if ($env:ERP_DB_HOST) { $env:ERP_DB_HOST } else { '192.168.3.56' }),
     [int]$ErpDbPort = $(if ($env:ERP_DB_PORT) { [int]$env:ERP_DB_PORT } else { 5432 }),
     [string]$ErpDbUsername = $(if ($env:ERP_DB_USERNAME) { $env:ERP_DB_USERNAME } else { 'postgres' }),
@@ -20,8 +20,8 @@ param(
     [string]$AgentAuthDbUsername = $(if ($env:AGENT_AUTH_DB_USERNAME) { $env:AGENT_AUTH_DB_USERNAME } else { 'agent_auth' }),
     [string]$AgentAuthDbPassword = $(if ($env:AGENT_AUTH_DB_PASSWORD) { $env:AGENT_AUTH_DB_PASSWORD } else { 'agent_auth' }),
     [string]$AgentAuthDbDatabase = $(if ($env:AGENT_AUTH_DB_DATABASE) { $env:AGENT_AUTH_DB_DATABASE } else { 'agent_auth' }),
-    [string]$RedisHost = $(if ($env:ERP_REDIS_HOST) { $env:ERP_REDIS_HOST } else { '127.0.0.1' }),
-    [int]$RedisPort = $(if ($env:ERP_REDIS_PORT) { [int]$env:ERP_REDIS_PORT } else { 6379 }),
+    [string]$RedisHost = $(if ($env:ERP_REDIS_HOST) { $env:ERP_REDIS_HOST } else { '192.168.3.5' }),
+    [int]$RedisPort = $(if ($env:ERP_REDIS_PORT) { [int]$env:ERP_REDIS_PORT } else { 16379 }),
     [bool]$StartDevInfra = $(if ($env:START_DEV_INFRA -match '^(1|true|yes)$') { $true } else { $false }),
     [bool]$RunAgentMigrations = $(if ($env:RUN_AGENT_MIGRATIONS -match '^(1|true|yes)$') { $true } else { $false }),
     [string]$DevInfraHost = $(if ($env:ERP_DEV_INFRA_HOST) { $env:ERP_DEV_INFRA_HOST } else { '192.168.3.56' }),
@@ -30,10 +30,11 @@ param(
     [string]$CaiGouComposeProject = $(if ($env:AGENT_COMPOSE_PROJECT) { $env:AGENT_COMPOSE_PROJECT } elseif ($env:CAIGOU_COMPOSE_PROJECT) { $env:CAIGOU_COMPOSE_PROJECT } else { 'agent' }),
     [string]$LanHost = $(if ($env:LAN_HOST) { $env:LAN_HOST } else { '' }),
     [string]$ProcurementAiAdminToken = $(if ($env:PROCUREMENT_AI_ADMIN_TOKEN) { $env:PROCUREMENT_AI_ADMIN_TOKEN } else { 'change-me' }),
-    [string]$ErpBackendBaseUrl = $(if ($env:PROCUREMENT_AI_CALLBACK_BASE_URL) { $env:PROCUREMENT_AI_CALLBACK_BASE_URL } else { "http://127.0.0.1:$ErpBackendPort" }),
+    [string]$ErpBackendBaseUrl = $(if ($env:PROCUREMENT_AI_CALLBACK_BASE_URL) { $env:PROCUREMENT_AI_CALLBACK_BASE_URL } else { "http://192.168.3.5:$ErpBackendPort" }),
     [Alias('SkipCaiGouApp')]
     [switch]$SkipAgentApp,
-    [switch]$NoAgentReload,
+    [switch]$AgentReload,
+    [switch]$ErpReload,
     [switch]$NoErpReload
 )
 
@@ -112,7 +113,15 @@ $ErpFrontendRoot = Join-Path $Root 'ruoyi-fastapi-frontend'
 $ComposeFile = Join-Path $Root 'docker-compose.dev.yml'
 $RuntimeDir = Join-Path $Root '.runtime\merged'
 $LogDir = Join-Path $RuntimeDir 'logs'
+$RuntimeToolsDir = Join-Path $Root '.runtime\tools'
+$RuntimeToolsBin = Join-Path $RuntimeToolsDir 'bin'
 New-Item -ItemType Directory -Force -Path $RuntimeDir, $LogDir | Out-Null
+if (Test-Path -LiteralPath $RuntimeToolsBin) {
+    $pathParts = @($env:PATH -split ';' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($pathParts -notcontains $RuntimeToolsBin) {
+        $env:PATH = "$RuntimeToolsBin;$env:PATH"
+    }
+}
 $DevInfraConnectHost = $(if ($UseSharedDevInfra) { $DevInfraHost.Trim() } else { '127.0.0.1' })
 
 if ([string]::IsNullOrWhiteSpace($DevInfraConnectHost)) {
@@ -124,24 +133,24 @@ if ($UseSharedDevInfra) {
     if (-not $PSBoundParameters.ContainsKey('ErpDbPort') -and -not $env:ERP_DB_PORT) { $ErpDbPort = $DevPostgresPort }
     if (-not $PSBoundParameters.ContainsKey('AgentDbHost') -and -not $env:AGENT_DB_HOST) { $AgentDbHost = $DevInfraConnectHost }
     if (-not $PSBoundParameters.ContainsKey('AgentDbPort') -and -not $env:AGENT_DB_PORT) { $AgentDbPort = $DevPostgresPort }
-    if (-not $PSBoundParameters.ContainsKey('RedisHost') -and -not $env:ERP_REDIS_HOST) { $RedisHost = $DevInfraConnectHost }
-    if (-not $PSBoundParameters.ContainsKey('RedisPort') -and -not $env:ERP_REDIS_PORT) { $RedisPort = $DevRedisPort }
+    if (-not $PSBoundParameters.ContainsKey('RedisHost') -and -not $env:ERP_REDIS_HOST) { $RedisHost = '192.168.3.5' }
+    if (-not $PSBoundParameters.ContainsKey('RedisPort') -and -not $env:ERP_REDIS_PORT) { $RedisPort = 16379 }
 }
 elseif ($StartDevInfra) {
     if (-not $PSBoundParameters.ContainsKey('ErpDbHost') -and -not $env:ERP_DB_HOST) { $ErpDbHost = $DevInfraConnectHost }
     if (-not $PSBoundParameters.ContainsKey('ErpDbPort') -and -not $env:ERP_DB_PORT) { $ErpDbPort = $DevPostgresPort }
     if (-not $PSBoundParameters.ContainsKey('AgentDbHost') -and -not $env:AGENT_DB_HOST) { $AgentDbHost = $DevInfraConnectHost }
     if (-not $PSBoundParameters.ContainsKey('AgentDbPort') -and -not $env:AGENT_DB_PORT) { $AgentDbPort = $DevPostgresPort }
-    if (-not $PSBoundParameters.ContainsKey('RedisHost') -and -not $env:ERP_REDIS_HOST) { $RedisHost = $DevInfraConnectHost }
-    if (-not $PSBoundParameters.ContainsKey('RedisPort') -and -not $env:ERP_REDIS_PORT) { $RedisPort = $DevRedisPort }
+    if (-not $PSBoundParameters.ContainsKey('RedisHost') -and -not $env:ERP_REDIS_HOST) { $RedisHost = '192.168.3.5' }
+    if (-not $PSBoundParameters.ContainsKey('RedisPort') -and -not $env:ERP_REDIS_PORT) { $RedisPort = 16379 }
 }
 else {
     if ([string]::IsNullOrWhiteSpace($ErpDbHost)) { $ErpDbHost = '127.0.0.1' }
     if ($ErpDbPort -le 0) { $ErpDbPort = 5432 }
     if ([string]::IsNullOrWhiteSpace($AgentDbHost)) { $AgentDbHost = $ErpDbHost }
     if ($AgentDbPort -le 0) { $AgentDbPort = $ErpDbPort }
-    if ([string]::IsNullOrWhiteSpace($RedisHost)) { $RedisHost = '127.0.0.1' }
-    if ($RedisPort -le 0) { $RedisPort = 6379 }
+    if ([string]::IsNullOrWhiteSpace($RedisHost)) { $RedisHost = '192.168.3.5' }
+    if ($RedisPort -le 0) { $RedisPort = 16379 }
 }
 
 if (($UseSharedDevInfra -or $StartDevInfra) -and -not $PSBoundParameters.ContainsKey('ErpDbUsername') -and -not $env:ERP_DB_USERNAME -and $env:ERP_DEV_POSTGRES_USER) {
@@ -537,6 +546,11 @@ function Wait-HttpAny {
 }
 
 function Resolve-BootstrapPython {
+    $runtimePython = Join-Path $RuntimeToolsBin 'python.cmd'
+    if (Test-Path -LiteralPath $runtimePython) {
+        return $runtimePython
+    }
+
     $pythonCommand = Get-Command python -ErrorAction SilentlyContinue
     if ($null -ne $pythonCommand -and (Test-Path $pythonCommand.Source)) {
         return $pythonCommand.Source
@@ -551,6 +565,11 @@ function Resolve-BootstrapPython {
 }
 
 function Resolve-UvInvocation {
+    $runtimeUv = Join-Path $RuntimeToolsBin 'uv.cmd'
+    if (Test-Path -LiteralPath $runtimeUv) {
+        return [pscustomobject]@{ FilePath = $runtimeUv; PrefixArgs = @() }
+    }
+
     $uvCommand = Get-Command uv -ErrorAction SilentlyContinue
     if ($null -ne $uvCommand -and (Test-Path $uvCommand.Source)) {
         return [pscustomobject]@{ FilePath = $uvCommand.Source; PrefixArgs = @() }
@@ -584,6 +603,11 @@ function Invoke-UvChecked {
 }
 
 function Resolve-NodeCommand {
+    $runtimeNode = Join-Path $RuntimeToolsBin 'node.cmd'
+    if (Test-Path -LiteralPath $runtimeNode) {
+        return $runtimeNode
+    }
+
     foreach ($candidate in @('D:\Nodejs\node.exe', 'C:\Program Files\nodejs\node.exe')) {
         if (Test-Path $candidate) {
             return $candidate
@@ -597,6 +621,11 @@ function Resolve-NodeCommand {
 }
 
 function Resolve-NpmCommand {
+    $runtimeNpm = Join-Path $RuntimeToolsBin 'npm.cmd'
+    if (Test-Path -LiteralPath $runtimeNpm) {
+        return $runtimeNpm
+    }
+
     foreach ($candidate in @('D:\Nodejs\npm.cmd', 'C:\Program Files\nodejs\npm.cmd')) {
         if (Test-Path $candidate) {
             return $candidate
@@ -703,17 +732,17 @@ function Start-DevInfra {
     }
 
     if ($UseSharedDevInfra) {
-        Write-Host "Step 1/5 using shared Docker PostgreSQL and Redis: $DevInfraConnectHost"
+        Write-Host "Step 1/5 using shared PostgreSQL and Redis..."
         Wait-TcpPort -Name 'Shared PostgreSQL' -HostName $DevInfraConnectHost -Port $DevPostgresPort -TimeoutSec 60
-        Wait-TcpPort -Name 'Shared Redis' -HostName $DevInfraConnectHost -Port $DevRedisPort -TimeoutSec 60
+        Wait-TcpPort -Name 'Shared Redis' -HostName $RedisHost -Port $RedisPort -TimeoutSec 60
         return
     }
 
-    Write-Host 'Step 1/5 starting Docker PostgreSQL and Redis...'
-    Invoke-DockerCompose -Name 'dev-compose-up' -Arguments @('up', '-d', 'postgres', 'redis')
+    Write-Host 'Step 1/5 starting Docker PostgreSQL and using shared Redis...'
+    Invoke-DockerCompose -Name 'dev-compose-up' -Arguments @('up', '-d', 'postgres')
     Invoke-DockerCompose -Name 'dev-compose-ensure-db' -Arguments @('exec', '-T', 'postgres', 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-f', '/docker-entrypoint-initdb.d/01-create-dev-databases.sql')
     Wait-TcpPort -Name 'Dev PostgreSQL' -HostName $DevInfraConnectHost -Port $DevPostgresPort -TimeoutSec 60
-    Wait-TcpPort -Name 'Dev Redis' -HostName $DevInfraConnectHost -Port $DevRedisPort -TimeoutSec 60
+    Wait-TcpPort -Name 'Shared Redis' -HostName $RedisHost -Port $RedisPort -TimeoutSec 60
 }
 
 function Copy-Hashtable {
@@ -761,6 +790,21 @@ function Invoke-AgentDatabaseMigrations {
         -Environment $caiGouEnv
 }
 
+function Start-AgentBackendProcess {
+    param([string]$Python)
+
+    $agentBackendArgs = @('-m', 'uvicorn', 'backend.app.main:app', '--host', '0.0.0.0', '--port', [string]$CaiGouBackendPort)
+    if ($AgentReload) {
+        $agentBackendArgs += @('--reload', '--reload-dir', 'backend')
+    }
+    Start-HiddenProcess `
+        -Name 'agent-backend' `
+        -FilePath $Python `
+        -ArgumentList $agentBackendArgs `
+        -WorkingDirectory $CaiGouRoot `
+        -Environment $caiGouEnv
+}
+
 function Start-AgentApp {
     if ($SkipAgentApp) {
         Write-Host 'Agent app startup skipped.'
@@ -776,18 +820,18 @@ function Start-AgentApp {
 
     Assert-AppPortAvailableOrManaged -Name 'Agent backend' -Port $CaiGouBackendPort -HealthUrl "$ProcurementAiBaseUrl/health"
     if (-not (Test-PortListening -Port $CaiGouBackendPort)) {
-        $agentBackendArgs = @('-m', 'uvicorn', 'backend.app.main:app', '--host', '0.0.0.0', '--port', [string]$CaiGouBackendPort)
-        if (-not $NoAgentReload) {
-            $agentBackendArgs += @('--reload', '--reload-dir', 'backend')
-        }
-        Start-HiddenProcess `
-            -Name 'agent-backend' `
-            -FilePath $python `
-            -ArgumentList $agentBackendArgs `
-            -WorkingDirectory $CaiGouRoot `
-            -Environment $caiGouEnv
+        Start-AgentBackendProcess -Python $python
     }
-    Wait-Http -Name 'Agent backend' -Url "$ProcurementAiBaseUrl/health" -TimeoutSec 60
+    try {
+        Wait-Http -Name 'Agent backend' -Url "$ProcurementAiBaseUrl/health" -TimeoutSec 150
+    }
+    catch {
+        Write-Warning "Agent backend did not become healthy on the first attempt: $($_.Exception.Message)"
+        Stop-RepoProcessesListeningOnPort -Port $CaiGouBackendPort -Name 'Agent backend'
+        Start-Sleep -Seconds 2
+        Start-AgentBackendProcess -Python $python
+        Wait-Http -Name 'Agent backend' -Url "$ProcurementAiBaseUrl/health" -TimeoutSec 150
+    }
 
     $agentFrontendRoot = Join-Path $CaiGouRoot 'frontend'
     Ensure-NpmDependency -Name 'agent-frontend' -WorkingDirectory $agentFrontendRoot -ModuleName 'next/dist/bin/next'
@@ -932,7 +976,7 @@ $caiGouEnv = @{
 $erpEnv = @{
     APP_ENV = 'dev'
     APP_PORT = [string]$ErpBackendPort
-    APP_RELOAD = $(if ($NoErpReload) { 'false' } else { 'true' })
+    APP_RELOAD = $(if ($ErpReload -and -not $NoErpReload) { 'true' } else { 'false' })
     DB_TYPE = 'postgresql'
     DB_HOST = $ErpDbHost
     DB_PORT = [string]$ErpDbPort
@@ -971,7 +1015,7 @@ Start-ErpFrontend
 
 Write-Host 'Step 5/5 runtime summary...'
 & (Join-Path $Root 'scripts\check_runtime.ps1') `
-    -Ports $(if ($StartDevInfra -and -not $UseSharedDevInfra) { @($ErpFrontendPort, $ErpBackendPort, $CaiGouBackendPort, $CaiGouFrontendPort, $DevPostgresPort, $DevRedisPort) } else { @($ErpFrontendPort, $ErpBackendPort, $CaiGouBackendPort, $CaiGouFrontendPort, $RedisPort) }) `
+    -Ports $(if ($StartDevInfra -and -not $UseSharedDevInfra) { @($ErpFrontendPort, $ErpBackendPort, $CaiGouBackendPort, $CaiGouFrontendPort, $DevPostgresPort, $RedisPort) } else { @($ErpFrontendPort, $ErpBackendPort, $CaiGouBackendPort, $CaiGouFrontendPort, $RedisPort) }) `
     -ErpFrontendPort $ErpFrontendPort `
     -ErpBackendPort $ErpBackendPort `
     -AgentBackendPort $CaiGouBackendPort `
