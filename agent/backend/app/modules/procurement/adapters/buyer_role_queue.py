@@ -9,6 +9,7 @@ from backend.app.modules.procurement.adapters.buyer_quote_notifications import (
     buyer_quote_notifications_from_order,
     is_actionable_buyer_quote_notification,
 )
+from backend.app.modules.procurement.core import buyer_task_status, is_buyer_visible_task
 from backend.app.platform.tasks.role_queue import RoleQueueTaskItem
 
 FindRoleResidentSession = Callable[[str], Awaitable[Any | None]]
@@ -30,11 +31,12 @@ async def purchase_user_queue_items(
             if _is_visible_buyer_procurement_task(task):
                 title = _first_non_empty_str(task, "requestNo", "orderNo", "title") or "待拆单任务"
                 detail_count = _record_list_len(task.get("details"))
+                status_label = _buyer_task_status_label(task)
                 items.append(
                     RoleQueueTaskItem(
                         id=_first_non_empty_str(task, "id"),
                         kind="buyer_procurement_task",
-                        title=f"待拆单：{title}",
+                        title=f"{status_label}：{title}",
                         subtitle=f"{detail_count} 条明细" if detail_count else None,
                         dedupe_key=_buyer_task_dedupe_key(task),
                     )
@@ -91,15 +93,17 @@ def _first_non_empty_str(source: Any, *keys: str) -> str | None:
 
 
 def _is_visible_buyer_procurement_task(task: dict[str, Any]) -> bool:
-    if task.get("status") != "pending_split":
-        return False
-    return bool(
-        _first_non_empty_str(
-            task,
-            "requestNo",
-            "orderNo",
-            "externalRequestId",
-            "externalOrderId",
-            "requestKey",
-        )
-    )
+    return is_buyer_visible_task(task)
+
+
+def _buyer_task_status_label(task: dict[str, Any]) -> str:
+    status = buyer_task_status(task)
+    if status == "pending_split":
+        return "待拆单"
+    if status in {"pending_inquiry", "inquiry_published"}:
+        return "待询价"
+    if status == "pending_order":
+        return "待决策"
+    if status == "exception_pending":
+        return "采购异常"
+    return "采购待办"

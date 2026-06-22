@@ -65,18 +65,32 @@ class UserService:
         """
         query_result = await UserDao.get_user_list(query_db, query_object, data_scope_sql, is_page)
         if is_page:
+            rows = [{**row[0], 'dept': row[1]} for row in query_result.rows]
+            await cls._fill_user_role_post_groups(query_db, rows)
             user_list_result = PageModel[UserRowModel](
                 **{
                     **query_result.model_dump(by_alias=True),
-                    'rows': [{**row[0], 'dept': row[1]} for row in query_result.rows],
+                    'rows': rows,
                 }
             )
         else:
             user_list_result = []
             if query_result:
                 user_list_result = [{**row[0], 'dept': row[1]} for row in query_result]
+                await cls._fill_user_role_post_groups(query_db, user_list_result)
 
         return user_list_result
+
+    @classmethod
+    async def _fill_user_role_post_groups(cls, query_db: AsyncSession, rows: list[dict[str, Any]]) -> None:
+        user_ids = [int(row.get('user_id') or row.get('userId') or 0) for row in rows]
+        user_ids = [user_id for user_id in user_ids if user_id > 0]
+        group_map = await UserDao.get_user_role_post_group_map(query_db, user_ids)
+        for row in rows:
+            user_id = int(row.get('user_id') or row.get('userId') or 0)
+            groups = group_map.get(user_id, {})
+            row['postGroup'] = groups.get('post_group') or None
+            row['roleGroup'] = groups.get('role_group') or None
 
     @classmethod
     async def check_user_allowed_services(cls, check_user: UserModel) -> CrudResponseModel:

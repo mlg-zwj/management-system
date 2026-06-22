@@ -113,12 +113,19 @@ export function purchaseStatusFromRaw(
     [
       "quoted",
       "quote_collected",
+      "pending_order",
+      "pending_decision",
+      "decision_pending",
+      "route_failed",
+      "route_partially_failed",
       "awaiting_backend_order",
       "quote_rejected_pending_backend_decision",
       "supplier_rejected_pending_backend_decision",
       "supplier_timeout_pending_backend_decision",
       "no_supplier_accepted",
       "awaiting_supplier_acceptance",
+      "待决策",
+      "待下单",
     ].includes(normalized) ||
     hasAssignmentStatus(["quoted"])
   ) {

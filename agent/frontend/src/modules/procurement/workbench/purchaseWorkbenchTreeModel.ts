@@ -4,6 +4,10 @@ export function isPendingBuyerTaskSplitGroup(group: PurchaseWorkbenchGroup) {
   return group.statusTone === "pending" && Boolean(group.buyerTask?.id);
 }
 
+export function isBuyerTaskWorkbenchGroup(group: PurchaseWorkbenchGroup) {
+  return Boolean(group.buyerTask?.id);
+}
+
 export function purchaseWorkbenchRelatedSplitGroups(
   order: PurchaseWorkbenchOrderNode,
   group: PurchaseWorkbenchGroup,

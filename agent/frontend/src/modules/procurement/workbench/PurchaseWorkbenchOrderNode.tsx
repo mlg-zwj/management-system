@@ -15,6 +15,7 @@ import { purchaseWorkbenchPrimaryAction } from "./purchaseWorkbenchTaskComponent
 import { PurchaseWorkbenchGroupDetailContent } from "./PurchaseWorkbenchGroupDetailContent";
 import { PurchaseWorkbenchOrderSupplierStatus } from "./PurchaseWorkbenchOrderSupplierStatus";
 import {
+  isBuyerTaskWorkbenchGroup,
   isPendingBuyerTaskSplitGroup,
   purchaseWorkbenchRelatedDetailCount,
   purchaseWorkbenchRelatedSplitGroups,
@@ -55,8 +56,8 @@ export function PurchaseWorkbenchOrderNode({
   onToggleOrder: (id: string) => void;
 }) {
   const visibleGroups = order.groups.filter((group) => shouldRenderPurchaseWorkbenchGroup(order, group));
-  const splitGroups = visibleGroups.filter(isPendingBuyerTaskSplitGroup);
-  const showSplitGroups = splitGroups.length > 0;
+  const taskGroups = visibleGroups.filter(isBuyerTaskWorkbenchGroup);
+  const showTaskGroups = taskGroups.length > 0;
 
   return (
     <section className="purchase-workbench-order">
@@ -81,9 +82,9 @@ export function PurchaseWorkbenchOrderNode({
         </span>
       </button>
       {isExpanded ? (
-        showSplitGroups ? (
+        showTaskGroups ? (
           <div className="purchase-workbench-group-list">
-            {splitGroups.map((group) => (
+            {taskGroups.map((group) => (
               <PurchaseWorkbenchGroupRow
                 activeSplitGroupId={activeSplitGroupId}
                 busy={busy}
