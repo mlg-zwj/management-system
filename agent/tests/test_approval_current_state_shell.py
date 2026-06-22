@@ -15,6 +15,7 @@ from backend.app.modules.procurement.adapters import (
 )
 from backend.app.modules.procurement.handlers import approval_entry
 from backend.app.services.session_state import SessionSnapshot
+from backend.app.workflow.approval.client import ApprovalWorkflowApiClient
 from backend.app.workflow.procurement.client import ProcurementApiClient
 
 AGENT_ROOT = Path(__file__).resolve().parents[1]
@@ -103,16 +104,28 @@ def test_purchase_approval_projection_builds_unified_agent_task_service(
     assert captured["payload"] == {"requestNo": "PR201"}
 
 
-def test_design_approval_query_requests_design_todo_only(monkeypatch: Any) -> None:
+def test_design_approval_query_reads_workflow_todos_first(monkeypatch: Any) -> None:
     captured: dict[str, Any] = {}
 
-    def fake_list_design_orders(self: ProcurementApiClient, **params: Any) -> dict[str, Any]:
+    def fake_list_workflow_todos(
+        self: ApprovalWorkflowApiClient,
+        *,
+        profile: str,
+        page_num: int = 1,
+        page_size: int = 10,
+    ) -> dict[str, Any]:
         captured["base_url"] = self.base_url
         captured["token"] = self.token
-        captured["params"] = params
-        return {"rows": [], "total": 0}
+        captured["profile"] = profile
+        captured["page_num"] = page_num
+        captured["page_size"] = page_size
+        return {"rows": [{"requestId": 101, "sourceMode": "workflow"}], "total": 1}
 
-    monkeypatch.setattr(ProcurementApiClient, "list_design_orders", fake_list_design_orders)
+    monkeypatch.setattr(
+        ApprovalWorkflowApiClient,
+        "list_design_order_approval_todos",
+        fake_list_workflow_todos,
+    )
 
     result = run_procurement_approval_query(
         base_url="http://erp.local",
@@ -120,8 +133,9 @@ def test_design_approval_query_requests_design_todo_only(monkeypatch: Any) -> No
         query_type="todo_list",
     )
 
-    assert result == {"rows": [], "total": 0}
-    assert captured["params"]["designTodoOnly"] is True
+    assert result == {"rows": [{"requestId": 101, "sourceMode": "workflow"}], "total": 1}
+    assert captured["profile"] == "design_manager_approval"
+    assert captured["page_num"] == 1
 
 
 def test_approval_submit_refreshes_current_todo_rows(monkeypatch: Any) -> None:
@@ -430,11 +444,14 @@ def test_design_approval_detail_widget_keeps_material_identity_fields() -> None:
 
     section = widget["sections"][0]
     assert [column["key"] for column in section["columns"]] == [
+        "seq",
         "materialNo",
         "materialName",
         "materialMark",
         "specification",
         "quantity",
+        "idleDecision",
+        "statusLabel",
     ]
     assert section["rows"][0] == {
         "material_no": "MAT-001",
@@ -447,13 +464,19 @@ def test_design_approval_detail_widget_keeps_material_identity_fields() -> None:
         "materialMark": "45#",
         "specification": "706.526L*705.79W*70.46T",
         "quantity": 1,
+        "seq": "-",
+        "idleDecision": "-",
+        "statusLabel": "-",
+        "supplierName": "-",
     }
 
 
 def test_frontend_approval_api_uses_agent_proxy() -> None:
     source = (AGENT_ROOT / "frontend" / "src" / "lib" / "api.ts").read_text(encoding="utf-8")
+    transport_source = (AGENT_ROOT / "frontend" / "src" / "lib" / "apiTransport.ts").read_text(encoding="utf-8")
 
-    assert 'path.startsWith("/api/") ? path.slice("/api".length) : path' in source
+    assert 'path.startsWith("/api/") ? path.slice("/api".length) : path' in transport_source
+    assert "agentProxyPath" in source
     for function_name in [
         "bootstrapProcurementApproval",
         "openProcurementApprovalDetail",

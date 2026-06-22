@@ -993,11 +993,7 @@ class InquiryService:
                 .join(SysUserRole, SysUser.user_id == SysUserRole.user_id)
                 .join(SysRole, SysUserRole.role_id == SysRole.role_id)
                 .where(
-                    SysRole.role_key.in_([
-                        'outsource_manager',
-                        'outsource_supervisor',
-                        'production_outsource_manager',
-                    ]),
+                    SysRole.role_key == 'outsource_manager',
                     SysUser.status == '0',
                     SysUser.del_flag == '0',
                 )

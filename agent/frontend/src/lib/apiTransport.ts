@@ -21,12 +21,16 @@ export class ApiError extends Error {
 
 export function authHeaders(): Record<string, string> {
   const erpToken = readErpToken();
-  if (erpToken) {
-    return { "x-procurement-token": `Bearer ${erpToken}` };
-  }
   const erpHandoff = readErpHandoff();
+  const headers: Record<string, string> = {};
+  if (erpToken) {
+    headers["x-procurement-token"] = `Bearer ${erpToken}`;
+  }
   if (erpHandoff) {
-    return { "x-procurement-handoff": erpHandoff };
+    headers["x-procurement-handoff"] = erpHandoff;
+  }
+  if (Object.keys(headers).length > 0) {
+    return headers;
   }
   const token = readAuthToken();
   return token ? { Authorization: `Bearer ${token}` } : {};
@@ -36,15 +40,16 @@ export function jsonHeaders(headers?: HeadersInit) {
   const nextHeaders = new Headers(headers);
   nextHeaders.set("content-type", "application/json");
   const erpToken = readErpToken();
+  const erpHandoff = readErpHandoff();
   if (erpToken) {
     nextHeaders.set("x-procurement-token", `Bearer ${erpToken}`);
     nextHeaders.delete("Authorization");
-    return nextHeaders;
   }
-  const erpHandoff = readErpHandoff();
   if (erpHandoff) {
     nextHeaders.set("x-procurement-handoff", erpHandoff);
     nextHeaders.delete("Authorization");
+  }
+  if (erpToken || erpHandoff) {
     return nextHeaders;
   }
   const token = readAuthToken();

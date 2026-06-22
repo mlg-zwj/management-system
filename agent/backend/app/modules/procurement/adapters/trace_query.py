@@ -196,24 +196,7 @@ def procurement_trace_query_message(
 
 
 def normalize_trace_role(value: Any) -> str:
-    role = str(value or "").strip().lower()
-    if role in {"designer", "design_staff", "entrust_designer", "entrust_design_user"}:
-        return "design_user"
-    if role in {"buyer", "purchase", "purchaser", "purchase_staff", "entrust_purchaser"}:
-        return "purchase_user"
-    if role in {"purchase_supervisor", "procurement_manager", "entrust_purchase_manager"}:
-        return "purchase_manager"
-    if role in {
-        "vendor",
-        "supplier_user",
-        "supplier_manager",
-        "entrust_supplier",
-        "entrust_supplier_user",
-    }:
-        return "supplier"
-    if role in {"warehouse", "warehouse_staff"}:
-        return "warehouse_user"
-    return role
+    return str(value or "").strip().lower()
 
 
 def role_label(value: Any) -> str:

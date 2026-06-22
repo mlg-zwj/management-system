@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 const DEFAULT_API_PORT = process.env.NEXT_PUBLIC_API_PORT ?? "19080";
-const ERP_PROXY_PREFIXES = ["ai/agent-notification"];
+const ERP_PROXY_PREFIXES = ["ai/agent-notification", "workflow/process"];
 const CORRELATION_HEADER = "x-correlation-id";
 const TRACE_HEADER = "x-trace-id";
 
@@ -22,8 +22,12 @@ function erpBackendBaseUrl() {
   ).replace(/\/$/, "");
 }
 
-function backendPath(params: { path?: string[] }) {
-  return `/api/${(params.path ?? []).map(encodeURIComponent).join("/")}`;
+function backendPath(params: { path?: string[] }, proxyToErp: boolean) {
+  const path = (params.path ?? []).map(encodeURIComponent).join("/");
+  if (proxyToErp && path.startsWith("workflow/process/")) {
+    return `/${path}`;
+  }
+  return `/api/${path}`;
 }
 
 function shouldProxyToErp(pathSegments: string[]) {
@@ -85,7 +89,7 @@ async function proxy(request: Request, context: { params: Promise<{ path?: strin
   const pathSegments = params.path ?? [];
   const proxyToErp = shouldProxyToErp(pathSegments);
   const url = new URL(request.url);
-  const target = new URL(`${resolveProxyBaseUrl(pathSegments)}${backendPath(params)}`);
+  const target = new URL(`${resolveProxyBaseUrl(pathSegments)}${backendPath(params, proxyToErp)}`);
   target.search = url.search;
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
   const correlationId = resolveCorrelationId(request);

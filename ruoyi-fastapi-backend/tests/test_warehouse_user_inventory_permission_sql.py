@@ -13,7 +13,7 @@ class WarehouseUserInventoryPermissionSqlTestCase(unittest.TestCase):
         content = FIX_SQL.read_text(encoding='utf-8')
 
         self.assertIn(
-            "role_key IN ('entrust_warehouse_user', 'warehouse_user', 'warehouse_staff', 'warehouse_manager')",
+            "role_key IN ('warehouse_user')",
             content,
         )
         self.assertIn("role_name LIKE U&'%\\4ed3\\5e93\\4eba\\5458%'", content)
@@ -62,7 +62,7 @@ class WarehouseUserInventoryPermissionSqlTestCase(unittest.TestCase):
 
         self.assertIn('warehouse_roles AS', content)
         self.assertIn('target_menus AS', content)
-        self.assertIn("role_key IN ('entrust_warehouse_user', 'warehouse_user', 'warehouse_staff', 'warehouse_manager')", content)
+        self.assertIn("role_key IN ('warehouse_user')", content)
         self.assertIn('warehouse:partInventory:list', content)
         self.assertIn('material:inbound:edit', content)
         self.assertIn('material:inbound:modifyDelivery', content)

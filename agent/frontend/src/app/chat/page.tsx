@@ -113,7 +113,7 @@ function localRoleResident(
 }
 
 const DEFAULT_BUYER_ROLE_RESIDENT = localRoleResident("purchase_user", "采购人员", "采购人员常驻会话", true);
-const SUPPLIER_ROLE_RESIDENT = localRoleResident("supplier", "供应商", "供应商待办工作台", true);
+const SUPPLIER_ROLE_RESIDENT = localRoleResident("supplier", "供应商", "供应商待办事项", true);
 const PAUSED_ROLE_RESIDENT_KEYS = new Set<string>();
 
 const LOCAL_ADMIN_ROLE_RESIDENTS: ErpRoleResident[] = [
@@ -231,10 +231,10 @@ function roleLabel(role: string | undefined) {
 
 function workspaceTitle(role: string | undefined) {
   if (role === "supplier") {
-    return "供应商工作台";
+    return "供应商订单中心";
   }
   if (role === "buyer") {
-    return "采购工作台";
+    return "订单中心";
   }
   if (role === "admin") {
     return "管理工作台";
@@ -358,7 +358,7 @@ export default function ChatPage() {
   }, [requestedRoleKey, requestedRoleLabel, requestedRoleTitle, roleResidents]);
   const activeRoleResident = requestedRoleResident ?? (!isAdminActor ? primaryRoleResident : null);
   const displayTitle = isSupplier
-    ? "供应商工作台"
+    ? "供应商订单中心"
     : isErpEmbedded
       ? activeRoleResident
         ? roleWorkspaceTitle(activeRoleResident)
@@ -378,7 +378,7 @@ export default function ChatPage() {
     [activeRoleCapabilities, activeRoleResident],
   );
   const heroDescription = isSupplier
-    ? "待确认订单会自动加载；报价、接单和发货处理在待办工作台完成。"
+    ? "待确认订单会自动加载；报价、接单和发货处理在待办事项完成。"
     : activeRoleResident
       ? activeRoleWorkbench.summary
       : t(settings, "输入一句话，查询采购订单、订单明细或供应商协同状态。");
@@ -733,7 +733,7 @@ export default function ChatPage() {
     if (!requireActionCredential()) {
       return;
     }
-    setStatus("正在打开供应商待办工作台");
+    setStatus("正在打开供应商待办事项");
     router.push(roleResidentTodoPath(SUPPLIER_ROLE_RESIDENT, order?.id ?? null));
   }
 
@@ -756,7 +756,7 @@ export default function ChatPage() {
     router.replace(roleResidentTodoPath({
       key: targetRole.key,
       label: targetRole.label,
-      title: `${targetRole.label}待办工作台`,
+      title: `${targetRole.label}待办事项`,
     }));
   }, [
     activeRoleResident,

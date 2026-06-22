@@ -100,6 +100,7 @@ def approval_detail_rows(detail: dict[str, Any]) -> list[dict[str, Any]]:
 def approval_detail_row(row: dict[str, Any]) -> dict[str, Any]:
     return {
         **row,
+        "seq": first_non_empty(row, "seq", "rowIndex", "row_index", "rowNo", "row_no", "序号") or "-",
         "materialNo": first_non_empty(
             row,
             "materialNo",
@@ -152,4 +153,16 @@ def approval_detail_row(row: dict[str, Any]) -> dict[str, Any]:
         )
         or "-",
         "quantity": first_non_empty(row, "quantity", "qty", "数量") or "-",
+        "idleDecision": first_non_empty(
+            row,
+            "scrapDecisionLabel",
+            "scrap_decision_label",
+            "scrapMatchSummary",
+            "scrap_match_summary",
+            "idleMatch",
+            "scrapMatch",
+        )
+        or "-",
+        "statusLabel": first_non_empty(row, "statusLabel", "status_label", "status", "状态") or "-",
+        "supplierName": first_non_empty(row, "supplierName", "supplier_name", "supplier", "供应商") or "-",
     }

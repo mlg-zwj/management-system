@@ -75,7 +75,7 @@ class PurchaseSupplierAiUserService:
     async def _resolve_supplier_role(cls, db: AsyncSession, *, conversation_service=None) -> SysRole:
         service = cls._conversation_service(conversation_service)
         role_dao = cls._facade_module_attr(conversation_service, 'RoleDao', RoleDao)
-        role = await service._get_active_role_by_keys(db, ['supplier', 'entrust_supplier_user'])
+        role = await service._get_active_role_by_keys(db, ['supplier'])
         if role is None:
             role = await role_dao.get_role_by_id(db, service.DEFAULT_SUPPLIER_ROLE_ID)
         if role is None:

@@ -9,10 +9,12 @@
       </el-form-item>
       <el-form-item label="流程类型" prop="processType">
         <el-select v-model="queryParams.processType" placeholder="请选择流程类型" clearable style="width: 200px">
-          <el-option label="设计订单审批" value="design_order" />
-          <el-option label="采购申请审批" value="purchase_request" />
-          <el-option label="交期变更审批" value="delivery_change" />
-          <el-option label="设变申请审批" value="design_change" />
+          <el-option
+            v-for="item in process_type_options"
+            :key="item.value"
+            :label="item.label"
+            :value="item.value"
+          />
         </el-select>
       </el-form-item>
       <el-form-item label="状态" prop="status">
@@ -87,10 +89,12 @@
           <el-col :span="12">
             <el-form-item label="流程类型" prop="processType">
               <el-select v-model="form.processType" placeholder="请选择流程类型" style="width: 100%">
-                <el-option label="设计订单审批" value="design_order" />
-                <el-option label="采购申请审批" value="purchase_request" />
-                <el-option label="交期变更审批" value="delivery_change" />
-                <el-option label="设变申请审批" value="design_change" />
+                <el-option
+                  v-for="item in process_type_options"
+                  :key="item.value"
+                  :label="item.label"
+                  :value="item.value"
+                />
               </el-select>
             </el-form-item>
           </el-col>
@@ -295,11 +299,13 @@ const data = reactive({
 
 const { queryParams, form, rules } = toRefs(data);
 const process_type_options = [
-  { label: '设计订单审批', value: 'design_order' },
-  { label: '采购申请审批', value: 'purchase_request' },
-  { label: '交期变更审批', value: 'delivery_change' },
-  { label: '设变申请审批', value: 'design_change' }
+  { label: '设计新模审批', value: 'design_new_model' },
+  { label: '设计修改模审批', value: 'design_modify_model' }
 ];
+const processCodeTypeMap = {
+  design_new_model_approval: 'design_new_model',
+  design_modify_model_approval: 'design_modify_model'
+};
 
 const sortedViewNodes = computed(() => {
   return [...nodeList.value].sort((a, b) => {
@@ -326,7 +332,7 @@ const userNameMap = computed(() => {
 function getList() {
   loading.value = true;
   listProcessDefinition(queryParams.value).then(response => {
-    processList.value = response.rows;
+    processList.value = (response.rows || []).map(normalizeProcessForDisplay);
     total.value = response.total;
     loading.value = false;
   });
@@ -388,7 +394,7 @@ function handleAdd() {
 function handleEdit(row) {
   reset();
   getProcessDefinition(row.id).then(response => {
-    form.value = response.data.process;
+    form.value = normalizeProcessForDisplay(response.data.process || {});
     form.value.nodes = (response.data.nodes || []).map(normalizeNodeForForm);
     open.value = true;
     title.value = '修改流程定义';
@@ -397,7 +403,7 @@ function handleEdit(row) {
 
 function handleView(row) {
   getProcessDefinition(row.id).then(response => {
-    viewProcess.value = response.data.process || row || {};
+    viewProcess.value = normalizeProcessForDisplay(response.data.process || row || {});
     nodeList.value = response.data.nodes || [];
     nodeOpen.value = true;
   });
@@ -437,7 +443,7 @@ function submitForm() {
           id: form.value.id,
           processCode: form.value.processCode,
           processName: form.value.processName,
-          processType: form.value.processType,
+          processType: normalizeProcessTypeValue(form.value.processType, form.value.processCode),
           description: form.value.description,
           status: form.value.status
         },
@@ -520,8 +526,24 @@ function formatUserOption(user = {}) {
   return account && account !== name ? `${name} (${account})` : String(name || '');
 }
 
+function normalizeProcessForDisplay(process = {}) {
+  return {
+    ...process,
+    processType: normalizeProcessTypeValue(process.processType ?? process.process_type, process.processCode ?? process.process_code)
+  };
+}
+
+function normalizeProcessTypeValue(value, processCode) {
+  const normalized = String(value ?? '').trim();
+  if (process_type_options.some(item => item.value === normalized)) {
+    return normalized;
+  }
+  return processCodeTypeMap[String(processCode || '').trim()] || normalized;
+}
+
 function processTypeLabel(value) {
-  return process_type_options.find(item => item.value === value)?.label || '通用审批';
+  const normalized = normalizeProcessTypeValue(value, viewProcess.value?.processCode ?? viewProcess.value?.process_code);
+  return process_type_options.find(item => item.value === normalized)?.label || '通用审批';
 }
 
 function nodeTypeValue(node = {}) {

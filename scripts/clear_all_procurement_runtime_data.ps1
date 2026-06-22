@@ -19,6 +19,28 @@ $Root = Split-Path -Parent $PSScriptRoot
 $AgentRoot = Join-Path $Root "agent"
 $ComposeFile = Join-Path $Root "docker-compose.dev.yml"
 
+function Import-LocalEnvFile {
+    param([string]$Path)
+
+    if (-not (Test-Path $Path)) {
+        return
+    }
+    Get-Content -Path $Path | ForEach-Object {
+        $line = $_.Trim()
+        if (-not $line -or $line.StartsWith("#") -or -not $line.Contains("=")) {
+            return
+        }
+        $key, $value = $line.Split("=", 2)
+        $key = $key.Trim()
+        $value = $value.Trim().Trim('"').Trim("'")
+        if ($key -and -not [Environment]::GetEnvironmentVariable($key, "Process")) {
+            [Environment]::SetEnvironmentVariable($key, $value, "Process")
+        }
+    }
+}
+
+Import-LocalEnvFile (Join-Path $Root ".env.local")
+
 if (-not $PSBoundParameters.ContainsKey("PostgresPort") -and $env:ERP_DEV_POSTGRES_PORT) {
     $PostgresPort = [int]$env:ERP_DEV_POSTGRES_PORT
 }
@@ -27,6 +49,9 @@ elseif (-not $PSBoundParameters.ContainsKey("PostgresPort") -and $env:ERP_DB_POR
 }
 if (-not $PSBoundParameters.ContainsKey("PostgresHost") -and $env:ERP_DB_HOST) {
     $PostgresHost = $env:ERP_DB_HOST
+}
+elseif (-not $PSBoundParameters.ContainsKey("PostgresHost") -and $env:USE_SHARED_DEV_INFRA -eq "true" -and $env:ERP_DEV_INFRA_HOST) {
+    $PostgresHost = $env:ERP_DEV_INFRA_HOST
 }
 if (-not $PSBoundParameters.ContainsKey("PostgresUser") -and $env:ERP_DEV_POSTGRES_USER) {
     $PostgresUser = $env:ERP_DEV_POSTGRES_USER
@@ -46,9 +71,19 @@ if (-not $PSBoundParameters.ContainsKey("ErpDatabase") -and $env:ERP_DEV_ERP_DAT
 elseif (-not $PSBoundParameters.ContainsKey("ErpDatabase") -and $env:ERP_DB_DATABASE) {
     $ErpDatabase = $env:ERP_DB_DATABASE
 }
+if (-not $AgentDatabaseUrl -and $env:USE_SHARED_DEV_INFRA -eq "true") {
+    $agentDbUser = if ($env:AGENT_DB_USERNAME) { $env:AGENT_DB_USERNAME } else { "agent" }
+    $agentDbPassword = if ($env:AGENT_DB_PASSWORD) { $env:AGENT_DB_PASSWORD } else { "agent" }
+    $agentDbName = if ($env:AGENT_DB_DATABASE) { $env:AGENT_DB_DATABASE } else { "agent" }
+    $AgentDatabaseUrl = "postgresql+asyncpg://$agentDbUser`:$agentDbPassword@$PostgresHost`:$PostgresPort/$agentDbName"
+}
+if (-not $AgentRedisUrl -and $env:USE_SHARED_DEV_INFRA -eq "true") {
+    $redisPort = if ($env:ERP_DEV_REDIS_PORT) { [int]$env:ERP_DEV_REDIS_PORT } else { 16379 }
+    $AgentRedisUrl = "redis://$PostgresHost`:$redisPort/0"
+}
 
-if ($Apply -and ($SkipAgent -or $SkipErpPurchase -or $SkipWarehouse)) {
-    throw "Committed procurement cleanup must run as one ERP + Agent transaction. Do not use -SkipAgent, -SkipErpPurchase, or -SkipWarehouse with -Apply."
+if ($SkipAgent -or $SkipErpPurchase -or $SkipWarehouse) {
+    throw "Procurement cleanup must run as one Agent + ERP purchase + warehouse cleanup. Partial cleanup switches are no longer supported."
 }
 
 function Resolve-AgentPython {
@@ -106,6 +141,51 @@ function Invoke-PostgresSqlText {
         }
         finally {
             $env:PGPASSWORD = $previousPassword
+        }
+        return
+    }
+
+    $python = Resolve-AgentPython
+    if ($python) {
+        $tempSql = New-TemporaryFile
+        $tempPy = New-TemporaryFile
+        try {
+            Set-Content -Path $tempSql -Value $Sql -Encoding UTF8
+            $pythonCode = @'
+import asyncio
+import pathlib
+import sys
+
+import asyncpg
+
+
+async def main() -> None:
+    sql_path, user, password, database, host, port = sys.argv[1:7]
+    sql = pathlib.Path(sql_path).read_text(encoding="utf-8-sig")
+    conn = await asyncpg.connect(
+        user=user,
+        password=password,
+        database=database,
+        host=host,
+        port=int(port),
+    )
+    try:
+        await conn.execute(sql)
+    finally:
+        await conn.close()
+
+
+asyncio.run(main())
+'@
+            Set-Content -Path $tempPy -Value $pythonCode -Encoding UTF8
+            & $python $tempPy $tempSql $PostgresUser $PostgresPassword $ErpDatabase $PostgresHost $PostgresPort
+            if ($LASTEXITCODE -ne 0) {
+                throw "$Name failed through asyncpg fallback."
+            }
+        }
+        finally {
+            Remove-Item -LiteralPath $tempSql -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $tempPy -Force -ErrorAction SilentlyContinue
         }
         return
     }

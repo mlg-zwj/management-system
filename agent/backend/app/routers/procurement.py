@@ -10,7 +10,7 @@ from typing import Annotated, Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.agent import AgentMessageResponse, AgentService
 from backend.app.agent.policy import (
@@ -38,13 +38,11 @@ from backend.app.workflow.procurement.client import ProcurementApiClient
 router = APIRouter(prefix="/api/sessions", tags=["procurement"])
 UTC = timezone.utc
 
-DESIGN_UPLOAD_ROLE_KEYS = {"designer", "design_user", "design_staff", "entrust_designer"}
+DESIGN_UPLOAD_ROLE_KEYS = {"design_user"}
 DESIGN_UPLOAD_PERMISSIONS = {"design:upload:parse", "design:upload:import"}
 DESIGN_APPROVAL_ROLE_KEYS = {"design_manager"}
 PURCHASE_APPROVAL_ROLE_KEYS = {
     "purchase_manager",
-    "purchase_supervisor",
-    "entrust_purchase_manager",
 }
 APPROVAL_PERMISSIONS = {
     "design:order:list",
@@ -54,12 +52,6 @@ APPROVAL_PERMISSIONS = {
 }
 PRODUCTION_PLANNER_ROLE_KEYS = {
     "production_planner",
-    "production_user",
-    "entrust_production_user",
-    "scheduling_planner",
-    "scheduling_user",
-    "scheduler",
-    "planner",
 }
 
 
@@ -87,6 +79,8 @@ class SupplierResponseBody(BaseModel):
 
 
 class DesignImportConfirmBody(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     accepted: bool
     remark: str | None = None
     urgencyLevel: str | None = None
@@ -98,6 +92,7 @@ class DesignImportConfirmBody(BaseModel):
 
 class ApprovalDetailBody(BaseModel):
     requestId: int | str
+    instanceId: int | str | None = None
     taskId: int | str | None = None
     sourceMode: str | None = None
 
@@ -110,6 +105,13 @@ class ApprovalActionBody(BaseModel):
     comment: str | None = None
     expectedDate: str | None = None
     idempotencyKey: str | None = None
+
+
+class DesignOrderScrapDecisionBody(BaseModel):
+    decision: str
+    scrapInventoryId: int | str | None = None
+    usedQuantity: int | float | str | None = None
+    matchNote: str | None = None
 
 
 class AccountPermissionApplyBody(BaseModel):
@@ -382,7 +384,7 @@ async def confirm_design_import(
         _require_capability(current_user, CAPABILITY_PROCUREMENT, "当前角色不能确认设计导入。")
     return await agent_service.confirm_procurement_design_import(
         snapshot=snapshot,
-        payload=_clean(body.model_dump()),
+        payload=_clean(body.model_dump() | (body.model_extra or {})),
         trace_id=request.headers.get("x-trace-id"),
         bearer_token=_procurement_token(
             request.headers.get("x-procurement-token"),
@@ -446,6 +448,90 @@ async def submit_procurement_approval_action(
         payload=_clean(body.model_dump()),
         trace_id=request.headers.get("x-trace-id"),
         bearer_token=erp_user.token,
+    )
+
+
+@router.post("/{session_id}/procurement/design-order/item/{detail_id}/scrap-decision")
+async def save_procurement_design_order_item_scrap_decision(
+    session_id: str,
+    detail_id: int,
+    body: DesignOrderScrapDecisionBody,
+    snapshot: Annotated[SessionSnapshot, Depends(require_session_owner)],
+    erp_user: Annotated[ErpUserContext, Depends(get_current_erp_user)],
+) -> dict[str, Any]:
+    del session_id, snapshot
+    _require_erp_permission(erp_user, "design:order:approve", "当前 ERP 用户没有设计订单审批权限。")
+    return await asyncio.to_thread(
+        ProcurementApiClient(
+            base_url=get_settings().procurement_base_url.strip(),
+            token=erp_user.token,
+            timeout=60.0,
+        ).save_design_order_item_scrap_decision,
+        detail_id,
+        _clean(body.model_dump()),
+    )
+
+
+@router.post("/{session_id}/procurement/design-order/draft/{draft_id}/item/{seq}/scrap-decision")
+async def save_procurement_design_order_draft_item_scrap_decision(
+    session_id: str,
+    draft_id: int,
+    seq: int,
+    body: DesignOrderScrapDecisionBody,
+    snapshot: Annotated[SessionSnapshot, Depends(require_session_owner)],
+    erp_user: Annotated[ErpUserContext, Depends(get_current_erp_user)],
+) -> dict[str, Any]:
+    del session_id, snapshot
+    _require_erp_permission(erp_user, "design:order:approve", "当前 ERP 用户没有设计订单审批权限。")
+    return await asyncio.to_thread(
+        ProcurementApiClient(
+            base_url=get_settings().procurement_base_url.strip(),
+            token=erp_user.token,
+            timeout=60.0,
+        ).save_design_order_draft_item_scrap_decision,
+        draft_id,
+        seq,
+        _clean(body.model_dump()),
+    )
+
+
+@router.post("/{session_id}/procurement/design-order/item/{detail_id}/scrap-release")
+async def release_procurement_design_order_item_scrap_decision(
+    session_id: str,
+    detail_id: int,
+    snapshot: Annotated[SessionSnapshot, Depends(require_session_owner)],
+    erp_user: Annotated[ErpUserContext, Depends(get_current_erp_user)],
+) -> dict[str, Any]:
+    del session_id, snapshot
+    _require_erp_permission(erp_user, "design:order:approve", "当前 ERP 用户没有设计订单审批权限。")
+    return await asyncio.to_thread(
+        ProcurementApiClient(
+            base_url=get_settings().procurement_base_url.strip(),
+            token=erp_user.token,
+            timeout=60.0,
+        ).release_design_order_item_scrap_decision,
+        detail_id,
+    )
+
+
+@router.post("/{session_id}/procurement/design-order/draft/{draft_id}/item/{seq}/scrap-release")
+async def release_procurement_design_order_draft_item_scrap_decision(
+    session_id: str,
+    draft_id: int,
+    seq: int,
+    snapshot: Annotated[SessionSnapshot, Depends(require_session_owner)],
+    erp_user: Annotated[ErpUserContext, Depends(get_current_erp_user)],
+) -> dict[str, Any]:
+    del session_id, snapshot
+    _require_erp_permission(erp_user, "design:order:approve", "当前 ERP 用户没有设计订单审批权限。")
+    return await asyncio.to_thread(
+        ProcurementApiClient(
+            base_url=get_settings().procurement_base_url.strip(),
+            token=erp_user.token,
+            timeout=60.0,
+        ).release_design_order_draft_item_scrap_decision,
+        draft_id,
+        seq,
     )
 
 

@@ -38,7 +38,7 @@ def supplier_lifecycle_projection(
     payload: dict[str, Any],
     parent_order: dict[str, Any],
 ) -> dict[str, Any]:
-    """把供应商订单状态压平成 TaskCenter 可直接消费的生命周期视图。"""
+    """把供应商订单状态压平成订单中心可直接消费的生命周期视图。"""
 
     status = str(record.get("status") or "").strip().lower()
     requires_price = _bool_like(

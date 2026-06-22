@@ -204,6 +204,10 @@ class WorkflowLaunchCandidateUserModel(BaseModel):
     nick_name: Optional[str] = None
     role_id: Optional[int] = None
     role_name: Optional[str] = None
+    dept_id: Optional[int] = None
+    dept_name: Optional[str] = None
+    post_ids: list[int] = Field(default_factory=list)
+    post_names: list[str] = Field(default_factory=list)
 
 
 class WorkflowLaunchRoleModel(BaseModel):

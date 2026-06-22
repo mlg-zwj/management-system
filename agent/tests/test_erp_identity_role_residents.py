@@ -139,18 +139,18 @@ def test_outsource_permissions_expose_outsource_manager_role_resident() -> None:
     assert payloads[0]["capabilities"]["outsourceManagement"] is True
 
 
-def test_outsource_alias_role_key_maps_to_outsource_manager() -> None:
+def test_outsource_alias_role_key_no_longer_maps_to_outsource_manager() -> None:
     assert (
         primary_role_resident_key(
             role_keys=["outsource_supervisor"],
             scope_type="",
             permissions=[],
         )
-        == "outsource_manager"
+        == ""
     )
 
 
-def test_purchase_manager_can_access_outsource_manager_role_resident() -> None:
+def test_purchase_manager_role_key_does_not_grant_outsource_manager_role_resident() -> None:
     payloads = available_role_resident_payloads(
         role_keys=["purchase_manager"],
         permissions=[],
@@ -159,10 +159,9 @@ def test_purchase_manager_can_access_outsource_manager_role_resident() -> None:
         is_supplier=False,
     )
 
-    assert [item["key"] for item in payloads] == ["purchase_manager", "outsource_manager"]
+    assert [item["key"] for item in payloads] == ["purchase_manager"]
     assert payloads[0]["isPrimary"] is True
-    assert payloads[1]["capabilities"]["outsourceManagement"] is True
-    assert user_can_access_role_resident(
+    assert not user_can_access_role_resident(
         "outsource_manager",
         role_keys=["purchase_manager"],
         permissions=[],
@@ -170,8 +169,8 @@ def test_purchase_manager_can_access_outsource_manager_role_resident() -> None:
     )
 
 
-def test_purchase_manager_can_open_outsource_manager_session() -> None:
-    assert _can_open_role_resident(
+def test_purchase_manager_role_key_cannot_open_outsource_manager_session() -> None:
+    assert not _can_open_role_resident(
         "outsource_manager",
         current_user=None,
         erp_user=ErpUserContext(
@@ -209,7 +208,7 @@ def test_supplier_partner_identity_has_no_shared_role_resident() -> None:
                 "partnerId": 920207,
                 "role": [{"roleKey": "supplier"}],
             },
-            "roles": ["supplier_user"],
+            "roles": ["supplier"],
         }
     )
 

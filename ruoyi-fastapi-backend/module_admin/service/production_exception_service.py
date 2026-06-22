@@ -48,7 +48,7 @@ class ProductionExceptionService:
     HANDLE_TYPES = {'manual_followup', 'auto_schedule', 'work_order_reschedule'}
     AUTO_PROCESSING_HANDLE_TYPES = {'work_order_reschedule'}
     AUTO_PROCESSING_RESOLUTION = '已自动触发工单重排，待人工确认关闭'
-    PURCHASE_ROLE_KEYS = {'entrust_purchaser', 'entrust_purchase_manager'}
+    PURCHASE_ROLE_KEYS = {'purchase_user', 'purchase_manager'}
     PURCHASE_OUTSOURCE_SOURCE_TYPES = ('purchase', 'material', 'hardware', 'outsourcing')
 
     SOURCE_LABELS = {

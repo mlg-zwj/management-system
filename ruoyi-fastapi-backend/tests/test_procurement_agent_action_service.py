@@ -67,7 +67,7 @@ class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_action_facade_delegates_buyer_actions(self):
         current_user = SimpleNamespace(
-            roles=['purchaser'],
+            roles=['purchase_user'],
             user=SimpleNamespace(user_id=7, nick_name='采购员', user_name='buyer', admin=False, role=[]),
         )
         with patch.object(
@@ -105,7 +105,7 @@ class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_dispatch_quote_auto_routes_priced_split_group_to_acceptance(self):
         current_user = SimpleNamespace(
-            roles=['purchaser'],
+            roles=['purchase_user'],
             user=SimpleNamespace(user_id=7, nick_name='采购员', user_name='buyer', admin=False, role=[]),
         )
         route_preview = PurchaseDecisionRoutePreviewModel(
@@ -189,7 +189,7 @@ class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_dispatch_quote_blocks_when_erp_route_preview_blocks_group(self):
         current_user = SimpleNamespace(
-            roles=['purchaser'],
+            roles=['purchase_user'],
             user=SimpleNamespace(user_id=7, nick_name='采购员', user_name='buyer', admin=False, role=[]),
         )
         route_preview = PurchaseDecisionRoutePreviewModel(
@@ -234,7 +234,7 @@ class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_dispatch_quote_returns_manual_review_without_dispatch_when_erp_preview_requires_it(self):
         current_user = SimpleNamespace(
-            roles=['purchaser'],
+            roles=['purchase_user'],
             user=SimpleNamespace(user_id=7, nick_name='采购员', user_name='buyer', admin=False, role=[]),
         )
         route_preview = PurchaseDecisionRoutePreviewModel(
@@ -280,7 +280,7 @@ class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_award_supplier_acceptance_closes_non_selected_dispatches(self):
         db = SimpleNamespace(commit=AsyncMock())
         current_user = SimpleNamespace(
-            roles=['purchaser'],
+            roles=['purchase_user'],
             user=SimpleNamespace(user_id=7, nick_name='采购员', user_name='buyer', admin=False, role=[]),
         )
         dispatch = SimpleNamespace(id=701)
@@ -321,7 +321,7 @@ class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_award_supplier_acceptance_reuses_ordered_group_order(self):
         db = SimpleNamespace(commit=AsyncMock())
         current_user = SimpleNamespace(
-            roles=['purchaser'],
+            roles=['purchase_user'],
             user=SimpleNamespace(user_id=7, nick_name='采购员', user_name='buyer', admin=False, role=[]),
         )
         group = SimpleNamespace(

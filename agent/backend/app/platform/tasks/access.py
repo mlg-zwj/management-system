@@ -51,8 +51,13 @@ def task_access_context(
                 actor_user_id=str(current_user.id),
                 actor_role_key="admin",
             )
-        profile = role_resident_profile(current_user.role)
-        role_key = profile.key if profile is not None else current_user.role
+        raw_role = str(current_user.role or "").strip().lower()
+        profile = role_resident_profile(raw_role)
+        role_key = (
+            profile.key
+            if profile is not None
+            else "purchase_user" if raw_role in {"buyer", "purchase", "procurement"} else raw_role
+        )
         if role_key == "supplier":
             return AgentTaskAccessContext(
                 is_supplier=True,

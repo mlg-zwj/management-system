@@ -143,7 +143,8 @@ export function readErpToken() {
   if (typeof window === "undefined") {
     return "";
   }
-  const tokenFromUrl = readErpTokenFromParams(new URLSearchParams(window.location.search));
+  const params = new URLSearchParams(window.location.search);
+  const tokenFromUrl = readErpTokenFromParams(params);
   if (tokenFromUrl) {
     persistErpToken(tokenFromUrl);
     return tokenFromUrl;

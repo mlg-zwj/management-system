@@ -11,6 +11,9 @@ class ProcurementPurchaseFlowClientMixin:
     def get_approval_request(self, request_id: int) -> dict[str, Any]:
         return self._request("GET", f"/purchase/approval/request/{request_id}")
 
+    def list_purchase_request_details(self, **params: Any) -> dict[str, Any]:
+        return self._request("GET", "/purchase/request/detail/list", params=_clean(params))
+
     def list_approval_todos(self, **params: Any) -> dict[str, Any]:
         return self._request("GET", "/purchase/approval/todo/list", params=_clean(params))
 

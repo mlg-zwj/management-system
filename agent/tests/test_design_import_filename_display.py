@@ -27,7 +27,7 @@ def test_design_import_state_prefers_original_filename_for_display() -> None:
     assert state["erpFileName"] == "e6177a5b5dd54cd4925eb8670ea5f156_M250238-P4_.XLSX"
     assert (
         design_import_presentation.design_import_message(state)
-        == "设计文件 M250238-P4-五金请购单.XLSX 已解析完成，可提交采购申请。"
+        == "设计文件 M250238-P4-五金请购单.XLSX 已解析完成，可提交设计审批。"
     )
     assert "M250238-P4-五金请购单.XLSX" in design_import_presentation.design_import_widget(state)["title"]
 

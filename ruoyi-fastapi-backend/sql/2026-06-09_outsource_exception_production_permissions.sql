@@ -96,7 +96,7 @@ target_roles AS (
     SELECT DISTINCT role_id
       FROM public.sys_role
      WHERE role_id IN (1, 33, 34, 40, 41)
-        OR role_key IN ('entrust_purchaser', 'entrust_purchase_manager', 'entrust_supplier_user', 'entrust_admin')
+        OR role_key IN ('purchase_user', 'purchase_manager', 'supplier')
 )
 INSERT INTO public.sys_role_menu (role_id, menu_id)
 SELECT target_roles.role_id, target_menus.menu_id

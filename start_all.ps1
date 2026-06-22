@@ -5,8 +5,8 @@ param(
     [int]$ErpFrontendPort = 18080,
     [int]$CaiGouBackendPort = 19080,
     [int]$CaiGouFrontendPort = 19081,
-    [int]$DevPostgresPort = 15432,
-    [int]$DevRedisPort = 16379,
+    [int]$DevPostgresPort = 5432,
+    [int]$DevRedisPort = 6379,
     [string]$ErpDbHost = $(if ($env:ERP_DB_HOST) { $env:ERP_DB_HOST } else { '192.168.3.56' }),
     [int]$ErpDbPort = $(if ($env:ERP_DB_PORT) { [int]$env:ERP_DB_PORT } else { 5432 }),
     [string]$ErpDbUsername = $(if ($env:ERP_DB_USERNAME) { $env:ERP_DB_USERNAME } else { 'postgres' }),
@@ -24,7 +24,7 @@ param(
     [int]$RedisPort = $(if ($env:ERP_REDIS_PORT) { [int]$env:ERP_REDIS_PORT } else { 6379 }),
     [bool]$StartDevInfra = $(if ($env:START_DEV_INFRA -match '^(1|true|yes)$') { $true } else { $false }),
     [bool]$RunAgentMigrations = $(if ($env:RUN_AGENT_MIGRATIONS -match '^(1|true|yes)$') { $true } else { $false }),
-    [string]$DevInfraHost = $(if ($env:ERP_DEV_INFRA_HOST) { $env:ERP_DEV_INFRA_HOST } else { '127.0.0.1' }),
+    [string]$DevInfraHost = $(if ($env:ERP_DEV_INFRA_HOST) { $env:ERP_DEV_INFRA_HOST } else { '192.168.3.56' }),
     [switch]$UseSharedDevInfra = $(if ($env:USE_SHARED_DEV_INFRA -match '^(1|true|yes)$') { $true } else { $false }),
     [string]$DevComposeProject = $(if ($env:COMPOSE_PROJECT_NAME) { $env:COMPOSE_PROJECT_NAME } else { 'erpsystem-dev' }),
     [string]$CaiGouComposeProject = $(if ($env:AGENT_COMPOSE_PROJECT) { $env:AGENT_COMPOSE_PROJECT } elseif ($env:CAIGOU_COMPOSE_PROJECT) { $env:CAIGOU_COMPOSE_PROJECT } else { 'agent' }),
@@ -63,6 +63,7 @@ function Import-LocalEnvFile {
     }
 }
 
+Import-LocalEnvFile -Path (Join-Path $PSScriptRoot '.env')
 Import-LocalEnvFile -Path (Join-Path $PSScriptRoot '.env.local')
 
 if (-not $PSBoundParameters.ContainsKey('ErpBackendPort') -and $env:ERP_BACKEND_PORT) { $ErpBackendPort = [int]$env:ERP_BACKEND_PORT }
@@ -72,12 +73,27 @@ if (-not $PSBoundParameters.ContainsKey('CaiGouFrontendPort') -and $env:AGENT_FR
 if (-not $PSBoundParameters.ContainsKey('DevPostgresPort') -and $env:ERP_DEV_POSTGRES_PORT) { $DevPostgresPort = [int]$env:ERP_DEV_POSTGRES_PORT }
 if (-not $PSBoundParameters.ContainsKey('DevRedisPort') -and $env:ERP_DEV_REDIS_PORT) { $DevRedisPort = [int]$env:ERP_DEV_REDIS_PORT }
 if (-not $PSBoundParameters.ContainsKey('DevInfraHost') -and $env:ERP_DEV_INFRA_HOST) { $DevInfraHost = $env:ERP_DEV_INFRA_HOST }
+if (-not $PSBoundParameters.ContainsKey('ErpDbHost') -and $env:ERP_DB_HOST) { $ErpDbHost = $env:ERP_DB_HOST }
+if (-not $PSBoundParameters.ContainsKey('ErpDbPort') -and $env:ERP_DB_PORT) { $ErpDbPort = [int]$env:ERP_DB_PORT }
+if (-not $PSBoundParameters.ContainsKey('ErpDbUsername') -and $env:ERP_DB_USERNAME) { $ErpDbUsername = $env:ERP_DB_USERNAME }
+if (-not $PSBoundParameters.ContainsKey('ErpDbPassword') -and $env:ERP_DB_PASSWORD) { $ErpDbPassword = $env:ERP_DB_PASSWORD }
+if (-not $PSBoundParameters.ContainsKey('ErpDbDatabase') -and $env:ERP_DB_DATABASE) { $ErpDbDatabase = $env:ERP_DB_DATABASE }
+if (-not $PSBoundParameters.ContainsKey('AgentDbHost') -and $env:AGENT_DB_HOST) { $AgentDbHost = $env:AGENT_DB_HOST }
+if (-not $PSBoundParameters.ContainsKey('AgentDbPort') -and $env:AGENT_DB_PORT) { $AgentDbPort = [int]$env:AGENT_DB_PORT }
+if (-not $PSBoundParameters.ContainsKey('AgentDbUsername') -and $env:AGENT_DB_USERNAME) { $AgentDbUsername = $env:AGENT_DB_USERNAME }
+if (-not $PSBoundParameters.ContainsKey('AgentDbPassword') -and $env:AGENT_DB_PASSWORD) { $AgentDbPassword = $env:AGENT_DB_PASSWORD }
+if (-not $PSBoundParameters.ContainsKey('AgentDbDatabase') -and $env:AGENT_DB_DATABASE) { $AgentDbDatabase = $env:AGENT_DB_DATABASE }
+if (-not $PSBoundParameters.ContainsKey('AgentAuthDbUsername') -and $env:AGENT_AUTH_DB_USERNAME) { $AgentAuthDbUsername = $env:AGENT_AUTH_DB_USERNAME }
+if (-not $PSBoundParameters.ContainsKey('AgentAuthDbPassword') -and $env:AGENT_AUTH_DB_PASSWORD) { $AgentAuthDbPassword = $env:AGENT_AUTH_DB_PASSWORD }
+if (-not $PSBoundParameters.ContainsKey('AgentAuthDbDatabase') -and $env:AGENT_AUTH_DB_DATABASE) { $AgentAuthDbDatabase = $env:AGENT_AUTH_DB_DATABASE }
+if (-not $PSBoundParameters.ContainsKey('RedisHost') -and $env:ERP_REDIS_HOST) { $RedisHost = $env:ERP_REDIS_HOST }
+if (-not $PSBoundParameters.ContainsKey('RedisPort') -and $env:ERP_REDIS_PORT) { $RedisPort = [int]$env:ERP_REDIS_PORT }
 if (-not $PSBoundParameters.ContainsKey('UseSharedDevInfra')) {
     $UseSharedDevInfra = if ($env:USE_SHARED_DEV_INFRA) {
         $env:USE_SHARED_DEV_INFRA -match '^(1|true|yes)$'
     }
     else {
-        $true
+        $false
     }
 }
 if (-not $PSBoundParameters.ContainsKey('DevComposeProject') -and $env:COMPOSE_PROJECT_NAME) { $DevComposeProject = $env:COMPOSE_PROJECT_NAME }
@@ -101,6 +117,38 @@ $DevInfraConnectHost = $(if ($UseSharedDevInfra) { $DevInfraHost.Trim() } else {
 
 if ([string]::IsNullOrWhiteSpace($DevInfraConnectHost)) {
     throw 'DevInfraHost cannot be empty.'
+}
+
+if ($UseSharedDevInfra) {
+    if (-not $PSBoundParameters.ContainsKey('ErpDbHost') -and -not $env:ERP_DB_HOST) { $ErpDbHost = $DevInfraConnectHost }
+    if (-not $PSBoundParameters.ContainsKey('ErpDbPort') -and -not $env:ERP_DB_PORT) { $ErpDbPort = $DevPostgresPort }
+    if (-not $PSBoundParameters.ContainsKey('AgentDbHost') -and -not $env:AGENT_DB_HOST) { $AgentDbHost = $DevInfraConnectHost }
+    if (-not $PSBoundParameters.ContainsKey('AgentDbPort') -and -not $env:AGENT_DB_PORT) { $AgentDbPort = $DevPostgresPort }
+    if (-not $PSBoundParameters.ContainsKey('RedisHost') -and -not $env:ERP_REDIS_HOST) { $RedisHost = $DevInfraConnectHost }
+    if (-not $PSBoundParameters.ContainsKey('RedisPort') -and -not $env:ERP_REDIS_PORT) { $RedisPort = $DevRedisPort }
+}
+elseif ($StartDevInfra) {
+    if (-not $PSBoundParameters.ContainsKey('ErpDbHost') -and -not $env:ERP_DB_HOST) { $ErpDbHost = $DevInfraConnectHost }
+    if (-not $PSBoundParameters.ContainsKey('ErpDbPort') -and -not $env:ERP_DB_PORT) { $ErpDbPort = $DevPostgresPort }
+    if (-not $PSBoundParameters.ContainsKey('AgentDbHost') -and -not $env:AGENT_DB_HOST) { $AgentDbHost = $DevInfraConnectHost }
+    if (-not $PSBoundParameters.ContainsKey('AgentDbPort') -and -not $env:AGENT_DB_PORT) { $AgentDbPort = $DevPostgresPort }
+    if (-not $PSBoundParameters.ContainsKey('RedisHost') -and -not $env:ERP_REDIS_HOST) { $RedisHost = $DevInfraConnectHost }
+    if (-not $PSBoundParameters.ContainsKey('RedisPort') -and -not $env:ERP_REDIS_PORT) { $RedisPort = $DevRedisPort }
+}
+else {
+    if ([string]::IsNullOrWhiteSpace($ErpDbHost)) { $ErpDbHost = '127.0.0.1' }
+    if ($ErpDbPort -le 0) { $ErpDbPort = 5432 }
+    if ([string]::IsNullOrWhiteSpace($AgentDbHost)) { $AgentDbHost = $ErpDbHost }
+    if ($AgentDbPort -le 0) { $AgentDbPort = $ErpDbPort }
+    if ([string]::IsNullOrWhiteSpace($RedisHost)) { $RedisHost = '127.0.0.1' }
+    if ($RedisPort -le 0) { $RedisPort = 6379 }
+}
+
+if (($UseSharedDevInfra -or $StartDevInfra) -and -not $PSBoundParameters.ContainsKey('ErpDbUsername') -and -not $env:ERP_DB_USERNAME -and $env:ERP_DEV_POSTGRES_USER) {
+    $ErpDbUsername = $env:ERP_DEV_POSTGRES_USER
+}
+if (($UseSharedDevInfra -or $StartDevInfra) -and -not $PSBoundParameters.ContainsKey('ErpDbPassword') -and -not $env:ERP_DB_PASSWORD) {
+    $ErpDbPassword = $(if ($env:ERP_DEV_POSTGRES_PASSWORD) { $env:ERP_DEV_POSTGRES_PASSWORD } else { 'postgres' })
 }
 
 function Resolve-LanHost {

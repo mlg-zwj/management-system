@@ -84,7 +84,7 @@ def test_can_use_warehouse_query_uses_active_role_capability() -> None:
     )
 
 
-def test_can_use_warehouse_query_allows_warehouse_actor_alias() -> None:
+def test_can_use_warehouse_query_rejects_warehouse_actor_alias() -> None:
     snapshot = _snapshot(
         state={
             "roleResidentKey": "",
@@ -92,7 +92,7 @@ def test_can_use_warehouse_query_allows_warehouse_actor_alias() -> None:
         }
     )
 
-    assert role_runtime.can_use_warehouse_query(snapshot, "entrust_warehouse_user") is True
+    assert role_runtime.can_use_warehouse_query(snapshot, "entrust_warehouse_user") is False
 
 
 def test_can_use_warehouse_query_rejects_unscoped_role() -> None:

@@ -9,7 +9,7 @@ class PurchaseSplitAutoRouteService:
     @staticmethod
     def _build_auto_route_user(operator_id: int | None, operator_name: str | None):
         return SimpleNamespace(
-            roles=['purchaser'],
+            roles=['purchase_user'],
             user=SimpleNamespace(
                 user_id=int(operator_id or 0),
                 nick_name=operator_name,

@@ -40,14 +40,79 @@ def test_approval_detail_widget_keeps_material_identity_fields() -> None:
 
     section = widget["sections"][0]
     assert [column["key"] for column in section["columns"]] == [
+        "seq",
         "materialNo",
         "materialName",
         "materialMark",
         "specification",
         "quantity",
+        "idleDecision",
+        "statusLabel",
     ]
     assert section["rows"][0]["materialNo"] == "MAT-001"
     assert section["rows"][0]["materialName"] == "下模板"
+
+
+def test_approval_detail_widget_includes_workflow_nodes_without_duplicate_context_keys() -> None:
+    widget = approval_presentation_widgets.approval_detail_widget(
+        "design_manager_approval",
+        {
+            "request": {"requestNo": "PR20260622090031"},
+            "nodes": [
+                {
+                    "nodeName": "设计主管审批",
+                    "status": "pending",
+                    "pendingUsers": [{"nickName": "设计主管"}],
+                },
+                {
+                    "nodeName": "采购主管审批",
+                    "status": "waiting",
+                    "approverUsers": [{"nickName": "采购主管"}],
+                },
+            ],
+            "details": [{"materialName": "内导柱", "quantity": 8}],
+        },
+    )
+
+    assert "approvalContextCards" in widget
+    assert "businessCards" not in widget
+    workflow_section = widget["sections"][0]
+    assert workflow_section["title"] == "审批流程"
+    assert workflow_section["rows"][0]["nodeName"] == "设计主管审批"
+    assert workflow_section["rows"][0]["statusLabel"] == "待审批"
+    assert workflow_section["rows"][0]["approvers"] == "设计主管"
+    assert widget["sections"][1]["title"] == "物料明细"
+
+
+def test_approval_detail_widget_prepends_submit_record_to_workflow() -> None:
+    widget = approval_presentation_widgets.approval_detail_widget(
+        "design_manager_approval",
+        {
+            "request": {"requestNo": "PR20260622090031"},
+            "records": [
+                {
+                    "nodeName": "发起",
+                    "approverName": "超级管理员",
+                    "action": "submit",
+                    "comment": "设计上传提交",
+                    "actionTime": "2026-06-22 09:00",
+                }
+            ],
+            "nodes": [
+                {
+                    "nodeName": "设计主管审批",
+                    "status": "pending",
+                    "pendingUsers": [{"nickName": "设计主管"}],
+                }
+            ],
+        },
+    )
+
+    rows = widget["sections"][0]["rows"]
+    assert rows[0]["nodeName"] == "设计上传提交"
+    assert rows[0]["approvers"] == "超级管理员"
+    assert rows[0]["actionComment"] == "设计上传提交"
+    assert rows[1]["nodeName"] == "设计主管审批"
 
 
 def test_purchase_approval_action_interaction_carries_task_context() -> None:

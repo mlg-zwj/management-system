@@ -4,8 +4,32 @@ from pathlib import Path
 FRONTEND_ROOT = Path(__file__).resolve().parents[1] / "frontend" / "src"
 
 
-def test_task_center_page_uses_unified_task_queue() -> None:
-    component = (FRONTEND_ROOT / "components" / "TaskCenter.tsx").read_text(encoding="utf-8")
+def test_order_center_page_shows_trace_without_related_task_summary() -> None:
+    component = (FRONTEND_ROOT / "components" / "OrderCenter.tsx").read_text(encoding="utf-8")
+
+    assert "ProcurementTraceCard" in component
+    assert "order-center-trace" in component
+    assert "query={query}" in component
+    assert "showSearch={false}" in component
+    assert "useTaskQueue" not in component
+    assert "order-center-related-panel" not in component
+    assert "RelatedTaskSummaryPanel" not in component
+    assert "buildTodoHref" not in component
+    assert "去待办事项" not in component
+    assert "role_key: traceRoleKey || null" not in component
+    assert "limit: 100" not in component
+    assert 'domain: "procurement"' not in component
+    assert "taskCardRegistry" not in component
+    assert "ensureDefaultTaskCardsRegistered" not in component
+    assert "GenericAgentTaskCard" not in component
+    assert "class TaskCardErrorBoundary" not in component
+    assert "notifyRoleAttentionChanged" not in component
+
+
+def test_role_task_queue_panel_owns_full_task_cards() -> None:
+    panel = (FRONTEND_ROOT / "components" / "RoleTaskQueuePanel.tsx").read_text(encoding="utf-8")
+    todo_page = (FRONTEND_ROOT / "app" / "todo" / "page.tsx").read_text(encoding="utf-8")
+    styles = (FRONTEND_ROOT / "app" / "globals.css").read_text(encoding="utf-8")
     queue_hook = (FRONTEND_ROOT / "platform" / "tasks" / "useTaskQueue.ts").read_text(
         encoding="utf-8",
     )
@@ -13,38 +37,39 @@ def test_task_center_page_uses_unified_task_queue() -> None:
         FRONTEND_ROOT / "platform" / "roleAttention" / "sourceIds.ts"
     ).read_text(encoding="utf-8")
 
-    assert "useTaskQueue" in component
-    assert "taskCardRegistry" in component
-    assert "ensureDefaultTaskCardsRegistered" in component
-    assert "GenericAgentTaskCard" in component
-    assert "class TaskCardErrorBoundary" in component
-    assert "getDerivedStateFromError" in component
-    assert "<TaskCardErrorBoundary task={task} onRefresh={onRefresh}>" in component
-    assert (
-        "const { tasks, status, loading, emptyState, errorState, refresh } = useTaskQueue"
-        in component
-    )
-    assert "status: requestStatus" in component
-    assert "limit: 100" in component
-    assert 'domain: "procurement"' not in component
-    assert "role_key:" not in component
-    assert "notifyRoleAttentionChanged" not in component
-    assert "waiting_external" in component
-    assert "AgentTaskStatus" in component
+    assert "useTaskQueue" in panel
+    assert "taskCardRegistry" in panel
+    assert "ensureDefaultTaskCardsRegistered" in panel
+    assert "GenericAgentTaskCard" in panel
+    assert "class TaskCardErrorBoundary" in panel
+    assert "getDerivedStateFromError" in panel
+    assert "<TaskCardErrorBoundary task={task} onRefresh={onRefresh}>" in panel
+    assert 'role_key: roleKey || null' in panel
+    assert "ACTIVE_TASK_STATUSES" in panel
+    assert "当前待办任务" in panel
+    assert "const showStats = summary.total > 0" in panel
+    assert "{showStats ? (" in panel
+    assert '<RoleTaskQueuePanel\n                id={TODO_NOTIFICATION_ANCHORS.summary}\n                roleKey={activeRoleResident.key}\n              />' in todo_page
+    assert 'summary: "todo-task-queue"' in todo_page
+    assert "todo-summary-panel" not in todo_page
+    assert "当前没有待处理事项" not in todo_page
+    assert "todo-summary-panel" not in styles
+    assert "todo-summary-items" not in styles
     assert "notifyRoleAttentionChangedSafely" in queue_hook
     assert 'ROLE_QUEUE_ATTENTION_SOURCE_ID = "role_queue"' in role_attention_source_ids
     assert "ROLE_QUEUE_ATTENTION_SOURCE_ID" in queue_hook
     assert "sourceId: ROLE_QUEUE_ATTENTION_SOURCE_ID" in queue_hook
 
 
-def test_tasks_route_and_sidebar_entry_exist() -> None:
-    page = (FRONTEND_ROOT / "app" / "tasks" / "page.tsx").read_text(encoding="utf-8")
+def test_order_center_route_and_sidebar_entry_exist() -> None:
+    page = (FRONTEND_ROOT / "app" / "order-center" / "page.tsx").read_text(encoding="utf-8")
     sidebar = (FRONTEND_ROOT / "components" / "AppSidebar.tsx").read_text(encoding="utf-8")
 
-    assert "<TaskCenter />" in page
-    assert "任务中心" in sidebar
-    assert 'embeddedHref("/tasks")' in sidebar
-    assert 'pathname === "/tasks"' in sidebar
+    assert "<OrderCenter />" in page
+    assert "订单中心" in sidebar
+    assert 'embeddedHref("/order-center")' in sidebar
+    assert 'pathname === "/order-center"' in sidebar
+    assert "/tasks" not in sidebar
 
 
 def test_app_sidebar_uses_session_visibility_extensions_for_supplier_order() -> None:
@@ -212,23 +237,75 @@ def test_procurement_trace_card_marks_loaded_traces_read() -> None:
     assert 'PROCUREMENT_TRACE_SOURCE_ID = "procurement_trace"' in source_ids
     assert "PROCUREMENT_TRACE_ATTENTION_SOURCE_ID = PROCUREMENT_TRACE_SOURCE_ID" in source_ids
     assert "sourceId: PROCUREMENT_TRACE_ATTENTION_SOURCE_ID" in card
-    assert "const [traceQuery, setTraceQuery] = useState(\"\")" in card
+    assert "query?: string" in card
+    assert "showSearch?: boolean" in card
+    assert "const [internalTraceQuery, setInternalTraceQuery] = useState(\"\")" in card
+    assert 'usesExternalQuery ? (query ?? "").trim() : internalTraceQuery' in card
     assert "q: traceQuery || null" in card
     assert "limit: traceQuery ? 20 : 6" in card
     assert "traceQuery || !hasUnreadTrace(rows)" in card
     assert "className=\"procurement-trace-search\"" in card
     assert 'placeholder="设计单 / 模号 / 采购申请 / 订单 / 零件"' in card
-    assert 'identifierText("设计", trace.identifiers.designOrderId)' in card
+    assert "function traceIdentifierItems(" in card
+    assert '{ key: "design", label: "设计", value: textValue(trace.identifiers.designOrderId) }' in card
     assert "function clearTraceUnreadForRole(" in card
     assert "export async function markProcurementTracesRead(" in api
     assert "`/api/procurement/traces/read" in api
     assert "markProcurementTracesRead" in legacy_api
 
 
-def test_procurement_trace_access_normalizes_erp_role_aliases() -> None:
+def test_procurement_trace_card_groups_orders_by_mold_with_expandable_details() -> None:
+    card = (
+        FRONTEND_ROOT / "modules" / "procurement" / "trace" / "ProcurementTraceCard.tsx"
+    ).read_text(encoding="utf-8")
+    styles = (FRONTEND_ROOT / "app" / "globals.css").read_text(encoding="utf-8")
+
+    for marker in (
+        "groupTracesByMold(traces)",
+        "function groupTracesByMold(",
+        "TraceMoldGroupSection",
+        "TraceOrderRow",
+        "TraceOrderDetail",
+        "openMoldKeys",
+        "openTraceKeys",
+        "retainOpenKeys(",
+        "toggleOpenKey(",
+        "未关联模号",
+        "个订单",
+        "订单明细",
+        "采购申请",
+        "traceDetailTimelineItems(",
+    ):
+        assert marker in card
+
+    for marker in (
+        ".procurement-trace-groups",
+        ".procurement-trace-mold-head",
+        ".procurement-trace-orders",
+        ".procurement-trace-order-head",
+        ".procurement-trace-order-detail",
+        ".procurement-trace-detail-grid",
+        ".procurement-trace-chevron",
+    ):
+        assert marker in styles
+
+    assert "function TraceRow(" not in card
+    assert "procurement-trace-row" not in card
+
+
+def test_procurement_trace_access_keeps_only_canonical_role_keys() -> None:
     access = (
         FRONTEND_ROOT / "modules" / "procurement" / "trace" / "access.ts"
     ).read_text(encoding="utf-8")
+
+    for role_key in (
+        '"design_user"',
+        '"purchase_user"',
+        '"purchase_manager"',
+        '"supplier"',
+        '"warehouse_user"',
+    ):
+        assert role_key in access
 
     for marker in (
         "DESIGN_USER_ROLE_ALIASES",
@@ -245,54 +322,47 @@ def test_procurement_trace_access_normalizes_erp_role_aliases() -> None:
         '"entrust_supplier_user"',
         'if (SUPPLIER_ROLE_ALIASES.has(value)) return "supplier"',
     ):
-        assert marker in access
+        assert marker not in access
 
 
-def test_session_conversation_uses_session_card_registry_for_procurement_trace() -> None:
+def test_procurement_trace_is_mounted_only_in_order_center() -> None:
     conversation = (FRONTEND_ROOT / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8",
     )
-    registry = (FRONTEND_ROOT / "platform" / "sessionCards" / "registry.ts").read_text(
+    order_center = (FRONTEND_ROOT / "components" / "OrderCenter.tsx").read_text(
         encoding="utf-8",
     )
-    region = (
-        FRONTEND_ROOT / "platform" / "sessionCards" / "SessionCardsRegion.tsx"
-    ).read_text(encoding="utf-8")
-    defaults = (
-        FRONTEND_ROOT / "modules" / "sessionCards" / "registerDefaultSessionCards.ts"
-    ).read_text(encoding="utf-8")
-    procurement = (
-        FRONTEND_ROOT
-        / "modules"
-        / "procurement"
-        / "trace"
-        / "registerProcurementTraceSessionCard.tsx"
-    ).read_text(encoding="utf-8")
     source_ids = (
         FRONTEND_ROOT / "modules" / "procurement" / "trace" / "sourceIds.ts"
     ).read_text(encoding="utf-8")
 
-    assert "@/platform/sessionCards/SessionCardsRegion" in conversation
-    assert "@/modules/sessionCards/registerDefaultSessionCards" in conversation
-    assert "ensureDefaultSessionCardsRegistered();" in conversation
-    assert "<SessionCardsRegion" in conversation
-    assert "@/modules/procurement/trace/ProcurementTraceCard" not in conversation
-    assert "@/modules/procurement/trace/access" not in conversation
-    assert "isProcurementTraceRole(effectiveRoleResidentKey)" not in conversation
-    assert "class SessionCardRegistry" in registry
-    assert "listSupported(context: SessionCardContext)" in registry
-    assert "entry.supports?.(context) ?? true" in registry
-    assert "catch {" in registry
-    assert "const Card = entry.renderer" in region
-    assert "class SessionCardErrorBoundary" in region
-    assert "getDerivedStateFromError" in region
-    assert "<SessionCardErrorBoundary cardId={entry.id} key={entry.id}>" in region
-    assert "registerProcurementTraceSessionCard" in defaults
+    assert "@/platform/sessionCards/SessionCardsRegion" not in conversation
+    assert "@/modules/sessionCards/registerDefaultSessionCards" not in conversation
+    assert "ensureDefaultSessionCardsRegistered();" not in conversation
+    assert "<SessionCardsRegion" not in conversation
+    assert not (FRONTEND_ROOT / "platform" / "sessionCards" / "registry.ts").exists()
+    assert not (
+        FRONTEND_ROOT / "platform" / "sessionCards" / "SessionCardsRegion.tsx"
+    ).exists()
+    assert not (
+        FRONTEND_ROOT / "modules" / "sessionCards" / "registerDefaultSessionCards.ts"
+    ).exists()
+    assert not (
+        FRONTEND_ROOT
+        / "modules"
+        / "procurement"
+        / "trace"
+        / ("registerProcurementTrace" + "SessionCard.tsx")
+    ).exists()
+    assert "@/modules/procurement/trace/ProcurementTraceCard" in order_center
+    assert "@/modules/procurement/trace/access" in order_center
+    assert "isProcurementTraceRole(traceRoleKey)" in order_center
+    assert "<ProcurementTraceCard" in order_center
+    assert "roleKey={traceRoleKey}" in order_center
+    assert "query={query}" in order_center
+    assert "showSearch={false}" in order_center
+    assert "order-center-trace" in order_center
     assert 'PROCUREMENT_TRACE_SOURCE_ID = "procurement_trace"' in source_ids
-    assert "PROCUREMENT_TRACE_SESSION_CARD_ID = PROCUREMENT_TRACE_SOURCE_ID" in source_ids
-    assert "id: PROCUREMENT_TRACE_SESSION_CARD_ID" in procurement
-    assert "supports: ({ roleKey }) => isProcurementTraceRole(roleKey)" in procurement
-    assert "<ProcurementTraceCard enabled roleKey={roleKey} />" in procurement
 
 
 def test_session_conversation_uses_interaction_registry_for_domain_actions() -> None:
@@ -356,12 +426,18 @@ def test_session_conversation_uses_shared_role_profile_capabilities() -> None:
     for role_key in (
         "purchase_user",
         "purchase_manager",
+        "production_planner",
+        "outsource_manager",
+    ):
+        assert role_key in role_profiles
+
+    for legacy_role_key in (
         "entrust_purchaser",
         "entrust_production_user",
         "scheduling_planner",
-        "planner",
     ):
-        assert role_key in role_profiles
+        assert legacy_role_key not in role_profiles
+    assert re.search(r'(^|[,{]\s*)"?planner"?\s*[: ,\]]', role_profiles) is None
 
 
 def test_session_conversation_composer_is_split_from_shell() -> None:
@@ -1007,7 +1083,7 @@ def test_default_task_cards_are_registered_by_business_module() -> None:
 
 
 def test_task_card_templates_keep_business_cards_out_of_task_center_shell() -> None:
-    task_center = (FRONTEND_ROOT / "components" / "TaskCenter.tsx").read_text(encoding="utf-8")
+    order_center = (FRONTEND_ROOT / "components" / "OrderCenter.tsx").read_text(encoding="utf-8")
     template = (
         FRONTEND_ROOT / "platform" / "tasks" / "cards" / "TaskCardTemplate.tsx"
     ).read_text(encoding="utf-8")
@@ -1032,12 +1108,12 @@ def test_task_card_templates_keep_business_cards_out_of_task_center_shell() -> N
 
     assert "TaskCardFrame" in template
     assert "TaskCardDetailTable" in template
-    assert "料单明细" not in task_center
-    assert "固定分组" not in task_center
-    assert "入库确认" not in task_center
-    assert "审批任务" not in task_center
-    assert "质量异常" not in task_center
-    assert "委外异常" not in task_center
+    assert "料单明细" not in order_center
+    assert "固定分组" not in order_center
+    assert "入库确认" not in order_center
+    assert "审批任务" not in order_center
+    assert "质量异常" not in order_center
+    assert "委外异常" not in order_center
     assert "固定分组" in procurement_card
     assert "料单明细" in supplier_card
     assert "入库确认" in warehouse_card

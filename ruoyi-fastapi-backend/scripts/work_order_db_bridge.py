@@ -57,16 +57,16 @@ def env_or_int(default: int, *keys: str) -> int:
 
 
 DB_FALLBACKS = {
-    'host': env_or('192.168.3.56', 'DB_HOST'),
-    'port': env_or_int(5432, 'DB_PORT'),
+    'host': env_or('192.168.3.5', 'DB_HOST'),
+    'port': env_or_int(15432, 'DB_PORT'),
     'dbname': env_or('postgres', 'DB_DATABASE'),
     'user': env_or('postgres', 'DB_USERNAME'),
     'password': env_or('123', 'DB_PASSWORD'),
 }
 
 REMOTE_DB_FALLBACKS = {
-    'host': env_or('192.168.3.56', 'WORK_ORDER_BRIDGE_REMOTE_PG_HOST'),
-    'port': env_or_int(5432, 'WORK_ORDER_BRIDGE_REMOTE_PG_PORT'),
+    'host': env_or('192.168.3.5', 'WORK_ORDER_BRIDGE_REMOTE_PG_HOST'),
+    'port': env_or_int(15432, 'WORK_ORDER_BRIDGE_REMOTE_PG_PORT'),
     'dbname': env_or('postgres', 'WORK_ORDER_BRIDGE_REMOTE_PG_DB'),
     'user': env_or('postgres', 'WORK_ORDER_BRIDGE_REMOTE_PG_USER'),
     'password': env_or('123', 'WORK_ORDER_BRIDGE_REMOTE_PG_PASSWORD'),

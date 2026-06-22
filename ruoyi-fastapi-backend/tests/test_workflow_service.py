@@ -272,6 +272,112 @@ class WorkflowServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertCountEqual([task.assignee_id for task in todo_tasks], [7, 8])
         self.assertCountEqual([task.assignee_name for task in todo_tasks], ['alice', 'bob'])
 
+    async def test_start_process_resolves_dept_head_from_initiator_department(self):
+        db = SimpleNamespace()
+        process_definition = SimpleNamespace(
+            id=10,
+            process_code='purchase_request_approval',
+            process_name='Purchase Request Approval',
+            status='active',
+        )
+        start_node = SimpleNamespace(id=100, node_code='START', node_type='start', node_name='Start', node_order=1)
+        approval_node = SimpleNamespace(
+            id=101,
+            node_code='DEPT_HEAD_APPROVAL',
+            node_type='approval',
+            node_name='Dept Head Approval',
+            node_order=2,
+            approver_type='dept_head',
+            role_ids='',
+            approver_ids=None,
+            selection_mode='role_auto',
+        )
+        initiator = SimpleNamespace(user_id=12, user_name='initiator', nick_name='Initiator', dept_id=30)
+        dept = SimpleNamespace(dept_id=30, leader='manager')
+        manager = SimpleNamespace(user_id=21, user_name='manager', nick_name='Manager', dept_id=30)
+        todo_tasks: list = []
+        instance_nodes: list = []
+
+        async def _add_process_instance(_db, instance):
+            instance.id = 501
+            return instance
+
+        async def _add_todo_task(_db, task):
+            todo_tasks.append(task)
+            return task
+
+        async def _add_instance_node(_db, instance_node):
+            instance_nodes.append(instance_node)
+            return instance_node
+
+        with (
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.get_process_instance_by_business',
+                AsyncMock(return_value=None),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.get_process_definition_by_code',
+                AsyncMock(return_value=process_definition),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.get_node_definitions_by_process_id',
+                AsyncMock(return_value=[start_node, approval_node]),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.add_process_instance',
+                AsyncMock(side_effect=_add_process_instance),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.add_approval_record',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.add_instance_node',
+                AsyncMock(side_effect=_add_instance_node),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.add_cc_task',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.workflow_service.WorkflowDao.add_todo_task',
+                AsyncMock(side_effect=_add_todo_task),
+            ),
+            patch(
+                'module_admin.dao.user_dao.UserDao.get_user_basic_by_id',
+                AsyncMock(side_effect=[initiator, manager]),
+            ) as get_user_basic_by_id,
+            patch(
+                'module_admin.dao.user_dao.UserDao.get_user_dept_info',
+                AsyncMock(return_value=dept),
+            ) as get_user_dept_info,
+            patch(
+                'module_admin.dao.user_dao.UserDao.get_user_by_dept_and_display_name',
+                AsyncMock(return_value=manager),
+            ) as get_user_by_dept_and_display_name,
+        ):
+            instance = await WorkflowService.start_process_services(
+                db,
+                StartProcessModel(
+                    process_code='purchase_request_approval',
+                    business_type='purchase_request',
+                    business_id=3001,
+                    business_no='PR3001',
+                    title='Purchase request',
+                ),
+                user_id=12,
+                user_name='initiator',
+            )
+
+        self.assertEqual(instance.id, 501)
+        get_user_basic_by_id.assert_any_await(db, 12)
+        get_user_dept_info.assert_awaited_once_with(db, 30)
+        get_user_by_dept_and_display_name.assert_awaited_once_with(db, 30, 'manager')
+        self.assertEqual([task.assignee_id for task in todo_tasks], [21])
+        self.assertEqual([task.assignee_name for task in todo_tasks], ['Manager'])
+        self.assertEqual(instance_nodes[0].approver_type, 'dept_head')
+        self.assertEqual(instance_nodes[0].approver_user_ids, '21')
+
     async def test_start_process_rejects_approval_node_without_candidates(self):
         db = SimpleNamespace()
         process_definition = SimpleNamespace(

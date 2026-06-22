@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from backend.app.modules.procurement.adapters import approval_context_cards
 from backend.app.modules.procurement.adapters.approval_presentation_common import (
     PURCHASE_MANAGER_APPROVAL_PROFILE,
     approval_detail_rows,
@@ -40,27 +41,138 @@ def approval_detail_widget(profile: str, detail: dict[str, Any]) -> dict[str, An
     rows = approval_detail_rows(detail)
     label = "采购审批详情" if profile == PURCHASE_MANAGER_APPROVAL_PROFILE else "设计审批详情"
     request_no = approval_request_no(detail) or "-"
+    business_cards = approval_context_cards.approval_context_cards(detail)
+    workflow_section = approval_workflow_section(detail)
+    detail_section_title = "采购明细" if profile == PURCHASE_MANAGER_APPROVAL_PROFILE else "物料明细"
+    detail_columns = (
+        [
+            {"key": "seq", "label": "序号"},
+            {"key": "materialNo", "label": "编码"},
+            {"key": "materialName", "label": "名称"},
+            {"key": "materialMark", "label": "材质"},
+            {"key": "specification", "label": "规格"},
+            {"key": "quantity", "label": "数量"},
+            {"key": "statusLabel", "label": "状态"},
+            {"key": "supplierName", "label": "供应商"},
+        ]
+        if profile == PURCHASE_MANAGER_APPROVAL_PROFILE
+        else [
+            {"key": "seq", "label": "序号"},
+            {"key": "materialNo", "label": "编号"},
+            {"key": "materialName", "label": "名称"},
+            {"key": "materialMark", "label": "材质"},
+            {"key": "specification", "label": "规格"},
+            {"key": "quantity", "label": "数量"},
+            {"key": "idleDecision", "label": "闲置匹配"},
+            {"key": "statusLabel", "label": "状态"},
+        ]
+    )
     return {
         "id": f"approval-detail:{profile}:{stable_hash(detail)}",
         "type": f"procurement.{profile}.detail",
         "title": f"{label}：{request_no}",
         "badges": [label],
         "stats": [{"label": "明细", "value": len(rows)}],
-        "sections": [{
-            "title": "明细预览",
-            "columns": [
-                {"key": "materialNo", "label": "编号"},
-                {"key": "materialName", "label": "名称"},
-                {"key": "materialMark", "label": "材质"},
-                {"key": "specification", "label": "规格"},
-                {"key": "quantity", "label": "数量"},
-            ],
+        "approvalContextCards": business_cards,
+        "sections": [*([workflow_section] if workflow_section else []), {
+            "title": detail_section_title,
+            "columns": detail_columns,
             "rows": rows,
             "total": len(rows),
             "truncated": False,
             "emptyText": "暂未返回明细",
         }],
     }
+
+
+def approval_workflow_section(detail: dict[str, Any]) -> dict[str, Any] | None:
+    nodes = _list_dicts(detail.get("nodes"))
+    records = _list_dicts(detail.get("records"))
+    if not nodes:
+        progress = detail.get("progress") if isinstance(detail.get("progress"), dict) else {}
+        workflow = detail.get("workflow") if isinstance(detail.get("workflow"), dict) else {}
+        nodes = _list_dicts(progress.get("nodes")) or _list_dicts(workflow.get("nodes"))
+        records = records or _list_dicts(progress.get("records")) or _list_dicts(workflow.get("records"))
+    if not nodes:
+        return None
+    rows = [*approval_submit_rows(records), *[approval_workflow_row(node) for node in nodes]]
+    return {
+        "title": "审批流程",
+        "columns": [
+            {"key": "nodeName", "label": "节点"},
+            {"key": "statusLabel", "label": "状态"},
+            {"key": "approvers", "label": "审批人员"},
+            {"key": "actionUser", "label": "处理人"},
+            {"key": "actionComment", "label": "意见"},
+        ],
+        "rows": rows,
+        "total": len(rows),
+        "emptyText": "暂未返回审批流程",
+    }
+
+
+def approval_submit_rows(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for record in records:
+        action = str(_first_non_empty(record, "action") or "").strip().lower()
+        node_name = str(_first_non_empty(record, "nodeName", "node_name") or "").strip()
+        if action != "submit" and node_name not in {"发起", "提交", "开始"}:
+            continue
+        submitter = _first_non_empty(record, "approverName", "approver_name", "operatorName", "operator_name") or "-"
+        rows.append(
+            {
+                "nodeName": "设计上传提交",
+                "statusLabel": "已通过",
+                "approvers": str(submitter),
+                "actionUser": str(submitter),
+                "actionComment": _first_non_empty(record, "comment", "opinion") or "设计上传提交",
+                "actionTime": _first_non_empty(record, "actionTime", "action_time", "createdAt", "created_at") or "-",
+                "source": "record",
+            }
+        )
+    return rows[:1]
+
+
+def approval_workflow_row(node: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "nodeName": _first_non_empty(node, "nodeName", "node_name") or "-",
+        "statusLabel": workflow_status_label(_first_non_empty(node, "status")),
+        "approvers": user_names(_list_dicts(node.get("pendingUsers")) or _list_dicts(node.get("approverUsers"))),
+        "actionUser": _first_non_empty(node, "actionUserName", "action_user_name") or "-",
+        "actionComment": _first_non_empty(node, "actionComment", "action_comment") or "-",
+    }
+
+
+def workflow_status_label(value: Any) -> str:
+    status = str(value or "").strip().lower()
+    return {
+        "approved": "已通过",
+        "pending": "待审批",
+        "waiting": "待流转",
+        "completed": "已结束",
+        "rejected": "已驳回",
+        "cancelled": "已取消",
+    }.get(status, str(value or "-"))
+
+
+def user_names(users: list[dict[str, Any]]) -> str:
+    names = [
+        str(_first_non_empty(user, "nickName", "nick_name", "userName", "user_name", "approverName") or "").strip()
+        for user in users
+    ]
+    return "、".join(name for name in names if name) or "-"
+
+
+def _list_dicts(value: Any) -> list[dict[str, Any]]:
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _first_non_empty(source: dict[str, Any], *keys: str) -> Any:
+    for key in keys:
+        value = source.get(key)
+        if value not in (None, ""):
+            return value
+    return None
 
 
 def approval_result_widget(profile: str, result: dict[str, Any]) -> dict[str, Any]:

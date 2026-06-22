@@ -36,6 +36,7 @@ class DesignImportDependencies:
     parse_and_check_design_import: Callable[..., tuple[dict[str, Any], dict[str, Any]]]
     upload_mold_repair_drawing: Callable[..., dict[str, Any]]
     confirm_import: Callable[..., dict[str, Any]]
+    get_workflow_launch_config: Callable[..., dict[str, Any]]
 
 
 def dependencies(
@@ -55,6 +56,7 @@ def dependencies(
         parse_and_check_design_import=design_import_erp_actions.parse_and_check_design_import,
         upload_mold_repair_drawing=design_import_erp_actions.upload_mold_repair_drawing,
         confirm_import=design_import_erp_actions.confirm_import,
+        get_workflow_launch_config=design_import_erp_actions.get_workflow_launch_config,
     )
 
 
@@ -118,6 +120,12 @@ async def parse_procurement_design_upload(
         sheet_type=normalized_sheet_type or sheet_type,
         created_at=datetime.now(timezone.utc).isoformat(),
     )
+    launch_config = await design_import_launch_config(
+        base_url=settings.procurement_base_url.strip(),
+        token=token,
+        deps=deps,
+    )
+    state = design_import_payloads.design_import_with_launch_config(state, launch_config)
     fresh_snapshot = await design_import_transitions.record_design_import_parsed(
         session_state=deps.session_state,
         publish=deps.publish,
@@ -162,6 +170,45 @@ async def upload_procurement_mold_repair(
     )
 
 
+async def design_import_launch_config(
+    *,
+    base_url: str,
+    token: str,
+    deps: DesignImportDependencies,
+) -> dict[str, Any]:
+    configs: dict[str, Any] = {}
+    try:
+        new_model_config = await asyncio.to_thread(
+            deps.get_workflow_launch_config,
+            base_url=base_url,
+            token=token,
+            process_code="design_new_model_approval",
+        )
+        new_model_config = design_import_presentation.normalize_launch_config(new_model_config)
+        if new_model_config:
+            configs["new_model"] = new_model_config
+    except Exception:  # noqa: BLE001 - 无法读取发起配置时仍允许自动流程按 ERP 校验提示返回。
+        logger.exception("procurement_design_import_launch_config_failed")
+    try:
+        repair_other_config = await asyncio.to_thread(
+            deps.get_workflow_launch_config,
+            base_url=base_url,
+            token=token,
+            process_code="design_modify_model_approval",
+        )
+        repair_other_config = design_import_presentation.normalize_launch_config(repair_other_config)
+        if repair_other_config:
+            configs["repair_other"] = repair_other_config
+    except Exception:  # noqa: BLE001 - 修改模配置失败不影响新模默认流程。
+        logger.exception("procurement_design_modify_import_launch_config_failed")
+    if not configs:
+        return {}
+    default_config = configs.get("new_model") or next(iter(configs.values()))
+    if isinstance(default_config, dict):
+        return {**default_config, "byDesignOrderType": configs}
+    return {"byDesignOrderType": configs}
+
+
 async def confirm_procurement_design_import(
     *,
     snapshot: SessionSnapshot,
@@ -203,7 +250,7 @@ async def confirm_procurement_design_import(
             snapshot=fresh_snapshot,
             trace_id=trace_id,
             decision="workflow.procurement.design_import.cancelled",
-            assistant_message="已取消导入设计文件，未生成采购申请。",
+            assistant_message="已取消导入设计文件，未提交设计审批。",
             status=str(snapshot.state.get("status") or "procurement_design_import_parsed"),
             widgets=[design_import_presentation.design_import_widget(cancelled)],
         )
@@ -214,7 +261,7 @@ async def confirm_procurement_design_import(
             snapshot=snapshot,
             trace_id=trace_id,
             decision="workflow.procurement.design_import.missing_token",
-            assistant_message="提交采购申请需要有效登录凭证，请重新进入系统后再提交。",
+            assistant_message="提交设计审批需要有效登录凭证，请重新进入系统后再提交。",
             status=str(snapshot.state.get("status") or "procurement_design_import_parsed"),
         )
     import_payload = design_import_payloads.design_import_confirm_payload(current, payload)

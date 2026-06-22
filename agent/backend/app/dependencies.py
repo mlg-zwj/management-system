@@ -147,6 +147,11 @@ async def get_current_erp_user_optional(
         timeout=10.0,
     )
     if result.get("status") != "ok":
+        if handoff_context:
+            return _erp_user_context_from_payload(
+                handoff_context,
+                token=_token_value(x_procurement_handoff) or "",
+            )
         if result.get("status") == "connection_error":
             request.state.erp_user_context_status = "connection_error"
             request.state.erp_user_context_error = str(
@@ -315,7 +320,13 @@ async def require_session_owner(
     else:
         raise HTTPException(status_code=401, detail="请先登录")
     state = dict(snapshot.state or {})
-    role_resident_key = str(state.get("roleResidentKey") or "").strip().lower()
+    active_role = state.get("activeRole") if isinstance(state.get("activeRole"), dict) else {}
+    role_resident_key = str(
+        state.get("roleResidentKey")
+        or state.get("roleContextKey")
+        or active_role.get("key")
+        or ""
+    ).strip().lower()
     if role_resident_key:
         if erp_user is not None:
             if erp_user.is_admin:

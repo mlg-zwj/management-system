@@ -20,12 +20,6 @@ router = APIRouter(prefix="/api/sessions", tags=["scheduling"])
 
 PRODUCTION_PLANNER_ROLE_KEYS = {
     "production_planner",
-    "production_user",
-    "entrust_production_user",
-    "scheduling_planner",
-    "scheduling_user",
-    "scheduler",
-    "planner",
 }
 SCHEDULING_PREPLAN_PERMISSIONS = {
     "scheduling:preplan:preview",

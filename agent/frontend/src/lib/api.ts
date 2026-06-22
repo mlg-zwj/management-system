@@ -447,6 +447,11 @@ export type RoleQueueSummary = {
   }>;
 };
 
+export type RoleNotificationClearResponse = {
+  sessionId: string;
+  roleNotifications: Record<string, unknown>[];
+};
+
 export type SidebarSessionSummary = {
   sessionId: string;
   title: string;
@@ -866,6 +871,13 @@ export async function getRoleQueueSummary(roleKey: string): Promise<RoleQueueSum
   return requestJson<RoleQueueSummary>(`/api/sessions/role-queue/${encodeURIComponent(roleKey)}`, {
     method: "GET",
   });
+}
+
+export async function clearRoleNotifications(roleKey: string): Promise<RoleNotificationClearResponse> {
+  return requestJson<RoleNotificationClearResponse>(
+    `/api/role-notifications/${encodeURIComponent(roleKey)}/clear`,
+    { method: "POST" },
+  );
 }
 
 export async function listSidebarSessionSummaries(roleKey: string): Promise<SidebarSessionSummary[]> {
@@ -2717,6 +2729,76 @@ export async function submitProcurementApprovalAction(
       timeoutMs: AGENT_MESSAGE_TIMEOUT_MS,
       proxy: true,
       fetchErrorMessage: "审批提交请求失败，请刷新页面后重试。",
+    },
+  );
+}
+
+export async function saveDesignOrderItemScrapDecision(
+  sessionId: string,
+  detailId: number | string,
+  input: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  return requestJson<Record<string, unknown>>(
+    `/api/sessions/${sessionId}/procurement/design-order/item/${detailId}/scrap-decision`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+    {
+      proxy: true,
+      fetchErrorMessage: "保存闲置料决策失败，请刷新后重试。",
+    },
+  );
+}
+
+export async function saveDesignOrderDraftItemScrapDecision(
+  sessionId: string,
+  draftId: number | string,
+  seq: number | string,
+  input: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  return requestJson<Record<string, unknown>>(
+    `/api/sessions/${sessionId}/procurement/design-order/draft/${draftId}/item/${seq}/scrap-decision`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+    {
+      proxy: true,
+      fetchErrorMessage: "保存闲置料决策失败，请刷新后重试。",
+    },
+  );
+}
+
+export async function releaseDesignOrderItemScrapDecision(
+  sessionId: string,
+  detailId: number | string,
+): Promise<Record<string, unknown>> {
+  return requestJson<Record<string, unknown>>(
+    `/api/sessions/${sessionId}/procurement/design-order/item/${detailId}/scrap-release`,
+    {
+      method: "POST",
+    },
+    {
+      proxy: true,
+      fetchErrorMessage: "释放闲置料失败，请刷新后重试。",
+    },
+  );
+}
+
+export async function releaseDesignOrderDraftItemScrapDecision(
+  sessionId: string,
+  draftId: number | string,
+  seq: number | string,
+): Promise<Record<string, unknown>> {
+  return requestJson<Record<string, unknown>>(
+    `/api/sessions/${sessionId}/procurement/design-order/draft/${draftId}/item/${seq}/scrap-release`,
+    {
+      method: "POST",
+    },
+    {
+      proxy: true,
+      fetchErrorMessage: "释放闲置料失败，请刷新后重试。",
     },
   );
 }

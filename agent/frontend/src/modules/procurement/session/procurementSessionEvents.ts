@@ -84,10 +84,27 @@ export function buildSnapshotEvents(sessionId: string, state: Record<string, unk
   return events;
 }
 
+function snapshotMergeKey(event: StandardEvent) {
+  const id = getString(event.payload.id);
+  return id ? `${event.type}:${id}` : `${event.type}:${event.seq}`;
+}
+
+export function mergePersistedAndSnapshotEvents(
+  persistedEvents: StandardEvent[],
+  snapshotEvents: StandardEvent[],
+): StandardEvent[] {
+  if (snapshotEvents.length === 0) {
+    return persistedEvents;
+  }
+  const persistedKeys = new Set(persistedEvents.map(snapshotMergeKey));
+  const missingSnapshotEvents = snapshotEvents.filter((event) => !persistedKeys.has(snapshotMergeKey(event)));
+  return [...missingSnapshotEvents, ...persistedEvents].sort((left, right) => left.seq - right.seq);
+}
+
 export function mergeSessionStateFromEvent(
   current: Record<string, unknown>,
   event: StandardEvent,
-  options: MergeSessionStateOptions = {},
+  _options: MergeSessionStateOptions = {},
 ) {
   const approvalStateKey = approvalStateKeyFromEventType(event.type);
   const payload = getRecord(event.payload);
@@ -174,15 +191,18 @@ export function mergeSessionStateFromEvent(
     };
   }
   if (event.type === "workflow.role.proactive_message_created") {
-    if (options.proactiveMode === "patch") {
-      return {
-        ...current,
-        ...payload,
-      };
-    }
+    const notification = getRecord(payload.notification);
+    const currentNotifications = getRecordList(current.role_notifications);
+    const nextNotifications =
+      notification && typeof notification.id === "string"
+        ? [
+            notification,
+            ...currentNotifications.filter((item) => item.id !== notification.id),
+          ]
+        : currentNotifications;
     const roleProfile = getRecord(payload.roleProfile);
     if (!roleProfile || typeof roleProfile.key !== "string") {
-      return current;
+      return notification ? { ...current, role_notifications: nextNotifications } : current;
     }
     const capabilities = getRecord(roleProfile.capabilities);
     const allowedSkills = Array.isArray(roleProfile.allowedSkills)
@@ -206,6 +226,7 @@ export function mergeSessionStateFromEvent(
       roleCapabilities: capabilities ?? current.roleCapabilities,
       allowedSkills,
       proactiveTopics,
+      role_notifications: nextNotifications,
     };
   }
   return current;
