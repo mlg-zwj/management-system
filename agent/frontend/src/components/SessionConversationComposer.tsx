@@ -8,6 +8,7 @@ import {
 } from "react";
 import { ArrowUp, Loader2, Paperclip, X } from "lucide-react";
 
+import { ComposerToolbar } from "@/components/ComposerToolbar";
 import {
   DESIGN_UPLOAD_SHEET_TYPES,
   designUploadAccept,
@@ -16,6 +17,7 @@ import {
 import type { AttachmentRef, DesignUploadSheetType } from "@/lib/api";
 import type { LocalSettings } from "@/lib/localSettings";
 import { t } from "@/lib/localization";
+import type { NormalizedRoleCapabilities } from "@/lib/roleProfiles";
 import {
   PRODUCTION_UPLOAD_TYPES,
   productionUploadAccept,
@@ -34,6 +36,9 @@ export function SessionConversationComposer({
   outsourceConversationEnabled,
   pendingAttachments,
   productionUploadType,
+  roleCapabilities,
+  roleKey,
+  roleLabel,
   settings,
   uploadingFile,
   onAttachClick,
@@ -55,6 +60,9 @@ export function SessionConversationComposer({
   outsourceConversationEnabled: boolean;
   pendingAttachments: AttachmentRef[];
   productionUploadType: ProductionUploadType;
+  roleCapabilities: NormalizedRoleCapabilities;
+  roleKey: string;
+  roleLabel: string | null;
   settings: LocalSettings;
   uploadingFile: boolean;
   onAttachClick: () => void;
@@ -69,6 +77,12 @@ export function SessionConversationComposer({
   const sendDisabled = busy || uploadingFile || !draft.trim();
   return (
     <form className="chat-input-bar" onSubmit={onSubmit}>
+      <ComposerToolbar
+        capabilities={roleCapabilities}
+        roleKey={roleKey}
+        roleLabel={roleLabel}
+        surface="session"
+      />
       {pendingAttachments.length > 0 ? (
         <div className="composer-attachments">
           {pendingAttachments.map((attachment, index) => (
@@ -92,7 +106,7 @@ export function SessionConversationComposer({
         aria-label="输入消息"
         placeholder={
           designUploadEnabled
-            ? t(settings, "可上传五金/钢料料单或修模改模图纸，也可以输入设计侧补充说明...")
+            ? t(settings, "可上传五金/钢料料单，也可以输入设计侧补充说明...")
             : moldZipUploadEnabled
               ? t(settings, "可上传模具 ZIP 或核算清单，导入/预览结果会在会话卡片里显示，也可以输入排产侧问题...")
               : outsourceConversationEnabled

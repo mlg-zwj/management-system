@@ -1647,6 +1647,9 @@ export function SessionConversation({
           outsourceConversationEnabled={outsourceConversationEnabled}
           pendingAttachments={pendingAttachments}
           productionUploadType={productionUploadType}
+          roleCapabilities={capability}
+          roleKey={effectiveRoleResidentKey}
+          roleLabel={effectiveRoleLabel}
           settings={settings}
           uploadingFile={uploadingFile}
           onAttachClick={handleAttachClick}

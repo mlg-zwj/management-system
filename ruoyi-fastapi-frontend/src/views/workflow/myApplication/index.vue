@@ -392,7 +392,7 @@ getList();
 
 .approval-detail-drawer :deep(.el-drawer__header) {
   margin-bottom: 0;
-  padding: 18px 24px;
+  padding: 10px 18px 8px;
   border-bottom: 1px solid #edf0f5;
   color: #111827;
   font-size: 16px;
@@ -400,13 +400,13 @@ getList();
 }
 
 .approval-detail-drawer :deep(.el-drawer__body) {
-  padding: 18px 24px 24px;
+  padding: 8px 18px 12px;
   overflow-y: auto;
 }
 
 .approval-page {
   display: grid;
-  gap: 18px;
+  gap: 9px;
   color: #1f2937;
 }
 
@@ -414,15 +414,15 @@ getList();
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
-  padding: 18px 20px;
+  gap: 10px;
+  padding: 10px 14px;
   border: 1px solid #e5e7eb;
   border-radius: 8px;
   background: #fbfcff;
 }
 
 .approval-hero__eyebrow {
-  margin-bottom: 8px;
+  margin-bottom: 5px;
   color: #16a34a;
   font-size: 13px;
   font-weight: 700;
@@ -431,13 +431,13 @@ getList();
 .approval-hero h2 {
   margin: 0;
   color: #111827;
-  font-size: 22px;
+  font-size: 19px;
   font-weight: 700;
   line-height: 1.3;
 }
 
 .approval-hero p {
-  margin: 8px 0 0;
+  margin: 5px 0 0;
   color: #6b7280;
 }
 
@@ -451,9 +451,9 @@ getList();
 
 .approval-summary__item {
   display: grid;
-  gap: 6px;
+  gap: 3px;
   min-width: 0;
-  padding: 12px 14px;
+  padding: 7px 10px;
   border-right: 1px solid #e5e7eb;
   background: #ffffff;
 }
@@ -481,12 +481,12 @@ getList();
 
 .approval-section {
   display: grid;
-  gap: 14px;
+  gap: 8px;
 }
 
 .approval-section__title {
   color: #111827;
-  font-size: 18px;
+  font-size: 15px;
   font-weight: 700;
 }
 
@@ -498,8 +498,8 @@ getList();
 
 .approval-flow__item {
   display: grid;
-  grid-template-columns: 48px minmax(0, 1fr);
-  min-height: 94px;
+  grid-template-columns: 36px minmax(0, 1fr);
+  min-height: 60px;
 }
 
 .approval-flow__rail {
@@ -510,8 +510,8 @@ getList();
 
 .approval-flow__rail::after {
   position: absolute;
-  top: 20px;
-  bottom: -22px;
+  top: 15px;
+  bottom: -10px;
   width: 2px;
   background: #dfe4ec;
   content: "";
@@ -524,9 +524,9 @@ getList();
 .approval-flow__dot {
   position: relative;
   z-index: 1;
-  width: 12px;
-  height: 12px;
-  margin-top: 8px;
+  width: 11px;
+  height: 11px;
+  margin-top: 5px;
   border: 2px solid #bfc7d5;
   border-radius: 50%;
   background: #ffffff;
@@ -534,8 +534,8 @@ getList();
 
 .approval-flow__content {
   min-width: 0;
-  margin-bottom: 18px;
-  padding: 0 0 18px 0;
+  margin-bottom: 7px;
+  padding: 0 0 7px 0;
   border-bottom: 1px solid #f1f3f6;
   background: #ffffff;
 }
@@ -543,19 +543,19 @@ getList();
 .approval-flow__head {
   display: flex;
   justify-content: space-between;
-  gap: 14px;
-  min-height: 32px;
+  gap: 10px;
+  min-height: 24px;
 }
 
 .approval-flow__head h3 {
   margin: 0;
   color: #111827;
-  font-size: 17px;
+  font-size: 14px;
   font-weight: 700;
 }
 
 .approval-flow__head p {
-  margin: 4px 0 0;
+  margin: 2px 0 0;
   color: #7c8599;
   font-size: 12px;
 }
@@ -563,13 +563,13 @@ getList();
 .approval-flow__time {
   flex: 0 0 auto;
   color: #9aa3b2;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .approval-flow__people {
   display: grid;
-  gap: 12px;
-  margin-top: 8px;
+  gap: 6px;
+  margin-top: 5px;
 }
 
 .approval-flow__person {
@@ -583,8 +583,8 @@ getList();
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   background: #eef3ff;
   color: #2563eb;
@@ -623,13 +623,13 @@ getList();
 
 .approval-flow__person-main strong {
   color: #111827;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
 }
 
 .approval-flow__person-main em {
   color: #22a354;
-  font-size: 13px;
+  font-size: 12px;
   font-style: normal;
 }
 
@@ -643,13 +643,13 @@ getList();
 
 .approval-flow__comment {
   display: inline-flex;
-  gap: 8px;
-  margin-top: 12px;
-  padding: 8px 10px;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 5px 8px;
   border-radius: 6px;
   background: #f7f8fa;
   color: #4b5563;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .approval-flow__comment span {
@@ -692,13 +692,13 @@ getList();
 
 .approval-records {
   display: grid;
-  gap: 8px;
+  gap: 6px;
 }
 
 .approval-records__item {
   display: grid;
-  gap: 4px;
-  padding: 10px 12px;
+  gap: 3px;
+  padding: 7px 9px;
   border: 1px solid #edf0f5;
   border-radius: 8px;
   background: #ffffff;

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from starlette.responses import StreamingResponse
 
 from backend.app.dependencies import get_event_store, require_session_owner
@@ -18,6 +18,7 @@ router = APIRouter(prefix="/api/sessions", tags=["events"])
 
 @router.get("/{session_id}/events")
 async def stream_session_events(
+    request: Request,
     session_id: str,
     event_store: Annotated[EventStore, Depends(get_event_store)],
     _snapshot: Annotated[SessionSnapshot, Depends(require_session_owner)],
@@ -29,6 +30,8 @@ async def stream_session_events(
         current_seq = last_seq
         heartbeat_ticks = 0
         while True:
+            if await request.is_disconnected():
+                break
             events = await event_store.replay_after(session_id, current_seq)
             if events:
                 heartbeat_ticks = 0

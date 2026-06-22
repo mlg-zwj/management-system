@@ -76,6 +76,34 @@ function safeRemoveStorage(storage: Storage | undefined, key: string) {
   }
 }
 
+function readHandoffExpiresAt(handoff: string): number | null {
+  const [, payload] = handoff.split(".");
+  if (!payload) {
+    return null;
+  }
+  try {
+    const normalizedPayload = payload.replace(/-/g, "+").replace(/_/g, "/");
+    const paddedPayload = normalizedPayload.padEnd(
+      normalizedPayload.length + ((4 - (normalizedPayload.length % 4)) % 4),
+      "=",
+    );
+    const data = JSON.parse(window.atob(paddedPayload)) as { exp?: unknown };
+    return typeof data.exp === "number" ? data.exp : null;
+  } catch {
+    return null;
+  }
+}
+
+function isHandoffExpired(handoff: string): boolean {
+  const expiresAt = readHandoffExpiresAt(handoff);
+  return expiresAt !== null && expiresAt < Math.floor(Date.now() / 1000);
+}
+
+function clearStoredErpHandoff() {
+  runtimeErpHandoff = "";
+  safeRemoveStorage(safeBrowserStorage("sessionStorage"), ERP_HANDOFF_KEY);
+}
+
 export function readEmbeddedHost() {
   if (typeof window === "undefined") {
     return "";
@@ -163,14 +191,23 @@ export function readErpHandoff() {
   }
   const handoffFromUrl = readErpHandoffFromParams(new URLSearchParams(window.location.search));
   if (handoffFromUrl) {
+    if (isHandoffExpired(handoffFromUrl)) {
+      clearStoredErpHandoff();
+      return "";
+    }
     persistErpHandoff(handoffFromUrl);
     return handoffFromUrl;
   }
-  return (
+  const storedHandoff = (
     safeGetStorage(safeBrowserStorage("sessionStorage"), ERP_HANDOFF_KEY) ||
     runtimeErpHandoff ||
     ""
   ).trim();
+  if (storedHandoff && isHandoffExpired(storedHandoff)) {
+    clearStoredErpHandoff();
+    return "";
+  }
+  return storedHandoff;
 }
 
 export function writeErpToken(token: string) {
