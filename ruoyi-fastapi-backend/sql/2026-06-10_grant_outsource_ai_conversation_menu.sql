@@ -9,9 +9,7 @@ SELECT DISTINCT r.role_id, m.menu_id
    AND r.role_key IN (
         'admin',
         'purchase_manager',
-        'entrust_purchase_manager',
         'purchase_user',
-        'entrust_purchaser',
         'production_leader',
         'warehouse_user'
    )
@@ -22,7 +20,7 @@ SELECT DISTINCT r.role_id, m.menu_id
            AND existing.menu_id = m.menu_id
    );
 
--- 兼容：若存在 outsource_manager 角色，也自动授权
+-- 若存在 outsource_manager 角色，也自动授权
 INSERT INTO public.sys_role_menu (role_id, menu_id)
 SELECT DISTINCT r.role_id, m.menu_id
   FROM public.sys_role r
@@ -30,7 +28,7 @@ SELECT DISTINCT r.role_id, m.menu_id
  WHERE m.visible = '0'
    AND m.status = '0'
    AND r.status = '0'
-   AND r.role_key IN ('outsource_manager', 'outsource_supervisor', 'production_outsource_manager')
+   AND r.role_key IN ('outsource_manager')
    AND NOT EXISTS (
         SELECT 1
           FROM public.sys_role_menu existing

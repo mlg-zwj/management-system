@@ -641,7 +641,7 @@ def test_role_context_participates_in_frontend_session_isolation() -> None:
 
     assert "sessionState?.roleResidentKey" in role_block
     assert "sessionState?.roleContextKey" in role_block
-    assert "sessionState?.agent_profile" in role_block
+    assert "sessionState?.agent_profile" not in role_block
     assert "activeRole?.key" in role_block
     assert "export function isSchedulingConversationRole" in role_profiles_source
     assert "@/lib/roleProfiles" in source

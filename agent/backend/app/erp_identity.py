@@ -38,7 +38,7 @@ ROLE_RESIDENT_PROFILES: tuple[RoleResidentProfile, ...] = (
         key="design_user",
         label="设计人员",
         title="设计人员常驻会话",
-        role_keys=frozenset({"design_user", "entrust_design_user"}),
+        role_keys=frozenset({"design_user"}),
         permission_prefixes=("design:upload:",),
     ),
     RoleResidentProfile(
@@ -52,56 +52,21 @@ ROLE_RESIDENT_PROFILES: tuple[RoleResidentProfile, ...] = (
         key="purchase_user",
         label="采购人员",
         title="采购人员常驻会话",
-        role_keys=frozenset(
-            {
-                "purchase_user",
-                "buyer",
-                "purchaser",
-                "purchase_staff",
-                "entrust_purchaser",
-                "entrust_purchase_user",
-            }
-        ),
+        role_keys=frozenset({"purchase_user"}),
         permission_prefixes=("purchase:ai:", "procurement:buyer:"),
     ),
     RoleResidentProfile(
         key="purchase_manager",
         label="采购主管",
         title="采购主管常驻会话",
-        role_keys=frozenset(
-            {
-                "purchase_manager",
-                "purchase_approver",
-                "procurement_manager",
-                "entrust_purchase_manager",
-            }
-        ),
+        role_keys=frozenset({"purchase_manager"}),
         permission_prefixes=("purchase:decision:", "procurement:manager:"),
     ),
     RoleResidentProfile(
         key="outsource_manager",
         label="委外主管",
         title="委外主管常驻会话",
-        role_keys=frozenset(
-            {
-                "outsource_manager",
-                "outsource_supervisor",
-                "outsourcing_manager",
-                "production_outsource_manager",
-                "entrust_outsource_manager",
-                # ERP「委外AI对话」菜单同时授权给采购主管/采购人员等角色。
-                "purchase_manager",
-                "purchase_approver",
-                "procurement_manager",
-                "entrust_purchase_manager",
-                "purchase_user",
-                "buyer",
-                "purchaser",
-                "purchase_staff",
-                "entrust_purchaser",
-                "entrust_purchase_user",
-            }
-        ),
+        role_keys=frozenset({"outsource_manager"}),
         permission_prefixes=(
             "entrust:project:",
             "entrust:order:",
@@ -119,69 +84,42 @@ ROLE_RESIDENT_PROFILES: tuple[RoleResidentProfile, ...] = (
         key="warehouse_user",
         label="仓库人员",
         title="仓库人员常驻会话",
-        role_keys=frozenset(
-            {
-                "warehouse_user",
-                "warehouse",
-                "warehouse_staff",
-                "warehouse_manager",
-                "entrust_warehouse_user",
-            }
-        ),
+        role_keys=frozenset({"warehouse_user"}),
         permission_prefixes=("warehouse:",),
     ),
     RoleResidentProfile(
         key="production_planner",
         label="排产人员",
         title="排产人员常驻会话",
-        role_keys=frozenset({"production_planner", "production_user", "scheduling_user", "scheduler"}),
+        role_keys=frozenset({"production_planner"}),
         permission_prefixes=("production:", "scheduling:"),
     ),
     RoleResidentProfile(
         key="supplier",
         label="供应商",
         title="供应商常驻会话",
-        role_keys=frozenset({"supplier", "supplier_user"}),
+        role_keys=frozenset({"supplier"}),
         permission_prefixes=("supplier:",),
     ),
     RoleResidentProfile(
         key="processor",
         label="加工方",
         title="加工方常驻会话",
-        role_keys=frozenset({"processor", "outsource_processor", "machining_vendor"}),
+        role_keys=frozenset({"processor"}),
         permission_prefixes=("processor:", "outsource:"),
     ),
     RoleResidentProfile(
         key="quality_user",
         label="品质人员",
         title="品质人员常驻会话",
-        role_keys=frozenset({"quality", "quality_user", "quality_manager", "qc", "qc_user", "inspector"}),
+        role_keys=frozenset({"quality_user"}),
         permission_prefixes=("quality:", "qc:"),
     ),
 )
 
 PAUSED_ROLE_RESIDENT_KEYS = frozenset()
 ROLE_RESIDENT_PROFILE_BY_KEY = {profile.key: profile for profile in ROLE_RESIDENT_PROFILES}
-ROLE_RESIDENT_ALIASES = {
-    "buyer": "purchase_user",
-    "purchaser": "purchase_user",
-    "purchase_staff": "purchase_user",
-    "entrust_purchaser": "purchase_user",
-    "entrust_purchase_user": "purchase_user",
-    "purchase_approver": "purchase_manager",
-    "purchase_supervisor": "purchase_manager",
-    "procurement_manager": "purchase_manager",
-    "entrust_purchase_manager": "purchase_manager",
-    "warehouse": "warehouse_user",
-    "warehouse-user": "warehouse_user",
-    "quality": "quality_user",
-    "production_user": "production_planner",
-    "outsource-manager": "outsource_manager",
-    "outsource_supervisor": "outsource_manager",
-    "outsourcing_manager": "outsource_manager",
-    "production_outsource_manager": "outsource_manager",
-    "entrust_outsource_manager": "outsource_manager",
-}
+ROLE_RESIDENT_ALIASES: dict[str, str] = {}
 
 
 def is_paused_role_resident_key(role_key: str) -> bool:
@@ -287,7 +225,7 @@ def primary_role_resident_key(
 
     # Compatibility for older ERP `/getInfo` responses that expose only scopeType.
     normalized_scope = str(scope_type or "").strip().lower()
-    if normalized_scope in {"buyer", "purchase", "procurement", "purchaser"}:
+    if normalized_scope in {"buyer", "purchase", "procurement"}:
         return "purchase_user"
     return normalized_scope
 
@@ -330,7 +268,7 @@ def available_role_resident_payloads(
             source = ""
 
         if source:
-            agent_profile = role_profile_payload(profile.key)
+            profile_payload = role_profile_payload(profile.key)
             payloads.append(
                 {
                     "key": profile.key,
@@ -340,10 +278,10 @@ def available_role_resident_payloads(
                     "matchedPermissions": matched_permissions,
                     "source": source,
                     "isPrimary": profile.key == primary_key,
-                    "roleProfile": agent_profile,
-                    "capabilities": agent_profile.get("capabilities", {}) if agent_profile else {},
-                    "allowedSkills": agent_profile.get("allowedSkills", []) if agent_profile else [],
-                    "proactiveTopics": agent_profile.get("proactiveTopics", []) if agent_profile else [],
+                    "roleProfile": profile_payload,
+                    "capabilities": profile_payload.get("capabilities", {}) if profile_payload else {},
+                    "allowedSkills": profile_payload.get("allowedSkills", []) if profile_payload else [],
+                    "proactiveTopics": profile_payload.get("proactiveTopics", []) if profile_payload else [],
                 }
             )
 
@@ -353,9 +291,9 @@ def available_role_resident_payloads(
         return []
 
     normalized_scope = str(scope_type or "").strip().lower()
-    if normalized_scope in {"buyer", "purchase", "procurement", "purchaser"}:
+    if normalized_scope in {"buyer", "purchase", "procurement"}:
         profile = ROLE_RESIDENT_PROFILE_BY_KEY["purchase_user"]
-        agent_profile = role_profile_payload(profile.key)
+        profile_payload = role_profile_payload(profile.key)
         return [
             {
                 "key": profile.key,
@@ -365,10 +303,10 @@ def available_role_resident_payloads(
                 "matchedPermissions": [],
                 "source": "erp_scope_type",
                 "isPrimary": True,
-                "roleProfile": agent_profile,
-                "capabilities": agent_profile.get("capabilities", {}) if agent_profile else {},
-                "allowedSkills": agent_profile.get("allowedSkills", []) if agent_profile else [],
-                "proactiveTopics": agent_profile.get("proactiveTopics", []) if agent_profile else [],
+                "roleProfile": profile_payload,
+                "capabilities": profile_payload.get("capabilities", {}) if profile_payload else {},
+                "allowedSkills": profile_payload.get("allowedSkills", []) if profile_payload else [],
+                "proactiveTopics": profile_payload.get("proactiveTopics", []) if profile_payload else [],
             }
         ]
 

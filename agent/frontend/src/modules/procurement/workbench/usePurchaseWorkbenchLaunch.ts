@@ -71,7 +71,7 @@ export function usePurchaseWorkbenchLaunch({
             ? {
                 roleContextKey: roleResidentKey,
                 roleContextLabel: roleLabel,
-                roleContextTitle: roleLabel ? `${roleLabel}工作台会话` : "采购工作台会话",
+                roleContextTitle: roleLabel ? `${roleLabel}订单中心会话` : "订单中心会话",
               }
             : {},
         );
@@ -84,7 +84,7 @@ export function usePurchaseWorkbenchLaunch({
         setPendingLaunch(session.session_id, { content, displayContent });
         pushSessionPath(session.session_id);
       } catch (error) {
-        appendError(error instanceof Error ? error.message : "采购工作台会话创建失败。", "采购工作台");
+        appendError(error instanceof Error ? error.message : "订单中心会话创建失败。", "订单中心");
       } finally {
         setWorkflowSubmitting(false);
       }

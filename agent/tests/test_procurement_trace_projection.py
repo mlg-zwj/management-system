@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import get_args
 from uuid import uuid4
@@ -253,7 +253,7 @@ def test_design_trace_access_hides_payload() -> None:
         },
         unread_roles=["design_user", "purchase_user"],
     )
-    access = ProcurementTraceAccessContext(allowed_role_keys=("designer",))
+    access = ProcurementTraceAccessContext(allowed_role_keys=("design_user",))
 
     event = event_to_read(row, access=access)
     trace = trace_to_read(row.trace_key, [row], access=access)
@@ -287,7 +287,7 @@ def test_supplier_trace_access_sees_only_public_payload_fields() -> None:
     }
 
 
-def test_trace_access_normalizes_erp_role_aliases_for_visibility() -> None:
+def test_trace_access_does_not_normalize_erp_role_aliases_for_visibility() -> None:
     row = _trace_row(
         payload={"requestNo": "PR20260620014"},
         visible_roles=["design_user", "purchase_manager", "supplier"],
@@ -295,12 +295,12 @@ def test_trace_access_normalizes_erp_role_aliases_for_visibility() -> None:
     service = ProcurementTraceService(lambda: None)  # type: ignore[arg-type]
 
     assert ProcurementTraceAccessContext(allowed_role_keys=("entrust_designer",)).role_keys == (
-        "design_user",
+        "entrust_designer",
     )
     assert ProcurementTraceAccessContext(
         allowed_role_keys=("entrust_purchase_manager",)
-    ).role_keys == ("purchase_manager",)
-    assert service.can_view(
+    ).role_keys == ("entrust_purchase_manager",)
+    assert not service.can_view(
         row,
         ProcurementTraceAccessContext(allowed_role_keys=("supplier_user",)),
     )
@@ -393,6 +393,31 @@ def test_trace_read_keeps_identifiers_when_latest_event_is_sparse() -> None:
     assert trace.identifiers["designOrderId"] == "DESIGN-20260620010"
 
 
+def test_trace_read_keeps_business_status_when_latest_event_is_sync_record() -> None:
+    access = ProcurementTraceAccessContext(allowed_role_keys=("purchase_user",))
+    business = _trace_row(payload={"requestNo": "PR20260620016"})
+    business.stage = "purchase_order_pending_supplier_acceptance"
+    business.status_label = "已下单 / 待供应商接单"
+    business.responsible_role = "supplier"
+    business.next_action = "供应商接单或拒单"
+    sync = _trace_row(payload={"requestNo": "PR20260620016"})
+    sync.stage = "erp_callback_sent"
+    sync.status_label = "ERP 已回写"
+    sync.responsible_role = "purchase_user"
+    sync.next_action = "继续采购流程跟进"
+    sync.occurred_at = NOW + timedelta(minutes=1)
+
+    trace = trace_to_read(
+        "PR20260620016",
+        [business, sync],
+        access=access,
+    )
+
+    assert trace.current_status_label == "已下单 / 待供应商接单"
+    assert trace.next_action == "供应商接单或拒单"
+    assert trace.events[-1].status_label == "系统已同步"
+
+
 def test_trace_read_hides_erp_surface_text_for_existing_events() -> None:
     access = ProcurementTraceAccessContext(allowed_role_keys=("design_user",))
     event = _trace_row(payload={"requestNo": "PR20260620011"})
@@ -416,7 +441,7 @@ def test_trace_read_receipt_clears_only_current_role() -> None:
         payload={"requestNo": "PR20260620007"},
         unread_roles=["design_user", "purchase_user"],
     )
-    access = ProcurementTraceAccessContext(allowed_role_keys=("designer",))
+    access = ProcurementTraceAccessContext(allowed_role_keys=("design_user",))
 
     changed = clear_unread_roles_for_access(row, access=access, role_key="design_user")
 
@@ -429,7 +454,7 @@ def test_trace_read_receipt_rejects_other_role() -> None:
         payload={"requestNo": "PR20260620008"},
         unread_roles=["design_user", "purchase_user"],
     )
-    access = ProcurementTraceAccessContext(allowed_role_keys=("designer",))
+    access = ProcurementTraceAccessContext(allowed_role_keys=("design_user",))
 
     changed = clear_unread_roles_for_access(row, access=access, role_key="purchase_user")
 
@@ -507,7 +532,7 @@ def test_trace_query_adapter_extracts_query_and_keeps_design_role_scope() -> Non
     assert access.role_keys == ("design_user",)
 
     supplier_access = trace_access_context_for_role(
-        active_role_key="entrust_supplier_user",
+        active_role_key="supplier",
         actor_role="supplier",
     )
     assert supplier_access.is_supplier is True

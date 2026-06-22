@@ -37,6 +37,7 @@ from backend.app.routers import (
     procurement_supplier_orders_router,
     procurement_traces_router,
     procurement_router,
+    role_notifications_router,
     scheduling_router,
     sessions_router,
     sse_router,
@@ -104,6 +105,7 @@ app.include_router(procurement_ai_compat_router)
 app.include_router(procurement_supplier_orders_router)
 app.include_router(procurement_traces_router)
 app.include_router(procurement_router)
+app.include_router(role_notifications_router)
 app.include_router(scheduling_router)
 app.include_router(sessions_router)
 app.include_router(supplier_inquiries_router)

@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from backend.app.services import EventStore, SessionSnapshot, SessionStateService
 
 ROLE_MESSAGE_LIMIT = 100
+ROLE_NOTIFICATION_LIMIT = 100
 
 
 async def ensure_role_proactive_session(
@@ -74,16 +75,31 @@ async def append_role_proactive_message(
         "roleProfileKey": profile.key,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
+    notification = {
+        "id": message["id"],
+        "topic": topic,
+        "content": content,
+        "roleProfileKey": profile.key,
+        "payload": payload or {},
+        "created_at": message["created_at"],
+    }
     messages = [
         item
         for item in snapshot.state.get("messages", [])
         if isinstance(item, dict)
     ]
     messages.append(message)
+    notifications = [
+        item
+        for item in snapshot.state.get("role_notifications", [])
+        if isinstance(item, dict)
+    ]
+    notifications.append(notification)
     patch = {
         **role_state_payload(profile.key, source="system_proactive"),
         **(state_patch or {}),
         "messages": messages[-ROLE_MESSAGE_LIMIT:],
+        "role_notifications": notifications[-ROLE_NOTIFICATION_LIMIT:],
     }
     updated = await session_state.patch_state(snapshot.id, patch)
     await event_store.publish(
@@ -106,6 +122,7 @@ async def append_role_proactive_message(
                 "roleProfile": role_profile_payload(profile),
                 "payload": payload or {},
                 "message": message,
+                "notification": notification,
             },
         )
     )

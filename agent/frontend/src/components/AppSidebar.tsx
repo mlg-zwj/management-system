@@ -220,7 +220,7 @@ export function AppSidebar() {
   });
   const visibleMenuItems = [
     { entry: "todo" as const, href: todoHref(), label: "待办事项", icon: ClipboardList },
-    { entry: "tasks" as const, href: tasksHref(), label: "任务中心", icon: ListChecks },
+    { entry: "orders" as const, href: orderCenterHref(), label: "订单中心", icon: ListChecks },
     { entry: "new" as const, href: chatEntryHref("new"), label: "新对话", icon: MessageSquarePlus },
   ];
 
@@ -239,8 +239,8 @@ export function AppSidebar() {
     return embeddedHref("/todo");
   }
 
-  function tasksHref() {
-    return embeddedHref("/tasks");
+  function orderCenterHref() {
+    return embeddedHref("/order-center");
   }
 
   function closeSessionActions() {
@@ -356,26 +356,14 @@ export function AppSidebar() {
 
   return (
     <aside className={collapsed ? "app-sidebar collapsed" : "app-sidebar"}>
-      <div className="sidebar-top">
-        <button
-          className="sidebar-collapse-button"
-          onClick={() => setCollapsed((value) => !value)}
-          type="button"
-          aria-label={collapsed ? "展开侧边栏" : "折叠侧边栏"}
-          title={collapsed ? "展开侧边栏" : "折叠侧边栏"}
-        >
-          {collapsed ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}
-        </button>
-      </div>
-
       <nav className="sidebar-nav" aria-label="页面模块">
         {visibleMenuItems.map((item) => {
           const Icon = item.icon;
           const active =
             item.entry === "todo"
               ? pathname === "/todo" || (pathname === "/chat" && currentChatEntry === item.entry) || activeSessionIsTodo
-              : item.entry === "tasks"
-                ? pathname === "/tasks"
+              : item.entry === "orders"
+                ? pathname === "/order-center"
               : pathname === "/chat" &&
                 (currentChatEntry === item.entry || (!currentChatEntry && item.entry === "new"));
           return (
@@ -565,6 +553,15 @@ export function AppSidebar() {
         >
           <Settings size={18} />
           <span>{t(localSettings, "设置")}</span>
+        </button>
+        <button
+          className="sidebar-collapse-button"
+          onClick={() => setCollapsed((value) => !value)}
+          type="button"
+          aria-label={collapsed ? "展开侧边栏" : "折叠侧边栏"}
+          title={collapsed ? "展开侧边栏" : "折叠侧边栏"}
+        >
+          {collapsed ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}
         </button>
       </div>
     </aside>

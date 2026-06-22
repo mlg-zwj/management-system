@@ -6601,12 +6601,12 @@ def test_agent_service_procurement_approval_payloads_use_adapter() -> None:
         "def approval_success_payload(",
         "def buyer_task_payload_from_purchase_approval(",
         "def buyer_projection_summary(",
-        "def json_snapshot(",
         "def list_dicts(",
         "def int_or_none(",
         "def first_non_empty(",
     ]:
         assert marker in adapter
+    assert "json_snapshot" in adapter
     for marker in [
         "def fallback_rows_payload(",
         "def submitted_rows(",

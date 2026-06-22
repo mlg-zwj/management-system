@@ -38,13 +38,11 @@ from backend.app.workflow.procurement.client import ProcurementApiClient
 router = APIRouter(prefix="/api/sessions", tags=["procurement"])
 UTC = timezone.utc
 
-DESIGN_UPLOAD_ROLE_KEYS = {"designer", "design_user", "design_staff", "entrust_designer"}
+DESIGN_UPLOAD_ROLE_KEYS = {"design_user"}
 DESIGN_UPLOAD_PERMISSIONS = {"design:upload:parse", "design:upload:import"}
 DESIGN_APPROVAL_ROLE_KEYS = {"design_manager"}
 PURCHASE_APPROVAL_ROLE_KEYS = {
     "purchase_manager",
-    "purchase_supervisor",
-    "entrust_purchase_manager",
 }
 APPROVAL_PERMISSIONS = {
     "design:order:list",
@@ -54,12 +52,6 @@ APPROVAL_PERMISSIONS = {
 }
 PRODUCTION_PLANNER_ROLE_KEYS = {
     "production_planner",
-    "production_user",
-    "entrust_production_user",
-    "scheduling_planner",
-    "scheduling_user",
-    "scheduler",
-    "planner",
 }
 
 

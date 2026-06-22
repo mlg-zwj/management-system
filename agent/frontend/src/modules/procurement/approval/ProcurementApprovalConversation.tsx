@@ -498,7 +498,7 @@ export function CurrentApprovalInboxPanel({
   onRefresh: () => void;
 }) {
   return (
-    <section className="approval-current-panel">
+    <section className="approval-current-panel" id="todo-approval-inbox">
       <div className="approval-current-header">
         <span className="approval-current-icon" data-active={inbox.rows.length > 0 ? "true" : "false"}>
           <ClipboardCheck size={18} />

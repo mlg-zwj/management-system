@@ -49,7 +49,7 @@ export function PurchaseWorkbenchPanel({
   const showSnapshot = synced && snapshot.groupCount > 0;
 
   return (
-    <section className="workflow-action-panel purchase-workbench-panel">
+    <section className="workflow-action-panel purchase-workbench-panel" id="todo-purchase-workbench">
       <div className="purchase-workbench-alert">
         <div className="purchase-workbench-alert-icon">
           <ClipboardList size={17} />
@@ -57,18 +57,18 @@ export function PurchaseWorkbenchPanel({
         <div>
           <strong>
             {syncing
-              ? "正在同步采购数据"
+              ? "正在同步订单数据"
               : snapshot.followupCount > 0
-                ? `${snapshot.followupCount}个采购事项待处理`
-                : "当前没有待处理采购事项"}
+                ? `${snapshot.followupCount} 个采购待办`
+                : "当前没有待处理采购待办"}
           </strong>
           <span>{syncing ? "请稍候" : `共 ${snapshot.groupCount} 个物料组`}</span>
         </div>
         <button
-          aria-label="刷新采购工作台"
+          aria-label="刷新订单中心"
           className="purchase-workbench-refresh"
           disabled={busy || loading}
-          title="刷新采购工作台"
+          title="刷新订单中心"
           type="button"
           onClick={onRefresh}
         >
@@ -76,7 +76,7 @@ export function PurchaseWorkbenchPanel({
         </button>
       </div>
       {error ? <div className="purchase-workbench-error">{error}</div> : null}
-      {!synced ? <div className="buyer-workbench-empty">采购数据同步中，请稍候。</div> : null}
+      {!synced ? <div className="buyer-workbench-empty">订单数据同步中，请稍候。</div> : null}
       {showSnapshot ? (
         <PurchaseWorkbenchTree
           busy={busy}
@@ -91,7 +91,7 @@ export function PurchaseWorkbenchPanel({
         />
       ) : null}
       {synced && !loading && snapshot.groupCount === 0 ? (
-        <div className="buyer-workbench-empty">当前还没有可展示的采购订单、任务或报价。</div>
+        <div className="buyer-workbench-empty">当前还没有可展示的订单、采购任务或报价。</div>
       ) : null}
     </section>
   );

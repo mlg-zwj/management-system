@@ -32,8 +32,8 @@ class Settings(BaseSettings):
         default="postgresql+asyncpg://agent_auth:agent_auth@localhost:15432/agent_auth",
         alias="AUTH_DATABASE_URL",
     )
-    erp_db_host: str = Field(default="192.168.3.178", alias="DB_HOST")
-    erp_db_port: int = Field(default=5432, alias="DB_PORT")
+    erp_db_host: str = Field(default="192.168.3.5", alias="DB_HOST")
+    erp_db_port: int = Field(default=15432, alias="DB_PORT")
     erp_db_username: str = Field(default="postgres", alias="DB_USERNAME")
     erp_db_password: str = Field(default="123", alias="DB_PASSWORD")
     erp_db_database: str = Field(default="postgres", alias="DB_DATABASE")

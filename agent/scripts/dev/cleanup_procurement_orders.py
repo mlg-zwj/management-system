@@ -44,6 +44,7 @@ from backend.app.db.models import (
     ProcurementOrderSupplier,
     ProcurementPurchaseOrder,
     ProcurementSupplierInquiry,
+    ProcurementTraceEvent,
     SessionEvent,
 )
 from backend.app.services.session_state import DELETED_SESSION_STATUS, DELETED_SESSION_TITLE
@@ -267,6 +268,7 @@ async def count_procurement_rows(
         "procurement_order_exceptions": await count_rows(session, ProcurementOrderException),
         "procurement_order_suppliers": await count_rows(session, ProcurementOrderSupplier),
         "procurement_purchase_orders": await count_rows(session, ProcurementPurchaseOrder),
+        "procurement_trace_events": await count_rows(session, ProcurementTraceEvent),
     }
     if include_agent_tasks:
         task_clause = procurement_agent_task_clause()
@@ -311,6 +313,7 @@ async def delete_procurement_rows(
     )
     if include_inquiries:
         await session.execute(delete(ProcurementSupplierInquiry))
+    await session.execute(delete(ProcurementTraceEvent))
     await session.execute(delete(ProcurementFollowupTask))
     await session.execute(delete(ProcurementOrderException))
     await session.execute(delete(ProcurementOrderSupplier))
