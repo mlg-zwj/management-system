@@ -164,6 +164,32 @@ class WorkflowSeedServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([node.selection_mode for node in approval_nodes], ['role_auto', 'role_user_select', 'role_user_select'])
         self.assertEqual(approval_nodes[0].role_ids, '')
 
+    async def test_ensure_production_outsource_approval_process_creates_production_control_node(self):
+        db = SimpleNamespace(
+            execute=AsyncMock(return_value=_ScalarResult(None)),
+            add=Mock(),
+            flush=AsyncMock(side_effect=self._assign_ids),
+        )
+
+        with patch.object(
+            WorkflowSeedService,
+            '_resolve_production_control_role_ids',
+            AsyncMock(return_value='39'),
+        ):
+            await WorkflowSeedService.ensure_production_outsource_approval_process(db)
+
+        created_processes = [call.args[0] for call in db.add.call_args_list if hasattr(call.args[0], 'process_code')]
+        created_nodes = [call.args[0] for call in db.add.call_args_list if hasattr(call.args[0], 'node_code')]
+        process = next(item for item in created_processes if item.process_code == 'production_outsource_approval')
+        approval_nodes = [node for node in created_nodes if node.node_type == 'approval']
+        self.assertEqual(process.process_name, '排产委外审批')
+        self.assertEqual(process.process_type, 'production_outsource')
+        self.assertEqual([node.node_code for node in approval_nodes], ['PRODUCTION_CONTROL_APPROVAL'])
+        self.assertEqual([node.node_name for node in approval_nodes], ['生管审批'])
+        self.assertEqual([node.approver_type for node in approval_nodes], ['role'])
+        self.assertEqual([node.selection_mode for node in approval_nodes], ['role_user_select'])
+        self.assertEqual(approval_nodes[0].role_ids, '39')
+
     async def _assign_ids(self):
         return None
 

@@ -460,7 +460,7 @@ async def save_procurement_design_order_item_scrap_decision(
     erp_user: Annotated[ErpUserContext, Depends(get_current_erp_user)],
 ) -> dict[str, Any]:
     del session_id, snapshot
-    _require_erp_permission(erp_user, "design:order:approve", "当前 ERP 用户没有设计订单审批权限。")
+    _require_design_order_approve_permission(erp_user)
     return await asyncio.to_thread(
         ProcurementApiClient(
             base_url=get_settings().procurement_base_url.strip(),
@@ -482,7 +482,7 @@ async def save_procurement_design_order_draft_item_scrap_decision(
     erp_user: Annotated[ErpUserContext, Depends(get_current_erp_user)],
 ) -> dict[str, Any]:
     del session_id, snapshot
-    _require_erp_permission(erp_user, "design:order:approve", "当前 ERP 用户没有设计订单审批权限。")
+    _require_design_order_approve_permission(erp_user)
     return await asyncio.to_thread(
         ProcurementApiClient(
             base_url=get_settings().procurement_base_url.strip(),
@@ -503,7 +503,7 @@ async def release_procurement_design_order_item_scrap_decision(
     erp_user: Annotated[ErpUserContext, Depends(get_current_erp_user)],
 ) -> dict[str, Any]:
     del session_id, snapshot
-    _require_erp_permission(erp_user, "design:order:approve", "当前 ERP 用户没有设计订单审批权限。")
+    _require_design_order_approve_permission(erp_user)
     return await asyncio.to_thread(
         ProcurementApiClient(
             base_url=get_settings().procurement_base_url.strip(),
@@ -523,7 +523,7 @@ async def release_procurement_design_order_draft_item_scrap_decision(
     erp_user: Annotated[ErpUserContext, Depends(get_current_erp_user)],
 ) -> dict[str, Any]:
     del session_id, snapshot
-    _require_erp_permission(erp_user, "design:order:approve", "当前 ERP 用户没有设计订单审批权限。")
+    _require_design_order_approve_permission(erp_user)
     return await asyncio.to_thread(
         ProcurementApiClient(
             base_url=get_settings().procurement_base_url.strip(),
@@ -767,6 +767,14 @@ def _require_erp_permission(erp_user: ErpUserContext, permission: str, detail: s
     ):
         return
     raise HTTPException(status_code=403, detail=detail)
+
+
+def _require_design_order_approve_permission(erp_user: ErpUserContext) -> None:
+    permissions = _erp_permissions(erp_user)
+    role_keys = set(erp_user.role_keys)
+    if erp_user.is_admin or "design:order:approve" in permissions or role_keys & DESIGN_APPROVAL_ROLE_KEYS:
+        return
+    raise HTTPException(status_code=403, detail="当前 ERP 用户没有设计订单审批权限。")
 
 
 def _require_mold_import_permission(erp_user: ErpUserContext, permission: str, detail: str) -> None:

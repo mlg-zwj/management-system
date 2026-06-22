@@ -2442,7 +2442,12 @@ export async function parseProcurementDesignUpload(
     );
   }
   if (!response.ok) {
-    throw new Error(await responseErrorMessage(response));
+    throw new Error(
+      await responseErrorMessage(response, {
+        apiLabel: "设计上传接口",
+        sessionMissingMessage: "当前会话在后端不存在或已失效，请重新进入设计人员常驻会话后再上传。",
+      }),
+    );
   }
   return (await response.json()) as AgentMessageResponse;
 }
@@ -2459,7 +2464,12 @@ export async function importProductionMoldZip(
     body: formData,
   });
   if (!response.ok) {
-    throw new Error(await responseErrorMessage(response));
+    throw new Error(
+      await responseErrorMessage(response, {
+        apiLabel: "模具 ZIP 导入接口",
+        sessionMissingMessage: "当前会话在后端不存在或已失效，请重新进入排产人员常驻会话后再上传。",
+      }),
+    );
   }
   return (await response.json()) as MoldZipImportTask;
 }
@@ -2612,7 +2622,13 @@ export async function submitSchedulingInteraction(
   );
 }
 
-async function responseErrorMessage(response: Response) {
+async function responseErrorMessage(
+  response: Response,
+  options: {
+    apiLabel: string;
+    sessionMissingMessage: string;
+  },
+) {
   const body = await response.text();
   let message = body || `HTTP ${response.status}`;
   try {
@@ -2622,9 +2638,9 @@ async function responseErrorMessage(response: Response) {
     // 非 JSON 响应保留原文。
   }
   if (message === "SESSION_NOT_FOUND") {
-    return "当前会话在后端不存在或已失效，请重新进入设计人员常驻会话后再上传。";
+    return options.sessionMissingMessage;
   }
-  return `设计上传接口返回 ${response.status}：${message}`;
+  return `${options.apiLabel}返回 ${response.status}：${message}`;
 }
 
 export async function submitProcurementReceiveSites(

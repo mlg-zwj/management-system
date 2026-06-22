@@ -2925,6 +2925,8 @@ html[data-theme="dark"] .settings-option-card:not([data-active="true"]) {
 .message-row[data-role="user"] {
   align-self: flex-end;
   flex-direction: row-reverse;
+  margin-left: auto;
+  margin-right: 0;
 }
 
 .message-row.workflow-message-row {
@@ -11188,7 +11190,21 @@ html[data-theme="dark"] .embedded-preplan-table td {
 #todo-purchase-workbench,
 #todo-approval-inbox,
 #todo-session-timeline {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 16px;
   scroll-margin-top: 82px;
+}
+
+#todo-session-timeline .message-row[data-role="assistant"],
+#todo-session-timeline .workflow-message-row {
+  margin-right: auto;
+}
+
+#todo-session-timeline .message-row[data-role="user"] {
+  margin-left: auto;
 }
 
 .todo-page-status {
