@@ -61,8 +61,8 @@ ERP 回写失败 / 待重试
 - 角色已读清除 API：`POST /api/procurement/traces/read`
 - 前端 trace API client：`agent/frontend/src/modules/procurement/trace/api.ts`
 - 前端卡片：`agent/frontend/src/modules/procurement/trace/ProcurementTraceCard.tsx`
-- 前端卡片挂载：`agent/frontend/src/modules/procurement/trace/registerProcurementTraceSessionCard.tsx`
-- 前端会话卡片 registry：`agent/frontend/src/platform/sessionCards/`
+- 前端卡片挂载：`agent/frontend/src/components/OrderCenter.tsx`
+- 前端流程追踪组件：`agent/frontend/src/modules/procurement/trace/ProcurementTraceCard.tsx`
 - 前端小蓝点 provider：`agent/frontend/src/modules/procurement/trace/roleAttention.ts`
 - Workflow 平台：`agent/backend/app/platform/workflows/`
 - 供应商发货到货 workflow 适配：`agent/backend/app/modules/procurement/handlers/supplier_arrival_workflow.py`
@@ -79,7 +79,7 @@ ERP 回写失败 / 待重试
 6. 根据角色设置 `visible_roles` 和 `unread_roles`。
 7. 给投影映射和角色过滤补最小单元测试。
 8. 前端只通过 `modules/procurement/trace/api.ts` 消费 trace API，不再从大组件或 `lib/api.ts` 里拼采购内部状态。
-9. 需要在会话顶部展示时，只新增或调整业务 session card 注册项，不直接修改 `SessionConversation.tsx`。
+9. 需要展示流程追踪时，只在订单中心流程追踪区挂载，不恢复业务 session card 注册项，也不直接修改 `SessionConversation.tsx`。
 
 如果只是为了小蓝点或侧边栏预加载，新增或调整 role attention provider，并优先读 `/api/procurement/traces/summary`，不要拉完整 trace 列表，也不要把采购 trace 逻辑写回 `AppSidebar.tsx`。用户进入流程追踪卡片并成功读取列表后，调用 `/api/procurement/traces/read` 清除当前角色的 `unread_roles`，再触发 role attention 刷新事件。
 

@@ -19,8 +19,6 @@ PRODUCTION_PLANNER_CONTEXT_MARKERS = (
     "排产",
     "生产计划",
     "production_planner",
-    "scheduling_user",
-    "scheduler",
 )
 
 GENERAL_CHAT_SYSTEM_PROMPT = (
@@ -47,23 +45,10 @@ _LEGACY_WAREHOUSE_QUERY_SKILLS = {
 }
 WAREHOUSE_ROLE_KEYS = {
     "warehouse_user",
-    "warehouse",
-    "warehouse_staff",
-    "warehouse_manager",
-    "entrust_warehouse_user",
 }
 WAREHOUSE_QUERY_ROLE_KEYS = WAREHOUSE_ROLE_KEYS | {
     "purchase_user",
-    "buyer",
-    "purchaser",
-    "purchase_staff",
-    "entrust_purchaser",
-    "entrust_purchase_user",
     "purchase_manager",
-    "purchase_approver",
-    "purchase_supervisor",
-    "procurement_manager",
-    "entrust_purchase_manager",
     "design_manager",
 }
 
@@ -92,7 +77,6 @@ async def ensure_explicit_active_role(
     if not snapshot.state.get("roleResidentKey") and not snapshot.state.get("roleContextKey"):
         patch.update(
             {
-                "agent_profile": profile.key,
                 "roleContextKey": profile.key,
                 "roleContextLabel": profile.label,
                 "roleContextTitle": profile.title,
@@ -113,7 +97,6 @@ def infer_role_profile_from_session_context(snapshot: SessionSnapshot) -> AgentR
             snapshot.state.get("roleResidentLabel"),
             snapshot.state.get("roleContextTitle"),
             snapshot.state.get("roleContextLabel"),
-            snapshot.state.get("agent_profile"),
         )
     ).lower()
     if any(marker.lower() in context for marker in PRODUCTION_PLANNER_CONTEXT_MARKERS):
@@ -153,7 +136,6 @@ def can_use_warehouse_query(
     role_key = str(
         snapshot.state.get("roleResidentKey")
         or snapshot.state.get("roleContextKey")
-        or snapshot.state.get("agent_profile")
         or ""
     ).strip().lower()
     role_label = str(

@@ -467,6 +467,7 @@ def test_design_approval_detail_widget_keeps_material_identity_fields() -> None:
         "seq": "-",
         "idleDecision": "-",
         "statusLabel": "-",
+        "supplierName": "-",
     }
 
 

@@ -211,7 +211,6 @@ async def create_session(
         )
         initial_state.update(
             {
-                "agent_profile": normalized_role,
                 "roleContextKey": normalized_role,
                 "roleContextLabel": role_label,
                 "roleContextTitle": role_title,
@@ -499,7 +498,7 @@ def _role_resident_welcome(
     title: str,
 ) -> str:
     label = profile.label if profile is not None else role_key
-    if role_key == "buyer":
+    if role_key == "purchase_user":
         return (
             "这里是采购员常驻会话。供应商报价、截单比价、询价发布和异常跟进"
             "会集中投射到这里。"
@@ -508,9 +507,9 @@ def _role_resident_welcome(
         "purchase_manager": "采购审批、采购任务、询价报价、截单比价、跟单异常和采购员分派",
         "design_user": "设计上传、采购明细识别和设计侧补充说明",
         "design_manager": "设计审批、明细确认和采购需求放行",
-        "warehouse": "到货、入库、库存和收货异常",
-        "quality": "质检、验收和质量异常",
-        "production_user": "排产、交期影响和生产需求确认",
+        "warehouse_user": "到货、入库、库存和收货异常",
+        "quality_user": "质检、验收和质量异常",
+        "production_planner": "排产、交期影响和生产需求确认",
         "finance": "付款、发票、价格和结算状态",
         "general_manager": "全局进度、关键风险和跨部门决策",
     }.get(role_key, f"{label}相关任务")

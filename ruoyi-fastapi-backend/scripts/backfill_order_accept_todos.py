@@ -9,8 +9,8 @@ import asyncpg
 
 async def main() -> None:
     conn = await asyncpg.connect(
-        host="192.168.3.178",
-        port=5432,
+        host="192.168.3.5",
+        port=15432,
         user="postgres",
         password="123",
         database="postgres",

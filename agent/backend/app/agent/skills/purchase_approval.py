@@ -15,10 +15,6 @@ from backend.app.workflow.approval.client import ApprovalWorkflowApiClient
 PURCHASE_APPROVAL_ROLE_KEYS = {
     "admin",
     "purchase_manager",
-    "purchase_supervisor",
-    "purchase_director",
-    "entrust_purchase_manager",
-    "purchase_approval_manager",
 }
 PURCHASE_APPROVAL_PERMISSIONS = {
     "purchase:approval:list",

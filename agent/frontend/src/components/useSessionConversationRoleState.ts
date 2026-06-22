@@ -39,7 +39,6 @@ export function useSessionConversationRoleState({
       sessionState?.roleResidentKey ??
         sessionState?.roleResident ??
         sessionState?.roleContextKey ??
-        sessionState?.agent_profile ??
         activeRole?.key,
     );
   }, [sessionState]);

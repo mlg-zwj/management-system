@@ -53,7 +53,7 @@ def test_design_import_copy_uses_design_approval_language() -> None:
     assert "采购申请" not in interaction["message"]
 
 
-def test_design_import_manual_approver_nodes_render_select_fields() -> None:
+def test_design_import_interaction_carries_launch_config_for_approval_drawer() -> None:
     state = {
         "fileName": "M250238-P4.csv",
         "canImport": True,
@@ -83,9 +83,14 @@ def test_design_import_manual_approver_nodes_render_select_fields() -> None:
     }
 
     interaction = design_import_presentation.design_import_interaction(state)
+    schema, values = design_import_presentation.design_import_approver_schema(state)
 
-    assert interaction["message"] == "请先选择本次审批人员，再提交设计审批。"
-    assert interaction["schema"] == [
+    assert interaction["message"] == "请选择新模或修改模，再按对应审批流程添加审批人员。"
+    assert interaction["schema"] == []
+    assert interaction["values"]["designOrderType"] == "new_model"
+    assert interaction["values"]["launchConfig"] == state["launchConfig"]
+    assert interaction["values"]["launchConfigs"] == {}
+    assert schema == [
         {
             "name": "approverUser:DESIGN_MANAGER_APPROVAL",
             "label": "设计主管审批人",
@@ -97,7 +102,7 @@ def test_design_import_manual_approver_nodes_render_select_fields() -> None:
             ],
         }
     ]
-    assert interaction["values"]["approverUser:DESIGN_MANAGER_APPROVAL"] == "36"
+    assert values["approverUser:DESIGN_MANAGER_APPROVAL"] == "36"
 
 
 def test_design_import_confirm_payload_converts_selected_approver_fields() -> None:

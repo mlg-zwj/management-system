@@ -49,12 +49,12 @@ export function PurchaseWorkbenchToggleButton({
       className="role-session-action-button"
       data-active={open}
       disabled={busy}
-      title={open ? "收起采购工作台" : "打开采购工作台"}
+      title={open ? "收起订单中心" : "打开订单中心"}
       type="button"
       onClick={onToggle}
     >
       <ClipboardList size={16} />
-      <span>采购工作台</span>
+      <span>订单中心</span>
     </button>
   );
 }

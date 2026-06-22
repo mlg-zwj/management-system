@@ -188,7 +188,7 @@ export function ApprovalStepTaskCard({
           output_payload: {
             action: status,
             taskId: task.id,
-            submittedFrom: "TaskCenter",
+            submittedFrom: "OrderCenter",
           },
         },
         { onRefresh },

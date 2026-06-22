@@ -17,6 +17,7 @@ from backend.app.routers.procurement_supplier_orders import (
     router as procurement_supplier_orders_router,
 )
 from backend.app.routers.procurement_traces import router as procurement_traces_router
+from backend.app.routers.role_notifications import router as role_notifications_router
 from backend.app.routers.scheduling import router as scheduling_router
 from backend.app.routers.sessions import router as sessions_router
 from backend.app.routers.sse import router as sse_router
@@ -38,6 +39,7 @@ __all__ = [
     "procurement_orders_router",
     "procurement_supplier_orders_router",
     "procurement_traces_router",
+    "role_notifications_router",
     "scheduling_router",
     "sessions_router",
     "supplier_inquiries_router",

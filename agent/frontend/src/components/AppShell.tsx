@@ -38,7 +38,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     );
   const isErpEmbedded = embeddedHost === ERP_EMBEDDED_HOST || isErpEmbeddedFromUrl;
   const pageContentClassName =
-    pathname === "/chat" ? "nc-dashboard-page-content is-chat-landing" : "nc-dashboard-page-content";
+    pathname === "/chat"
+      ? "nc-dashboard-page-content is-chat-landing"
+      : pathname === "/todo"
+        ? "nc-dashboard-page-content is-todo-page"
+        : "nc-dashboard-page-content";
 
   useEffect(() => {
     function syncEmbeddedHost() {

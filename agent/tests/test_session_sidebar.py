@@ -67,11 +67,9 @@ def test_sidebar_visibility_shares_buyer_supplier_order_with_purchase_roles() ->
 
     assert sidebar_session_visible_for_role(snapshot, "purchase_user")
     assert sidebar_session_visible_for_role(snapshot, "purchase_manager")
-    assert sidebar_session_visible_for_role(snapshot, "purchase_staff")
-    assert sidebar_session_visible_for_role(snapshot, "entrust_purchase_user")
 
 
-def test_sidebar_visibility_normalizes_purchase_role_aliases() -> None:
+def test_sidebar_visibility_does_not_normalize_purchase_role_aliases() -> None:
     snapshot = _snapshot(
         state={
             "sessionKind": "chat",
@@ -80,8 +78,8 @@ def test_sidebar_visibility_normalizes_purchase_role_aliases() -> None:
         }
     )
 
-    assert sidebar_session_visible_for_role(snapshot, "purchase_user")
-    assert sidebar_session_visible_for_role(snapshot, "purchase_staff")
+    assert not sidebar_session_visible_for_role(snapshot, "purchase_user")
+    assert not sidebar_session_visible_for_role(snapshot, "purchase_staff")
     assert sidebar_summary_payload(snapshot)["hasUnread"] is True
 
 

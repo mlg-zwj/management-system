@@ -23,34 +23,15 @@ class ProcurementAgentActionSupportService:
 
     ROLE_BUYER = {
         'admin',
-        'purchaser',
-        'buyer',
         'purchase_manager',
-        'procurement_manager',
-        'purchase_staff',
         'purchase_user',
-        'entrust_purchase_manager',
-        'entrust_purchase_user',
     }
     ROLE_SUPPLIER = {
         'supplier',
-        'supplier_user',
-        'supplier_manager',
-        'entrust_supplier',
-        'entrust_supplier_user',
     }
     ROLE_FOLLOWUP = ROLE_BUYER | ROLE_SUPPLIER | {
-        'warehouse',
         'warehouse_user',
-        'warehouse_staff',
-        'warehouse_manager',
-        'entrust_warehouse_user',
-        'quality',
         'quality_user',
-        'quality_manager',
-        'qc',
-        'qc_user',
-        'inspector',
     }
     SUPPLIER_REPLY_TYPES = {'quote_submit', 'accept_order', 'reject_order', 'ship_order'}
 

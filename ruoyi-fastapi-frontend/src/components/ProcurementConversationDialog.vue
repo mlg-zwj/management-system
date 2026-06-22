@@ -1007,7 +1007,7 @@ function messageClass(message) {
   if (role.includes("buyer") || role.includes("purchase")) {
     return "is-buyer";
   }
-  if (role.includes("supplier") || role.includes("vendor")) {
+  if (role.includes("supplier")) {
     return "is-supplier";
   }
   return "is-system";
@@ -1018,7 +1018,7 @@ function avatarText(message) {
   if (role.includes("buyer") || role.includes("purchase")) {
     return "采";
   }
-  if (role.includes("supplier") || role.includes("vendor")) {
+  if (role.includes("supplier")) {
     return "供";
   }
   return "AI";
@@ -1029,7 +1029,7 @@ function roleLabel(role) {
   if (value.includes("buyer") || value.includes("purchase")) {
     return "采购方";
   }
-  if (value.includes("supplier") || value.includes("vendor")) {
+  if (value.includes("supplier")) {
     return "供应商";
   }
   if (value.includes("assistant")) {

@@ -41,6 +41,11 @@ TRACE_SURFACE_TEXT_REPLACEMENTS = (
     ("ERP", "系统"),
     ("erp", "系统"),
 )
+BACKGROUND_CURRENT_STAGES = {
+    "erp_callback_pending",
+    "erp_callback_retry",
+    "erp_callback_sent",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -251,7 +256,7 @@ def trace_to_read(
     role_key: str | None = None,
 ) -> ProcurementTraceRead:
     ordered = sorted(events, key=lambda item: item.occurred_at)
-    current = ordered[-1]
+    current = _current_event_for_trace(ordered)
     identifiers = _trace_identifiers(ordered)
     unread_count = 0
     for event in ordered:
@@ -396,6 +401,13 @@ def _trace_identifiers(events: list[ProcurementTraceEvent]) -> dict[str, str | N
     }
 
 
+def _current_event_for_trace(events: list[ProcurementTraceEvent]) -> ProcurementTraceEvent:
+    for event in reversed(events):
+        if event.stage not in BACKGROUND_CURRENT_STAGES:
+            return event
+    return events[-1]
+
+
 def _latest_event_text(events: list[ProcurementTraceEvent], attr: str) -> str | None:
     for event in reversed(events):
         value = _str_or_none(getattr(event, attr, None))
@@ -425,24 +437,7 @@ def _normalize_roles(values: list[str] | tuple[str, ...]) -> list[str]:
 
 
 def _normalize_role_key(value: str | None) -> str:
-    role = str(value or "").strip().lower()
-    if role in {"designer", "design_staff", "entrust_designer", "entrust_design_user"}:
-        return "design_user"
-    if role in {"buyer", "purchase", "purchaser", "purchase_staff"}:
-        return "purchase_user"
-    if role in {"purchase_supervisor", "procurement_manager", "entrust_purchase_manager"}:
-        return "purchase_manager"
-    if role in {
-        "vendor",
-        "supplier_user",
-        "supplier_manager",
-        "entrust_supplier",
-        "entrust_supplier_user",
-    }:
-        return "supplier"
-    if role in {"warehouse", "warehouse_staff"}:
-        return "warehouse_user"
-    return role
+    return str(value or "").strip().lower()
 
 
 def _list_str(value: Any) -> list[str]:

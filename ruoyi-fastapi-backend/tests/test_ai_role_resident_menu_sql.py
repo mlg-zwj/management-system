@@ -34,7 +34,7 @@ class AiRoleResidentMenuSqlTestCase(unittest.TestCase):
         ):
             self.assertIn(role_key, content)
         self.assertIn("('供应商AI对话', 'procurement-conversation/supplier'", content)
-        self.assertIn("('委外AI对话', 'procurement-conversation/outsource-manager'", content)
+        self.assertIn("('委外AI对话', 'procurement-conversation/outsource_manager'", content)
         self.assertIn("ai:procurementConversation:outsourceManager", content)
         self.assertIn("menu.perms <> 'ai:procurementConversation:supplier'", content)
         self.assertNotIn('供应商角色 AI 常驻入口暂缓', content)

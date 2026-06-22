@@ -60,7 +60,7 @@ def test_normalize_erp_context_from_get_info_payload() -> None:
                 "dept": {"deptId": 3, "deptName": "供应商门户"},
                 "role": [{"roleKey": "supplier"}],
             },
-            "roles": ["supplier_user"],
+            "roles": ["supplier"],
             "permissions": ["purchase:ai:reply"],
         }
     )
@@ -68,7 +68,7 @@ def test_normalize_erp_context_from_get_info_payload() -> None:
     assert context["scopeType"] == "supplier"
     assert context["userId"] == 8
     assert context["partnerId"] == 920207
-    assert context["roleKeys"] == ["supplier", "supplier_user"]
+    assert context["roleKeys"] == ["supplier"]
     assert context["dept"] == {"deptId": 3, "deptName": "供应商门户"}
     assert context["permissions"] == ["purchase:ai:reply"]
 
@@ -207,7 +207,7 @@ def test_supplier_reply_requires_price_for_quote_submit() -> None:
 def test_workbench_followup_payload_routes_to_procurement_action() -> None:
     service = AgentService(_FakeSessionState(SessionSnapshot(id=uuid4(), user_id=uuid4(), title="x", state={})), _FakeEventBus())
     content = (
-        "请跟进采购工作台订单。\n"
+        "请跟进订单中心订单。\n"
         '采购跟单payload：{"eventType":"followup_inquiry_sent","status":"sent",'
         '"action":"send_inquiry","message":"请确认能否按期交付。",'
         '"dispatchId":88,"orderNo":"PO20260612001","supplierCode":"S001",'
@@ -433,7 +433,7 @@ def test_workbench_followup_payload_preempts_llm_query_route(monkeypatch: Any) -
 
     monkeypatch.setattr("backend.app.agent.service.run_procurement_action_skill", fake_procurement_action)
     content = (
-        "请跟进采购工作台订单。\n"
+        "请跟进订单中心订单。\n"
         '采购跟单payload：{"eventType":"followup_inquiry_sent","status":"sent",'
         '"action":"send_inquiry","message":"请确认能否按期交付。",'
         '"dispatchId":88,"orderNo":"PO20260612001","supplierCode":"S001",'

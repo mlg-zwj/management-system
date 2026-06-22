@@ -113,9 +113,9 @@ def test_role_resident_session_normalizes_existing_title_and_role_metadata() -> 
         user_id=uuid4(),
         title="设计员常驻对话",
         state={
-            "status": "warehouse_resident_idle",
-            "sessionKind": "warehouse_resident",
-            "roleResidentKey": "warehouse",
+            "status": "warehouse_user_resident_idle",
+            "sessionKind": "warehouse_user_resident",
+            "roleResidentKey": "warehouse_user",
             "roleResidentLabel": "设计人员",
             "roleResidentTitle": "设计人员常驻会话",
             "messages": [],
@@ -128,7 +128,7 @@ def test_role_resident_session_normalizes_existing_title_and_role_metadata() -> 
 
     snapshot = _run(
         service.ensure_role_resident_session(
-            role_key="warehouse",
+            role_key="warehouse_user",
             user_id=row.user_id,
             title="仓库人员常驻会话",
             welcome="这里是仓库人员常驻会话。",
@@ -148,18 +148,18 @@ def test_role_resident_session_normalizes_existing_title_and_role_metadata() -> 
     assert snapshot.state["roleResidentTitle"] == "仓库人员常驻会话"
 
 
-def test_role_resident_session_migrates_legacy_buyer_alias() -> None:
+def test_role_resident_session_uses_canonical_purchase_user_key() -> None:
     now = datetime.now(timezone.utc)
     row = AgentSession(
         id=uuid4(),
         user_id=uuid4(),
         title="采购员常驻会话",
         state={
-            "status": "buyer_resident_active",
-            "sessionKind": "buyer_resident",
-            "roleResidentKey": "buyer",
-            "roleResidentLabel": "采购员",
-            "roleResidentTitle": "采购员常驻会话",
+            "status": "purchase_user_resident_active",
+            "sessionKind": "purchase_user_resident",
+            "roleResidentKey": "purchase_user",
+            "roleResidentLabel": "采购人员",
+            "roleResidentTitle": "采购人员常驻会话",
             "buyer_procurement_tasks": [],
             "messages": [],
         },
@@ -171,7 +171,7 @@ def test_role_resident_session_migrates_legacy_buyer_alias() -> None:
 
     snapshot = _run(
         service.ensure_role_resident_session(
-            role_key="buyer",
+            role_key="purchase_user",
             user_id=row.user_id,
             title="采购人员常驻会话",
             welcome="这里是采购人员常驻会话。",

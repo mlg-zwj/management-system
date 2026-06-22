@@ -10,11 +10,7 @@ from backend.app.agent.role_profiles import role_profile_for_key, role_state_pay
 from backend.app.erp_identity import role_resident_profile, user_can_access_role_resident
 
 BUYER_ROLE_KEYS = {
-    "buyer",
     "purchase_user",
-    "purchase_staff",
-    "entrust_purchaser",
-    "entrust_purchase_user",
 }
 
 
@@ -75,11 +71,11 @@ def active_role_state_patch(
     erp_user: Any | None,
 ) -> dict[str, Any]:
     raw_role = requested_role.strip().lower()
-    agent_profile = role_profile_for_key(raw_role)
+    role_profile = role_profile_for_key(raw_role)
     resident_profile = role_resident_profile(raw_role)
     normalized_role = (
-        agent_profile.key
-        if agent_profile is not None
+        role_profile.key
+        if role_profile is not None
         else resident_profile.key if resident_profile is not None else raw_role
     )
     if not normalized_role:
@@ -96,14 +92,14 @@ def active_role_state_patch(
         requested_label.strip()
         if isinstance(requested_label, str) and requested_label.strip()
         else resident_profile.label if resident_profile is not None
-        else agent_profile.label if agent_profile is not None
+        else role_profile.label if role_profile is not None
         else normalized_role
     )
     role_title = (
         requested_title.strip()
         if isinstance(requested_title, str) and requested_title.strip()
         else resident_profile.title if resident_profile is not None
-        else agent_profile.title if agent_profile is not None
+        else role_profile.title if role_profile is not None
         else f"{role_label}对话"
     )
     patch = role_state_payload(normalized_role, source="user_selected")
@@ -118,7 +114,6 @@ def active_role_state_patch(
         return patch
     patch.update(
         {
-            "agent_profile": normalized_role,
             "roleContextKey": normalized_role,
             "roleContextLabel": role_label,
             "roleContextTitle": role_title,

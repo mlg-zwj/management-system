@@ -45,6 +45,8 @@ async def create_external_role_message(
     profile = role_profile_for_key(body.roleKey)
     if profile is None:
         raise HTTPException(status_code=400, detail="未知角色模板，无法投递主动消息。")
+    if body.topic not in profile.proactive_topics:
+        raise HTTPException(status_code=400, detail="该角色不支持此主动消息主题。")
     try:
         snapshot = await ensure_role_proactive_session(
             session_state=session_state,

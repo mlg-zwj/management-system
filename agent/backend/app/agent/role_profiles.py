@@ -29,18 +29,17 @@ class AgentRoleProfile:
     字段含义：
     - key: 后端内部使用的 canonical role key，例如 purchase_user。
     - label/title: 给前端和 prompt 使用的中文展示名。
-    - aliases: ERP 历史 roleKey、URL 参数或旧系统角色名的兼容别名。
     - focus: 注入 system prompt 的角色职责。
     - boundaries: 注入 system prompt 的权限边界，防止模型跨角色答复或越权写入。
     - workbench_layout/capabilities: 前端工作台和按钮能力的控制信息。
     - allowed_skills: 当前角色允许暴露给 LLM router 的工具/动作白名单。
-    - proactive_topics: 后台任务可主动投递到该角色会话的事件主题。
+    - proactive_topics: 外部主动消息 topic 白名单。它只约束轻量通知和审计事件，
+      不自动生成待办；待办事项必须写入 AgentTask 或对应业务投影。
     """
 
     key: str
     label: str
     title: str
-    aliases: frozenset[str]
     focus: str
     boundaries: tuple[str, ...]
     workbench_layout: str
@@ -97,9 +96,8 @@ SCHEDULING_ACTION_SKILLS = frozenset(
         _scheduling_action("move_gantt_item"),
         _scheduling_action("create_exception"),
         _scheduling_action("schedule_urgent_order"),
-            }
+    }
 )
-ACCOUNT_PERMISSION_QUERY_SKILL = "account_permission_query"
 
 # 主管类角色常用的只读查询集合。写操作仍要通过各自 action skills 明确授权。
 SUPERVISOR_QUERY_SKILLS = frozenset(
@@ -131,7 +129,9 @@ SUPPLIER_ACTION_SKILLS = frozenset(
 )
 FOLLOWUP_ACTION_SKILL = _action("followup_status")
 
-# 后台任务或 ERP 入站事件可以主动投递给采购侧常驻会话的主题。
+# 后台任务或 ERP 入站事件可投递给采购侧的轻量通知主题。
+# 这些 topic 不等同于待办任务；需要进入 /todo 任务列表的事项应写 AgentTask
+# 或采购领域 projection，再由 role-queue 汇总。
 BUYER_PROACTIVE_TOPICS = (
     "buyer_task_created",
     "supplier_quote_received",
@@ -151,7 +151,6 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
         key="design_user",
         label="设计人员",
         title="设计人员常驻会话",
-        aliases=frozenset({"designer", "design_staff", "entrust_design_user"}),
         focus="处理设计上传、料单解析、采购明细确认和设计侧补充说明。",
         boundaries=(
             "只负责设计侧输入和确认，不替代设计主管审批。",
@@ -164,23 +163,16 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
             "buyerTasks": False,
             "warehouseQuery": False,
             "supplierOrders": False,
-            "proactiveConversation": True,
+            "proactiveConversation": False,
             "workbenchLayout": "design_intake",
         },
         allowed_skills=frozenset({QUERY_SKILL}),
-        proactive_topics=(
-            "design_parse_result",
-            "design_detail_missing",
-            "purchase_request_released",
-        ),
-        # 预留给后台/ERP 主动投递到设计人员常驻会话的主题。
-        # 当前设计上传解析和确认申请主要在当前对话会话内完成，不依赖这些 topic。
+        proactive_topics=(),
     ),
     AgentRoleProfile(
         key="design_manager",
         label="设计主管",
         title="设计主管常驻会话",
-        aliases=frozenset(),
         focus="处理设计审批、明细确认、采购需求放行和设计异常退回。",
         boundaries=(
             "审批结论必须通过 ERP 审批接口写入。",
@@ -199,25 +191,12 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
             "workbenchLayout": "approval_inbox",
         },
         allowed_skills=SUPERVISOR_QUERY_SKILLS,
-        proactive_topics=(
-            "design_approval_todo",
-            "design_approval_overdue",
-            "design_reject_followup",
-        ),
+        proactive_topics=(),
     ),
     AgentRoleProfile(
         key="purchase_user",
         label="采购人员",
         title="采购人员常驻会话",
-        aliases=frozenset(
-            {
-                "buyer",
-                "purchaser",
-                "purchase_staff",
-                "entrust_purchaser",
-                "entrust_purchase_user",
-            }
-        ),
         focus="处理采购任务读取、固定拆单分组地区确认、询价发布、报价汇总、截单比价和跟单异常。",
         boundaries=(
             "采购写操作必须带真实业务 ID，并由 ERP 当前登录态再次鉴权。",
@@ -243,14 +222,6 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
         key="purchase_manager",
         label="采购主管",
         title="采购主管常驻会话",
-        aliases=frozenset(
-            {
-                "purchase_approver",
-                "purchase_supervisor",
-                "procurement_manager",
-                "entrust_purchase_manager",
-            }
-        ),
         focus=(
             "处理采购任务读取、固定拆单分组地区确认、询价发布、报价汇总、截单比价、"
             "跟单异常、采购审批、采购员分派和采购异常升级。"
@@ -283,15 +254,6 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
         key="outsource_manager",
         label="委外主管",
         title="委外主管常驻会话",
-        aliases=frozenset(
-            {
-                "outsource-manager",
-                "outsource_supervisor",
-                "outsourcing_manager",
-                "production_outsource_manager",
-                "entrust_outsource_manager",
-            }
-        ),
         focus="处理内部委外项目决策、加工商匹配、委外工单和委外批次跟进。",
         boundaries=(
             "委外主管是内部管理视角，不替加工方接单、报价或上报进度。",
@@ -329,9 +291,6 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
         key="warehouse_user",
         label="仓库人员",
         title="仓库人员常驻会话",
-        aliases=frozenset(
-            {"warehouse", "warehouse_staff", "warehouse_manager", "entrust_warehouse_user"}
-        ),
         focus="处理库存查询、到货、入库、收货异常和仓库侧协同反馈。",
         boundaries=(
             "库存写操作必须走 ERP 仓库接口，当前对话只开放只读库存查询。",
@@ -355,7 +314,6 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
         key="production_planner",
         label="排产人员",
         title="排产人员常驻会话",
-        aliases=frozenset({"production_user", "scheduling_user", "scheduler"}),
         focus="处理排产计划、交期影响、产能协调和生产需求确认。",
         boundaries=(
             "只处理排产计划、生产工单、产能、工序、机台和交期相关事项。",
@@ -383,9 +341,6 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
         key="supplier",
         label="供应商",
         title="供应商常驻会话",
-        aliases=frozenset(
-            {"supplier_user", "supplier_manager", "entrust_supplier", "entrust_supplier_user"}
-        ),
         focus="处理供应商报价、接单、拒单、发货进度更新和交付异常反馈。",
         boundaries=(
             "只能查看和操作 ERP token 绑定供应商可见的任务。",
@@ -413,7 +368,6 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
         key="processor",
         label="加工方",
         title="加工方常驻会话",
-        aliases=frozenset({"outsource_processor", "machining_vendor"}),
         focus="处理加工任务、交付进度、异常反馈和外协协同确认。",
         boundaries=(
             "只处理绑定加工方可见任务。",
@@ -436,7 +390,6 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
         key="quality_user",
         label="品质人员",
         title="品质人员常驻会话",
-        aliases=frozenset({"quality", "quality_manager", "qc", "qc_user", "inspector"}),
         focus="处理质检、验收、质量异常和质量结果协同。",
         boundaries=(
             "质检结论必须由 ERP 质检接口写入。",
@@ -461,20 +414,10 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
 # 快速查找表：canonical key -> profile。
 ROLE_PROFILE_BY_KEY = {profile.key: profile for profile in ROLE_PROFILES}
 
-# 别名查找表：历史 roleKey/URL 参数/旧称 -> canonical key。
-ROLE_PROFILE_ALIASES = {
-    alias: profile.key
-    for profile in ROLE_PROFILES
-    for alias in profile.aliases
-}
-ROLE_PROFILE_ALIASES.update({profile.key: profile.key for profile in ROLE_PROFILES})
-
-# actor_role 是接口层的粗角色，不能直接等同 ERP 角色；这里只做兜底映射。
+# actor_role 是接口层的粗角色，不能直接等同 ERP roleResident。
+# 开发阶段已清理历史会话和旧 roleKey 别名，这里不再把旧称兜底成 activeRole。
 ACTOR_ROLE_ALIASES = {
-    "buyer": "purchase_user",
-    "purchaser": "purchase_user",
     "supplier": "supplier",
-    "warehouse": "warehouse_user",
     "user": "",
     "admin": "",
     "dev": "",
@@ -484,14 +427,14 @@ ACTOR_ROLE_ALIASES = {
 def normalize_role_profile_key(value: Any) -> str:
     """把任意角色输入规范成 canonical role key。
 
-    这里兼容 ERP roleKey、URL query 里的 roleResident/aiRole，以及历史别名。
+    这里只规范大小写和空白；旧 roleKey 别名不再映射到 canonical role。
     """
     normalized = str(value or "").strip().lower()
-    return ROLE_PROFILE_ALIASES.get(normalized, normalized)
+    return normalized
 
 
 def role_profile_for_key(value: Any) -> AgentRoleProfile | None:
-    """按 key 或别名取角色画像；取不到表示当前角色没有后端画像。"""
+    """按 canonical role key 取角色画像；取不到表示当前角色没有后端画像。"""
     key = normalize_role_profile_key(value)
     return ROLE_PROFILE_BY_KEY.get(key)
 
@@ -507,15 +450,13 @@ def active_role_key_from_state(
     1. activeRole / activeRoleKey：当前会话已经明确设置的角色。
     2. roleResidentKey：角色常驻/待办会话入口。
     3. roleContextKey：个人长期对话携带的角色上下文。
-    4. agent_profile：历史兼容字段。
-    5. actor_role：接口层粗角色兜底。
+    4. actor_role：接口层粗角色兜底。
     """
     for key in (
         "activeRole",
         "activeRoleKey",
         "roleResidentKey",
         "roleContextKey",
-        "agent_profile",
     ):
         value = state.get(key)
         if isinstance(value, dict):
@@ -741,7 +682,6 @@ def build_agent_system_prompt(
         role_key = str(
             state.get("roleResidentKey")
             or state.get("roleContextKey")
-            or state.get("agent_profile")
             or ""
         ).strip()
         if not role_key:

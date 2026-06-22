@@ -216,9 +216,9 @@ def _message(*, role: str, content: str, order_id: str | None = None) -> dict[st
 
 def _actor_role(value: str | None) -> str:
     role = str(value or "").strip().lower()
-    if role in {"buyer", "purchase", "purchaser"}:
+    if role in {"buyer", "purchase", "purchase_user"}:
         return "buyer"
-    if role in {"supplier", "vendor"}:
+    if role == "supplier":
         return "supplier"
     if role in {"assistant", "system"}:
         return role
