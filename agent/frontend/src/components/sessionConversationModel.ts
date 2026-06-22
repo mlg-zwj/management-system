@@ -3,7 +3,6 @@ import type { DesignUploadSheetType } from "@/lib/api";
 export const DESIGN_UPLOAD_SHEET_TYPES: Array<{ value: DesignUploadSheetType; label: string }> = [
   { value: "hardware", label: "五金" },
   { value: "steel", label: "钢料" },
-  { value: "mold_repair", label: "修模改模" },
 ];
 
 export function designUploadSheetTypeLabel(value: DesignUploadSheetType) {
@@ -23,7 +22,7 @@ export function designUploadAccept(value: DesignUploadSheetType) {
 }
 
 export function designUploadSheetTypeForFile(file: File | null, fallback: DesignUploadSheetType) {
-  return file?.name.toLowerCase().endsWith(".dxf") ? "mold_repair" : fallback;
+  return fallback;
 }
 
 export function isMissingSessionError(error: unknown) {
