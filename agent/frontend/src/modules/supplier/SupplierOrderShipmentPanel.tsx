@@ -17,6 +17,7 @@ import {
   shipmentRecordDetails,
   shipmentRecordNo,
   shipmentRecordPayload,
+  shipmentRecordQr,
   shipmentRecordQuantity,
 } from "./supplierOrderShipmentModel";
 
@@ -90,9 +91,13 @@ export function SupplierOrderShipmentPanel({
                   {shipmentRecords.map((record, index) => {
                     const payload = shipmentRecordPayload(record);
                     const details = shipmentRecordDetails(record);
+                    const qr = shipmentRecordQr(record);
                     return (
                       <tr key={`${shipmentRecordNo(record)}:${index}`}>
-                        <td>{shipmentRecordNo(record)}</td>
+                        <td>
+                          <div>{shipmentRecordNo(record)}</div>
+                          {qr.url ? <small>{qr.url}{qr.version ? ` / v${qr.version}` : ""}</small> : null}
+                        </td>
                         <td>{details.length}</td>
                         <td>{shipmentRecordQuantity(record)}</td>
                         <td>{formatDateTime(payload.expectedArrivalTime) ?? "-"}</td>

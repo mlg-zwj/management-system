@@ -507,7 +507,7 @@ def _role_resident_welcome(
     role_focus = {
         "purchase_manager": "采购审批、采购任务、询价报价、截单比价、跟单异常和采购员分派",
         "design_user": "设计上传、采购明细识别和设计侧补充说明",
-        "design_approver": "设计审批、明细确认和采购需求放行",
+        "design_manager": "设计审批、明细确认和采购需求放行",
         "warehouse": "到货、入库、库存和收货异常",
         "quality": "质检、验收和质量异常",
         "production_user": "排产、交期影响和生产需求确认",

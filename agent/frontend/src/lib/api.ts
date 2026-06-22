@@ -474,6 +474,8 @@ export type ProcurementSupplierInput = {
 
 export type SupplierOrderReplyInput = {
   accepted: boolean;
+  promisedDeliveryDate?: string | null;
+  deliveryDate?: string | null;
   finalConfirmedPrice?: number | null;
   linePrices?: SupplierOrderLinePriceInput[];
   remark?: string | null;

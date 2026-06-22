@@ -10,9 +10,6 @@ from backend.app.workflow.procurement.client import ProcurementApiClient
 APPROVAL_ROLE_KEYS = {
     "admin",
     "design_manager",
-    "design_supervisor",
-    "design_director",
-    "entrust_design_manager",
 }
 APPROVAL_PERMISSIONS = {"design:order:list", "design:order:approve", "design:order:edit"}
 

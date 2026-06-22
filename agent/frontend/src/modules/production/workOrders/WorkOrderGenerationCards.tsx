@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, Loader2, RefreshCw } from "lucide-react";
-import type { UIAction } from "@/components/AiRichMessage";
+import type { MessageWidget, UIAction } from "@/components/AiRichMessage";
 import type {
   ProductionWorkOrderCandidate,
   ProductionWorkOrderCandidateQuery,
@@ -13,6 +13,8 @@ export {
 } from "./workOrderGenerationIntent";
 
 const SUGGESTED_QUESTION_ACTION = "chat.suggested_question.send";
+export const WORK_ORDER_GENERATION_WIDGET_TYPE = "production.work_order_generation.candidates";
+export const GENERATED_WORK_ORDERS_WIDGET_TYPE = "production.work_order_generation.result";
 
 export type WorkOrderCandidateRow = {
   partId: number;
@@ -98,6 +100,16 @@ function getNumberLike(value: unknown): number | null {
   return null;
 }
 
+function getRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+function getRecordArray(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is Record<string, unknown> => Boolean(getRecord(item)))
+    : [];
+}
+
 function suggestedQuestionAction(
   title: string,
   prompt: string,
@@ -180,6 +192,213 @@ export function formatWorkOrderReasonSummary(summary: Record<string, number>) {
     return "当前结果均可生成";
   }
   return entries.map(([reason, count]) => `${reason}${count > 1 ? `${count}个` : ""}`).join("，");
+}
+
+export type ProductionWorkOrderGenerationWidget = MessageWidget & {
+  type: typeof WORK_ORDER_GENERATION_WIDGET_TYPE;
+  query?: ProductionWorkOrderCandidateQuery;
+  selectedPartIds?: number[];
+};
+
+export type GeneratedWorkOrdersWidget = MessageWidget & {
+  type: typeof GENERATED_WORK_ORDERS_WIDGET_TYPE;
+  query?: ProductionWorkOrderCandidateQuery;
+  result?: ProductionWorkOrderGenerateResult;
+};
+
+function workOrderGenerationRows(candidates: WorkOrderCandidateRow[]) {
+  return candidates.map((row) => ({
+    partId: row.partId,
+    projectNo: row.projectNo,
+    moldId: row.moldId,
+    moldNo: row.moldNo,
+    partNo: row.partNo,
+    partName: row.partName,
+    partQuantity: row.partQuantity,
+    remainingQuantity: row.remainingQuantity,
+    processName: row.processName,
+    operationCount: row.operationCount,
+    bomVersion: row.bomVersion,
+    bomCount: row.bomCount,
+    shortageItemCount: row.shortageItemCount,
+    ncProgramStatus: row.ncProgramStatus,
+    ncProgramStatusLabel: row.ncProgramStatusLabel,
+    selectable: row.selectable,
+    blockReason: row.blockReason,
+    simulatedPlanQuantity: row.simulatedPlanQuantity,
+    moldPart: `${row.moldNo || "-"} / ${row.partNo || "-"}`,
+    nc: row.ncProgramStatusLabel || (row.ncProgramStatus === "ready" ? "齐全" : "-"),
+    material: row.bomCount > 0 && row.shortageItemCount <= 0 ? "已齐套" : row.blockReason || row.bomVersion || "-",
+    result: row.selectable ? `可生成${row.simulatedPlanQuantity || row.remainingQuantity || 1}件` : row.blockReason || "不可生成",
+  }));
+}
+
+export function buildWorkOrderGenerationWidget({
+  candidates,
+  query,
+  selectedPartIds,
+}: {
+  candidates: WorkOrderCandidateRow[];
+  query: ProductionWorkOrderCandidateQuery;
+  selectedPartIds: number[];
+}): ProductionWorkOrderGenerationWidget {
+  const stats = workOrderGenerationStats(candidates);
+  const queryText = [query.moldNo, query.partNo, query.partName].filter(Boolean).join(" / ");
+  return {
+    id: `production-work-order-candidates-${Date.now()}`,
+    type: WORK_ORDER_GENERATION_WIDGET_TYPE,
+    title: "生产工单生成",
+    subtitle: queryText || "全部候选零件",
+    badges: ["可操作", "下达工单"],
+    query,
+    selectedPartIds,
+    stats: [
+      { label: "候选零件", value: stats.total },
+      { label: "可生成", value: stats.selectableCount },
+      { label: "不可生成", value: stats.blockedCount },
+      { label: "已勾选", value: selectedPartIds.length },
+    ],
+    sections: [
+      {
+        title: "候选零件",
+        columns: [
+          { key: "moldPart", label: "模具 / 零件" },
+          { key: "nc", label: "NC" },
+          { key: "material", label: "物料" },
+          { key: "result", label: "结果" },
+        ],
+        rows: workOrderGenerationRows(candidates),
+        total: candidates.length,
+        unit: "个",
+        truncated: candidates.length > 80,
+        emptyText: "未查询到可分析的零件数据",
+      },
+    ],
+  };
+}
+
+export function buildGeneratedWorkOrdersWidget({
+  query,
+  result,
+}: {
+  query: ProductionWorkOrderCandidateQuery;
+  result: ProductionWorkOrderGenerateResult;
+}): GeneratedWorkOrdersWidget {
+  const details = generatedWorkOrderDetailsOf(result);
+  const generatedCount = workOrderGenerateCount(result, "generatedWorkOrderCount", "generated_work_order_count");
+  const skippedCount = workOrderGenerateCount(result, "skippedPartCount", "skipped_part_count");
+  const queryText = [query.moldNo, query.partNo, query.partName].filter(Boolean).join(" / ");
+  const rows = details.map((item, index) => ({
+    sequence: index + 1,
+    orderNo: workOrderDetailText(
+      item,
+      "orderNo",
+      "order_no",
+      "workOrderNo",
+      "work_order_no",
+      "workOrderCode",
+      "work_order_code",
+    ),
+    partNo: workOrderDetailText(item, "partNo", "part_no"),
+    partName: workOrderDetailText(item, "partName", "part_name"),
+    moldNo: workOrderDetailText(item, "moldNo", "mold_no") || query.moldNo || "",
+    quantity:
+      getNumberLike(item.planQuantity ?? item.plan_quantity ?? item.quantity ?? item.qty) ??
+      getNumberLike(item.generatedQuantity ?? item.generated_quantity) ??
+      "",
+    raw: item,
+  }));
+  return {
+    id: `production-work-order-result-${Date.now()}`,
+    type: GENERATED_WORK_ORDERS_WIDGET_TYPE,
+    title: "生产工单",
+    subtitle: queryText || "本次下达结果",
+    badges: ["已下达"],
+    query,
+    result,
+    stats: [
+      { label: "生成工单", value: generatedCount },
+      { label: "跳过零件", value: skippedCount },
+    ],
+    sections: [
+      {
+        title: "工单明细",
+        columns: [
+          { key: "orderNo", label: "工单号" },
+          { key: "moldNo", label: "模具" },
+          { key: "partNo", label: "零件" },
+          { key: "partName", label: "名称" },
+          { key: "quantity", label: "数量" },
+        ],
+        rows,
+        total: details.length,
+        unit: "张",
+        truncated: details.length > rows.length,
+        emptyText: "后端未返回可展示的工单明细",
+      },
+    ],
+  };
+}
+
+export function isWorkOrderGenerationWidget(widget: MessageWidget | undefined | null): widget is ProductionWorkOrderGenerationWidget {
+  return widget?.type === WORK_ORDER_GENERATION_WIDGET_TYPE;
+}
+
+export function isGeneratedWorkOrdersWidget(widget: MessageWidget | undefined | null): widget is GeneratedWorkOrdersWidget {
+  return widget?.type === GENERATED_WORK_ORDERS_WIDGET_TYPE;
+}
+
+export function workOrderGenerationStateFromWidget(
+  widget: MessageWidget,
+  anchorMessageId: string,
+): WorkOrderGenerationPanelState | null {
+  if (!isWorkOrderGenerationWidget(widget)) {
+    return null;
+  }
+  const section = widget.sections?.[0];
+  const candidates = getRecordArray(section?.rows).map((row) => normalizeProductionWorkOrderCandidate(row));
+  const normalizedCandidates = candidates.filter((item): item is WorkOrderCandidateRow => Boolean(item));
+  if (!normalizedCandidates.length) {
+    return null;
+  }
+  const selectedPartIds = Array.isArray(widget.selectedPartIds)
+    ? widget.selectedPartIds.map((item) => getNumberLike(item)).filter((item): item is number => item !== null)
+    : normalizedCandidates.filter((item) => item.selectable).map((item) => item.partId);
+  return {
+    visible: true,
+    mode: "inline",
+    loading: false,
+    submitting: false,
+    query: (getRecord(widget.query) ?? {}) as ProductionWorkOrderCandidateQuery,
+    candidates: normalizedCandidates,
+    selectedPartIds,
+    error: null,
+    result: null,
+    anchorMessageId,
+  };
+}
+
+export function generatedWorkOrderCardStateFromWidget(
+  widget: MessageWidget,
+  anchorMessageId: string,
+): GeneratedWorkOrderCardState | null {
+  if (!isGeneratedWorkOrdersWidget(widget)) {
+    return null;
+  }
+  const result = getRecord(widget.result);
+  if (!result) {
+    return null;
+  }
+  return {
+    visible: true,
+    result: result as ProductionWorkOrderGenerateResult,
+    query: (getRecord(widget.query) ?? {}) as ProductionWorkOrderCandidateQuery,
+    anchorMessageId,
+  };
+}
+
+export function withoutProductionWorkOrderWidgets(widgets: MessageWidget[] | undefined) {
+  return widgets?.filter((widget) => !isWorkOrderGenerationWidget(widget) && !isGeneratedWorkOrdersWidget(widget));
 }
 
 export function generatedDetailsOf(result: ProductionWorkOrderGenerateResult | null) {

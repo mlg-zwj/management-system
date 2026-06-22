@@ -51,7 +51,6 @@ def test_purchase_manager_profile_syncs_buyer_capabilities_with_extra_approval()
 
 def test_aliases_resolve_to_canonical_role_profile() -> None:
     assert role_profile_for_key("buyer").key == "purchase_user"  # type: ignore[union-attr]
-    assert role_profile_for_key("design_approver").key == "design_manager"  # type: ignore[union-attr]
     assert role_profile_for_key("outsource_supervisor").key == "outsource_manager"  # type: ignore[union-attr]
     assert role_state_payload("buyer")["activeRole"]["key"] == "purchase_user"
 

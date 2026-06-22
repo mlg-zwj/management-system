@@ -298,9 +298,6 @@ def test_trace_access_normalizes_erp_role_aliases_for_visibility() -> None:
         "design_user",
     )
     assert ProcurementTraceAccessContext(
-        allowed_role_keys=("entrust_design_approver",)
-    ).role_keys == ("design_manager",)
-    assert ProcurementTraceAccessContext(
         allowed_role_keys=("entrust_purchase_manager",)
     ).role_keys == ("purchase_manager",)
     assert service.can_view(

@@ -162,6 +162,9 @@ ruoyi-fastapi-backend/agent/frontend/test-results/
 ruoyi-fastapi-backend/agent/frontend/playwright-report/
 ruoyi-fastapi-backend/agent/**/*.tsbuildinfo
 
+# Local virtual environment archives must never be committed.
+ruoyi-fastapi-backend/.venv.zip
+
 # Documentation build output
 docs/_build/
 /site/

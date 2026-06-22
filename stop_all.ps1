@@ -118,6 +118,10 @@ function Stop-ProcessesListeningOnPorts {
                 Write-Host "stopping port=$port pid=$processId"
                 Stop-ProcessTree -ProcessId ([int]$processId)
             }
+            elseif ([string]::IsNullOrWhiteSpace($commandLine)) {
+                Write-Warning "stopping port=$port pid=$processId because command line is unavailable on a managed app port"
+                Stop-ProcessTree -ProcessId ([int]$processId)
+            }
             else {
                 Write-Warning "skip port=$port pid=$processId because it does not belong to this repo: $commandLine"
             }
@@ -163,7 +167,15 @@ if ($state -and $null -ne $state.useSharedDevInfra) {
     $useSharedDevInfra = [bool]$state.useSharedDevInfra
 }
 
-if ($useSharedDevInfra) {
+$startDevInfra = $true
+if ($state -and $null -ne $state.startDevInfra) {
+    $startDevInfra = [bool]$state.startDevInfra
+}
+
+if (-not $startDevInfra) {
+    Write-Host 'Docker infrastructure was not started by this checkout; skipping Docker stop.'
+}
+elseif ($useSharedDevInfra) {
     Write-Host 'Shared Docker infrastructure is not stopped by this checkout.'
 }
 elseif (-not $KeepDevInfra -and -not $KeepErpComposeInfra -and (Test-Path $ComposeFile)) {

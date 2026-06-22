@@ -33,6 +33,7 @@ class PurchaseOrder(Base):
     status = Column(SmallInteger, nullable=True, default=0, comment='状态：0-待确认，1-已确认，2-部分入库，3-已完成，4-已取消')
     supplier_confirm_status = Column(SmallInteger, nullable=True, default=0, comment='供应商接单状态：0待接单，1已接单，2已拒绝')
     supplier_confirm_time = Column(DateTime, nullable=True, comment='供应商接单时间')
+    supplier_promised_delivery_date = Column(DateTime, nullable=True, comment='供应商承诺交期')
     supplier_confirm_user_id = Column(BigInteger, nullable=True, comment='供应商接单用户ID')
     supplier_confirm_user_name = Column(String(100), nullable=True, comment='供应商接单用户名称')
     supplier_confirm_remark = Column(String(500), nullable=True, comment='供应商接单备注')

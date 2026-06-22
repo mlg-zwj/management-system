@@ -18,9 +18,11 @@ type SupplierOrderReplyPanelProps = {
   finalPrice: string;
   lineTotal: number;
   onFinalPriceChange: (value: string) => void;
+  onPromisedDeliveryDateChange: (value: string) => void;
   onRemarkChange: (value: string) => void;
   onSubmitReply: (accepted: boolean) => void;
   order: ProcurementOrderAssignment;
+  promisedDeliveryDate: string;
   remark: string;
   requiresPrice: boolean;
   submitting: boolean;
@@ -31,9 +33,11 @@ export function SupplierOrderReplyPanel({
   finalPrice,
   lineTotal,
   onFinalPriceChange,
+  onPromisedDeliveryDateChange,
   onRemarkChange,
   onSubmitReply,
   order,
+  promisedDeliveryDate,
   remark,
   requiresPrice,
   submitting,
@@ -85,6 +89,17 @@ export function SupplierOrderReplyPanel({
           <span>{formatDateTime(deliveryDate) ?? text(deliveryDate, "暂未返回")}</span>
         </div>
       )}
+      <label className="workflow-field-label" htmlFor="supplier-promised-delivery-date">
+        {requiresPrice ? "可交期" : "承诺交期"}
+      </label>
+      <input
+        id="supplier-promised-delivery-date"
+        className="workflow-full-input"
+        disabled={!canReply}
+        type="date"
+        value={promisedDeliveryDate}
+        onChange={(event) => onPromisedDeliveryDateChange(event.target.value)}
+      />
       <input
         className="workflow-full-input"
         placeholder="备注"

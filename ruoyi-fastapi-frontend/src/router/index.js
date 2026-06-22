@@ -386,6 +386,21 @@ export const constantRoutes = [
     ]
   },
   {
+    path: '/supplier/quote',
+    redirect: to => ({ path: '/supplier/quote/index', query: to.query }),
+    component: Layout,
+    hidden: true,
+    permissions: ['supplier:quote:list'],
+    children: [
+      {
+        path: 'index',
+        component: () => import('@/views/supplier/quote/index.vue'),
+        name: 'SupplierQuote',
+        meta: { title: '供应商报价任务', activeMenu: '/supplier/quote' }
+      }
+    ]
+  },
+  {
     path: '/supplier/order',
     redirect: to => ({ path: '/supplier/order/index', query: to.query }),
     component: Layout,
@@ -427,6 +442,21 @@ export const constantRoutes = [
         component: () => import('@/views/supplier/deliveryException/index.vue'),
         name: 'SupplierDeliveryException',
         meta: { title: '供应商发货异常', activeMenu: '/supplier/deliveryException' }
+      }
+    ]
+  },
+  {
+    path: '/supplier/query',
+    redirect: to => ({ path: '/supplier/query/index', query: to.query }),
+    component: Layout,
+    hidden: true,
+    permissions: ['supplier:purchaseOrder:list'],
+    children: [
+      {
+        path: 'index',
+        component: () => import('@/views/supplier/query/index.vue'),
+        name: 'SupplierMoldQuery',
+        meta: { title: '供应商模号查询', activeMenu: '/supplier/query' }
       }
     ]
   },

@@ -91,6 +91,17 @@
         <el-descriptions-item label="物流单号">{{ detailForm.logisticsNo || '-' }}</el-descriptions-item>
         <el-descriptions-item label="送货去向" :span="2">{{ destinationDisplay }}</el-descriptions-item>
       </el-descriptions>
+      <div class="delivery-qr-panel">
+        <div class="delivery-qr-box">
+          <img v-if="qrCodeDataUrl" :src="qrCodeDataUrl" alt="delivery qr code" class="delivery-qr-image" />
+          <el-empty v-else description="二维码生成中" :image-size="72" />
+        </div>
+        <div class="delivery-qr-meta">
+          <div>二维码版本：{{ detailForm.qrVersion || "-" }}</div>
+          <div>二维码地址：{{ detailForm.qrCodeUrl || "-" }}</div>
+          <el-button size="small" icon="Printer" @click="printDeliveryQr">打印二维码</el-button>
+        </div>
+      </div>
       <el-table :data="historyDetailList" border style="margin-top: 16px">
         <el-table-column label="物料" prop="materialName" min-width="160" show-overflow-tooltip />
         <el-table-column label="规格" prop="specification" width="140" show-overflow-tooltip />
@@ -269,6 +280,7 @@
 <script setup name="SupplierDelivery">
 import { computed, getCurrentInstance, onMounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
+import QRCode from "qrcode";
 import { parseTime } from "@/utils/ruoyi";
 import {
   addSupplierDelivery,
@@ -296,6 +308,7 @@ const detailList = ref([]);
 const availableDestinationList = ref([]);
 const availablePlanList = ref([]);
 const detailForm = ref({});
+const qrCodeDataUrl = ref("");
 const historyDetailList = ref([]);
 const historyExceptionList = ref([]);
 const historyModifyRequestList = ref([]);
@@ -538,6 +551,7 @@ function loadAvailablePlans() {
 async function openDetail(row) {
   const response = await getSupplierDelivery(row.id);
   detailForm.value = response.data || {};
+  await refreshQrCode();
   historyDetailList.value = (detailForm.value.detailList || detailForm.value.detail_list || []).map(item => normalizeDeliveryDetail(item));
   historyExceptionList.value = detailForm.value.exceptionList || detailForm.value.exception_list || [];
   const modifyRequestList = detailForm.value.modifyRequestList || detailForm.value.modify_request_list || [];
@@ -545,6 +559,54 @@ async function openDetail(row) {
   historyModifyRequestList.value = (modifyRequestList.length ? modifyRequestList : latestModifyRequest ? [latestModifyRequest] : [])
     .map(item => normalizeModifyRequest(item));
   detailOpen.value = true;
+}
+
+function qrContentFromDetail() {
+  const d = detailForm.value || {};
+  return d.qrCodeUrl ?? d.qr_code_url ?? d.qrToken ?? d.qr_token ?? "";
+}
+
+async function refreshQrCode() {
+  const content = qrContentFromDetail();
+  qrCodeDataUrl.value = "";
+  if (!content) {
+    return;
+  }
+  try {
+    qrCodeDataUrl.value = await QRCode.toDataURL(String(content), {
+      width: 180,
+      margin: 1,
+      errorCorrectionLevel: "M",
+    });
+  } catch {
+    qrCodeDataUrl.value = "";
+  }
+}
+
+function printDeliveryQr() {
+  if (!qrCodeDataUrl.value) {
+    ElMessage.warning("二维码尚未生成");
+    return;
+  }
+  const popup = window.open("", "_blank", "width=420,height=520");
+  if (!popup) {
+    ElMessage.warning("浏览器拦截了打印窗口");
+    return;
+  }
+  const deliveryNo = detailForm.value.deliveryNo || "-";
+  popup.document.write(`
+    <html>
+      <head><title>${deliveryNo}</title></head>
+      <body style="font-family: Arial, sans-serif; text-align: center; padding: 24px;">
+        <h3 style="margin: 0 0 12px;">${deliveryNo}</h3>
+        <img src="${qrCodeDataUrl.value}" style="width: 220px; height: 220px;" />
+        <p style="font-size: 12px; word-break: break-all;">${qrContentFromDetail()}</p>
+      </body>
+    </html>
+  `);
+  popup.document.close();
+  popup.focus();
+  popup.print();
 }
 
 async function openModifyRequest(row) {
@@ -696,9 +758,14 @@ async function submitForm() {
       deliveryQty: toPieceQty(item.deliveryQty),
     })),
   };
-  await addSupplierDelivery(internalCreatePayload);
+  const response = await addSupplierDelivery(internalCreatePayload);
   ElMessage.success("发货成功");
   open.value = false;
+  const createdDelivery = response.data || response.dictContent || {};
+  const createdId = createdDelivery.id || createdDelivery.deliveryId || createdDelivery.delivery_id;
+  if (createdId) {
+    await openDetail({ id: createdId });
+  }
   getList();
 }
 
@@ -762,5 +829,38 @@ watch(selectedDestinationKey, async (newValue, oldValue) => {
 
 .modify-request-block {
   margin-top: 12px;
+}
+
+.delivery-qr-panel {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 16px;
+  padding: 12px;
+  border: 1px solid #dcdfe6;
+}
+
+.delivery-qr-box {
+  width: 180px;
+  min-height: 180px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 180px;
+}
+
+.delivery-qr-image {
+  width: 180px;
+  height: 180px;
+}
+
+.delivery-qr-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: #606266;
+  font-size: 13px;
+  word-break: break-all;
 }
 </style>

@@ -7,8 +7,25 @@ param(
     [int]$CaiGouFrontendPort = 19081,
     [int]$DevPostgresPort = 15432,
     [int]$DevRedisPort = 16379,
-    [string]$DevInfraHost = $(if ($env:ERP_DEV_INFRA_HOST) { $env:ERP_DEV_INFRA_HOST } else { '192.168.3.5' }),
-    [switch]$UseSharedDevInfra = $(if ($env:USE_SHARED_DEV_INFRA -match '^(0|false|no)$') { $false } else { $true }),
+    [string]$ErpDbHost = $(if ($env:ERP_DB_HOST) { $env:ERP_DB_HOST } else { '192.168.3.56' }),
+    [int]$ErpDbPort = $(if ($env:ERP_DB_PORT) { [int]$env:ERP_DB_PORT } else { 5432 }),
+    [string]$ErpDbUsername = $(if ($env:ERP_DB_USERNAME) { $env:ERP_DB_USERNAME } else { 'postgres' }),
+    [string]$ErpDbPassword = $(if ($env:ERP_DB_PASSWORD) { $env:ERP_DB_PASSWORD } else { '123' }),
+    [string]$ErpDbDatabase = $(if ($env:ERP_DB_DATABASE) { $env:ERP_DB_DATABASE } else { 'postgres' }),
+    [string]$AgentDbHost = $(if ($env:AGENT_DB_HOST) { $env:AGENT_DB_HOST } else { '192.168.3.56' }),
+    [int]$AgentDbPort = $(if ($env:AGENT_DB_PORT) { [int]$env:AGENT_DB_PORT } else { 5432 }),
+    [string]$AgentDbUsername = $(if ($env:AGENT_DB_USERNAME) { $env:AGENT_DB_USERNAME } else { 'agent' }),
+    [string]$AgentDbPassword = $(if ($env:AGENT_DB_PASSWORD) { $env:AGENT_DB_PASSWORD } else { 'agent' }),
+    [string]$AgentDbDatabase = $(if ($env:AGENT_DB_DATABASE) { $env:AGENT_DB_DATABASE } else { 'agent' }),
+    [string]$AgentAuthDbUsername = $(if ($env:AGENT_AUTH_DB_USERNAME) { $env:AGENT_AUTH_DB_USERNAME } else { 'agent_auth' }),
+    [string]$AgentAuthDbPassword = $(if ($env:AGENT_AUTH_DB_PASSWORD) { $env:AGENT_AUTH_DB_PASSWORD } else { 'agent_auth' }),
+    [string]$AgentAuthDbDatabase = $(if ($env:AGENT_AUTH_DB_DATABASE) { $env:AGENT_AUTH_DB_DATABASE } else { 'agent_auth' }),
+    [string]$RedisHost = $(if ($env:ERP_REDIS_HOST) { $env:ERP_REDIS_HOST } else { '127.0.0.1' }),
+    [int]$RedisPort = $(if ($env:ERP_REDIS_PORT) { [int]$env:ERP_REDIS_PORT } else { 6379 }),
+    [bool]$StartDevInfra = $(if ($env:START_DEV_INFRA -match '^(1|true|yes)$') { $true } else { $false }),
+    [bool]$RunAgentMigrations = $(if ($env:RUN_AGENT_MIGRATIONS -match '^(1|true|yes)$') { $true } else { $false }),
+    [string]$DevInfraHost = $(if ($env:ERP_DEV_INFRA_HOST) { $env:ERP_DEV_INFRA_HOST } else { '127.0.0.1' }),
+    [switch]$UseSharedDevInfra = $(if ($env:USE_SHARED_DEV_INFRA -match '^(1|true|yes)$') { $true } else { $false }),
     [string]$DevComposeProject = $(if ($env:COMPOSE_PROJECT_NAME) { $env:COMPOSE_PROJECT_NAME } else { 'erpsystem-dev' }),
     [string]$CaiGouComposeProject = $(if ($env:AGENT_COMPOSE_PROJECT) { $env:AGENT_COMPOSE_PROJECT } elseif ($env:CAIGOU_COMPOSE_PROJECT) { $env:CAIGOU_COMPOSE_PROJECT } else { 'agent' }),
     [string]$LanHost = $(if ($env:LAN_HOST) { $env:LAN_HOST } else { '' }),
@@ -296,7 +313,7 @@ function Stop-RepoProcessesListeningOnPort {
 }
 
 function Assert-AppPortAvailableOrManaged {
-    param([string]$Name, [int]$Port)
+    param([string]$Name, [int]$Port, [string]$HealthUrl = '')
     $processIds = @(Get-ListeningProcessIdsByPort -Port $Port)
     if ($processIds.Count -eq 0) {
         return
@@ -352,6 +369,19 @@ function Test-ErpFrontendDevAppHealthy {
     catch {
         return $false
     }
+}
+
+function Wait-ErpFrontendDevAppHealthy {
+    param([int]$Port, [int]$TimeoutSec = 90)
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    do {
+        if (Test-ErpFrontendDevAppHealthy -Port $Port) {
+            Write-Host "ERP frontend Vite dependencies healthy: http://127.0.0.1:$Port"
+            return
+        }
+        Start-Sleep -Seconds 2
+    } while ((Get-Date) -lt $deadline)
+    throw 'ERP frontend HTTP is reachable, but Vite optimized dependencies are still unhealthy.'
 }
 
 function Test-AgentFrontendDevAppHealthy {
@@ -596,6 +626,14 @@ function Invoke-DockerCompose {
 }
 
 function Start-DevInfra {
+    if (-not $StartDevInfra) {
+        Write-Host "Step 1/5 using configured PostgreSQL and Redis without Docker Compose..."
+        Wait-TcpPort -Name 'ERP PostgreSQL' -HostName $ErpDbHost -Port $ErpDbPort -TimeoutSec 60
+        Wait-TcpPort -Name 'Agent PostgreSQL' -HostName $AgentDbHost -Port $AgentDbPort -TimeoutSec 60
+        Wait-TcpPort -Name 'Redis' -HostName $RedisHost -Port $RedisPort -TimeoutSec 60
+        return
+    }
+
     if (-not (Test-Path $ComposeFile)) {
         throw "docker-compose.dev.yml not found: $ComposeFile"
     }
@@ -624,6 +662,10 @@ function Copy-Hashtable {
 }
 
 function Stop-AgentAppContainers {
+    if (-not $StartDevInfra) {
+        return
+    }
+
     if ($UseSharedDevInfra) {
         Write-Host 'Skipping legacy Agent app container stop because shared dev infra mode does not require local Docker.'
         return
@@ -642,6 +684,10 @@ function Stop-AgentAppContainers {
 
 function Invoke-AgentDatabaseMigrations {
     param([string]$Python)
+    if (-not $RunAgentMigrations) {
+        Write-Host 'Agent database migrations skipped; using existing database schema.'
+        return
+    }
     Write-Host 'Agent applying database migrations...'
     Invoke-CommandChecked `
         -Name 'agent-alembic-upgrade' `
@@ -664,7 +710,7 @@ function Start-AgentApp {
     $python = Ensure-AgentPython
     Invoke-AgentDatabaseMigrations -Python $python
 
-    Assert-AppPortAvailableOrManaged -Name 'Agent backend' -Port $CaiGouBackendPort
+    Assert-AppPortAvailableOrManaged -Name 'Agent backend' -Port $CaiGouBackendPort -HealthUrl "$ProcurementAiBaseUrl/health"
     if (-not (Test-PortListening -Port $CaiGouBackendPort)) {
         $agentBackendArgs = @('-m', 'uvicorn', 'backend.app.main:app', '--host', '0.0.0.0', '--port', [string]$CaiGouBackendPort)
         if (-not $NoAgentReload) {
@@ -719,7 +765,7 @@ function Start-AgentApp {
 function Start-ErpBackend {
     Write-Host 'Step 3/5 starting ERP backend with uv-managed .venv...'
     $python = Ensure-ErpPython
-    Assert-AppPortAvailableOrManaged -Name 'ERP backend' -Port $ErpBackendPort
+    Assert-AppPortAvailableOrManaged -Name 'ERP backend' -Port $ErpBackendPort -HealthUrl "http://127.0.0.1:$ErpBackendPort/captchaImage"
     if (-not (Test-PortListening -Port $ErpBackendPort)) {
         Start-HiddenProcess `
             -Name 'erp-backend' `
@@ -728,7 +774,7 @@ function Start-ErpBackend {
             -WorkingDirectory $ErpBackendRoot `
             -Environment $erpEnv
     }
-    Wait-TcpPort -Name 'ERP backend' -HostName '127.0.0.1' -Port $ErpBackendPort -TimeoutSec 90
+    Wait-Http -Name 'ERP backend' -Url "http://127.0.0.1:$ErpBackendPort/captchaImage" -TimeoutSec 90
 }
 
 function Start-ErpFrontend {
@@ -752,9 +798,7 @@ function Start-ErpFrontend {
             -Environment $erpFrontendEnv
     }
     Wait-Http -Name 'ERP frontend' -Url "http://127.0.0.1:$ErpFrontendPort" -TimeoutSec 90
-    if (-not (Test-ErpFrontendDevAppHealthy -Port $ErpFrontendPort)) {
-        throw 'ERP frontend HTTP is reachable, but Vite optimized dependencies are still unhealthy.'
-    }
+    Wait-ErpFrontendDevAppHealthy -Port $ErpFrontendPort -TimeoutSec 90
 }
 
 $ResolvedLanHost = Resolve-LanHost -ConfiguredHost $LanHost
@@ -784,6 +828,17 @@ $state = [pscustomobject]@{
     procurementAiWebLanUrl = $ProcurementAiWebLanUrl
     agentWebBasePath = $AgentWebBasePath
     lanHost = $ResolvedLanHost
+    erpDbHost = $ErpDbHost
+    erpDbPort = $ErpDbPort
+    erpDbDatabase = $ErpDbDatabase
+    agentDbHost = $AgentDbHost
+    agentDbPort = $AgentDbPort
+    agentDbDatabase = $AgentDbDatabase
+    agentAuthDbDatabase = $AgentAuthDbDatabase
+    redisHost = $RedisHost
+    redisPort = $RedisPort
+    startDevInfra = $StartDevInfra
+    runAgentMigrations = $RunAgentMigrations
 }
 $state | ConvertTo-Json | Set-Content -Path (Join-Path $RuntimeDir 'compose_state.json') -Encoding UTF8
 
@@ -800,14 +855,14 @@ $caiGouEnv = @{
     SCHEDULING_BASE_URL = $ErpBackendBaseUrl
     PROCUREMENT_AI_ADMIN_TOKEN = $ProcurementAiAdminToken
     PROCUREMENT_AGENT_CALLBACK_TOKEN = $ProcurementAiAdminToken
-    DATABASE_URL = "postgresql+asyncpg://agent:agent@$DevInfraConnectHost`:$DevPostgresPort/agent"
-    AUTH_DATABASE_URL = "postgresql+asyncpg://agent_auth:agent_auth@$DevInfraConnectHost`:$DevPostgresPort/agent_auth"
-    REDIS_URL = "redis://$DevInfraConnectHost`:$DevRedisPort/0"
-    DB_HOST = $DevInfraConnectHost
-    DB_PORT = [string]$DevPostgresPort
-    DB_USERNAME = 'postgres'
-    DB_PASSWORD = 'postgres'
-    DB_DATABASE = 'erp'
+    DATABASE_URL = "postgresql+asyncpg://$AgentDbUsername`:$AgentDbPassword@$AgentDbHost`:$AgentDbPort/$AgentDbDatabase"
+    AUTH_DATABASE_URL = "postgresql+asyncpg://$AgentAuthDbUsername`:$AgentAuthDbPassword@$AgentDbHost`:$AgentDbPort/$AgentAuthDbDatabase"
+    REDIS_URL = "redis://$RedisHost`:$RedisPort/0"
+    DB_HOST = $ErpDbHost
+    DB_PORT = [string]$ErpDbPort
+    DB_USERNAME = $ErpDbUsername
+    DB_PASSWORD = $ErpDbPassword
+    DB_DATABASE = $ErpDbDatabase
 }
 
 $erpEnv = @{
@@ -815,15 +870,15 @@ $erpEnv = @{
     APP_PORT = [string]$ErpBackendPort
     APP_RELOAD = $(if ($NoErpReload) { 'false' } else { 'true' })
     DB_TYPE = 'postgresql'
-    DB_HOST = $DevInfraConnectHost
-    DB_PORT = [string]$DevPostgresPort
-    DB_USERNAME = 'postgres'
-    DB_PASSWORD = 'postgres'
-    DB_DATABASE = 'erp'
+    DB_HOST = $ErpDbHost
+    DB_PORT = [string]$ErpDbPort
+    DB_USERNAME = $ErpDbUsername
+    DB_PASSWORD = $ErpDbPassword
+    DB_DATABASE = $ErpDbDatabase
     DB_POOL_SIZE = '10'
     DB_MAX_OVERFLOW = '5'
-    REDIS_HOST = $DevInfraConnectHost
-    REDIS_PORT = [string]$DevRedisPort
+    REDIS_HOST = $RedisHost
+    REDIS_PORT = [string]$RedisPort
     REDIS_DATABASE = '2'
     COST_DB_ENABLED = 'false'
     OUTSOURCE_DB_ENABLED = 'false'
@@ -852,14 +907,14 @@ Start-ErpFrontend
 
 Write-Host 'Step 5/5 runtime summary...'
 & (Join-Path $Root 'scripts\check_runtime.ps1') `
-    -Ports $(if ($UseSharedDevInfra) { @($ErpFrontendPort, $ErpBackendPort, $CaiGouBackendPort, $CaiGouFrontendPort) } else { @($ErpFrontendPort, $ErpBackendPort, $CaiGouBackendPort, $CaiGouFrontendPort, $DevPostgresPort, $DevRedisPort) }) `
+    -Ports $(if ($StartDevInfra -and -not $UseSharedDevInfra) { @($ErpFrontendPort, $ErpBackendPort, $CaiGouBackendPort, $CaiGouFrontendPort, $DevPostgresPort, $DevRedisPort) } else { @($ErpFrontendPort, $ErpBackendPort, $CaiGouBackendPort, $CaiGouFrontendPort, $RedisPort) }) `
     -ErpFrontendPort $ErpFrontendPort `
     -ErpBackendPort $ErpBackendPort `
     -AgentBackendPort $CaiGouBackendPort `
     -AgentFrontendPort $CaiGouFrontendPort `
     -ComposeProject $DevComposeProject `
     -ComposeFile $ComposeFile `
-    -SkipCompose:$UseSharedDevInfra
+    -SkipCompose:($UseSharedDevInfra -or -not $StartDevInfra)
 
 Write-Host ''
 Write-Host 'All managed services started.'

@@ -21,15 +21,69 @@
       @confirm-import="handleConfirmImport"
       @cancel="handleCancelCard"
     />
+
+    <el-dialog
+      v-model="approvalPickerOpen"
+      title="选择审批人员"
+      width="620px"
+      append-to-body
+      destroy-on-close
+      class="approval-picker-dialog"
+    >
+      <div v-loading="approvalPickerLoading" class="approval-picker">
+        <div class="approval-picker__summary">
+          <div class="approval-picker__title">{{ pendingConfirmCard?.moldCode || "-" }} 设计审批</div>
+          <div class="approval-picker__meta">
+            {{ designApprovalProcessLabel }} · 请按流程节点选择具体审批人员
+          </div>
+        </div>
+
+        <div v-if="selectableApprovalNodes.length" class="approval-picker__nodes">
+          <div v-for="node in selectableApprovalNodes" :key="launchNodeCode(node)" class="approval-picker__node">
+            <div class="approval-picker__node-head">
+              <div>
+                <div class="approval-picker__node-name">{{ node.nodeName || "审批节点" }}</div>
+                <div class="approval-picker__node-rule">{{ launchNodeRuleText(node) }}</div>
+              </div>
+              <el-tag type="warning" effect="plain">必选</el-tag>
+            </div>
+            <el-select
+              v-model="approvalOverrideForm[launchNodeCode(node)]"
+              multiple
+              filterable
+              collapse-tags
+              collapse-tags-tooltip
+              placeholder="请选择审批人员"
+              style="width: 100%"
+            >
+              <el-option
+                v-for="user in launchNodeCandidateUsers(node)"
+                :key="`${launchNodeCode(node)}-${user.userId ?? user.user_id}`"
+                :label="launchUserLabel(user)"
+                :value="Number(user.userId)"
+              />
+            </el-select>
+          </div>
+        </div>
+        <el-empty v-else description="当前流程不需要发起时选人" />
+      </div>
+      <template #footer>
+        <el-button @click="approvalPickerOpen = false">取消</el-button>
+        <el-button type="primary" :loading="approvalSubmitting" @click="submitApprovalPicker">
+          确认并提交审批
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup name="DesignUpload">
-import { ref } from "vue";
+import { computed, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { ElLoading, ElMessage } from "element-plus";
+import { ElLoading, ElMessage, ElNotification } from "element-plus";
 
 import { confirmDesignUploadImport, parseDesignUpload, uploadMoldRepairDrawing } from "@/api/design/upload";
+import { getProcessLaunchConfig } from "@/api/workflow";
 import UploadDropZone from "./components/UploadDropZone.vue";
 import UploadResultCard from "./components/UploadResultCard.vue";
 import MoldRepairResultCard from "./components/MoldRepairResultCard.vue";
@@ -40,8 +94,25 @@ const allowedSheetTypes = new Set(["steel", "hardware", "mold_repair"]);
 const sheetType = ref(normalizeSheetType(route.query.sheetType));
 const cards = ref([]);
 const moldRepairCards = ref([]);
-const DESIGN_UPLOAD_FILENAME_PATTERN = /^M\d{6}-P/i;
-const DESIGN_UPLOAD_FILENAME_HINT = "需以 M + 6 位数字 + -P 开头，例如 M250238-P5料单.xlsx";
+const approvalPickerOpen = ref(false);
+const approvalPickerLoading = ref(false);
+const approvalSubmitting = ref(false);
+const pendingConfirmCard = ref(null);
+const approvalLaunchConfig = ref(null);
+const approvalOverrideForm = reactive({});
+
+const selectableApprovalNodes = computed(() => {
+  const nodes = approvalLaunchConfig.value?.nodes || [];
+  return nodes.filter((node) => {
+    if (nodeTypeValue(node) !== "approval") return false;
+    return (node.selectionMode || node.selection_mode) === "role_user_select";
+  });
+});
+
+const designApprovalProcessLabel = computed(() => {
+  const type = pendingConfirmCard.value?.designOrderType || "new_model";
+  return type === "new_model" ? "设计新模审批" : "修改模审批";
+});
 
 function normalizeCard(source = {}) {
   return {
@@ -85,6 +156,16 @@ function normalizeMoldRepairCard(source = {}, fileName = "") {
 
 function updateCard(sessionId, patch) {
   cards.value = cards.value.map((item) => (item.sessionId === sessionId ? { ...item, ...patch } : item));
+}
+
+function showOnlyLatestUploadCard(card) {
+  cards.value = [card];
+  moldRepairCards.value = [];
+}
+
+function showOnlyLatestMoldRepairCard(card) {
+  moldRepairCards.value = [card];
+  cards.value = [];
 }
 
 function handleCancelCard(card) {
@@ -148,7 +229,7 @@ async function handleMoldRepairUpload(file) {
   try {
     const response = await uploadMoldRepairDrawing(formData);
     const data = response.data || response;
-    moldRepairCards.value.unshift(normalizeMoldRepairCard(data, file.name));
+    showOnlyLatestMoldRepairCard(normalizeMoldRepairCard(data, file.name));
     ElMessage.success(data.message || `已创建 ${data.totalExceptions ?? 0} 条修模改模异常`);
   } catch (error) {
     ElMessage.error(error?.message || `修模改模处理失败：${file.name}`);
@@ -183,7 +264,7 @@ async function handleFilesSelected(files) {
     formData.append("sheetType", sheetType.value);
     try {
       const response = await parseDesignUpload(formData);
-      cards.value.unshift(normalizeCard(response.data || response));
+      showOnlyLatestUploadCard(normalizeCard(response.data || response));
       ElMessage.success(`已解析文件：${file.name}`);
     } catch (error) {
       ElMessage.error(error?.message || `解析失败：${file.name}`);
@@ -192,6 +273,53 @@ async function handleFilesSelected(files) {
 }
 
 async function handleConfirmImport(card) {
+  const processCode = resolveDesignApprovalProcessCode(card.designOrderType);
+  approvalPickerLoading.value = true;
+  pendingConfirmCard.value = card;
+  try {
+    const response = await getProcessLaunchConfig(processCode);
+    approvalLaunchConfig.value = response.data || response || null;
+    resetApprovalOverrideForm();
+    if (selectableApprovalNodes.value.length) {
+      approvalPickerOpen.value = true;
+      return;
+    }
+  } catch (error) {
+    approvalLaunchConfig.value = null;
+    console.warn("审批模板配置读取失败，按默认审批流程提交", error);
+  } finally {
+    approvalPickerLoading.value = false;
+  }
+  await submitConfirmImport(card, []);
+}
+
+async function submitApprovalPicker() {
+  if (!pendingConfirmCard.value) return;
+  const missingNode = selectableApprovalNodes.value.find((node) => {
+    return isLaunchNodeRequired(node) && !(approvalOverrideForm[launchNodeCode(node)] || []).length;
+  });
+  if (missingNode) {
+    ElMessage.warning(`请选择“${missingNode.nodeName || "审批节点"}”的审批人员`);
+    return;
+  }
+  const approverOverrides = selectableApprovalNodes.value
+    .map((node) => ({
+      nodeCode: launchNodeCode(node),
+      roleIds: launchNodeRoleIds(node),
+      userIds: (approvalOverrideForm[launchNodeCode(node)] || []).map(Number).filter(Boolean),
+    }))
+    .filter((item) => item.userIds.length || item.roleIds.length);
+
+  approvalSubmitting.value = true;
+  try {
+    await submitConfirmImport(pendingConfirmCard.value, approverOverrides);
+    approvalPickerOpen.value = false;
+  } finally {
+    approvalSubmitting.value = false;
+  }
+}
+
+async function submitConfirmImport(card, approverOverrides = []) {
   try {
     const response = await confirmDesignUploadImport({
       sessionId: card.sessionId,
@@ -201,22 +329,186 @@ async function handleConfirmImport(card) {
       designOrderSubType: card.designOrderSubType || "",
       urgencyLevel: card.urgencyLevel || "normal",
       expectedDate: card.expectedDate || "",
+      approverOverrides,
       previewRows: card.previewRows,
     });
     const data = response.data || response;
+    const processName = data.processName ?? data.process_name ?? designApprovalProcessLabel.value;
+    const currentNodeName = data.currentNodeName ?? data.current_node_name ?? "下一审批节点";
+    const submitMessage = data.message || `已提交${processName}`;
     updateCard(card.sessionId, {
       requestNo: data.draftNo ?? data.draft_no ?? data.requestNo ?? data.request_no ?? "",
-      statusText: "已提交设计审批",
+      statusText: `已提交${processName}`,
     });
-    ElMessage.success(data.message || "已提交设计审批");
+    ElMessage.success(submitMessage);
+    ElNotification({
+      title: "有一条设计上传待审批",
+      message: `${processName}已进入“${currentNodeName}”，请审批人到“我的待办”处理。`,
+      type: "success",
+      position: "bottom-right",
+      duration: 6000,
+      customClass: "design-upload-approval-notification",
+    });
   } catch {
     // request interceptor shows the backend business error.
   }
+}
+
+function resolveDesignApprovalProcessCode(designOrderType) {
+  return String(designOrderType || "new_model") === "new_model"
+    ? "design_new_model_approval"
+    : "design_modify_model_approval";
+}
+
+function resetApprovalOverrideForm() {
+  Object.keys(approvalOverrideForm).forEach((key) => delete approvalOverrideForm[key]);
+  selectableApprovalNodes.value.forEach((node) => {
+    approvalOverrideForm[launchNodeCode(node)] = Array.isArray(node.approverUserIds || node.approver_user_ids)
+      ? (node.approverUserIds || node.approver_user_ids).map(Number).filter(Boolean)
+      : [];
+  });
+}
+
+function launchNodeCode(node = {}) {
+  return node.nodeCode || node.node_code || "";
+}
+
+function launchNodeRoleIds(node = {}) {
+  const value = node.roleIds || node.role_ids || [];
+  return Array.isArray(value) ? value.map(Number).filter(Boolean) : [];
+}
+
+function nodeTypeValue(node = {}) {
+  return node.nodeType || node.node_type || "";
+}
+
+function isLaunchNodeRequired(node = {}) {
+  return (node.selectionMode || node.selection_mode) === "role_user_select";
+}
+
+function launchNodeCandidateUsers(node = {}) {
+  const users = Array.isArray(node.candidateUsers || node.candidate_users) ? (node.candidateUsers || node.candidate_users) : [];
+  const seen = new Set();
+  return users.filter((user) => {
+    const id = Number(user.userId ?? user.user_id);
+    if (!id || seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+}
+
+function launchUserLabel(user = {}) {
+  const name = user.nickName || user.nick_name || user.userName || user.user_name || user.userId || user.user_id;
+  const roleName = user.roleName || user.role_name;
+  return roleName ? `${name} / ${roleName}` : String(name || "");
+}
+
+function launchNodeRuleText(node = {}) {
+  const selectionMode = node.selectionMode || node.selection_mode;
+  if (selectionMode === "role_user_select") {
+    return "发起时必须从该角色人员中选择";
+  }
+  return "按流程模板自动处理";
 }
 </script>
 
 <style scoped>
 .design-upload-page {
   padding-bottom: 40px;
+}
+
+.approval-picker {
+  min-height: 180px;
+}
+
+.approval-picker__summary {
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  border: 1px solid #e5eaf3;
+  border-radius: 8px;
+  background: #f8fbff;
+}
+
+.approval-picker__title {
+  color: #17233d;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.approval-picker__meta {
+  margin-top: 4px;
+  color: #6b778c;
+  font-size: 13px;
+}
+
+.approval-picker__nodes {
+  display: grid;
+  gap: 12px;
+}
+
+.approval-picker__node {
+  padding: 14px;
+  border: 1px solid #e5eaf3;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.approval-picker__node-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.approval-picker__node-name {
+  color: #17233d;
+  font-weight: 700;
+}
+
+.approval-picker__node-rule {
+  margin-top: 3px;
+  color: #8b97aa;
+  font-size: 12px;
+}
+
+:global(.design-upload-approval-notification) {
+  width: 380px;
+  padding: 12px 14px;
+  border: 1px solid #d7ecd9;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #f8fff9 0%, #ffffff 100%);
+  box-shadow: 0 10px 28px rgba(23, 35, 61, 0.12);
+}
+
+:global(.design-upload-approval-notification .el-notification__group) {
+  margin-left: 10px;
+  padding-right: 8px;
+}
+
+:global(.design-upload-approval-notification .el-notification__title) {
+  color: #17233d;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 20px;
+}
+
+:global(.design-upload-approval-notification .el-notification__content) {
+  margin-top: 5px;
+  color: #5c6b82;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+:global(.design-upload-approval-notification .el-notification__icon) {
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  font-size: 20px;
+}
+
+:global(.design-upload-approval-notification .el-notification__closeBtn) {
+  top: 12px;
+  right: 12px;
+  color: #8b97aa;
 }
 </style>

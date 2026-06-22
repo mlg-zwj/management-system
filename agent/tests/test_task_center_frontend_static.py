@@ -232,13 +232,11 @@ def test_procurement_trace_access_normalizes_erp_role_aliases() -> None:
 
     for marker in (
         "DESIGN_USER_ROLE_ALIASES",
-        "DESIGN_MANAGER_ROLE_ALIASES",
         "PURCHASE_USER_ROLE_ALIASES",
         "PURCHASE_MANAGER_ROLE_ALIASES",
         "SUPPLIER_ROLE_ALIASES",
         "WAREHOUSE_ROLE_ALIASES",
         '"entrust_designer"',
-        '"entrust_design_approver"',
         '"entrust_purchaser"',
         '"procurement_manager"',
         '"supplier_user"',

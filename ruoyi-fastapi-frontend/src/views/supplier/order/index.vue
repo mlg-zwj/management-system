@@ -37,6 +37,9 @@
           <el-tag v-else type="warning">待接单</el-tag>
         </template>
       </el-table-column>
+      <el-table-column label="承诺交期" align="center" prop="supplierPromisedDeliveryDate" width="120">
+        <template #default="scope">{{ parseTime(scope.row.supplierPromisedDeliveryDate, "{y}-{m}-{d}") || "-" }}</template>
+      </el-table-column>
       <el-table-column label="撤单确认" align="center" width="160">
         <template #default="scope">
           <el-tooltip v-if="scope.row.hasPendingCancelConfirm" :content="scope.row.pendingProcessRequestReason || '采购发起撤单确认'" placement="top">
@@ -55,8 +58,6 @@
             <el-button link type="success" @click="handleProcessConfirm(scope.row, 'not_processed')">未加工，可撤单</el-button>
             <el-button link type="danger" @click="handleProcessConfirm(scope.row, 'processed')">已加工，不可撤</el-button>
           </template>
-          <el-button v-if="scope.row.supplierConfirmStatus === 0" link type="success" @click="handleAccept(scope.row)">确认接单</el-button>
-          <el-button v-if="scope.row.supplierConfirmStatus === 0" link type="danger" @click="handleReject(scope.row)">拒绝</el-button>
           <el-button v-if="Number(scope.row.supplierConfirmStatus ?? scope.row.supplier_confirm_status ?? 0) === 0" link type="success" @click="handleAccept(scope.row)">确认接单</el-button>
           <el-button v-if="Number(scope.row.supplierConfirmStatus ?? scope.row.supplier_confirm_status ?? 0) === 0" link type="danger" @click="handleReject(scope.row)">拒绝</el-button>
         </template>
@@ -76,6 +77,7 @@
         <el-descriptions-item label="订单号">{{ detailForm.orderNo }}</el-descriptions-item>
         <el-descriptions-item label="供应商">{{ detailForm.partnerName }}</el-descriptions-item>
         <el-descriptions-item label="预计到货">{{ parseTime(detailForm.expectedDate, "{y}-{m}-{d}") }}</el-descriptions-item>
+        <el-descriptions-item label="承诺交期">{{ parseTime(detailForm.supplierPromisedDeliveryDate, "{y}-{m}-{d}") || "-" }}</el-descriptions-item>
       </el-descriptions>
       <div class="order-detail-actions">
         <el-button
@@ -87,6 +89,7 @@
           发货所选明细
         </el-button>
       </div>
+      <el-button v-if="isAcceptedOrder(detailForm)" type="warning" @click="openExceptionDialog">提交异常/延期</el-button>
       <el-table
         ref="detailTableRef"
         :data="detailList"
@@ -209,6 +212,31 @@
         <el-button @click="progressOpen = false">取消</el-button>
       </template>
     </el-dialog>
+    <el-dialog title="确认接单" v-model="acceptOpen" width="520px" append-to-body>
+      <el-form ref="acceptRef" :model="acceptForm" :rules="acceptRules" label-width="120px">
+        <el-form-item label="采购订单">
+          <el-input :model-value="acceptOrder.orderNo" disabled />
+        </el-form-item>
+        <el-form-item label="要求交期">
+          <el-input :model-value="parseTime(acceptOrder.expectedDate, '{y}-{m}-{d}') || '-'" disabled />
+        </el-form-item>
+        <el-form-item label="承诺交期" prop="promisedDeliveryDate">
+          <el-date-picker
+            v-model="acceptForm.promisedDeliveryDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="acceptForm.remark" type="textarea" :rows="2" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button type="primary" :loading="acceptLoading" @click="submitAccept">确定接单</el-button>
+        <el-button @click="acceptOpen = false">取消</el-button>
+      </template>
+    </el-dialog>
     <ProcurementConversationDialog
       v-model="conversationOpen"
       mode="supplier"
@@ -250,9 +278,14 @@ const detailOpen = ref(false);
 const progressOpen = ref(false);
 const shipmentOpen = ref(false);
 const shipmentLoading = ref(false);
+const acceptOpen = ref(false);
+const acceptLoading = ref(false);
 const detailTableRef = ref(null);
+const acceptRef = ref(null);
 const detailForm = ref({});
 const progressForm = ref({});
+const acceptOrder = ref({});
+const acceptForm = ref({ promisedDeliveryDate: "", remark: "" });
 const shipmentForm = ref(createShipmentForm());
 const currentDetailId = ref(undefined);
 const selectedDetailRows = ref([]);
@@ -263,6 +296,9 @@ const conversationOpen = ref(false);
 const conversationResolvePayload = ref(null);
 const conversationListParams = ref({});
 const queryParams = ref({ pageNum: 1, pageSize: 10, orderNo: undefined, supplierConfirmStatus: undefined });
+const acceptRules = {
+  promisedDeliveryDate: [{ required: true, message: "请选择供应商承诺交期", trigger: "change" }],
+};
 
 const shipmentDestinationOptions = computed(() =>
   shipmentDestinationList.value.map(item => ({
@@ -480,10 +516,27 @@ function openOrderConversation(row = {}) {
 }
 
 async function handleAccept(row) {
-  await ElMessageBox.confirm(`确认接单 "${row.orderNo}" 吗？`, "提示", { type: "warning" });
-  await acceptSupplierPurchaseOrder(row.id, { remark: "" });
-  ElMessage.success("接单成功");
-  getList();
+  acceptOrder.value = row;
+  acceptForm.value = {
+    promisedDeliveryDate: row.expectedDate ? parseTime(row.expectedDate, "{y}-{m}-{d}") : "",
+    remark: "",
+  };
+  acceptOpen.value = true;
+  await nextTick();
+  acceptRef.value?.clearValidate?.();
+}
+
+async function submitAccept() {
+  await acceptRef.value?.validate?.();
+  acceptLoading.value = true;
+  try {
+    await acceptSupplierPurchaseOrder(acceptOrder.value.id, acceptForm.value);
+    ElMessage.success("接单成功");
+    acceptOpen.value = false;
+    await getList();
+  } finally {
+    acceptLoading.value = false;
+  }
 }
 
 async function handleReject(row) {

@@ -193,6 +193,8 @@ def supplier_reply_erp_payload(order: dict[str, Any], reply: dict[str, Any]) -> 
             "purchaseOrderId": erp_order_id,
             "replyType": reply_type,
             "accepted": accepted,
+            "promisedDeliveryDate": reply.get("promisedDeliveryDate") or reply.get("deliveryDate"),
+            "deliveryDate": reply.get("deliveryDate") or reply.get("promisedDeliveryDate"),
             "finalConfirmedPrice": reply.get("finalConfirmedPrice"),
             "linePrices": reply.get("linePrices"),
             "remark": reply.get("remark"),

@@ -116,6 +116,10 @@ class PurchaseSupplierDeliveryModel(BaseModel):
     logistics_no: str | None = Field(default=None, description='Logistics no')
     delivery_time: datetime | None = Field(default=None, description='Delivery time')
     expected_arrival_time: datetime | None = Field(default=None, description='Expected arrival time')
+    qr_token: str | None = Field(default=None, description='Delivery QR token')
+    qr_version: int | None = Field(default=None, description='Delivery QR version')
+    qr_code_url: str | None = Field(default=None, description='Delivery QR scan URL')
+    qr_generated_at: datetime | None = Field(default=None, description='Delivery QR generated at')
     receive_mode: str | None = Field(default=None, description='Receive mode snapshot')
     receive_site_id: int | None = Field(default=None, description='Receive site ID snapshot')
     receive_site_name: str | None = Field(default=None, description='Receive site name snapshot')
@@ -187,6 +191,14 @@ class PurchaseSupplierDeliveryProcessModel(BaseModel):
     inbound_date: datetime | None = Field(default=None, description='Inbound date')
     remark: str | None = Field(default=None, description='Remark')
     detail_list: list[PurchaseSupplierDeliveryProcessDetailModel] = Field(default_factory=list, description='Process details')
+
+
+class PurchaseSupplierDeliveryQrResolveModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, from_attributes=True, populate_by_name=True)
+
+    delivery: PurchaseSupplierDeliveryModel | None = Field(default=None, description='Resolved delivery')
+    valid: bool = Field(default=False, description='Whether QR points to the current valid delivery version')
+    reason: str | None = Field(default=None, description='Invalid reason')
 
 
 class PurchaseSupplierDeliveryUpdateDetailModel(BaseModel):
@@ -269,6 +281,26 @@ class PurchaseSupplierDeliveryExceptionActionModel(BaseModel):
     process_remark: str | None = Field(default=None, description='Process remark')
 
 
+class SupplierExceptionSubmitModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    order_id: int = Field(description='Purchase order ID')
+    order_detail_id: int | None = Field(default=None, description='Purchase order detail ID')
+    exception_type: str = Field(default='delay', description='Exception type')
+    reason: str = Field(description='Exception reason')
+    affected_qty: float | None = Field(default=None, description='Affected quantity')
+    requested_delivery_date: datetime | None = Field(default=None, description='Requested delivery date')
+    remark: str | None = Field(default=None, description='Remark')
+    attachments: list[dict] = Field(default_factory=list, description='Attachments')
+
+
+class SupplierMoldQueryModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    mold_no: str = Field(description='Mold no')
+    page_size: int = Field(default=50, description='Page size')
+
+
 class PurchaseSupplierDeliveryQueryModel(PurchaseSupplierDeliveryModel):
     begin_time: str | None = Field(default=None, description='Begin time')
     end_time: str | None = Field(default=None, description='End time')
@@ -284,7 +316,30 @@ class PurchaseSupplierDeliveryPageQueryModel(PurchaseSupplierDeliveryQueryModel)
 class SupplierOrderConfirmModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
+    promised_delivery_date: datetime | None = Field(default=None, description='Supplier promised delivery date')
     remark: str | None = Field(default=None, description='Remark')
+
+
+class SupplierQuoteTaskQueryModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    mold_no: str | None = Field(default=None, description='Mold no')
+    status: str | None = Field(default=None, description='Quote task status')
+    begin_time: str | None = Field(default=None, description='Begin deadline time')
+    end_time: str | None = Field(default=None, description='End deadline time')
+    page_num: int = Field(default=1, description='Page number')
+    page_size: int = Field(default=10, description='Page size')
+
+
+class SupplierQuoteSubmitModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    unit_price: float | None = Field(default=None, description='Unit price')
+    total_price: float | None = Field(default=None, description='Total price')
+    line_prices: list[dict] = Field(default_factory=list, description='Line prices')
+    delivery_date: datetime = Field(description='Supplier available delivery date')
+    remark: str | None = Field(default=None, description='Remark')
+    attachments: list[dict] = Field(default_factory=list, description='Attachments')
 
 
 class SupplierOrderProgressModel(BaseModel):

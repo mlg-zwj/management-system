@@ -54,6 +54,14 @@ from module_admin.service.workflow_service import WorkflowService
 
 
 class DesignOrderService:
+    LEGACY_DESIGN_APPROVAL_PROCESS_CODE = "design_order_approval"
+    DESIGN_NEW_MODEL_PROCESS_CODE = "design_new_model_approval"
+    DESIGN_MODIFY_MODEL_PROCESS_CODE = "design_modify_model_approval"
+    DESIGN_TEMPLATE_PROCESS_CODES = {
+        DESIGN_NEW_MODEL_PROCESS_CODE,
+        DESIGN_MODIFY_MODEL_PROCESS_CODE,
+    }
+
     CATEGORY_LABELS = {
         "steel": "钢料",
         "hardware": "五金",
@@ -462,6 +470,15 @@ class DesignOrderService:
         if int(row.get("purchase_order_count") or 0) > 0:
             return False
         return True
+
+    @classmethod
+    def _resolve_design_approval_process_code(cls, design_order_type: str | None) -> str:
+        normalized = str(design_order_type or "").strip()
+        if not normalized:
+            return cls.LEGACY_DESIGN_APPROVAL_PROCESS_CODE
+        if normalized == "new_model":
+            return cls.DESIGN_NEW_MODEL_PROCESS_CODE
+        return cls.DESIGN_MODIFY_MODEL_PROCESS_CODE
 
     @classmethod
     def _can_design_approve_for_user(
@@ -1946,10 +1963,11 @@ class DesignOrderService:
                 request.updated_by = user_id
                 request.updated_at = datetime.now()
             return instance
+        process_code = cls._resolve_design_approval_process_code(getattr(request, "design_order_type", None))
         instance = await WorkflowService.start_process_services(
             db,
             StartProcessModel(
-                process_code="design_order_approval",
+                process_code=process_code,
                 business_type="design_order",
                 business_id=request_id,
                 business_no=getattr(request, "request_no", None),
@@ -1971,37 +1989,80 @@ class DesignOrderService:
         user_id: int,
         user_name: str,
         comment: str | None = None,
+        process_code: str | None = None,
     ) -> None:
         request = await db.get(PurchaseRequest, int(request_id))
         if not request or getattr(request, "source_system", None) != "design_upload":
             raise ValueError("设计订单不存在")
-        if not cls._can_design_approve(
-            {
-                "status": getattr(request, "status", None),
-                "approval_status": getattr(request, "approval_status", None),
-                "purchase_order_count": 0,
-            }
-        ):
-            raise ValueError("当前设计订单不能重复转采购审批")
+        approval_status = str(getattr(request, "approval_status", None) or "").strip()
+        if approval_status == "approved" and int(getattr(request, "status", 0) or 0) >= 1:
+            return
+
+        cls._mark_design_template_workflow_approved(request, user_id, user_name, comment)
+
+    @classmethod
+    async def on_design_manager_node_approved(
+        cls,
+        db: AsyncSession,
+        request_id: int,
+        user_id: int,
+        user_name: str,
+        comment: str | None = None,
+    ) -> None:
+        request = await db.get(PurchaseRequest, int(request_id))
+        if not request or getattr(request, "source_system", None) != "design_upload":
+            raise ValueError("设计订单不存在")
+        approval_status = str(getattr(request, "approval_status", None) or "").strip()
+        if approval_status in {"approved", "design_approved", "converted"} or int(getattr(request, "status", 0) or 0) >= 1:
+            return
 
         now = datetime.now()
-        instance = await WorkflowService.start_process_services(
-            db,
-            StartProcessModel(
-                process_code="purchase_request_approval",
-                business_type="purchase_request",
-                business_id=int(request_id),
-                business_no=getattr(request, "request_no", None),
-                title=getattr(request, "title", None) or f"采购申请审批-{getattr(request, 'request_no', request_id)}",
-            ),
-            user_id,
-            user_name,
-        )
         request.approval_status = "pending"
         request.approval_comment = comment
-        request.workflow_instance_id = instance.id
+        request.last_approval_time = now
         request.current_stage_code = "approval_confirm"
-        request.stage_snapshot = UnifiedProcurementFlowService._build_snapshot({"upload_import"}, "approval_confirm")
+        request.stage_snapshot = UnifiedProcurementFlowService._build_snapshot(
+            {"upload_import"},
+            "approval_confirm",
+        )
+        request.updated_by = user_id
+        request.updated_at = now
+
+    @classmethod
+    def _mark_design_template_workflow_approved(
+        cls,
+        request: PurchaseRequest,
+        user_id: int,
+        user_name: str,
+        comment: str | None = None,
+    ) -> None:
+        now = datetime.now()
+        flow_fields = UnifiedProcurementFlowService.build_request_flow_fields(
+            request_status=1,
+            approval_status="approved",
+            split_group_count=0,
+            supplier_decision_done=False,
+            purchase_order_count=0,
+            accepted_order_count=0,
+            delivery_count=0,
+            arrival_count=0,
+            inbound_count=0,
+            abnormal_flag=False,
+            abnormal_reason=None,
+            abnormal_note=None,
+        )
+        request.status = 1
+        request.approval_status = "approved"
+        request.approval_comment = comment
+        request.approval_id = user_id
+        request.approval_name = user_name
+        request.approval_time = now
+        request.last_approval_time = now
+        request.current_stage_code = flow_fields["current_stage_code"]
+        request.stage_snapshot = flow_fields["stage_snapshot"]
+        request.abnormal_flag = flow_fields["abnormal_flag"]
+        request.abnormal_reason = flow_fields["abnormal_reason"]
+        request.abnormal_note = flow_fields["abnormal_note"]
         request.updated_by = user_id
         request.updated_at = now
 

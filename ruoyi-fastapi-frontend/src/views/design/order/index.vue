@@ -283,14 +283,16 @@
 
           <div class="detail-footer">
             <span>创建：{{ formatFullTime(detailData.createdAt) }}</span>
-            <el-button
-              v-if="canShowDesignApproveButton"
-              type="primary"
-              :loading="approvingDesign"
-              @click="approveCurrentDesignOrder"
-            >
-              审批通过
-            </el-button>
+            <div class="detail-footer__actions">
+              <el-button
+                v-if="detailData.canDesignApprove"
+                type="primary"
+                :loading="approving"
+                @click="handleApproveDesignOrder"
+              >
+                审批通过
+              </el-button>
+            </div>
           </div>
         </template>
       </div>
@@ -318,7 +320,6 @@ import {
 
 const loading = ref(false);
 const detailLoading = ref(false);
-const approvingDesign = ref(false);
 const detailOpen = ref(false);
 const total = ref(0);
 const orderList = ref([]);
@@ -327,6 +328,7 @@ const userStore = useUserStore();
 const editingItemId = ref(null);
 const savingItemId = ref(null);
 const deletingRequestId = ref(null);
+const approving = ref(false);
 const currentDetailRequestId = ref(null);
 const editDraft = reactive({
   materialMark: "",
@@ -344,16 +346,8 @@ const canOperateDesignOrder = computed(() => {
   return isDesignManagerUser() || checkPermi(["design:order:approve", "design:order:edit"]);
 });
 
-const canShowDesignApproveButton = computed(() => {
-  if (!detailData.value?.canDesignApprove) return false;
-  return canOperateDesignOrder.value;
-});
-
 function isDesignManagerUser() {
-  if (checkRole(["design_manager", "design_supervisor", "design_director", "entrust_design_manager"])) {
-    return true;
-  }
-  return String(userStore.nickName || "").includes("设计主管");
+  return checkRole(["design_manager"]);
 }
 
 function normalizeOrder(source = {}) {
@@ -633,6 +627,31 @@ async function handleDelete(row = {}) {
   }
 }
 
+async function handleApproveDesignOrder() {
+  const requestId = detailData.value?.requestId || currentDetailRequestId.value;
+  if (!requestId || approving.value) return;
+  try {
+    await ElMessageBox.confirm(
+      "确认通过当前设计审批？通过后将进入后续采购审批流程。",
+      "设计审批",
+      {
+        type: "warning",
+        confirmButtonText: "审批通过",
+        cancelButtonText: "取消",
+      }
+    );
+    approving.value = true;
+    await approveDesignOrder(requestId);
+    ElMessage.success("设计审批已通过");
+    await Promise.all([refreshCurrentDetail(), getList()]);
+  } catch (error) {
+    if (error === "cancel" || error === "close") return;
+    ElMessage.error(error?.message || "审批失败");
+  } finally {
+    approving.value = false;
+  }
+}
+
 async function saveRowEdit(row = {}) {
   const materialMark = String(editDraft.materialMark || "").trim();
   const specification = String(editDraft.specification || "").trim();
@@ -767,26 +786,6 @@ async function releaseIdleDecision(row = {}) {
   } catch (error) {
     if (error === "cancel" || error === "close") return;
     ElMessage.error(error?.message || "释放闲置料失败");
-  }
-}
-
-async function approveCurrentDesignOrder() {
-  if (!detailData.value?.requestId || approvingDesign.value) return;
-  try {
-    await ElMessageBox.confirm("确认审批通过？通过后会自动进入采购审批。", "设计审批", {
-      type: "warning",
-      confirmButtonText: "审批通过",
-      cancelButtonText: "取消"
-    });
-    approvingDesign.value = true;
-    await approveDesignOrder(detailData.value.requestId);
-    ElMessage.success("设计审批已通过");
-    await Promise.all([refreshCurrentDetail(), getList()]);
-  } catch (error) {
-    if (error === "cancel" || error === "close") return;
-    ElMessage.error(error?.message || "设计审批失败");
-  } finally {
-    approvingDesign.value = false;
   }
 }
 
@@ -1124,6 +1123,13 @@ onMounted(() => {
   color: #909399;
   font-size: 13px;
   flex-wrap: wrap;
+}
+
+.detail-footer__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-left: auto;
 }
 
 @media (max-width: 768px) {

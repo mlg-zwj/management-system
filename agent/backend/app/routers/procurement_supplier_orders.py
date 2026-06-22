@@ -39,6 +39,8 @@ router = APIRouter(prefix="/api/procurement", tags=["procurement-supplier-orders
 
 class SupplierReplyBody(BaseModel):
     accepted: bool
+    promisedDeliveryDate: str | None = None
+    deliveryDate: str | None = None
     finalConfirmedPrice: float | None = None
     linePrices: list[dict[str, Any]] = Field(default_factory=list)
     remark: str | None = None

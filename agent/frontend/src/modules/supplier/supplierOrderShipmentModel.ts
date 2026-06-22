@@ -88,6 +88,32 @@ export function shipmentRecordNo(record: Record<string, unknown>) {
   );
 }
 
+export function shipmentRecordQr(record: Record<string, unknown>) {
+  const erpResult = isRecord(record.erpResult) ? record.erpResult : {};
+  const delivery = isRecord(erpResult.delivery) ? erpResult.delivery : {};
+  const data = isRecord(erpResult.data) ? erpResult.data : {};
+  return {
+    url: text(
+      erpResult.qrCodeUrl ??
+        erpResult.qr_code_url ??
+        delivery.qrCodeUrl ??
+        delivery.qr_code_url ??
+        data.qrCodeUrl ??
+        data.qr_code_url,
+      "",
+    ),
+    version: text(
+      erpResult.qrVersion ??
+        erpResult.qr_version ??
+        delivery.qrVersion ??
+        delivery.qr_version ??
+        data.qrVersion ??
+        data.qr_version,
+      "",
+    ),
+  };
+}
+
 export function shipmentRecordQuantity(record: Record<string, unknown>) {
   const quantity = shipmentRecordDetails(record).reduce(
     (sum, item) => sum + (numberValue(item.deliveryQty) ?? 0),

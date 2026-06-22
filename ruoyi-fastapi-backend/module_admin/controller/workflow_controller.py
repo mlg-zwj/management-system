@@ -9,7 +9,8 @@ from common.router import APIRouterPro
 from module_admin.entity.vo.workflow_vo import (
     ProcessDefinitionModel, ProcessDefinitionPageQueryModel,
     NodeDefinitionModel, ProcessInstancePageQueryModel,
-    TodoTaskPageQueryModel, StartProcessModel, ApproveModel, DeleteProcessDefinitionModel
+    TodoTaskPageQueryModel, StartProcessModel, ApproveModel, DeleteProcessDefinitionModel,
+    CcTaskPageQueryModel
 )
 from module_admin.service.workflow_service import WorkflowService
 from module_admin.service.login_service import LoginService
@@ -42,6 +43,15 @@ def _split_workbench_reminder_item_keys(value: str | None) -> list[str]:
     return [item.strip() for item in str(value or '').split(',') if item.strip()]
 
 
+def _current_user_display_name(current_user: CurrentUserModel) -> str:
+    user = current_user.user
+    return (
+        getattr(user, 'nick_name', None)
+        or getattr(user, 'user_name', None)
+        or str(getattr(user, 'user_id', '') or '')
+    )
+
+
 @workflow_controller.get('/process/list', response_model=ResponseBaseModel)
 async def list_process_definition(
     query: ProcessDefinitionPageQueryModel = Depends(),
@@ -57,6 +67,14 @@ async def get_process_definition(process_id: int, db: AsyncSession = Depends(get
     if not result:
         return ResponseUtil.error(msg='流程定义不存在')
     return ResponseUtil.success(data=result)
+
+
+@workflow_controller.get('/process/{process_code}/launchConfig', response_model=ResponseBaseModel)
+async def get_process_launch_config(process_code: str, db: AsyncSession = Depends(get_db)):
+    result = await WorkflowService.get_launch_config_services(db, process_code)
+    if not result:
+        return ResponseUtil.error(msg='流程定义不存在')
+    return ResponseUtil.success(data=result.model_dump(by_alias=True))
 
 
 @workflow_controller.post('/process', response_model=ResponseBaseModel)
@@ -116,10 +134,36 @@ async def start_process(
         await WorkflowService.start_process_services(
             db, start_data,
             current_user.user.user_id,
-            current_user.user.user_name
+            _current_user_display_name(current_user)
         )
         await db.commit()
         return ResponseUtil.success(msg='提交审批成功')
+    except ValueError as e:
+        await db.rollback()
+        return ResponseUtil.error(msg=str(e))
+
+
+@workflow_controller.post('/instances/start', response_model=ResponseBaseModel)
+async def start_process_instance(
+    start_data: StartProcessModel,
+    db: AsyncSession = Depends(get_db),
+    current_user: CurrentUserModel = Depends(LoginService.get_current_user)
+):
+    try:
+        instance = await WorkflowService.start_process_services(
+            db, start_data,
+            current_user.user.user_id,
+            _current_user_display_name(current_user)
+        )
+        await db.commit()
+        return ResponseUtil.success(data={
+            'instanceId': instance.id,
+            'status': instance.status,
+            'currentNode': {
+                'nodeId': instance.current_node_id,
+                'nodeName': instance.current_node_name,
+            },
+        }, msg='提交审批成功')
     except ValueError as e:
         await db.rollback()
         return ResponseUtil.error(msg=str(e))
@@ -135,10 +179,61 @@ async def approve(
         await WorkflowService.approve_services(
             db, approve_data,
             current_user.user.user_id,
-            current_user.user.user_name
+            _current_user_display_name(current_user),
+            current_user.user.admin
         )
         await db.commit()
         return ResponseUtil.success(msg='处理成功')
+    except ValueError as e:
+        await db.rollback()
+        return ResponseUtil.error(msg=str(e))
+
+
+@workflow_controller.post('/tasks/{task_id}/approve', response_model=ResponseBaseModel)
+async def approve_task(
+    task_id: int,
+    approve_data: ApproveModel | None = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: CurrentUserModel = Depends(LoginService.get_current_user)
+):
+    try:
+        payload = approve_data or ApproveModel(taskId=task_id, action='approve')
+        payload.task_id = task_id
+        payload.action = 'approve'
+        await WorkflowService.approve_services(
+            db,
+            payload,
+            current_user.user.user_id,
+            _current_user_display_name(current_user),
+            current_user.user.admin
+        )
+        await db.commit()
+        return ResponseUtil.success(msg='审批通过')
+    except ValueError as e:
+        await db.rollback()
+        return ResponseUtil.error(msg=str(e))
+
+
+@workflow_controller.post('/tasks/{task_id}/reject', response_model=ResponseBaseModel)
+async def reject_task(
+    task_id: int,
+    approve_data: ApproveModel | None = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: CurrentUserModel = Depends(LoginService.get_current_user)
+):
+    try:
+        payload = approve_data or ApproveModel(taskId=task_id, action='reject')
+        payload.task_id = task_id
+        payload.action = 'reject'
+        await WorkflowService.approve_services(
+            db,
+            payload,
+            current_user.user.user_id,
+            _current_user_display_name(current_user),
+            current_user.user.admin
+        )
+        await db.commit()
+        return ResponseUtil.success(msg='审批驳回')
     except ValueError as e:
         await db.rollback()
         return ResponseUtil.error(msg=str(e))
@@ -168,7 +263,7 @@ async def get_my_todo_list(
     current_user: CurrentUserModel = Depends(LoginService.get_current_user)
 ):
     result = await WorkflowService.get_my_todo_list_services(
-        db, query, current_user.user.user_id
+        db, query, current_user.user.user_id, current_user.user.admin
     )
     return ResponseUtil.success(model_content=result)
 
@@ -226,6 +321,18 @@ async def get_my_application_list(
     return ResponseUtil.success(model_content=result)
 
 
+@workflow_controller.get('/myCc', response_model=ResponseBaseModel)
+async def get_my_cc_list(
+    query: CcTaskPageQueryModel = Depends(),
+    db: AsyncSession = Depends(get_db),
+    current_user: CurrentUserModel = Depends(LoginService.get_current_user)
+):
+    result = await WorkflowService.get_my_cc_list_services(
+        db, query, current_user.user.user_id
+    )
+    return ResponseUtil.success(model_content=result)
+
+
 @workflow_controller.get('/records/{instance_id}', response_model=ResponseBaseModel)
 async def get_approval_records(instance_id: int, db: AsyncSession = Depends(get_db)):
     records = await WorkflowService.get_approval_records_services(db, instance_id)
@@ -237,4 +344,30 @@ async def get_process_instance_detail(instance_id: int, db: AsyncSession = Depen
     result = await WorkflowService.get_process_instance_detail_services(db, instance_id)
     if not result:
         return ResponseUtil.error(msg='审批实例不存在')
+    return ResponseUtil.success(data=result)
+
+
+@workflow_controller.get('/instances/{instance_id}/progress', response_model=ResponseBaseModel)
+async def get_process_instance_progress(instance_id: int, db: AsyncSession = Depends(get_db)):
+    result = await WorkflowService.get_process_progress_services(db, instance_id)
+    if not result:
+        return ResponseUtil.error(msg='审批实例不存在')
+    return ResponseUtil.success(data=result)
+
+
+@workflow_controller.get('/business/{business_type}/{business_id}/progress', response_model=ResponseBaseModel)
+async def get_business_process_progress(
+    business_type: str,
+    business_id: int,
+    db: AsyncSession = Depends(get_db),
+):
+    result = await WorkflowService.get_business_progress_services(db, business_type, business_id)
+    if not result:
+        return ResponseUtil.error(msg='审批实例不存在')
+    return ResponseUtil.success(data=result)
+
+
+@workflow_controller.get('/roles/{role_id}/users', response_model=ResponseBaseModel)
+async def get_role_users(role_id: int, db: AsyncSession = Depends(get_db)):
+    result = await WorkflowService.get_role_users_services(db, role_id)
     return ResponseUtil.success(data=result)
