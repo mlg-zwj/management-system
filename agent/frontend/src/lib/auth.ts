@@ -76,12 +76,6 @@ function safeRemoveStorage(storage: Storage | undefined, key: string) {
   }
 }
 
-function clearStoredErpToken() {
-  runtimeErpToken = "";
-  safeRemoveStorage(safeBrowserStorage("sessionStorage"), ERP_TOKEN_KEY);
-  safeRemoveStorage(safeBrowserStorage("localStorage"), ERP_TOKEN_KEY);
-}
-
 export function readEmbeddedHost() {
   if (typeof window === "undefined") {
     return "";
@@ -92,9 +86,6 @@ export function readEmbeddedHost() {
   const handoffFromUrl = readErpHandoffFromParams(params);
   if (embeddedHost === ERP_EMBEDDED_HOST || tokenFromUrl || handoffFromUrl) {
     markErpEmbedded();
-    if (handoffFromUrl && !tokenFromUrl) {
-      clearStoredErpToken();
-    }
     persistErpToken(tokenFromUrl);
     persistErpHandoff(handoffFromUrl);
     return ERP_EMBEDDED_HOST;
@@ -157,10 +148,6 @@ export function readErpToken() {
   if (tokenFromUrl) {
     persistErpToken(tokenFromUrl);
     return tokenFromUrl;
-  }
-  if (readErpHandoffFromParams(params)) {
-    clearStoredErpToken();
-    return "";
   }
   return stripBearerScheme(
     safeGetStorage(safeBrowserStorage("sessionStorage"), ERP_TOKEN_KEY) ||
