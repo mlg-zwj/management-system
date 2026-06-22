@@ -6,6 +6,29 @@ from module_admin.entity.do.workflow_do import NodeDefinition, ProcessDefinition
 
 class WorkflowSeedService:
     @classmethod
+    async def _get_seed_process_definition(cls, db: AsyncSession, process_code: str) -> ProcessDefinition | None:
+        result = await db.execute(
+            select(ProcessDefinition).where(ProcessDefinition.process_code == process_code).limit(1)
+        )
+        return result.scalar_one_or_none()
+
+    @staticmethod
+    def _activate_seed_process(
+        process: ProcessDefinition,
+        *,
+        process_name: str,
+        process_type: str,
+        description: str,
+    ) -> None:
+        process.process_name = process_name
+        process.process_type = process_type
+        process.description = description
+        process.status = 'active'
+        process.version = process.version or 1
+        process.is_deleted = 0
+        process.updated_by = 1
+
+    @classmethod
     async def ensure_workflow_phase1_schema(cls, db: AsyncSession) -> None:
         statements = [
             "ALTER TABLE wf_node_definition ADD COLUMN IF NOT EXISTS selection_mode VARCHAR(32) DEFAULT 'role_auto'",
@@ -156,14 +179,14 @@ class WorkflowSeedService:
         description: str,
         approval_nodes: list[tuple[str, str, str]],
     ) -> None:
-        result = await db.execute(
-            select(ProcessDefinition).where(
-                ProcessDefinition.process_code == process_code,
-                ProcessDefinition.is_deleted == 0,
-            )
-        )
-        process = result.scalar_one_or_none()
+        process = await cls._get_seed_process_definition(db, process_code)
         if process:
+            cls._activate_seed_process(
+                process,
+                process_name=process_name,
+                process_type=process_type,
+                description=description,
+            )
             for node_code, _node_name, role_ids in approval_nodes:
                 node_result = await db.execute(
                     select(NodeDefinition).where(
@@ -242,15 +265,15 @@ class WorkflowSeedService:
 
     @classmethod
     async def ensure_purchase_request_approval_process(cls, db: AsyncSession) -> None:
-        result = await db.execute(
-            select(ProcessDefinition).where(
-                ProcessDefinition.process_code == 'purchase_request_approval',
-                ProcessDefinition.is_deleted == 0,
-            )
-        )
-        process = result.scalar_one_or_none()
+        process = await cls._get_seed_process_definition(db, 'purchase_request_approval')
         role_ids = await cls._resolve_purchase_manager_role_ids(db)
         if process:
+            cls._activate_seed_process(
+                process,
+                process_name='采购申请审批',
+                process_type='purchase_request',
+                description='采购申请单级角色审批流程',
+            )
             node_result = await db.execute(
                 select(NodeDefinition).where(
                     NodeDefinition.process_id == process.id,
@@ -324,15 +347,15 @@ class WorkflowSeedService:
 
     @classmethod
     async def ensure_design_order_approval_process(cls, db: AsyncSession) -> None:
-        result = await db.execute(
-            select(ProcessDefinition).where(
-                ProcessDefinition.process_code == 'design_order_approval',
-                ProcessDefinition.is_deleted == 0,
-            )
-        )
-        process = result.scalar_one_or_none()
+        process = await cls._get_seed_process_definition(db, 'design_order_approval')
         role_ids = await cls._resolve_design_approval_role_ids(db)
         if process:
+            cls._activate_seed_process(
+                process,
+                process_name='设计订单审批',
+                process_type='design_order',
+                description='设计提交后由设计主管或总经理任一审批通过',
+            )
             node_result = await db.execute(
                 select(NodeDefinition).where(
                     NodeDefinition.process_id == process.id,

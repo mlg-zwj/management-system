@@ -48,6 +48,53 @@ class WorkflowSeedServiceTestCase(unittest.IsolatedAsyncioTestCase):
         approval_node = next(node for node in created_nodes if node.node_code == 'PURCHASE_MANAGER_APPROVAL')
         self.assertEqual(approval_node.role_ids, '1')
 
+    async def test_ensure_purchase_request_approval_process_restores_soft_deleted_definition(self):
+        process = SimpleNamespace(
+            id=21,
+            process_code='purchase_request_approval',
+            process_name='旧采购审批',
+            process_type='old',
+            description='旧说明',
+            status='inactive',
+            version=1,
+            is_deleted=1,
+            updated_by=None,
+        )
+        approval_node = SimpleNamespace(
+            process_id=21,
+            node_code='PURCHASE_MANAGER_APPROVAL',
+            approver_type='user',
+            approver_ids='3',
+            role_ids='old',
+            selection_mode='manual',
+            is_deleted=0,
+        )
+        db = SimpleNamespace(
+            execute=AsyncMock(
+                side_effect=[
+                    _ScalarResult(process),
+                    _ScalarResult(None),
+                    _ScalarResult(None),
+                    _ScalarResult(approval_node),
+                ]
+            ),
+            add=Mock(),
+            flush=AsyncMock(),
+        )
+
+        await WorkflowSeedService.ensure_purchase_request_approval_process(db)
+
+        db.add.assert_not_called()
+        self.assertEqual(process.is_deleted, 0)
+        self.assertEqual(process.status, 'active')
+        self.assertEqual(process.process_name, '采购申请审批')
+        self.assertEqual(process.process_type, 'purchase_request')
+        self.assertEqual(process.updated_by, 1)
+        self.assertEqual(approval_node.approver_type, 'role')
+        self.assertEqual(approval_node.approver_ids, '')
+        self.assertEqual(approval_node.role_ids, '1')
+        self.assertEqual(approval_node.selection_mode, 'role_auto')
+
     async def test_ensure_design_order_approval_process_creates_joint_role_node(self):
         db = SimpleNamespace(
             execute=AsyncMock(return_value=_ScalarResult(None)),
