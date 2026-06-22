@@ -13,6 +13,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
+import { ComposerToolbar } from "@/components/ComposerToolbar";
 import {
   createSession,
   ensureRoleResidentSession,
@@ -867,6 +868,12 @@ export default function ChatPage() {
                   void startChatSession();
                 }}
               >
+                <ComposerToolbar
+                  capabilities={activeRoleCapabilities}
+                  roleKey={activeRoleResident?.key ?? requestedRoleKey}
+                  roleLabel={(activeRoleResident?.label ?? requestedRoleLabel) || null}
+                  surface="new-chat"
+                />
                 <textarea
                   ref={composerTextareaRef}
                   aria-label="新对话内容"

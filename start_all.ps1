@@ -158,15 +158,31 @@ function Resolve-LanHost {
         return $ConfiguredHost.Trim()
     }
 
+    $virtualAdapterPattern = 'VMware|VirtualBox|vEthernet|WSL|Hyper-V|Docker|Loopback|Tailscale|ZeroTier|Meta'
+    $preferredInterfaceIndexes = @()
+    try {
+        $preferredInterfaceIndexes = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue |
+            Sort-Object RouteMetric |
+            Select-Object -ExpandProperty InterfaceIndex
+    }
+    catch {
+        $preferredInterfaceIndexes = @()
+    }
+
     $candidateAddresses = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
         Where-Object {
             $_.IPAddress -notlike '127.*' -and
             $_.IPAddress -notlike '169.254.*' -and
             $_.IPAddress -notlike '198.18.*' -and
             $_.IPAddress -notlike '198.19.*' -and
-            $_.PrefixOrigin -ne 'WellKnown'
+            $_.PrefixOrigin -ne 'WellKnown' -and
+            $_.AddressState -eq 'Preferred' -and
+            $_.InterfaceAlias -notmatch $virtualAdapterPattern
         } |
-        Sort-Object InterfaceMetric |
+        Sort-Object `
+            @{ Expression = { if ($preferredInterfaceIndexes -contains $_.InterfaceIndex) { 0 } else { 1 } } }, `
+            @{ Expression = { if ($_.PrefixOrigin -eq 'Dhcp') { 0 } else { 1 } } }, `
+            @{ Expression = { $_.InterfaceMetric } } |
         Select-Object -ExpandProperty IPAddress
 
     $address = $candidateAddresses |

@@ -132,9 +132,15 @@ async def get_current_erp_user_optional(
         or _token_value(x_erp_authorization)
     )
     handoff_context: dict[str, Any] | None = None
+    handoff_error: HTTPException | None = None
     if x_procurement_handoff:
-        handoff_context = verify_erp_handoff(x_procurement_handoff, settings)
+        try:
+            handoff_context = verify_erp_handoff(x_procurement_handoff, settings)
+        except HTTPException as exc:
+            handoff_error = exc
     if not token and x_procurement_handoff:
+        if handoff_error is not None:
+            raise handoff_error
         return _erp_user_context_from_payload(
             handoff_context or {},
             token=_token_value(x_procurement_handoff) or "",
