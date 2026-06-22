@@ -759,9 +759,10 @@ class WorkflowService:
                 user_id = int(getattr(user, 'user_id', 0) or 0)
                 if not user_id:
                     continue
-                user_model = WorkflowLaunchCandidateUserModel(
-                    user_id=user_id,
-                    user_name=getattr(user, 'user_name', None) or str(user_id),
+                user_model = await cls._build_launch_candidate_user_model(
+                    db,
+                    user_id,
+                    user_name=getattr(user, 'user_name', None),
                     nick_name=getattr(user, 'nick_name', None),
                     role_id=role_id,
                     role_name=role_name,
@@ -787,13 +788,54 @@ class WorkflowService:
                     continue
                 user = direct_user_map.get(user_id)
                 candidate_users.append(
-                    WorkflowLaunchCandidateUserModel(
-                        user_id=user_id,
-                        user_name=getattr(user, 'user_name', None) or str(user_id),
+                    await cls._build_launch_candidate_user_model(
+                        db,
+                        user_id,
+                        user_name=getattr(user, 'user_name', None) if user else None,
                         nick_name=getattr(user, 'nick_name', None) if user else None,
                     )
                 )
                 seen_user_ids.add(user_id)
+
+        dept_head_override_role_ids = cls._dept_head_override_role_ids(node)
+        if (
+            getattr(node, 'approver_type', None) == 'dept_head'
+            and bool(getattr(node, 'allow_submitter_override', 0) or 0)
+        ):
+            for role_id in dept_head_override_role_ids:
+                role = await RoleDao.get_role_by_id(db, role_id)
+                role_name = getattr(role, 'role_name', None) if role else None
+                users = await UserDao.get_user_list_by_role_id(db, role_id)
+                for user in users:
+                    user_id = int(getattr(user, 'user_id', 0) or 0)
+                    if not user_id or user_id in seen_user_ids:
+                        continue
+                    candidate_users.append(
+                        await cls._build_launch_candidate_user_model(
+                            db,
+                            user_id,
+                            user_name=getattr(user, 'user_name', None),
+                            nick_name=getattr(user, 'nick_name', None),
+                            role_id=role_id,
+                            role_name=role_name,
+                        )
+                    )
+                    seen_user_ids.add(user_id)
+            if not dept_head_override_role_ids:
+                active_users = await UserDao.get_active_user_basic_list(db)
+                for user in active_users:
+                    user_id = int(getattr(user, 'user_id', 0) or 0)
+                    if not user_id or user_id in seen_user_ids:
+                        continue
+                    candidate_users.append(
+                        await cls._build_launch_candidate_user_model(
+                            db,
+                            user_id,
+                            user_name=getattr(user, 'user_name', None),
+                            nick_name=getattr(user, 'nick_name', None),
+                        )
+                    )
+                    seen_user_ids.add(user_id)
 
         return WorkflowLaunchNodeModel(
             node_id=int(getattr(node, 'id', 0) or 0),
@@ -811,6 +853,52 @@ class WorkflowService:
             roles=roles,
             candidate_users=candidate_users,
         )
+
+    @classmethod
+    async def _build_launch_candidate_user_model(
+        cls,
+        db: AsyncSession,
+        user_id: int,
+        user_name: str | None = None,
+        nick_name: str | None = None,
+        role_id: int | None = None,
+        role_name: str | None = None,
+    ) -> WorkflowLaunchCandidateUserModel:
+        detail = await UserDao.get_user_detail_by_id(db, user_id)
+        dept = detail.get('user_dept_info') if detail else None
+        posts = detail.get('user_post_info') if detail else []
+        return WorkflowLaunchCandidateUserModel(
+            user_id=user_id,
+            user_name=user_name or str(user_id),
+            nick_name=nick_name,
+            role_id=role_id,
+            role_name=role_name,
+            dept_id=int(getattr(dept, 'dept_id', 0) or 0) if dept else None,
+            dept_name=getattr(dept, 'dept_name', None) if dept else None,
+            post_ids=[
+                int(getattr(post, 'post_id', 0) or 0)
+                for post in posts
+                if getattr(post, 'post_id', None)
+            ],
+            post_names=[
+                str(getattr(post, 'post_name', '') or '')
+                for post in posts
+                if str(getattr(post, 'post_name', '') or '').strip()
+            ],
+        )
+
+    @classmethod
+    def _dept_head_override_role_ids(cls, node: NodeDefinition) -> list[int]:
+        config = cls._json_loads_dict(getattr(node, 'node_config_json', None))
+        for key in ('candidateRoleIds', 'candidate_role_ids', 'overrideRoleIds', 'override_role_ids'):
+            role_ids = cls._normalize_ids(config.get(key))
+            if role_ids:
+                return role_ids
+        node_code = str(getattr(node, 'node_code', '') or '')
+        node_name = str(getattr(node, 'node_name', '') or '')
+        if node_code == 'DESIGN_MANAGER_APPROVAL' or '设计主管' in node_name:
+            return [36]
+        return []
 
     @classmethod
     async def _build_process_progress(cls, db: AsyncSession, instance: ProcessInstance) -> dict:
@@ -1126,6 +1214,19 @@ class WorkflowService:
             return override_user_ids or configured_user_ids
 
         if approver_type == 'dept_head':
+            if override_user_ids and allow_override:
+                candidate_role_ids = cls._dept_head_override_role_ids(node)
+                if candidate_role_ids:
+                    role_user_ids: set[int] = set()
+                    for role_id in candidate_role_ids:
+                        users = await UserDao.get_user_list_by_role_id(db, role_id)
+                        role_user_ids.update(
+                            int(user.user_id) for user in users if getattr(user, 'user_id', None)
+                        )
+                    invalid_user_ids = [user_id for user_id in override_user_ids if user_id not in role_user_ids]
+                    if invalid_user_ids:
+                        raise ValueError(f'流程节点 {node.node_name} 指定的审批人不属于可选候选范围')
+                return await cls._normalize_existing_user_ids(db, override_user_ids)
             return await cls._resolve_dept_head_assignee_ids(db, node, initiator_user_id)
 
         role_user_ids: set[int] = set()

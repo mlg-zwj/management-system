@@ -119,6 +119,7 @@ def design_import_confirm_payload(current: dict[str, Any], payload: dict[str, An
         "designOrderType": normalize_design_order_type(payload.get("designOrderType")),
         "designOrderSubType": payload.get("designOrderSubType") or "",
         "approverOverrides": approver_overrides,
+        "selectedApprovers": list_dicts(payload.get("selectedApprovers") or payload.get("selected_approvers")),
         "hasExistingPurchaseContext": bool(parse_result.get("hasExistingPurchaseContext")),
         "idempotencyKey": current.get("idempotencyKey"),
     }

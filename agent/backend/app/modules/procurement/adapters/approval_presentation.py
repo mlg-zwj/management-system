@@ -174,7 +174,7 @@ def approval_action_interaction(
             if value not in (None, ""):
                 values[key] = value
         return {
-            "id": f"approval-action:{profile}:{request_id or _stable_hash(detail)}",
+            "id": f"approval-action:{profile}:{request_id or _stable_hash(detail)}:{task_id or 'no-task'}",
             "type": "form",
             "title": "通过设计审批",
             "message": "通过后会流转到采购主管审批。",
@@ -189,7 +189,7 @@ def approval_action_interaction(
         if value not in (None, ""):
             values[key] = value
     return {
-        "id": f"approval-action:{profile}:{request_id or _stable_hash(detail)}",
+        "id": f"approval-action:{profile}:{request_id or _stable_hash(detail)}:{task_id or 'no-task'}",
         "type": "form",
         "title": "提交审批",
         "message": "审批通过后会自动生成采购员拆单任务。",

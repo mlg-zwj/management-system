@@ -102,6 +102,29 @@ class UserDao:
         return query_user_info
 
     @classmethod
+    async def get_active_user_basic_list(cls, db: AsyncSession) -> Sequence[SysUser]:
+        """
+        获取全部启用中的用户基础信息，用于允许发起人改派的审批节点候选池。
+
+        :param db: orm对象
+        :return: 启用中的用户列表
+        """
+        query_user_info = (
+            (
+                await db.execute(
+                    select(SysUser)
+                    .where(SysUser.status == '0', SysUser.del_flag == '0')
+                    .order_by(SysUser.dept_id, SysUser.user_id)
+                    .distinct()
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+        return query_user_info
+
+    @classmethod
     async def get_user_by_dept_and_display_name(
         cls, db: AsyncSession, dept_id: int, display_name: str
     ) -> SysUser | None:

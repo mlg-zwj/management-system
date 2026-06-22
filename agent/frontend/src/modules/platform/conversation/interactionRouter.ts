@@ -50,7 +50,12 @@ export function interactionValuePayload(value: unknown): Record<string, unknown>
 export function interactionIdentity(interaction: InteractionRequest) {
   const values = getRecord(interaction.values) ?? {};
   const idempotencyKey = getString(values.idempotencyKey) ?? getString(values.idempotency_key);
-  return [interaction.actionType ?? "unknown", interaction.id ?? "", idempotencyKey ?? ""].join(":");
+  const actionType = String(interaction.actionType ?? "unknown").trim();
+  const taskId =
+    actionType === "procurement.approval.action"
+      ? getString(values.taskId) ?? getString(values.task_id) ?? ""
+      : "";
+  return [actionType, interaction.id ?? "", taskId, idempotencyKey ?? ""].join(":");
 }
 
 export function submitConversationInteraction(

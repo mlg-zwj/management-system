@@ -192,6 +192,15 @@ export function approvalOpenPayload(row: ApprovalTodoRow) {
   };
 }
 
+function approvalRefreshPayload(row: ApprovalTodoRow) {
+  return {
+    requestId: row.requestId,
+    requestNo: row.requestNo,
+    instanceId: row.instanceId,
+    sourceMode: row.sourceMode,
+  };
+}
+
 export function useApprovalDrawerController({
   appendAssistantMessage,
   enabled,
@@ -272,7 +281,20 @@ export function useApprovalDrawerController({
     submitInteraction(submission);
     window.setTimeout(() => {
       if (selectedRow) {
-        openTodo(selectedRow);
+        const refreshRow = { ...selectedRow, taskId: undefined };
+        setSelectedRow(refreshRow);
+        setOpen(true);
+        setDrawerError("");
+        setWorkflowSubmitting(true);
+        void openProcurementApprovalDetail(sessionId, approvalRefreshPayload(refreshRow))
+          .then(() => {
+            touchSession(sessionId);
+            return refreshAfterAction("审批待办");
+          })
+          .catch((error: unknown) => {
+            setDrawerError(error instanceof Error ? error.message : "审批详情刷新失败");
+          })
+          .finally(() => setWorkflowSubmitting(false));
       } else {
         refreshInbox();
       }
@@ -1080,15 +1102,62 @@ function workflowNodeTitle(row: Record<string, unknown>, index: number) {
 }
 
 function workflowNodeStatus(row: Record<string, unknown>) {
-  return plainText(row.statusLabel ?? row.status ?? row.state, "待流转");
+  const label = plainText(row.statusLabel, "").trim();
+  if (label) {
+    return label;
+  }
+  const raw = workflowNodeRawStatus(row);
+  const labelMap: Record<string, string> = {
+    approved: "已通过",
+    completed: "已完成",
+    done: "已完成",
+    passed: "已通过",
+    finished: "已完成",
+    pending: "待审批",
+    active: "待审批",
+    current: "待审批",
+    processing: "处理中",
+    in_progress: "处理中",
+    waiting: "待流转",
+    wait: "待流转",
+    not_started: "待流转",
+    todo: "待流转",
+    created: "待流转",
+    rejected: "已驳回",
+    reject: "已驳回",
+    cancelled: "已取消",
+    canceled: "已取消",
+  };
+  return labelMap[raw] ?? plainText(row.status ?? row.state, "待流转");
 }
 
-function workflowNodeTone(status: string) {
+function workflowNodeRawStatus(row: Record<string, unknown>) {
+  return plainText(row.status ?? row.state ?? row.nodeStatus ?? row.node_status, "").trim().toLowerCase();
+}
+
+function workflowNodeTone(row: Record<string, unknown>) {
+  const raw = workflowNodeRawStatus(row);
+  if (["approved", "completed", "done", "passed", "finished"].includes(raw)) {
+    return "done";
+  }
+  if (["pending", "active", "current", "processing", "in_progress"].includes(raw)) {
+    return "active";
+  }
+  if (["waiting", "wait", "not_started", "todo", "created"].includes(raw)) {
+    return "waiting";
+  }
+  if (["rejected", "reject", "cancelled", "canceled", "error"].includes(raw)) {
+    return "error";
+  }
+  const status = workflowNodeStatus(row);
   if (/已|通过|结束|完成/.test(status)) {
     return "done";
   }
   if (/待审批|处理中|当前/.test(status)) {
     return "active";
+  }
+  if (/待流转|未开始|等待/.test(status)) {
+    return "waiting";
   }
   if (/驳回|拒绝|取消/.test(status)) {
     return "error";
@@ -1097,7 +1166,17 @@ function workflowNodeTone(status: string) {
 }
 
 function workflowNodePeople(row: Record<string, unknown>) {
-  return plainText(row.approvers ?? row.actionUser ?? row.operator ?? row.userName, "");
+  const direct = plainText(row.approvers ?? row.actionUser ?? row.actionUserName ?? row.operator ?? row.userName, "");
+  if (direct && direct !== "-") {
+    return direct;
+  }
+  const users = [
+    ...getRecordArray(row.pendingUsers),
+    ...getRecordArray(row.approverUsers),
+  ]
+    .map((user) => plainText(user.nickName ?? user.nick_name ?? user.userName ?? user.user_name, ""))
+    .filter(Boolean);
+  return Array.from(new Set(users)).join("、");
 }
 
 function workflowAvatarText(people: string, status: string) {
@@ -1122,6 +1201,26 @@ function workflowNodeComment(row: Record<string, unknown>) {
 
 function workflowNodeTime(row: Record<string, unknown>) {
   return formatApprovalTime(row.actionTime ?? row.updatedAt ?? row.createdAt ?? row.time);
+}
+
+function workflowAssigneeStatus(row: Record<string, unknown>, index: number, tone: string) {
+  const title = workflowNodeTitle(row, index);
+  if (isSubmitWorkflowRow(row, index)) {
+    return "已提交";
+  }
+  if (title.includes("结束")) {
+    return tone === "done" ? "已结束" : "待结束";
+  }
+  if (tone === "done") {
+    return "已处理";
+  }
+  if (tone === "active") {
+    return "待处理";
+  }
+  if (tone === "error") {
+    return "已退回";
+  }
+  return "待流转";
 }
 
 function formatApprovalTime(value: unknown) {
@@ -1193,8 +1292,8 @@ function approvalWorkflowRows(detail: ApprovalDrawerDetail | null, sections: Mes
 function currentWorkflowRow(detail: ApprovalDrawerDetail | null, sections: MessageWidgetSection[]) {
   const rows = approvalWorkflowRows(detail, sections);
   return (
-    rows.find((row, index) => !isSubmitWorkflowRow(row, index) && workflowNodeTone(workflowNodeStatus(row)) === "active") ??
-    rows.find((row) => !/结束/.test(workflowNodeTitle(row, 0))) ??
+    rows.find((row, index) => !isSubmitWorkflowRow(row, index) && workflowNodeTone(row) === "active") ??
+    rows.find((row, index) => !isSubmitWorkflowRow(row, index) && !/结束/.test(workflowNodeTitle(row, index))) ??
     rows[0] ??
     null
   );
@@ -1209,7 +1308,7 @@ function workflowContextButtonLabel(row: Record<string, unknown>, index: number,
   if (isSubmitWorkflowRow(row, index)) {
     return "物料明细";
   }
-  if (title.includes("采购") && tone !== "waiting") {
+  if (title.includes("采购") && (tone === "active" || tone === "done")) {
     return "采购明细";
   }
   return "";
@@ -1275,7 +1374,7 @@ function ApprovalDrawerSummary({
           <h2>{approvalHeadline(detail, selectedRow)}</h2>
           <p>{requestNo}</p>
         </div>
-        <strong>{approvalStatusLabel(detail, workflowSections)}</strong>
+        <strong data-status={approvalStatusLabel(detail, workflowSections)}>{approvalStatusLabel(detail, workflowSections)}</strong>
       </section>
       <section className="approval-detail-meta">
         <div>
@@ -1318,12 +1417,13 @@ function ApprovalWorkflowTimeline({
     <div className="approval-workflow-timeline">
       {rows.map((row, index) => {
         const status = workflowNodeStatus(row);
-        const tone = workflowNodeTone(status);
+        const tone = workflowNodeTone(row);
         const people = workflowNodePeople(row);
         const comment = workflowNodeComment(row);
         const time = workflowNodeTime(row);
         const contextButtonLabel = workflowContextButtonLabel(row, index, tone);
         const canOpenMaterial = Boolean(contextButtonLabel) && materialSections.length > 0;
+        const assigneeStatus = workflowAssigneeStatus(row, index, tone);
         return (
           <div className="approval-workflow-node" data-tone={tone} key={`workflow-node-${rowIdentity(row, index)}`}>
             <span className="approval-workflow-dot" />
@@ -1331,6 +1431,7 @@ function ApprovalWorkflowTimeline({
               <div className="approval-workflow-card-head">
                 <div>
                   <strong>{workflowNodeTitle(row, index)}</strong>
+                  <span>{status}</span>
                 </div>
                 <div className="approval-workflow-card-side">
                   {time && time !== "-" ? <time>{time}</time> : null}
@@ -1338,10 +1439,10 @@ function ApprovalWorkflowTimeline({
               </div>
               {people && people !== "-" ? (
                 <div className="approval-workflow-people">
-                  <span>{workflowAvatarText(people, status)}</span>
+                  <span className="approval-workflow-avatar">{workflowAvatarText(people, status)}</span>
                   <div>
                     <strong>{people}</strong>
-                    <em>{status}</em>
+                    <em>{assigneeStatus}</em>
                   </div>
                   {canOpenMaterial ? (
                     <button
@@ -1355,7 +1456,12 @@ function ApprovalWorkflowTimeline({
                   ) : null}
                 </div>
               ) : null}
-              {comment && comment !== "-" ? <p className="approval-workflow-comment">意见 {comment}</p> : null}
+              {comment && comment !== "-" ? (
+                <p className="approval-workflow-comment">
+                  <span>意见</span>
+                  {comment}
+                </p>
+              ) : null}
             </div>
           </div>
         );
@@ -1421,6 +1527,7 @@ function ApprovalDrawerActionBar({
       },
       option: null,
     });
+    setComment("");
   }
 
   return (
@@ -1633,6 +1740,11 @@ export function ApprovalToolDrawer({
             ) : (
               <p className="approval-drawer-empty">正在读取审批流程，或系统暂未返回 workflow progress。</p>
             )}
+          </section>
+          <section className="approval-tool-section approval-record-section">
+            <div className="approval-tool-section-title">
+              <strong>审批记录</strong>
+            </div>
           </section>
         </div>
 

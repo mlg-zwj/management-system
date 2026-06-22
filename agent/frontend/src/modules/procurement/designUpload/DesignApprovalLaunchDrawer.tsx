@@ -1,20 +1,25 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { CheckCircle2, X } from "lucide-react";
+import { CheckCircle2, Plus, X } from "lucide-react";
 import type {
   InteractionRequest,
   InteractionState,
   InteractionSubmission,
 } from "@/components/AiRichMessage";
+import { agentProxyPath } from "@/lib/apiTransport";
 
 type LaunchNode = Record<string, unknown>;
+type LaunchRenderNode = { node: LaunchNode; terminal?: boolean };
 type CandidateUser = {
   label: string;
   value: string;
   roleName?: string;
+  deptName?: string;
+  postNames: string[];
 };
+type PickerFilters = Record<string, { deptName: string; postName: string }>;
 
 type DesignApprovalLaunchDrawerProps = {
   interaction: InteractionRequest;
@@ -34,6 +39,11 @@ const DESIGN_ORDER_TYPES = [
     description: "设计主管 -> 总经理 -> 采购主管",
   },
 ] as const;
+
+const DESIGN_ORDER_PROCESS_CODES: Record<(typeof DESIGN_ORDER_TYPES)[number]["value"], string> = {
+  new_model: "design_new_model_approval",
+  repair_other: "design_modify_model_approval",
+};
 
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -58,14 +68,60 @@ function numericText(value: unknown) {
   return /^\d+$/.test(result) ? result : "";
 }
 
+function textList(value: unknown) {
+  return Array.isArray(value)
+    ? value.map((item) => text(item)).filter(Boolean)
+    : text(value)
+      ? [text(value)]
+      : [];
+}
+
+function uniqueTexts(values: string[]) {
+  return Array.from(new Set(values.map((item) => item.trim()).filter(Boolean)));
+}
+
+function unwrapConfig(value: unknown): Record<string, unknown> | null {
+  let current = record(value);
+  for (let index = 0; index < 3 && current; index += 1) {
+    if (record(current.process) || Array.isArray(current.nodes) || record(current.byDesignOrderType)) {
+      return current;
+    }
+    current = record(current.data);
+  }
+  return current;
+}
+
+function normalizeConfigMap(source: Record<string, unknown> | null): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  if (!source) {
+    return result;
+  }
+  Object.entries(source).forEach(([key, value]) => {
+    const config = unwrapConfig(value);
+    if (!config) {
+      return;
+    }
+    result[key] = config;
+    const process = record(config.process);
+    const processCode = text(process?.processCode ?? process?.process_code);
+    if (processCode === "design_new_model_approval") {
+      result.new_model = config;
+    }
+    if (processCode === "design_modify_model_approval") {
+      result.repair_other = config;
+    }
+  });
+  return result;
+}
+
 function launchConfigs(interaction: InteractionRequest) {
   const values = record(interaction.values) ?? {};
-  const nested = record(values.launchConfigs);
+  const nested = normalizeConfigMap(record(values.launchConfigs));
   if (nested && Object.keys(nested).length > 0) {
     return nested;
   }
-  const config = record(values.launchConfig);
-  const byType = record(config?.byDesignOrderType);
+  const config = unwrapConfig(values.launchConfig);
+  const byType = normalizeConfigMap(record(config?.byDesignOrderType));
   if (byType && Object.keys(byType).length > 0) {
     return byType;
   }
@@ -91,6 +147,14 @@ function nodeType(node: LaunchNode) {
 
 function approverType(node: LaunchNode) {
   return text(node.approverType ?? node.approver_type);
+}
+
+function selectionMode(node: LaunchNode) {
+  return text(node.selectionMode ?? node.selection_mode, "role_auto");
+}
+
+function allowSubmitterOverride(node: LaunchNode) {
+  return node.allowSubmitterOverride === true || node.allow_submitter_override === true;
 }
 
 function nodeOrder(node: LaunchNode, index: number) {
@@ -119,6 +183,8 @@ function candidateUsers(node: LaunchNode): CandidateUser[] {
       value: userId,
       label: text(user.nickName ?? user.nick_name ?? user.userName ?? user.user_name, userId),
       roleName: text(roleName ?? user.roleName ?? user.role_name),
+      deptName: text(user.deptName ?? user.dept_name),
+      postNames: textList(user.postNames ?? user.post_names),
     });
   };
   records(node.candidateUsers ?? node.candidate_users).forEach((user) => add(user));
@@ -129,12 +195,44 @@ function candidateUsers(node: LaunchNode): CandidateUser[] {
   return users;
 }
 
+function nodeCanSelectUser(node: LaunchNode) {
+  const hasCandidates = candidateUsers(node).length > 0;
+  return (
+    selectionMode(node) === "role_user_select" ||
+    ((allowSubmitterOverride(node) || approverType(node) === "role") && hasCandidates)
+  );
+}
+
 function nodeRequiresUser(node: LaunchNode) {
-  return ["role", "user"].includes(approverType(node));
+  return selectionMode(node) === "role_user_select";
 }
 
 function selectedUserName(node: LaunchNode, userId: string) {
   return candidateUsers(node).find((item) => item.value === userId)?.label ?? userId;
+}
+
+function userMetaText(user?: CandidateUser) {
+  if (!user) {
+    return "";
+  }
+  return uniqueTexts([user.deptName ?? "", ...user.postNames, user.roleName ?? ""]).join(" / ");
+}
+
+function renderNodes(nodes: LaunchNode[]): LaunchRenderNode[] {
+  if (nodes.length === 0) {
+    return [];
+  }
+  return [
+    ...nodes.map((node) => ({ node })),
+    {
+      terminal: true,
+      node: {
+        nodeCode: "END",
+        nodeName: "结束",
+        nodeType: "end",
+      },
+    },
+  ];
 }
 
 export function DesignApprovalLaunchDrawer({
@@ -148,12 +246,61 @@ export function DesignApprovalLaunchDrawer({
   const [open, setOpen] = useState(false);
   const [designOrderType, setDesignOrderType] = useState<"new_model" | "repair_other">("new_model");
   const [approverValues, setApproverValues] = useState<Record<string, string>>({});
+  const [openPickerNode, setOpenPickerNode] = useState("");
+  const [pickerFilters, setPickerFilters] = useState<PickerFilters>({});
+  const [fetchedConfigs, setFetchedConfigs] = useState<Record<string, unknown>>({});
+  const [loadingConfig, setLoadingConfig] = useState(false);
+  const configRequestRef = useRef("");
   const [remark, setRemark] = useState("");
   const [error, setError] = useState("");
   const configs = useMemo(() => launchConfigs(interaction), [interaction]);
-  const currentConfig = record(configs[designOrderType]);
+  const mergedConfigs = useMemo(() => ({ ...configs, ...fetchedConfigs }), [configs, fetchedConfigs]);
+  const currentConfig = record(mergedConfigs[designOrderType]);
   const currentNodes = useMemo(() => approvalNodes(currentConfig), [currentConfig]);
+  const currentRenderNodes = useMemo(() => renderNodes(currentNodes), [currentNodes]);
   const selectedType = DESIGN_ORDER_TYPES.find((item) => item.value === designOrderType) ?? DESIGN_ORDER_TYPES[0];
+
+  useEffect(() => {
+    if (!open || currentNodes.length > 0) {
+      return;
+    }
+    const processCode = DESIGN_ORDER_PROCESS_CODES[designOrderType];
+    const requestKey = `${designOrderType}:${processCode}`;
+    if (configRequestRef.current === requestKey) {
+      return;
+    }
+    configRequestRef.current = requestKey;
+    setLoadingConfig(true);
+    fetch(agentProxyPath(`/workflow/process/${processCode}/launchConfig`), {
+      headers: { accept: "application/json" },
+    })
+      .then(async (response) => {
+        if (!response.ok) {
+          throw new Error(await response.text());
+        }
+        return response.json() as Promise<unknown>;
+      })
+      .then((payload) => {
+        if (configRequestRef.current !== requestKey) {
+          return;
+        }
+        const config = unwrapConfig(payload);
+        if (config) {
+          setFetchedConfigs((current) => ({ ...current, [designOrderType]: config }));
+        }
+      })
+      .catch((fetchError: unknown) => {
+        if (configRequestRef.current === requestKey) {
+          setError(fetchError instanceof Error ? fetchError.message : "审批流程配置读取失败");
+        }
+      })
+      .finally(() => {
+        if (configRequestRef.current === requestKey) {
+          configRequestRef.current = "";
+          setLoadingConfig(false);
+        }
+      });
+  }, [currentNodes.length, designOrderType, open]);
 
   if (submitted) {
     return null;
@@ -162,6 +309,8 @@ export function DesignApprovalLaunchDrawer({
   function updateType(nextType: "new_model" | "repair_other") {
     setDesignOrderType(nextType);
     setApproverValues({});
+    setOpenPickerNode("");
+    setPickerFilters({});
     setError("");
   }
 
@@ -175,12 +324,25 @@ export function DesignApprovalLaunchDrawer({
       return;
     }
     const approverOverrides = currentNodes
-      .filter(nodeRequiresUser)
+      .filter(nodeCanSelectUser)
       .map((node) => ({
         nodeCode: nodeCode(node),
         userIds: [Number(approverValues[nodeCode(node)])].filter(Number.isFinite),
         roleIds: [],
       }))
+      .filter((item) => item.nodeCode && item.userIds.length > 0);
+    const selectedApprovers = currentNodes
+      .map((node) => {
+        const code = nodeCode(node);
+        const selectedUserId = approverValues[code] ?? "";
+        const selectedUser = candidateUsers(node).find((user) => user.value === selectedUserId);
+        return {
+          nodeCode: code,
+          nodeName: nodeName(node),
+          userIds: [Number(selectedUserId)].filter(Number.isFinite),
+          userNames: selectedUser ? [selectedUser.label] : [],
+        };
+      })
       .filter((item) => item.nodeCode && item.userIds.length > 0);
     onSubmit?.({
       interaction,
@@ -191,6 +353,7 @@ export function DesignApprovalLaunchDrawer({
         designOrderType,
         remark,
         approverOverrides,
+        selectedApprovers,
       },
       option: null,
     });
@@ -244,51 +407,151 @@ export function DesignApprovalLaunchDrawer({
                   </div>
                   <div className="design-approval-launch-flow">
                     {currentNodes.length > 0 ? (
-                      currentNodes.map((node) => {
+                      currentRenderNodes.map(({ node, terminal }) => {
                         const code = nodeCode(node);
                         const users = candidateUsers(node);
                         const isDeptHead = approverType(node) === "dept_head";
-                        const required = nodeRequiresUser(node);
+                        const selectable = nodeCanSelectUser(node);
+                        const autoText = isDeptHead ? "按发起人所属部门主管自动解析" : "按流程角色自动匹配";
+                        const selectHelp = isDeptHead
+                          ? "不选则自动匹配部门主管，也可以指定本节点审批人"
+                          : "请选择本节点审批人";
+                        const selectedUserId = approverValues[code] ?? "";
+                        const selectedName = selectedUserId ? selectedUserName(node, selectedUserId) : "";
+                        const selectedUser = users.find((user) => user.value === selectedUserId);
+                        const pickerOpen = openPickerNode === code;
+                        const filters = pickerFilters[code] ?? { deptName: "", postName: "" };
+                        const deptOptions = uniqueTexts(users.map((user) => user.deptName ?? ""));
+                        const postOptions = uniqueTexts(users.flatMap((user) => user.postNames));
+                        const visibleUsers = users.filter((user) => {
+                          const deptMatched = !filters.deptName || user.deptName === filters.deptName;
+                          const postMatched = !filters.postName || user.postNames.includes(filters.postName);
+                          return deptMatched && postMatched;
+                        });
                         return (
-                          <div className="design-approval-launch-node" key={code || nodeName(node)}>
+                          <div
+                            className="design-approval-launch-node"
+                            data-terminal={terminal ? "true" : "false"}
+                            key={code || nodeName(node)}
+                          >
                             <span className="design-approval-launch-dot" />
                             <div className="design-approval-launch-node-main">
                               <strong>{nodeName(node)}</strong>
-                              <small>
-                                {isDeptHead ? "按发起人所属部门主管自动解析" : "请选择本节点审批人"}
-                              </small>
-                              {required ? (
-                                <select
-                                  disabled={disabled || users.length === 0}
-                                  value={approverValues[code] ?? ""}
-                                  onChange={(event) => {
-                                    setApproverValues((current) => ({ ...current, [code]: event.target.value }));
-                                    setError("");
-                                  }}
-                                >
-                                  <option value="">添加审批人员</option>
-                                  {users.map((user) => (
-                                    <option key={user.value} value={user.value}>
-                                      {user.label}{user.roleName ? `（${user.roleName}）` : ""}
-                                    </option>
-                                  ))}
-                                </select>
+                              {terminal ? (
+                                <span className="design-approval-launch-auto">
+                                  <CheckCircle2 size={14} />
+                                  流程结束
+                                </span>
                               ) : (
+                                <small>
+                                  {selectable ? selectHelp : autoText}
+                                </small>
+                              )}
+                              {!terminal && selectable ? (
+                                <div className="design-approval-people-picker">
+                                  {selectedName ? (
+                                    <div className="design-approval-selected-person">
+                                      <span>{selectedName.slice(0, 2)}</span>
+                                      <div>
+                                        <strong>{selectedName}</strong>
+                                        <small>{userMetaText(selectedUser) || nodeName(node)}</small>
+                                      </div>
+                                      <button
+                                        disabled={disabled}
+                                        type="button"
+                                        onClick={() => setOpenPickerNode(pickerOpen ? "" : code)}
+                                      >
+                                        更换
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      className="design-approval-add-person"
+                                      disabled={disabled || users.length === 0}
+                                      type="button"
+                                      onClick={() => setOpenPickerNode(pickerOpen ? "" : code)}
+                                    >
+                                      <Plus size={14} />
+                                      添加人员
+                                    </button>
+                                  )}
+                                  {pickerOpen ? (
+                                    <div className="design-approval-people-menu">
+                                      <div className="design-approval-people-filters">
+                                        <select
+                                          aria-label="按部门筛选"
+                                          value={filters.deptName}
+                                          onChange={(event) =>
+                                            setPickerFilters((current) => ({
+                                              ...current,
+                                              [code]: { ...filters, deptName: event.target.value },
+                                            }))
+                                          }
+                                        >
+                                          <option value="">全部部门</option>
+                                          {deptOptions.map((deptName) => (
+                                            <option key={deptName} value={deptName}>
+                                              {deptName}
+                                            </option>
+                                          ))}
+                                        </select>
+                                        <select
+                                          aria-label="按岗位筛选"
+                                          value={filters.postName}
+                                          onChange={(event) =>
+                                            setPickerFilters((current) => ({
+                                              ...current,
+                                              [code]: { ...filters, postName: event.target.value },
+                                            }))
+                                          }
+                                        >
+                                          <option value="">全部岗位</option>
+                                          {postOptions.map((postName) => (
+                                            <option key={postName} value={postName}>
+                                              {postName}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      </div>
+                                      {visibleUsers.map((user) => (
+                                        <button
+                                          data-active={selectedUserId === user.value ? "true" : "false"}
+                                          key={user.value}
+                                          type="button"
+                                          onClick={() => {
+                                            setApproverValues((current) => ({ ...current, [code]: user.value }));
+                                            setOpenPickerNode("");
+                                            setError("");
+                                          }}
+                                        >
+                                          <span>{user.label.slice(0, 2)}</span>
+                                          <div>
+                                            <strong>{user.label}</strong>
+                                            <small>{userMetaText(user) || nodeName(node)}</small>
+                                          </div>
+                                        </button>
+                                      ))}
+                                      {visibleUsers.length === 0 ? (
+                                        <p className="design-approval-people-empty">当前筛选下暂无人员</p>
+                                      ) : null}
+                                    </div>
+                                  ) : null}
+                                </div>
+                              ) : !terminal ? (
                                 <span className="design-approval-launch-auto">
                                   <CheckCircle2 size={14} />
                                   自动匹配
                                 </span>
-                              )}
-                              {required && approverValues[code] ? (
-                                <em>已选择 {selectedUserName(node, approverValues[code])}</em>
                               ) : null}
-                              {required && users.length === 0 ? <em>暂无可选人员，请检查流程角色配置。</em> : null}
+                              {!terminal && selectable && users.length === 0 ? <em>暂无可选人员，请检查流程角色配置。</em> : null}
                             </div>
                           </div>
                         );
                       })
                     ) : (
-                      <p className="approval-drawer-empty">暂未读取到审批节点，请检查流程定义。</p>
+                      <p className="approval-drawer-empty">
+                        {loadingConfig ? "正在读取审批节点..." : "暂未读取到审批节点，请检查流程定义。"}
+                      </p>
                     )}
                   </div>
                 </section>

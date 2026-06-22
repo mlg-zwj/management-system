@@ -160,6 +160,9 @@ async def open_approval_detail(
     )
     current = deps.approval_state(snapshot, profile)
     selected = {**deps.approval_selected_row(current, request_id), **payload}
+    if not (payload.get("taskId") or payload.get("task_id")):
+        selected.pop("taskId", None)
+        selected.pop("task_id", None)
     state = {
         **current,
         "status": "detail_loaded",

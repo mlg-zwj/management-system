@@ -178,21 +178,27 @@ async def design_import_launch_config(
 ) -> dict[str, Any]:
     configs: dict[str, Any] = {}
     try:
-        configs["new_model"] = await asyncio.to_thread(
+        new_model_config = await asyncio.to_thread(
             deps.get_workflow_launch_config,
             base_url=base_url,
             token=token,
             process_code="design_new_model_approval",
         )
+        new_model_config = design_import_presentation.normalize_launch_config(new_model_config)
+        if new_model_config:
+            configs["new_model"] = new_model_config
     except Exception:  # noqa: BLE001 - 无法读取发起配置时仍允许自动流程按 ERP 校验提示返回。
         logger.exception("procurement_design_import_launch_config_failed")
     try:
-        configs["repair_other"] = await asyncio.to_thread(
+        repair_other_config = await asyncio.to_thread(
             deps.get_workflow_launch_config,
             base_url=base_url,
             token=token,
             process_code="design_modify_model_approval",
         )
+        repair_other_config = design_import_presentation.normalize_launch_config(repair_other_config)
+        if repair_other_config:
+            configs["repair_other"] = repair_other_config
     except Exception:  # noqa: BLE001 - 修改模配置失败不影响新模默认流程。
         logger.exception("procurement_design_modify_import_launch_config_failed")
     if not configs:

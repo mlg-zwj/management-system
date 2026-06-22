@@ -74,8 +74,8 @@ def design_import_imported_message(state: dict[str, Any]) -> str:
     request_no = state.get("requestNo") or "-"
     process_name = state.get("processName") or state.get("importResult", {}).get("processName") or "设计审批"
     selected = selected_approver_summary(state)
-    prefix = f"{selected}，" if selected else ""
-    return f"{prefix}设计上传申请已发起，等待审批：{request_no}（{process_name}）。"
+    approval_text = f"。{selected}" if selected else ""
+    return f"设计上传申请已发起：{request_no}（{process_name}），等待审批{approval_text}。"
 
 
 def design_import_widget(state: dict[str, Any]) -> dict[str, Any]:
@@ -108,7 +108,7 @@ def design_import_widget(state: dict[str, Any]) -> dict[str, Any]:
 
 
 def design_import_interaction(state: dict[str, Any]) -> dict[str, Any]:
-    launch_config = state.get("launchConfig") if isinstance(state.get("launchConfig"), dict) else {}
+    launch_config = normalize_launch_config(state.get("launchConfig"))
     return {
         "id": f"design-import-confirm:{state.get('idempotencyKey') or payloads.stable_hash(state)}",
         "type": "form",
@@ -131,8 +131,38 @@ def design_import_interaction(state: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def normalize_launch_config(value: Any) -> dict[str, Any]:
+    config = unwrap_response_data(value)
+    if not isinstance(config, dict):
+        return {}
+    configs_by_type = config.get("byDesignOrderType")
+    if not isinstance(configs_by_type, dict):
+        return config
+    normalized_by_type = {
+        str(key): normalized
+        for key, item in configs_by_type.items()
+        if isinstance((normalized := unwrap_response_data(item)), dict)
+    }
+    default_config = normalized_by_type.get("new_model") or next(iter(normalized_by_type.values()), {})
+    return {**default_config, "byDesignOrderType": normalized_by_type}
+
+
+def unwrap_response_data(value: Any) -> Any:
+    current = value
+    for _ in range(3):
+        if not isinstance(current, dict):
+            return current
+        data = current.get("data")
+        if data is None or data is current:
+            return current
+        if "process" in current or "nodes" in current or "byDesignOrderType" in current:
+            return current
+        current = data
+    return current
+
+
 def design_import_approver_schema(state: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    launch_config = state.get("launchConfig") if isinstance(state.get("launchConfig"), dict) else {}
+    launch_config = normalize_launch_config(state.get("launchConfig"))
     fields: list[dict[str, Any]] = []
     values: dict[str, Any] = {}
     for node in payloads.list_dicts(launch_config.get("nodes")):
@@ -173,8 +203,14 @@ def launch_candidate_user_options(node: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def selected_approver_summary(state: dict[str, Any]) -> str:
-    launch_config = state.get("launchConfig") if isinstance(state.get("launchConfig"), dict) else {}
+    launch_config = normalize_launch_config(state.get("launchConfig"))
     confirm_payload = state.get("confirmPayload") if isinstance(state.get("confirmPayload"), dict) else {}
+    selected_approvers = payloads.list_dicts(
+        confirm_payload.get("selectedApprovers") or confirm_payload.get("selected_approvers")
+    )
+    selected_parts = selected_approver_summary_from_payload(selected_approvers)
+    if selected_parts:
+        return f"已指定审批人：{selected_parts}"
     design_order_type = payloads.normalize_design_order_type(confirm_payload.get("designOrderType"))
     configs_by_type = launch_config.get("byDesignOrderType") if isinstance(launch_config.get("byDesignOrderType"), dict) else {}
     typed_launch_config = configs_by_type.get(design_order_type)
@@ -197,10 +233,31 @@ def selected_approver_summary(state: dict[str, Any]) -> str:
         if not node_code or not user_ids:
             continue
         node = nodes_by_code.get(node_code, {})
-        node_name = approval_person_label(str(node.get("nodeName") or node.get("node_name") or "审批").strip())
+        node_name = approval_summary_node_label(str(node.get("nodeName") or node.get("node_name") or "").strip() or node_code)
         names = [candidate_user_name(node, user_id) for user_id in user_ids]
-        parts.append(f"已选择{'、'.join(name for name in names if name)}作为{node_name}")
-    return "，".join(parts)
+        display_names = [name for name in names if name and not str(name).isdigit()]
+        if display_names:
+            parts.append(f"{node_name}：{'、'.join(display_names)}")
+    return f"已指定审批人：{'; '.join(parts)}" if parts else ""
+
+
+def selected_approver_summary_from_payload(selected_approvers: list[dict[str, Any]]) -> str:
+    parts: list[str] = []
+    for item in selected_approvers:
+        node_name = approval_summary_node_label(str(item.get("nodeName") or item.get("node_name") or "审批").strip())
+        user_names = [
+            str(name).strip()
+            for name in payloads.list_any(item.get("userNames") or item.get("user_names"))
+            if str(name).strip() and not str(name).strip().isdigit()
+        ]
+        if user_names:
+            parts.append(f"{node_name}：{'、'.join(user_names)}")
+    return "; ".join(parts)
+
+
+def approval_summary_node_label(node_name: str) -> str:
+    label = str(node_name or "").strip() or "审批"
+    return label[:-2] if label.endswith("审批") and len(label) > 2 else label
 
 
 def approval_person_label(node_name: str) -> str:
@@ -217,4 +274,29 @@ def candidate_user_name(node: dict[str, Any], user_id: int) -> str:
                 or user.get("user_name")
                 or user_id
             )
+    for role in payloads.list_dicts(node.get("roles")):
+        for user in payloads.list_dicts(role.get("candidateUsers") or role.get("candidate_users")):
+            if payloads.int_or_none(user.get("userId") or user.get("user_id")) == user_id:
+                return str(
+                    user.get("nickName")
+                    or user.get("nick_name")
+                    or user.get("userName")
+                    or user.get("user_name")
+                    or user_id
+                )
     return str(user_id)
+
+
+def ordinal_approval_label(node: dict[str, Any], node_code: str) -> str:
+    raw_order = payloads.int_or_none(node.get("nodeOrder") or node.get("node_order"))
+    order = raw_order - 1 if raw_order and raw_order > 1 else None
+    labels = {1: "一级审批人", 2: "二级审批人", 3: "三级审批人", 4: "四级审批人"}
+    if order in labels:
+        return labels[order]
+    node_name = str(node.get("nodeName") or node.get("node_name") or "").strip()
+    fallback_by_code = {
+        "DESIGN_MANAGER_APPROVAL": "一级审批人",
+        "GENERAL_MANAGER_APPROVAL": "二级审批人",
+        "PURCHASE_MANAGER_APPROVAL": "采购主管审批人",
+    }
+    return fallback_by_code.get(node_code, approval_person_label(node_name or "审批"))
