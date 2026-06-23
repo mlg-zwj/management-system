@@ -49,7 +49,12 @@ def test_role_task_queue_panel_owns_full_task_cards() -> None:
     assert "当前待办任务" in panel
     assert "const showStats = summary.total > 0" in panel
     assert "{showStats ? (" in panel
-    assert '<RoleTaskQueuePanel\n                id={TODO_NOTIFICATION_ANCHORS.summary}\n                roleKey={activeRoleResident.key}\n              />' in todo_page
+    assert (
+        "<RoleTaskQueuePanel\n"
+        "                id={TODO_NOTIFICATION_ANCHORS.summary}\n"
+        "                roleKey={activeRoleResident.key}\n"
+        "              />"
+    ) in todo_page
     assert 'summary: "todo-task-queue"' in todo_page
     assert "todo-summary-panel" not in todo_page
     assert "当前没有待处理事项" not in todo_page
@@ -247,7 +252,9 @@ def test_procurement_trace_card_marks_loaded_traces_read() -> None:
     assert "className=\"procurement-trace-search\"" in card
     assert 'placeholder="设计单 / 模号 / 采购申请 / 订单 / 零件"' in card
     assert "function traceIdentifierItems(" in card
-    assert '{ key: "design", label: "设计", value: textValue(trace.identifiers.designOrderId) }' in card
+    assert 'key: "design"' not in card
+    assert "trace.identifiers.designOrderId" not in card
+    assert "`设计 ${" not in card
     assert "function clearTraceUnreadForRole(" in card
     assert "export async function markProcurementTracesRead(" in api
     assert "`/api/procurement/traces/read" in api

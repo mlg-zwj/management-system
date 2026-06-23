@@ -36,6 +36,9 @@ class PurchaseOrderDao:
         'pending_arrival_quantity',
         'pending_inbound_quantity',
         'execution_progress_percent',
+        'remaining_days',
+        'delivery_risk_status',
+        'delivery_risk_label',
         'reject_transfer_task_id',
         'reject_transfer_status',
         'reject_transfer_target_order_id',
@@ -134,6 +137,7 @@ class PurchaseOrderDao:
             .group_by(PurchaseOrderDetail.order_id)
             .subquery()
         )
+        delivery_due_expr = func.coalesce(delay_summary.c.latest_expected_date, PurchaseOrder.expected_date)
         query = (
             select(
                 PurchaseOrder.id,
@@ -193,6 +197,8 @@ class PurchaseOrderDao:
                 PurchaseOrder.request_id == query_object.request_id if query_object.request_id is not None else True,
                 PurchaseOrder.status == query_object.status if query_object.status is not None else True,
                 PurchaseOrder.buyer_id == query_object.buyer_id if query_object.buyer_id is not None else True,
+                delivery_due_expr >= query_object.begin_time if query_object.begin_time else True,
+                delivery_due_expr <= query_object.end_time if query_object.end_time else True,
                 PurchaseOrder.is_deleted == 0,
             )
             .order_by(PurchaseOrder.id.desc())

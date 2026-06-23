@@ -1,7 +1,7 @@
 import sys
 import types
 import unittest
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -458,6 +458,23 @@ class PurchaseOrderServiceTestCase(unittest.TestCase):
         self.assertEqual(result['deliveryPlanQuantity'], 10)
         self.assertEqual(result['deliveryPlanShippedQuantity'], 3)
         self.assertEqual(result['deliveryPlanOutsourceQuantity'], 7)
+
+    def test_build_delivery_risk_fields_marks_due_soon_and_overdue(self):
+        due_soon = PurchaseOrderService._build_delivery_risk_fields(
+            {'latest_expected_date': datetime(2026, 6, 25, 18, 0)},
+            'follow_up',
+            today=date(2026, 6, 23),
+        )
+        overdue = PurchaseOrderService._build_delivery_risk_fields(
+            {'expectedDate': '2026-06-20T09:00:00'},
+            'follow_up',
+            today=date(2026, 6, 23),
+        )
+
+        self.assertEqual(due_soon['remainingDays'], 2)
+        self.assertEqual(due_soon['deliveryRiskStatus'], 'due_soon')
+        self.assertEqual(overdue['remainingDays'], -3)
+        self.assertEqual(overdue['deliveryRiskStatus'], 'overdue')
 
 
 class PurchaseOrderServiceAsyncTestCase(unittest.IsolatedAsyncioTestCase):

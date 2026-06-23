@@ -61,6 +61,12 @@ class PurchaseOrderReadFacadeService:
     ) -> dict | None:
         purchase_order = await PurchaseOrderDao.get_purchase_order_by_id(db, purchase_order_id)
         if purchase_order:
+            enriched_orders = await cls._enrich_order_execution_rows(
+                db,
+                [purchase_order],
+                order_service=order_service,
+            )
+            purchase_order = enriched_orders[0]
             detail_list = await PurchaseOrderDetailDao.get_purchase_order_detail_list_by_order_id(db, purchase_order_id)
             purchase_order['detail_list'] = await cls._fill_detail_inbound_metrics(
                 db,

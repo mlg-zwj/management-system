@@ -438,9 +438,6 @@ function traceOrderSecondaryText(trace: ProcurementTrace) {
     textValue(trace.identifiers.requestNo) && textValue(trace.identifiers.orderNo)
       ? `申请 ${textValue(trace.identifiers.requestNo)}`
       : null,
-    textValue(trace.identifiers.designOrderId)
-      ? `设计 ${textValue(trace.identifiers.designOrderId)}`
-      : null,
   ].filter(Boolean);
   return items.join(" / ");
 }
@@ -533,7 +530,6 @@ function currentTraceEvent(events: ProcurementTraceEvent[]) {
 
 function traceIdentifierItems(trace: ProcurementTrace) {
   return [
-    { key: "design", label: "设计", value: textValue(trace.identifiers.designOrderId) },
     { key: "mold", label: "模号", value: textValue(trace.identifiers.moldNo) },
     { key: "part", label: "零件", value: textValue(trace.identifiers.partNo) },
     { key: "request", label: "申请", value: textValue(trace.identifiers.requestNo) },

@@ -127,6 +127,9 @@ class PurchaseOrderDaoTestCase(unittest.IsolatedAsyncioTestCase):
             rejectTransferTargetOrderId=88,
             rejectTransferTargetOrderNo='PO20260518001',
             hasOpenRejectTransferTask=False,
+            remainingDays=-1,
+            deliveryRiskStatus='overdue',
+            deliveryRiskLabel='已逾期1天',
             detailList=[],
         )
 
@@ -147,6 +150,9 @@ class PurchaseOrderDaoTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('reject_transfer_target_order_id', created_payload)
         self.assertNotIn('reject_transfer_target_order_no', created_payload)
         self.assertNotIn('has_open_reject_transfer_task', created_payload)
+        self.assertNotIn('remaining_days', created_payload)
+        self.assertNotIn('delivery_risk_status', created_payload)
+        self.assertNotIn('delivery_risk_label', created_payload)
 
     async def test_get_purchase_order_list_applies_request_id_filter(self):
         query_object = SimpleNamespace(
@@ -158,6 +164,8 @@ class PurchaseOrderDaoTestCase(unittest.IsolatedAsyncioTestCase):
             supplier_confirm_status=None,
             status=None,
             buyer_id=None,
+            begin_time=None,
+            end_time=None,
             request_id=18,
             page_num=1,
             page_size=10,
@@ -172,6 +180,34 @@ class PurchaseOrderDaoTestCase(unittest.IsolatedAsyncioTestCase):
         statement = paginate.await_args.args[1]
         statement_text = str(statement)
         self.assertIn('purchase_order.request_id =', statement_text)
+
+    async def test_get_purchase_order_list_applies_delivery_date_range_filter(self):
+        query_object = SimpleNamespace(
+            order_no=None,
+            mold_no=None,
+            partner_id=None,
+            receive_mode=None,
+            receive_party_id=None,
+            supplier_confirm_status=None,
+            status=None,
+            buyer_id=None,
+            request_id=None,
+            begin_time='2026-06-20',
+            end_time='2026-06-30',
+            page_num=1,
+            page_size=10,
+        )
+
+        with patch(
+            'module_admin.dao.purchase_order_dao.PageUtil.paginate',
+            AsyncMock(return_value=[]),
+        ) as paginate:
+            await PurchaseOrderDao.get_purchase_order_list(SimpleNamespace(), query_object, is_page=True)
+
+        statement = paginate.await_args.args[1]
+        statement_text = str(statement)
+        self.assertIn('coalesce', statement_text.lower())
+        self.assertIn('purchase_order.expected_date', statement_text)
 
 
 if __name__ == '__main__':

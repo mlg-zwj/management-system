@@ -12,6 +12,33 @@
           <el-option v-for="item in partnerOptions" :key="item.id" :label="item.partnerName" :value="item.id" />
         </el-select>
       </el-form-item>
+      <el-form-item label="接单状态" prop="supplierConfirmStatus">
+        <el-select v-model="queryParams.supplierConfirmStatus" placeholder="请选择接单状态" clearable style="width: 150px">
+          <el-option label="待接单" :value="0" />
+          <el-option label="已接单" :value="1" />
+          <el-option label="已拒绝" :value="2" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="订单状态" prop="status">
+        <el-select v-model="queryParams.status" placeholder="请选择订单状态" clearable style="width: 150px">
+          <el-option label="待接单" :value="0" />
+          <el-option label="执行中" :value="1" />
+          <el-option label="到货中" :value="2" />
+          <el-option label="已完成" :value="3" />
+          <el-option label="已取消" :value="4" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="交期" prop="dateRange">
+        <el-date-picker
+          v-model="dateRange"
+          value-format="YYYY-MM-DD"
+          type="daterange"
+          range-separator="-"
+          start-placeholder="开始日期"
+          end-placeholder="结束日期"
+          style="width: 240px"
+        />
+      </el-form-item>
       <el-form-item>
         <el-button type="primary" icon="Search" @click="handleQuery">搜索</el-button>
         <el-button icon="Refresh" @click="resetQuery">重置</el-button>
@@ -69,6 +96,13 @@
       <el-table-column label="订单金额" align="center" prop="totalAmount" width="120" />
       <el-table-column label="预计到货" align="center" prop="expectedDate" width="120">
         <template #default="scope"><span>{{ parseTime(scope.row.expectedDate, "{y}-{m}-{d}") }}</span></template>
+      </el-table-column>
+      <el-table-column label="交期风险" align="center" width="130">
+        <template #default="scope">
+          <el-tag :type="deliveryRiskTagType(scope.row.deliveryRiskStatus)">
+            {{ scope.row.deliveryRiskLabel || "-" }}
+          </el-tag>
+        </template>
       </el-table-column>
       <el-table-column label="交期变化" align="center" width="150">
         <template #default="scope">
@@ -161,6 +195,9 @@
             <el-descriptions-item label="下单日期">{{ parseTime(detailForm.orderDate, "{y}-{m}-{d}") || "-" }}</el-descriptions-item>
             <el-descriptions-item label="预计到货">{{ parseTime(detailForm.expectedDate, "{y}-{m}-{d}") || "-" }}</el-descriptions-item>
             <el-descriptions-item label="最新交期">{{ parseTime(detailForm.latestExpectedDate, "{y}-{m}-{d}") || "-" }}</el-descriptions-item>
+            <el-descriptions-item label="交期风险">
+              <el-tag :type="deliveryRiskTagType(detailForm.deliveryRiskStatus)">{{ detailForm.deliveryRiskLabel || "-" }}</el-tag>
+            </el-descriptions-item>
             <el-descriptions-item label="订单金额">{{ detailForm.totalAmount ?? "-" }}</el-descriptions-item>
             <el-descriptions-item label="供应商反馈" :span="3">{{ detailForm.supplierConfirmRemark || "-" }}</el-descriptions-item>
             <el-descriptions-item label="备注" :span="3">{{ detailForm.remark || "-" }}</el-descriptions-item>
@@ -252,12 +289,15 @@ const rejectTransferSubmit = ref({ supplierId: undefined, remark: undefined });
 const conversationOpen = ref(false);
 const conversationResolvePayload = ref(null);
 const conversationListParams = ref({});
+const dateRange = ref([]);
 const queryParams = ref({
   pageNum: 1,
   pageSize: 10,
   orderNo: undefined,
   moldNo: undefined,
   partnerId: undefined,
+  supplierConfirmStatus: undefined,
+  status: undefined,
   requestId: undefined,
 });
 
@@ -337,6 +377,18 @@ function cancelConfirmTooltip(row = {}) {
   if (row.cancelSupplierRemark) parts.push(`供应商备注：${row.cancelSupplierRemark}`);
   if (row.cancelRequestReason) parts.push(`申请原因：${row.cancelRequestReason}`);
   return parts.join("；") || row.cancelConfirmStatusLabel || "撤单确认";
+}
+
+function deliveryRiskTagType(status) {
+  const map = {
+    overdue: "danger",
+    due_today: "danger",
+    due_soon: "warning",
+    normal: "success",
+    completed: "success",
+    cancelled: "info",
+  };
+  return map[status] || "info";
 }
 
 function canHandleRejectTransfer(row = {}) {
@@ -423,6 +475,9 @@ function normalizeDetailForm(source = {}) {
     orderDate: source.orderDate ?? source.order_date,
     expectedDate: source.expectedDate ?? source.expected_date,
     latestExpectedDate: source.latestExpectedDate ?? source.latest_expected_date,
+    remainingDays: source.remainingDays ?? source.remaining_days,
+    deliveryRiskStatus: source.deliveryRiskStatus ?? source.delivery_risk_status,
+    deliveryRiskLabel: source.deliveryRiskLabel ?? source.delivery_risk_label,
     totalAmount: source.totalAmount ?? source.total_amount,
     remark: source.remark,
   };
@@ -452,7 +507,7 @@ function openOrderConversation(row = {}) {
 async function getList() {
   loading.value = true;
   try {
-    const response = await listPurchaseOrder(queryParams.value);
+    const response = await listPurchaseOrder(proxy.addDateRange(queryParams.value, dateRange.value));
     orderList.value = response.rows || [];
     total.value = response.total || 0;
   } finally {
@@ -613,6 +668,7 @@ function handleQuery() {
 }
 
 function resetQuery() {
+  dateRange.value = [];
   proxy.resetForm("queryRef");
   handleQuery();
 }

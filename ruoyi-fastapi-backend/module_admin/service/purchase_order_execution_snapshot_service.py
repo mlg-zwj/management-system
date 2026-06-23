@@ -1,3 +1,5 @@
+from datetime import date, datetime
+
 from sqlalchemy import and_, case, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -34,6 +36,74 @@ class PurchaseOrderExecutionSnapshotService:
             return round(float(value or 0), 3)
         except (TypeError, ValueError):
             return 0.0
+
+    @staticmethod
+    def _to_date(value) -> date | None:
+        if value is None:
+            return None
+        if isinstance(value, datetime):
+            return value.date()
+        if isinstance(value, date):
+            return value
+        text = str(value).strip()
+        if not text:
+            return None
+        try:
+            return datetime.fromisoformat(text.replace('Z', '+00:00')).date()
+        except ValueError:
+            try:
+                return date.fromisoformat(text[:10])
+            except ValueError:
+                return None
+
+    @classmethod
+    def _build_delivery_risk_fields(
+        cls,
+        row: dict,
+        current_stage_code: str,
+        *,
+        today: date | None = None,
+    ) -> dict:
+        due_date = cls._to_date(
+            cls._row_value(
+                row,
+                'latest_expected_date',
+                'latestExpectedDate',
+                'expected_date',
+                'expectedDate',
+            )
+        )
+        if due_date is None:
+            return {
+                'remainingDays': None,
+                'deliveryRiskStatus': 'unknown',
+                'deliveryRiskLabel': '未设交期',
+            }
+
+        remaining_days = (due_date - (today or date.today())).days
+        if current_stage_code == 'cancelled':
+            status = 'cancelled'
+            label = '已取消'
+        elif current_stage_code == 'finish_inbound':
+            status = 'completed'
+            label = '已完成'
+        elif remaining_days < 0:
+            status = 'overdue'
+            label = f'已逾期{abs(remaining_days)}天'
+        elif remaining_days == 0:
+            status = 'due_today'
+            label = '今天到期'
+        elif remaining_days <= 2:
+            status = 'due_soon'
+            label = f'{remaining_days}天后到期'
+        else:
+            status = 'normal'
+            label = f'{remaining_days}天后到期'
+        return {
+            'remainingDays': remaining_days,
+            'deliveryRiskStatus': status,
+            'deliveryRiskLabel': label,
+        }
 
     @classmethod
     def _build_order_execution_fields(cls, row: dict, metrics: dict) -> dict:
@@ -102,6 +172,7 @@ class PurchaseOrderExecutionSnapshotService:
             'pendingArrivalQuantity': pending_arrival_quantity,
             'pendingInboundQuantity': pending_inbound_quantity,
             'executionProgressPercent': execution_progress_percent,
+            **cls._build_delivery_risk_fields(row, current_stage_code),
         }
 
     @classmethod

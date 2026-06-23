@@ -60,6 +60,14 @@ class PurchaseOrderService:
         return PurchaseOrderExecutionSnapshotService._build_order_execution_fields(row, metrics)
 
     @classmethod
+    def _build_delivery_risk_fields(cls, row: dict, current_stage_code: str, *, today=None) -> dict:
+        return PurchaseOrderExecutionSnapshotService._build_delivery_risk_fields(
+            row,
+            current_stage_code,
+            today=today,
+        )
+
+    @classmethod
     def _build_reject_transfer_fields(cls, row: dict, task: dict | None) -> dict:
         return PurchaseOrderExecutionSnapshotService._build_reject_transfer_fields(row, task)
 

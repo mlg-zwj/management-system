@@ -9,7 +9,7 @@ const pageSource = readFileSync(
 
 assert.match(pageSource, /route\.query\.requestId/, "purchase order page should read requestId from route query");
 assert.match(pageSource, /queryParams\.value\.requestId\s*=\s*Number\(route\.query\.requestId\)/, "purchase order page should seed requestId filter from route query");
-assert.match(pageSource, /listPurchaseOrder\(queryParams\.value\)/, "purchase order page should send queryParams to order list API");
+assert.match(pageSource, /listPurchaseOrder\(proxy\.addDateRange\(queryParams\.value,\s*dateRange\.value\)\)/, "purchase order page should send query params and delivery date range to order list API");
 assert.match(pageSource, /path:\s*"\/purchase\/arrival-confirm\/index"/, "purchase order page should route warehouse orders to arrival confirm");
 assert.match(pageSource, /path:\s*"\/purchase\/directDelivery\/index"/, "purchase order page should route direct orders to direct delivery");
 assert.match(pageSource, /const detailOpen = ref\(false\)/, "purchase order page should manage a dedicated detail dialog");
@@ -24,9 +24,18 @@ assert.match(pageSource, /supplierConfirmTime/, "purchase order detail should ma
 assert.match(pageSource, /supplierConfirmUserName/, "purchase order detail should map supplier confirm user name");
 assert.match(pageSource, /supplierConfirmRemark/, "purchase order detail should map supplier confirm remark");
 assert.match(pageSource, /latestExpectedDate/, "purchase order detail should map latest expected date");
+assert.match(pageSource, /deliveryRiskStatus/, "purchase order page should map delivery risk status");
+assert.match(pageSource, /deliveryRiskLabel/, "purchase order page should map delivery risk label");
+assert.match(pageSource, /const dateRange = ref\(\[\]\)/, "purchase order page should keep a delivery date range filter");
+assert.match(pageSource, /proxy\.addDateRange\(queryParams\.value,\s*dateRange\.value\)/, "purchase order page should pass delivery date range to list API");
+assert.match(pageSource, /prop="supplierConfirmStatus"/, "purchase order page should expose supplier acceptance status filter");
+assert.match(pageSource, /prop="status"/, "purchase order page should expose order status filter");
+assert.match(pageSource, /label="交期风险"/, "purchase order page should show delivery risk");
+assert.match(pageSource, /function deliveryRiskTagType\(status\)/, "purchase order page should style delivery risk tags");
 assert.match(pageSource, /label="接单时间"/, "purchase order detail should show supplier confirm time");
 assert.match(pageSource, /label="供应商反馈"/, "purchase order detail should show supplier confirm remark");
 assert.match(pageSource, /label="最新交期"/, "purchase order detail should show latest expected date");
+assert.match(pageSource, /label="交期风险"/, "purchase order detail should show delivery risk");
 assert.match(pageSource, /materialMark:\s*source\.materialMark\s*\?\?\s*source\.material_mark/, "purchase order detail rows should normalize material mark");
 assert.match(pageSource, /label="材质"\s+prop="materialMark"/, "purchase order detail dialog should render a material mark column");
 assert.doesNotMatch(pageSource, /<el-table-column label="合同号"[^>]*prop="contractNo"/, "purchase order list should not show contract no column");
