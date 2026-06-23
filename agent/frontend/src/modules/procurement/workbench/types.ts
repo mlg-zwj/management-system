@@ -76,6 +76,7 @@ export type PurchaseWorkbenchGroup = {
   requestKey?: string;
   externalOrderId?: string;
   erpOrderId?: string;
+  erpGroupId?: string;
   groupNo?: string;
   supplierCode?: string;
   receiveSiteName?: string;

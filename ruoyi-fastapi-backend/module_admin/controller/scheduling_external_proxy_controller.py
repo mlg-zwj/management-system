@@ -151,6 +151,7 @@ def _request_correlation_id(request: Request) -> str:
     correlation_id = (
         request.headers.get(_CORRELATION_ID_HEADER)
         or request.headers.get(_TRACE_ID_HEADER)
+        or ''
     ).strip()
     return correlation_id or str(uuid4())
 

@@ -11,6 +11,7 @@ export function PurchaseWorkbenchSupplierProgressList({
   supplierTasks,
   title = "供应商询价状态",
   onOpenQuote,
+  onSendInquiry,
   onFollowup,
   onReportException,
 }: {
@@ -18,6 +19,7 @@ export function PurchaseWorkbenchSupplierProgressList({
   supplierTasks: PurchaseWorkbenchSupplierTask[];
   title?: string;
   onOpenQuote: (notification: BuyerQuoteNotification) => void;
+  onSendInquiry?: (task: PurchaseWorkbenchSupplierTask) => void;
   onFollowup?: (task: PurchaseWorkbenchSupplierTask) => void;
   onReportException?: (task: PurchaseWorkbenchSupplierTask) => void;
 }) {
@@ -41,6 +43,7 @@ export function PurchaseWorkbenchSupplierProgressList({
             onFollowup={onFollowup}
             onOpenQuote={onOpenQuote}
             onReportException={onReportException}
+            onSendInquiry={onSendInquiry}
           />
         ))}
       </div>
@@ -52,21 +55,25 @@ function PurchaseWorkbenchSupplierProgressRow({
   busy,
   task,
   onOpenQuote,
+  onSendInquiry,
   onFollowup,
   onReportException,
 }: {
   busy: boolean;
   task: PurchaseWorkbenchSupplierTask;
   onOpenQuote: (notification: BuyerQuoteNotification) => void;
+  onSendInquiry?: (task: PurchaseWorkbenchSupplierTask) => void;
   onFollowup?: (task: PurchaseWorkbenchSupplierTask) => void;
   onReportException?: (task: PurchaseWorkbenchSupplierTask) => void;
 }) {
   const row = supplierProgressRowView({
     canFollowup: Boolean(onFollowup),
     canReportException: Boolean(onReportException),
+    canSendInquiry: Boolean(onSendInquiry),
     task,
   });
   const acceptedAction = row.action.kind === "accepted" ? row.action : null;
+  const canSendInquiry = row.action.kind === "inquiry" && onSendInquiry;
   const quoteNotification = row.action.kind === "quote" ? row.action.notification : null;
   return (
     <div className="purchase-workbench-supplier-row">
@@ -115,6 +122,16 @@ function PurchaseWorkbenchSupplierProgressRow({
         >
           <Eye size={14} />
           <span>查看明细</span>
+        </button>
+      ) : canSendInquiry ? (
+        <button
+          className="workflow-secondary-button compact"
+          disabled={busy}
+          type="button"
+          onClick={() => onSendInquiry(task)}
+        >
+          <Send size={14} />
+          <span>询价</span>
         </button>
       ) : (
         <span className="purchase-workbench-supplier-placeholder">-</span>

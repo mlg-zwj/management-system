@@ -6,6 +6,7 @@ import { formatDateTime, formatNumber } from "./utils";
 
 type SupplierProgressAction =
   | { kind: "accepted"; canFollowup: boolean; canReportException: boolean }
+  | { kind: "inquiry" }
   | { kind: "quote"; notification: BuyerQuoteNotification }
   | { kind: "none" };
 
@@ -22,14 +23,16 @@ export function supplierProgressHeaderSummary({
 export function supplierProgressRowView({
   canFollowup,
   canReportException,
+  canSendInquiry,
   task,
 }: {
   canFollowup: boolean;
   canReportException: boolean;
+  canSendInquiry: boolean;
   task: PurchaseWorkbenchSupplierTask;
 }) {
   return {
-    action: supplierProgressAction({ canFollowup, canReportException, task }),
+    action: supplierProgressAction({ canFollowup, canReportException, canSendInquiry, task }),
     deliveryLabel: supplierProgressDeliveryLabel(task),
     priceLabel: formatNumber(task.finalConfirmedPrice),
     replyLabel: task.quotedAt
@@ -63,10 +66,12 @@ function supplierProgressDeliveryLabel(task: PurchaseWorkbenchSupplierTask) {
 function supplierProgressAction({
   canFollowup,
   canReportException,
+  canSendInquiry,
   task,
 }: {
   canFollowup: boolean;
   canReportException: boolean;
+  canSendInquiry: boolean;
   task: PurchaseWorkbenchSupplierTask;
 }): SupplierProgressAction {
   if ((canFollowup || canReportException) && purchaseWorkbenchSupplierTaskIsAccepted(task)) {
@@ -74,6 +79,9 @@ function supplierProgressAction({
   }
   if (task.quoteNotification) {
     return { kind: "quote", notification: task.quoteNotification };
+  }
+  if (canSendInquiry && task.supplierId) {
+    return { kind: "inquiry" };
   }
   return { kind: "none" };
 }

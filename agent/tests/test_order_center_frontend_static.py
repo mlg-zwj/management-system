@@ -26,6 +26,56 @@ def test_order_center_page_shows_trace_without_related_task_summary() -> None:
     assert "notifyRoleAttentionChanged" not in component
 
 
+def test_purchase_workbench_keeps_shipped_supplier_orders_visible() -> None:
+    model = (
+        FRONTEND_ROOT
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchSupplierTaskStateModel.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "delivery_created" in model
+    assert "SHIPMENT_CREATED_STATUSES.includes(normalized)" in model
+    assert "return \"已发货\"" in model
+    assert "FOLLOWUP_STATUSES.includes(task.status.toLowerCase())" in model
+    assert "const accepted = tasks.filter(purchaseWorkbenchSupplierTaskIsAccepted)" in model
+
+
+def test_purchase_workbench_sends_hardware_inquiry_from_supplier_row() -> None:
+    proxy = (
+        FRONTEND_ROOT
+        / "app"
+        / "api"
+        / "procurement-agent"
+        / "[...path]"
+        / "route.ts"
+    ).read_text(encoding="utf-8")
+    api = (FRONTEND_ROOT / "lib" / "api.ts").read_text(encoding="utf-8")
+    supplier_list = (
+        FRONTEND_ROOT
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "PurchaseWorkbenchSupplierProgressList.tsx"
+    ).read_text(encoding="utf-8")
+    inquiry_hook = (
+        FRONTEND_ROOT
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "usePurchaseDecisionInquiry.ts"
+    ).read_text(encoding="utf-8")
+
+    assert '"purchase/decision"' in proxy
+    assert "sendPurchaseDecisionInquiry" in api
+    assert "send-inquiry" in api
+    assert "<span>询价</span>" in supplier_list
+    assert "onSendInquiry(task)" in supplier_list
+    assert "sendPurchaseDecisionInquiry(groupId, supplierId)" in inquiry_hook
+    assert "创建询价会话" not in inquiry_hook
+
+
 def test_role_task_queue_panel_owns_full_task_cards() -> None:
     panel = (FRONTEND_ROOT / "components" / "RoleTaskQueuePanel.tsx").read_text(encoding="utf-8")
     todo_page = (FRONTEND_ROOT / "app" / "todo" / "page.tsx").read_text(encoding="utf-8")

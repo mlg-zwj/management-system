@@ -83,11 +83,11 @@ class ExternalHoursDbSettings(BaseSettings):
     外部工时库配置
     """
 
-    remote_pg_host: str = '127.0.0.1'
-    remote_pg_port: int = 5432
+    remote_pg_host: str = '192.168.3.5'
+    remote_pg_port: int = 15432
     remote_pg_user: str = 'postgres'
-    remote_pg_password: str = ''
-    remote_pg_db: str = 'postgres'
+    remote_pg_password: str = 'postgres'
+    remote_pg_db: str = 'mold_cost_db'
 
 
 class RedisSettings(BaseSettings):
@@ -184,10 +184,10 @@ class CostDbSettings(BaseSettings):
     """
 
     cost_db_enabled: bool = True
-    cost_db_host: str = '192.168.3.91'
-    cost_db_port: int = 5432
+    cost_db_host: str = '192.168.3.5'
+    cost_db_port: int = 15432
     cost_db_username: str = 'postgres'
-    cost_db_password: str = ''
+    cost_db_password: str = 'postgres'
     cost_db_database: str = 'mold_cost_db'
 
 
@@ -197,11 +197,11 @@ class OutsourceDbSettings(BaseSettings):
     """
 
     outsource_db_enabled: bool = True
-    outsource_db_host: str = '192.168.3.178'
-    outsource_db_port: int = 5432
+    outsource_db_host: str = '192.168.3.5'
+    outsource_db_port: int = 15432
     outsource_db_username: str = 'postgres'
-    outsource_db_password: str = ''
-    outsource_db_database: str = 'postgres'
+    outsource_db_password: str = 'postgres'
+    outsource_db_database: str = 'erp'
 
 
 class SchedulingExternalSettings(BaseSettings):

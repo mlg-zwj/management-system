@@ -77,6 +77,19 @@
                   />
                 </el-select>
               </el-form-item>
+              <el-form-item label="部门" prop="deptId">
+                <el-tree-select
+                  v-model="queryParams.deptId"
+                  :data="deptOptions"
+                  :props="{ value: 'id', label: 'label', children: 'children' }"
+                  value-key="id"
+                  placeholder="选择部门"
+                  clearable
+                  check-strictly
+                  style="width: 200px"
+                  @change="handleQuery"
+                />
+              </el-form-item>
               <el-form-item label="创建时间" class="create-time-item">
                 <el-date-picker
                   v-model="dateRange"
@@ -194,6 +207,28 @@
                 v-if="columns.deptName.visible"
                 :show-overflow-tooltip="true"
               />
+              <el-table-column
+                label="角色"
+                align="center"
+                key="roleGroup"
+                v-if="columns.roleGroup.visible"
+                :show-overflow-tooltip="true"
+              >
+                <template #default="scope">
+                  <span>{{ scope.row.roleGroup || "-" }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                label="岗位"
+                align="center"
+                key="postGroup"
+                v-if="columns.postGroup.visible"
+                :show-overflow-tooltip="true"
+              >
+                <template #default="scope">
+                  <span>{{ scope.row.postGroup || "-" }}</span>
+                </template>
+              </el-table-column>
               <el-table-column
                 label="绑定供应商"
                 align="center"
@@ -739,6 +774,8 @@ const columns = ref({
   userName: { label: "用户名称", visible: true },
   nickName: { label: "用户昵称", visible: true },
   deptName: { label: "部门", visible: true },
+  roleGroup: { label: "角色", visible: true },
+  postGroup: { label: "岗位", visible: false },
   partnerName: { label: "绑定供应商", visible: true },
   phonenumber: { label: "手机号码", visible: true },
   status: { label: "状态", visible: true },

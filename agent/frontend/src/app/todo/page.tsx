@@ -916,6 +916,7 @@ export default function TodoPage() {
               {status ? <div className="new-chat-status todo-page-status">{status}</div> : null}
               <RoleTaskQueuePanel
                 id={TODO_NOTIFICATION_ANCHORS.summary}
+                onLoadSuccess={() => setStatus("")}
                 roleKey={activeRoleResident.key}
               />
               {sessionId ? (

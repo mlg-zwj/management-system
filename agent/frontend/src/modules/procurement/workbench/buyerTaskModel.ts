@@ -174,7 +174,15 @@ export function buyerProcurementTaskLabel(task: BuyerProcurementTask) {
 
 export function isVisibleBuyerProcurementTask(task: BuyerProcurementTask) {
   const label = buyerProcurementTaskLabel(task);
-  return task.status === "pending_split" && label.length > 0;
+  return (
+    [
+      "pending_split",
+      "pending_inquiry",
+      "inquiry_published",
+      "pending_order",
+      "exception_pending",
+    ].includes(String(task.status ?? "")) && label.length > 0
+  );
 }
 
 export function shouldRefreshBuyerTaskSplitDetail(task: BuyerProcurementTask) {

@@ -17,6 +17,7 @@ type PurchaseWorkbenchOrderSupplierStatusView =
   | { kind: "empty" }
   | {
       kind: "ready";
+      canSendInquiry: boolean;
       isAcceptanceFollowup: boolean;
       showDeliveryDetails: boolean;
       supplierTasks: PurchaseWorkbenchSupplierTask[];
@@ -102,6 +103,7 @@ export function purchaseWorkbenchOrderSupplierStatusView({
   const isAcceptanceFollowup = order.statusTone === "done" && purchaseWorkbenchOrderIsAcceptanceFollowup(order);
   return {
     isAcceptanceFollowup,
+    canSendInquiry: order.statusTone === "active",
     kind: "ready",
     showDeliveryDetails: isAcceptanceFollowup,
     supplierTasks,

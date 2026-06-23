@@ -171,6 +171,18 @@ class WorkflowSeedService:
         return role_ids or await cls._resolve_role_ids_by_keys(db, ('admin',)) or '1'
 
     @classmethod
+    async def _resolve_production_control_role_ids(cls, db: AsyncSession) -> str:
+        role_ids = await cls._resolve_role_ids_by_keys(
+            db,
+            (
+                'production_control',
+                'production_manager',
+                'production_planner',
+            ),
+        )
+        return role_ids or await cls._resolve_role_ids_by_keys(db, ('admin',)) or '1'
+
+    @classmethod
     async def _ensure_linear_approval_process(
         cls,
         db: AsyncSession,
@@ -303,6 +315,24 @@ class WorkflowSeedService:
         )
 
     @classmethod
+    async def ensure_production_outsource_approval_process(cls, db: AsyncSession) -> None:
+        await cls._ensure_linear_approval_process(
+            db,
+            process_code='production_outsource_approval',
+            process_name='排产委外审批',
+            process_type='production_outsource',
+            description='预排产产生委外建议后，由生管审批是否允许转委外',
+            approval_nodes=[
+                (
+                    'PRODUCTION_CONTROL_APPROVAL',
+                    '生管审批',
+                    'role',
+                    await cls._resolve_production_control_role_ids(db),
+                ),
+            ],
+        )
+
+    @classmethod
     async def retire_legacy_approval_processes(cls, db: AsyncSession) -> None:
         result = await db.execute(
             select(ProcessDefinition).where(
@@ -329,6 +359,11 @@ class WorkflowSeedService:
 
     @classmethod
     async def ensure_design_approval_template_processes(cls, db: AsyncSession) -> None:
+        await cls.ensure_approval_template_processes(db)
+
+    @classmethod
+    async def ensure_approval_template_processes(cls, db: AsyncSession) -> None:
         await cls.retire_legacy_approval_processes(db)
         await cls.ensure_design_new_model_approval_process(db)
         await cls.ensure_design_modify_model_approval_process(db)
+        await cls.ensure_production_outsource_approval_process(db)

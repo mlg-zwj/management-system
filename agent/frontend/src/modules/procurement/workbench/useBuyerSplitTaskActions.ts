@@ -8,6 +8,7 @@ import {
   type BuyerProcurementTask,
 } from "@/lib/api";
 import {
+  isVisibleBuyerProcurementTask,
   shouldRefreshBuyerTaskSplitDetail,
 } from "@/modules/procurement/workbench/buyerTaskModel";
 import {
@@ -82,7 +83,9 @@ export function useBuyerSplitTaskActions({
         .then((result) => {
           const feedback = buyerTaskPublishMessage(task, result);
           const nextStep = buyerTaskPublishStep(result);
-          setPublishedTaskIds((current) => new Set(current).add(task.id));
+          if (!isVisibleBuyerProcurementTask(result.task)) {
+            setPublishedTaskIds((current) => new Set(current).add(task.id));
+          }
           appendAssistantMessageRef.current(feedback, "采购分流");
           showWorkflowToastRef.current("拆单已提交", nextStep, feedback);
           touchSessionRef.current(sessionId);

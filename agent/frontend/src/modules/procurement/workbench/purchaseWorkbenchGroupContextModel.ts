@@ -9,6 +9,7 @@ export function purchaseWorkbenchContextLines(group: PurchaseWorkbenchGroup) {
     group.requestKey ? `请求Key：${group.requestKey}` : "",
     group.externalOrderId ? `外部订单ID：${group.externalOrderId}` : "",
     group.erpOrderId ? `采购订单ID：${group.erpOrderId}` : "",
+    group.erpGroupId ? `ERP拆单组ID：${group.erpGroupId}` : "",
     group.groupNo ? `分组号：${group.groupNo}` : "",
     group.sourceOrderId ? `Agent订单ID：${group.sourceOrderId}` : "",
     group.moldNo ? `模号：${group.moldNo}` : "",

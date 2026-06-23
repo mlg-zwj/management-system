@@ -1,6 +1,12 @@
 import type { PurchaseWorkbenchStatusTone, PurchaseWorkbenchSupplierTask } from "./types";
 import { getNumberLike, plainText } from "./utils";
 
+const ACCEPTED_STATUSES = ["accepted", "order_accepted", "supplier_order_accepted"];
+const SHIPMENT_CREATED_STATUSES = ["delivery_created", "supplier_delivery_created", "shipment_created"];
+const SHIPPING_STATUSES = ["shipping", "delivering", "arrival_pending"];
+const FOLLOWUP_STATUSES = [...ACCEPTED_STATUSES, ...SHIPMENT_CREATED_STATUSES, ...SHIPPING_STATUSES];
+const WAITING_ACCEPTANCE_STATUSES = ["awaiting_supplier_acceptance", "accept_pending", "pending_acceptance", "published"];
+
 export function purchaseWorkbenchSupplierStatusLabel(status: string | null | undefined) {
   const normalized = String(status || "").toLowerCase();
   if (["quoted", "quote_submitted", "quote_received"].includes(normalized)) {
@@ -9,8 +15,14 @@ export function purchaseWorkbenchSupplierStatusLabel(status: string | null | und
   if (["submitted_to_erp", "quote_submitted_to_erp"].includes(normalized)) {
     return "已提交";
   }
-  if (["accepted", "order_accepted", "supplier_order_accepted"].includes(normalized)) {
+  if (ACCEPTED_STATUSES.includes(normalized)) {
     return "已接单";
+  }
+  if (SHIPMENT_CREATED_STATUSES.includes(normalized)) {
+    return "已发货";
+  }
+  if (SHIPPING_STATUSES.includes(normalized)) {
+    return "发货中";
   }
   if (["rejected", "order_rejected", "supplier_rejected"].includes(normalized)) {
     return "已拒绝";
@@ -37,10 +49,7 @@ export function purchaseWorkbenchSupplierTaskHasQuote(task: PurchaseWorkbenchSup
 }
 
 export function purchaseWorkbenchSupplierTaskIsAccepted(task: PurchaseWorkbenchSupplierTask) {
-  return (
-    ["accepted", "order_accepted", "supplier_order_accepted"].includes(task.status.toLowerCase()) ||
-    task.statusLabel === "已接单"
-  );
+  return FOLLOWUP_STATUSES.includes(task.status.toLowerCase()) || task.statusLabel === "已接单";
 }
 
 export function purchaseWorkbenchSupplierTaskIsRejectedOrClosed(task: PurchaseWorkbenchSupplierTask) {
@@ -60,13 +69,8 @@ export function purchaseWorkbenchSupplierTaskIsAcceptanceCandidate(task: Purchas
     return false;
   }
   return [
-    "accepted",
-    "order_accepted",
-    "supplier_order_accepted",
-    "awaiting_supplier_acceptance",
-    "accept_pending",
-    "pending_acceptance",
-    "published",
+    ...FOLLOWUP_STATUSES,
+    ...WAITING_ACCEPTANCE_STATUSES,
     "queued_acceptance",
     "acceptance_queued",
     "queued",
@@ -77,11 +81,7 @@ export function purchaseWorkbenchSupplierStatusRank(task: PurchaseWorkbenchSuppl
   if (purchaseWorkbenchSupplierTaskIsAccepted(task)) {
     return 5;
   }
-  if (
-    ["awaiting_supplier_acceptance", "accept_pending", "pending_acceptance", "published"].includes(
-      task.status.toLowerCase(),
-    )
-  ) {
+  if (WAITING_ACCEPTANCE_STATUSES.includes(task.status.toLowerCase())) {
     return 4;
   }
   if (purchaseWorkbenchSupplierTaskHasQuote(task)) {

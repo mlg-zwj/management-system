@@ -30,6 +30,7 @@ export function PurchaseWorkbenchGroupDetailContent({
   const supplierLabel = purchaseWorkbenchGroupSupplierLabel(group);
   const receiveLabel = purchaseWorkbenchGroupReceiveLabel(group);
   const reason = group.routeReason;
+  const showReason = Boolean(reason && group.statusTone !== "success");
   if (showSplitPanel) {
     return (
       <div className="purchase-workbench-detail-content">
@@ -58,7 +59,7 @@ export function PurchaseWorkbenchGroupDetailContent({
             </div>
           ))}
         </dl>
-        {reason ? <p>{reason}</p> : null}
+        {showReason ? <p>{reason}</p> : null}
       </div>
       {group.details.length > 0 ? (
         <table className="purchase-workbench-detail-table">
@@ -81,8 +82,8 @@ export function PurchaseWorkbenchGroupDetailContent({
               <tr>
                 <th>物料</th>
                 <th>数量</th>
-                <th>供应商/报价</th>
-                <th>当前决策</th>
+                <th>规格</th>
+                <th>状态</th>
               </tr>
             ) : group.statusTone === "accepting" ? (
               <tr>
@@ -141,13 +142,10 @@ export function PurchaseWorkbenchGroupDetailContent({
                 ) : group.statusTone === "success" ? (
                   <>
                     <td>{detail.quantityLabel}</td>
+                    <td>{detail.specification || "-"}</td>
                     <td>
-                      <strong>{supplierLabel}</strong>
-                      <span>{group.priceStatusLabel ?? "待确认"}</span>
-                    </td>
-                    <td>
-                      <strong>{group.routeStatusLabel ?? detail.statusLabel}</strong>
-                      <span>{group.routeReason ?? group.nextStepLabel}</span>
+                      <strong>{group.priceStatusLabel ?? "已有价格"}</strong>
+                      <span>{group.routeStatusLabel ?? detail.statusLabel}</span>
                     </td>
                   </>
                 ) : group.statusTone === "accepting" ? (

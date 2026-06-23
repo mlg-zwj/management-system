@@ -19,6 +19,7 @@ from backend.app.modules.procurement.adapters.buyer_split_inquiry_groups import 
     _auto_route_results_from_split,
     _inquiry_groups_from_erp_split,
 )
+from backend.app.modules.procurement.core import BuyerFlowStatus
 from backend.app.modules.procurement.handlers import (
     buyer_route_executor,
     buyer_route_preview,
@@ -158,9 +159,19 @@ class BuyerSplitPublishFlow:
             for action in route_actions
             if action.get("action") == "direct_award" and action.get("status") == "routed"
         ]
+        failed_route_actions = [
+            action
+            for action in route_actions
+            if str(action.get("status") or "").lower() != "routed"
+        ]
+        next_status = (
+            BuyerFlowStatus.PENDING_ORDER.value
+            if failed_route_actions
+            else BuyerFlowStatus.ROUTE_RESOLVED.value
+        )
         completed_task = {
             **task,
-            "status": "route_resolved",
+            "status": next_status,
             "publishedAt": now,
             "updatedAt": now,
             "publishResult": {
@@ -180,6 +191,12 @@ class BuyerSplitPublishFlow:
                     assignments=all_assignments,
                 ),
                 "awards": awards,
+                "routeFailedCount": len(failed_route_actions),
+                "routeFailureMessages": [
+                    str(action.get("message") or "")
+                    for action in failed_route_actions
+                    if str(action.get("message") or "").strip()
+                ],
                 "quoteGroupCount": _route_action_count(route_actions, action="dispatch_quote"),
                 "directAwardCount": _route_action_count(route_actions, action="direct_award"),
                 "pricedGroupCount": len(

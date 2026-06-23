@@ -11,6 +11,8 @@ from psycopg2.extras import RealDictCursor
 from config.env import ExternalHoursDbConfig
 from utils.log_util import logger
 
+EXTERNAL_HOURS_QUERY_TIMEOUT_MS = 8000
+
 
 @dataclass
 class ExternalHoursLookupResult:
@@ -96,6 +98,7 @@ class ExternalHoursLookupService:
                 user=ExternalHoursDbConfig.remote_pg_user,
                 password=ExternalHoursDbConfig.remote_pg_password,
                 connect_timeout=5,
+                options=f'-c statement_timeout={EXTERNAL_HOURS_QUERY_TIMEOUT_MS}',
             ) as conn:
                 with conn.cursor(cursor_factory=RealDictCursor) as cursor:
                     cursor.execute(query, params)

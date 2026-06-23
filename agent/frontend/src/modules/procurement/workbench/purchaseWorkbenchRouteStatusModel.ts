@@ -155,6 +155,9 @@ export function purchaseWorkbenchNextStepLabel(
     return "等待供应商报价，到期或截单后提交比价";
   }
   if (tone === "success") {
+    if (routeLabel === "已有价，可直采") {
+      return "已有价格，待采购确认后生成采购订单";
+    }
     return "报价或接单结果待采购确认，随后生成采购订单";
   }
   if (tone === "accepting") {

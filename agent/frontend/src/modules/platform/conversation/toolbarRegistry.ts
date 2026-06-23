@@ -9,6 +9,7 @@ export type ConversationToolbarContext = {
   roleLabel?: string | null;
   capabilities: NormalizedRoleCapabilities;
   surface: ConversationToolbarSurface;
+  onPreparedMessage?: (prompt: string) => void;
 };
 
 export type ConversationToolbarIcon = ComponentType<{

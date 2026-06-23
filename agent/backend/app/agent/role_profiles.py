@@ -439,7 +439,7 @@ ROLE_PROFILES: tuple[AgentRoleProfile, ...] = (
 ROLE_PROFILE_BY_KEY = {profile.key: profile for profile in ROLE_PROFILES}
 
 # actor_role 是接口层的粗角色，不能直接等同 ERP roleResident。
-# 开发阶段已清理历史会话和旧 roleKey 别名，这里不再把旧称兜底成 activeRole。
+
 ACTOR_ROLE_ALIASES = {
     "supplier": "supplier",
     "user": "",

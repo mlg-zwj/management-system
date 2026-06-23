@@ -38,7 +38,11 @@ function preferWorkbenchOrderLabel(values: Array<string | null | undefined>) {
   if (moldLike) {
     return moldLike;
   }
-  return labels.find((value) => !/^PR/i.test(value)) ?? labels[0];
+  return (
+    labels.find((value) => !/^PR/i.test(value) && !/^\d+$/.test(value)) ??
+    labels.find((value) => /^PR/i.test(value)) ??
+    labels[0]
+  );
 }
 
 export function purchaseOrderDisplayLabel(order: ProcurementPurchaseOrder) {
@@ -54,14 +58,46 @@ export function purchaseOrderDisplayLabel(order: ProcurementPurchaseOrder) {
 
 export function buyerTaskDisplayLabel(task: BuyerProcurementTask) {
   const erpPayload = getRecord(task.erpPayload) ?? {};
+  const detailRecords = buyerTaskNestedRecords(task);
   return preferWorkbenchOrderLabel([
     task.requestNo,
     task.orderNo,
     firstCompactText([erpPayload], ["requestNo", "externalOrderNo", "orderNo", "externalOrderId"]),
+    firstCompactText(detailRecords, ["requestNo", "orderNo", "externalOrderNo"]),
     task.externalOrderId,
     task.externalRequestId,
     task.requestKey,
   ]);
+}
+
+function buyerTaskNestedRecords(task: BuyerProcurementTask) {
+  const records: Record<string, unknown>[] = [];
+  if (Array.isArray(task.details)) {
+    task.details.forEach((item) => {
+      const record = getRecord(item);
+      if (record) {
+        records.push(record);
+      }
+    });
+  }
+  if (Array.isArray(task.splitGroups)) {
+    task.splitGroups.forEach((group) => {
+      const groupRecord = getRecord(group);
+      if (groupRecord) {
+        records.push(groupRecord);
+      }
+      const groupDetails = groupRecord?.details;
+      if (Array.isArray(groupDetails)) {
+        groupDetails.forEach((item) => {
+          const record = getRecord(item);
+          if (record) {
+            records.push(record);
+          }
+        });
+      }
+    });
+  }
+  return records;
 }
 
 export function buyerQuoteDisplayLabel(notification: BuyerQuoteNotification) {
