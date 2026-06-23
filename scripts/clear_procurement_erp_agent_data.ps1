@@ -1,9 +1,9 @@
 param(
-    [string]$DbHost = $(if ($env:ERP_DB_HOST) { $env:ERP_DB_HOST } else { "192.168.3.56" }),
-    [int]$DbPort = $(if ($env:ERP_DB_PORT) { [int]$env:ERP_DB_PORT } else { 5432 }),
+    [string]$DbHost = $(if ($env:ERP_DB_HOST) { $env:ERP_DB_HOST } else { "192.168.3.5" }),
+    [int]$DbPort = $(if ($env:ERP_DB_PORT) { [int]$env:ERP_DB_PORT } else { 15432 }),
     [string]$DbUser = $(if ($env:ERP_DB_USERNAME) { $env:ERP_DB_USERNAME } else { "postgres" }),
-    [string]$DbPassword = $(if ($env:ERP_DB_PASSWORD) { $env:ERP_DB_PASSWORD } else { "123" }),
-    [string]$ErpDatabase = $(if ($env:ERP_DB_DATABASE) { $env:ERP_DB_DATABASE } else { "postgres" }),
+    [string]$DbPassword = $(if ($env:ERP_DB_PASSWORD) { $env:ERP_DB_PASSWORD } else { "postgres" }),
+    [string]$ErpDatabase = $(if ($env:ERP_DB_DATABASE) { $env:ERP_DB_DATABASE } else { "erp" }),
     [string]$AgentDatabase = $(if ($env:AGENT_DB_DATABASE) { $env:AGENT_DB_DATABASE } else { "agent" })
 )
 

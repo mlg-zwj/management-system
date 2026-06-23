@@ -5,15 +5,15 @@ param(
     [int]$ErpFrontendPort = 18080,
     [int]$CaiGouBackendPort = 19080,
     [int]$CaiGouFrontendPort = 19081,
-    [int]$DevPostgresPort = 5432,
+    [int]$DevPostgresPort = 15432,
     [int]$DevRedisPort = 16379,
-    [string]$ErpDbHost = $(if ($env:ERP_DB_HOST) { $env:ERP_DB_HOST } else { '192.168.3.56' }),
-    [int]$ErpDbPort = $(if ($env:ERP_DB_PORT) { [int]$env:ERP_DB_PORT } else { 5432 }),
+    [string]$ErpDbHost = $(if ($env:ERP_DB_HOST) { $env:ERP_DB_HOST } else { '192.168.3.5' }),
+    [int]$ErpDbPort = $(if ($env:ERP_DB_PORT) { [int]$env:ERP_DB_PORT } else { 15432 }),
     [string]$ErpDbUsername = $(if ($env:ERP_DB_USERNAME) { $env:ERP_DB_USERNAME } else { 'postgres' }),
-    [string]$ErpDbPassword = $(if ($env:ERP_DB_PASSWORD) { $env:ERP_DB_PASSWORD } else { '123' }),
-    [string]$ErpDbDatabase = $(if ($env:ERP_DB_DATABASE) { $env:ERP_DB_DATABASE } else { 'postgres' }),
-    [string]$AgentDbHost = $(if ($env:AGENT_DB_HOST) { $env:AGENT_DB_HOST } else { '192.168.3.56' }),
-    [int]$AgentDbPort = $(if ($env:AGENT_DB_PORT) { [int]$env:AGENT_DB_PORT } else { 5432 }),
+    [string]$ErpDbPassword = $(if ($env:ERP_DB_PASSWORD) { $env:ERP_DB_PASSWORD } else { 'postgres' }),
+    [string]$ErpDbDatabase = $(if ($env:ERP_DB_DATABASE) { $env:ERP_DB_DATABASE } else { 'erp' }),
+    [string]$AgentDbHost = $(if ($env:AGENT_DB_HOST) { $env:AGENT_DB_HOST } else { '192.168.3.5' }),
+    [int]$AgentDbPort = $(if ($env:AGENT_DB_PORT) { [int]$env:AGENT_DB_PORT } else { 15432 }),
     [string]$AgentDbUsername = $(if ($env:AGENT_DB_USERNAME) { $env:AGENT_DB_USERNAME } else { 'agent' }),
     [string]$AgentDbPassword = $(if ($env:AGENT_DB_PASSWORD) { $env:AGENT_DB_PASSWORD } else { 'agent' }),
     [string]$AgentDbDatabase = $(if ($env:AGENT_DB_DATABASE) { $env:AGENT_DB_DATABASE } else { 'agent' }),
@@ -24,8 +24,8 @@ param(
     [int]$RedisPort = $(if ($env:ERP_REDIS_PORT) { [int]$env:ERP_REDIS_PORT } else { 16379 }),
     [bool]$StartDevInfra = $(if ($env:START_DEV_INFRA -match '^(1|true|yes)$') { $true } else { $false }),
     [bool]$RunAgentMigrations = $(if ($env:RUN_AGENT_MIGRATIONS -match '^(1|true|yes)$') { $true } else { $false }),
-    [string]$DevInfraHost = $(if ($env:ERP_DEV_INFRA_HOST) { $env:ERP_DEV_INFRA_HOST } else { '192.168.3.56' }),
-    [switch]$UseSharedDevInfra = $(if ($env:USE_SHARED_DEV_INFRA -match '^(1|true|yes)$') { $true } else { $false }),
+    [string]$DevInfraHost = $(if ($env:ERP_DEV_INFRA_HOST) { $env:ERP_DEV_INFRA_HOST } else { '192.168.3.5' }),
+    [switch]$UseSharedDevInfra = $(if ($env:USE_SHARED_DEV_INFRA) { $env:USE_SHARED_DEV_INFRA -match '^(1|true|yes)$' } else { $true }),
     [string]$DevComposeProject = $(if ($env:COMPOSE_PROJECT_NAME) { $env:COMPOSE_PROJECT_NAME } else { 'erpsystem-dev' }),
     [string]$CaiGouComposeProject = $(if ($env:AGENT_COMPOSE_PROJECT) { $env:AGENT_COMPOSE_PROJECT } elseif ($env:CAIGOU_COMPOSE_PROJECT) { $env:CAIGOU_COMPOSE_PROJECT } else { 'agent' }),
     [string]$LanHost = $(if ($env:LAN_HOST) { $env:LAN_HOST } else { '' }),
@@ -94,7 +94,7 @@ if (-not $PSBoundParameters.ContainsKey('UseSharedDevInfra')) {
         $env:USE_SHARED_DEV_INFRA -match '^(1|true|yes)$'
     }
     else {
-        $false
+        $true
     }
 }
 if (-not $PSBoundParameters.ContainsKey('DevComposeProject') -and $env:COMPOSE_PROJECT_NAME) { $DevComposeProject = $env:COMPOSE_PROJECT_NAME }
@@ -146,10 +146,10 @@ elseif ($StartDevInfra) {
 }
 else {
     if ([string]::IsNullOrWhiteSpace($ErpDbHost)) { $ErpDbHost = '127.0.0.1' }
-    if ($ErpDbPort -le 0) { $ErpDbPort = 5432 }
+    if ($ErpDbPort -le 0) { $ErpDbPort = 15432 }
     if ([string]::IsNullOrWhiteSpace($AgentDbHost)) { $AgentDbHost = $ErpDbHost }
     if ($AgentDbPort -le 0) { $AgentDbPort = $ErpDbPort }
-    if ([string]::IsNullOrWhiteSpace($RedisHost)) { $RedisHost = '192.168.3.5' }
+    if ([string]::IsNullOrWhiteSpace($RedisHost)) { $RedisHost = '127.0.0.1' }
     if ($RedisPort -le 0) { $RedisPort = 16379 }
 }
 
@@ -719,6 +719,14 @@ function Invoke-DockerCompose {
 }
 
 function Start-DevInfra {
+    if ($UseSharedDevInfra) {
+        Write-Host "Step 1/5 using shared Docker PostgreSQL and Redis: $DevInfraConnectHost"
+        Wait-TcpPort -Name 'ERP PostgreSQL' -HostName $ErpDbHost -Port $ErpDbPort -TimeoutSec 60
+        Wait-TcpPort -Name 'Agent PostgreSQL' -HostName $AgentDbHost -Port $AgentDbPort -TimeoutSec 60
+        Wait-TcpPort -Name 'Redis' -HostName $RedisHost -Port $RedisPort -TimeoutSec 60
+        return
+    }
+
     if (-not $StartDevInfra) {
         Write-Host "Step 1/5 using configured PostgreSQL and Redis without Docker Compose..."
         Wait-TcpPort -Name 'ERP PostgreSQL' -HostName $ErpDbHost -Port $ErpDbPort -TimeoutSec 60
@@ -731,15 +739,8 @@ function Start-DevInfra {
         throw "docker-compose.dev.yml not found: $ComposeFile"
     }
 
-    if ($UseSharedDevInfra) {
-        Write-Host "Step 1/5 using shared PostgreSQL and Redis..."
-        Wait-TcpPort -Name 'Shared PostgreSQL' -HostName $DevInfraConnectHost -Port $DevPostgresPort -TimeoutSec 60
-        Wait-TcpPort -Name 'Shared Redis' -HostName $RedisHost -Port $RedisPort -TimeoutSec 60
-        return
-    }
-
-    Write-Host 'Step 1/5 starting Docker PostgreSQL and using shared Redis...'
-    Invoke-DockerCompose -Name 'dev-compose-up' -Arguments @('up', '-d', 'postgres')
+    Write-Host 'Step 1/5 starting Docker PostgreSQL and Redis...'
+    Invoke-DockerCompose -Name 'dev-compose-up' -Arguments @('up', '-d', 'postgres', 'redis')
     Invoke-DockerCompose -Name 'dev-compose-ensure-db' -Arguments @('exec', '-T', 'postgres', 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-f', '/docker-entrypoint-initdb.d/01-create-dev-databases.sql')
     Wait-TcpPort -Name 'Dev PostgreSQL' -HostName $DevInfraConnectHost -Port $DevPostgresPort -TimeoutSec 60
     Wait-TcpPort -Name 'Shared Redis' -HostName $RedisHost -Port $RedisPort -TimeoutSec 60
@@ -989,27 +990,27 @@ $erpEnv = @{
     REDIS_PORT = [string]$RedisPort
     REDIS_DATABASE = '2'
     COST_DB_ENABLED = $(if ($env:COST_DB_ENABLED) { $env:COST_DB_ENABLED } else { 'true' })
-    COST_DB_HOST = $(if ($env:COST_DB_HOST) { $env:COST_DB_HOST } else { '192.168.3.56' })
-    COST_DB_PORT = $(if ($env:COST_DB_PORT) { $env:COST_DB_PORT } else { '5432' })
+    COST_DB_HOST = $(if ($env:COST_DB_HOST) { $env:COST_DB_HOST } else { $ErpDbHost })
+    COST_DB_PORT = $(if ($env:COST_DB_PORT) { $env:COST_DB_PORT } else { [string]$ErpDbPort })
     COST_DB_USERNAME = $(if ($env:COST_DB_USERNAME) { $env:COST_DB_USERNAME } else { 'postgres' })
-    COST_DB_PASSWORD = $(if ($env:COST_DB_PASSWORD) { $env:COST_DB_PASSWORD } else { '123' })
+    COST_DB_PASSWORD = $(if ($env:COST_DB_PASSWORD) { $env:COST_DB_PASSWORD } else { $ErpDbPassword })
     COST_DB_DATABASE = $(if ($env:COST_DB_DATABASE) { $env:COST_DB_DATABASE } else { 'mold_cost_db' })
-    OUTSOURCE_DB_ENABLED = $(if ($env:OUTSOURCE_DB_ENABLED) { $env:OUTSOURCE_DB_ENABLED } else { 'false' })
-    OUTSOURCE_DB_HOST = $(if ($env:OUTSOURCE_DB_HOST) { $env:OUTSOURCE_DB_HOST } else { '192.168.3.56' })
-    OUTSOURCE_DB_PORT = $(if ($env:OUTSOURCE_DB_PORT) { $env:OUTSOURCE_DB_PORT } else { '5432' })
+    OUTSOURCE_DB_ENABLED = $(if ($env:OUTSOURCE_DB_ENABLED) { $env:OUTSOURCE_DB_ENABLED } else { 'true' })
+    OUTSOURCE_DB_HOST = $(if ($env:OUTSOURCE_DB_HOST) { $env:OUTSOURCE_DB_HOST } else { $ErpDbHost })
+    OUTSOURCE_DB_PORT = $(if ($env:OUTSOURCE_DB_PORT) { $env:OUTSOURCE_DB_PORT } else { [string]$ErpDbPort })
     OUTSOURCE_DB_USERNAME = $(if ($env:OUTSOURCE_DB_USERNAME) { $env:OUTSOURCE_DB_USERNAME } else { 'postgres' })
-    OUTSOURCE_DB_PASSWORD = $(if ($env:OUTSOURCE_DB_PASSWORD) { $env:OUTSOURCE_DB_PASSWORD } else { '123' })
-    OUTSOURCE_DB_DATABASE = $(if ($env:OUTSOURCE_DB_DATABASE) { $env:OUTSOURCE_DB_DATABASE } else { 'postgres' })
+    OUTSOURCE_DB_PASSWORD = $(if ($env:OUTSOURCE_DB_PASSWORD) { $env:OUTSOURCE_DB_PASSWORD } else { $ErpDbPassword })
+    OUTSOURCE_DB_DATABASE = $(if ($env:OUTSOURCE_DB_DATABASE) { $env:OUTSOURCE_DB_DATABASE } else { $ErpDbDatabase })
     WORK_ORDER_BRIDGE_ENABLED = $(if ($env:WORK_ORDER_BRIDGE_ENABLED) { $env:WORK_ORDER_BRIDGE_ENABLED } else { 'false' })
-    WORK_ORDER_BRIDGE_REMOTE_PG_HOST = $(if ($env:WORK_ORDER_BRIDGE_REMOTE_PG_HOST) { $env:WORK_ORDER_BRIDGE_REMOTE_PG_HOST } else { '192.168.3.56' })
-    WORK_ORDER_BRIDGE_REMOTE_PG_PORT = $(if ($env:WORK_ORDER_BRIDGE_REMOTE_PG_PORT) { $env:WORK_ORDER_BRIDGE_REMOTE_PG_PORT } else { '5432' })
+    WORK_ORDER_BRIDGE_REMOTE_PG_HOST = $(if ($env:WORK_ORDER_BRIDGE_REMOTE_PG_HOST) { $env:WORK_ORDER_BRIDGE_REMOTE_PG_HOST } else { $ErpDbHost })
+    WORK_ORDER_BRIDGE_REMOTE_PG_PORT = $(if ($env:WORK_ORDER_BRIDGE_REMOTE_PG_PORT) { $env:WORK_ORDER_BRIDGE_REMOTE_PG_PORT } else { [string]$ErpDbPort })
     WORK_ORDER_BRIDGE_REMOTE_PG_USER = $(if ($env:WORK_ORDER_BRIDGE_REMOTE_PG_USER) { $env:WORK_ORDER_BRIDGE_REMOTE_PG_USER } else { 'postgres' })
-    WORK_ORDER_BRIDGE_REMOTE_PG_PASSWORD = $(if ($env:WORK_ORDER_BRIDGE_REMOTE_PG_PASSWORD) { $env:WORK_ORDER_BRIDGE_REMOTE_PG_PASSWORD } else { '123' })
-    WORK_ORDER_BRIDGE_REMOTE_PG_DB = $(if ($env:WORK_ORDER_BRIDGE_REMOTE_PG_DB) { $env:WORK_ORDER_BRIDGE_REMOTE_PG_DB } else { 'postgres' })
-    REMOTE_PG_HOST = $(if ($env:REMOTE_PG_HOST) { $env:REMOTE_PG_HOST } else { '192.168.3.56' })
-    REMOTE_PG_PORT = $(if ($env:REMOTE_PG_PORT) { $env:REMOTE_PG_PORT } else { '5432' })
+    WORK_ORDER_BRIDGE_REMOTE_PG_PASSWORD = $(if ($env:WORK_ORDER_BRIDGE_REMOTE_PG_PASSWORD) { $env:WORK_ORDER_BRIDGE_REMOTE_PG_PASSWORD } else { $ErpDbPassword })
+    WORK_ORDER_BRIDGE_REMOTE_PG_DB = $(if ($env:WORK_ORDER_BRIDGE_REMOTE_PG_DB) { $env:WORK_ORDER_BRIDGE_REMOTE_PG_DB } else { $ErpDbDatabase })
+    REMOTE_PG_HOST = $(if ($env:REMOTE_PG_HOST) { $env:REMOTE_PG_HOST } else { $ErpDbHost })
+    REMOTE_PG_PORT = $(if ($env:REMOTE_PG_PORT) { $env:REMOTE_PG_PORT } else { [string]$ErpDbPort })
     REMOTE_PG_USER = $(if ($env:REMOTE_PG_USER) { $env:REMOTE_PG_USER } else { 'postgres' })
-    REMOTE_PG_PASSWORD = $(if ($env:REMOTE_PG_PASSWORD) { $env:REMOTE_PG_PASSWORD } else { '123' })
+    REMOTE_PG_PASSWORD = $(if ($env:REMOTE_PG_PASSWORD) { $env:REMOTE_PG_PASSWORD } else { $ErpDbPassword })
     REMOTE_PG_DB = $(if ($env:REMOTE_PG_DB) { $env:REMOTE_PG_DB } else { 'mold_cost_db' })
     SCHEDULING_EXTERNAL_PROXY_ENABLED = $(if ($env:SCHEDULING_EXTERNAL_PROXY_ENABLED) { $env:SCHEDULING_EXTERNAL_PROXY_ENABLED } else { 'false' })
     SCHEDULING_EXTERNAL_BASE_URL = $(if ($env:SCHEDULING_EXTERNAL_BASE_URL) { $env:SCHEDULING_EXTERNAL_BASE_URL } else { '' })
@@ -1035,7 +1036,7 @@ Start-ErpFrontend
 
 Write-Host 'Step 5/5 runtime summary...'
 & (Join-Path $Root 'scripts\check_runtime.ps1') `
-    -Ports $(if ($StartDevInfra -and -not $UseSharedDevInfra) { @($ErpFrontendPort, $ErpBackendPort, $CaiGouBackendPort, $CaiGouFrontendPort, $DevPostgresPort) } else { @($ErpFrontendPort, $ErpBackendPort, $CaiGouBackendPort, $CaiGouFrontendPort) }) `
+    -Ports $(if ($StartDevInfra -and -not $UseSharedDevInfra) { @($ErpFrontendPort, $ErpBackendPort, $CaiGouBackendPort, $CaiGouFrontendPort, $DevPostgresPort, $DevRedisPort) } else { @($ErpFrontendPort, $ErpBackendPort, $CaiGouBackendPort, $CaiGouFrontendPort) }) `
     -ErpFrontendPort $ErpFrontendPort `
     -ErpBackendPort $ErpBackendPort `
     -AgentBackendPort $CaiGouBackendPort `

@@ -48,8 +48,6 @@ playwright-report/
 
 # Environment and local runtime
 .env
-#.env.local
-.env.*.local
 .runtime/
 logs/
 *.log
