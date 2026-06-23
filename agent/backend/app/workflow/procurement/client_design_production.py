@@ -13,14 +13,25 @@ from backend.app.workflow.procurement.client_transport import (
 
 
 class ProcurementDesignProductionClientMixin:
-    def parse_design_file(self, file_path: str | Path, sheet_type: str) -> dict[str, Any]:
+    def parse_design_file(
+        self,
+        file_path: str | Path,
+        sheet_type: str,
+        *,
+        design_order_type: str = "new_model",
+        design_order_sub_type: str | None = None,
+    ) -> dict[str, Any]:
         path = Path(file_path)
         with path.open("rb") as file:
             files = {"file": (_display_filename(path.name), file)}
             return self._request(
                 "POST",
                 "/design/upload/parse",
-                data={"sheetType": sheet_type},
+                data={
+                    "sheetType": sheet_type,
+                    "designOrderType": design_order_type,
+                    "designOrderSubType": design_order_sub_type or "",
+                },
                 files=files,
             )
 

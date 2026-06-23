@@ -624,7 +624,7 @@ function dataWidgetColumns(section: MessageWidgetSection, rows: Record<string, u
     columnKeys.has("materialName") &&
     columnKeys.has("specification") &&
     columnKeys.has("quantity");
-  return isMaterialDetailTable ? MATERIAL_DETAIL_COLUMNS : columns;
+  return isMaterialDetailTable && !columnKeys.has("imageStatus") ? MATERIAL_DETAIL_COLUMNS : columns;
 }
 
 function isWarehouseListSection(

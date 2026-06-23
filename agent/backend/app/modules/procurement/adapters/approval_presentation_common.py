@@ -153,6 +153,34 @@ def approval_detail_row(row: dict[str, Any]) -> dict[str, Any]:
         )
         or "-",
         "quantity": first_non_empty(row, "quantity", "qty", "数量") or "-",
+        "imageStatus": _image_status(row),
+        "imagePreviewUrl": first_non_empty(
+            row,
+            "imagePreviewUrl",
+            "image_preview_url",
+            "drawingPreviewUrl",
+            "drawing_preview_url",
+            "previewUrl",
+            "preview_url",
+        ),
+        "imageDownloadUrl": first_non_empty(
+            row,
+            "imageDownloadUrl",
+            "image_download_url",
+            "drawingDownloadUrl",
+            "drawing_download_url",
+            "downloadUrl",
+            "download_url",
+        ),
+        "imageFileName": first_non_empty(
+            row,
+            "imageFileName",
+            "image_file_name",
+            "drawingFileName",
+            "drawing_file_name",
+            "fileName",
+            "file_name",
+        ),
         "idleDecision": first_non_empty(
             row,
             "scrapDecisionLabel",
@@ -166,3 +194,31 @@ def approval_detail_row(row: dict[str, Any]) -> dict[str, Any]:
         "statusLabel": first_non_empty(row, "statusLabel", "status_label", "status", "状态") or "-",
         "supplierName": first_non_empty(row, "supplierName", "supplier_name", "supplier", "供应商") or "-",
     }
+
+
+def _image_status(row: dict[str, Any]) -> str:
+    status = first_non_empty(
+        row,
+        "imageStatus",
+        "image_status",
+        "drawingFlag",
+        "drawing_flag",
+        "drawingNo",
+        "drawing_no",
+        "图纸",
+        "图片",
+    )
+    if status not in (None, ""):
+        return str(status)
+    url = first_non_empty(
+        row,
+        "imagePreviewUrl",
+        "image_preview_url",
+        "drawingPreviewUrl",
+        "drawing_preview_url",
+        "imageDownloadUrl",
+        "image_download_url",
+        "drawingDownloadUrl",
+        "drawing_download_url",
+    )
+    return "有图" if url else "无图"

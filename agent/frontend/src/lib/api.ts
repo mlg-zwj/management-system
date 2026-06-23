@@ -63,6 +63,7 @@ export type UploadedFileResponse = {
 
 export type SessionFileSummary = UploadedFileResponse;
 export type DesignUploadSheetType = "hardware" | "steel" | "mold_repair";
+export type DesignUploadBusinessType = "new_model" | "repair_model" | "change_model";
 
 export type MoldZipImportTask = {
   taskId?: string | null;
@@ -2432,10 +2433,13 @@ export async function parseProcurementDesignUpload(
   sessionId: string,
   file: File,
   sheetType: DesignUploadSheetType,
+  businessType: DesignUploadBusinessType = "new_model",
 ): Promise<AgentMessageResponse> {
   const formData = new FormData();
   formData.append("file", file);
   formData.append("sheetType", sheetType);
+  formData.append("designOrderType", businessType === "new_model" ? "new_model" : "repair_other");
+  formData.append("designOrderSubType", businessType === "new_model" ? "" : businessType);
   let response: Response;
   try {
     response = await fetch(agentProxyPath(`/api/sessions/${sessionId}/procurement/design-upload/parse`), {

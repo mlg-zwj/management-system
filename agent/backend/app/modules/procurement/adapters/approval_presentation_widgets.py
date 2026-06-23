@@ -60,7 +60,7 @@ def approval_detail_widget(profile: str, detail: dict[str, Any]) -> dict[str, An
             {"key": "seq", "label": "序号"},
             {"key": "materialNo", "label": "编号"},
             {"key": "materialName", "label": "名称"},
-            {"key": "materialMark", "label": "材质"},
+            {"key": "imageStatus", "label": "图片"},
             {"key": "specification", "label": "规格"},
             {"key": "quantity", "label": "数量"},
             {"key": "idleDecision", "label": "闲置匹配"},

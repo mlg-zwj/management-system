@@ -26,6 +26,7 @@ import {
   saveDesignOrderDraftItemScrapDecision,
   saveDesignOrderItemScrapDecision,
 } from "@/lib/api";
+import { agentProxyPath, authHeaders } from "@/lib/apiTransport";
 
 export type ApprovalProfile = "design_manager" | "purchase_manager";
 
@@ -63,6 +64,18 @@ type ApprovalMessageLike = {
   interaction?: InteractionRequest | null;
   uiActions?: unknown[];
   reasoningContent?: unknown;
+};
+
+type ApprovalImagePreview = {
+  title: string;
+  url: string;
+  sourceUrl: string;
+  canEmbed: boolean;
+  isImage: boolean;
+  mimeType?: string | null;
+  loading?: boolean;
+  error?: string;
+  objectUrl?: string;
 };
 
 function getString(value: unknown): string | null {
@@ -714,6 +727,124 @@ function renderApprovalCellContent(value: unknown, column: MessageWidgetColumn, 
   );
 }
 
+function approvalImageStatus(row: Record<string, unknown>) {
+  const value = plainText(
+    row.imageStatus ??
+      row.image_status ??
+      row.drawingFlag ??
+      row.drawing_flag ??
+      row["图片"] ??
+      row["图纸"],
+    "",
+  ).trim();
+  if (value) {
+    return value;
+  }
+  return approvalImageSourceUrl(row) ? "有图" : "无图";
+}
+
+function approvalImageSourceUrl(row: Record<string, unknown>) {
+  const value = plainText(
+    row.imagePreviewUrl ??
+      row.image_preview_url ??
+      row.drawingPreviewUrl ??
+      row.drawing_preview_url ??
+      row.previewUrl ??
+      row.preview_url ??
+      row.imageDownloadUrl ??
+      row.image_download_url ??
+      row.drawingDownloadUrl ??
+      row.drawing_download_url ??
+      row.downloadUrl ??
+      row.download_url,
+    "",
+  ).trim();
+  if (!value || value === "-") {
+    return "";
+  }
+  if (/^https?:\/\//i.test(value)) {
+    return value;
+  }
+  return agentProxyPath(value.startsWith("/") ? value : `/${value}`);
+}
+
+function approvalImageTitle(row: Record<string, unknown>) {
+  return plainText(
+    row.imageFileName ??
+      row.image_file_name ??
+      row.drawingFileName ??
+      row.drawing_file_name ??
+      row.materialNo ??
+      row.material_no ??
+      row.materialName ??
+      row.material_name,
+    "图片预览",
+  );
+}
+
+function approvalImageFileText(row: Record<string, unknown>) {
+  return [
+    row.imageFileName,
+    row.image_file_name,
+    row.drawingFileName,
+    row.drawing_file_name,
+    row.imagePreviewUrl,
+    row.image_preview_url,
+    row.drawingPreviewUrl,
+    row.drawing_preview_url,
+  ]
+    .map((value) => plainText(value, "").trim())
+    .filter(Boolean)
+    .join(" ");
+}
+
+function approvalImageIsImage(row: Record<string, unknown>) {
+  return /\.(png|jpe?g|webp|bmp)(?:$|\?)/i.test(approvalImageFileText(row));
+}
+
+function approvalImageMimeType(row: Record<string, unknown>) {
+  const text = approvalImageFileText(row).toLowerCase();
+  if (/\.png(?:$|\?)/i.test(text)) {
+    return "image/png";
+  }
+  if (/\.jpe?g(?:$|\?)/i.test(text)) {
+    return "image/jpeg";
+  }
+  if (/\.webp(?:$|\?)/i.test(text)) {
+    return "image/webp";
+  }
+  if (/\.bmp(?:$|\?)/i.test(text)) {
+    return "image/bmp";
+  }
+  if (/\.pdf(?:$|\?)/i.test(text)) {
+    return "application/pdf";
+  }
+  return null;
+}
+
+async function fetchApprovalImageBlobUrl(url: string, fallbackMimeType?: string | null) {
+  const response = await fetch(url, { headers: authHeaders() });
+  if (!response.ok) {
+    const body = await response.text();
+    let message = body || `HTTP ${response.status}`;
+    try {
+      const parsed = JSON.parse(body) as { detail?: unknown; message?: unknown; msg?: unknown };
+      message = String(parsed.detail ?? parsed.message ?? parsed.msg ?? message);
+    } catch {
+      // 非 JSON 错误保留原文。
+    }
+    throw new Error(message);
+  }
+  const blob = await response.blob();
+  const responseMimeType = blob.type || response.headers.get("content-type") || "";
+  const shouldUseFallbackMimeType =
+    fallbackMimeType &&
+    (!responseMimeType ||
+      responseMimeType === "application/octet-stream" ||
+      responseMimeType === "binary/octet-stream");
+  return URL.createObjectURL(shouldUseFallbackMimeType ? new Blob([blob], { type: fallbackMimeType }) : blob);
+}
+
 function isStatusColumn(column: MessageWidgetColumn, key: string) {
   const label = String(column.label ?? "").trim();
   return key.toLowerCase().includes("status") || label.includes("状态");
@@ -749,8 +880,38 @@ function ApprovalSectionTable({
     section.columns && section.columns.length > 0
       ? section.columns
       : rows.length > 0
-        ? Object.keys(rows[0]).map((key) => ({ key, label: key }))
-        : [];
+      ? Object.keys(rows[0]).map((key) => ({ key, label: key }))
+      : [];
+  const [imagePreview, setImagePreview] = useState<ApprovalImagePreview | null>(null);
+
+  useEffect(() => {
+    const objectUrl = imagePreview?.objectUrl;
+    return () => {
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+  }, [imagePreview?.objectUrl]);
+
+  async function openImagePreview(preview: Omit<ApprovalImagePreview, "url" | "loading" | "error" | "objectUrl">) {
+    if (!preview.canEmbed) {
+      setImagePreview({ ...preview, url: preview.sourceUrl });
+      return;
+    }
+    setImagePreview({ ...preview, url: "", loading: true });
+    try {
+      const objectUrl = await fetchApprovalImageBlobUrl(preview.sourceUrl, preview.mimeType);
+      setImagePreview({ ...preview, url: objectUrl, objectUrl });
+    } catch (error) {
+      setImagePreview({
+        ...preview,
+        url: preview.sourceUrl,
+        canEmbed: false,
+        error: error instanceof Error ? error.message : "图片加载失败",
+      });
+    }
+  }
+
   return (
     <section className={`approval-drawer-card${variant === "material" ? " approval-material-section" : ""}`}>
       <div className="approval-drawer-card-heading">
@@ -785,6 +946,8 @@ function ApprovalSectionTable({
                             sessionId={sessionId}
                             onChanged={onRefreshDetail}
                           />
+                        ) : key === "imageStatus" ? (
+                          <ApprovalImageCell row={row} onOpen={openImagePreview} />
                         ) : variant === "material" && isStatusColumn(column, key) && value !== "-" ? (
                           <span className="approval-material-status">{value}</span>
                         ) : (
@@ -804,7 +967,94 @@ function ApprovalSectionTable({
       {section.truncated ? (
         <p className="approval-drawer-footnote">当前仅返回部分数据，完整数据以 ERP 为准。</p>
       ) : null}
+      {imagePreview ? <ApprovalImagePreviewDialog preview={imagePreview} onClose={() => setImagePreview(null)} /> : null}
     </section>
+  );
+}
+
+function ApprovalImageCell({
+  onOpen,
+  row,
+}: {
+  onOpen: (preview: Omit<ApprovalImagePreview, "url" | "loading" | "error" | "objectUrl">) => void;
+  row: Record<string, unknown>;
+}) {
+  const status = approvalImageStatus(row);
+  const sourceUrl = approvalImageSourceUrl(row);
+  if (!sourceUrl || status === "无图" || status === "-") {
+    return <>{status || "无图"}</>;
+  }
+  const isImage = approvalImageIsImage(row);
+  return (
+    <button
+      className="design-upload-drawing-link"
+      type="button"
+      onClick={() =>
+        onOpen({
+          title: approvalImageTitle(row),
+          sourceUrl,
+          canEmbed: true,
+          isImage,
+          mimeType: approvalImageMimeType(row),
+        })
+      }
+    >
+      {status}
+    </button>
+  );
+}
+
+function ApprovalImagePreviewDialog({
+  onClose,
+  preview,
+}: {
+  onClose: () => void;
+  preview: ApprovalImagePreview;
+}) {
+  return (
+    <div className="design-upload-drawing-dialog-backdrop" role="presentation" onClick={onClose}>
+      <section
+        aria-label={preview.title}
+        aria-modal="true"
+        className="design-upload-drawing-dialog"
+        role="dialog"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <header className="design-upload-drawing-dialog__header">
+          <div>
+            <span>图片预览</span>
+            <h3>{preview.title}</h3>
+          </div>
+          <div className="design-upload-drawing-dialog__actions">
+            <a href={preview.url || preview.sourceUrl} target="_blank" rel="noreferrer">
+              新窗口打开
+            </a>
+            <button aria-label="关闭图片预览" type="button" onClick={onClose}>
+              ×
+            </button>
+          </div>
+        </header>
+        <div className="design-upload-drawing-dialog__body">
+          {preview.loading ? (
+            <div className="design-upload-drawing-dialog__fallback">
+              <strong>正在加载图片</strong>
+              <span>正在通过 Agent 代理读取 ERP 图片文件。</span>
+            </div>
+          ) : preview.canEmbed ? (
+            preview.isImage ? (
+              <img alt={preview.title} src={preview.url} />
+            ) : (
+              <iframe src={preview.url} title={preview.title} />
+            )
+          ) : (
+            <div className="design-upload-drawing-dialog__fallback">
+              <strong>当前图片不能直接在 Agent 弹窗内预览</strong>
+              <span>{preview.error || "请使用右上角“新窗口打开”查看或下载原始文件。"}</span>
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
   );
 }
 

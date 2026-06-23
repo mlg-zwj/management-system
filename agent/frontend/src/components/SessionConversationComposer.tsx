@@ -10,11 +10,12 @@ import { ArrowUp, Loader2, Paperclip, X } from "lucide-react";
 
 import { ComposerToolbar } from "@/components/ComposerToolbar";
 import {
+  DESIGN_UPLOAD_BUSINESS_TYPES,
   DESIGN_UPLOAD_SHEET_TYPES,
   designUploadAccept,
   designUploadActionLabel,
 } from "@/components/sessionConversationModel";
-import type { AttachmentRef, DesignUploadSheetType } from "@/lib/api";
+import type { AttachmentRef, DesignUploadBusinessType, DesignUploadSheetType } from "@/lib/api";
 import type { LocalSettings } from "@/lib/localSettings";
 import { t } from "@/lib/localization";
 import type { NormalizedRoleCapabilities } from "@/lib/roleProfiles";
@@ -27,6 +28,7 @@ import {
 
 export function SessionConversationComposer({
   busy,
+  designBusinessType,
   designSheetType,
   designUploadEnabled,
   draft,
@@ -42,6 +44,7 @@ export function SessionConversationComposer({
   settings,
   uploadingFile,
   onAttachClick,
+  onDesignBusinessTypeChange,
   onDesignSheetTypeChange,
   onDraftChange,
   onFileChange,
@@ -52,6 +55,7 @@ export function SessionConversationComposer({
   onSubmit,
 }: {
   busy: boolean;
+  designBusinessType: DesignUploadBusinessType;
   designSheetType: DesignUploadSheetType;
   designUploadEnabled: boolean;
   draft: string;
@@ -67,6 +71,7 @@ export function SessionConversationComposer({
   settings: LocalSettings;
   uploadingFile: boolean;
   onAttachClick: () => void;
+  onDesignBusinessTypeChange: (value: DesignUploadBusinessType) => void;
   onDesignSheetTypeChange: (value: DesignUploadSheetType) => void;
   onDraftChange: (value: string) => void;
   onFileChange: (event: ChangeEvent<HTMLInputElement>) => void;
@@ -136,6 +141,22 @@ export function SessionConversationComposer({
                     role="radio"
                     type="button"
                     onClick={() => onDesignSheetTypeChange(option.value)}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+              <div className="design-sheet-type-toggle" role="radiogroup" aria-label="设计业务类型">
+                {DESIGN_UPLOAD_BUSINESS_TYPES.map((option) => (
+                  <button
+                    aria-checked={designBusinessType === option.value}
+                    className="design-sheet-type-button"
+                    data-active={designBusinessType === option.value}
+                    disabled={busy || uploadingFile}
+                    key={option.value}
+                    role="radio"
+                    type="button"
+                    onClick={() => onDesignBusinessTypeChange(option.value)}
                   >
                     {option.label}
                   </button>

@@ -1,12 +1,22 @@
-import type { DesignUploadSheetType } from "@/lib/api";
+import type { DesignUploadBusinessType, DesignUploadSheetType } from "@/lib/api";
 
 export const DESIGN_UPLOAD_SHEET_TYPES: Array<{ value: DesignUploadSheetType; label: string }> = [
   { value: "hardware", label: "五金" },
   { value: "steel", label: "钢料" },
 ];
 
+export const DESIGN_UPLOAD_BUSINESS_TYPES: Array<{ value: DesignUploadBusinessType; label: string }> = [
+  { value: "new_model", label: "新模" },
+  { value: "repair_model", label: "修模" },
+  { value: "change_model", label: "改模" },
+];
+
 export function designUploadSheetTypeLabel(value: DesignUploadSheetType) {
   return DESIGN_UPLOAD_SHEET_TYPES.find((item) => item.value === value)?.label ?? "五金";
+}
+
+export function designUploadBusinessTypeLabel(value: DesignUploadBusinessType) {
+  return DESIGN_UPLOAD_BUSINESS_TYPES.find((item) => item.value === value)?.label ?? "新模";
 }
 
 export function designUploadFileKindLabel(value: DesignUploadSheetType) {

@@ -412,9 +412,18 @@ class DesignUploadImportService:
         drawing_flag = str(
             row.get("drawing_flag") or row.get("drawingFlag") or row.get("drawing_no") or row.get("drawingNo") or ""
         ).strip()
+        drawing_preview_url = str(row.get("drawing_preview_url") or row.get("drawingPreviewUrl") or "").strip()
+        drawing_download_url = str(row.get("drawing_download_url") or row.get("drawingDownloadUrl") or "").strip()
+        drawing_file_name = str(row.get("drawing_file_name") or row.get("drawingFileName") or "").strip()
         remark = str(row.get("remark") or "").strip()
         if drawing_flag:
             parts.append(f"图纸:{drawing_flag}")
+        if drawing_preview_url:
+            parts.append(f"图纸预览:{drawing_preview_url}")
+        if drawing_download_url:
+            parts.append(f"图纸下载:{drawing_download_url}")
+        if drawing_file_name:
+            parts.append(f"图纸文件:{drawing_file_name}")
         if remark:
             parts.append(remark)
         return " | ".join(parts) or None

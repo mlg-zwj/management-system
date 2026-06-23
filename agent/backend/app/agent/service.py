@@ -842,6 +842,8 @@ class AgentService:
         original_filename: str,
         sheet_type: str,
         bearer_token: str | None,
+        design_order_type: str = "new_model",
+        design_order_sub_type: str | None = None,
     ) -> AgentMessageResponse:
         return await design_import.parse_procurement_design_upload(
             snapshot=snapshot,
@@ -849,6 +851,8 @@ class AgentService:
             file_path=file_path,
             original_filename=original_filename,
             sheet_type=sheet_type,
+            design_order_type=design_order_type,
+            design_order_sub_type=design_order_sub_type,
             bearer_token=bearer_token,
             settings=get_settings(),
             deps=self._procurement_design_import_dependencies(),

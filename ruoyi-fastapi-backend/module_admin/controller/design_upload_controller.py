@@ -48,9 +48,16 @@ async def parse_design_upload_file(
     sheet_type: Annotated[str, Form(alias="sheetType")],
     query_db: Annotated[AsyncSession, DBSessionDependency()],
     current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+    design_order_type: Annotated[str, Form(alias="designOrderType")] = "new_model",
+    design_order_sub_type: Annotated[str | None, Form(alias="designOrderSubType")] = None,
 ) -> Response:
     result = await DesignUploadParseService.parse_upload_services(
-        query_db, file, sheet_type, current_user.user.user_id
+        query_db,
+        file,
+        sheet_type,
+        current_user.user.user_id,
+        design_order_type,
+        design_order_sub_type,
     )
     logger.info("解析设计上传文件成功")
     return ResponseUtil.success(data=result)
