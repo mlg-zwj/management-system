@@ -42,6 +42,45 @@ def test_purchase_workbench_keeps_shipped_supplier_orders_visible() -> None:
     assert "const accepted = tasks.filter(purchaseWorkbenchSupplierTaskIsAccepted)" in model
 
 
+def test_purchase_workbench_humanizes_internal_purchase_approval_keys() -> None:
+    display_labels = (
+        FRONTEND_ROOT / "modules" / "procurement" / "procurementDisplayLabels.ts"
+    ).read_text(encoding="utf-8")
+    source_model = (
+        FRONTEND_ROOT
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchSourceModel.ts"
+    ).read_text(encoding="utf-8")
+    intake_card = (
+        FRONTEND_ROOT
+        / "modules"
+        / "procurement"
+        / "taskCards"
+        / "ProcurementIntakeTaskCard.tsx"
+    ).read_text(encoding="utf-8")
+    backend_projection = (
+        Path(__file__).resolve().parents[1]
+        / "backend"
+        / "app"
+        / "modules"
+        / "procurement"
+        / "adapters"
+        / "buyer_task_projection_payloads.py"
+    ).read_text(encoding="utf-8")
+
+    assert "export function procurementBusinessKeyLabel(" in display_labels
+    assert '/^purchase-approval:(.+)$/i' in display_labels
+    assert "`采购审批 ${approvalId}`" in display_labels
+    assert "procurementBusinessKeyLabel(task.requestKey)" in source_model
+    assert "procurementBusinessKeyLabel(order.requestKey)" in source_model
+    assert "procurementBusinessKeyLabel(payload.requestKey)" in intake_card
+    assert "procurementBusinessKeyLabel(task.source_biz_id)" in intake_card
+    assert "_readable_procurement_business_key(_first_non_empty(record, \"requestKey\"))" in backend_projection
+    assert "return f\"采购审批 {approval_id}\"" in backend_projection
+
+
 def test_purchase_workbench_sends_hardware_inquiry_from_supplier_row() -> None:
     proxy = (
         FRONTEND_ROOT

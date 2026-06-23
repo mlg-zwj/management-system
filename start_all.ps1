@@ -803,6 +803,86 @@ function Invoke-AgentDatabaseMigrations {
         -Environment $caiGouEnv
 }
 
+function Test-AgentDatabaseLogin {
+    param([string]$Python)
+
+    $script = @'
+import asyncio
+import os
+import sys
+from urllib.parse import urlsplit, urlunsplit
+
+import asyncpg
+
+
+def to_asyncpg_dsn(value: str) -> str:
+    if value.startswith("postgresql+asyncpg://"):
+        return "postgresql://" + value[len("postgresql+asyncpg://"):]
+    return value
+
+
+def redact(value: str) -> str:
+    parsed = urlsplit(to_asyncpg_dsn(value))
+    host = parsed.hostname or ""
+    port = f":{parsed.port}" if parsed.port else ""
+    username = parsed.username or ""
+    path = parsed.path or ""
+    netloc = f"{username}:***@{host}{port}" if username else f"{host}{port}"
+    return urlunsplit((parsed.scheme, netloc, path, "", ""))
+
+
+async def check(name: str, raw_dsn: str) -> str | None:
+    try:
+        connection = await asyncpg.connect(dsn=to_asyncpg_dsn(raw_dsn), timeout=8)
+        await connection.fetchval("select 1")
+        await connection.close()
+        print(f"{name} database login ok: {redact(raw_dsn)}")
+        return None
+    except Exception as exc:
+        return f"{name} database login failed: {redact(raw_dsn)} -> {type(exc).__name__}: {exc}"
+
+
+async def main() -> int:
+    failures = []
+    for name, env_name in (("Agent main", "DATABASE_URL"), ("Agent auth", "AUTH_DATABASE_URL")):
+        dsn = os.getenv(env_name, "").strip()
+        if not dsn:
+            failures.append(f"{env_name} is empty.")
+            continue
+        failure = await check(name, dsn)
+        if failure:
+            failures.append(failure)
+
+    if failures:
+        print("\n".join(failures), file=sys.stderr)
+        return 1
+    return 0
+
+
+raise SystemExit(asyncio.run(main()))
+'@
+
+    $stdout = Join-Path $LogDir 'agent-db-login-check.out.log'
+    $stderr = Join-Path $LogDir 'agent-db-login-check.err.log'
+    $scriptPath = Join-Path $RuntimeDir 'agent_db_login_check.py'
+    Set-Content -LiteralPath $scriptPath -Value $script -Encoding UTF8
+    Set-ProcessEnvironment -Environment $caiGouEnv
+    $process = Start-Process `
+        -FilePath $Python `
+        -ArgumentList @($scriptPath) `
+        -WorkingDirectory $CaiGouRoot `
+        -WindowStyle Hidden `
+        -Wait `
+        -PassThru `
+        -RedirectStandardOutput $stdout `
+        -RedirectStandardError $stderr
+    if ($process.ExitCode -ne 0) {
+        $detail = Read-LastLogLines -Path $stderr
+        throw "Agent database login check failed.`n$detail"
+    }
+    Get-Content -LiteralPath $stdout | ForEach-Object { Write-Host $_ }
+}
+
 function Start-AgentBackendProcess {
     param([string]$Python)
 

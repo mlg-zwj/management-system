@@ -3,6 +3,7 @@ import type {
   BuyerQuoteNotification,
   ProcurementPurchaseOrder,
 } from "@/lib/api";
+import { procurementBusinessKeyLabel } from "@/modules/procurement/procurementDisplayLabels";
 
 import { compactDisplayText, firstCompactText, getRecord } from "./utils";
 
@@ -52,7 +53,7 @@ export function purchaseOrderDisplayLabel(order: ProcurementPurchaseOrder) {
     order.requestNo,
     order.orderNo,
     order.externalOrderId,
-    order.requestKey,
+    procurementBusinessKeyLabel(order.requestKey),
   ]);
 }
 
@@ -66,7 +67,7 @@ export function buyerTaskDisplayLabel(task: BuyerProcurementTask) {
     firstCompactText(detailRecords, ["requestNo", "orderNo", "externalOrderNo"]),
     task.externalOrderId,
     task.externalRequestId,
-    task.requestKey,
+    procurementBusinessKeyLabel(task.requestKey),
   ]);
 }
 

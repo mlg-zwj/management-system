@@ -53,7 +53,10 @@ def buyer_procurement_task_to_agent_task(
         "publishedAt",
         "published_at",
     )
-    title_key = _first_non_empty(record, "requestNo", "orderNo", "title", "requestKey")
+    title_key = (
+        _first_non_empty(record, "requestNo", "orderNo", "title")
+        or _readable_procurement_business_key(_first_non_empty(record, "requestKey"))
+    )
     status = str(record.get("status") or "").strip()
     title_prefix = "采购待决策" if status == "pending_order" else "采购待拆单"
 
@@ -90,3 +93,16 @@ def buyer_procurement_tasks_to_agent_tasks(
         for task in tasks
         if isinstance(task, Mapping)
     ]
+
+
+def _readable_procurement_business_key(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    prefix = "purchase-approval:"
+    if text.lower().startswith(prefix):
+        approval_id = text[len(prefix) :].strip()
+        return f"采购审批 {approval_id}" if approval_id else "采购审批任务"
+    return text
