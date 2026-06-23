@@ -222,6 +222,8 @@ const approvalLaunchConfig = ref(null);
 const approvalOverrideForm = reactive({});
 const approvalPickerFilters = reactive({});
 const openPickerNodeCode = ref("");
+const DESIGN_UPLOAD_FILENAME_PATTERN = /^M\d{6}-P/i;
+const DESIGN_UPLOAD_FILENAME_HINT = "需以 M + 6 位数字 + -P 开头，例如 M250238-P5料单.xlsx";
 
 const approvalNodes = computed(() => {
   const nodes = approvalLaunchConfig.value?.nodes || [];
@@ -402,12 +404,19 @@ async function handleFilesSelected(files) {
     const formData = new FormData();
     formData.append("file", file);
     formData.append("sheetType", sheetType.value);
+    const loading = ElLoading.service({
+      lock: true,
+      text: "正在解析采购清单并匹配图纸，首次附图订购拆图可能需要数分钟，请稍候...",
+      background: "rgba(0, 0, 0, 0.35)",
+    });
     try {
       const response = await parseDesignUpload(formData);
       showOnlyLatestUploadCard(normalizeCard(response.data || response));
       ElMessage.success(`已解析文件：${file.name}`);
     } catch (error) {
       ElMessage.error(error?.message || `解析失败：${file.name}`);
+    } finally {
+      loading.close();
     }
   }
 }

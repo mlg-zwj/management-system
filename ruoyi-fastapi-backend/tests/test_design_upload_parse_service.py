@@ -757,6 +757,33 @@ class DesignUploadParseServiceTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(DesignUploadParseService._build_default_expected_date(9), "2026-06-01")
             self.assertEqual(DesignUploadParseService._build_default_expected_date(10), "2026-06-02")
 
+    def test_build_default_expected_date_uses_sheet_and_order_type_rules(self):
+        with patch("module_admin.service.design_upload_parse_service.datetime") as mock_datetime:
+            mock_now = datetime(2026, 5, 30, 12, 0, 0)
+            mock_datetime.now.return_value = mock_now
+            mock_datetime.side_effect = lambda *args, **kwargs: datetime(*args, **kwargs)
+
+            self.assertEqual(
+                DesignUploadParseService.build_default_expected_date("steel", "new_model", None, 9),
+                "2026-06-01",
+            )
+            self.assertEqual(
+                DesignUploadParseService.build_default_expected_date("steel", "repair_other", None, 9),
+                "2026-05-31",
+            )
+            self.assertEqual(
+                DesignUploadParseService.build_default_expected_date("steel", "repair_other", None, 10),
+                "2026-06-02",
+            )
+            self.assertEqual(
+                DesignUploadParseService.build_default_expected_date("hardware", "new_model", None, 1),
+                "2026-06-14",
+            )
+            self.assertEqual(
+                DesignUploadParseService.build_default_expected_date("hardware", "repair_other", None, 1),
+                "2026-06-04",
+            )
+
     async def test_build_parse_result_expected_date_ignores_qty_sum(self):
         upload_file = DummyUploadFile(
             "M250230-P1-hardware.csv",
@@ -777,7 +804,7 @@ class DesignUploadParseServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(len(result.preview_rows), 1)
         self.assertEqual(result.total_quantity, 20.0)
-        self.assertEqual(result.expected_date, "2026-06-01")
+        self.assertEqual(result.expected_date, "2026-06-14")
 
     async def disabled_test_build_parse_result_includes_existing_orders_summary(self):
         upload_file = DummyUploadFile(

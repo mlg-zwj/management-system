@@ -103,6 +103,7 @@ def test_explicit_role_key_wins_over_broad_permissions() -> None:
 def test_internal_erp_roles_have_role_residents() -> None:
     expected = [
         "design_user",
+        "material_user",
         "design_manager",
         "purchase_user",
         "purchase_manager",

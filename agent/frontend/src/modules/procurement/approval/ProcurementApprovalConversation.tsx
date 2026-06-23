@@ -669,6 +669,51 @@ function renderCell(value: unknown) {
   return String(value);
 }
 
+function approvalCellLabel(value: unknown) {
+  const record = getRecord(value);
+  if (record) {
+    return renderCell(
+      record.name ??
+        record.fileName ??
+        record.filename ??
+        record.originalFilename ??
+        record.url ??
+        record.href,
+    );
+  }
+  return renderCell(value);
+}
+
+function approvalCellHref(value: unknown, column: MessageWidgetColumn, key: string) {
+  const record = getRecord(value);
+  const candidate = record
+    ? record.url ?? record.href ?? record.fileUrl ?? record.file_url ?? record.previewUrl ?? record.preview_url
+    : value;
+  const text = typeof candidate === "string" ? candidate.trim() : "";
+  if (!text) {
+    return "";
+  }
+  if (/^https?:\/\//i.test(text)) {
+    return text;
+  }
+  const columnText = `${key} ${column.label ?? ""}`.toLowerCase();
+  const looksLikeFileColumn = /(url|href|link|file|drawing|preview|图纸|文件|链接|预览)/i.test(columnText);
+  return text.startsWith("/") && looksLikeFileColumn ? text : "";
+}
+
+function renderApprovalCellContent(value: unknown, column: MessageWidgetColumn, key: string) {
+  const label = approvalCellLabel(value);
+  const href = approvalCellHref(value, column, key);
+  if (!href || label === "-") {
+    return label;
+  }
+  return (
+    <a className="approval-drawer-cell-link" href={href} rel="noreferrer" target="_blank">
+      {label === href ? "查看图纸" : label}
+    </a>
+  );
+}
+
 function isStatusColumn(column: MessageWidgetColumn, key: string) {
   const label = String(column.label ?? "").trim();
   return key.toLowerCase().includes("status") || label.includes("状态");
@@ -729,7 +774,8 @@ function ApprovalSectionTable({
                 <tr key={`row-${rowIdentity(row, rowIndex)}`}>
                   {columns.map((column, columnIndex) => {
                     const key = column.key ?? column.prop ?? "";
-                    const value = renderCell(tableCellValue(row, key));
+                    const rawValue = tableCellValue(row, key);
+                    const value = renderCell(rawValue);
                     return (
                       <td key={`${key || "column"}-${columnIndex}`}>
                         {key === "idleDecision" ? (
@@ -742,7 +788,7 @@ function ApprovalSectionTable({
                         ) : variant === "material" && isStatusColumn(column, key) && value !== "-" ? (
                           <span className="approval-material-status">{value}</span>
                         ) : (
-                          value
+                          renderApprovalCellContent(rawValue, column, key)
                         )}
                       </td>
                     );
@@ -1501,6 +1547,7 @@ function ApprovalDrawerActionBar({
   const interaction = detail?.interaction;
   const interactionId = interaction?.id ?? "";
   const [comment, setComment] = useState("");
+  const [validationError, setValidationError] = useState("");
   const submitted = state?.submitted === true;
   const submitting = state?.submitting === true;
   const rejectSupported =
@@ -1510,20 +1557,26 @@ function ApprovalDrawerActionBar({
 
   useEffect(() => {
     setComment("");
+    setValidationError("");
   }, [interactionId]);
 
   function submit(action: "approve" | "reject") {
     if (!interaction || disabled || (action === "reject" && !rejectSupported)) {
       return;
     }
-    const normalizedComment = comment.trim() || (action === "approve" ? "同意" : "驳回");
+    const normalizedComment = comment.trim();
+    if (action === "reject" && !normalizedComment) {
+      setValidationError("驳回必须填写明确原因。");
+      return;
+    }
+    setValidationError("");
     onAction({
       interaction,
       value: null,
       values: {
         ...(interaction.values ?? {}),
         action,
-        comment: normalizedComment,
+        comment: normalizedComment || "同意",
       },
       option: null,
     });
@@ -1535,12 +1588,19 @@ function ApprovalDrawerActionBar({
       <label className="approval-drawer-comment">
         <span>审批意见</span>
         <textarea
+          aria-invalid={validationError ? "true" : undefined}
           disabled={disabled}
           maxLength={300}
           placeholder="填写审批意见，提交后同步到审批记录"
           value={comment}
-          onChange={(event) => setComment(event.target.value)}
+          onChange={(event) => {
+            setComment(event.target.value);
+            if (validationError) {
+              setValidationError("");
+            }
+          }}
         />
+        {validationError ? <em className="approval-drawer-comment-error">{validationError}</em> : null}
       </label>
       <div className="approval-drawer-action-buttons">
         {!rejectSupported ? <span>当前接口未提供驳回能力</span> : null}

@@ -12,10 +12,12 @@ from typing import Any
 
 from backend.app.core.tracing import new_trace_id
 from backend.app.modules.procurement.adapters import (
+    design_task_projection,
     design_import_erp_actions,
     design_import_payloads,
     design_import_presentation,
 )
+from backend.app.platform.tasks.service import AgentTaskService
 from backend.app.modules.procurement.handlers import (
     design_import_mold_repair,
     design_import_transitions,
@@ -37,6 +39,7 @@ class DesignImportDependencies:
     upload_mold_repair_drawing: Callable[..., dict[str, Any]]
     confirm_import: Callable[..., dict[str, Any]]
     get_workflow_launch_config: Callable[..., dict[str, Any]]
+    agent_tasks: AgentTaskService | None = None
 
 
 def dependencies(
@@ -46,6 +49,7 @@ def dependencies(
     publish: Callable[..., Awaitable[None]],
     procurement_token: Callable[[str | None, str | None], str | None],
     procurement_failure_message: Callable[[Exception], str],
+    agent_tasks: AgentTaskService | None = None,
 ) -> DesignImportDependencies:
     return DesignImportDependencies(
         session_state=session_state,
@@ -57,6 +61,7 @@ def dependencies(
         upload_mold_repair_drawing=design_import_erp_actions.upload_mold_repair_drawing,
         confirm_import=design_import_erp_actions.confirm_import,
         get_workflow_launch_config=design_import_erp_actions.get_workflow_launch_config,
+        agent_tasks=agent_tasks,
     )
 
 
@@ -133,6 +138,7 @@ async def parse_procurement_design_upload(
         trace_id=trace_id,
         state=state,
     )
+    await _upsert_design_import_issue_task(deps=deps, state=state)
     return await deps.assistant_only(
         snapshot=fresh_snapshot,
         trace_id=trace_id,
@@ -293,6 +299,7 @@ async def confirm_procurement_design_import(
         trace_id=trace_id,
         state=imported,
     )
+    await _close_design_import_issue_task(deps=deps, state=imported)
     try:
         await record_design_imported_trace(imported)
     except Exception:  # noqa: BLE001 - trace 投影失败不应影响设计导入主流程。
@@ -304,3 +311,37 @@ async def confirm_procurement_design_import(
         assistant_message=design_import_presentation.design_import_imported_message(imported),
         status="procurement_design_imported",
     )
+
+
+async def _upsert_design_import_issue_task(
+    *,
+    deps: DesignImportDependencies,
+    state: dict[str, Any],
+) -> None:
+    if deps.agent_tasks is None:
+        return
+    tasks = design_task_projection.design_import_issue_tasks(state)
+    if not tasks:
+        return
+    try:
+        for task in tasks:
+            await deps.agent_tasks.upsert_task_by_source(task, event_type="design_import.issue.projected")
+    except Exception:  # noqa: BLE001 - 待办投影失败不影响设计上传解析主流程。
+        logger.exception("procurement_design_import_issue_task_projection_failed")
+
+
+async def _close_design_import_issue_task(
+    *,
+    deps: DesignImportDependencies,
+    state: dict[str, Any],
+) -> None:
+    if deps.agent_tasks is None:
+        return
+    tasks = design_task_projection.design_import_issue_resolved_tasks(state)
+    if not tasks:
+        return
+    try:
+        for task in tasks:
+            await deps.agent_tasks.upsert_task_by_source(task, event_type="design_import.issue.resolved")
+    except Exception:  # noqa: BLE001 - 待办关闭失败不影响设计上传提交主流程。
+        logger.exception("procurement_design_import_issue_task_close_failed")

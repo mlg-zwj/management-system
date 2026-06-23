@@ -95,17 +95,28 @@ def approval_erp_payload(
     action: str,
     idempotency_key: str,
 ) -> dict[str, Any]:
+    comment = approval_action_comment(payload, action=action)
     erp_payload = {
         "requestId": request_id,
         "taskId": task_id,
         "sourceMode": source_mode,
         "expectedDate": payload.get("expectedDate") or payload.get("expected_date"),
-        "comment": payload.get("comment") or ("同意" if action == "approve" else "驳回"),
+        "comment": comment,
         "idempotencyKey": idempotency_key,
         "instanceId": payload.get("instanceId") or payload.get("instance_id"),
         "processCode": payload.get("processCode") or payload.get("process_code"),
     }
     return {key: value for key, value in erp_payload.items() if value not in (None, "")}
+
+
+def approval_action_comment(payload: dict[str, Any], *, action: str) -> str:
+    for key in ("comment", "reason"):
+        comment = str(payload.get(key) or "").strip()
+        if comment:
+            return comment
+    if action == "reject":
+        raise ValueError("审批驳回必须填写明确原因，不能使用默认驳回意见。")
+    return "同意"
 
 
 def approval_success_payload(

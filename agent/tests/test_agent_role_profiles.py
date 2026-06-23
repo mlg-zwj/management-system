@@ -147,7 +147,7 @@ def test_part_status_query_internal_roles_expose_skill() -> None:
 
 
 def test_external_roles_do_not_expose_part_status_query() -> None:
-    for role_key in ("supplier", "processor", "design_user", "outsource_manager"):
+    for role_key in ("supplier", "processor", "design_user", "material_user", "outsource_manager"):
         payload = role_profile_payload(role_key)
         assert payload is not None
         assert WAREHOUSE_QUERY_TOOL_NAMES.isdisjoint(set(payload["allowedSkills"]))
@@ -157,9 +157,27 @@ def test_external_roles_do_not_expose_part_status_query() -> None:
         tool_names = {tool["function"]["name"] for tool in tools}
         assert WAREHOUSE_QUERY_TOOL_NAMES.isdisjoint(tool_names)
         assert PART_STATUS_QUERY_TOOL_NAME not in tool_names
+
+
+def test_material_user_profile_is_limited_to_material_maintenance() -> None:
+    payload = role_profile_payload("material_user")
+    assert payload is not None
+    assert payload["key"] == "material_user"
+    assert payload["capabilities"]["workbenchLayout"] == "material_maintenance"
+    assert payload["capabilities"]["accountPermissionQuery"] is True
+    assert payload["capabilities"]["buyerTasks"] is False
+    assert payload["capabilities"]["warehouseQuery"] is False
+    assert "procurement_query" in payload["allowedSkills"]
+    assert "account_permission_query" in payload["allowedSkills"]
+
+    tool_names = {tool["function"]["name"] for tool in available_skill_tools("material_user")}
+    assert tool_names == {"procurement_query", ACCOUNT_PERMISSION_QUERY_TOOL_NAME}
+
+
 def test_non_production_roles_do_not_get_scheduling_action_tool() -> None:
     for role_key in [
         "design_user",
+        "material_user",
         "purchase_user",
         "purchase_manager",
         "outsource_manager",

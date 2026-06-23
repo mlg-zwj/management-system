@@ -292,6 +292,14 @@
               >
                 审批通过
               </el-button>
+              <el-button
+                v-if="canResubmitDetail"
+                type="primary"
+                :loading="resubmitting"
+                @click="handleResubmitDesignOrder"
+              >
+                重新提交
+              </el-button>
             </div>
           </div>
         </template>
@@ -313,6 +321,7 @@ import {
   listDesignOrder,
   releaseDesignOrderDraftItemScrapDecision,
   releaseDesignOrderItemScrapDecision,
+  resubmitDesignOrder,
   saveDesignOrderDraftItemScrapDecision,
   saveDesignOrderItemScrapDecision,
   updateDesignOrderItem
@@ -329,6 +338,7 @@ const editingItemId = ref(null);
 const savingItemId = ref(null);
 const deletingRequestId = ref(null);
 const approving = ref(false);
+const resubmitting = ref(false);
 const currentDetailRequestId = ref(null);
 const editDraft = reactive({
   materialMark: "",
@@ -344,6 +354,12 @@ const queryParams = ref({
 
 const canOperateDesignOrder = computed(() => {
   return isDesignManagerUser() || checkPermi(["design:order:approve", "design:order:edit"]);
+});
+
+const canResubmitDetail = computed(() => {
+  if (!detailData.value) return false;
+  const approvalStatus = String(detailData.value.approvalStatus || "").trim();
+  return approvalStatus === "rejected" && checkPermi(["design:order:edit"]);
 });
 
 function isDesignManagerUser() {
@@ -649,6 +665,31 @@ async function handleApproveDesignOrder() {
     ElMessage.error(error?.message || "审批失败");
   } finally {
     approving.value = false;
+  }
+}
+
+async function handleResubmitDesignOrder() {
+  const requestId = detailData.value?.requestId || currentDetailRequestId.value;
+  if (!requestId || resubmitting.value) return;
+  try {
+    await ElMessageBox.confirm(
+      "确认补充资料后重新提交当前设计订单审批？",
+      "重新提交设计订单",
+      {
+        type: "warning",
+        confirmButtonText: "重新提交",
+        cancelButtonText: "取消",
+      }
+    );
+    resubmitting.value = true;
+    await resubmitDesignOrder(requestId);
+    ElMessage.success("重新提交成功");
+    await Promise.all([refreshCurrentDetail(), getList()]);
+  } catch (error) {
+    if (error === "cancel" || error === "close") return;
+    ElMessage.error(error?.message || "重新提交失败");
+  } finally {
+    resubmitting.value = false;
   }
 }
 

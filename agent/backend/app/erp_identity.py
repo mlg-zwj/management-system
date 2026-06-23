@@ -42,6 +42,13 @@ ROLE_RESIDENT_PROFILES: tuple[RoleResidentProfile, ...] = (
         permission_prefixes=("design:upload:",),
     ),
     RoleResidentProfile(
+        key="material_user",
+        label="Material maintenance",
+        title="Material maintenance resident session",
+        role_keys=frozenset({"material_user"}),
+        permission_prefixes=("material:", "system:material:"),
+    ),
+    RoleResidentProfile(
         key="design_manager",
         label="设计主管",
         title="设计主管常驻会话",

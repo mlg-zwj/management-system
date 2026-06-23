@@ -31,6 +31,66 @@ class DesignUploadValidationServiceTestCase(unittest.TestCase):
         self.assertEqual(result["riskItems"], [])
         self.assertTrue(result["canImport"])
 
+    def test_validation_accepts_common_hardware_item_codes(self):
+        for item_code in ["GP-20-120", "HW-035", "S03.0078", "R-BZ-001", "LP-02"]:
+            with self.subTest(item_code=item_code):
+                rows = [
+                    {
+                        "rowIndex": 1,
+                        "item_code_full": item_code,
+                        "item_name": "GuidePin",
+                        "spec_raw": "20x120",
+                        "qty": 2,
+                        "brand": "MISUMI",
+                    }
+                ]
+
+                result = DesignUploadValidationService.validate_preview_rows(rows, "M250230-P1", "hardware")
+
+                self.assertEqual(result["errors"], [])
+                self.assertTrue(result["canImport"])
+
+    def test_validation_blocks_invalid_hardware_item_codes(self):
+        invalid_codes = ["", "001", "52", "Φ", "φ", "直径", "尺寸", "Φ20", "10x20", "20L*30W*5T"]
+
+        for item_code in invalid_codes:
+            with self.subTest(item_code=item_code):
+                rows = [
+                    {
+                        "rowIndex": 1,
+                        "item_code_full": item_code,
+                        "item_name": "GuidePin",
+                        "spec_raw": "20x120",
+                        "qty": 2,
+                        "brand": "MISUMI",
+                    }
+                ]
+
+                result = DesignUploadValidationService.validate_preview_rows(rows, "M250230-P1", "hardware")
+
+                self.assertTrue(result["errors"])
+                self.assertTrue(any(item["field"] == "item_code_full" for item in result["riskItems"]))
+                self.assertFalse(result["canImport"])
+
+    def test_validation_keeps_steel_independent_from_hardware_item_code_rule(self):
+        rows = [
+            {
+                "rowIndex": 1,
+                "item_code_full": "",
+                "item_name": "UpperPlate",
+                "spec_raw": "100L*50W*10T",
+                "qty": 1,
+                "material_mark": "45#",
+                "material_type": "plate",
+                "weight": 1.2,
+            }
+        ]
+
+        result = DesignUploadValidationService.validate_preview_rows(rows, "M260013-P3", "steel")
+
+        self.assertEqual(result["errors"], [])
+        self.assertTrue(result["canImport"])
+
     def test_validation_blocks_missing_mold_and_empty_details(self):
         result = DesignUploadValidationService.validate_preview_rows([], "", "hardware")
 

@@ -1,4 +1,24 @@
+import re
+
+
 class DesignUploadValidationService:
+    HARDWARE_CODE_FIELDS = (
+        "item_code_full",
+        "itemCodeFull",
+        "item_code",
+        "itemCode",
+        "material_no",
+        "materialNo",
+        "material_code",
+        "materialCode",
+        "code",
+    )
+    HARDWARE_SIZE_WORD_PATTERN = re.compile(
+        r"(直径|尺寸|规格|型号|大小|长度|宽度|高度|厚度|外径|内径|dia(?:meter)?|size|spec|mm)",
+        re.IGNORECASE,
+    )
+    HARDWARE_SIZE_SUFFIX_PATTERN = re.compile(r"(?<=\d)[lwhdt](?=$|[\d\s._*/\\\-+×xX])", re.IGNORECASE)
+
     @classmethod
     def _row_value(cls, row: dict, *field_names: str):
         for field_name in field_names:
@@ -16,6 +36,25 @@ class DesignUploadValidationService:
             return float(value or 0)
         except (TypeError, ValueError):
             return 0
+
+    @classmethod
+    def _hardware_item_code(cls, row: dict) -> str:
+        return cls._text(cls._row_value(row, *cls.HARDWARE_CODE_FIELDS))
+
+    @classmethod
+    def _is_invalid_hardware_item_code(cls, code: str) -> bool:
+        value = cls._text(code)
+        if not value:
+            return True
+
+        compact = re.sub(r"\s+", "", value)
+        if re.fullmatch(r"\d+(?:[.,]\d+)?", compact):
+            return True
+
+        without_size_words = cls.HARDWARE_SIZE_WORD_PATTERN.sub("", compact)
+        without_size_suffixes = cls.HARDWARE_SIZE_SUFFIX_PATTERN.sub("", without_size_words)
+        residue = re.sub(r"[\d\s._,;:：/\\\-+*×xX()（）\[\]{}<>ΦφØø⌀#号]+", "", without_size_suffixes)
+        return not residue
 
     @classmethod
     def _add_issue(
@@ -108,6 +147,17 @@ class DesignUploadValidationService:
                     )
 
             if sheet_type == "hardware":
+                item_code = cls._hardware_item_code(row)
+                if cls._is_invalid_hardware_item_code(item_code):
+                    cls._add_issue(
+                        errors,
+                        risk_items,
+                        row_index,
+                        "item_code_full",
+                        f"Row {row_index} hardware item code is invalid or missing.",
+                        "error",
+                    )
+
                 brand = cls._text(cls._row_value(row, "brand"))
                 remark = cls._text(cls._row_value(row, "remark"))
                 if not brand and not remark:

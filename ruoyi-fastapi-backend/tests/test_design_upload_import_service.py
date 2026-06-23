@@ -162,7 +162,7 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.part_lookup_mock = self.part_lookup_patch.start()
         self.workflow_patch = patch(
             "module_admin.service.design_upload_import_service.WorkflowService.start_process_services",
-            AsyncMock(return_value=SimpleNamespace(id=6601)),
+            AsyncMock(return_value=SimpleNamespace(id=6601, current_node_name="design_review")),
         )
         self.start_design_workflow_mock = self.workflow_patch.start()
 
@@ -837,6 +837,41 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 "2026-06-02",
             )
 
+    def test_build_expected_date_uses_sheet_and_order_type_rules(self):
+        with patch("module_admin.service.design_upload_import_service.datetime") as mock_datetime:
+            mock_datetime.now.return_value = datetime(2026, 5, 30, 12, 0, 0)
+            self.assertEqual(
+                DesignUploadImportService._build_expected_date(
+                    [{"qty": 1}],
+                    sheet_type="hardware",
+                    design_order_type="new_model",
+                ).strftime("%Y-%m-%d"),
+                "2026-06-14",
+            )
+            self.assertEqual(
+                DesignUploadImportService._build_expected_date(
+                    [{"qty": 1} for _ in range(9)],
+                    sheet_type="steel",
+                    design_order_type="repair_other",
+                ).strftime("%Y-%m-%d"),
+                "2026-05-31",
+            )
+            self.assertEqual(
+                DesignUploadImportService._build_expected_date(
+                    [{"qty": 1} for _ in range(10)],
+                    sheet_type="steel",
+                    design_order_type="repair_other",
+                ).strftime("%Y-%m-%d"),
+                "2026-06-02",
+            )
+            self.assertIsNone(
+                DesignUploadImportService._build_expected_date(
+                    [{"qty": 1}],
+                    sheet_type="hardware",
+                    design_order_type="repair_other",
+                )
+            )
+
     def test_build_expected_date_ignores_total_quantity(self):
         with patch("module_admin.service.design_upload_import_service.datetime") as mock_datetime:
             mock_datetime.now.return_value = datetime(2026, 5, 30, 12, 0, 0)
@@ -868,6 +903,32 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         purchase_request = db.added[0]
         self.assertEqual(purchase_request.expected_date.strftime("%Y-%m-%d"), "2026-06-05")
+
+    async def test_confirm_import_keeps_hardware_repair_expected_date_empty_when_not_provided(self):
+        db = FakeDb()
+        session = SimpleNamespace(file_name="hardware.csv", status="parsed")
+
+        with (
+            patch.object(DesignUploadImportService, "_load_session", AsyncMock(return_value=session)),
+            patch(
+                "module_admin.service.design_upload_import_service.PurchaseRequestService.generate_request_no",
+                AsyncMock(return_value="PR202605310002"),
+            ),
+        ):
+            await DesignUploadImportService.confirm_import_services(
+                db=db,
+                session_id=32,
+                mold_code="M250230-P1",
+                sheet_type="hardware",
+                preview_rows=[{"item_name": "GuidePin", "spec_raw": "20x120", "qty": 2}],
+                user_id=1,
+                user_name="admin",
+                design_order_type="repair_other",
+                expected_date=None,
+            )
+
+        purchase_request = db.added[0]
+        self.assertIsNone(purchase_request.expected_date)
 
 
 if __name__ == "__main__":

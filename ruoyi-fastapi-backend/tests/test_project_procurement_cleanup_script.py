@@ -58,6 +58,5 @@ class ProjectProcurementCleanupScriptTestCase(unittest.TestCase):
         self.assertIn('MySQL parameters are ignored', content)
         self.assertIn('& $NewScript @forward', content)
 
-
 if __name__ == '__main__':
     unittest.main()

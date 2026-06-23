@@ -28,6 +28,7 @@ from backend.app.routers import (
     buyer_procurement_tasks_router,
     debug_procurement_router,
     external_buyer_procurement_tasks_router,
+    external_design_sync_router,
     external_procurement_router,
     external_role_messages_router,
     files_router,
@@ -95,6 +96,7 @@ if settings.is_dev:
 app.include_router(agent_tasks_router)
 app.include_router(agent_workflows_router)
 app.include_router(external_buyer_procurement_tasks_router)
+app.include_router(external_design_sync_router)
 app.include_router(external_procurement_router)
 app.include_router(external_role_messages_router)
 app.include_router(files_router)

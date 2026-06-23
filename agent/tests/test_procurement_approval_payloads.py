@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from backend.app.modules.procurement.adapters import approval_payloads
 
 
@@ -33,6 +35,31 @@ def test_approval_action_payload_builds_erp_contract() -> None:
         "comment": "同意",
         "idempotencyKey": idempotency_key,
     }
+
+
+def test_approval_reject_requires_explicit_comment_or_reason() -> None:
+    with pytest.raises(ValueError, match="明确原因"):
+        approval_payloads.approval_erp_payload(
+            {"comment": "", "reason": "  "},
+            request_id=201,
+            task_id="task-201",
+            source_mode="workflow",
+            action="reject",
+            idempotency_key="idem-1",
+        )
+
+
+def test_approval_reject_uses_reason_as_comment() -> None:
+    erp_payload = approval_payloads.approval_erp_payload(
+        {"comment": "  ", "reason": "图纸资料不完整"},
+        request_id=201,
+        task_id="task-201",
+        source_mode="workflow",
+        action="reject",
+        idempotency_key="idem-1",
+    )
+
+    assert erp_payload["comment"] == "图纸资料不完整"
 
 
 def test_buyer_task_payload_from_purchase_approval_uses_split_detail() -> None:

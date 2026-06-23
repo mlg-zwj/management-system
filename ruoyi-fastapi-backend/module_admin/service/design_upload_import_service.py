@@ -156,12 +156,33 @@ class DesignUploadImportService:
             raise ServiceException(message=f"未维护密度材质：{', '.join(missing)}，请先在设计管理 > 材质密度维护后再下单")
 
     @classmethod
-    def _build_expected_date(cls, preview_rows: list[dict]) -> datetime:
+    def _build_expected_date(
+        cls,
+        preview_rows: list[dict],
+        sheet_type: str = "steel",
+        design_order_type: str = "new_model",
+        design_order_sub_type: str | None = None,
+    ) -> datetime | None:
         line_count = len(preview_rows or [])
-        return datetime.now() + timedelta(days=2 if line_count < 10 else 3)
+        days = DesignUploadParseService.calculate_default_expected_days(
+            sheet_type,
+            design_order_type,
+            design_order_sub_type,
+            line_count,
+        )
+        if days is None:
+            return None
+        return datetime.now() + timedelta(days=days)
 
     @classmethod
-    def _resolve_expected_date(cls, preview_rows: list[dict], expected_date: str | datetime | None = None) -> datetime:
+    def _resolve_expected_date(
+        cls,
+        preview_rows: list[dict],
+        expected_date: str | datetime | None = None,
+        sheet_type: str = "steel",
+        design_order_type: str = "new_model",
+        design_order_sub_type: str | None = None,
+    ) -> datetime | None:
         if isinstance(expected_date, datetime):
             return expected_date
         normalized = str(expected_date or "").strip()
@@ -172,7 +193,7 @@ class DesignUploadImportService:
                 except ValueError:
                     continue
             raise ServiceException(message="交期格式异常，请使用 YYYY-MM-DD")
-        return cls._build_expected_date(preview_rows)
+        return cls._build_expected_date(preview_rows, sheet_type, design_order_type, design_order_sub_type)
 
     @classmethod
     def _normalize_design_order_type(cls, value: str | None) -> str:
@@ -223,12 +244,18 @@ class DesignUploadImportService:
 
         request_no = await PurchaseRequestService.generate_request_no(db)
         source_type = sheet_type if import_mode == "new_request" else f"{sheet_type}:{import_mode}"
-        resolved_expected_date = cls._resolve_expected_date(preview_rows, expected_date)
         raw_design_order_type = str(design_order_type or "new_model").strip()
         normalized_design_order_type = cls._normalize_design_order_type(raw_design_order_type)
+        normalized_design_order_sub_type = str(design_order_sub_type or "").strip() or None
+        resolved_expected_date = cls._resolve_expected_date(
+            preview_rows,
+            expected_date,
+            sheet_type,
+            raw_design_order_type,
+            normalized_design_order_sub_type,
+        )
         process_code = cls._resolve_design_approval_process_code(raw_design_order_type)
         process_name = "设计新模审批" if process_code == cls.DESIGN_NEW_MODEL_PROCESS_CODE else "设计修改模审批"
-        normalized_design_order_sub_type = str(design_order_sub_type or "").strip() or None
         is_legacy_process_abnormal = raw_design_order_type == "process_abnormal"
         design_pending_snapshot = UnifiedProcurementFlowService._build_snapshot({"upload_import"}, "approval_confirm")
         purchase_request = PurchaseRequest(

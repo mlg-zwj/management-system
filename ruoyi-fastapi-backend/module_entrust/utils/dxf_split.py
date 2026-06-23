@@ -1079,6 +1079,30 @@ if EZDXF_AVAILABLE:
                     name = name.strip('-')
                     return name
 
+                def extract_part_suffix_from_model(name: str) -> Optional[str]:
+                    """从 M250238-P4-A01 这类完整编号中提取真实零件名 A01。"""
+                    safe_name = sanitize_filename(name)
+                    if not safe_name:
+                        return None
+                    match = re.match(r'^(?:M\d{6})-P\d+-(?P<part>[A-Z0-9][A-Z0-9.-]*)$', safe_name, re.IGNORECASE)
+                    if match:
+                        return match.group('part')
+                    return None
+
+                def build_export_stem(fname_internal: str, factory_model: Optional[str], region_id: str) -> str:
+                    """生成子图文件名：优先保留真实零件名，不再追加模号前缀。"""
+                    fname_stem = sanitize_filename(fname_internal)
+                    factory_part = extract_part_suffix_from_model(factory_model or '')
+                    factory_stem = sanitize_filename(factory_model or '')
+
+                    if fname_stem and fname_stem != region_id and len(fname_stem) > 1:
+                        return fname_stem
+                    if factory_part:
+                        return factory_part
+                    if factory_stem:
+                        return factory_stem
+                    return fname_stem or region_id
+
                 # 提取区域文件名：优先使用正则模式提取，失败则使用图号提取
                 fname_result = self.number_extractor.extract_region_filename_by_patterns(region)
                 
@@ -1170,18 +1194,7 @@ if EZDXF_AVAILABLE:
                 for fname in fname_list:
                     # 内部存储使用原始下划线，用于后续比较
                     fname_internal = normalize_name_internal(fname)
-                    
-                    # 生成最终文件名：将内部下划线替换为短横线
-                    # 备用方案2：drawing_number为None且fname为region_id且is_from_region为True且factory_model存在
-                    if region.get('drawing_number') is None and fname_internal == region_id and is_from_region and factory_model:
-                        filename = f"{sanitize_filename(factory_model)}.dxf"
-                    elif factory_model:
-                        if is_from_region and (fname_internal == region_id or len(fname_internal) == 1):
-                            filename = f"{sanitize_filename(factory_model)}.dxf"
-                        else:
-                            filename = f"{sanitize_filename(fname_internal)}-{sanitize_filename(factory_model)}.dxf"
-                    else:
-                        filename = f"{sanitize_filename(fname_internal)}.dxf"
+                    filename = f"{build_export_stem(fname_internal, factory_model, region_id)}.dxf"
                     save_path = unique_path(os.path.join(output_dir, filename))
                     new_doc.saveas(save_path)
                     png_path = os.path.splitext(save_path)[0] + '.png'
