@@ -876,6 +876,7 @@ export default function ChatPage() {
                   roleKey={activeRoleResident?.key ?? requestedRoleKey}
                   roleLabel={(activeRoleResident?.label ?? requestedRoleLabel) || null}
                   surface="new-chat"
+                  onPreparedMessage={setTitle}
                 />
                 <textarea
                   ref={composerTextareaRef}

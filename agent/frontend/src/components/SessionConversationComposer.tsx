@@ -47,6 +47,7 @@ export function SessionConversationComposer({
   onFileChange,
   onKeyDown,
   onProductionUploadTypeChange,
+  onToolbarPrompt,
   onRemoveAttachment,
   onSubmit,
 }: {
@@ -71,6 +72,7 @@ export function SessionConversationComposer({
   onFileChange: (event: ChangeEvent<HTMLInputElement>) => void;
   onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
   onProductionUploadTypeChange: (value: ProductionUploadType) => void;
+  onToolbarPrompt?: (prompt: string) => void;
   onRemoveAttachment: (index: number) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 }) {
@@ -82,6 +84,7 @@ export function SessionConversationComposer({
         roleKey={roleKey}
         roleLabel={roleLabel}
         surface="session"
+        onPreparedMessage={onToolbarPrompt}
       />
       {pendingAttachments.length > 0 ? (
         <div className="composer-attachments">

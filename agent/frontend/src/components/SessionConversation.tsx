@@ -1662,6 +1662,7 @@ export function SessionConversation({
           onFileChange={handleFileChange}
           onKeyDown={handleComposerKeyDown}
           onProductionUploadTypeChange={setProductionUploadType}
+          onToolbarPrompt={queuePreparedMessage}
           onRemoveAttachment={handleRemoveAttachment}
           onSubmit={handleSubmit}
         />

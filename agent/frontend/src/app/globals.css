@@ -6401,12 +6401,140 @@ button.ai-action-chip:hover {
   white-space: nowrap;
 }
 
+.composer-toolbar-button:not(:disabled) {
+  cursor: pointer;
+}
+
+.composer-toolbar-button:hover:not(:disabled),
+.composer-toolbar-button[data-active="true"] {
+  border-color: color-mix(in srgb, var(--brand) 50%, var(--line-strong));
+  background: color-mix(in srgb, var(--brand) 10%, var(--surface-muted));
+  color: var(--text);
+}
+
 .composer-toolbar-button:disabled {
   opacity: 0.78;
 }
 
 .composer-toolbar-button svg {
   flex: 0 0 auto;
+}
+
+.production-planner-more-tools {
+  display: inline-flex;
+}
+
+.production-planner-tool-panel {
+  position: fixed;
+  z-index: 80;
+  width: min(380px, calc(100vw - 32px));
+  max-height: min(560px, calc(100vh - 96px));
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 22px 52px rgba(15, 23, 42, 0.24);
+  padding: 12px;
+}
+
+.production-planner-tool-panel__header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  padding: 2px 4px 10px;
+}
+
+.production-planner-tool-panel__header strong {
+  color: var(--text);
+  font-size: 14px;
+}
+
+.production-planner-tool-panel__header span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.production-planner-tool-panel__body {
+  display: grid;
+  gap: 12px;
+  padding-top: 12px;
+}
+
+.production-planner-tool-group {
+  display: grid;
+  gap: 7px;
+}
+
+.production-planner-tool-group__title {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.production-planner-tool-grid {
+  display: grid;
+  gap: 7px;
+}
+
+.production-planner-tool-item {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  gap: 9px;
+  align-items: center;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f8fafc;
+  color: var(--text);
+  cursor: pointer;
+  padding: 9px;
+  text-align: left;
+}
+
+.production-planner-tool-item:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--brand) 46%, var(--line));
+  background: #eef6ff;
+}
+
+.production-planner-tool-item:disabled {
+  cursor: not-allowed;
+  opacity: 0.58;
+}
+
+.production-planner-tool-item__icon {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 8px;
+  background: #e8f2ee;
+  color: var(--brand);
+}
+
+.production-planner-tool-item__text {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.production-planner-tool-item__text strong {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.production-planner-tool-item__text small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
 }
 
 .composer-attachments {
