@@ -24,7 +24,11 @@ sys.modules['config.database'] = config_database_stub
 
 from exceptions.exception import ServiceException
 from module_admin.dao.procure_price_dao import ProcurePriceDao
-from module_admin.entity.vo.procure_price_vo import ProcurePriceQueryModel, ProcureSteelPriceModel
+from module_admin.entity.vo.procure_price_vo import (
+    ProcurePriceNegotiationSubmitModel,
+    ProcurePriceQueryModel,
+    ProcureSteelPriceModel,
+)
 from module_admin.service.procure_price_service import ProcurePriceService
 
 
@@ -307,10 +311,18 @@ class ProcureSteelPriceServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_approve_hardware_quote_price_updates_split_group_ready_for_order(self):
         db = SimpleNamespace(commit=AsyncMock(), flush=AsyncMock())
-        approval = SimpleNamespace(id=8001, price_type='hardware', price_id=9001)
+        approval = SimpleNamespace(
+            id=8001,
+            price_type='hardware',
+            price_id=9001,
+            action_type='create',
+            after_price=Decimal('12.50'),
+        )
         price = SimpleNamespace(
             id=9001,
             unit_price=Decimal('12.50'),
+            material_no='GP-20-120',
+            material_name='Guide Pin',
             supplier_id=920208,
             supplier_name='Hardware Supplier',
             effective_status='active',
@@ -334,11 +346,118 @@ class ProcureSteelPriceServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 'module_admin.service.procure_price_service.ProcurePriceDao.edit_hardware_price',
                 AsyncMock(),
             ) as edit_hardware_price,
+            patch(
+                'module_admin.service.procure_price_service.ProcurePriceDao.deactivate_replaced_hardware_prices',
+                AsyncMock(),
+            ) as deactivate_replaced_hardware_prices,
         ):
             await ProcurePriceService.set_price_approval_status(db, 8001, 'approved', 'ok', user_id=7)
 
         hardware_update = edit_hardware_price.await_args.args[1]
         self.assertEqual(hardware_update['approval_status'], 'approved')
+        self.assertEqual(hardware_update['unit_price'], Decimal('12.50'))
+        self.assertIsNotNone(hardware_update['expire_date'])
+        self.assertEqual(deactivate_replaced_hardware_prices.await_args.kwargs['current_id'], 9001)
+        db.commit.assert_awaited_once()
+
+    async def test_submit_negotiated_price_creates_pending_price_approval(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        price = SimpleNamespace(
+            id=9001,
+            material_no='GP-20-120',
+            material_name='Guide Pin',
+            supplier_id=920208,
+            supplier_name='Hardware Supplier',
+            unit_price=Decimal('12.5000'),
+        )
+
+        with (
+            patch(
+                'module_admin.service.procure_price_service.ProcurePriceDao.get_hardware_price_by_id',
+                AsyncMock(return_value=price),
+            ),
+            patch(
+                'module_admin.service.procure_price_service.ProcurePriceDao.add_price_approval',
+                AsyncMock(return_value=SimpleNamespace(id=8002)),
+            ) as add_price_approval,
+        ):
+            result = await ProcurePriceService.submit_negotiated_price_approvals(
+                db,
+                ProcurePriceNegotiationSubmitModel(
+                    lines=[
+                        {
+                            'priceId': 9001,
+                            'priceType': 'hardware',
+                            'negotiatedPrice': '11.8000',
+                            'remark': 'after negotiation',
+                        }
+                    ]
+                ),
+                user_id=7,
+            )
+
+        self.assertEqual(result.approval_count, 1)
+        self.assertEqual(result.approval_ids, [8002])
+        approval_model = add_price_approval.await_args.args[1]
+        self.assertEqual(approval_model.price_type, 'hardware')
+        self.assertEqual(approval_model.price_id, 9001)
+        self.assertEqual(approval_model.action_type, 'update')
+        self.assertEqual(approval_model.before_price, Decimal('12.5000'))
+        self.assertEqual(approval_model.after_price, Decimal('11.8000'))
+        self.assertEqual(approval_model.apply_reason, 'after negotiation')
+        self.assertEqual(approval_model.status, 'pending')
+        db.commit.assert_awaited_once()
+
+    async def test_approve_steel_negotiated_price_updates_master_price(self):
+        db = SimpleNamespace(commit=AsyncMock(), flush=AsyncMock())
+        approval = SimpleNamespace(
+            id=8003,
+            price_type='steel',
+            price_id=77,
+            action_type='update',
+            after_price=Decimal('5.7000'),
+        )
+        price = SimpleNamespace(
+            id=77,
+            material_mark='45#',
+            material_name='45#',
+            supplier_id=920216,
+            supplier_name='Supplier A',
+            unit_price=Decimal('6.1000'),
+            effective_status='active',
+            approval_status='approved',
+        )
+
+        with (
+            patch(
+                'module_admin.service.procure_price_service.ProcurePriceDao.get_price_approval_by_id',
+                AsyncMock(return_value=approval),
+            ),
+            patch(
+                'module_admin.service.procure_price_service.ProcurePriceDao.edit_price_approval',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.procure_price_service.ProcurePriceDao.get_steel_price_by_id',
+                AsyncMock(return_value=price),
+            ),
+            patch(
+                'module_admin.service.procure_price_service.ProcurePriceDao.edit_steel_price',
+                AsyncMock(),
+            ) as edit_steel_price,
+            patch(
+                'module_admin.service.procure_price_service.ProcurePriceDao.deactivate_replaced_steel_prices',
+                AsyncMock(),
+            ) as deactivate_replaced_steel_prices,
+        ):
+            await ProcurePriceService.set_price_approval_status(db, 8003, 'approved', 'ok', user_id=7)
+
+        steel_update = edit_steel_price.await_args.args[1]
+        self.assertEqual(steel_update['unit_price'], Decimal('5.7000'))
+        self.assertEqual(steel_update['approval_status'], 'approved')
+        self.assertEqual(steel_update['effective_status'], 'active')
+        self.assertIsNotNone(steel_update['expire_date'])
+        self.assertEqual(deactivate_replaced_steel_prices.await_args.kwargs['current_id'], 77)
         db.commit.assert_awaited_once()
 
 

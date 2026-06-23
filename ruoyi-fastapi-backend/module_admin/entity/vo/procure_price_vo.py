@@ -215,6 +215,30 @@ class ProcurePriceCompareRowModel(BaseModel):
     quotes: list[dict] = Field(default_factory=list)
 
 
+class ProcurePriceNegotiatedLineModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    price_id: int
+    price_type: str | None = None
+    source_type: str | None = None
+    negotiated_price: Decimal
+    remark: str | None = None
+
+
+class ProcurePriceNegotiationSubmitModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    lines: list[ProcurePriceNegotiatedLineModel] = Field(default_factory=list)
+    remark: str | None = None
+
+
+class ProcurePriceNegotiationSubmitResultModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    approval_count: int = 0
+    approval_ids: list[int] = Field(default_factory=list)
+
+
 class ProcurePriceExceptionRowModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 

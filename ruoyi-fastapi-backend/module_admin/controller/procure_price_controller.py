@@ -21,6 +21,7 @@ from module_admin.entity.vo.procure_price_vo import (
     ProcurePriceApprovalQueryModel,
     ProcurePriceCompareRowModel,
     ProcurePriceExceptionRowModel,
+    ProcurePriceNegotiationSubmitModel,
     ProcurePriceQueryModel,
     ProcureSplitRuleModel,
     ProcureSplitRuleQueryModel,
@@ -491,6 +492,21 @@ async def list_price_compare(
 ) -> Response:
     result = await ProcurePriceService.list_price_compare(query_db)
     return ResponseUtil.success(data=[item.model_dump(by_alias=True) for item in result])
+
+
+@procure_price_controller.post(
+    '/price-compare/negotiated-approval',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('purchase:priceCompare:list')],
+)
+async def submit_price_compare_negotiated_approval(
+    request: Request,
+    model: ProcurePriceNegotiationSubmitModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await ProcurePriceService.submit_negotiated_price_approvals(query_db, model, current_user.user.user_id)
+    return ResponseUtil.success(data=result.model_dump(by_alias=True), msg='submit success')
 
 
 @procure_price_controller.get(

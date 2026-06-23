@@ -339,6 +339,32 @@ class ProcurePriceDao:
         await db.execute(update(ProcureSteelPrice).where(ProcureSteelPrice.id == payload.get('id')).values(**payload))
 
     @classmethod
+    async def deactivate_replaced_steel_prices(
+        cls,
+        db: AsyncSession,
+        *,
+        current_id: int,
+        material_mark: str | None,
+        supplier_id: int | None,
+        expire_date,
+        user_id: int | None,
+    ) -> None:
+        if not material_mark:
+            return
+        conditions = [
+            ProcureSteelPrice.id != int(current_id),
+            ProcureSteelPrice.material_mark == material_mark,
+            ProcureSteelPrice.effective_status == 'active',
+            ProcureSteelPrice.is_deleted == 0,
+        ]
+        conditions.append(ProcureSteelPrice.supplier_id == int(supplier_id) if supplier_id is not None else ProcureSteelPrice.supplier_id.is_(None))
+        await db.execute(
+            update(ProcureSteelPrice)
+            .where(*conditions)
+            .values(effective_status='inactive', expire_date=expire_date, updated_by=user_id, updated_at=expire_date)
+        )
+
+    @classmethod
     async def delete_steel_price(cls, db: AsyncSession, ids: list[int]) -> None:
         await db.execute(update(ProcureSteelPrice).where(ProcureSteelPrice.id.in_(ids)).values(is_deleted=1))
         await db.execute(
@@ -385,6 +411,40 @@ class ProcurePriceDao:
     @classmethod
     async def edit_steel_long_fee_rule(cls, db: AsyncSession, data: dict[str, Any]) -> None:
         await db.execute(update(ProcureSteelLongFeeRule).where(ProcureSteelLongFeeRule.id == data.get('id')).values(**data))
+
+    @classmethod
+    async def deactivate_replaced_steel_long_fee_rules(
+        cls,
+        db: AsyncSession,
+        *,
+        current_id: int,
+        material_mark: str | None,
+        supplier_id: int | None,
+        length_start,
+        length_end,
+        expire_date,
+        user_id: int | None,
+    ) -> None:
+        if not material_mark:
+            return
+        conditions = [
+            ProcureSteelLongFeeRule.id != int(current_id),
+            ProcureSteelLongFeeRule.material_mark == material_mark,
+            ProcureSteelLongFeeRule.effective_status == 'active',
+            ProcureSteelLongFeeRule.is_deleted == 0,
+        ]
+        conditions.append(
+            ProcureSteelLongFeeRule.supplier_id == int(supplier_id) if supplier_id is not None else ProcureSteelLongFeeRule.supplier_id.is_(None)
+        )
+        if length_start is not None:
+            conditions.append(ProcureSteelLongFeeRule.length_start == length_start)
+        if length_end is not None:
+            conditions.append(ProcureSteelLongFeeRule.length_end == length_end)
+        await db.execute(
+            update(ProcureSteelLongFeeRule)
+            .where(*conditions)
+            .values(effective_status='inactive', expire_date=expire_date, updated_by=user_id, updated_at=expire_date)
+        )
 
     @classmethod
     async def delete_steel_long_fee_rule(cls, db: AsyncSession, ids: list[int]) -> None:
@@ -445,6 +505,36 @@ class ProcurePriceDao:
     @classmethod
     async def edit_hardware_price(cls, db: AsyncSession, data: dict[str, Any]) -> None:
         await db.execute(update(ProcureHardwarePrice).where(ProcureHardwarePrice.id == data.get('id')).values(**data))
+
+    @classmethod
+    async def deactivate_replaced_hardware_prices(
+        cls,
+        db: AsyncSession,
+        *,
+        current_id: int,
+        material_no: str | None,
+        material_name: str | None,
+        supplier_id: int | None,
+        expire_date,
+        user_id: int | None,
+    ) -> None:
+        if not (material_no or material_name):
+            return
+        conditions = [
+            ProcureHardwarePrice.id != int(current_id),
+            ProcureHardwarePrice.effective_status == 'active',
+            ProcureHardwarePrice.is_deleted == 0,
+        ]
+        conditions.append(ProcureHardwarePrice.supplier_id == int(supplier_id) if supplier_id is not None else ProcureHardwarePrice.supplier_id.is_(None))
+        if material_no:
+            conditions.append(func.upper(ProcureHardwarePrice.material_no) == func.upper(str(material_no)))
+        elif material_name:
+            conditions.append(func.upper(ProcureHardwarePrice.material_name) == func.upper(str(material_name)))
+        await db.execute(
+            update(ProcureHardwarePrice)
+            .where(*conditions)
+            .values(effective_status='inactive', expire_date=expire_date, updated_by=user_id, updated_at=expire_date)
+        )
 
     @classmethod
     async def delete_hardware_price(cls, db: AsyncSession, ids: list[int]) -> None:
@@ -519,6 +609,7 @@ class ProcurePriceQueryDao:
                 price = cls._pick(item, 'unitPrice', 'unit_price')
                 quotes.append(
                     {
+                        'priceId': cls._pick(item, 'priceId', 'price_id', 'id'),
                         'supplierId': cls._pick(item, 'supplierId', 'supplier_id'),
                         'supplierName': cls._pick(item, 'supplierName', 'supplier_name'),
                         'unitPrice': price,

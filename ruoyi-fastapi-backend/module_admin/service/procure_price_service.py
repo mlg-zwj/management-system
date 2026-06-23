@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from calendar import monthrange
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -20,6 +21,8 @@ from module_admin.entity.vo.procure_price_vo import (
     ProcurePriceApprovalQueryModel,
     ProcurePriceCompareRowModel,
     ProcurePriceExceptionRowModel,
+    ProcurePriceNegotiationSubmitModel,
+    ProcurePriceNegotiationSubmitResultModel,
     ProcurePriceQueryModel,
     ProcureSteelLongFeeRuleModel,
     ProcureSplitRuleModel,
@@ -221,6 +224,7 @@ class ProcurePriceService:
         before_price: Decimal | None,
         after_price: Decimal | None,
         user_id: int | None,
+        apply_reason: str | None = None,
     ) -> None:
         await ProcurePriceDao.add_price_approval(
             db,
@@ -235,10 +239,58 @@ class ProcurePriceService:
                 before_price=before_price,
                 after_price=after_price,
                 status='pending',
+                apply_reason=apply_reason,
                 applied_by=user_id,
                 applied_at=datetime.now(),
             ),
         )
+
+    @staticmethod
+    def _add_months(value: datetime, months: int) -> datetime:
+        month_index = value.month - 1 + months
+        year = value.year + month_index // 12
+        month = month_index % 12 + 1
+        day = min(value.day, monthrange(year, month)[1])
+        return value.replace(year=year, month=month, day=day)
+
+    @staticmethod
+    def _normalize_price_type(value: str | None) -> str:
+        price_type = str(value or '').strip()
+        if price_type in {'steel', 'steel_long_fee', 'hardware'}:
+            return price_type
+        raise ServiceException(message='unsupported price type')
+
+    @classmethod
+    async def _get_price_by_type(cls, db: AsyncSession, price_type: str, price_id: int):
+        if price_type == 'steel':
+            return await ProcurePriceDao.get_steel_price_by_id(db, price_id)
+        if price_type == 'steel_long_fee':
+            return await ProcurePriceDao.get_steel_long_fee_rule_by_id(db, price_id)
+        if price_type == 'hardware':
+            return await ProcurePriceDao.get_hardware_price_by_id(db, price_id)
+        return None
+
+    @staticmethod
+    def _price_amount(price_type: str, price) -> Decimal | None:
+        field_name = 'fee_price' if price_type == 'steel_long_fee' else 'unit_price'
+        value = getattr(price, field_name, None)
+        return Decimal(str(value)) if value is not None else None
+
+    @staticmethod
+    def _price_material_no(price_type: str, price) -> str | None:
+        if price_type == 'steel':
+            return getattr(price, 'material_mark', None)
+        if price_type == 'steel_long_fee':
+            return getattr(price, 'material_mark', None)
+        return getattr(price, 'material_no', None)
+
+    @staticmethod
+    def _price_material_name(price_type: str, price) -> str | None:
+        if price_type == 'steel':
+            return getattr(price, 'material_name', None) or getattr(price, 'material_mark', None)
+        if price_type == 'steel_long_fee':
+            return f"{getattr(price, 'material_mark', None)} long fee"
+        return getattr(price, 'material_name', None)
 
     @classmethod
     async def _prepare_steel(cls, db: AsyncSession, model: ProcureSteelPriceModel) -> None:
@@ -606,6 +658,7 @@ class ProcurePriceService:
     @staticmethod
     def _row_from_steel(item: ProcureSteelPrice) -> dict[str, Any]:
         return {
+            'priceId': int(item.id) if getattr(item, 'id', None) is not None else None,
             'materialNo': item.material_mark,
             'materialName': item.material_name or item.material_mark,
             'supplierId': item.supplier_id,
@@ -619,6 +672,7 @@ class ProcurePriceService:
     @staticmethod
     def _row_from_steel_long_fee(item: ProcureSteelLongFeeRule) -> dict[str, Any]:
         return {
+            'priceId': int(item.id) if getattr(item, 'id', None) is not None else None,
             'materialNo': item.material_mark,
             'materialName': f'{item.material_mark} long fee',
             'supplierId': item.supplier_id,
@@ -632,6 +686,7 @@ class ProcurePriceService:
     @staticmethod
     def _row_from_hardware(item: ProcureHardwarePrice) -> dict[str, Any]:
         return {
+            'priceId': int(item.id) if getattr(item, 'id', None) is not None else None,
             'materialNo': item.material_no,
             'materialName': item.material_name,
             'supplierId': item.supplier_id,
@@ -694,6 +749,53 @@ class ProcurePriceService:
         return ProcurePriceAnalysisService.build_price_compare_rows(await cls._list_active_price_quotes(db))
 
     @classmethod
+    async def submit_negotiated_price_approvals(
+        cls,
+        db: AsyncSession,
+        model: ProcurePriceNegotiationSubmitModel,
+        user_id: int | None = None,
+    ) -> ProcurePriceNegotiationSubmitResultModel:
+        if not model.lines:
+            raise ServiceException(message='please submit at least one negotiated price')
+        approval_ids: list[int] = []
+        approval_count = 0
+        now = datetime.now()
+        for line in model.lines:
+            price_type = cls._normalize_price_type(line.price_type or line.source_type)
+            negotiated_price = Decimal(str(line.negotiated_price))
+            if negotiated_price <= 0:
+                raise ServiceException(message='negotiated price must be greater than 0')
+            price = await cls._get_price_by_type(db, price_type, int(line.price_id))
+            if not price:
+                raise ServiceException(message='price row not found')
+            before_price = cls._price_amount(price_type, price)
+            if before_price is not None and negotiated_price == before_price:
+                raise ServiceException(message='negotiated price must differ from current price')
+            approval = await ProcurePriceDao.add_price_approval(
+                db,
+                ProcurePriceApprovalModel(
+                    price_type=price_type,
+                    price_id=int(line.price_id),
+                    action_type='update',
+                    material_no=cls._price_material_no(price_type, price),
+                    material_name=cls._price_material_name(price_type, price),
+                    supplier_id=getattr(price, 'supplier_id', None),
+                    supplier_name=getattr(price, 'supplier_name', None),
+                    before_price=before_price,
+                    after_price=negotiated_price,
+                    status='pending',
+                    apply_reason=line.remark or model.remark or 'price compare negotiated price',
+                    applied_by=user_id,
+                    applied_at=now,
+                ),
+            )
+            approval_count += 1
+            if getattr(approval, 'id', None) is not None:
+                approval_ids.append(int(approval.id))
+        await db.commit()
+        return ProcurePriceNegotiationSubmitResultModel(approval_count=approval_count, approval_ids=approval_ids)
+
+    @classmethod
     async def list_price_exceptions(cls, db: AsyncSession) -> list[ProcurePriceExceptionRowModel]:
         return ProcurePriceAnalysisService.build_price_exception_rows(await cls._list_active_price_quotes(db))
 
@@ -715,22 +817,84 @@ class ProcurePriceService:
 
     @classmethod
     async def _apply_price_approval_effects(cls, db: AsyncSession, approval, status: str, user_id: int | None) -> None:
-        if getattr(approval, 'price_type', None) != 'hardware' or getattr(approval, 'price_id', None) is None:
+        if getattr(approval, 'price_id', None) is None:
             return
-        price = await ProcurePriceDao.get_hardware_price_by_id(db, int(approval.price_id))
+        try:
+            price_type = cls._normalize_price_type(getattr(approval, 'price_type', None))
+        except ServiceException:
+            return
+        price = await cls._get_price_by_type(db, price_type, int(approval.price_id))
         if not price:
             return
-        next_price_status = 'approved' if status == 'approved' else 'rejected' if status == 'rejected' else 'pending'
-        await ProcurePriceDao.edit_hardware_price(
-            db,
-            {
-                'id': int(approval.price_id),
-                'approval_status': next_price_status,
-                'effective_status': 'active' if status == 'approved' else getattr(price, 'effective_status', 'active'),
-                'updated_by': user_id,
-                'updated_at': datetime.now(),
-            },
-        )
+        now = datetime.now()
+        if status == 'rejected':
+            if getattr(price, 'approval_status', None) == 'pending':
+                payload = {
+                    'id': int(approval.price_id),
+                    'approval_status': 'rejected',
+                    'effective_status': 'inactive',
+                    'updated_by': user_id,
+                    'updated_at': now,
+                }
+                if price_type == 'steel':
+                    await ProcurePriceDao.edit_steel_price(db, payload)
+                elif price_type == 'steel_long_fee':
+                    await ProcurePriceDao.edit_steel_long_fee_rule(db, payload)
+                elif price_type == 'hardware':
+                    await ProcurePriceDao.edit_hardware_price(db, payload)
+            return
+        if status != 'approved':
+            return
+
+        expire_date = cls._add_months(now, 6)
+        payload = {
+            'id': int(approval.price_id),
+            'approval_status': 'approved',
+            'effective_status': 'active',
+            'effective_date': now,
+            'expire_date': expire_date,
+            'updated_by': user_id,
+            'updated_at': now,
+        }
+        if getattr(approval, 'after_price', None) is not None:
+            if price_type == 'steel_long_fee':
+                payload['fee_price'] = approval.after_price
+            else:
+                payload['unit_price'] = approval.after_price
+
+        if price_type == 'steel':
+            await ProcurePriceDao.edit_steel_price(db, payload)
+            await ProcurePriceDao.deactivate_replaced_steel_prices(
+                db,
+                current_id=int(approval.price_id),
+                material_mark=getattr(price, 'material_mark', None),
+                supplier_id=getattr(price, 'supplier_id', None),
+                expire_date=now,
+                user_id=user_id,
+            )
+        elif price_type == 'steel_long_fee':
+            await ProcurePriceDao.edit_steel_long_fee_rule(db, payload)
+            await ProcurePriceDao.deactivate_replaced_steel_long_fee_rules(
+                db,
+                current_id=int(approval.price_id),
+                material_mark=getattr(price, 'material_mark', None),
+                supplier_id=getattr(price, 'supplier_id', None),
+                length_start=getattr(price, 'length_start', None),
+                length_end=getattr(price, 'length_end', None),
+                expire_date=now,
+                user_id=user_id,
+            )
+        elif price_type == 'hardware':
+            await ProcurePriceDao.edit_hardware_price(db, payload)
+            await ProcurePriceDao.deactivate_replaced_hardware_prices(
+                db,
+                current_id=int(approval.price_id),
+                material_no=getattr(price, 'material_no', None),
+                material_name=getattr(price, 'material_name', None),
+                supplier_id=getattr(price, 'supplier_id', None),
+                expire_date=now,
+                user_id=user_id,
+            )
 
     @classmethod
     async def set_price_approval_status(
