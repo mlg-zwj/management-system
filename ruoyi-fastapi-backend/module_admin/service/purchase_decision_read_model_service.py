@@ -7,6 +7,7 @@ from module_admin.entity.vo.purchase_decision_vo import (
     PurchaseDecisionRowModel,
 )
 from module_admin.service.purchase_drawing_snapshot_service import PurchaseDrawingSnapshotService
+from module_admin.service.purchase_decision_order_service import PurchaseDecisionOrderService
 from utils.log_util import logger
 
 
@@ -42,10 +43,16 @@ class PurchaseDecisionReadModelService:
         result: list[PurchaseDecisionRowModel] = []
         for group in rows:
             group_snapshot = service._snapshot_group(group)
+            normalized_status = service._normalize_group_status(group_snapshot)
             details = service._snapshot_group_details(
                 await PurchaseRequestSplitGroupDao.list_group_details(db, int(group_snapshot['id']))
             )
             pricing_payload = await service._resolve_group_pricing(db, group_snapshot, details)
+            order_create_block_reason = PurchaseDecisionOrderService.build_order_create_block_reason(
+                group_snapshot=group_snapshot,
+                normalized_status=normalized_status,
+                pricing_payload=pricing_payload if details else None,
+            )
             result.append(
                 PurchaseDecisionRowModel(
                     group_id=int(group_snapshot['id']),
@@ -69,8 +76,15 @@ class PurchaseDecisionReadModelService:
                     final_confirmed_price=float(group_snapshot.get('final_confirmed_price', 0))
                     if group_snapshot.get('final_confirmed_price') is not None
                     else None,
-                    group_status=service._normalize_group_status(group_snapshot),
+                    group_status=normalized_status,
                     decision_status_label=service._build_status_label(group_snapshot),
+                    abnormal_flag=bool(group_snapshot.get('abnormal_flag', False)),
+                    abnormal_reason=group_snapshot.get('abnormal_reason'),
+                    frozen_flag=bool(group_snapshot.get('frozen_flag', False)),
+                    order_id=int(group_snapshot['order_id']) if group_snapshot.get('order_id') is not None else None,
+                    order_no=group_snapshot.get('order_no'),
+                    can_create_order=order_create_block_reason is None,
+                    order_create_block_reason=order_create_block_reason,
                 )
             )
         return result
@@ -89,6 +103,7 @@ class PurchaseDecisionReadModelService:
         if not group:
             raise ValueError(f'采购决策分组不存在: {group_id}')
         group_snapshot = service._snapshot_group(group)
+        normalized_status = service._normalize_group_status(group_snapshot)
         details = service._snapshot_group_details(await PurchaseRequestSplitGroupDao.list_group_details(db, group_id))
         if preview_supplier_id is None:
             pricing_payload = await service._resolve_group_pricing(db, group_snapshot, details)
@@ -106,6 +121,11 @@ class PurchaseDecisionReadModelService:
             {**item, **drawing_map.get(int(item.get('request_detail_id') or 0), {})}
             for item in pricing_payload.get('detail_rows', [])
         ]
+        order_create_block_reason = PurchaseDecisionOrderService.build_order_create_block_reason(
+            group_snapshot=group_snapshot,
+            normalized_status=normalized_status,
+            pricing_payload=pricing_payload if details else None,
+        )
         return PurchaseDecisionDetailModel(
             group_id=int(group_snapshot['id']),
             group_no=str(group_snapshot['group_no']),
@@ -136,12 +156,15 @@ class PurchaseDecisionReadModelService:
             if group_snapshot.get('final_confirmed_price') is not None
             else None,
             pricing_remark=group_snapshot.get('pricing_remark'),
-            group_status=service._normalize_group_status(group_snapshot),
+            group_status=normalized_status,
             decision_status_label=service._build_status_label(group_snapshot),
             current_stage_code=group_snapshot.get('current_stage_code'),
             abnormal_flag=bool(group_snapshot.get('abnormal_flag', False)),
             abnormal_reason=group_snapshot.get('abnormal_reason'),
             frozen_flag=bool(group_snapshot.get('frozen_flag', False)),
+            can_create_order=order_create_block_reason is None,
+            order_create_block_reason=order_create_block_reason,
+            order_id=int(group_snapshot['order_id']) if group_snapshot.get('order_id') is not None else None,
             order_no=group_snapshot.get('order_no'),
             details=[PurchaseDecisionDetailItemModel.model_validate(item) for item in detail_rows],
             candidates=service._build_group_candidate_models(candidates, group_snapshot),

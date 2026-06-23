@@ -121,7 +121,8 @@ assert.doesNotMatch(pageSource, /path:\s*"\/purchase\/supplierInquiry"/, "inquir
 assert.doesNotMatch(pageSource, /buildSupplierInquiryDraft/, "inquiry test should not build a local supplier inquiry draft");
 assert.match(pageSource, /openCandidateTestConversation\(row, 'direct_order'\)/, "order test entry should force direct order conversation");
 assert.match(pageSource, /五金报价审批/, "purchase decision page should show hardware quote approval dialog");
-assert.match(pageSource, /无价五金需要先提交报价审批/, "hardware without price should be blocked from direct decision confirmation");
+assert.match(pageSource, /无有效价需要先发起询价/, "decision confirmation without effective price should guide the buyer to inquiry first");
+assert.match(pageSource, /orderCreateBlockReason/, "purchase decision page should show ERP order-create block reasons");
 assert.match(conversationDialogSource, /launchFormOpen\.value = true;/, "purchase conversation dialog should keep form mode open for launch flows");
 assert.match(conversationDialogSource, /shouldReuseExistingLaunchConversation/, "purchase inquiry launch should check for an existing conversation before showing the inquiry form");
 assert.match(

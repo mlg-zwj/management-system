@@ -48,7 +48,13 @@
         <el-table-column label="操作" fixed="right" width="240">
           <template #default="{ row }">
             <el-button link type="primary" @click="openDecisionDrawer(row)">{{ decisionActionText(row) }}</el-button>
-            <el-button link type="primary" :disabled="!canCreateOrder(row)" @click="createOrder(row)">
+            <el-button
+              link
+              type="primary"
+              :disabled="!canCreateOrder(row)"
+              :title="row.orderCreateBlockReason || ''"
+              @click="createOrder(row)"
+            >
               生成采购订单
             </el-button>
           </template>
@@ -230,7 +236,12 @@
             >
               确认采购决策
             </el-button>
-            <el-button :disabled="!canCreateOrder(detail)" :loading="creatingOrder" @click="createOrder(detail)">
+            <el-button
+              :disabled="!canCreateOrder(detail)"
+              :loading="creatingOrder"
+              :title="detail.orderCreateBlockReason || ''"
+              @click="createOrder(detail)"
+            >
               生成采购订单
             </el-button>
           </section>
@@ -399,6 +410,10 @@ function normalizeRow(item = {}) {
     groupStatus: item.groupStatus ?? item.group_status ?? PURCHASE_GROUP_STATUS.PENDING_SUPPLIER_CONFIRM,
     decisionStatusLabel: item.decisionStatusLabel ?? item.decision_status_label ?? "待决策",
     abnormalReason: item.abnormalReason ?? item.abnormal_reason ?? "",
+    orderId: item.orderId ?? item.order_id,
+    orderNo: item.orderNo ?? item.order_no ?? "",
+    canCreateOrder: item.canCreateOrder ?? item.can_create_order,
+    orderCreateBlockReason: item.orderCreateBlockReason ?? item.order_create_block_reason ?? "",
   };
 }
 
@@ -431,6 +446,8 @@ function normalizeDetail(source = {}) {
     decisionStatusLabel: source.decisionStatusLabel ?? source.decision_status_label ?? "待决策",
     abnormalReason: source.abnormalReason ?? source.abnormal_reason ?? "",
     orderNo: source.orderNo ?? source.order_no ?? "",
+    canCreateOrder: source.canCreateOrder ?? source.can_create_order,
+    orderCreateBlockReason: source.orderCreateBlockReason ?? source.order_create_block_reason ?? "",
     candidates: (source.candidates || source.candidateList || source.candidate_list || []).map(item => ({
       id: Number(item.id || 0),
       partnerId: item.partnerId ?? item.partner_id,
@@ -494,6 +511,9 @@ function decisionTagType(status) {
 }
 
 function canCreateOrder(row = {}) {
+  if (row.canCreateOrder !== undefined && row.canCreateOrder !== null) {
+    return Boolean(row.canCreateOrder);
+  }
   return isDecisionConfirmed(row.groupStatus) && !row.orderNo;
 }
 
@@ -992,7 +1012,7 @@ async function submitDecision() {
     return;
   }
   if (canSubmitHardwareQuote(detail.value)) {
-    ElMessage.warning("无价五金需要先提交报价审批");
+    ElMessage.warning("无有效价需要先发起询价");
     return;
   }
   if (!form.value.supplierId || !form.value.deliveryDate || !form.value.pricingMode || form.value.finalConfirmedPrice === undefined || form.value.finalConfirmedPrice === null) {
@@ -1015,6 +1035,10 @@ async function submitDecision() {
 async function createOrder(rowLike) {
   const groupId = Number(rowLike.groupId || rowLike.group_id || 0);
   if (!groupId) {
+    return;
+  }
+  if (!canCreateOrder(rowLike)) {
+    ElMessage.warning(rowLike.orderCreateBlockReason || "当前分组不能生成采购订单");
     return;
   }
   creatingOrder.value = true;

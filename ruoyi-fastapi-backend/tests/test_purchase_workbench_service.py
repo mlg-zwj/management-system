@@ -666,6 +666,8 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         compiled_sql = str(db.statements[0].compile(compile_kwargs={'literal_binds': True}))
         self.assertIn('upper(procure_steel_price.material_mark) =', compiled_sql.lower())
         self.assertIn("upper('Cr12MoV')".lower(), compiled_sql.lower())
+        self.assertIn('procure_steel_price.expire_date is null', compiled_sql.lower())
+        self.assertIn('procure_steel_price.expire_date >= now()', compiled_sql.lower())
 
     async def test_load_active_steel_long_fee_rules_matches_material_mark_case_insensitively(self):
         db = _CaptureScalarExecuteDb()
@@ -679,6 +681,8 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         compiled_sql = str(db.statements[0].compile(compile_kwargs={'literal_binds': True}))
         self.assertIn('upper(procure_steel_long_fee_rule.material_mark) =', compiled_sql.lower())
         self.assertIn("upper('Cr12MoV')".lower(), compiled_sql.lower())
+        self.assertIn('procure_steel_long_fee_rule.expire_date is null', compiled_sql.lower())
+        self.assertIn('procure_steel_long_fee_rule.expire_date >= now()', compiled_sql.lower())
 
     async def test_load_active_hardware_price_rows_matches_material_name_or_no(self):
         db = _CaptureScalarExecuteDb()
@@ -692,6 +696,8 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         compiled_sql = str(db.statements[0].compile(compile_kwargs={'literal_binds': True}))
         self.assertIn('procure_hardware_price', compiled_sql.lower())
         self.assertIn('upper(procure_hardware_price.material_no)', compiled_sql.lower())
+        self.assertIn('procure_hardware_price.expire_date is null', compiled_sql.lower())
+        self.assertIn('procure_hardware_price.expire_date >= now()', compiled_sql.lower())
 
     def test_hardware_business_type_accepts_sheet_and_category_codes(self):
         self.assertTrue(PurchaseWorkbenchService._is_hardware_biz_type('hardware'))

@@ -64,6 +64,10 @@ class PurchaseDecisionRowModel(BaseModel):
     abnormal_flag: bool = Field(default=False, description='Whether abnormal')
     abnormal_reason: str | None = Field(default=None, description='Abnormal reason')
     frozen_flag: bool = Field(default=False, description='Whether group is frozen')
+    order_id: int | None = Field(default=None, description='Generated purchase order ID')
+    order_no: str | None = Field(default=None, description='Generated purchase order no')
+    can_create_order: bool = Field(default=False, description='Whether order can be created')
+    order_create_block_reason: str | None = Field(default=None, description='Reason why order creation is blocked')
 
 
 class PurchaseDecisionDetailItemModel(BaseModel):
@@ -189,6 +193,9 @@ class PurchaseDecisionDetailModel(BaseModel):
     abnormal_flag: bool = Field(default=False, description='Whether abnormal')
     abnormal_reason: str | None = Field(default=None, description='Abnormal reason')
     frozen_flag: bool = Field(default=False, description='Whether group is frozen')
+    can_create_order: bool = Field(default=False, description='Whether order can be created')
+    order_create_block_reason: str | None = Field(default=None, description='Reason why order creation is blocked')
+    order_id: int | None = Field(default=None, description='Generated order ID')
     order_no: str | None = Field(default=None, description='Generated order no')
     details: list[PurchaseDecisionDetailItemModel] = Field(default_factory=list, description='Grouped details')
     candidates: list[PurchaseDecisionGroupCandidateModel] = Field(default_factory=list, description='Group supplier candidates')

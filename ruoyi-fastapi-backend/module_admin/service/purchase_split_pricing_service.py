@@ -100,6 +100,7 @@ class PurchaseSplitPricingService:
                 func.upper(ProcureSteelPrice.material_mark) == func.upper(normalized_mark),
                 ProcureSteelPrice.effective_status == 'active',
                 ProcureSteelPrice.approval_status == 'approved',
+                or_(ProcureSteelPrice.expire_date.is_(None), ProcureSteelPrice.expire_date >= func.now()),
                 ProcureSteelPrice.is_deleted == 0,
             )
             .order_by(ProcureSteelPrice.unit_price.asc(), ProcureSteelPrice.id.asc())
@@ -129,6 +130,7 @@ class PurchaseSplitPricingService:
         conditions = [
             ProcureHardwarePrice.effective_status == 'active',
             ProcureHardwarePrice.approval_status == 'approved',
+            or_(ProcureHardwarePrice.expire_date.is_(None), ProcureHardwarePrice.expire_date >= func.now()),
             ProcureHardwarePrice.is_deleted == 0,
         ]
         if normalized_no and normalized_name:
@@ -292,6 +294,7 @@ class PurchaseSplitPricingService:
                 func.upper(ProcureSteelLongFeeRule.material_mark) == func.upper(normalized_mark),
                 ProcureSteelLongFeeRule.effective_status == 'active',
                 ProcureSteelLongFeeRule.approval_status == 'approved',
+                or_(ProcureSteelLongFeeRule.expire_date.is_(None), ProcureSteelLongFeeRule.expire_date >= func.now()),
                 ProcureSteelLongFeeRule.is_deleted == 0,
             )
             .order_by(ProcureSteelLongFeeRule.length_start.asc(), ProcureSteelLongFeeRule.id.asc())

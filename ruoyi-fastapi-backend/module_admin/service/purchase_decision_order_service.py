@@ -35,6 +35,48 @@ class PurchaseDecisionOrderService:
         module = sys.modules.get(module_name)
         return getattr(module, name, fallback) if module is not None else fallback
 
+    @staticmethod
+    def _to_float(value) -> float | None:
+        if value is None or value == '':
+            return None
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    @classmethod
+    def build_order_create_block_reason(
+        cls,
+        *,
+        group_snapshot: dict,
+        normalized_status: str,
+        pricing_payload: dict | None = None,
+    ) -> str | None:
+        if normalized_status == PurchaseStatusRegistry.GROUP_STATUS_ORDERED or group_snapshot.get('order_id') is not None or group_snapshot.get('order_no'):
+            return '当前拆单组已生成采购订单，不能重复下单'
+        if normalized_status != PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED:
+            return '当前分组尚未完成采购决策，不能生成采购订单'
+        if bool(group_snapshot.get('abnormal_flag', False)):
+            return '异常分组未处理完成，不能生成采购订单'
+        if group_snapshot.get('supplier_id') is None:
+            return '当前拆单组未确认供应商，不能生成采购订单'
+        if group_snapshot.get('delivery_date') is None:
+            return '当前拆单组未确认交期，不能生成采购订单'
+        final_confirmed_price = cls._to_float(group_snapshot.get('final_confirmed_price'))
+        if final_confirmed_price is None:
+            return '当前拆单组未确认最终价格，不能生成采购订单'
+        if pricing_payload is None:
+            return None
+
+        detail_rows = pricing_payload.get('detail_rows') or []
+        has_unpriced_detail = any(item.get('unit_price') is None for item in detail_rows)
+        effective_total_amount = cls._to_float(pricing_payload.get('group_total_amount'))
+        if has_unpriced_detail or effective_total_amount is None:
+            return '当前分组存在无有效历史价格或价格已过期的明细，不能生成待接单采购订单，请先发起询价'
+        if abs(final_confirmed_price - effective_total_amount) > 0.01:
+            return '当前最终价格与有效历史价不一致，需先完成价格审批后再生成待接单采购订单'
+        return None
+
     @classmethod
     async def create_purchase_order_from_group_services(
         cls,
@@ -115,6 +157,13 @@ class PurchaseDecisionOrderService:
         if not order_details and not applied_idle_decisions:
             raise ValueError('当前分组没有可下单明细')
         pricing_payload = await service._resolve_group_pricing(db, group_snapshot, order_details)
+        block_reason = cls.build_order_create_block_reason(
+            group_snapshot=group_snapshot,
+            normalized_status=normalized_status,
+            pricing_payload=pricing_payload if order_details else None,
+        )
+        if block_reason:
+            raise ValueError(block_reason)
         pricing_detail_map = {
             int(item.get('request_detail_id')): item
             for item in pricing_payload.get('detail_rows', [])

@@ -30,7 +30,7 @@ param(
     [string]$CaiGouComposeProject = $(if ($env:AGENT_COMPOSE_PROJECT) { $env:AGENT_COMPOSE_PROJECT } elseif ($env:CAIGOU_COMPOSE_PROJECT) { $env:CAIGOU_COMPOSE_PROJECT } else { 'agent' }),
     [string]$LanHost = $(if ($env:LAN_HOST) { $env:LAN_HOST } else { '' }),
     [string]$ProcurementAiAdminToken = $(if ($env:PROCUREMENT_AI_ADMIN_TOKEN) { $env:PROCUREMENT_AI_ADMIN_TOKEN } else { 'change-me' }),
-    [string]$ErpBackendBaseUrl = $(if ($env:PROCUREMENT_AI_CALLBACK_BASE_URL) { $env:PROCUREMENT_AI_CALLBACK_BASE_URL } else { "http://192.168.3.5:$ErpBackendPort" }),
+    [string]$ErpBackendBaseUrl = $(if ($env:PROCUREMENT_AI_CALLBACK_BASE_URL) { $env:PROCUREMENT_AI_CALLBACK_BASE_URL } else { "http://127.0.0.1:$ErpBackendPort" }),
     [Alias('SkipCaiGouApp')]
     [switch]$SkipAgentApp,
     [switch]$AgentReload,
@@ -739,8 +739,8 @@ function Start-DevInfra {
         throw "docker-compose.dev.yml not found: $ComposeFile"
     }
 
-    Write-Host 'Step 1/5 starting Docker PostgreSQL and Redis...'
-    Invoke-DockerCompose -Name 'dev-compose-up' -Arguments @('up', '-d', 'postgres', 'redis')
+    Write-Host 'Step 1/5 starting Docker PostgreSQL and using shared Redis...'
+    Invoke-DockerCompose -Name 'dev-compose-up' -Arguments @('up', '-d', 'postgres')
     Invoke-DockerCompose -Name 'dev-compose-ensure-db' -Arguments @('exec', '-T', 'postgres', 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-f', '/docker-entrypoint-initdb.d/01-create-dev-databases.sql')
     Wait-TcpPort -Name 'Dev PostgreSQL' -HostName $DevInfraConnectHost -Port $DevPostgresPort -TimeoutSec 60
     Wait-TcpPort -Name 'Shared Redis' -HostName $RedisHost -Port $RedisPort -TimeoutSec 60
@@ -935,6 +935,7 @@ $state = [pscustomobject]@{
     procurementAiWebUrl = $ProcurementAiWebUrl
     procurementAiWebUpstreamUrl = $ProcurementAiWebUpstreamUrl
     procurementAiWebLanUrl = $ProcurementAiWebLanUrl
+    erpBackendBaseUrl = $ErpBackendBaseUrl
     agentWebBasePath = $AgentWebBasePath
     lanHost = $ResolvedLanHost
     erpDbHost = $ErpDbHost
