@@ -2904,6 +2904,24 @@ export async function submitProcurementQuotesToErp(
   );
 }
 
+export async function sendPurchaseDecisionInquiry(
+  groupId: string | number,
+  supplierId: string | number,
+): Promise<Record<string, unknown>> {
+  return requestJson<Record<string, unknown>>(
+    `/purchase/decision/${encodeURIComponent(String(groupId))}/send-inquiry`,
+    {
+      method: "POST",
+      body: JSON.stringify({ supplierId: Number(supplierId) }),
+    },
+    {
+      timeoutMs: AGENT_MESSAGE_TIMEOUT_MS,
+      proxy: true,
+      fetchErrorMessage: "发送询价失败，请刷新页面后重试。",
+    },
+  );
+}
+
 export async function publishBuyerProcurementTaskInquiry(
   taskId: string,
   input: PublishBuyerInquiryInput,

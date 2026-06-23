@@ -9,10 +9,8 @@ import {
   type CostSheetPreview,
 } from "@/modules/production/costSheet/CostSheetPreview";
 import {
-  GeneratedWorkOrdersCard,
   ProductionWorkOrderGenerationCard,
   withoutProductionWorkOrderWidgets,
-  type GeneratedWorkOrderCardState,
   type WorkOrderGenerationPanelState,
 } from "@/modules/production/workOrders/WorkOrderGenerationCards";
 import {
@@ -45,19 +43,13 @@ function renderProductionTimelineItem(context: SessionTimelineRendererContext): 
     context.data.costSheetPreviewsByMessageId as Record<string, CostSheetPreview>,
   );
   const workOrderGenerationPanel = context.data.workOrderGenerationPanel as WorkOrderGenerationPanelState | null;
-  const generatedWorkOrderCard = context.data.generatedWorkOrderCard as GeneratedWorkOrderCardState | null;
   const showWorkOrderGenerationPanel =
     context.item.key === context.data.workOrderGenerationAnchorKey && workOrderGenerationPanel !== null;
-  const showGeneratedWorkOrderCard =
-    context.item.key === context.data.generatedWorkOrderAnchorKey && generatedWorkOrderCard !== null;
   const widgetsWithoutCostSheet = withoutCostSheetPreviewWidgets(context.item.message.widgets);
-  const filteredWidgets =
-    showWorkOrderGenerationPanel || showGeneratedWorkOrderCard
-      ? withoutProductionWorkOrderWidgets(widgetsWithoutCostSheet)
-      : widgetsWithoutCostSheet;
+  const filteredWidgets = withoutProductionWorkOrderWidgets(widgetsWithoutCostSheet);
   const widgetRemoved = (context.item.message.widgets?.length ?? 0) !== (filteredWidgets?.length ?? 0);
 
-  if (!costSheetPreview && !widgetRemoved && !showWorkOrderGenerationPanel && !showGeneratedWorkOrderCard) {
+  if (!costSheetPreview && !widgetRemoved && !showWorkOrderGenerationPanel) {
     return null;
   }
 
@@ -70,15 +62,17 @@ function renderProductionTimelineItem(context: SessionTimelineRendererContext): 
         widgets: filteredWidgets,
       })}
       {showWorkOrderGenerationPanel ? (
-        <ProductionWorkOrderGenerationCard
-          state={workOrderGenerationPanel}
-          onRefresh={context.actions.refreshProductionWorkOrderGenerationPanel}
-          onSubmit={context.actions.submitProductionWorkOrderGeneration}
-          onToggle={context.actions.toggleProductionWorkOrderCandidate}
-          onToggleAll={context.actions.toggleAllProductionWorkOrderCandidates}
-        />
+        context.renderAssistantBubble(
+          <ProductionWorkOrderGenerationCard
+            state={workOrderGenerationPanel}
+            onRefresh={context.actions.refreshProductionWorkOrderGenerationPanel}
+            onSubmit={context.actions.submitProductionWorkOrderGeneration}
+            onToggle={context.actions.toggleProductionWorkOrderCandidate}
+            onToggleAll={context.actions.toggleAllProductionWorkOrderCandidates}
+          />,
+          { key: `${context.item.key}:work-order-generation` },
+        )
       ) : null}
-      {showGeneratedWorkOrderCard ? <GeneratedWorkOrdersCard state={generatedWorkOrderCard} /> : null}
     </Fragment>
   );
 }

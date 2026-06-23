@@ -8,6 +8,7 @@ import type {
   PurchaseWorkbenchAction,
   PurchaseWorkbenchGroup,
   PurchaseWorkbenchSnapshot,
+  PurchaseWorkbenchSupplierTask,
 } from "./types";
 import { BuyerQuoteDetailDialog } from "./BuyerQuotePanels";
 import { PurchaseWorkbenchPanel } from "./PurchaseWorkbenchPanel";
@@ -34,6 +35,7 @@ export type PurchaseWorkbenchSurfaceProps = {
   onAction: (group: PurchaseWorkbenchGroup, action: PurchaseWorkbenchAction) => void;
   onPublishSplit: (task: BuyerProcurementTask, groups: Record<string, unknown>[]) => void;
   onRefresh: () => void;
+  onSendInquiry: (group: PurchaseWorkbenchGroup, task: PurchaseWorkbenchSupplierTask) => void;
   onSelectQuote: (notification: BuyerQuoteNotification | null) => void;
   onSubmitQuotes: (notification: BuyerQuoteNotification) => void;
 };
@@ -74,6 +76,7 @@ export function PurchaseWorkbenchSurface({
   onAction,
   onPublishSplit,
   onRefresh,
+  onSendInquiry,
   onSelectQuote,
   onSubmitQuotes,
 }: PurchaseWorkbenchSurfaceProps) {
@@ -94,6 +97,7 @@ export function PurchaseWorkbenchSurface({
           onOpenQuote={onSelectQuote}
           onPublishSplit={onPublishSplit}
           onRefresh={onRefresh}
+          onSendInquiry={onSendInquiry}
         />
       ) : null}
       {selectedQuote ? (

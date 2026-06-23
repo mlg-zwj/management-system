@@ -9,6 +9,7 @@ import type {
   PurchaseWorkbenchDetail,
   PurchaseWorkbenchGroup,
   PurchaseWorkbenchOrderNode as PurchaseWorkbenchOrderNodeType,
+  PurchaseWorkbenchSupplierTask,
 } from "./types";
 import { purchaseWorkbenchActionLabel } from "./purchaseWorkbenchGroupDisplayModel";
 import { purchaseWorkbenchPrimaryAction } from "./purchaseWorkbenchTaskComponentModel";
@@ -36,6 +37,7 @@ export function PurchaseWorkbenchOrderNode({
   onOpenQuote,
   onPrimaryAction,
   onPublishSplit,
+  onSendInquiry,
   onToggleGroup,
   onToggleOrder,
 }: {
@@ -52,6 +54,7 @@ export function PurchaseWorkbenchOrderNode({
   onOpenQuote: (notification: BuyerQuoteNotification) => void;
   onPrimaryAction: (group: PurchaseWorkbenchGroup) => void;
   onPublishSplit: (task: BuyerProcurementTask, groups: Record<string, unknown>[]) => void;
+  onSendInquiry: (group: PurchaseWorkbenchGroup, task: PurchaseWorkbenchSupplierTask) => void;
   onToggleGroup: (id: string) => void;
   onToggleOrder: (id: string) => void;
 }) {
@@ -111,6 +114,7 @@ export function PurchaseWorkbenchOrderNode({
             onFollowup={(group) => onAction(group, "followup")}
             onOpenQuote={onOpenQuote}
             onReportException={(group) => onAction(group, "exception")}
+            onSendInquiry={onSendInquiry}
           />
         )
       ) : null}

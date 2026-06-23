@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 const DEFAULT_API_PORT = process.env.NEXT_PUBLIC_API_PORT ?? "19080";
-const ERP_PROXY_PREFIXES = ["ai/agent-notification", "workflow/process"];
+const ERP_PROXY_PREFIXES = ["ai/agent-notification", "purchase/decision", "workflow/process"];
 const CORRELATION_HEADER = "x-correlation-id";
 const TRACE_HEADER = "x-trace-id";
 
@@ -24,7 +24,10 @@ function erpBackendBaseUrl() {
 
 function backendPath(params: { path?: string[] }, proxyToErp: boolean) {
   const path = (params.path ?? []).map(encodeURIComponent).join("/");
-  if (proxyToErp && path.startsWith("workflow/process/")) {
+  if (
+    proxyToErp &&
+    (path.startsWith("purchase/decision/") || path.startsWith("workflow/process/"))
+  ) {
     return `/${path}`;
   }
   return `/api/${path}`;
