@@ -139,6 +139,7 @@ class MoldImportTaskServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(task.status, "part_enriching")
         self.assertEqual(task.current_stage, "pending")
         self.assertEqual(task.processed_part_count, 0)
+        self.assertEqual(task.generated_work_order_count, 0)
 
     async def test_import_mold_zip_returns_task_payload_and_does_not_run_full_part_import_inline(self):
         top_level_name = "MTESTIMPORT-P1-20260428"

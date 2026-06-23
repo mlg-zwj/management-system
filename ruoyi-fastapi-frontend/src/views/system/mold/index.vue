@@ -1062,7 +1062,11 @@ function clearImportProgressAnimationTimer() {
 }
 
 function handleImportProgressClose() {
+  clearImportProgressTimer();
   clearImportProgressAnimationTimer();
+  clearActiveImportTask();
+  activeImportTaskId.value = "";
+  importProgressData.value = newImportProgress();
   importProgressOpen.value = false;
 }
 
@@ -1175,9 +1179,7 @@ async function pollImportProgress(taskId) {
     await getList({ silent: true });
     if (isImportTaskFinished(importProgressData.value.status)) {
       clearImportProgressTimer();
-      if (importProgressData.value.status === "completed") {
-        clearActiveImportTask();
-      }
+      clearActiveImportTask();
       return;
     }
     const pollInterval = getImportProgressPollInterval(importProgressData.value);
@@ -1192,7 +1194,14 @@ async function pollImportProgress(taskId) {
       return;
     }
     clearImportProgressTimer();
-    ElMessage.error(`获取导入进度失败：${error.message || "未知错误"}`);
+    clearActiveImportTask();
+    activeImportTaskId.value = "";
+    importProgressOpen.value = false;
+    importProgressData.value = newImportProgress();
+    const message = error.message || "未知错误";
+    if (!String(message).includes("导入任务不存在")) {
+      ElMessage.error(`获取导入进度失败：${message}`);
+    }
   }
 }
 

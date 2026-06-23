@@ -106,7 +106,7 @@ export function SessionConversationComposer({
         aria-label="输入消息"
         placeholder={
           designUploadEnabled
-            ? t(settings, "可上传五金/钢料料单或修模改模图纸，也可以输入设计侧补充说明...")
+            ? t(settings, "可上传五金/钢料料单，也可以输入设计侧补充说明...")
             : moldZipUploadEnabled
               ? t(settings, "可上传模具 ZIP 或核算清单，导入/预览结果会在会话卡片里显示，也可以输入排产侧问题...")
               : outsourceConversationEnabled

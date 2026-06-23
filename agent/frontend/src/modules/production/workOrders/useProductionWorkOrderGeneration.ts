@@ -11,17 +11,14 @@ import {
   generateProductionWorkOrders,
   listProductionWorkOrderCandidates,
   type ProductionWorkOrderCandidateQuery,
-  type ProductionWorkOrderGenerateResult,
 } from "@/lib/api";
 import {
   EMPTY_GENERATED_WORK_ORDER_CARD,
   EMPTY_WORK_ORDER_GENERATION_PANEL,
   blockedWorkOrderReasonMessage,
-  buildGeneratedWorkOrdersWidget,
   buildWorkOrderGenerationWidget,
   extractWorkOrderCandidateQuery,
   formatGeneratedWorkOrderNumbers,
-  generatedWorkOrderCardStateFromWidget,
   normalizeProductionWorkOrderCandidate,
   workOrderGenerationStateFromWidget,
   workOrderGenerateCount,
@@ -88,21 +85,16 @@ export function useProductionWorkOrderGeneration({
     }
     restoredFromMessagesRef.current = true;
     let restoredPanel: WorkOrderGenerationPanelState | null = null;
-    let restoredResult: GeneratedWorkOrderCardState | null = null;
     for (const message of messages) {
       if (message.role !== "assistant") {
         continue;
       }
       for (const widget of message.widgets ?? []) {
         restoredPanel = workOrderGenerationStateFromWidget(widget, message.id) ?? restoredPanel;
-        restoredResult = generatedWorkOrderCardStateFromWidget(widget, message.id) ?? restoredResult;
       }
     }
     if (restoredPanel) {
       setWorkOrderGenerationPanel((current) => (current.visible ? current : restoredPanel));
-    }
-    if (restoredResult) {
-      setGeneratedWorkOrderCard((current) => (current.visible ? current : restoredResult));
     }
   }, [enabled, messages]);
 
@@ -114,20 +106,8 @@ export function useProductionWorkOrderGeneration({
     if (!result) {
       return;
     }
-    const query = (getRecord(stateGeneration.query) ?? {}) as ProductionWorkOrderCandidateQuery;
-    setWorkOrderGenerationPanel((current) => current.visible ? current : {
-      visible: true,
-      mode: "inline",
-      loading: false,
-      submitting: false,
-      query,
-      candidates: [],
-      selectedPartIds: [],
-      error: null,
-      result: result as ProductionWorkOrderGenerateResult,
-      anchorMessageId: null,
-    });
-    setGeneratedWorkOrderCard((current) => (current.visible ? current : EMPTY_GENERATED_WORK_ORDER_CARD));
+    setWorkOrderGenerationPanel(EMPTY_WORK_ORDER_GENERATION_PANEL);
+    setGeneratedWorkOrderCard(EMPTY_GENERATED_WORK_ORDER_CARD);
   }, [enabled, stateGeneration]);
 
   const setWorkOrderGenerationLoading = useCallback(
@@ -252,21 +232,16 @@ export function useProductionWorkOrderGeneration({
         });
         const generatedCount = workOrderGenerateCount(result, "generatedWorkOrderCount", "generated_work_order_count");
         const skippedCount = workOrderGenerateCount(result, "skippedPartCount", "skipped_part_count");
-        const anchorMessageId = appendAssistantMessage(
+        appendAssistantMessage(
           `已下达生产工单 ${generatedCount} 张，${formatGeneratedWorkOrderNumbers(result)}${
             skippedCount > 0 ? `；未下达 ${skippedCount} 个零件` : ""
-          }。下方卡片可查看本次工单。`,
+          }。`,
           "生产工单",
-          [buildGeneratedWorkOrdersWidget({ query, result })],
+          undefined,
           undefined,
           workOrderPreplanSuggestionActions(query, result),
         );
-        setGeneratedWorkOrderCard({
-          visible: true,
-          result,
-          query,
-          anchorMessageId,
-        });
+        setGeneratedWorkOrderCard(EMPTY_GENERATED_WORK_ORDER_CARD);
         touchSession(sessionId);
       } catch (error) {
         appendAssistantMessage(
@@ -334,41 +309,18 @@ export function useProductionWorkOrderGeneration({
       .then((result) => {
         const generatedCount = workOrderGenerateCount(result, "generatedWorkOrderCount", "generated_work_order_count");
         const skippedCount = workOrderGenerateCount(result, "skippedPartCount", "skipped_part_count");
-        const anchorMessageId = appendAssistantMessage(
+        appendAssistantMessage(
           `已生成 ${generatedCount} 张工单，${formatGeneratedWorkOrderNumbers(result)}${
             skippedCount > 0 ? `；未生成 ${skippedCount} 个零件` : ""
           }。`,
           "生产工单",
-          [buildGeneratedWorkOrdersWidget({ query: candidateQuery, result })],
+          undefined,
           undefined,
           workOrderPreplanSuggestionActions(candidateQuery, result),
         );
-        setWorkOrderGenerationPanel((current) => ({
-          ...current,
-          submitting: false,
-          selectedPartIds: [],
-          result: null,
-        }));
-        setGeneratedWorkOrderCard({
-          visible: true,
-          result,
-          query: candidateQuery,
-          anchorMessageId,
-        });
+        setWorkOrderGenerationPanel(EMPTY_WORK_ORDER_GENERATION_PANEL);
+        setGeneratedWorkOrderCard(EMPTY_GENERATED_WORK_ORDER_CARD);
         touchSession(sessionId);
-        void listProductionWorkOrderCandidates(sessionId, candidateQuery)
-          .then((rows) => {
-            const normalizedRows = rows
-              .map((item) => normalizeProductionWorkOrderCandidate(item))
-              .filter((item): item is WorkOrderCandidateRow => Boolean(item));
-            setWorkOrderGenerationPanel((current) => ({
-              ...current,
-              candidates: normalizedRows,
-            }));
-          })
-          .catch(() => {
-            // 生成成功后的刷新失败不覆盖提交结果。
-          });
       })
       .catch((error: unknown) => {
         setWorkOrderGenerationPanel((current) => ({
@@ -388,6 +340,15 @@ export function useProductionWorkOrderGeneration({
     });
   }, []);
 
+  const dismissPanel = useCallback(() => {
+    setWorkOrderGenerationPanel((current) => {
+      if (!current.visible || current.submitting) {
+        return current;
+      }
+      return EMPTY_WORK_ORDER_GENERATION_PANEL;
+    });
+  }, []);
+
   return {
     workOrderGenerationPanel,
     generatedWorkOrderCard,
@@ -397,6 +358,7 @@ export function useProductionWorkOrderGeneration({
     toggleCandidate,
     toggleAllCandidates,
     submit,
+    dismissPanel,
     dismissForMessage,
   };
 }

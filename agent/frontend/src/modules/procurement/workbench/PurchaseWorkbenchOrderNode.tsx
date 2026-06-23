@@ -9,12 +9,14 @@ import type {
   PurchaseWorkbenchDetail,
   PurchaseWorkbenchGroup,
   PurchaseWorkbenchOrderNode as PurchaseWorkbenchOrderNodeType,
+  PurchaseWorkbenchSupplierTask,
 } from "./types";
 import { purchaseWorkbenchActionLabel } from "./purchaseWorkbenchGroupDisplayModel";
 import { purchaseWorkbenchPrimaryAction } from "./purchaseWorkbenchTaskComponentModel";
 import { PurchaseWorkbenchGroupDetailContent } from "./PurchaseWorkbenchGroupDetailContent";
 import { PurchaseWorkbenchOrderSupplierStatus } from "./PurchaseWorkbenchOrderSupplierStatus";
 import {
+  isBuyerTaskWorkbenchGroup,
   isPendingBuyerTaskSplitGroup,
   purchaseWorkbenchRelatedDetailCount,
   purchaseWorkbenchRelatedSplitGroups,
@@ -35,6 +37,7 @@ export function PurchaseWorkbenchOrderNode({
   onOpenQuote,
   onPrimaryAction,
   onPublishSplit,
+  onSendInquiry,
   onToggleGroup,
   onToggleOrder,
 }: {
@@ -51,12 +54,13 @@ export function PurchaseWorkbenchOrderNode({
   onOpenQuote: (notification: BuyerQuoteNotification) => void;
   onPrimaryAction: (group: PurchaseWorkbenchGroup) => void;
   onPublishSplit: (task: BuyerProcurementTask, groups: Record<string, unknown>[]) => void;
+  onSendInquiry: (group: PurchaseWorkbenchGroup, task: PurchaseWorkbenchSupplierTask) => void;
   onToggleGroup: (id: string) => void;
   onToggleOrder: (id: string) => void;
 }) {
   const visibleGroups = order.groups.filter((group) => shouldRenderPurchaseWorkbenchGroup(order, group));
-  const splitGroups = visibleGroups.filter(isPendingBuyerTaskSplitGroup);
-  const showSplitGroups = splitGroups.length > 0;
+  const taskGroups = visibleGroups.filter(isBuyerTaskWorkbenchGroup);
+  const showTaskGroups = taskGroups.length > 0;
 
   return (
     <section className="purchase-workbench-order">
@@ -81,9 +85,9 @@ export function PurchaseWorkbenchOrderNode({
         </span>
       </button>
       {isExpanded ? (
-        showSplitGroups ? (
+        showTaskGroups ? (
           <div className="purchase-workbench-group-list">
-            {splitGroups.map((group) => (
+            {taskGroups.map((group) => (
               <PurchaseWorkbenchGroupRow
                 activeSplitGroupId={activeSplitGroupId}
                 busy={busy}
@@ -110,6 +114,7 @@ export function PurchaseWorkbenchOrderNode({
             onFollowup={(group) => onAction(group, "followup")}
             onOpenQuote={onOpenQuote}
             onReportException={(group) => onAction(group, "exception")}
+            onSendInquiry={onSendInquiry}
           />
         )
       ) : null}
@@ -150,7 +155,6 @@ function PurchaseWorkbenchGroupRow({
   const fixedGroupCount = relatedGroups.length;
   const primaryAction = purchaseWorkbenchPrimaryAction(group);
   const title = isPendingSplitGroup ? "拆单处理" : group.ruleLabel || group.label;
-  const canShowPrimaryAction = !todoOnly || primaryAction === "split";
 
   return (
     <div className="purchase-workbench-group">
@@ -170,18 +174,14 @@ function PurchaseWorkbenchGroupRow({
           <Eye size={14} />
           <span>明细</span>
         </button>
-        {todoOnly ? null : (
-          <button disabled={busy} type="button" onClick={() => onAction(group, "materials")}>
-            <ClipboardList size={14} />
-            <span>分析</span>
-          </button>
-        )}
-        {canShowPrimaryAction ? (
-          <button disabled={busy} type="button" onClick={() => onPrimaryAction(group)}>
-            <RefreshCw size={14} />
-            <span>{purchaseWorkbenchActionLabel(primaryAction)}</span>
-          </button>
-        ) : null}
+        <button disabled={busy} type="button" onClick={() => onAction(group, "materials")}>
+          <ClipboardList size={14} />
+          <span>分析</span>
+        </button>
+        <button disabled={busy} type="button" onClick={() => onPrimaryAction(group)}>
+          <RefreshCw size={14} />
+          <span>{purchaseWorkbenchActionLabel(primaryAction)}</span>
+        </button>
       </div>
       {isExpanded ? (
         <div className="purchase-workbench-detail-table-wrap">

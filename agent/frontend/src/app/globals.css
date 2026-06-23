@@ -2925,6 +2925,8 @@ html[data-theme="dark"] .settings-option-card:not([data-active="true"]) {
 .message-row[data-role="user"] {
   align-self: flex-end;
   flex-direction: row-reverse;
+  margin-left: auto;
+  margin-right: 0;
 }
 
 .message-row.workflow-message-row {
@@ -4076,12 +4078,12 @@ button.ai-action-chip:hover {
   height: 100%;
   grid-template-rows: auto auto auto auto auto;
   align-content: start;
-  gap: 14px;
+  gap: 10px;
   box-sizing: border-box;
   border-left: 1px solid #e5e7eb;
   background: #fff;
   box-shadow: -10px 0 32px rgba(15, 23, 42, 0.16);
-  padding: 20px 18px 16px;
+  padding: 14px 16px 12px;
   pointer-events: auto;
   overflow-y: auto;
 }
@@ -4089,18 +4091,18 @@ button.ai-action-chip:hover {
 .design-approval-launch-type {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
 }
 
 .design-approval-launch-type button {
   display: grid;
-  gap: 4px;
+  gap: 3px;
   border: 1px solid #d8e1ee;
   border-radius: 10px;
   background: #fff;
   color: var(--text);
   cursor: pointer;
-  padding: 12px;
+  padding: 9px 10px;
   text-align: left;
 }
 
@@ -4121,15 +4123,15 @@ button.ai-action-chip:hover {
 .design-approval-launch-flow {
   display: grid;
   gap: 0;
-  padding-top: 8px;
+  padding-top: 4px;
 }
 
 .design-approval-launch-node {
   position: relative;
   display: grid;
   grid-template-columns: 18px minmax(0, 1fr);
-  column-gap: 10px;
-  min-height: 82px;
+  column-gap: 8px;
+  min-height: 64px;
 }
 
 .design-approval-launch-node::before {
@@ -4156,7 +4158,7 @@ button.ai-action-chip:hover {
   justify-self: start;
   width: 11px;
   height: 11px;
-  margin-top: 11px;
+  margin-top: 8px;
   border: 1.5px solid #3b82f6;
   border-radius: 999px;
   background: #fff;
@@ -4169,9 +4171,9 @@ button.ai-action-chip:hover {
 .design-approval-launch-node-main {
   display: grid;
   min-width: 0;
-  gap: 7px;
+  gap: 5px;
   border-bottom: 1px solid #e8eef6;
-  padding: 5px 0 14px;
+  padding: 3px 0 9px;
 }
 
 .design-approval-launch-node:last-child .design-approval-launch-node-main {
@@ -4180,7 +4182,7 @@ button.ai-action-chip:hover {
 
 .design-approval-launch-node-main strong {
   color: var(--text);
-  font-size: 15px;
+  font-size: 14px;
 }
 
 .design-approval-launch-node-main small,
@@ -4217,7 +4219,7 @@ button.ai-action-chip:hover {
   color: var(--success);
   font-size: 12px;
   font-weight: 800;
-  padding: 5px 9px;
+  padding: 4px 8px;
 }
 
 .design-approval-people-picker {
@@ -4225,13 +4227,13 @@ button.ai-action-chip:hover {
   display: grid;
   width: 100%;
   min-width: 0;
-  gap: 8px;
+  gap: 6px;
 }
 
 .design-approval-add-person,
 .design-approval-selected-person {
   width: 100%;
-  min-height: 40px;
+  min-height: 36px;
   border: 1px solid #d8e1ee;
   border-radius: 8px;
   background: #fff;
@@ -4260,17 +4262,17 @@ button.ai-action-chip:hover {
 
 .design-approval-selected-person {
   display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) auto;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 9px;
-  padding: 7px 8px;
+  gap: 7px;
+  padding: 5px 7px;
 }
 
 .design-approval-selected-person > span,
 .design-approval-people-menu button > span {
   display: grid;
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   place-items: center;
   border-radius: 999px;
   background: #eaf2ff;
@@ -4306,7 +4308,7 @@ button.ai-action-chip:hover {
 }
 
 .design-approval-selected-person button {
-  min-height: 28px;
+  min-height: 26px;
   border: 1px solid #bfdbfe;
   border-radius: 6px;
   background: #eff6ff;
@@ -4320,11 +4322,11 @@ button.ai-action-chip:hover {
 .design-approval-people-menu {
   position: absolute;
   z-index: 3;
-  top: calc(100% + 6px);
+  top: calc(100% + 4px);
   left: 0;
   right: 0;
   display: grid;
-  max-height: 220px;
+  max-height: 196px;
   overflow: auto;
   border: 1px solid #d8e1ee;
   border-radius: 8px;
@@ -4364,13 +4366,13 @@ button.ai-action-chip:hover {
 
 .design-approval-people-menu button {
   display: grid;
-  grid-template-columns: 30px minmax(0, 1fr);
+  grid-template-columns: 28px minmax(0, 1fr);
   align-items: center;
-  gap: 9px;
+  gap: 7px;
   border-radius: 7px;
   background: transparent;
   cursor: pointer;
-  padding: 8px;
+  padding: 6px 7px;
   text-align: left;
 }
 
@@ -4946,12 +4948,12 @@ button.ai-action-chip:hover {
   width: min(560px, calc(100vw - 24px));
   height: 100%;
   grid-template-rows: auto auto auto minmax(0, 1fr) auto;
-  gap: 14px;
+  gap: 10px;
   box-sizing: border-box;
   border-left: 1px solid rgba(148, 163, 184, 0.34);
   background: #fff;
   box-shadow: -18px 0 46px rgba(15, 23, 42, 0.18);
-  padding: 20px;
+  padding: 14px 16px 12px;
   pointer-events: auto;
   overflow: hidden;
 }
@@ -4961,7 +4963,7 @@ button.ai-action-chip:hover {
   min-width: 0;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
 }
 
 .approval-tool-header > div {
@@ -4993,8 +4995,8 @@ button.ai-action-chip:hover {
 
 .approval-tool-header button {
   display: inline-grid;
-  width: 34px;
-  height: 34px;
+  width: 30px;
+  height: 30px;
   flex: 0 0 auto;
   place-items: center;
   border: 0;
@@ -5011,11 +5013,11 @@ button.ai-action-chip:hover {
 
 .approval-tool-inbox {
   display: grid;
-  gap: 10px;
+  gap: 8px;
   border: 1px solid rgba(148, 163, 184, 0.28);
   border-radius: 12px;
   background: rgba(248, 250, 252, 0.86);
-  padding: 12px;
+  padding: 10px;
 }
 
 .approval-tool-inbox-heading,
@@ -5110,11 +5112,11 @@ button.ai-action-chip:hover {
 .approval-drawer-stats div {
   display: grid;
   min-width: 0;
-  gap: 4px;
+  gap: 3px;
   border: 1px solid rgba(148, 163, 184, 0.24);
   border-radius: 10px;
   background: #fff;
-  padding: 10px;
+  padding: 8px 9px;
 }
 
 .approval-drawer-stats span,
@@ -5134,7 +5136,7 @@ button.ai-action-chip:hover {
 .approval-tool-body {
   display: grid;
   min-height: 0;
-  gap: 16px;
+  gap: 10px;
   overflow-y: auto;
   padding-right: 2px;
 }
@@ -5156,11 +5158,11 @@ button.ai-action-chip:hover {
 .approval-drawer-card {
   display: grid;
   min-width: 0;
-  gap: 10px;
+  gap: 8px;
   border: 1px solid rgba(148, 163, 184, 0.26);
   border-radius: 12px;
   background: #fff;
-  padding: 12px;
+  padding: 10px;
 }
 
 .approval-drawer-table-wrap {
@@ -5195,16 +5197,16 @@ button.ai-action-chip:hover {
   position: relative;
   display: grid;
   gap: 0;
-  padding: 4px 0 4px 18px;
+  padding: 2px 0 2px 14px;
 }
 
 .approval-workflow-node {
   position: relative;
   display: grid;
   grid-template-columns: 18px minmax(0, 1fr);
-  column-gap: 10px;
+  column-gap: 8px;
   min-width: 0;
-  padding-bottom: 16px;
+  padding-bottom: 10px;
 }
 
 .approval-workflow-node::before {
@@ -5230,7 +5232,7 @@ button.ai-action-chip:hover {
   z-index: 1;
   width: 11px;
   height: 11px;
-  margin-top: 9px;
+  margin-top: 7px;
   border: 2px solid #cbd5e1;
   border-radius: 999px;
   background: #fff;
@@ -5257,9 +5259,9 @@ button.ai-action-chip:hover {
 .approval-workflow-card {
   display: grid;
   min-width: 0;
-  gap: 8px;
+  gap: 6px;
   border-bottom: 1px solid rgba(226, 232, 240, 0.95);
-  padding: 7px 0 14px;
+  padding: 4px 0 9px;
 }
 
 .approval-workflow-node:last-child .approval-workflow-card {
@@ -5282,7 +5284,7 @@ button.ai-action-chip:hover {
 
 .approval-workflow-card-head strong {
   color: var(--text);
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
@@ -5313,12 +5315,12 @@ button.ai-action-chip:hover {
   display: grid;
   flex: 0 0 auto;
   justify-items: end;
-  gap: 7px;
+  gap: 5px;
 }
 
 .approval-workflow-card-side button {
   display: inline-flex;
-  min-height: 30px;
+  min-height: 26px;
   align-items: center;
   gap: 5px;
   border: 1px solid rgba(37, 99, 235, 0.24);
@@ -5328,7 +5330,7 @@ button.ai-action-chip:hover {
   cursor: pointer;
   font-size: 12px;
   font-weight: 800;
-  padding: 0 9px;
+  padding: 0 8px;
 }
 
 .approval-workflow-card-side button:hover {
@@ -5344,7 +5346,7 @@ button.ai-action-chip:hover {
   background: #eef4ff;
   color: #1d4ed8;
   font-weight: 700;
-  padding: 4px 9px;
+  padding: 3px 8px;
 }
 
 .approval-workflow-comment {
@@ -5353,7 +5355,7 @@ button.ai-action-chip:hover {
   border-radius: 8px;
   background: #f8fafc;
   color: #64748b;
-  padding: 6px 9px;
+  padding: 5px 8px;
 }
 
 .approval-material-dialog {
@@ -5588,14 +5590,14 @@ button.ai-action-chip:hover {
 }
 
 .approval-tool-error {
-  margin: 0 20px 12px;
+  margin: 0;
   border: 1px solid rgba(248, 113, 113, 0.28);
   border-radius: 8px;
   background: rgba(254, 242, 242, 0.92);
   color: #b91c1c;
   font-size: 12px;
   line-height: 1.5;
-  padding: 10px 12px;
+  padding: 8px 10px;
 }
 
 .approval-idle-cell {
@@ -5807,16 +5809,16 @@ button.ai-action-chip:hover {
   display: flex;
   align-items: flex-end;
   justify-content: flex-end;
-  gap: 12px;
+  gap: 10px;
   border-top: 1px solid rgba(226, 232, 240, 0.95);
-  padding-top: 14px;
+  padding-top: 10px;
 }
 
 .approval-drawer-comment {
   display: grid;
   flex: 1 1 auto;
   min-width: 0;
-  gap: 6px;
+  gap: 4px;
 }
 
 .approval-drawer-comment span {
@@ -5827,8 +5829,8 @@ button.ai-action-chip:hover {
 
 .approval-drawer-comment textarea {
   width: 100%;
-  min-height: 38px;
-  max-height: 92px;
+  min-height: 34px;
+  max-height: 72px;
   resize: vertical;
   border: 1px solid #d8e1ee;
   border-radius: 8px;
@@ -5836,7 +5838,7 @@ button.ai-action-chip:hover {
   color: var(--text);
   font-size: 13px;
   line-height: 1.45;
-  padding: 8px 10px;
+  padding: 7px 9px;
   outline: none;
 }
 
@@ -5854,7 +5856,7 @@ button.ai-action-chip:hover {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
 }
 
 .approval-drawer-action-buttons > span {
@@ -5864,7 +5866,7 @@ button.ai-action-chip:hover {
 
 .approval-drawer-actions button {
   display: inline-flex;
-  min-height: 38px;
+  min-height: 34px;
   align-items: center;
   gap: 6px;
   border: 1px solid transparent;
@@ -5872,7 +5874,7 @@ button.ai-action-chip:hover {
   cursor: pointer;
   font-size: 13px;
   font-weight: 800;
-  padding: 0 14px;
+  padding: 0 12px;
 }
 
 .approval-drawer-actions button:disabled {
@@ -5894,10 +5896,10 @@ button.ai-action-chip:hover {
 .approval-tool-panel {
   width: min(520px, calc(100vw - 12px));
   grid-template-rows: auto auto auto minmax(0, 1fr) auto;
-  gap: 14px;
+  gap: 10px;
   border-left: 1px solid #e5e7eb;
   box-shadow: -10px 0 32px rgba(15, 23, 42, 0.16);
-  padding: 20px 18px 16px;
+  padding: 14px 16px 12px;
 }
 
 .approval-tool-header {
@@ -5924,17 +5926,17 @@ button.ai-action-chip:hover {
   min-width: 0;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
+  gap: 10px;
   border: 1px solid #dfe7f2;
   border-radius: 6px;
   background: #fbfdff;
-  padding: 15px 18px 14px;
+  padding: 10px 14px;
 }
 
 .approval-detail-hero > div {
   display: grid;
   min-width: 0;
-  gap: 5px;
+  gap: 3px;
 }
 
 .approval-detail-hero span {
@@ -5946,7 +5948,7 @@ button.ai-action-chip:hover {
 .approval-detail-hero h2 {
   margin: 0;
   color: #0f172a;
-  font-size: 21px;
+  font-size: 19px;
   font-weight: 900;
   line-height: 1.2;
   overflow-wrap: anywhere;
@@ -5966,7 +5968,7 @@ button.ai-action-chip:hover {
   color: #f97316;
   font-size: 12px;
   font-weight: 800;
-  padding: 6px 10px;
+  padding: 5px 9px;
 }
 
 .approval-detail-meta {
@@ -5981,10 +5983,10 @@ button.ai-action-chip:hover {
 .approval-detail-meta div {
   display: grid;
   min-width: 0;
-  gap: 4px;
+  gap: 3px;
   border-right: 1px solid #e5edf7;
   border-bottom: 1px solid #e5edf7;
-  padding: 11px 13px;
+  padding: 8px 10px;
 }
 
 .approval-detail-meta div:nth-child(2n) {
@@ -6010,13 +6012,13 @@ button.ai-action-chip:hover {
 
 .approval-tool-body {
   align-content: start;
-  gap: 8px;
+  gap: 7px;
   padding-right: 0;
 }
 
 .approval-tool-section {
   align-content: start;
-  gap: 6px;
+  gap: 5px;
 }
 
 .approval-tool-section-title {
@@ -6025,17 +6027,17 @@ button.ai-action-chip:hover {
 
 .approval-tool-section-title strong {
   color: #111827;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 900;
 }
 
 .approval-workflow-timeline {
-  padding: 0 0 4px 15px;
+  padding: 0 0 2px 12px;
 }
 
 .approval-workflow-node {
   grid-template-columns: 18px minmax(0, 1fr);
-  column-gap: 8px;
+  column-gap: 6px;
   padding-bottom: 0;
 }
 
@@ -6049,18 +6051,18 @@ button.ai-action-chip:hover {
 .approval-workflow-dot {
   width: 11px;
   height: 11px;
-  margin-top: 8px;
+  margin-top: 6px;
   border-width: 2px;
 }
 
 .approval-workflow-card {
-  gap: 6px;
+  gap: 5px;
   border-bottom: 1px solid #e8edf5;
-  padding: 4px 0 12px;
+  padding: 3px 0 8px;
 }
 
 .approval-workflow-node + .approval-workflow-node .approval-workflow-card {
-  padding-top: 10px;
+  padding-top: 7px;
 }
 
 .approval-workflow-card-head {
@@ -6069,7 +6071,7 @@ button.ai-action-chip:hover {
 
 .approval-workflow-card-head strong {
   color: #111827;
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 900;
 }
 
@@ -6079,7 +6081,7 @@ button.ai-action-chip:hover {
 }
 
 .approval-workflow-card-side {
-  gap: 8px;
+  gap: 5px;
 }
 
 .approval-workflow-card-side time {
@@ -6089,7 +6091,7 @@ button.ai-action-chip:hover {
 
 .approval-workflow-material-link {
   display: inline-flex !important;
-  min-height: 28px !important;
+  min-height: 26px !important;
   align-items: center !important;
   justify-content: center !important;
   gap: 4px !important;
@@ -6122,8 +6124,8 @@ button.ai-action-chip:hover {
 
 .approval-workflow-people > span {
   display: inline-grid;
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   flex: 0 0 auto;
   place-items: center;
   border-radius: 999px;
@@ -6163,21 +6165,21 @@ button.ai-action-chip:hover {
 }
 
 .approval-workflow-comment {
-  margin-left: 40px;
+  margin-left: 34px;
   border-radius: 6px;
   background: #f8fafc;
   color: #64748b;
-  padding: 7px 9px;
+  padding: 5px 8px;
 }
 
 .approval-tool-panel {
   width: min(520px, calc(100vw - 8px));
-  gap: 14px;
+  gap: 10px;
   background: #ffffff;
 }
 
 .approval-detail-hero {
-  margin-top: 26px;
+  margin-top: 8px;
   background: #fbfdff;
 }
 
@@ -6200,16 +6202,16 @@ button.ai-action-chip:hover {
 }
 
 .approval-tool-body {
-  gap: 16px;
+  gap: 8px;
 }
 
 .approval-workflow-timeline {
-  padding-left: 15px;
+  padding-left: 12px;
 }
 
 .approval-workflow-node::before {
   top: 14px;
-  bottom: -4px;
+  bottom: -2px;
   background: #dbe5f0;
 }
 
@@ -6231,11 +6233,11 @@ button.ai-action-chip:hover {
 }
 
 .approval-workflow-card {
-  padding: 5px 0 16px;
+  padding: 3px 0 8px;
 }
 
 .approval-workflow-card-head strong {
-  font-size: 17px;
+  font-size: 14px;
   line-height: 1.25;
 }
 
@@ -6250,15 +6252,15 @@ button.ai-action-chip:hover {
 
 .approval-workflow-people {
   display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) auto;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .approval-workflow-avatar {
   display: inline-grid !important;
-  width: 32px !important;
-  height: 32px !important;
+  width: 28px !important;
+  height: 28px !important;
   place-items: center !important;
   border-radius: 999px !important;
   background: #eef4ff !important;
@@ -6301,10 +6303,10 @@ button.ai-action-chip:hover {
 .approval-workflow-comment {
   display: inline-flex;
   width: fit-content;
-  max-width: calc(100% - 40px);
+  max-width: calc(100% - 34px);
   align-items: center;
   gap: 6px;
-  margin-left: 40px;
+  margin-left: 34px;
   border-radius: 6px;
   background: #f8fafc;
   color: #64748b;
@@ -11188,7 +11190,21 @@ html[data-theme="dark"] .embedded-preplan-table td {
 #todo-purchase-workbench,
 #todo-approval-inbox,
 #todo-session-timeline {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 16px;
   scroll-margin-top: 82px;
+}
+
+#todo-session-timeline .message-row[data-role="assistant"],
+#todo-session-timeline .workflow-message-row {
+  margin-right: auto;
+}
+
+#todo-session-timeline .message-row[data-role="user"] {
+  margin-left: auto;
 }
 
 .todo-page-status {

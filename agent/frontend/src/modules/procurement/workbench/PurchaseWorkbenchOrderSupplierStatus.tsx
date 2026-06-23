@@ -19,6 +19,7 @@ export function PurchaseWorkbenchOrderSupplierStatus({
   quoteItems,
   onFollowup,
   onReportException,
+  onSendInquiry,
   onOpenQuote,
   deliveryDetails,
 }: {
@@ -29,6 +30,7 @@ export function PurchaseWorkbenchOrderSupplierStatus({
   todoOnly?: boolean;
   onFollowup: (group: PurchaseWorkbenchGroup) => void;
   onReportException: (group: PurchaseWorkbenchGroup) => void;
+  onSendInquiry: (group: PurchaseWorkbenchGroup, task: PurchaseWorkbenchSupplierTask) => void;
   onOpenQuote: (notification: BuyerQuoteNotification) => void;
 }) {
   const view = purchaseWorkbenchOrderSupplierStatusView({ order, quoteItems });
@@ -66,6 +68,16 @@ export function PurchaseWorkbenchOrderSupplierStatus({
             : undefined
         }
         onOpenQuote={onOpenQuote}
+        onSendInquiry={
+          view.canSendInquiry
+            ? (task) => {
+                const group = supplierTaskGroup(order, task);
+                if (group) {
+                  onSendInquiry(group, task);
+                }
+              }
+            : undefined
+        }
       />
       {view.showDeliveryDetails ? <PurchaseWorkbenchOrderDeliveryDetailTable details={deliveryDetails} /> : null}
     </div>

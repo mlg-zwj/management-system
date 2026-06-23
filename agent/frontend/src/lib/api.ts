@@ -2442,7 +2442,12 @@ export async function parseProcurementDesignUpload(
     );
   }
   if (!response.ok) {
-    throw new Error(await responseErrorMessage(response));
+    throw new Error(
+      await responseErrorMessage(response, {
+        apiLabel: "设计上传接口",
+        sessionMissingMessage: "当前会话在后端不存在或已失效，请重新进入设计人员常驻会话后再上传。",
+      }),
+    );
   }
   return (await response.json()) as AgentMessageResponse;
 }
@@ -2459,7 +2464,12 @@ export async function importProductionMoldZip(
     body: formData,
   });
   if (!response.ok) {
-    throw new Error(await responseErrorMessage(response));
+    throw new Error(
+      await responseErrorMessage(response, {
+        apiLabel: "模具 ZIP 导入接口",
+        sessionMissingMessage: "当前会话在后端不存在或已失效，请重新进入排产人员常驻会话后再上传。",
+      }),
+    );
   }
   return (await response.json()) as MoldZipImportTask;
 }
@@ -2612,7 +2622,13 @@ export async function submitSchedulingInteraction(
   );
 }
 
-async function responseErrorMessage(response: Response) {
+async function responseErrorMessage(
+  response: Response,
+  options: {
+    apiLabel: string;
+    sessionMissingMessage: string;
+  },
+) {
   const body = await response.text();
   let message = body || `HTTP ${response.status}`;
   try {
@@ -2622,9 +2638,9 @@ async function responseErrorMessage(response: Response) {
     // 非 JSON 响应保留原文。
   }
   if (message === "SESSION_NOT_FOUND") {
-    return "当前会话在后端不存在或已失效，请重新进入设计人员常驻会话后再上传。";
+    return options.sessionMissingMessage;
   }
-  return `设计上传接口返回 ${response.status}：${message}`;
+  return `${options.apiLabel}返回 ${response.status}：${message}`;
 }
 
 export async function submitProcurementReceiveSites(
@@ -2884,6 +2900,24 @@ export async function submitProcurementQuotesToErp(
       timeoutMs: AGENT_MESSAGE_TIMEOUT_MS,
       proxy: true,
       fetchErrorMessage: "截单比价并下单请求失败，请刷新页面后重试。",
+    },
+  );
+}
+
+export async function sendPurchaseDecisionInquiry(
+  groupId: string | number,
+  supplierId: string | number,
+): Promise<Record<string, unknown>> {
+  return requestJson<Record<string, unknown>>(
+    `/purchase/decision/${encodeURIComponent(String(groupId))}/send-inquiry`,
+    {
+      method: "POST",
+      body: JSON.stringify({ supplierId: Number(supplierId) }),
+    },
+    {
+      timeoutMs: AGENT_MESSAGE_TIMEOUT_MS,
+      proxy: true,
+      fetchErrorMessage: "发送询价失败，请刷新页面后重试。",
     },
   );
 }

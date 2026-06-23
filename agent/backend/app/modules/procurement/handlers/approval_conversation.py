@@ -310,6 +310,11 @@ async def submit_approval_action(
             await deps.record_design_approval_submitted_trace(success)
         except Exception:  # noqa: BLE001 - trace 投影失败不应影响审批主流程。
             logger.exception("procurement_trace_design_approval_projection_failed")
+        await _notify_design_user_design_approval(
+            deps=deps,
+            success=success,
+            trace_id=trace_id,
+        )
     if profile == PURCHASE_MANAGER_APPROVAL_PROFILE and action == "approve":
         split_detail = await deps.load_purchase_split_detail(
             base_url=settings.procurement_base_url.strip(),
@@ -370,3 +375,34 @@ async def submit_approval_action(
         assistant_message=deps.approval_result_message(profile, success),
         status=deps.approval_status(profile, "submitted"),
     )
+
+
+async def _notify_design_user_design_approval(
+    *,
+    deps: ApprovalConversationDependencies,
+    success: dict[str, Any],
+    trace_id: str,
+) -> None:
+    request_no = str(success.get("requestNo") or success.get("requestId") or "当前申请").strip()
+    message = f"设计主管已审批你提交的设计上传申请{request_no}。"
+    try:
+        owner = await deps.session_state.ensure_role_resident_identity("design_user")
+        target = await deps.session_state.ensure_role_resident_session(
+            role_key="design_user",
+            user_id=owner.id,
+            title="设计人员常驻会话",
+            welcome="这里是 设计人员常驻会话。系统会在这里持续发送相关任务和协同提醒。",
+            extra_state={
+                "roleResidentLabel": "设计人员",
+                "roleResidentTitle": "设计人员常驻会话",
+            },
+        )
+        await deps.assistant_only(
+            snapshot=target,
+            trace_id=trace_id,
+            decision="workflow.procurement.design_manager_approval.design_user_notified",
+            assistant_message=message,
+            status=str(target.state.get("status") or "design_user_resident_idle"),
+        )
+    except Exception:  # noqa: BLE001 - 通知失败不应影响审批主流程。
+        logger.exception("procurement_design_user_approval_notification_failed")

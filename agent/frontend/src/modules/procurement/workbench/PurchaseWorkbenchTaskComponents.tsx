@@ -13,7 +13,6 @@ export function PurchaseWorkbenchTaskComponents({
   group,
   relatedGroups,
   receiveSites,
-  todoOnly = false,
   onAction,
   onPublishSplit,
 }: {
@@ -60,12 +59,10 @@ export function PurchaseWorkbenchTaskComponents({
               ))}
             </dl>
           </div>
-          {todoOnly ? null : (
-            <button disabled={busy} type="button" onClick={() => onAction(group, component.action)}>
-              <Send size={14} />
-              <span>{component.actionLabel}</span>
-            </button>
-          )}
+          <button disabled={busy} type="button" onClick={() => onAction(group, component.action)}>
+            <Send size={14} />
+            <span>{component.actionLabel}</span>
+          </button>
         </section>
       ))}
     </div>
