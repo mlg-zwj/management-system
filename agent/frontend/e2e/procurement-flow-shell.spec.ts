@@ -285,6 +285,20 @@ class ProcurementMockApi {
       return;
     }
 
+    if (request.method === "POST" && sessionId && url.pathname === `/api/sessions/${sessionId}/production/work-orders/generate`) {
+      await this.readJson(request);
+      this.json(response, {
+        generatedWorkOrderCount: 3,
+        skippedPartCount: 0,
+        generatedDetails: [
+          { orderNo: "WO202606230001", partNo: "P4-001", partName: "下模板", moldNo: "M250238-P4", planQuantity: 1 },
+          { orderNo: "WO202606230002", partNo: "P4-002", partName: "上模板", moldNo: "M250238-P4", planQuantity: 1 },
+          { orderNo: "WO202606230003", partNo: "P4-003", partName: "冲头", moldNo: "M250238-P4", planQuantity: 1 },
+        ],
+      });
+      return;
+    }
+
     if (request.method === "GET" && url.pathname === "/api/procurement/buyer-tasks/receive-sites") {
       this.json(response, [
         {
@@ -900,8 +914,16 @@ test.describe("ERP 当前状态轻量审批壳", () => {
 
     await expect(page.getByText("找到 3 个可下工单零件")).toBeVisible();
     await expect(page.locator(".work-order-generation-card")).toBeVisible();
+    await expect(page.locator(".message-row:has(.work-order-generation-card) .message-bubble")).toBeVisible();
     await expect(page.locator(".work-order-generation-card")).toContainText("下模板");
     await expect(page.locator(".work-order-generation-card")).toContainText("批量生成工单");
+
+    await page.getByRole("button", { name: "批量生成工单" }).click();
+
+    await expect(page.getByText("已生成 3 张工单")).toBeVisible();
+    await expect(page.getByRole("button", { name: "批量预排产" })).toBeVisible();
+    await expect(page.locator(".work-order-generation-card")).toHaveCount(0);
+    await expect(page.locator(".generated-work-orders-card")).toHaveCount(0);
   });
 
   test("设计主管到采购主管再到采购员，全链路按钮来自当前待办并在审批后消失", async ({ page }) => {

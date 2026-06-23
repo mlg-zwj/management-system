@@ -10,12 +10,15 @@ import type {
   BuyerProcurementTaskTimelineItem,
   BuyerQuoteTimelineItem,
   BuyerTaskReceiveSiteOption,
+  PurchaseWorkbenchGroup,
   PurchaseWorkbenchSnapshot,
+  PurchaseWorkbenchSupplierTask,
 } from "@/modules/procurement/workbench/types";
 import { useBuyerQuoteSubmission } from "@/modules/procurement/workbench/useBuyerQuoteSubmission";
 import { useBuyerReceiveSitesResource } from "@/modules/procurement/workbench/useBuyerReceiveSitesResource";
 import { useBuyerSplitTaskActions } from "@/modules/procurement/workbench/useBuyerSplitTaskActions";
 import { useBuyerWorkbenchTimeline } from "@/modules/procurement/workbench/useBuyerWorkbenchTimeline";
+import { usePurchaseDecisionInquiry } from "@/modules/procurement/workbench/usePurchaseDecisionInquiry";
 import { usePurchaseWorkbenchOrdersResource } from "@/modules/procurement/workbench/usePurchaseWorkbenchOrdersResource";
 
 type UsePurchaseWorkbenchControllerOptions = {
@@ -47,6 +50,7 @@ export type UsePurchaseWorkbenchControllerResult = {
   refresh: () => void;
   ensureOrders: () => Promise<ProcurementPurchaseOrder[]>;
   submitBuyerQuotes: (notification: BuyerQuoteNotification) => void;
+  sendDecisionInquiry: (group: PurchaseWorkbenchGroup, task: PurchaseWorkbenchSupplierTask) => void;
   refreshBuyerTaskSplitDetail: (task: BuyerProcurementTask) => void;
   publishBuyerTaskInquiry: (task: BuyerProcurementTask, groups: Record<string, unknown>[]) => void;
 };
@@ -85,6 +89,11 @@ export function usePurchaseWorkbenchController({
     setWorkflowSubmitting,
     touchSession,
   });
+  const sendDecisionInquiry = usePurchaseDecisionInquiry({
+    appendAssistantMessage,
+    refresh: ordersResource.refresh,
+    setWorkflowSubmitting,
+  });
   const timeline = useBuyerWorkbenchTimeline({
     sessionState,
     events,
@@ -103,6 +112,7 @@ export function usePurchaseWorkbenchController({
     snapshot: timeline.snapshot,
     setSelectedBuyerQuote: quoteSubmission.setSelectedBuyerQuote,
     submitBuyerQuotes: quoteSubmission.submitBuyerQuotes,
+    sendDecisionInquiry,
     refreshBuyerTaskSplitDetail: splitTaskActions.refreshBuyerTaskSplitDetail,
     publishBuyerTaskInquiry: splitTaskActions.publishBuyerTaskInquiry,
   };

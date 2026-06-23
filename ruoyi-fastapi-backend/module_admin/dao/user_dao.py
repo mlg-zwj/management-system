@@ -488,6 +488,50 @@ class UserDao:
         return user_list
 
     @classmethod
+    async def get_user_role_post_group_map(cls, db: AsyncSession, user_ids: list[int]) -> dict[int, dict[str, str]]:
+        """
+        获取用户列表行需要展示的角色/岗位名称聚合。
+
+        :param db: orm对象
+        :param user_ids: 用户ID列表
+        :return: user_id -> {role_group, post_group}
+        """
+        if not user_ids:
+            return {}
+
+        result: dict[int, dict[str, str]] = {
+            int(user_id): {'role_group': '', 'post_group': ''} for user_id in user_ids if user_id is not None
+        }
+
+        role_rows = (
+            await db.execute(
+                select(SysUserRole.user_id, SysRole.role_name)
+                .join(SysRole, SysRole.role_id == SysUserRole.role_id)
+                .where(SysUserRole.user_id.in_(user_ids), SysRole.del_flag == '0')
+                .order_by(SysUserRole.user_id, SysRole.role_sort, SysRole.role_id)
+            )
+        ).all()
+        for user_id, role_name in role_rows:
+            if role_name:
+                group = result.setdefault(int(user_id), {'role_group': '', 'post_group': ''})
+                group['role_group'] = ','.join([item for item in [group['role_group'], role_name] if item])
+
+        post_rows = (
+            await db.execute(
+                select(SysUserPost.user_id, SysPost.post_name)
+                .join(SysPost, SysPost.post_id == SysUserPost.post_id)
+                .where(SysUserPost.user_id.in_(user_ids), SysPost.status == '0')
+                .order_by(SysUserPost.user_id, SysPost.post_sort, SysPost.post_id)
+            )
+        ).all()
+        for user_id, post_name in post_rows:
+            if post_name:
+                group = result.setdefault(int(user_id), {'role_group': '', 'post_group': ''})
+                group['post_group'] = ','.join([item for item in [group['post_group'], post_name] if item])
+
+        return result
+
+    @classmethod
     async def add_user_dao(cls, db: AsyncSession, user: UserModel) -> SysUser:
         """
         新增用户数据库操作

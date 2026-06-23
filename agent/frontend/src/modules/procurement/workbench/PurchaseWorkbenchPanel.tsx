@@ -10,6 +10,7 @@ import type {
   PurchaseWorkbenchGroup,
   PurchaseWorkbenchOrderNode,
   PurchaseWorkbenchSnapshot,
+  PurchaseWorkbenchSupplierTask,
 } from "./types";
 import { purchaseWorkbenchActionLabel } from "./purchaseWorkbenchGroupDisplayModel";
 import { PurchaseWorkbenchTree } from "./PurchaseWorkbenchTree";
@@ -29,6 +30,7 @@ export function PurchaseWorkbenchPanel({
   onOpenQuote,
   onPublishSplit,
   onRefresh,
+  onSendInquiry,
   getOrderDeliveryDetails,
 }: {
   busy: boolean;
@@ -43,6 +45,7 @@ export function PurchaseWorkbenchPanel({
   onOpenQuote: (notification: BuyerQuoteNotification) => void;
   onPublishSplit: (task: BuyerProcurementTask, groups: Record<string, unknown>[]) => void;
   onRefresh: () => void;
+  onSendInquiry: (group: PurchaseWorkbenchGroup, task: PurchaseWorkbenchSupplierTask) => void;
   getOrderDeliveryDetails: (order: PurchaseWorkbenchOrderNode) => PurchaseWorkbenchDetail[];
 }) {
   const syncing = loading || !synced;
@@ -88,6 +91,7 @@ export function PurchaseWorkbenchPanel({
           onAction={onAction}
           onOpenQuote={onOpenQuote}
           onPublishSplit={onPublishSplit}
+          onSendInquiry={onSendInquiry}
         />
       ) : null}
       {synced && !loading && snapshot.groupCount === 0 ? (

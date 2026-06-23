@@ -70,27 +70,26 @@ import { useSessionStore } from "@/stores/session";
 const DESIGN_UPLOAD_SHEET_TYPES: Array<{ value: DesignUploadSheetType; label: string }> = [
   { value: "hardware", label: "五金" },
   { value: "steel", label: "钢料" },
-  { value: "mold_repair", label: "修模改模" },
 ];
 
 function designUploadSheetTypeLabel(value: DesignUploadSheetType) {
   return DESIGN_UPLOAD_SHEET_TYPES.find((item) => item.value === value)?.label ?? "五金";
 }
 
-function designUploadFileKindLabel(value: DesignUploadSheetType) {
-  return value === "mold_repair" ? "图纸" : "料单";
+function designUploadFileKindLabel(_value: DesignUploadSheetType) {
+  return "料单";
 }
 
 function designUploadActionLabel(value: DesignUploadSheetType) {
   return `上传${designUploadSheetTypeLabel(value)}${designUploadFileKindLabel(value)}`;
 }
 
-function designUploadAccept(value: DesignUploadSheetType) {
-  return value === "mold_repair" ? ".dxf" : ".xls,.xlsx,.csv";
+function designUploadAccept(_value: DesignUploadSheetType) {
+  return ".xls,.xlsx,.csv";
 }
 
-function designUploadSheetTypeForFile(file: File | null, fallback: DesignUploadSheetType) {
-  return file?.name.toLowerCase().endsWith(".dxf") ? "mold_repair" : fallback;
+function designUploadSheetTypeForFile(_file: File | null, fallback: DesignUploadSheetType) {
+  return fallback === "steel" ? "steel" : "hardware";
 }
 
 function localRoleResident(

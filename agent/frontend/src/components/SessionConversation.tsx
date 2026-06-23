@@ -294,6 +294,7 @@ export function SessionConversation({
     toggleCandidate: toggleProductionWorkOrderCandidate,
     toggleAllCandidates: toggleAllProductionWorkOrderCandidates,
     submit: submitProductionWorkOrderGeneration,
+    dismissPanel: dismissWorkOrderGenerationPanel,
     dismissForMessage: dismissWorkOrderGenerationPanelForMessage,
   } = useProductionWorkOrderGeneration({
     sessionId,
@@ -358,6 +359,7 @@ export function SessionConversation({
   const refreshPurchaseWorkbench = purchaseWorkbench.refresh;
   const publishBuyerTaskInquiry = purchaseWorkbench.publishBuyerTaskInquiry;
   const submitBuyerQuotes = purchaseWorkbench.submitBuyerQuotes;
+  const sendDecisionInquiry = purchaseWorkbench.sendDecisionInquiry;
   const approvalBootstrapRef = useRef("");
   const approvalDetailOpenAfterSeqRef = useRef<number | null>(null);
   const {
@@ -1005,6 +1007,7 @@ export function SessionConversation({
   }
 
   async function uploadProductionCostSheet(file: File) {
+    dismissWorkOrderGenerationPanel();
     const validationMessage = productionUploadValidationMessage("cost_sheet", file.name);
     if (validationMessage) {
       appendLocalAssistantMessage(validationMessage, "核算清单预览");
@@ -1546,6 +1549,7 @@ export function SessionConversation({
           onAction={openPurchaseWorkbenchChat}
           onPublishSplit={publishBuyerTaskInquiry}
           onRefresh={refreshPurchaseWorkbench}
+          onSendInquiry={sendDecisionInquiry}
           onSelectQuote={setSelectedBuyerQuote}
           onSubmitQuotes={submitBuyerQuotes}
         />

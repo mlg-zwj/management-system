@@ -36,7 +36,10 @@ config_database_stub = types.ModuleType("config.database")
 config_database_stub.Base = _TestBase
 sys.modules["config.database"] = config_database_stub
 
-from module_admin.service.external_hours_lookup_service import ExternalHoursLookupService
+from module_admin.service.external_hours_lookup_service import (
+    EXTERNAL_HOURS_QUERY_TIMEOUT_MS,
+    ExternalHoursLookupService,
+)
 from module_admin.dao.part_dao import PartDao
 from module_admin.service.part_service import PartService
 from module_admin.service.program_sheet_check_service import ProgramSheetCheckService, ProgramSheetWorkbookSummary
@@ -51,6 +54,39 @@ class _FakeDb:
 
 
 class PartServiceImportContextTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_external_hours_lookup_sets_statement_timeout(self):
+        class _FakeCursor:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def execute(self, *_args, **_kwargs):
+                return None
+
+            def fetchone(self):
+                return None
+
+        class _FakeConnection:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def cursor(self, *_args, **_kwargs):
+                return _FakeCursor()
+
+        with patch("module_admin.service.external_hours_lookup_service.psycopg2.connect", return_value=_FakeConnection()) as connect:
+            result = ExternalHoursLookupService._get_part_operation_hours_sync("M250238-P4", "PS-02")
+
+        self.assertEqual(result.message, "not_found")
+        self.assertEqual(
+            connect.call_args.kwargs.get("options"),
+            f"-c statement_timeout={EXTERNAL_HOURS_QUERY_TIMEOUT_MS}",
+        )
+
     async def test_import_part_json_passes_prebuilt_program_indexes(self):
         fake_db = _FakeDb()
         payload = {

@@ -103,6 +103,7 @@ export function createPurchaseWorkbenchGroup(input: {
   requestKey?: string | null;
   externalOrderId?: string | null;
   erpOrderId?: string | null;
+  erpGroupId?: string | null;
   groupNo?: string | null;
   supplierCode?: string | null;
   receiveSiteName?: string | null;
@@ -149,6 +150,20 @@ export function createPurchaseWorkbenchGroup(input: {
     ]);
   const routeStatusLabel = purchaseWorkbenchRouteStatusLabel(sourceRecords, input.statusTone);
   const priceStatusLabel = purchaseWorkbenchPriceStatusLabel(sourceRecords);
+  const erpGroupId =
+    input.erpGroupId ??
+    firstWorkbenchText(sourceRecords, [
+      "groupId",
+      "group_id",
+      "sourceId",
+      "source_id",
+      "erpGroupId",
+      "erp_group_id",
+      "erpSplitGroupId",
+      "erp_split_group_id",
+      "splitGroupId",
+      "split_group_id",
+    ]);
   const group: PurchaseWorkbenchGroup = {
     id: input.id,
     projectLabel: input.projectLabel,
@@ -164,6 +179,7 @@ export function createPurchaseWorkbenchGroup(input: {
     requestKey: input.requestKey ?? undefined,
     externalOrderId: input.externalOrderId ?? undefined,
     erpOrderId: input.erpOrderId ?? undefined,
+    erpGroupId: erpGroupId ?? input.externalOrderId ?? undefined,
     groupNo: input.groupNo ?? undefined,
     supplierCode: input.supplierCode ?? undefined,
     receiveSiteName: receiveSiteName ?? undefined,

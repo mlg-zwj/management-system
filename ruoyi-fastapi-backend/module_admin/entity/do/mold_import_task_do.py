@@ -23,6 +23,7 @@ class MoldImportTask(Base):
     processed_part_count = Column(Integer, nullable=False, default=0, comment='已处理零件数量')
     success_part_count = Column(Integer, nullable=False, default=0, comment='成功零件数量')
     failed_part_count = Column(Integer, nullable=False, default=0, comment='失败零件数量')
+    generated_work_order_count = Column(Integer, nullable=False, default=0, comment='已生成工单数量')
     current_part_no = Column(String(100), nullable=True, comment='当前处理零件编号')
     current_stage = Column(String(32), nullable=True, comment='当前阶段')
     error_summary = Column(Text, nullable=True, comment='错误摘要')

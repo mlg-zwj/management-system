@@ -54,6 +54,8 @@ def buyer_procurement_task_to_agent_task(
         "published_at",
     )
     title_key = _first_non_empty(record, "requestNo", "orderNo", "title", "requestKey")
+    status = str(record.get("status") or "").strip()
+    title_prefix = "采购待决策" if status == "pending_order" else "采购待拆单"
 
     return AgentTaskRead(
         id=_first_non_empty(record, "id") or _stable_legacy_id("buyer", record),
@@ -67,7 +69,7 @@ def buyer_procurement_task_to_agent_task(
         assignee_partner_id=None,
         status=normalize_procurement_task_status(record.get("status")),
         priority=_int_or_default(record.get("priority"), 0),
-        title=f"采购待拆单：{title_key}" if title_key else "采购待拆单任务",
+        title=f"{title_prefix}：{title_key}" if title_key else f"{title_prefix}任务",
         summary=None,
         payload=record,
         version=_int_or_default(record.get("version"), 1),

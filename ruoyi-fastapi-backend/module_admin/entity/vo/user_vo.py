@@ -107,6 +107,8 @@ class UserRowModel(UserModel):
     """
 
     dept: DeptModel | None = Field(default=None, description='部门信息')
+    post_group: str | None = Field(default=None, description='岗位信息')
+    role_group: str | None = Field(default=None, description='角色信息')
 
 
 class UserRoleModel(BaseModel):

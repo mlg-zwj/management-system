@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertCircle, ClipboardList, Loader2, RefreshCw } from "lucide-react";
-import { Component, useCallback, useMemo, type ReactNode } from "react";
+import { Component, useCallback, useEffect, useMemo, type ReactNode } from "react";
 
 import type { AgentTask, AgentTaskStatus } from "@/lib/api";
 import { ensureDefaultTaskCardsRegistered } from "@/modules/taskCards/registerDefaultTaskCards";
@@ -75,9 +75,11 @@ function RoleTaskCard({
 
 export function RoleTaskQueuePanel({
   id,
+  onLoadSuccess,
   roleKey,
 }: {
   id?: string;
+  onLoadSuccess?: () => void;
   roleKey: string | null | undefined;
 }) {
   const { tasks, status, loading, emptyState, errorState, refresh } = useTaskQueue({
@@ -91,6 +93,12 @@ export function RoleTaskQueuePanel({
   const showEmpty =
     !loading && !errorState && (status === "empty" || (status === "ready" && summary.total === 0));
   const showStats = summary.total > 0;
+
+  useEffect(() => {
+    if (!loading && !errorState && (status === "ready" || status === "empty")) {
+      onLoadSuccess?.();
+    }
+  }, [errorState, loading, onLoadSuccess, status]);
 
   return (
     <section className="role-task-queue-panel" id={id} aria-label="当前待办任务">

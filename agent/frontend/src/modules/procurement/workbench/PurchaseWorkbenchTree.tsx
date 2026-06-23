@@ -11,6 +11,7 @@ import type {
   PurchaseWorkbenchGroup,
   PurchaseWorkbenchOrderNode,
   PurchaseWorkbenchSnapshot,
+  PurchaseWorkbenchSupplierTask,
 } from "./types";
 import { purchaseWorkbenchPrimaryAction } from "./purchaseWorkbenchTaskComponentModel";
 import { PurchaseWorkbenchOrderNode as PurchaseWorkbenchOrderNodeView } from "./PurchaseWorkbenchOrderNode";
@@ -25,6 +26,7 @@ export function PurchaseWorkbenchTree({
   onAction,
   onOpenQuote,
   onPublishSplit,
+  onSendInquiry,
 }: {
   busy: boolean;
   getOrderDeliveryDetails: (order: PurchaseWorkbenchOrderNode) => PurchaseWorkbenchDetail[];
@@ -35,6 +37,7 @@ export function PurchaseWorkbenchTree({
   onAction: (group: PurchaseWorkbenchGroup, action: PurchaseWorkbenchAction) => void;
   onOpenQuote: (notification: BuyerQuoteNotification) => void;
   onPublishSplit: (task: BuyerProcurementTask, groups: Record<string, unknown>[]) => void;
+  onSendInquiry: (group: PurchaseWorkbenchGroup, task: PurchaseWorkbenchSupplierTask) => void;
 }) {
   const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({});
   const [expandedOrders, setExpandedOrders] = useState<Record<string, boolean>>({});
@@ -103,6 +106,7 @@ export function PurchaseWorkbenchTree({
                   onOpenQuote={onOpenQuote}
                   onPrimaryAction={handlePrimaryAction}
                   onPublishSplit={onPublishSplit}
+                  onSendInquiry={onSendInquiry}
                   onToggleGroup={toggleGroup}
                   onToggleOrder={toggleOrder}
                 />
