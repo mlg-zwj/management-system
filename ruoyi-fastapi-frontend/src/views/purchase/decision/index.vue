@@ -197,6 +197,11 @@
                 <div class="detail-card__meta">{{ item.materialNo || "-" }} / {{ item.specification || "-" }}</div>
                 <div class="detail-card__meta">零件：{{ item.partName || "-" }}</div>
                 <div class="detail-card__meta">材质：{{ item.materialMark || "-" }} / 分组总重：{{ formatNumber(item.splitWeight) }}</div>
+                <div class="detail-card__meta">
+                  图纸：<el-tag :type="drawingStatusTagType(item.drawingStatus)" size="small">{{ item.drawingStatusLabel || "-" }}</el-tag>
+                  <span v-if="item.drawingSource"> / {{ item.drawingSource }}</span>
+                  <el-button v-if="item.drawingPreviewUrl" link type="primary" icon="View" @click="openDrawingPreview(item)" />
+                </div>
                 <div class="detail-card__meta">分组数量：{{ item.groupQuantity }}</div>
                 <div class="detail-card__meta">
                   单价：{{ formatMoney(item.unitPrice) }} /
@@ -454,6 +459,12 @@ function normalizeDetail(source = {}) {
       steelLongFeeRuleId: item.steelLongFeeRuleId ?? item.steel_long_fee_rule_id,
       steelLongFeePrice: item.steelLongFeePrice ?? item.steel_long_fee_price,
       steelLongFeeAmount: item.steelLongFeeAmount ?? item.steel_long_fee_amount ?? null,
+      drawingStatus: item.drawingStatus ?? item.drawing_status ?? "",
+      drawingStatusLabel: item.drawingStatusLabel ?? item.drawing_status_label ?? "",
+      drawingSource: item.drawingSource ?? item.drawing_source ?? "",
+      drawingPreviewUrl: item.drawingPreviewUrl ?? item.drawing_preview_url ?? "",
+      drawingDownloadUrl: item.drawingDownloadUrl ?? item.drawing_download_url ?? "",
+      drawingFileName: item.drawingFileName ?? item.drawing_file_name ?? "",
     })),
   };
 }
@@ -566,6 +577,18 @@ function candidateStatusLabel(status) {
     return "已淘汰";
   }
   return status || "-";
+}
+
+function drawingStatusTagType(status) {
+  if (status === "has_drawing") return "success";
+  if (status === "no_drawing") return "info";
+  return "warning";
+}
+
+function openDrawingPreview(row = {}) {
+  if (row.drawingPreviewUrl) {
+    window.open(row.drawingPreviewUrl, "_blank");
+  }
 }
 
 function priorityDisplay(value) {

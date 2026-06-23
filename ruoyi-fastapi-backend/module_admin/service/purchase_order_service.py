@@ -88,6 +88,15 @@ class PurchaseOrderService:
         return await PurchaseOrderExecutionSnapshotService._get_request_detail_material_mark_map(db, request_detail_ids)
 
     @staticmethod
+    async def _get_request_detail_drawing_snapshot_map(
+        db: AsyncSession, request_detail_ids: set[int] | list[int]
+    ) -> dict[int, dict]:
+        return await PurchaseOrderExecutionSnapshotService._get_request_detail_drawing_snapshot_map(
+            db,
+            request_detail_ids,
+        )
+
+    @staticmethod
     def _normalize_split_receive_mode(receive_mode: str | None) -> str:
         return PurchaseOrderSplitPreviewService._normalize_split_receive_mode(receive_mode)
 

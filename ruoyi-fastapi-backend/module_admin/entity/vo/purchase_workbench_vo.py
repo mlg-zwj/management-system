@@ -57,6 +57,12 @@ class PurchaseWorkbenchSplitDetailItemModel(BaseModel):
     weight: float = Field(default=0, description='Weight')
     unitPrice: float | None = Field(default=None, description='Unit price')
     totalAmount: float = Field(default=0, description='Total amount')
+    drawingStatus: str | None = Field(default=None, description='Drawing status')
+    drawingStatusLabel: str | None = Field(default=None, description='Drawing status label')
+    drawingSource: str | None = Field(default=None, description='Drawing source')
+    drawingPreviewUrl: str | None = Field(default=None, description='Drawing preview url')
+    drawingDownloadUrl: str | None = Field(default=None, description='Drawing download url')
+    drawingFileName: str | None = Field(default=None, description='Drawing file name')
 
 
 class PurchaseWorkbenchCandidateSupplierModel(BaseModel):

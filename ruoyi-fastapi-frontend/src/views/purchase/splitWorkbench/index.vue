@@ -101,6 +101,12 @@
                   </template>
                 </el-table-column>
                 <el-table-column prop="moldNo" label="模具" min-width="100" />
+                <el-table-column label="图纸" min-width="120">
+                  <template #default="{ row }">
+                    <el-tag :type="drawingStatusTagType(row.drawingStatus)" size="small">{{ row.drawingStatusLabel || "-" }}</el-tag>
+                    <el-button v-if="row.drawingPreviewUrl" link type="primary" icon="View" @click.stop="openDrawingPreview(row)" />
+                  </template>
+                </el-table-column>
                 <el-table-column prop="remainingQuantity" label="剩余数量" min-width="90" />
                 <el-table-column label="当前分组" min-width="120">
                   <template #default="{ row }">{{ getGroupLabelForDetail(row.requestDetailId) }}</template>
@@ -211,6 +217,11 @@
                     <div class="detail-secondary">
                       {{ detail.materialNo || "-" }} / 剩余 {{ formatNumber(detail.remainingQuantity) }} / 重量 {{ formatNumber(detail.weight) }}
                     </div>
+                    <div class="detail-secondary">
+                      图纸：<el-tag :type="drawingStatusTagType(detail.drawingStatus)" size="small">{{ detail.drawingStatusLabel || "-" }}</el-tag>
+                      <span v-if="detail.drawingSource"> / {{ detail.drawingSource }}</span>
+                      <el-button v-if="detail.drawingPreviewUrl" link type="primary" icon="View" @click.stop="openDrawingPreview(detail)" />
+                    </div>
                   </div>
                 </div>
 
@@ -298,6 +309,12 @@ function normalizePendingDetail(item = {}) {
     orderedQuantity: Number(item.orderedQuantity ?? item.ordered_quantity ?? 0),
     remainingQuantity: Number(item.remainingQuantity ?? item.remaining_quantity ?? 0),
     weight: Number(item.weight ?? 0),
+    drawingStatus: item.drawingStatus ?? item.drawing_status ?? "",
+    drawingStatusLabel: item.drawingStatusLabel ?? item.drawing_status_label ?? "",
+    drawingSource: item.drawingSource ?? item.drawing_source ?? "",
+    drawingPreviewUrl: item.drawingPreviewUrl ?? item.drawing_preview_url ?? "",
+    drawingDownloadUrl: item.drawingDownloadUrl ?? item.drawing_download_url ?? "",
+    drawingFileName: item.drawingFileName ?? item.drawing_file_name ?? "",
   };
 }
 
@@ -495,6 +512,18 @@ function formatCandidateSupplierSummary(group = {}) {
     .filter(Boolean)
     .slice(0, 3);
   return names.length ? names.join("、") : "-";
+}
+
+function drawingStatusTagType(status) {
+  if (status === "has_drawing") return "success";
+  if (status === "no_drawing") return "info";
+  return "warning";
+}
+
+function openDrawingPreview(row = {}) {
+  if (row.drawingPreviewUrl) {
+    window.open(row.drawingPreviewUrl, "_blank");
+  }
 }
 
 function candidateSourceLabel(sourceType) {

@@ -14,6 +14,7 @@ from module_admin.entity.do.purchase_reject_transfer_do import PurchaseRejectTra
 from module_admin.entity.do.purchase_supplier_delivery_do import PurchaseSupplierDelivery, PurchaseSupplierDeliveryDetail
 from module_admin.entity.do.purchase_supplier_return_do import PurchaseSupplierReturn, PurchaseSupplierReturnDetail
 from module_admin.entity.vo.purchase_order_detail_vo import PurchaseOrderDetailModel
+from module_admin.service.purchase_drawing_snapshot_service import PurchaseDrawingSnapshotService
 from module_admin.service.purchase_order_execution_metrics_query_service import PurchaseOrderExecutionMetricsQueryService
 from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
 
@@ -278,6 +279,20 @@ class PurchaseOrderExecutionSnapshotService:
             if getattr(detail, 'id', None) is not None
         }
 
+    @staticmethod
+    async def _get_request_detail_drawing_snapshot_map(
+        db: AsyncSession, request_detail_ids: set[int] | list[int]
+    ) -> dict[int, dict]:
+        normalized_request_detail_ids = sorted({int(item) for item in request_detail_ids if item is not None})
+        if not normalized_request_detail_ids:
+            return {}
+        request_detail_list = await PurchaseRequestDetailDao.get_purchase_request_detail_by_ids(db, normalized_request_detail_ids)
+        return {
+            int(detail.id): PurchaseDrawingSnapshotService.build_snapshot(detail)
+            for detail in request_detail_list
+            if getattr(detail, 'id', None) is not None
+        }
+
     @classmethod
     async def _fill_detail_inbound_metrics(
         cls,
@@ -315,6 +330,7 @@ class PurchaseOrderExecutionSnapshotService:
             }
         board_part_code_by_request_detail_id = await service._get_request_detail_board_part_code_map(db, request_detail_ids)
         material_mark_by_request_detail_id = await service._get_request_detail_material_mark_map(db, request_detail_ids)
+        drawing_snapshot_by_request_detail_id = await service._get_request_detail_drawing_snapshot_map(db, request_detail_ids)
         metrics_by_detail_id: dict[int, dict[str, float]] = {}
         if detail_ids:
             return_summary_subquery = (
@@ -645,6 +661,14 @@ class PurchaseOrderExecutionSnapshotService:
                 detail_model.part_no = board_part_code_by_request_detail_id.get(int(detail_model.request_detail_id))
             if not detail_model.material_mark and detail_model.request_detail_id is not None:
                 detail_model.material_mark = material_mark_by_request_detail_id.get(int(detail_model.request_detail_id))
+            if detail_model.request_detail_id is not None:
+                drawing_snapshot = drawing_snapshot_by_request_detail_id.get(int(detail_model.request_detail_id), {})
+                detail_model.drawing_status = drawing_snapshot.get('drawing_status')
+                detail_model.drawing_status_label = drawing_snapshot.get('drawing_status_label')
+                detail_model.drawing_source = drawing_snapshot.get('drawing_source')
+                detail_model.drawing_preview_url = drawing_snapshot.get('drawing_preview_url')
+                detail_model.drawing_download_url = drawing_snapshot.get('drawing_download_url')
+                detail_model.drawing_file_name = drawing_snapshot.get('drawing_file_name')
             detail_model.inbound_quantity = received_quantity
             detail_model.received_quantity = received_quantity
             detail_model.warehouse_inbound_quantity = warehouse_received_quantity

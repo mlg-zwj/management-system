@@ -15,6 +15,7 @@ from module_admin.entity.vo.purchase_workbench_vo import (
 )
 from module_admin.service.purchase_split_pricing_service import PurchaseSplitPricingService
 from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
+from module_admin.service.purchase_drawing_snapshot_service import PurchaseDrawingSnapshotService
 
 
 class PurchaseSplitWorkbenchService:
@@ -170,6 +171,7 @@ class PurchaseSplitWorkbenchService:
                     'quantity': quantity,
                     'ordered_quantity': ordered_quantity,
                     'remaining_quantity': remaining_quantity,
+                    **PurchaseDrawingSnapshotService.parse_remark(row.get('detail_remark')),
                 }
             )
         return decorated_rows
@@ -589,6 +591,12 @@ class PurchaseSplitWorkbenchService:
                 if price_status == 'priced' and row.get('unit_price') is not None
                 else 0
             ),
+            drawingStatus=row.get('drawing_status'),
+            drawingStatusLabel=row.get('drawing_status_label'),
+            drawingSource=row.get('drawing_source'),
+            drawingPreviewUrl=row.get('drawing_preview_url'),
+            drawingDownloadUrl=row.get('drawing_download_url'),
+            drawingFileName=row.get('drawing_file_name'),
         )
 
     @classmethod

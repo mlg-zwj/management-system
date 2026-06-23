@@ -85,6 +85,12 @@ class PurchaseDecisionDetailItemModel(BaseModel):
     steel_long_fee_rule_id: int | None = Field(default=None, description='Steel long fee rule ID')
     steel_long_fee_price: float | None = Field(default=None, description='Steel long fee price')
     steel_long_fee_amount: float | None = Field(default=None, description='Steel long fee amount')
+    drawing_status: str | None = Field(default=None, description='Drawing status')
+    drawing_status_label: str | None = Field(default=None, description='Drawing status label')
+    drawing_source: str | None = Field(default=None, description='Drawing source')
+    drawing_preview_url: str | None = Field(default=None, description='Drawing preview url')
+    drawing_download_url: str | None = Field(default=None, description='Drawing download url')
+    drawing_file_name: str | None = Field(default=None, description='Drawing file name')
 
 
 class PurchaseDecisionGroupCandidateModel(BaseModel):

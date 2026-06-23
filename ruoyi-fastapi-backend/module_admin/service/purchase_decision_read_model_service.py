@@ -6,6 +6,7 @@ from module_admin.entity.vo.purchase_decision_vo import (
     PurchaseDecisionDetailModel,
     PurchaseDecisionRowModel,
 )
+from module_admin.service.purchase_drawing_snapshot_service import PurchaseDrawingSnapshotService
 from utils.log_util import logger
 
 
@@ -99,6 +100,12 @@ class PurchaseDecisionReadModelService:
                 preview_supplier_id=preview_supplier_id,
             )
         candidates = await service._get_or_rebuild_group_candidates(db, group_id, group_snapshot, details)
+        source_map = await service._load_group_detail_source_map(db, details)
+        drawing_map = PurchaseDrawingSnapshotService.snapshot_map_by_request_detail_id(source_map)
+        detail_rows = [
+            {**item, **drawing_map.get(int(item.get('request_detail_id') or 0), {})}
+            for item in pricing_payload.get('detail_rows', [])
+        ]
         return PurchaseDecisionDetailModel(
             group_id=int(group_snapshot['id']),
             group_no=str(group_snapshot['group_no']),
@@ -136,6 +143,6 @@ class PurchaseDecisionReadModelService:
             abnormal_reason=group_snapshot.get('abnormal_reason'),
             frozen_flag=bool(group_snapshot.get('frozen_flag', False)),
             order_no=group_snapshot.get('order_no'),
-            details=[PurchaseDecisionDetailItemModel.model_validate(item) for item in pricing_payload.get('detail_rows', [])],
+            details=[PurchaseDecisionDetailItemModel.model_validate(item) for item in detail_rows],
             candidates=service._build_group_candidate_models(candidates, group_snapshot),
         )
