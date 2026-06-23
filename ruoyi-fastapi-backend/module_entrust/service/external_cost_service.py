@@ -1,4 +1,4 @@
-"""成本核算库（91 mold_cost_db）只读查询"""
+"""成本核算库（mold_cost_db）只读查询"""
 import asyncio
 import logging
 from decimal import Decimal
@@ -12,33 +12,72 @@ from module_entrust.service.drawing_service import normalize_mold_code
 
 logger = logging.getLogger(__name__)
 
-_COST_ROW_SQL = text("""
+_COST_ROW_SQL = text(r"""
     SELECT
-        r.part_code,
-        r.part_name,
-        r.material,
-        r.quantity,
-        r.length_mm,
-        r.width_mm,
-        r.thickness_mm,
-        r.weight_kg,
-        r.heat_treatment,
-        r.heat_treatment_unit_price,
-        r.heat_treatment_cost,
-        r.processing_cost_total,
-        r.process_description,
-        r.material_unit_price,
-        r.single_total_cost,
-        r.total_cost,
-        s.updated_at AS sheet_updated_at,
-        p.project_name
-    FROM quote_sheet_rows r
-    JOIN quote_sheets s ON r.sheet_id = s.id
-    JOIN jobs j ON r.job_id = j.job_id
-    JOIN project p ON p.project_name ILIKE :mold_prefix || '%'
-    WHERE UPPER(TRIM(r.part_code)) = UPPER(TRIM(:part_no))
-      AND j.dwg_file_name ILIKE '%' || :mold_token || '%'
-    ORDER BY s.updated_at DESC NULLS LAST, r.updated_at DESC NULLS LAST
+        s.part_code,
+        s.part_name,
+        f.material,
+        f.quantity,
+        f.length_mm,
+        f.width_mm,
+        f.thickness_mm,
+        COALESCE(f.calculated_weight_kg, s.weight_kg) AS weight_kg,
+        f.heat_treatment,
+        s.heat_treatment_unit_price,
+        s.heat_treatment_cost,
+        s.processing_cost_total,
+        s.process_description,
+        s.material_unit_price,
+        s.total_cost AS single_total_cost,
+        s.total_cost,
+        COALESCE(s.updated_at, j.updated_at) AS sheet_updated_at,
+        regexp_replace(
+            regexp_replace(COALESCE(j.prt_file_name, j.dwg_file_name, :mold_token), '\.(dwg|prt)$', '', 'i'),
+            '-\d{8}$',
+            ''
+        ) AS project_name
+    FROM public.jobs j
+    JOIN public.subgraphs s ON s.job_id = j.job_id
+    LEFT JOIN LATERAL (
+        SELECT
+            ft.material,
+            ft.heat_treatment,
+            ft.quantity,
+            ft.length_mm,
+            ft.width_mm,
+            ft.thickness_mm,
+            ft.calculated_weight_kg
+        FROM public.features ft
+        WHERE ft.subgraph_id = s.subgraph_id
+          AND (ft.job_id = j.job_id OR ft.job_id IS NULL)
+        ORDER BY
+            CASE WHEN ft.job_id = j.job_id THEN 0 ELSE 1 END,
+            COALESCE(ft.version, 0) DESC,
+            COALESCE(ft.created_at, TIMESTAMP 'epoch') DESC,
+            ft.feature_id DESC
+        LIMIT 1
+    ) f ON TRUE
+    WHERE UPPER(TRIM(s.part_code)) = UPPER(TRIM(:part_no))
+      AND (
+        COALESCE(j.dwg_file_name, '') ILIKE '%' || :mold_token || '%'
+        OR COALESCE(j.prt_file_name, '') ILIKE '%' || :mold_token || '%'
+        OR COALESCE(j.dwg_file_name, '') ILIKE '%' || :mold_dot_token || '%'
+        OR COALESCE(j.prt_file_name, '') ILIKE '%' || :mold_dot_token || '%'
+      )
+    ORDER BY
+        CASE WHEN j.completed_at IS NOT NULL THEN 0 ELSE 1 END,
+        COALESCE(j.updated_at, j.created_at) DESC NULLS LAST,
+        COALESCE(s.updated_at, s.created_at) DESC NULLS LAST
+    LIMIT 1
+""")
+
+_PROJECT_EXISTS_SQL = text("""
+    SELECT 1
+    FROM public.jobs j
+    WHERE COALESCE(j.dwg_file_name, '') ILIKE '%' || :mold_token || '%'
+       OR COALESCE(j.prt_file_name, '') ILIKE '%' || :mold_token || '%'
+       OR COALESCE(j.dwg_file_name, '') ILIKE '%' || :mold_dot_token || '%'
+       OR COALESCE(j.prt_file_name, '') ILIKE '%' || :mold_dot_token || '%'
     LIMIT 1
 """)
 
@@ -55,22 +94,26 @@ def _dec(val: Any) -> Optional[Decimal]:
 class ExternalCostService:
     @staticmethod
     async def fetch_cost_row(mold_no: str, part_no: str) -> Optional[dict]:
-        """按模号+零件号从 91 取最新核算行；模号需能在 project 或 job 文件名中匹配。"""
+        """按模号+零件号从成本库取最新核算行；模号需能在 job 文件名中匹配。"""
         factory = get_cost_db_session_factory()
         if not factory:
             logger.warning('[成本库] 未配置 COST_DB 连接')
             return None
 
         norm = normalize_mold_code(mold_no)
-        mold_prefix = norm.split('-')[0] if '-' in norm else norm[:7]
         mold_token = norm.replace('.', '-')
+        mold_dot_token = norm.replace('-', '.')
 
         try:
             async with factory() as session:
                 row = (
                     await session.execute(
                         _COST_ROW_SQL,
-                        {'part_no': part_no.strip(), 'mold_prefix': mold_prefix, 'mold_token': mold_token},
+                        {
+                            'part_no': part_no.strip(),
+                            'mold_token': mold_token,
+                            'mold_dot_token': mold_dot_token,
+                        },
                     )
                 ).mappings().first()
         except (asyncio.TimeoutError, TimeoutError, OSError, ConnectionError) as e:
@@ -160,10 +203,11 @@ class ExternalCostService:
         if not factory:
             return False
         norm = normalize_mold_code(mold_no)
-        prefix = norm
+        mold_token = norm.replace('.', '-')
+        mold_dot_token = norm.replace('-', '.')
         async with factory() as session:
             r = await session.execute(
-                text('SELECT 1 FROM project WHERE project_name ILIKE :p || \'%\' LIMIT 1'),
-                {'p': prefix},
+                _PROJECT_EXISTS_SQL,
+                {'mold_token': mold_token, 'mold_dot_token': mold_dot_token},
             )
             return r.first() is not None
