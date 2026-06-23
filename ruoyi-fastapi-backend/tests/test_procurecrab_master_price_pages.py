@@ -355,6 +355,10 @@ class ProcureCrabPriceAnalysisServiceTestCase(unittest.TestCase):
                     'supplierName': 'Alpha',
                     'unitPrice': Decimal('10.00'),
                     'sourceType': 'hardware',
+                    'quoteStatus': 'quoted',
+                    'supplierDeliveryDate': '2026-07-01',
+                    'quoteRemark': 'fast delivery',
+                    'negotiatedPrice': Decimal('9.50'),
                 },
                 {
                     'materialNo': 'M-001',
@@ -376,6 +380,10 @@ class ProcureCrabPriceAnalysisServiceTestCase(unittest.TestCase):
         self.assertEqual(row.second_lowest_price, Decimal('12.50'))
         self.assertEqual(row.price_spread, Decimal('6.00'))
         self.assertEqual(row.risk_level, 'warning')
+        self.assertEqual(row.quotes[0]['quoteStatus'], 'quoted')
+        self.assertEqual(row.quotes[0]['supplierDeliveryDate'], '2026-07-01')
+        self.assertEqual(row.quotes[0]['quoteRemark'], 'fast delivery')
+        self.assertEqual(row.quotes[0]['negotiatedPrice'], Decimal('9.50'))
 
     def test_price_exception_rows_include_duplicate_active_and_large_spread(self):
         rows = ProcurePriceAnalysisService.build_price_exception_rows(

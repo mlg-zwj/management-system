@@ -153,12 +153,16 @@
             <el-descriptions-item label="收货方式">{{ detailForm.receiveModeLabel || "-" }}</el-descriptions-item>
             <el-descriptions-item label="收货方">{{ detailForm.receivePartyName || "-" }}</el-descriptions-item>
             <el-descriptions-item label="供应商接单">{{ detailForm.supplierConfirmStatusLabel || "-" }}</el-descriptions-item>
+            <el-descriptions-item label="接单时间">{{ parseTime(detailForm.supplierConfirmTime, "{y}-{m}-{d} {h}:{i}") || "-" }}</el-descriptions-item>
+            <el-descriptions-item label="接单人">{{ detailForm.supplierConfirmUserName || "-" }}</el-descriptions-item>
             <el-descriptions-item label="当前阶段">{{ detailForm.currentStageLabel || "-" }}</el-descriptions-item>
             <el-descriptions-item label="采购员">{{ detailForm.buyerName || "-" }}</el-descriptions-item>
             <el-descriptions-item label="联系方式">{{ detailForm.buyerPhone || "-" }}</el-descriptions-item>
             <el-descriptions-item label="下单日期">{{ parseTime(detailForm.orderDate, "{y}-{m}-{d}") || "-" }}</el-descriptions-item>
             <el-descriptions-item label="预计到货">{{ parseTime(detailForm.expectedDate, "{y}-{m}-{d}") || "-" }}</el-descriptions-item>
+            <el-descriptions-item label="最新交期">{{ parseTime(detailForm.latestExpectedDate, "{y}-{m}-{d}") || "-" }}</el-descriptions-item>
             <el-descriptions-item label="订单金额">{{ detailForm.totalAmount ?? "-" }}</el-descriptions-item>
+            <el-descriptions-item label="供应商反馈" :span="3">{{ detailForm.supplierConfirmRemark || "-" }}</el-descriptions-item>
             <el-descriptions-item label="备注" :span="3">{{ detailForm.remark || "-" }}</el-descriptions-item>
           </el-descriptions>
 
@@ -410,11 +414,15 @@ function normalizeDetailForm(source = {}) {
     receivePartyName: source.receivePartyName ?? source.receive_party_name ?? "本公司",
     supplierConfirmStatus: source.supplierConfirmStatus ?? source.supplier_confirm_status,
     supplierConfirmStatusLabel: supplierConfirmStatusLabel(source.supplierConfirmStatus ?? source.supplier_confirm_status),
+    supplierConfirmTime: source.supplierConfirmTime ?? source.supplier_confirm_time,
+    supplierConfirmUserName: source.supplierConfirmUserName ?? source.supplier_confirm_user_name,
+    supplierConfirmRemark: source.supplierConfirmRemark ?? source.supplier_confirm_remark,
     currentStageLabel: source.currentStageLabel ?? source.current_stage_label,
     buyerName: source.buyerName ?? source.buyer_name,
     buyerPhone: source.buyerPhone ?? source.buyer_phone,
     orderDate: source.orderDate ?? source.order_date,
     expectedDate: source.expectedDate ?? source.expected_date,
+    latestExpectedDate: source.latestExpectedDate ?? source.latest_expected_date,
     totalAmount: source.totalAmount ?? source.total_amount,
     remark: source.remark,
   };

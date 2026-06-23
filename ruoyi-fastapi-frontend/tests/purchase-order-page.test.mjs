@@ -20,6 +20,13 @@ assert.match(pageSource, /currentStageLabel/, "purchase order page should show c
 assert.match(pageSource, /deliveryQuantity/, "purchase order page should show delivery quantity");
 assert.match(pageSource, /arrivalConfirmedQuantity/, "purchase order page should show arrival quantity");
 assert.match(pageSource, /inboundQuantity/, "purchase order page should show inbound quantity");
+assert.match(pageSource, /supplierConfirmTime/, "purchase order detail should map supplier confirm time");
+assert.match(pageSource, /supplierConfirmUserName/, "purchase order detail should map supplier confirm user name");
+assert.match(pageSource, /supplierConfirmRemark/, "purchase order detail should map supplier confirm remark");
+assert.match(pageSource, /latestExpectedDate/, "purchase order detail should map latest expected date");
+assert.match(pageSource, /label="接单时间"/, "purchase order detail should show supplier confirm time");
+assert.match(pageSource, /label="供应商反馈"/, "purchase order detail should show supplier confirm remark");
+assert.match(pageSource, /label="最新交期"/, "purchase order detail should show latest expected date");
 assert.match(pageSource, /materialMark:\s*source\.materialMark\s*\?\?\s*source\.material_mark/, "purchase order detail rows should normalize material mark");
 assert.match(pageSource, /label="材质"\s+prop="materialMark"/, "purchase order detail dialog should render a material mark column");
 assert.doesNotMatch(pageSource, /<el-table-column label="合同号"[^>]*prop="contractNo"/, "purchase order list should not show contract no column");

@@ -612,6 +612,8 @@ class ProcurePriceService:
             'supplierName': item.supplier_name,
             'unitPrice': item.unit_price,
             'sourceType': 'steel',
+            'quoteStatus': item.approval_status or item.effective_status,
+            'quoteRemark': item.remark,
         }
 
     @staticmethod
@@ -623,6 +625,8 @@ class ProcurePriceService:
             'supplierName': item.supplier_name,
             'unitPrice': item.fee_price,
             'sourceType': 'steel_long_fee',
+            'quoteStatus': item.approval_status or item.effective_status,
+            'quoteRemark': item.remark,
         }
 
     @staticmethod
@@ -634,6 +638,8 @@ class ProcurePriceService:
             'supplierName': item.supplier_name,
             'unitPrice': item.unit_price,
             'sourceType': 'hardware',
+            'quoteStatus': item.approval_status or item.effective_status,
+            'quoteRemark': item.remark,
         }
 
     @classmethod

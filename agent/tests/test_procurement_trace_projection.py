@@ -393,6 +393,38 @@ def test_trace_read_keeps_identifiers_when_latest_event_is_sparse() -> None:
     assert trace.identifiers["designOrderId"] == "DESIGN-20260620010"
 
 
+def test_trace_read_filters_unverified_design_identifier() -> None:
+    access = ProcurementTraceAccessContext(allowed_role_keys=("design_user",))
+    event = _trace_row(payload={"requestNo": "PR20260620010"})
+    event.design_order_id = "458"
+
+    trace = trace_to_read(
+        "PR20260620010",
+        [event],
+        access=access,
+        verified_design_order_id=None,
+    )
+
+    assert trace.identifiers["designOrderId"] is None
+    assert trace.events[0].design_order_id is None
+
+
+def test_trace_read_keeps_verified_design_identifier() -> None:
+    access = ProcurementTraceAccessContext(allowed_role_keys=("design_user",))
+    event = _trace_row(payload={"requestNo": "PR20260620010"})
+    event.design_order_id = "458"
+
+    trace = trace_to_read(
+        "PR20260620010",
+        [event],
+        access=access,
+        verified_design_order_id="458",
+    )
+
+    assert trace.identifiers["designOrderId"] == "458"
+    assert trace.events[0].design_order_id == "458"
+
+
 def test_trace_read_keeps_business_status_when_latest_event_is_sync_record() -> None:
     access = ProcurementTraceAccessContext(allowed_role_keys=("purchase_user",))
     business = _trace_row(payload={"requestNo": "PR20260620016"})

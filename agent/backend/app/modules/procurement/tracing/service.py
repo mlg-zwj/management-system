@@ -5,14 +5,20 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Protocol
 
 from sqlalchemy import Select, false, or_, select, true
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.config.settings import get_settings
 from backend.app.db.models import ProcurementTraceEvent
 from backend.app.db.session import async_session_factory
+from backend.app.modules.procurement.adapters.trace_erp_evidence import (
+    TraceErpEvidence,
+    TraceErpEvidenceChecker,
+    TraceErpIdentity,
+)
 from backend.app.modules.procurement.tracing.schemas import (
     ProcurementTraceEventCreate,
     ProcurementTraceEventRead,
@@ -46,6 +52,15 @@ BACKGROUND_CURRENT_STAGES = {
     "erp_callback_retry",
     "erp_callback_sent",
 }
+UNVERIFIED_DESIGN_ORDER_ID = object()
+
+
+class TraceEvidenceChecker(Protocol):
+    async def check_identities(
+        self,
+        identities: list[TraceErpIdentity],
+    ) -> dict[str, TraceErpEvidence]:
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,8 +78,16 @@ class ProcurementTraceAccessContext:
 
 
 class ProcurementTraceService:
-    def __init__(self, session_factory: Callable[[], AsyncSession]) -> None:
+    def __init__(
+        self,
+        session_factory: Callable[[], AsyncSession],
+        *,
+        erp_evidence_checker: TraceEvidenceChecker | None = None,
+    ) -> None:
         self._session_factory = session_factory
+        self._erp_evidence_checker = erp_evidence_checker or TraceErpEvidenceChecker(
+            get_settings()
+        )
 
     async def record_event(self, body: ProcurementTraceEventCreate) -> ProcurementTraceEventRead:
         values = _event_create_values(body)
@@ -124,8 +147,18 @@ class ProcurementTraceService:
         for row in rows:
             if self.can_view(row, access):
                 grouped.setdefault(row.trace_key, []).append(row)
+        erp_evidence = await self._check_erp_evidence(grouped)
         traces = [
-            trace_to_read(trace_key, events, access=access, role_key=normalized_role)
+            trace_to_read(
+                trace_key,
+                events,
+                access=access,
+                role_key=normalized_role,
+                verified_design_order_id=erp_evidence.get(
+                    trace_key,
+                    TraceErpEvidence(),
+                ).design_order_id,
+            )
             for trace_key, events in grouped.items()
         ]
         traces.sort(
@@ -209,6 +242,16 @@ class ProcurementTraceService:
             return false()
         return or_(*[ProcurementTraceEvent.visible_roles.contains([role]) for role in roles])
 
+    async def _check_erp_evidence(
+        self,
+        grouped: dict[str, list[ProcurementTraceEvent]],
+    ) -> dict[str, TraceErpEvidence]:
+        identities = [
+            _trace_erp_identity(trace_key, events)
+            for trace_key, events in grouped.items()
+        ]
+        return await self._erp_evidence_checker.check_identities(identities)
+
 
 def default_procurement_trace_service() -> ProcurementTraceService:
     return ProcurementTraceService(async_session_factory)
@@ -218,10 +261,18 @@ def event_to_read(
     row: ProcurementTraceEvent,
     *,
     access: ProcurementTraceAccessContext | None = None,
+    verified_design_order_id: str | None | object = UNVERIFIED_DESIGN_ORDER_ID,
 ) -> ProcurementTraceEventRead:
     payload = dict(row.payload or {})
     if access is not None:
         payload = _filter_payload_for_access(payload, access)
+    design_order_id = row.design_order_id
+    if verified_design_order_id is not UNVERIFIED_DESIGN_ORDER_ID:
+        design_order_id = (
+            row.design_order_id
+            if _str_or_none(row.design_order_id) == verified_design_order_id
+            else None
+        )
     return ProcurementTraceEventRead(
         id=str(row.id),
         trace_key=row.trace_key,
@@ -239,7 +290,7 @@ def event_to_read(
         order_no=row.order_no,
         part_no=row.part_no,
         mold_no=row.mold_no,
-        design_order_id=row.design_order_id,
+        design_order_id=design_order_id,
         payload=payload,
         visible_roles=_list_str(row.visible_roles),
         unread_roles=_list_str(row.unread_roles),
@@ -254,10 +305,13 @@ def trace_to_read(
     *,
     access: ProcurementTraceAccessContext,
     role_key: str | None = None,
+    verified_design_order_id: str | None | object = UNVERIFIED_DESIGN_ORDER_ID,
 ) -> ProcurementTraceRead:
     ordered = sorted(events, key=lambda item: item.occurred_at)
     current = _current_event_for_trace(ordered)
     identifiers = _trace_identifiers(ordered)
+    if verified_design_order_id is not UNVERIFIED_DESIGN_ORDER_ID:
+        identifiers["designOrderId"] = verified_design_order_id
     unread_count = 0
     for event in ordered:
         unread = {_normalize_role_key(item) for item in _list_str(event.unread_roles)}
@@ -272,7 +326,14 @@ def trace_to_read(
         next_action=_agent_surface_text(current.next_action),
         unread_count=unread_count,
         identifiers=identifiers,
-        events=[event_to_read(event, access=access) for event in ordered],
+        events=[
+            event_to_read(
+                event,
+                access=access,
+                verified_design_order_id=verified_design_order_id,
+            )
+            for event in ordered
+        ],
     )
 
 
@@ -399,6 +460,19 @@ def _trace_identifiers(events: list[ProcurementTraceEvent]) -> dict[str, str | N
         "moldNo": _latest_event_text(events, "mold_no"),
         "designOrderId": _latest_event_text(events, "design_order_id"),
     }
+
+
+def _trace_erp_identity(
+    trace_key: str,
+    events: list[ProcurementTraceEvent],
+) -> TraceErpIdentity:
+    identifiers = _trace_identifiers(events)
+    return TraceErpIdentity(
+        trace_key=trace_key,
+        request_no=identifiers["requestNo"],
+        order_no=identifiers["orderNo"],
+        design_order_id=identifiers["designOrderId"],
+    )
 
 
 def _current_event_for_trace(events: list[ProcurementTraceEvent]) -> ProcurementTraceEvent:

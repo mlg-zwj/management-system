@@ -35,11 +35,19 @@
       </el-table-column>
     </el-table>
 
-    <el-dialog title="报价明细" v-model="detailOpen" width="760px" append-to-body>
+    <el-dialog title="报价明细" v-model="detailOpen" width="1040px" append-to-body>
       <el-table :data="activeRow?.quotes || []">
         <el-table-column label="供应商" prop="supplierName" min-width="180" />
         <el-table-column label="价格" prop="unitPrice" width="140" align="right"><template #default="{ row }">{{ money(row.unitPrice) }}</template></el-table-column>
         <el-table-column label="来源" prop="sourceType" width="120"><template #default="{ row }">{{ sourceLabel(row.sourceType) }}</template></el-table-column>
+        <el-table-column label="供应商交期" prop="supplierDeliveryDate" width="150"><template #default="{ row }">{{ dateText(row.supplierDeliveryDate) }}</template></el-table-column>
+        <el-table-column label="状态" prop="quoteStatus" width="110"><template #default="{ row }">{{ statusLabel(row.quoteStatus) }}</template></el-table-column>
+        <el-table-column label="备注" prop="quoteRemark" min-width="180" show-overflow-tooltip />
+        <el-table-column label="谈后价" prop="negotiatedPrice" width="160" align="right">
+          <template #default="{ row }">
+            <el-input-number v-model="row.negotiatedPrice" :min="0" :precision="4" :step="1" controls-position="right" style="width: 132px" />
+          </template>
+        </el-table-column>
       </el-table>
     </el-dialog>
   </div>
@@ -57,6 +65,16 @@ const activeRow = ref(null);
 
 function money(value) { return value === undefined || value === null || value === "" ? "-" : Number(value).toFixed(4); }
 function sourceLabel(value) { return { steel: "钢料", hardware: "五金" }[value] || value || "-"; }
+function dateText(value) { return value ? String(value).slice(0, 10) : "-"; }
+function statusLabel(value) {
+  return {
+    approved: "已报价",
+    active: "有效",
+    pending: "审批中",
+    rejected: "已驳回",
+    available: "可用",
+  }[value] || value || "-";
+}
 
 async function getList() {
   loading.value = true;

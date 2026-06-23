@@ -523,6 +523,26 @@ class ProcurePriceQueryDao:
                         'supplierName': cls._pick(item, 'supplierName', 'supplier_name'),
                         'unitPrice': price,
                         'sourceType': cls._pick(item, 'sourceType', 'source_type'),
+                        'quoteStatus': cls._pick(
+                            item,
+                            'quoteStatus',
+                            'quote_status',
+                            'approvalStatus',
+                            'approval_status',
+                            'status',
+                            default='available',
+                        ),
+                        'supplierDeliveryDate': cls._pick(
+                            item,
+                            'supplierDeliveryDate',
+                            'supplier_delivery_date',
+                            'expectedDeliveryDate',
+                            'expected_delivery_date',
+                            'deliveryDate',
+                            'delivery_date',
+                        ),
+                        'quoteRemark': cls._pick(item, 'quoteRemark', 'quote_remark', 'remark', 'remarks'),
+                        'negotiatedPrice': cls._pick(item, 'negotiatedPrice', 'negotiated_price'),
                     }
                 )
             sorted_quotes = sorted(quotes, key=lambda item: (item['unitPrice'] is None, item['unitPrice']))
