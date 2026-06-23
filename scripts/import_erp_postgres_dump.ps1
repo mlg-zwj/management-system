@@ -26,7 +26,6 @@ function Invoke-Compose {
 Push-Location $Root
 try {
     $env:ERP_DEV_POSTGRES_PORT = if ($env:ERP_DEV_POSTGRES_PORT) { $env:ERP_DEV_POSTGRES_PORT } else { '15432' }
-    $env:ERP_DEV_REDIS_PORT = if ($env:ERP_DEV_REDIS_PORT) { $env:ERP_DEV_REDIS_PORT } else { '16379' }
 
     Invoke-Compose @('up', '-d', 'postgres')
     Invoke-Compose @('exec', '-T', 'postgres', 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-f', '/docker-entrypoint-initdb.d/01-create-dev-databases.sql')

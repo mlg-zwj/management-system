@@ -1,11 +1,13 @@
 param(
-    [int[]]$Ports = @(18080, 9099, 19080, 19081, 15432, 16379, 19432, 19433, 19379, 6379),
+    [int[]]$Ports = @(18080, 9099, 19080, 19081, 15432, 19432, 19433),
     [string]$ComposeProject = $(if ($env:COMPOSE_PROJECT_NAME) { $env:COMPOSE_PROJECT_NAME } else { 'erpsystem-dev' }),
     [string]$ComposeFile = $(Join-Path (Split-Path -Parent $PSScriptRoot) 'docker-compose.dev.yml'),
     [int]$ErpFrontendPort = 18080,
     [int]$ErpBackendPort = 9099,
     [int]$AgentBackendPort = 19080,
     [int]$AgentFrontendPort = 19081,
+    [string]$RedisHost = $(if ($env:ERP_REDIS_HOST) { $env:ERP_REDIS_HOST } else { '192.168.3.5' }),
+    [int]$RedisPort = $(if ($env:ERP_REDIS_PORT) { [int]$env:ERP_REDIS_PORT } else { 16379 }),
     [switch]$SkipCompose
 )
 
@@ -127,6 +129,20 @@ function Test-Http {
     }
 }
 
+function Test-TcpPort {
+    param([string]$Name, [string]$HostName, [int]$Port)
+    try {
+        $client = [System.Net.Sockets.TcpClient]::new()
+        $task = $client.ConnectAsync($HostName, $Port)
+        $connected = $task.Wait(3000) -and $client.Connected
+        $client.Dispose()
+        [pscustomobject]@{ Name = $Name; Endpoint = "$HostName`:$Port"; Status = $(if ($connected) { 'reachable' } else { 'timeout' }) }
+    }
+    catch {
+        [pscustomobject]@{ Name = $Name; Endpoint = "$HostName`:$Port"; Status = $_.Exception.Message }
+    }
+}
+
 Write-Host ''
 Write-Host 'Ports'
 Get-PortRows -TargetPorts $Ports | Format-Table -AutoSize
@@ -142,6 +158,12 @@ elseif (Test-Path -LiteralPath $ComposeFile) {
 else {
     Write-Host "compose file not found: $ComposeFile"
 }
+
+Write-Host ''
+Write-Host 'Shared services'
+@(
+    (Test-TcpPort -Name 'Shared Redis' -HostName $RedisHost -Port $RedisPort)
+) | Format-Table -AutoSize -Wrap
 
 Write-Host ''
 Write-Host 'HTTP checks'

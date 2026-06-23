@@ -80,7 +80,7 @@ Agent 使用 `19xxx` 端口段，避免和旧 Agent 项目的 `18xxx` 端口冲�
 | Backend | `19080` |
 | Frontend | `19081` |
 | PostgreSQL | `15432` |
-| Redis | `16379` |
+| Redis | `192.168.3.5:16379` |
 
 ## 本地启动
 
@@ -120,9 +120,9 @@ http://127.0.0.1:19081/ai/agent/chat
 
 ## Docker 调试
 
-默认基础设施由仓库根目录 `docker-compose.dev.yml` 启动，包含 `erp`、`agent`、`agent_auth` 三个数据库和 Redis。`agent/docker-compose.yml` 只保留为 Agent 子系统独立调试用，不作为 ERPsystem 默认启动口径。
+默认基础设施由仓库根目录 `docker-compose.dev.yml` 启动 PostgreSQL，包含 `erp`、`agent`、`agent_auth` 三个数据库；Redis 统一连接共享服务 `192.168.3.5:16379`。`agent/docker-compose.yml` 只保留为 Agent 子系统独立调试用，不作为 ERPsystem 默认启动口径，也不再定义本地 Redis。
 
-`agent/start_local.bat` 和 `agent/scripts/startup/toggle_services.ps1` 如果检测到仓库根目录存在 `docker-compose.dev.yml`，会复用根级 Compose project `erpsystem-dev`，端口为 PostgreSQL `15432`、Redis `16379`。即使本地旧 `.env` 还残留 `COMPOSE_PROJECT_NAME=agent`、`AGENT_REDIS_PORT=19379`，启动脚本也会在运行时覆盖到根级 PostgreSQL/Redis，避免再创建 `agent-redis-1` 去抢 `16379`。
+`agent/start_local.bat` 和 `agent/scripts/startup/toggle_services.ps1` 如果检测到仓库根目录存在 `docker-compose.dev.yml`，会复用根级 Compose project `erpsystem-dev` 的 PostgreSQL；Redis 会在运行时覆盖为 `192.168.3.5:16379`，即使本地旧 `.env` 还残留 `COMPOSE_PROJECT_NAME=agent`、`AGENT_REDIS_PORT=19379`，也不会再创建或连接本地 Redis。
 
 如果 Next dev 进程占用 `19081` 但页面返回 500，脚本会自动清理 `frontend/.next/dev` 并重启前端，处理 Turbopack 开发缓存损坏。
 
@@ -130,7 +130,7 @@ http://127.0.0.1:19081/ai/agent/chat
 
 ```powershell
 cd ..
-docker compose --project-name erpsystem-dev -f .\docker-compose.dev.yml up -d postgres redis
+docker compose --project-name erpsystem-dev -f .\docker-compose.dev.yml up -d postgres
 ```
 
 如果确实要单独验证 Agent 容器编排，再在 `agent/` 下执行：
@@ -166,7 +166,7 @@ docker compose --file docker-compose.yml config --quiet
 
 ```powershell
 cd ..
-docker compose --project-name erpsystem-dev -f .\docker-compose.dev.yml up -d postgres redis
+docker compose --project-name erpsystem-dev -f .\docker-compose.dev.yml up -d postgres
 cd agent
 ```
 
@@ -199,7 +199,7 @@ npm run dev -- -H 0.0.0.0 -p 19081
 - `AGENT_FRONTEND_PORT=19081`
 - `DATABASE_URL=postgresql+asyncpg://agent:agent@localhost:15432/agent`
 - `AUTH_DATABASE_URL=postgresql+asyncpg://agent_auth:agent_auth@localhost:15432/agent_auth`
-- `REDIS_URL=redis://localhost:16379/0`
+- `REDIS_URL=redis://192.168.3.5:16379/0`
 - `CORS_ORIGINS=http://127.0.0.1:19081,http://localhost:19081`
 - `CORS_ORIGIN_REGEX=^http://...:19081$`，默认允许本机和常见局域网地址访问后端
 - `LLM_PROVIDER=deepseek`
@@ -222,7 +222,7 @@ npm run dev -- -H 0.0.0.0 -p 19081
 ```powershell
 cd ..
 docker compose --project-name erpsystem-dev -f .\docker-compose.dev.yml down --volumes --remove-orphans
-docker compose --project-name erpsystem-dev -f .\docker-compose.dev.yml up -d postgres redis
+docker compose --project-name erpsystem-dev -f .\docker-compose.dev.yml up -d postgres
 cd agent
 python -m uv run alembic upgrade head
 ```

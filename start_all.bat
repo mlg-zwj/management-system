@@ -4,7 +4,7 @@ setlocal
 
 set "ROOT=%~dp0"
 if not defined START_DEV_INFRA set "START_DEV_INFRA=false"
-if not defined USE_SHARED_DEV_INFRA set "USE_SHARED_DEV_INFRA=false"
+if not defined USE_SHARED_DEV_INFRA set "USE_SHARED_DEV_INFRA=true"
 if not defined ERP_DEV_INFRA_HOST set "ERP_DEV_INFRA_HOST=192.168.3.56"
 if not defined ERP_DEV_POSTGRES_PORT set "ERP_DEV_POSTGRES_PORT=5432"
 if not defined ERP_DEV_REDIS_PORT set "ERP_DEV_REDIS_PORT=16379"

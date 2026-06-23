@@ -1015,11 +1015,13 @@ Start-ErpFrontend
 
 Write-Host 'Step 5/5 runtime summary...'
 & (Join-Path $Root 'scripts\check_runtime.ps1') `
-    -Ports $(if ($StartDevInfra -and -not $UseSharedDevInfra) { @($ErpFrontendPort, $ErpBackendPort, $CaiGouBackendPort, $CaiGouFrontendPort, $DevPostgresPort, $RedisPort) } else { @($ErpFrontendPort, $ErpBackendPort, $CaiGouBackendPort, $CaiGouFrontendPort, $RedisPort) }) `
+    -Ports $(if ($StartDevInfra -and -not $UseSharedDevInfra) { @($ErpFrontendPort, $ErpBackendPort, $CaiGouBackendPort, $CaiGouFrontendPort, $DevPostgresPort) } else { @($ErpFrontendPort, $ErpBackendPort, $CaiGouBackendPort, $CaiGouFrontendPort) }) `
     -ErpFrontendPort $ErpFrontendPort `
     -ErpBackendPort $ErpBackendPort `
     -AgentBackendPort $CaiGouBackendPort `
     -AgentFrontendPort $CaiGouFrontendPort `
+    -RedisHost $RedisHost `
+    -RedisPort $RedisPort `
     -ComposeProject $DevComposeProject `
     -ComposeFile $ComposeFile `
     -SkipCompose:($UseSharedDevInfra -or -not $StartDevInfra)

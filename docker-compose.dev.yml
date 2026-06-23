@@ -21,6 +21,8 @@ services:
 
   redis:
     image: ${ERP_DEV_REDIS_IMAGE:-redis:7}
+    profiles:
+      - shared-redis
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
     ports:
