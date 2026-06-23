@@ -7164,6 +7164,143 @@ button.ai-action-chip:hover {
   font-weight: 650;
 }
 
+.purchase-drawing-preview-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.purchase-drawing-preview-muted {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.purchase-drawing-preview-status {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 1px 7px;
+  background: var(--surface-muted);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.purchase-drawing-preview-status[data-status="has_drawing"] {
+  border-color: rgba(44, 135, 86, 0.24);
+  background: rgba(44, 135, 86, 0.1);
+  color: #1e7a4b;
+}
+
+.purchase-drawing-preview-status[data-status="no_drawing"] {
+  border-color: var(--line);
+  background: var(--surface-muted);
+  color: var(--muted);
+}
+
+.purchase-drawing-preview-source {
+  color: var(--muted);
+}
+
+.purchase-drawing-preview-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  border: 1px solid rgba(37, 99, 235, 0.22);
+  border-radius: 6px;
+  background: rgba(37, 99, 235, 0.08);
+  color: #2459c6;
+  padding: 2px 7px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.purchase-drawing-preview-button:hover {
+  border-color: rgba(37, 99, 235, 0.34);
+  background: rgba(37, 99, 235, 0.13);
+}
+
+.purchase-drawing-preview-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  display: grid;
+  place-items: center;
+  background: rgba(27, 35, 46, 0.38);
+  padding: 20px;
+}
+
+.purchase-drawing-preview-dialog {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  width: min(1080px, 100%);
+  height: min(780px, calc(100vh - 40px));
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-strong);
+  box-shadow: 0 24px 72px rgba(28, 37, 49, 0.24);
+}
+
+.purchase-drawing-preview-dialog-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  border-bottom: 1px solid var(--line);
+  padding: 16px 18px;
+}
+
+.purchase-drawing-preview-dialog-header span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.purchase-drawing-preview-dialog-header h2 {
+  margin: 4px 0 0;
+  color: var(--text);
+  font-size: 18px;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.purchase-drawing-preview-dialog-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+  padding: 10px 18px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.purchase-drawing-preview-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #fff;
+}
+
+.purchase-drawing-preview-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 260px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .workflow-detail-empty {
   padding: 10px;
   border: 1px solid var(--line);
@@ -9613,7 +9750,7 @@ button.ai-action-chip:hover {
 }
 
 .buyer-task-group-detail-table .workflow-detail-row {
-  grid-template-columns: 48px minmax(120px, 1.2fr) minmax(110px, 1fr) minmax(66px, 0.55fr) minmax(90px, 0.8fr);
+  grid-template-columns: 48px minmax(120px, 1.2fr) minmax(110px, 1fr) minmax(66px, 0.55fr) minmax(96px, 0.85fr) minmax(90px, 0.8fr);
 }
 
 .buyer-task-card-note {

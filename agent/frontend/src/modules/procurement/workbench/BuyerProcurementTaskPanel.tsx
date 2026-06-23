@@ -11,6 +11,7 @@ import {
   nextBuyerTaskExpandedGroupKeys,
   rawSplitGroupKeys,
 } from "./splitTaskDisplayModel";
+import { PurchaseDrawingPreviewButton } from "./PurchaseDrawingPreview";
 import { useBuyerSplitTaskPublishModel } from "./useBuyerSplitTaskPublishModel";
 import { buyerTaskDisplayLabel } from "./purchaseWorkbenchSourceModel";
 
@@ -132,6 +133,7 @@ export function BuyerProcurementTaskPanel({
                     <span>名称</span>
                     <span>规格</span>
                     <span>数量</span>
+                    <span>图纸</span>
                     <span>备注</span>
                   </div>
                   {groupDetails.map((detail, detailIndex) => {
@@ -142,6 +144,7 @@ export function BuyerProcurementTaskPanel({
                         <strong>{row.name}</strong>
                         <span>{row.specification}</span>
                         <span>{row.quantity}</span>
+                        <PurchaseDrawingPreviewButton source={detail} />
                         <span>{row.remark}</span>
                       </div>
                     );

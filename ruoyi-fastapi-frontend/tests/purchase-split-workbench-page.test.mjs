@@ -42,3 +42,7 @@ assert.match(pageSource, /\/purchase\/order/, "split workbench should allow view
 assert.match(pageSource, /labelProcurementCategory/, "split workbench should map procurement category codes to labels");
 assert.doesNotMatch(pageSource, /group\.categoryName \|\| group\.bizType/, "split workbench should not directly expose raw bizType codes");
 assert.match(pageSource, /formatNumber\(detail\.weight\)/, "split preview details should render detail weight");
+assert.match(pageSource, /PurchaseDrawingPreviewDialog/, "split workbench should use the shared drawing preview dialog");
+assert.match(pageSource, /drawingPreviewOpen/, "split workbench should control drawing preview dialog state");
+assert.match(pageSource, /openDrawingPreview\(row\)">预览<\/el-button>/, "split pending details should open drawings through a preview button");
+assert.match(pageSource, /openDrawingPreview\(detail\)">预览<\/el-button>/, "split group details should open drawings through a preview button");

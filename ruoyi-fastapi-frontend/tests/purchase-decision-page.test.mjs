@@ -49,6 +49,9 @@ assert.match(pageSource, /steelBaseAmount/, "purchase decision page should map s
 assert.match(pageSource, /steelLongFeePrice/, "purchase decision page should map steel long fee price");
 assert.match(pageSource, /steelLongFeeAmount/, "purchase decision page should map steel long fee amount");
 assert.match(pageSource, /steelLongFeeRuleId/, "purchase decision page should map steel long fee rule id");
+assert.match(pageSource, /PurchaseDrawingPreviewDialog/, "purchase decision page should use the shared drawing preview dialog");
+assert.match(pageSource, /drawingPreviewOpen/, "purchase decision page should control drawing preview dialog state");
+assert.match(pageSource, /openDrawingPreview\(item\)">预览<\/el-button>/, "purchase decision details should open drawings through a preview button");
 assert.match(pageSource, /supplierPriorityNo/, "candidate table should map supplier category priority");
 assert.match(pageSource, /pricePriorityNo/, "candidate table should map supplier price priority");
 assert.match(pageSource, /label="供应商优先"/, "candidate table should show supplier category priority");

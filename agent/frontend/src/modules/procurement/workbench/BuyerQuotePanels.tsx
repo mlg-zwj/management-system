@@ -8,6 +8,7 @@ import {
   buyerQuoteSummary,
   canSubmitBuyerQuote,
 } from "./buyerTaskModel";
+import { PurchaseDrawingPreviewButton } from "./PurchaseDrawingPreview";
 import { formatDateTime, formatNumber, plainText } from "./utils";
 
 export function BuyerQuoteNotificationPanel({
@@ -132,10 +133,14 @@ export function BuyerQuoteDetailDialog({
               {rows.length > 0 ? (
                 rows.map((row, index) => {
                   const detail = details[index] ?? {};
+                  const drawingSource = { ...detail, ...row };
                   return (
                     <tr key={`${plainText(row.detailIndex ?? row.materialName ?? index)}:${index}`}>
                       <td>{plainText(row.detailIndex ?? index + 1)}</td>
-                      <td>{plainText(row.materialName ?? detail.materialName ?? detail.partName)}</td>
+                      <td>
+                        <span>{plainText(row.materialName ?? detail.materialName ?? detail.partName)}</span>
+                        <PurchaseDrawingPreviewButton source={drawingSource} />
+                      </td>
                       <td>{plainText(row.specification ?? detail.specification)}</td>
                       <td>{plainText(row.quantity ?? detail.quantity)}</td>
                       <td>{hasLinePrices ? formatNumber(row.quotedPrice) : "-"}</td>

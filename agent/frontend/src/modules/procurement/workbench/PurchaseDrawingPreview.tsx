@@ -1,8 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { Eye, X } from "lucide-react";
-import { agentProxyPath } from "@/lib/apiTransport";
+import { useEffect, useMemo, useState } from "react";
+import { Eye, Loader2, X } from "lucide-react";
+import { agentProxyPath, authHeaders } from "@/lib/apiTransport";
 import { compactDisplayText, firstCompactText } from "./utils";
 
 type DrawingSource = Record<string, unknown> | null | undefined;
@@ -91,6 +91,55 @@ function DrawingPreviewDialog({
   previewUrl: string;
   onClose: () => void;
 }) {
+  const [objectUrl, setObjectUrl] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const shouldFetchPreview = shouldFetchDrawingPreview(previewUrl);
+  const frameUrl = shouldFetchPreview ? objectUrl : previewUrl;
+
+  useEffect(() => {
+    let active = true;
+    let nextObjectUrl = "";
+    setObjectUrl("");
+    setError("");
+    if (!previewUrl || !shouldFetchPreview) {
+      setLoading(false);
+      return () => undefined;
+    }
+    setLoading(true);
+    fetch(previewUrl, { headers: authHeaders() })
+      .then(async (response) => {
+        if (!response.ok) {
+          throw new Error(`图纸预览加载失败：HTTP ${response.status}`);
+        }
+        return response.blob();
+      })
+      .then((blob) => {
+        if (!active) {
+          return;
+        }
+        nextObjectUrl = URL.createObjectURL(blob);
+        setObjectUrl(nextObjectUrl);
+      })
+      .catch((previewError) => {
+        if (!active) {
+          return;
+        }
+        setError(previewError instanceof Error ? previewError.message : "图纸预览加载失败");
+      })
+      .finally(() => {
+        if (active) {
+          setLoading(false);
+        }
+      });
+    return () => {
+      active = false;
+      if (nextObjectUrl) {
+        URL.revokeObjectURL(nextObjectUrl);
+      }
+    };
+  }, [previewUrl, shouldFetchPreview]);
+
   return (
     <div className="purchase-drawing-preview-backdrop" role="presentation" onClick={onClose}>
       <div
@@ -116,8 +165,15 @@ function DrawingPreviewDialog({
           {info.source ? <span>{info.source}</span> : null}
           {info.fileName ? <span>{info.fileName}</span> : null}
         </div>
-        {previewUrl ? (
-          <iframe className="purchase-drawing-preview-frame" src={previewUrl} title="采购图纸预览" />
+        {loading ? (
+          <div className="purchase-drawing-preview-empty">
+            <Loader2 className="spin" size={18} />
+            <span>正在加载图纸预览...</span>
+          </div>
+        ) : error ? (
+          <div className="purchase-drawing-preview-empty">{error}</div>
+        ) : frameUrl ? (
+          <iframe className="purchase-drawing-preview-frame" src={frameUrl} title="采购图纸预览" />
         ) : (
           <div className="purchase-drawing-preview-empty">当前明细没有可预览的图纸地址。</div>
         )}
@@ -138,4 +194,8 @@ function resolveDrawingPreviewUrl(url: string) {
     return agentProxyPath(value);
   }
   return value;
+}
+
+function shouldFetchDrawingPreview(url: string) {
+  return url.startsWith("/api/procurement-agent/");
 }

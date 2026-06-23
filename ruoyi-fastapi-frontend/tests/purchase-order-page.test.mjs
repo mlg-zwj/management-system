@@ -38,6 +38,9 @@ assert.match(pageSource, /label="最新交期"/, "purchase order detail should s
 assert.match(pageSource, /label="交期风险"/, "purchase order detail should show delivery risk");
 assert.match(pageSource, /materialMark:\s*source\.materialMark\s*\?\?\s*source\.material_mark/, "purchase order detail rows should normalize material mark");
 assert.match(pageSource, /label="材质"\s+prop="materialMark"/, "purchase order detail dialog should render a material mark column");
+assert.match(pageSource, /PurchaseDrawingPreviewDialog/, "purchase order page should use the shared drawing preview dialog");
+assert.match(pageSource, /drawingPreviewOpen/, "purchase order page should control drawing preview dialog state");
+assert.match(pageSource, /openDrawingPreview\(scope\.row\)">预览<\/el-button>/, "purchase order detail rows should open drawings through a preview button");
 assert.doesNotMatch(pageSource, /<el-table-column label="合同号"[^>]*prop="contractNo"/, "purchase order list should not show contract no column");
 assert.doesNotMatch(pageSource, /<el-table-column label="项目号"[^>]*prop="projectNo"/, "purchase order list should not show project no column");
 assert.doesNotMatch(pageSource, /updatePurchaseOrder/, "purchase order page should not keep update API usage");
