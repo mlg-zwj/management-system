@@ -92,6 +92,8 @@ class PurchaseGroupSupplierCandidateServiceTestCase(unittest.IsolatedAsyncioTest
 
         self.assertEqual([item["partner_id"] for item in payloads], [920208, 920209])
         self.assertEqual(payloads[0]["source_type"], "category_config")
+        self.assertEqual(payloads[0]["ranking_reason"], "category_config")
+        self.assertEqual(payloads[0]["metadata"]["supplierPriorityNo"], 1)
         self.assertEqual(payloads[0]["metadata"]["detailIds"], [1044, 1045])
 
     async def test_build_payloads_resolves_category_config_user_id_to_bound_partner(self):

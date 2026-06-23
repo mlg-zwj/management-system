@@ -143,6 +143,31 @@ class PurchaseDecisionCandidateService:
             item['total_score'] = round(max(0, 1000 - site_priority * 100 - supplier_priority * 10 - price_priority), 4)
 
     @classmethod
+    def sort_hardware_candidate_priority(cls, payloads: list[dict]) -> list[dict]:
+        sorted_payloads = sorted(
+            payloads,
+            key=lambda item: (
+                item.get('price') is None,
+                float(item.get('price') or 0),
+                cls.candidate_priority_value(item.get('supplier_priority_no')),
+                cls.candidate_priority_value(item.get('site_priority_level'), 999),
+                cls.candidate_priority_value(item.get('rank_no')),
+                str(item.get('partner_name') or ''),
+            ),
+        )
+        price_priority_no = 1
+        for index, payload in enumerate(sorted_payloads, start=1):
+            payload['rank_no'] = index
+            if payload.get('price') is not None:
+                payload['price_priority_no'] = price_priority_no
+                price_priority_no += 1
+                payload['ranking_reason'] = payload.get('ranking_reason') or 'hardware_price'
+            else:
+                payload['price_priority_no'] = None
+        cls.apply_candidate_total_scores(sorted_payloads)
+        return sorted_payloads
+
+    @classmethod
     async def apply_supplier_category_config_priority(cls, db: AsyncSession, group, payloads: list[dict]) -> list[dict]:
         material_category = cls._clean_text(cls._get_group_value(group, 'biz_type', None))
         category_name = cls._clean_text(cls._get_group_value(group, 'category_name', None))
@@ -211,23 +236,27 @@ class PurchaseDecisionCandidateService:
             item['ranking_reason'] = item.get('ranking_reason') or 'supplier_category_config'
             filtered_payloads.append(item)
 
-        cls.apply_price_priority_numbers(filtered_payloads)
-        filtered_payloads = sorted(
-            filtered_payloads,
-            key=lambda item: (
-                int(item.get('site_priority_level') or 999999),
-                int(item.get('config_rank_order') or 999999),
-                item.get('price') is None,
-                float(item.get('price') or 0),
-                int(item.get('rank_no') or 999999),
-                -float(item.get('total_score') or 0),
-                str(item.get('partner_name') or ''),
-            ),
-        )
-        for index, payload in enumerate(filtered_payloads, start=1):
-            payload['rank_no'] = index
+        if PurchaseWorkbenchService._is_hardware_biz_type(material_category):
+            filtered_payloads = cls.sort_hardware_candidate_priority(filtered_payloads)
+        else:
+            cls.apply_price_priority_numbers(filtered_payloads)
+            filtered_payloads = sorted(
+                filtered_payloads,
+                key=lambda item: (
+                    int(item.get('site_priority_level') or 999999),
+                    int(item.get('config_rank_order') or 999999),
+                    item.get('price') is None,
+                    float(item.get('price') or 0),
+                    int(item.get('rank_no') or 999999),
+                    -float(item.get('total_score') or 0),
+                    str(item.get('partner_name') or ''),
+                ),
+            )
+            for index, payload in enumerate(filtered_payloads, start=1):
+                payload['rank_no'] = index
+            cls.apply_candidate_total_scores(filtered_payloads)
+        for payload in filtered_payloads:
             payload.pop('config_rank_order', None)
-        cls.apply_candidate_total_scores(filtered_payloads)
         return filtered_payloads
 
     @classmethod
@@ -457,6 +486,13 @@ class PurchaseDecisionCandidateService:
         )
         hardware_price_payloads = await service._build_hardware_price_candidate_payloads(db, group, details)
         if hardware_price_payloads:
+            hardware_price_payloads = await service._apply_receive_site_priority(db, group, hardware_price_payloads)
+            hardware_price_payloads = await service._apply_supplier_category_config_priority(
+                db,
+                group,
+                hardware_price_payloads,
+            )
+            hardware_price_payloads = cls.sort_hardware_candidate_priority(hardware_price_payloads)
             return [service._candidate_payload_to_object(item) for item in hardware_price_payloads]
 
         if candidates:

@@ -59,11 +59,26 @@ class PurchaseWorkbenchSplitDetailItemModel(BaseModel):
     totalAmount: float = Field(default=0, description='Total amount')
 
 
+class PurchaseWorkbenchCandidateSupplierModel(BaseModel):
+    supplierId: int | None = Field(default=None, description='Supplier id')
+    supplierName: str | None = Field(default=None, description='Supplier name')
+    rankNo: int | None = Field(default=None, description='Rank number')
+    sourceType: str | None = Field(default=None, description='Candidate source type')
+    matchRuleId: int | None = Field(default=None, description='Matched rule id')
+    matchReason: str | None = Field(default=None, description='Match reason')
+    supplierPriorityNo: int | None = Field(default=None, description='Supplier priority number')
+    rankingReason: str | None = Field(default=None, description='Ranking reason')
+
+
 class PurchaseWorkbenchSplitGroupModel(BaseModel):
     groupKey: str = Field(description='Existing group key')
     supplierId: int | None = Field(default=None, description='Supplier id')
     supplierName: str | None = Field(default=None, description='Supplier name')
     candidateSupplierSummary: str | None = Field(default=None, description='Candidate supplier summary')
+    candidateSuppliers: list[PurchaseWorkbenchCandidateSupplierModel] = Field(
+        default_factory=list,
+        description='System generated candidate suppliers',
+    )
     moldId: int | None = Field(default=None, description='Mold id')
     moldNo: str | None = Field(default=None, description='Mold no')
     bizType: str | None = Field(default=None, description='Business type')

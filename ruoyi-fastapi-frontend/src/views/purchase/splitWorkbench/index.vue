@@ -140,6 +140,7 @@
                   <div class="group-card__meta">模具：{{ group.moldNo || "-" }}</div>
                   <div class="group-card__meta">收货点：{{ group.receiveSiteName || "未选择" }}</div>
                   <div class="group-card__meta">数量：{{ group.totalQuantity }}</div>
+                  <div class="group-card__meta">候选供应商：{{ formatCandidateSupplierSummary(group) }}</div>
                 </button>
               </div>
             </div>
@@ -160,8 +161,29 @@
                   <div class="preview-card__row"><span>模具</span><strong>{{ activeGroup.moldNo || "-" }}</strong></div>
 <div class="preview-card__row"><span>收货方式</span><strong>{{ receiveModeDisplayLabel(activeGroup.receiveMode) }}</strong></div>
                   <div class="preview-card__row"><span>收货点</span><strong>{{ activeGroup.receiveSiteName || "-" }}</strong></div>
+                  <div class="preview-card__row"><span>候选供应商</span><strong>{{ formatCandidateSupplierSummary(activeGroup) }}</strong></div>
                   <div class="preview-card__row"><span>明细数</span><strong>{{ activeGroup.detailIds.length }}</strong></div>
                   <div class="preview-card__row"><span>总数量</span><strong>{{ activeGroup.totalQuantity }}</strong></div>
+                </div>
+
+                <div class="preview-list">
+                  <div class="preview-list__title">系统候选供应商</div>
+                  <div v-if="activeGroup.candidateSuppliers.length" class="candidate-list">
+                    <div
+                      v-for="supplier in activeGroup.candidateSuppliers"
+                      :key="candidateSupplierKey(supplier)"
+                      class="candidate-list__item"
+                    >
+                      <div class="candidate-list__name">{{ supplier.supplierName || "-" }}</div>
+                      <div class="candidate-list__meta">
+                        排序 {{ supplier.rankNo || "-" }}
+                        <span v-if="supplier.supplierPriorityNo"> / 供应商优先 {{ supplier.supplierPriorityNo }}</span>
+                        <span v-if="supplier.sourceType"> / {{ candidateSourceLabel(supplier.sourceType) }}</span>
+                      </div>
+                      <div v-if="supplier.matchReason" class="candidate-list__reason">{{ supplier.matchReason }}</div>
+                    </div>
+                  </div>
+                  <div v-else class="preview-list__empty">当前分组暂无系统候选供应商</div>
                 </div>
 
                 <div class="preview-list">
@@ -282,6 +304,7 @@ function normalizePendingDetail(item = {}) {
 function normalizeGroup(item = {}) {
   const moldId = item.moldId ?? item.mold_id;
   const receiveSiteId = item.receiveSiteId ?? item.receive_site_id;
+  const candidateSuppliers = item.candidateSuppliers ?? item.candidate_suppliers ?? [];
   return {
     groupKey: item.groupKey ?? item.group_key ?? "",
     moldId: moldId === undefined || moldId === null || moldId === "" ? null : Number(moldId),
@@ -302,9 +325,31 @@ function normalizeGroup(item = {}) {
     receiveSiteName: item.receiveSiteName ?? item.receive_site_name ?? "",
     receiveSiteType: item.receiveSiteType ?? item.receive_site_type ?? "",
     receiveAddressSnapshot: item.receiveAddressSnapshot ?? item.receive_address_snapshot ?? "",
+    candidateSupplierSummary: item.candidateSupplierSummary ?? item.candidate_supplier_summary ?? "",
+    candidateSuppliers: Array.isArray(candidateSuppliers)
+      ? candidateSuppliers.map(source => normalizeCandidateSupplier(source))
+      : [],
     detailCount: Number(item.detailCount ?? item.detail_count ?? 0),
     totalQuantity: Number(item.totalQuantity ?? item.total_quantity ?? 0),
     detailIds: (item.detailIds ?? item.detail_ids ?? []).map(value => Number(value)),
+  };
+}
+
+function normalizeCandidateSupplier(item = {}) {
+  const supplierId = item.supplierId ?? item.supplier_id ?? item.partnerId ?? item.partner_id;
+  const supplierPriorityNo = item.supplierPriorityNo ?? item.supplier_priority_no;
+  return {
+    supplierId: supplierId === undefined || supplierId === null || supplierId === "" ? null : Number(supplierId),
+    supplierName: item.supplierName ?? item.supplier_name ?? item.partnerName ?? item.partner_name ?? "",
+    rankNo: Number(item.rankNo ?? item.rank_no ?? item.priority ?? 0),
+    sourceType: item.sourceType ?? item.source_type ?? "",
+    matchRuleId: item.matchRuleId ?? item.match_rule_id ?? null,
+    matchReason: item.matchReason ?? item.match_reason ?? "",
+    supplierPriorityNo:
+      supplierPriorityNo === undefined || supplierPriorityNo === null || supplierPriorityNo === ""
+        ? null
+        : Number(supplierPriorityNo),
+    rankingReason: item.rankingReason ?? item.ranking_reason ?? "",
   };
 }
 
@@ -439,6 +484,31 @@ function normalizeReceiveSite(item = {}) {
 
 function formatGroupTypeLabel(group = {}) {
   return group.categoryName || labelProcurementCategory(group.bizType) || "未分类";
+}
+
+function formatCandidateSupplierSummary(group = {}) {
+  if (group.candidateSupplierSummary) {
+    return group.candidateSupplierSummary;
+  }
+  const names = (group.candidateSuppliers || [])
+    .map(item => item.supplierName)
+    .filter(Boolean)
+    .slice(0, 3);
+  return names.length ? names.join("、") : "-";
+}
+
+function candidateSourceLabel(sourceType) {
+  if (sourceType === "category_config") {
+    return "分类配置";
+  }
+  if (sourceType === "supplier_master") {
+    return "供应商主数据";
+  }
+  return sourceType || "-";
+}
+
+function candidateSupplierKey(supplier = {}) {
+  return `${supplier.supplierId || supplier.supplierName || "supplier"}-${supplier.rankNo || 0}`;
 }
 
 function findFirstGroupMissingReceiveSite(groups = []) {
@@ -879,6 +949,37 @@ onMounted(async () => {
   margin-top: 10px;
   padding-top: 10px;
   border-top: 1px solid #eef2f7;
+}
+
+.preview-list__empty {
+  color: #6b7280;
+  font-size: 13px;
+}
+
+.candidate-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.candidate-list__item {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #e3e8f1;
+  background: #f8fafc;
+}
+
+.candidate-list__name {
+  color: #111827;
+  font-weight: 600;
+}
+
+.candidate-list__meta,
+.candidate-list__reason {
+  margin-top: 4px;
+  color: #6b7280;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .preview-actions {

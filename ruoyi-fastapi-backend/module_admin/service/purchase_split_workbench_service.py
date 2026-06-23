@@ -7,6 +7,7 @@ from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.do.purchase_request_detail_do import PurchaseRequestDetail
 from module_admin.entity.do.purchase_request_do import PurchaseRequest
 from module_admin.entity.vo.purchase_workbench_vo import (
+    PurchaseWorkbenchCandidateSupplierModel,
     PurchaseWorkbenchSplitDetailItemModel,
     PurchaseWorkbenchSplitDetailModel,
     PurchaseWorkbenchSplitGroupModel,
@@ -363,6 +364,74 @@ class PurchaseSplitWorkbenchService:
         return candidates, summary
 
     @classmethod
+    def _candidate_supplier_payload_to_workbench_model(
+        cls, payload: dict, *, workbench_service=None
+    ) -> PurchaseWorkbenchCandidateSupplierModel:
+        service = cls._workbench_service(workbench_service)
+        metadata = payload.get('metadata') or payload.get('metadata_json') or {}
+        supplier_priority_no = None
+        if isinstance(metadata, dict):
+            supplier_priority_no = metadata.get('supplierPriorityNo') or metadata.get('supplier_priority_no')
+        supplier_id = payload.get('partner_id') or payload.get('supplier_id')
+        return PurchaseWorkbenchCandidateSupplierModel(
+            supplierId=service._optional_int(supplier_id),
+            supplierName=payload.get('partner_name') or payload.get('supplier_name'),
+            rankNo=service._optional_int(payload.get('rank_no') or payload.get('priority')),
+            sourceType=payload.get('source_type'),
+            matchRuleId=service._optional_int(payload.get('match_rule_id')),
+            matchReason=payload.get('match_reason'),
+            supplierPriorityNo=service._optional_int(supplier_priority_no),
+            rankingReason=payload.get('ranking_reason'),
+        )
+
+    @classmethod
+    async def _attach_workbench_group_candidate_suppliers(
+        cls, db: AsyncSession, groups: list[dict], *, operator_id: int | None = None, workbench_service=None
+    ) -> list[dict]:
+        service = cls._workbench_service(workbench_service)
+        if not groups or not hasattr(db, 'execute'):
+            return groups
+        from module_admin.service.purchase_group_supplier_candidate_service import PurchaseGroupSupplierCandidateService
+
+        decorated_groups: list[dict] = []
+        for group in groups:
+            if group.get('candidate_suppliers'):
+                decorated_groups.append(group)
+                continue
+            group_for_builder = {**group, 'id': 0}
+            try:
+                payloads = await PurchaseGroupSupplierCandidateService.build_payloads(
+                    db,
+                    group=group_for_builder,
+                    details=group.get('details', []),
+                    operator_id=operator_id,
+                )
+            except (AttributeError, TypeError, ValueError):
+                payloads = []
+            candidate_suppliers = [
+                service._candidate_supplier_payload_to_workbench_model(payload)
+                for payload in payloads
+            ]
+            if not candidate_suppliers:
+                candidate_suppliers = [
+                    service._candidate_supplier_payload_to_workbench_model(payload)
+                    for payload in group.get('candidate_suppliers', [])
+                ]
+            decorated_groups.append(
+                {
+                    **group,
+                    'candidate_suppliers': candidate_suppliers,
+                    'candidate_supplier_summary': '、'.join(
+                        item.supplierName
+                        for item in candidate_suppliers[:3]
+                        if item.supplierName
+                    )
+                    or None,
+                }
+            )
+        return decorated_groups
+
+    @classmethod
     async def _decorate_rule_match_snapshots(
         cls, db: AsyncSession, rows: list[dict], *, workbench_service=None
     ) -> list[dict]:
@@ -403,6 +472,9 @@ class PurchaseSplitWorkbenchService:
                     or material_category
                     or 'matched'
                 )
+                candidate_suppliers, candidate_supplier_summary = service._build_rule_candidate_supplier_snapshot(
+                    matched_rules
+                )
                 match_keyword = '、'.join(matched_keywords) if matched_keywords else None
                 match_reason = f'命中规则#{int(matched_rule.id)}'
                 if match_keyword:
@@ -417,8 +489,8 @@ class PurchaseSplitWorkbenchService:
                             int(rule.id) for rule in matched_rules if getattr(rule, 'id', None) is not None
                         ],
                         'match_reason': match_reason,
-                        'candidate_suppliers': [],
-                        'candidate_supplier_summary': None,
+                        'candidate_suppliers': candidate_suppliers,
+                        'candidate_supplier_summary': candidate_supplier_summary,
                     }
                 )
             else:
@@ -452,7 +524,11 @@ class PurchaseSplitWorkbenchService:
             groupKey=group.get('group_key') or group_key,
             supplierId=None,
             supplierName=None,
-            candidateSupplierSummary=None,
+            candidateSupplierSummary=group.get('candidate_supplier_summary'),
+            candidateSuppliers=[
+                service._candidate_supplier_payload_to_workbench_model(item)
+                for item in group.get('candidate_suppliers', [])
+            ],
             moldId=service._optional_int(group.get('mold_id')),
             moldNo=group.get('mold_no'),
             bizType=group.get('biz_type'),
@@ -604,6 +680,7 @@ class PurchaseSplitWorkbenchService:
             raise ValueError('当前申请没有可拆单明细')
         candidates = service._build_split_candidates_from_workbench_rows(ready_rows)
         groups = service._build_workbench_split_groups(candidates)
+        groups = await service._attach_workbench_group_candidate_suppliers(db, groups)
         return PurchaseWorkbenchSplitDetailModel(
             requestId=int(request_id),
             requestNo=ready_rows[0].get('request_no'),

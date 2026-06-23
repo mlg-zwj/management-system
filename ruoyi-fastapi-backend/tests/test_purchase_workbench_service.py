@@ -721,6 +721,28 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(detail.unitPrice)
         self.assertEqual(detail.totalAmount, 0)
 
+    def test_candidate_supplier_payload_to_workbench_model_exposes_source_fields(self):
+        candidate = PurchaseWorkbenchService._candidate_supplier_payload_to_workbench_model(
+            {
+                'partner_id': 88,
+                'partner_name': 'Supplier A',
+                'rank_no': 1,
+                'source_type': 'category_config',
+                'match_rule_id': 3101,
+                'match_reason': 'category_config',
+                'ranking_reason': 'category_config',
+                'metadata': {'supplierPriorityNo': 2},
+            }
+        )
+
+        self.assertEqual(candidate.supplierId, 88)
+        self.assertEqual(candidate.supplierName, 'Supplier A')
+        self.assertEqual(candidate.rankNo, 1)
+        self.assertEqual(candidate.sourceType, 'category_config')
+        self.assertEqual(candidate.matchRuleId, 3101)
+        self.assertEqual(candidate.supplierPriorityNo, 2)
+        self.assertEqual(candidate.rankingReason, 'category_config')
+
     def test_build_workbench_group_model_includes_receive_site_fields(self):
         group = PurchaseWorkbenchService._build_workbench_group_model(
             {
@@ -781,8 +803,8 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(candidates[0]['receive_site_name'], 'KS outsource')
         self.assertIsNone(candidates[0]['supplier_id'])
         self.assertIsNone(candidates[0]['supplier_name'])
-        self.assertEqual(candidates[0]['candidate_suppliers'], [])
-        self.assertIsNone(candidates[0]['candidate_supplier_summary'])
+        self.assertEqual(candidates[0]['candidate_suppliers'], [{'supplier_id': 11, 'supplier_name': 'Supplier A'}])
+        self.assertEqual(candidates[0]['candidate_supplier_summary'], 'Supplier A')
         self.assertIsNone(candidates[0]['unit_price'])
         self.assertEqual(candidates[0]['total_price'], 0)
         self.assertEqual(candidates[0]['split_status'], 'grouped')
@@ -1271,7 +1293,7 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0].requestId, 300)
         self.assertEqual(rows[0].pendingDetailCount, 1)
-        self.assertIsNone(rows[0].supplierSummary)
+        self.assertEqual(rows[0].supplierSummary, 'Rule Supplier')
 
     async def test_list_split_workbench_rows_accepts_approved_details_without_supplier_or_mold_id(self):
         db = SimpleNamespace()
@@ -1354,7 +1376,9 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result.groups), 1)
         self.assertIsNone(result.groups[0].supplierId)
         self.assertIsNone(result.groups[0].supplierName)
-        self.assertIsNone(result.groups[0].candidateSupplierSummary)
+        self.assertEqual(result.groups[0].candidateSupplierSummary, 'Supplier A')
+        self.assertEqual(result.groups[0].candidateSuppliers[0].supplierId, 88)
+        self.assertEqual(result.groups[0].candidateSuppliers[0].matchRuleId, 3101)
         self.assertEqual(result.groups[0].totalAmount, 0)
         self.assertIsNone(result.pendingDetails[0].candidateSupplierSummary)
         self.assertIsNone(result.pendingDetails[0].unitPrice)
@@ -1403,7 +1427,7 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
             result = await PurchaseWorkbenchService.get_split_workbench_detail_services(db, 470)
 
         self.assertEqual(result.groups[0].categoryName, '零件')
-        self.assertIsNone(result.groups[0].candidateSupplierSummary)
+        self.assertEqual(result.groups[0].candidateSupplierSummary, 'Fallback Supplier')
 
     async def test_get_split_workbench_detail_does_not_enrich_pricing_or_supplier_candidates(self):
         db = SimpleNamespace(execute=AsyncMock())
@@ -1456,7 +1480,7 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         enrich_pricing.assert_not_awaited()
         self.assertEqual(result.groups[0].categoryName, 'Frame')
-        self.assertIsNone(result.groups[0].candidateSupplierSummary)
+        self.assertEqual(result.groups[0].candidateSupplierSummary, 'Mold Supplier')
         self.assertEqual(result.groups[0].totalAmount, 0)
         self.assertIsNone(result.pendingDetails[0].candidateSupplierSummary)
         self.assertIsNone(result.pendingDetails[0].unitPrice)
@@ -1516,7 +1540,7 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
             result = await PurchaseWorkbenchService.get_split_workbench_detail_services(db, 480)
 
         self.assertEqual(result.groups[0].categoryName, '模架')
-        self.assertIsNone(result.groups[0].candidateSupplierSummary)
+        self.assertEqual(result.groups[0].candidateSupplierSummary, 'Mold Supplier')
 
     async def test_get_split_workbench_detail_groups_rows_by_request(self):
         db = SimpleNamespace()
@@ -2514,7 +2538,7 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(persisted_group['split_status'], 'grouped')
         self.assertFalse(persisted_group['abnormal_flag'])
         self.assertIsNone(persisted_group['abnormal_reason'])
-        self.assertIsNone(persisted_group['candidate_supplier_summary'])
+        self.assertEqual(persisted_group['candidate_supplier_summary'], 'Supplier A')
 
     async def test_enrich_rows_with_split_pricing_applies_hardware_price_snapshot(self):
         db = SimpleNamespace(execute=AsyncMock())

@@ -3,7 +3,6 @@ from datetime import datetime
 from sqlalchemy import delete, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from config.database import async_engine
 from module_admin.entity.do.production_exception_do import ProductionException
 from module_admin.entity.vo.production_exception_vo import ProductionExceptionListQueryModel, ProductionExceptionModel
 
@@ -19,6 +18,8 @@ class ProductionExceptionDao:
     async def ensure_schema(cls, db: AsyncSession) -> None:
         if cls._schema_ready and cls._schema_ready_version >= cls._required_schema_version:
             return
+        from config.database import async_engine
+
         statements = [
             "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS work_order_id BIGINT",
             "ALTER TABLE production_exception ADD COLUMN IF NOT EXISTS project_no VARCHAR(50)",

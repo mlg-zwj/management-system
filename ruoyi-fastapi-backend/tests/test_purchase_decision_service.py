@@ -1265,6 +1265,106 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result[0].rank_no, 1)
         self.assertEqual(result[0].status, 'selected')
 
+    async def test_hardware_price_candidates_sort_by_price_supplier_then_receive_priority(self):
+        db = SimpleNamespace(execute=AsyncMock())
+        group = SimpleNamespace(
+            id=6,
+            request_id=24,
+            group_uid='PG-6',
+            biz_type='hardware_standard',
+            category_name='五金',
+            pricing_mode='detail_sum',
+            supplier_id=None,
+            receive_site_id=88,
+            group_status='pending_supplier_confirm',
+        )
+        details = [
+            SimpleNamespace(
+                request_detail_id=302,
+                material_no='SGPH 25-140',
+                material_name='内导柱',
+                specification='SGPH 25-140/-',
+                group_quantity=1,
+            )
+        ]
+        hardware_prices = [
+            SimpleNamespace(
+                material_no='SGPH 25-140',
+                material_name='内导柱',
+                specification='SGPH 25-140/-',
+                brand=None,
+                unit_price=10,
+                supplier_id=1,
+                supplier_name='收货优先供应商',
+            ),
+            SimpleNamespace(
+                material_no='SGPH 25-140',
+                material_name='内导柱',
+                specification='SGPH 25-140/-',
+                brand=None,
+                unit_price=8,
+                supplier_id=2,
+                supplier_name='供应商优先供应商',
+            ),
+            SimpleNamespace(
+                material_no='SGPH 25-140',
+                material_name='内导柱',
+                specification='SGPH 25-140/-',
+                brand=None,
+                unit_price=8,
+                supplier_id=3,
+                supplier_name='同价收货优先供应商',
+            ),
+        ]
+        site_priorities = [
+            SimpleNamespace(supplier_id=1, receive_site_id=88, priority_level=1, priority_type='preferred'),
+            SimpleNamespace(supplier_id=2, receive_site_id=88, priority_level=2, priority_type='backup'),
+            SimpleNamespace(supplier_id=3, receive_site_id=88, priority_level=1, priority_type='preferred'),
+        ]
+        category_configs = [
+            SimpleNamespace(supplier_id=2, enabled=1, priority_no=1),
+            SimpleNamespace(supplier_id=3, enabled=1, priority_no=2),
+            SimpleNamespace(supplier_id=1, enabled=1, priority_no=3),
+        ]
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSupplierCandidateDao.list_group_candidates_by_split_group_id',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseWorkbenchService._load_active_hardware_price_rows',
+                AsyncMock(return_value=hardware_prices),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestDetailDao.get_purchase_request_detail_by_ids',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.SupplierReceiveSitePriorityDao.list_by_receive_site_and_suppliers',
+                AsyncMock(return_value=site_priorities),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.ReceiveSiteDao.get_by_id',
+                AsyncMock(return_value=SimpleNamespace(id=88)),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PartnerDao.list_partners_by_ids',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.SupplierSplitCategoryConfigDao.list_by_category',
+                AsyncMock(return_value=category_configs),
+            ),
+        ):
+            result = await PurchaseDecisionService._get_or_rebuild_group_candidates(db, 6, group, details)
+
+        self.assertEqual([item.partner_id for item in result], [2, 3, 1])
+        self.assertEqual([item.rank_no for item in result], [1, 2, 3])
+        self.assertEqual([item.price_priority_no for item in result], [1, 2, 3])
+        self.assertEqual([item.supplier_priority_no for item in result], [1, 2, 3])
+        self.assertEqual([item.site_priority_level for item in result], [2, 1, 1])
+
     async def test_get_group_detail_exposes_biz_type_for_steel_pricing_defaults(self):
         db = SimpleNamespace()
         group = SimpleNamespace(
@@ -1629,6 +1729,10 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             patch(
                 'module_admin.service.purchase_decision_service.PurchaseWorkbenchService._load_active_hardware_price_rows',
                 AsyncMock(return_value=[selected_supplier_price]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.SupplierSplitCategoryConfigDao.list_by_category',
+                AsyncMock(return_value=[]),
             ),
         ):
             result = await PurchaseDecisionService.get_group_detail_services(db, 60, preview_supplier_id=920214)

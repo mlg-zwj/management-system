@@ -162,6 +162,7 @@ class PurchaseGroupSupplierCandidateService:
             "source_type": source_type,
             "match_rule_id": None,
             "match_reason": source_type,
+            "ranking_reason": source_type,
             "metadata": {"detailIds": detail_ids},
             "created_by": operator_id,
             "updated_by": operator_id,
@@ -215,6 +216,9 @@ class PurchaseGroupSupplierCandidateService:
                         operator_id=operator_id,
                     )
                 )
+                supplier_priority_no = getattr(config, "priority_no", None)
+                if supplier_priority_no is not None:
+                    payloads[-1]["metadata"]["supplierPriorityNo"] = supplier_priority_no
             if payloads:
                 return payloads
 

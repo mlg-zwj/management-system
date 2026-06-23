@@ -9,8 +9,12 @@ const pageSource = readFileSync(
   "utf8",
 );
 
-assert.doesNotMatch(pageSource, /candidateSupplierSummary/, "split workbench should not render decision-stage supplier summary");
-assert.doesNotMatch(pageSource, /supplierSummary/, "split workbench should not render decision-stage supplier summary aliases");
+assert.match(pageSource, /candidateSupplierSummary/, "split workbench should render ERP-generated candidate supplier summary");
+assert.match(pageSource, /candidateSuppliers/, "split workbench should render ERP-generated candidate supplier list");
+assert.match(pageSource, /系统候选供应商/, "split workbench should label candidate suppliers as system generated");
+assert.doesNotMatch(pageSource, /manualSupplier|supplierSelector|supplierOptions/, "split workbench should not expose manual supplier selection");
+assert.doesNotMatch(pageSource, /supplierSummary/, "split workbench should not render legacy decision-stage supplier summary aliases");
+assert.doesNotMatch(pageSource, /candidateSuppliers:\s*group\.candidateSuppliers/, "split confirmation payload should not submit candidate suppliers");
 assert.doesNotMatch(pageSource, /unitPrice/, "split preview details should not normalize decision-stage unit price");
 assert.doesNotMatch(pageSource, /formatMoney\(detail\.unitPrice\)/, "split preview details should not render decision-stage unit price");
 

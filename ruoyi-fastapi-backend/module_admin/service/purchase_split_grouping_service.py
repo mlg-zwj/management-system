@@ -182,8 +182,8 @@ class PurchaseSplitGroupingService:
                     'action_type': action_type,
                     'action_label': service._action_label(action_type),
                     'match_rule_ids': row.get('match_rule_ids') or [],
-                    'candidate_suppliers': [],
-                    'candidate_supplier_summary': None,
+                    'candidate_suppliers': row.get('candidate_suppliers') or [],
+                    'candidate_supplier_summary': row.get('candidate_supplier_summary'),
                     'split_status': split_status,
                     'abnormal_flag': abnormal_flag,
                     'abnormal_reason': abnormal_reason,
@@ -293,6 +293,14 @@ class PurchaseSplitGroupingService:
                 group['request_expected_dates'].add(request_expected_date)
             if item.get('match_rule_id') is not None and item.get('match_rule_id') not in group['match_rule_ids']:
                 group['match_rule_ids'].append(item.get('match_rule_id'))
+            for supplier in item.get('candidate_suppliers') or []:
+                supplier_id = supplier.get('supplier_id') or supplier.get('partner_id')
+                supplier_name = supplier.get('supplier_name') or supplier.get('partner_name')
+                supplier_key = supplier_id if supplier_id is not None else supplier_name
+                if supplier_key in group['candidate_supplier_names']:
+                    continue
+                group['candidate_supplier_names'].add(supplier_key)
+                group['candidate_suppliers'].append(supplier)
             if item.get('split_status') == 'pending_pricing_confirm':
                 group['split_status'] = 'pending_pricing_confirm'
             elif group.get('split_status') != 'pending_pricing_confirm' and item.get('split_status') == 'pending_supplier_decision':
@@ -316,7 +324,11 @@ class PurchaseSplitGroupingService:
             group['request_expected_dates'] = sorted(group['request_expected_dates'])
             group['match_rule_ids'] = sorted(int(item) for item in group['match_rule_ids'] if item is not None)
             group['candidate_supplier_names'] = []
-            group['candidate_supplier_summary'] = None
+            group['candidate_supplier_summary'] = ', '.join(
+                supplier.get('supplier_name') or supplier.get('partner_name')
+                for supplier in group.get('candidate_suppliers', [])[:3]
+                if supplier.get('supplier_name') or supplier.get('partner_name')
+            ) or None
             group['total_quantity'] = round(group['total_quantity'], 3)
             group_total_amount = round(group['total_amount'], 2)
             if group.get('price_status') == 'priced' and service._is_hardware_biz_type(group.get('biz_type')):

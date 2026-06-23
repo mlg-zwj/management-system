@@ -22,6 +22,7 @@ from module_admin.entity.vo.purchase_decision_vo import (
     PurchaseDecisionSplitSubmitResultModel,
 )
 from module_admin.entity.vo.purchase_workbench_vo import (
+    PurchaseWorkbenchCandidateSupplierModel,
     PurchaseWorkbenchGroupAssignmentModel,
     PurchaseWorkbenchHistoryItemModel,
     PurchaseWorkbenchNodeHistoryModel,
@@ -339,6 +340,24 @@ class PurchaseWorkbenchService:
     @classmethod
     def _build_rule_candidate_supplier_snapshot(cls, rules: list) -> tuple[list[dict], str | None]:
         return PurchaseSplitWorkbenchService._build_rule_candidate_supplier_snapshot(rules, workbench_service=cls)
+
+    @classmethod
+    def _candidate_supplier_payload_to_workbench_model(cls, payload: dict) -> PurchaseWorkbenchCandidateSupplierModel:
+        return PurchaseSplitWorkbenchService._candidate_supplier_payload_to_workbench_model(
+            payload,
+            workbench_service=cls,
+        )
+
+    @classmethod
+    async def _attach_workbench_group_candidate_suppliers(
+        cls, db: AsyncSession, groups: list[dict], *, operator_id: int | None = None
+    ) -> list[dict]:
+        return await PurchaseSplitWorkbenchService._attach_workbench_group_candidate_suppliers(
+            db,
+            groups,
+            operator_id=operator_id,
+            workbench_service=cls,
+        )
 
     @classmethod
     async def _decorate_rule_match_snapshots(cls, db: AsyncSession, rows: list[dict]) -> list[dict]:
