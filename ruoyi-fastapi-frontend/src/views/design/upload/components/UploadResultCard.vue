@@ -15,7 +15,7 @@
         <el-input v-model="localCard.moldCode" placeholder="请输入模具号" />
       </el-form-item>
       <el-form-item label="业务类型">
-        <el-select v-model="localCard.designOrderType">
+        <el-select v-model="localCard.designOrderType" @change="handleDesignOrderTypeChange">
           <el-option v-for="item in designOrderTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
         </el-select>
       </el-form-item>
@@ -100,16 +100,6 @@ watch(
   { deep: true },
 );
 
-watch(
-  () => localCard.value.designOrderType,
-  (value) => {
-    if (!["new_model", "repair_other"].includes(value)) {
-      localCard.value.designOrderType = "repair_other";
-    }
-    localCard.value.designOrderSubType = "";
-  },
-);
-
 const designOrderTypeOptions = [
   { label: "新模", value: "new_model" },
   { label: "修模及其他", value: "repair_other" },
@@ -119,6 +109,50 @@ const urgencyLevelOptions = [
   { label: "普通", value: "normal" },
   { label: "加急", value: "urgent" },
 ];
+
+function handleDesignOrderTypeChange(value) {
+  if (!["new_model", "repair_other"].includes(value)) {
+    localCard.value.designOrderType = "repair_other";
+  }
+  localCard.value.designOrderSubType = "";
+  localCard.value.expectedDate = buildDefaultExpectedDate(localCard.value);
+}
+
+function buildDefaultExpectedDate(card) {
+  const days = calculateDefaultExpectedDays(card);
+  if (days === null) return "";
+  return dateAfterDays(days);
+}
+
+function calculateDefaultExpectedDays(card) {
+  const sheetType = card.sheetType;
+  const isNewModel = card.designOrderType === "new_model";
+  const lineCount = getPreviewLineCount(card);
+
+  if (sheetType === "hardware") {
+    return isNewModel ? 15 : 5;
+  }
+
+  if (sheetType === "steel") {
+    if (isNewModel) return lineCount >= 10 ? 3 : 2;
+    return lineCount >= 10 ? 3 : 1;
+  }
+
+  return null;
+}
+
+function getPreviewLineCount(card) {
+  return Array.isArray(card.previewRows) ? card.previewRows.length : 0;
+}
+
+function dateAfterDays(days) {
+  const date = new Date();
+  date.setDate(date.getDate() + Number(days));
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
 
 const typeLabel = computed(() => {
   const labelMap = { steel: "钢料清单", hardware: "五金清单" };

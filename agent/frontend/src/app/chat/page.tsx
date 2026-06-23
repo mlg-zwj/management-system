@@ -319,14 +319,6 @@ export default function ChatPage() {
       erpContext?.displayRole !== "supplier") ||
       user?.role === "buyer" ||
       user?.role === "admin");
-  const displayRole = isErpEmbedded
-    ? erpContext?.displayRole === "supplier"
-      ? "supplier"
-      : "erp-buyer"
-    : user?.role;
-  const displayRoleLabel = isErpEmbedded
-    ? erpRoleEntryLabel(erpContext, effectiveEntryRoleResident)
-    : roleLabel(user?.role);
   const isAdminActor = user?.role === "admin" || erpContext?.displayRole === "admin";
   const roleResidents = useMemo(
     () => {
@@ -872,6 +864,7 @@ export default function ChatPage() {
                   roleKey={activeRoleResident?.key ?? requestedRoleKey}
                   roleLabel={(activeRoleResident?.label ?? requestedRoleLabel) || null}
                   surface="new-chat"
+                  onPreparedMessage={setTitle}
                 />
                 <textarea
                   ref={composerTextareaRef}

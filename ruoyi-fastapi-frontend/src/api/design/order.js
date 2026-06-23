@@ -22,6 +22,13 @@ export function approveDesignOrder(requestId) {
   });
 }
 
+export function resubmitDesignOrder(requestId) {
+  return request({
+    url: `/design/order/${requestId}/resubmit`,
+    method: "post",
+  });
+}
+
 export function deleteDesignOrder(requestId) {
   return request({
     url: `/design/order/${requestId}`,

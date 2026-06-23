@@ -10,7 +10,12 @@ from datetime import datetime, timezone
 from typing import Any
 
 from backend.app.core.tracing import new_trace_id
-from backend.app.modules.procurement.adapters import approval_payloads, approval_submission_state
+from backend.app.modules.procurement.adapters import (
+    approval_payloads,
+    approval_submission_state,
+    design_task_projection,
+)
+from backend.app.platform.tasks.service import AgentTaskService
 from backend.app.services.session_state import SessionSnapshot
 
 DESIGN_MANAGER_APPROVAL_PROFILE = "design_manager_approval"
@@ -46,6 +51,7 @@ class ApprovalConversationDependencies:
     project_purchase_approval_to_buyer_task: Callable[..., Awaitable[dict[str, Any]]]
     buyer_projection_summary: Callable[[dict[str, Any] | None], dict[str, Any] | None]
     int_or_none: Callable[[Any], int | None]
+    agent_tasks: AgentTaskService | None = None
 
 
 async def bootstrap_approval_flow(
@@ -315,6 +321,9 @@ async def submit_approval_action(
             success=success,
             trace_id=trace_id,
         )
+        await _close_design_rework_task(deps=deps, success=success)
+    if profile == DESIGN_MANAGER_APPROVAL_PROFILE and action == "reject":
+        await _upsert_design_rework_task(deps=deps, success=success)
     if profile == PURCHASE_MANAGER_APPROVAL_PROFILE and action == "approve":
         split_detail = await deps.load_purchase_split_detail(
             base_url=settings.procurement_base_url.strip(),
@@ -406,3 +415,35 @@ async def _notify_design_user_design_approval(
         )
     except Exception:  # noqa: BLE001 - 通知失败不应影响审批主流程。
         logger.exception("procurement_design_user_approval_notification_failed")
+
+
+async def _upsert_design_rework_task(
+    *,
+    deps: ApprovalConversationDependencies,
+    success: dict[str, Any],
+) -> None:
+    if deps.agent_tasks is None:
+        return
+    task = design_task_projection.design_approval_rework_task(success)
+    if task is None:
+        return
+    try:
+        await deps.agent_tasks.upsert_task_by_source(task, event_type="design_approval.rework.projected")
+    except Exception:  # noqa: BLE001 - 返工待办投影失败不影响审批主流程。
+        logger.exception("procurement_design_approval_rework_task_projection_failed")
+
+
+async def _close_design_rework_task(
+    *,
+    deps: ApprovalConversationDependencies,
+    success: dict[str, Any],
+) -> None:
+    if deps.agent_tasks is None:
+        return
+    task = design_task_projection.design_approval_rework_resolved_task(success)
+    if task is None:
+        return
+    try:
+        await deps.agent_tasks.upsert_task_by_source(task, event_type="design_approval.rework.resolved")
+    except Exception:  # noqa: BLE001 - 返工待办关闭失败不影响审批主流程。
+        logger.exception("procurement_design_approval_rework_task_close_failed")

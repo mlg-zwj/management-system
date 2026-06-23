@@ -36,11 +36,11 @@ from backend.app.modules.procurement.handlers import (
     design_import,
     trace_projection,
 )
+from backend.app.modules.procurement.dependencies import _get_agent_task_service
 from backend.app.modules.procurement.tracing.service import default_procurement_trace_service
 
 PROCUREMENT_FILE_EXTENSIONS = procurement_query_intent.PROCUREMENT_FILE_EXTENSIONS
 procurement_token = procurement_query_intent.procurement_token
-
 
 def workflow_runtime_dependencies(
     *,
@@ -90,7 +90,6 @@ def workflow_runtime_dependencies(
         list_dicts=procurement_conversation_workflow.list_dicts,
     )
 
-
 def conversation_query_dependencies(
     *,
     session_state: Any,
@@ -129,7 +128,6 @@ def conversation_query_dependencies(
         ),
         procurement_trace_query_message=procurement_trace_query.procurement_trace_query_message,
     )
-
 
 def conversation_action_dependencies(
     *,
@@ -221,6 +219,7 @@ def approval_conversation_dependencies(
         project_purchase_approval_to_buyer_task=project_purchase_approval_to_buyer_task,
         buyer_projection_summary=approval_payloads.buyer_projection_summary,
         int_or_none=approval_payloads.int_or_none,
+        agent_tasks=_get_agent_task_service(),
     )
 
 
@@ -236,6 +235,7 @@ def design_import_dependencies(
         publish=publish,
         procurement_token=procurement_query_intent.procurement_token,
         procurement_failure_message=procurement_query_intent.procurement_failure_message,
+        agent_tasks=_get_agent_task_service(),
     )
 
 

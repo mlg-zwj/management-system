@@ -39,6 +39,8 @@ router = APIRouter(prefix="/api/procurement", tags=["procurement-supplier-orders
 
 class SupplierReplyBody(BaseModel):
     accepted: bool
+    promisedDeliveryDate: str | None = None
+    deliveryDate: str | None = None
     finalConfirmedPrice: float | None = None
     linePrices: list[dict[str, Any]] = Field(default_factory=list)
     remark: str | None = None
@@ -107,6 +109,11 @@ class SupplierTimeoutBody(BaseModel):
     timeoutMinutes: int = Field(default=30, ge=1, le=1440)
 
 
+class SupplierMoldQueryBody(BaseModel):
+    moldNo: str = Field(min_length=1)
+    pageSize: int = Field(default=50, ge=1, le=200)
+
+
 @router.get("/supplier-orders")
 async def list_supplier_orders(
     supplier_orders: Annotated[SupplierOrderQuery, Depends(get_supplier_order_query)],
@@ -172,6 +179,22 @@ async def mark_supplier_order_timeouts(
         event_store=event_store,
         current_user=current_user,
     )
+
+
+@router.get("/supplier-query/by-mold")
+async def query_supplier_orders_by_mold(
+    query: Annotated[SupplierMoldQueryBody, Depends()],
+    erp_user: Annotated[ErpUserContext | None, Depends(get_current_erp_user_optional)],
+) -> dict[str, Any]:
+    api_context.require_erp_supplier(erp_user, "当前 ERP 角色不能查询供应商订单。")
+    try:
+        return await supplier_order_api_workflow.query_supplier_mold(
+            mold_no=query.moldNo,
+            page_size=query.pageSize,
+            erp_user=erp_user,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/supplier-orders/{order_supplier_id}/reply")

@@ -35,6 +35,16 @@ class PurchaseSupplierDeliveryDao:
         return result.scalars().first()
 
     @classmethod
+    async def get_by_qr_token(cls, db: AsyncSession, qr_token: str) -> PurchaseSupplierDelivery | None:
+        result = await db.execute(
+            select(PurchaseSupplierDelivery).where(
+                PurchaseSupplierDelivery.qr_token == qr_token,
+                PurchaseSupplierDelivery.is_deleted == 0,
+            )
+        )
+        return result.scalars().first()
+
+    @classmethod
     async def get_list(
         cls, db: AsyncSession, query_object: PurchaseSupplierDeliveryPageQueryModel, is_page: bool = False
     ) -> PageModel | list[dict[str, Any]]:

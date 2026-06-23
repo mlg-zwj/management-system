@@ -15,6 +15,7 @@ import {
   detailsFrom,
   existingLinePrices,
   numberOrNull,
+  orderDeliveryDate,
   orderStatusTone,
   text,
 } from "./supplierOrderSessionModel";
@@ -41,6 +42,7 @@ export function SupplierOrderSessionPanel({
   const [order, setOrder] = useState(assignment);
   const [linePrices, setLinePrices] = useState<string[]>([]);
   const [finalPrice, setFinalPrice] = useState("");
+  const [promisedDeliveryDate, setPromisedDeliveryDate] = useState("");
   const [remark, setRemark] = useState("");
   const [notice, setNotice] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -93,6 +95,9 @@ export function SupplierOrderSessionPanel({
         ? ""
         : String(assignment.reply.finalConfirmedPrice),
     );
+    setPromisedDeliveryDate(
+      dateInputValue(assignment.reply?.promisedDeliveryDate ?? assignment.reply?.deliveryDate ?? orderDeliveryDate(assignment)),
+    );
     setRemark(text(assignment.reply?.remark, ""));
     setNotice("");
     setShipmentOptions([]);
@@ -102,6 +107,18 @@ export function SupplierOrderSessionPanel({
     setShipmentExpectedArrival("");
     setShipmentRemark("");
   }, [assignment]);
+
+  function dateInputValue(value: unknown) {
+    const raw = text(value, "");
+    if (!raw) {
+      return "";
+    }
+    const parsed = new Date(raw);
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed.toISOString().slice(0, 10);
+    }
+    return raw.slice(0, 10);
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -184,11 +201,21 @@ export function SupplierOrderSessionPanel({
       setNotice("该订单未带价格，请填写最终报价。");
       return;
     }
+    if (accepted && !promisedDeliveryDate.trim()) {
+      setNotice(requiresPrice ? "请填写可交期。" : "请填写供应商承诺交期。");
+      return;
+    }
+    if (!accepted && !remark.trim()) {
+      setNotice("拒单必须填写原因。");
+      return;
+    }
     setSubmitting(true);
     setNotice("");
     try {
       const replyPayload: SupplierOrderReplyInput = {
         accepted,
+        promisedDeliveryDate: promisedDeliveryDate.trim() || null,
+        deliveryDate: promisedDeliveryDate.trim() || null,
         remark: remark.trim() || null,
         ...(requiresPrice
           ? {
@@ -323,9 +350,11 @@ export function SupplierOrderSessionPanel({
         finalPrice={finalPrice}
         lineTotal={lineTotal}
         onFinalPriceChange={setFinalPrice}
+        onPromisedDeliveryDateChange={setPromisedDeliveryDate}
         onRemarkChange={setRemark}
         onSubmitReply={(accepted) => void submitReply(accepted)}
         order={order}
+        promisedDeliveryDate={promisedDeliveryDate}
         remark={remark}
         requiresPrice={requiresPrice}
         submitting={submitting}

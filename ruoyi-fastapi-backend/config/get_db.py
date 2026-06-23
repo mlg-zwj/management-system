@@ -1,5 +1,7 @@
 from collections.abc import AsyncGenerator
+import asyncio
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config.database import AsyncSessionLocal, Base, async_engine
@@ -12,8 +14,22 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
 
     :return:
     """
-    async with AsyncSessionLocal() as current_db:
-        yield current_db
+    last_error: Exception | None = None
+    for attempt in range(1, 4):
+        async with AsyncSessionLocal() as current_db:
+            try:
+                await current_db.execute(text('select 1'))
+                yield current_db
+                return
+            except Exception as exc:
+                last_error = exc
+                await current_db.rollback()
+                if attempt >= 3:
+                    break
+                logger.warning(f'database session warmup failed, retrying {attempt}/3: {exc}')
+                await asyncio.sleep(min(attempt, 2))
+    if last_error is not None:
+        raise last_error
 
 
 async def init_create_table() -> None:

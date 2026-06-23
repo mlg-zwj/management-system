@@ -143,12 +143,23 @@ def _workflow_action_payload(
     task_id: int | str,
     action: str,
 ) -> dict[str, Any]:
+    comment = _approval_action_comment(payload, action=action)
     return {
         "taskId": task_id,
         "action": action,
-        "comment": payload.get("comment") or ("同意" if action == "approve" else "驳回"),
+        "comment": comment,
         **({"transferTo": payload.get("transferTo")} if payload.get("transferTo") else {}),
     }
+
+
+def _approval_action_comment(payload: dict[str, Any], *, action: str) -> str:
+    for key in ("comment", "reason"):
+        comment = str(payload.get(key) or "").strip()
+        if comment:
+            return comment
+    if action == "reject":
+        raise ValueError("审批驳回必须填写明确原因，不能使用默认驳回意见。")
+    return "同意"
 
 
 def _agent_todo_row(

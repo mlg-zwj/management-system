@@ -7,6 +7,7 @@ from backend.app.routers.buyer_procurement_tasks import (
 from backend.app.routers.buyer_procurement_tasks import router as buyer_procurement_tasks_router
 from backend.app.routers.debug_procurement import router as debug_procurement_router
 from backend.app.routers.external_procurement import router as external_procurement_router
+from backend.app.routers.external_design_sync import router as external_design_sync_router
 from backend.app.routers.external_role_messages import router as external_role_messages_router
 from backend.app.routers.files import router as files_router
 from backend.app.routers.messages import router as messages_router
@@ -30,6 +31,7 @@ __all__ = [
     "buyer_procurement_tasks_router",
     "debug_procurement_router",
     "external_buyer_procurement_tasks_router",
+    "external_design_sync_router",
     "external_procurement_router",
     "external_role_messages_router",
     "files_router",

@@ -479,6 +479,8 @@ export type ProcurementSupplierInput = {
 
 export type SupplierOrderReplyInput = {
   accepted: boolean;
+  promisedDeliveryDate?: string | null;
+  deliveryDate?: string | null;
   finalConfirmedPrice?: number | null;
   linePrices?: SupplierOrderLinePriceInput[];
   remark?: string | null;
@@ -589,6 +591,15 @@ export type SupplierShipmentOptionsResult = {
 export type SupplierShipmentResult = {
   order: ProcurementOrderAssignment;
   erpResult: Record<string, unknown>;
+};
+
+export type SupplierMoldQueryResult = {
+  moldNo?: string | null;
+  mold_no?: string | null;
+  orders?: Record<string, unknown>[];
+  deliveries?: Record<string, unknown>[];
+  exceptions?: Record<string, unknown>[];
+  [key: string]: unknown;
 };
 
 export type StandardEvent = {
@@ -3033,6 +3044,25 @@ export async function createSupplierShipment(
     {
       timeoutMs: AGENT_MESSAGE_TIMEOUT_MS,
       fetchErrorMessage: "供应商发货登记失败，请刷新页面后重试。",
+    },
+  );
+}
+
+export async function querySupplierByMold(
+  moldNo: string,
+  pageSize = 50,
+): Promise<SupplierMoldQueryResult> {
+  const params = new URLSearchParams();
+  params.set("moldNo", moldNo);
+  params.set("pageSize", String(pageSize));
+  return requestJson<SupplierMoldQueryResult>(
+    `/api/procurement/supplier-query/by-mold?${params.toString()}`,
+    {
+      method: "GET",
+    },
+    {
+      timeoutMs: AGENT_MESSAGE_TIMEOUT_MS,
+      fetchErrorMessage: "供应商模号查询失败，请刷新页面后重试。",
     },
   );
 }

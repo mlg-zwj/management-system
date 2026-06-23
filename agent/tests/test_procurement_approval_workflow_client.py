@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from backend.app.workflow.approval.client import (
     ApprovalWorkflowApiClient,
     workflow_progress_detail,
@@ -170,3 +172,27 @@ def test_workflow_task_action_uses_generic_task_endpoints(monkeypatch: Any) -> N
     assert calls[0]["json"] == {"taskId": 9001, "action": "approve", "comment": "同意"}
     assert calls[1]["path"] == "/workflow/tasks/9002/reject"
     assert calls[1]["json"] == {"taskId": 9002, "action": "reject", "comment": "不同意"}
+
+
+def test_workflow_reject_task_requires_explicit_comment_or_reason(monkeypatch: Any) -> None:
+    calls: list[dict[str, Any]] = []
+
+    def fake_request(self: ApprovalWorkflowApiClient, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
+        calls.append({"method": method, "path": path, **kwargs})
+        return {"ok": True}
+
+    monkeypatch.setattr(ApprovalWorkflowApiClient, "_request", fake_request)
+
+    client = ApprovalWorkflowApiClient("http://erp.local", token="token")
+    assert client.reject_task(9002, {"comment": "  ", "reason": "图纸资料不完整"}) == {"ok": True}
+    with pytest.raises(ValueError, match="明确原因"):
+        client.reject_task(9003, {"comment": "", "reason": "  "})
+
+    assert calls == [
+        {
+            "method": "POST",
+            "path": "/workflow/tasks/9002/reject",
+            "json": {"taskId": 9002, "action": "reject", "comment": "图纸资料不完整"},
+            "headers": {},
+        }
+    ]

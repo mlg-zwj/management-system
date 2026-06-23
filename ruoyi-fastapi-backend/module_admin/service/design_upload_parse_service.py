@@ -30,6 +30,7 @@ from config.env import HardwareDrawingConfig
 class DesignUploadParseService:
     MOLD_CODE_PATTERN = re.compile(r"(M\d{5,7})[-._]?(P\d{1,3})", re.IGNORECASE)
     CONTENT_MOLD_CODE_PATTERN = re.compile(r"(M\d{5,7})(?:[-._]?\s*(P\d{1,3}))?", re.IGNORECASE)
+    DESIGN_UPLOAD_FILENAME_PATTERN = re.compile(r"^M\d{6}-P", re.IGNORECASE)
     _DRAWING_SEARCH_READY = False
     _DRAWING_SEARCH_FUNC = None
     HARDWARE_STANDARD_NAME_KEYWORDS = ("厂内标准", "自家标准件", "瑞利杰标准", "RLJ标准")
@@ -96,8 +97,10 @@ class DesignUploadParseService:
         file,
         sheet_type: str,
         user_id: int | None,
+        design_order_type: str = "new_model",
+        design_order_sub_type: str | None = None,
     ) -> DesignUploadParseResultModel:
-        result = await cls.build_parse_result(db, file, sheet_type, user_id)
+        result = await cls.build_parse_result(db, file, sheet_type, user_id, design_order_type, design_order_sub_type)
         session = DesignUploadSession(
             file_name=result.file_name,
             sheet_type=result.sheet_type,
@@ -122,6 +125,8 @@ class DesignUploadParseService:
         file,
         sheet_type: str,
         user_id: int | None,
+        design_order_type: str = "new_model",
+        design_order_sub_type: str | None = None,
     ) -> DesignUploadParseResultModel:
         del user_id
         file_name = getattr(file, "filename", "") or "unknown"
@@ -131,6 +136,30 @@ class DesignUploadParseService:
         preview_rows: list[dict] = []
         technical_requirements: list[str] = []
         tech_requirements: dict | None = None
+
+        if not cls._is_valid_design_upload_filename(file_name):
+            errors.append(
+                f"文件名错误：{file_name}，需以 M + 6 位数字 + -P 开头，例如 M250238-P5料单.xlsx"
+            )
+            return DesignUploadParseResultModel(
+                session_id=0,
+                file_name=file_name,
+                sheet_type=sheet_type,
+                mold_code=mold_code,
+                mold_code_matched=bool(mold_code),
+                warnings=warnings,
+                errors=errors,
+                tech_requirements=tech_requirements,
+                technical_requirements=technical_requirements,
+                preview_rows=preview_rows,
+                can_import=False,
+                duplicate_upload=False,
+                duplicate_request_no=None,
+                total_quantity=0,
+                expected_date=None,
+                has_existing_purchase_context=False,
+                existing_orders=None,
+            )
 
         try:
             content = await file.read()
@@ -180,7 +209,12 @@ class DesignUploadParseService:
             duplicate_upload=bool(duplicate_context.get("isDuplicate")),
             duplicate_request_no=duplicate_context.get("requestNo"),
             total_quantity=total_quantity,
-            expected_date=cls._build_default_expected_date_by_line_count(line_count),
+            expected_date=cls.build_default_expected_date(
+                sheet_type,
+                design_order_type,
+                design_order_sub_type,
+                line_count,
+            ),
             has_existing_purchase_context=False,
             existing_orders=None,
         )
@@ -197,12 +231,94 @@ class DesignUploadParseService:
         return len(rows or [])
 
     @classmethod
-    def _build_default_expected_date_by_line_count(cls, line_count: int) -> str:
-        days = 2 if int(line_count or 0) < 10 else 3
-        return (datetime.now() + timedelta(days=days)).strftime("%Y-%m-%d")
+    def _is_default_expected_date_new_model(
+        cls,
+        design_order_type: str | None = "new_model",
+        design_order_sub_type: str | None = None,
+    ) -> bool:
+        order_type = str(design_order_type or "new_model").strip()
+        sub_type = str(design_order_sub_type or "").strip()
+        repair_sub_types = {
+            "repair",
+            "modify",
+            "change",
+            "repair_model",
+            "modify_model",
+            "change_model",
+            "customer_change",
+            "process_abnormal",
+            "process_improve",
+            "repair_other",
+            "other",
+        }
+        if sub_type and sub_type in repair_sub_types:
+            return False
+        return order_type in {"", "new_model"}
 
     @classmethod
-    def _build_default_expected_date(cls, line_count: int) -> str:
+    def calculate_default_expected_days(
+        cls,
+        sheet_type: str,
+        design_order_type: str | None = "new_model",
+        design_order_sub_type: str | None = None,
+        preview_row_count: int = 0,
+    ) -> int | None:
+        row_count = int(preview_row_count or 0)
+        sheet = str(sheet_type or "").strip().lower()
+        is_new_model = cls._is_default_expected_date_new_model(design_order_type, design_order_sub_type)
+
+        if sheet == "hardware":
+            return 15 if is_new_model else 5
+        if sheet == "steel":
+            if is_new_model:
+                return 2 if row_count < 10 else 3
+            return 1 if row_count < 10 else 3
+        if is_new_model:
+            return 2 if row_count < 10 else 3
+        return None
+
+    @classmethod
+    def build_default_expected_datetime(
+        cls,
+        sheet_type: str,
+        design_order_type: str | None = "new_model",
+        design_order_sub_type: str | None = None,
+        preview_row_count: int = 0,
+        *,
+        now: datetime | None = None,
+    ) -> datetime | None:
+        days = cls.calculate_default_expected_days(
+            sheet_type,
+            design_order_type,
+            design_order_sub_type,
+            preview_row_count,
+        )
+        if days is None:
+            return None
+        return (now or datetime.now()) + timedelta(days=days)
+
+    @classmethod
+    def build_default_expected_date(
+        cls,
+        sheet_type: str,
+        design_order_type: str | None = "new_model",
+        design_order_sub_type: str | None = None,
+        preview_row_count: int = 0,
+    ) -> str | None:
+        expected_date = cls.build_default_expected_datetime(
+            sheet_type,
+            design_order_type,
+            design_order_sub_type,
+            preview_row_count,
+        )
+        return expected_date.strftime("%Y-%m-%d") if expected_date else None
+
+    @classmethod
+    def _build_default_expected_date_by_line_count(cls, line_count: int) -> str | None:
+        return cls.build_default_expected_date("steel", "new_model", None, line_count)
+
+    @classmethod
+    def _build_default_expected_date(cls, line_count: int) -> str | None:
         return cls._build_default_expected_date_by_line_count(line_count)
 
     @classmethod
@@ -292,6 +408,10 @@ class DesignUploadParseService:
         if not matched:
             return None
         return f"{matched.group(1).upper()}-{matched.group(2).upper()}"
+
+    @classmethod
+    def _is_valid_design_upload_filename(cls, file_name: str) -> bool:
+        return bool(cls.DESIGN_UPLOAD_FILENAME_PATTERN.match(str(file_name or "").strip()))
 
     @classmethod
     def _extract_mold_code_from_rows(cls, rows: list[list[Any]], max_rows: int = 10) -> str | None:

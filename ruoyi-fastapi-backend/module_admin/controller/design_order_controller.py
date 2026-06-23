@@ -165,6 +165,29 @@ async def approve_design_order(
 
 
 @design_order_controller.post(
+    "/{request_id}/resubmit",
+    summary="Resubmit rejected design order",
+    response_model=DataResponseModel[dict],
+    dependencies=[UserInterfaceAuthDependency("design:order:edit")],
+)
+@Log(title="Resubmit design order", business_type=BusinessType.UPDATE)
+async def resubmit_design_order(
+    request: Request,
+    request_id: int,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await DesignOrderService.resubmit_design_order_services(
+        query_db,
+        request_id,
+        current_user.user.user_id if current_user and current_user.user else None,
+        current_user.user.user_name if current_user and current_user.user else None,
+    )
+    logger.info("Resubmit design order successfully")
+    return ResponseUtil.success(data=result, msg="重新提交成功")
+
+
+@design_order_controller.post(
     "/draft/{draft_id}/item/{seq}/scrap-decision",
     summary="保存设计草稿明细闲置料决策",
     response_model=DataResponseModel[dict],

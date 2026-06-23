@@ -2,12 +2,14 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.vo import PageModel
 from module_admin.dao.purchase_order_dao import PurchaseOrderDao
 from module_admin.dao.purchase_order_detail_dao import PurchaseOrderDetailDao
 from module_admin.dao.supplier_process_confirm_dao import SupplierProcessConfirmDao
+from module_admin.entity.do.purchase_order_detail_do import PurchaseOrderDetail
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderPageQueryModel
 from module_admin.entity.vo.purchase_supplier_delivery_vo import (
     SupplierOrderConfirmModel,
@@ -160,14 +162,21 @@ class PurchaseSupplierDeliveryOrderService:
         purchase_order = await service._get_order_for_partner(db, order_id, partner_id)
         if int(purchase_order.get('status') or 0) == 4:
             raise ValueError('采购订单已取消，供应商不能接单')
+        if int(purchase_order.get('supplier_confirm_status') or 0) != 0:
+            raise ValueError('采购订单已处理，不能重复接单')
+        if confirm_info.promised_delivery_date is None:
+            raise ValueError('接单必须填写供应商承诺交期')
+        now = datetime.now()
+        promised_delivery_date = confirm_info.promised_delivery_date
         update_dict = {
             'id': order_id,
             'supplier_confirm_status': 1,
-            'supplier_confirm_time': datetime.now(),
+            'supplier_confirm_time': now,
+            'supplier_promised_delivery_date': promised_delivery_date,
             'supplier_confirm_user_id': user_id,
             'supplier_confirm_user_name': user_name,
             'supplier_confirm_remark': confirm_info.remark,
-            'updated_at': datetime.now(),
+            'updated_at': now,
             'updated_by': user_id,
         }
         if int(purchase_order.get('status') or 0) == 0:
@@ -176,6 +185,18 @@ class PurchaseSupplierDeliveryOrderService:
             db,
             update_dict,
         )
+        expected_date = purchase_order.get('expected_date')
+        if expected_date and promised_delivery_date > expected_date:
+            await db.execute(
+                update(PurchaseOrderDetail)
+                .where(PurchaseOrderDetail.order_id == int(order_id))
+                .values(
+                    latest_expected_date=promised_delivery_date,
+                    delay_flag=1,
+                    delay_reason=confirm_info.remark or '供应商承诺交期晚于订单要求交期',
+                    updated_at=now,
+                )
+            )
 
     @classmethod
     async def reject_supplier_order_services(
@@ -213,7 +234,9 @@ class PurchaseSupplierDeliveryOrderService:
         delivery_service=None,
     ) -> None:
         service = cls._delivery_service(delivery_service)
-        await service._get_order_for_partner(db, order_id, partner_id)
+        purchase_order = await service._get_order_for_partner(db, order_id, partner_id)
+        if int(purchase_order.get('supplier_confirm_status') or 0) != 0:
+            raise ValueError('采购订单已处理，不能重复拒单')
         reject_reason = service._clean_text(confirm_info.remark)
         if not reject_reason:
             raise ValueError('拒单必须填写原因')

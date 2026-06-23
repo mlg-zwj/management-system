@@ -421,8 +421,24 @@ class ProcurementAgentSupplierActionService(ProcurementAgentActionSupportService
         remark = cls._clean_text(
             cls._first_path(payload, 'remark', 'reason', 'reply.remark', 'reply.reason', 'message')
         )
-        confirm_info = SupplierOrderConfirmModel(remark=remark)
         if accepted:
+            promised_delivery_date = cls._parse_datetime(
+                cls._first_path(
+                    payload,
+                    'promisedDeliveryDate',
+                    'promised_delivery_date',
+                    'deliveryDate',
+                    'delivery_date',
+                    'reply.promisedDeliveryDate',
+                    'reply.promised_delivery_date',
+                    'reply.deliveryDate',
+                    'reply.delivery_date',
+                )
+            )
+            confirm_info = SupplierOrderConfirmModel(
+                promised_delivery_date=promised_delivery_date,
+                remark=remark,
+            )
             await PurchaseSupplierDeliveryService.accept_supplier_order_services(
                 db,
                 order_id,
@@ -434,6 +450,7 @@ class ProcurementAgentSupplierActionService(ProcurementAgentActionSupportService
             event_type = 'supplier_order_accepted'
             dispatch_status = 'accepted'
         else:
+            confirm_info = SupplierOrderConfirmModel(remark=remark)
             await PurchaseSupplierDeliveryService.reject_supplier_order_services(
                 db,
                 order_id,

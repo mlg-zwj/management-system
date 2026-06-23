@@ -16,6 +16,7 @@ export function ComposerToolbar({
   roleKey,
   roleLabel,
   surface,
+  onPreparedMessage,
 }: ConversationToolbarContext) {
   const context = useMemo<ConversationToolbarContext>(
     () => ({
@@ -23,8 +24,9 @@ export function ComposerToolbar({
       roleKey,
       roleLabel,
       surface,
+      onPreparedMessage,
     }),
-    [capabilities, roleKey, roleLabel, surface],
+    [capabilities, roleKey, roleLabel, surface, onPreparedMessage],
   );
   const tools = useMemo(() => conversationToolbarRegistry.list(context), [context]);
 

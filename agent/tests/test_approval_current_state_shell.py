@@ -486,3 +486,20 @@ def test_frontend_approval_api_uses_agent_proxy() -> None:
         block = source[start: source.index("\n}\n", start) + 3]
         assert "proxy: true" in block
         assert "fetchErrorMessage" in block
+
+
+def test_frontend_approval_reject_requires_explicit_comment() -> None:
+    source = (
+        AGENT_ROOT
+        / "frontend"
+        / "src"
+        / "modules"
+        / "procurement"
+        / "approval"
+        / "ProcurementApprovalConversation.tsx"
+    ).read_text(encoding="utf-8")
+
+    assert 'setValidationError("驳回必须填写明确原因。")' in source
+    assert 'comment: normalizedComment || "同意"' in source
+    assert 'comment: normalizedComment || "驳回"' not in source
+    assert 'label === href ? "查看图纸" : label' in source

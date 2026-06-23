@@ -114,6 +114,24 @@ class DesignUploadParseServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.preview_rows[0]["spec_raw"], "20x120")
         self.assertEqual(result.preview_rows[0]["qty"], 2.0)
 
+    async def test_build_parse_result_rejects_invalid_filename(self):
+        upload_file = DummyUploadFile(
+            "design-upload.csv",
+            "materialname,specification,qty,unit,remark\nGuidePin,20x120,2,pcs,test".encode("utf-8"),
+        )
+
+        result = await DesignUploadParseService.build_parse_result(
+            db=None,
+            file=upload_file,
+            sheet_type="hardware",
+            user_id=1,
+        )
+
+        self.assertFalse(result.can_import)
+        self.assertTrue(result.errors)
+        self.assertIn("文件名错误", result.errors[0])
+        self.assertEqual(result.preview_rows, [])
+
     async def test_build_parse_result_supports_procurecrab_hardware_sheet_layout(self):
         workbook = Workbook()
         worksheet = workbook.active
@@ -739,6 +757,33 @@ class DesignUploadParseServiceTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(DesignUploadParseService._build_default_expected_date(9), "2026-06-01")
             self.assertEqual(DesignUploadParseService._build_default_expected_date(10), "2026-06-02")
 
+    def test_build_default_expected_date_uses_sheet_and_order_type_rules(self):
+        with patch("module_admin.service.design_upload_parse_service.datetime") as mock_datetime:
+            mock_now = datetime(2026, 5, 30, 12, 0, 0)
+            mock_datetime.now.return_value = mock_now
+            mock_datetime.side_effect = lambda *args, **kwargs: datetime(*args, **kwargs)
+
+            self.assertEqual(
+                DesignUploadParseService.build_default_expected_date("steel", "new_model", None, 9),
+                "2026-06-01",
+            )
+            self.assertEqual(
+                DesignUploadParseService.build_default_expected_date("steel", "repair_other", None, 9),
+                "2026-05-31",
+            )
+            self.assertEqual(
+                DesignUploadParseService.build_default_expected_date("steel", "repair_other", None, 10),
+                "2026-06-02",
+            )
+            self.assertEqual(
+                DesignUploadParseService.build_default_expected_date("hardware", "new_model", None, 1),
+                "2026-06-14",
+            )
+            self.assertEqual(
+                DesignUploadParseService.build_default_expected_date("hardware", "repair_other", None, 1),
+                "2026-06-04",
+            )
+
     async def test_build_parse_result_expected_date_ignores_qty_sum(self):
         upload_file = DummyUploadFile(
             "M250230-P1-hardware.csv",
@@ -759,7 +804,7 @@ class DesignUploadParseServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(len(result.preview_rows), 1)
         self.assertEqual(result.total_quantity, 20.0)
-        self.assertEqual(result.expected_date, "2026-06-01")
+        self.assertEqual(result.expected_date, "2026-06-14")
 
     async def disabled_test_build_parse_result_includes_existing_orders_summary(self):
         upload_file = DummyUploadFile(

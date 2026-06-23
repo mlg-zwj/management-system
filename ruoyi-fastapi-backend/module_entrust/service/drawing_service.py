@@ -29,6 +29,7 @@ PART_DRAWINGS_REL = 'uploads/part_drawings'
 DRAWINGS_3D_DIR = str(Path(__file__).resolve().parent.parent.parent.parent / 'uploads' / '3D')
 DRAWINGS_3D_REL = 'uploads/3D'
 PREVIEW_IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg'}
+ATTACHED_ORDER_SPLIT_MARKER = '.attached_order_split_complete'
 
 
 def latest_drawing_order():
@@ -125,8 +126,39 @@ def _iter_attached_order_preview_candidates(cad_root: str | None, mold_code: str
             continue
         matches.append(path)
 
-    matches.sort(key=lambda p: (p.stat().st_mtime, len(str(p))), reverse=True)
+    def score(path: Path) -> tuple:
+        stem_token = _normalize_lookup_token(path.stem)
+        return (
+            stem_token == part_token,
+            stem_token.startswith(part_token),
+            path.stat().st_mtime,
+            -len(str(path)),
+        )
+
+    matches.sort(key=score, reverse=True)
     return matches
+
+
+def _has_attached_order_split_marker(cad_root: str | None, mold_code: str) -> bool:
+    if not cad_root:
+        return False
+    root = Path(cad_root)
+    if not root.exists() or not root.is_dir():
+        return False
+
+    mold_token = _normalize_lookup_token(mold_code)
+    mold_base_match = re.search(r'M\d{6}', str(mold_code or '').upper())
+    mold_base_token = _normalize_lookup_token(mold_base_match.group(0)) if mold_base_match else ''
+
+    for path in root.rglob(ATTACHED_ORDER_SPLIT_MARKER):
+        if not path.is_file():
+            continue
+        location_token = _normalize_lookup_token(str(path.parent))
+        if mold_token and mold_token in location_token:
+            return True
+        if mold_base_token and mold_base_token in location_token:
+            return True
+    return False
 
 
 def _split_attached_order_dwg_to_preview_images(cad_root: str, mold_code: str) -> list[Path]:
@@ -165,11 +197,20 @@ def _split_attached_order_dwg_to_preview_images(cad_root: str, mold_code: str) -
         if not exported_dir or not os.path.isdir(exported_dir):
             return []
 
-        return [
+        images = [
             path
             for path in Path(exported_dir).rglob('*')
             if path.is_file() and path.suffix.lower() in PREVIEW_IMAGE_EXTENSIONS
         ]
+        if images:
+            try:
+                (Path(exported_dir) / ATTACHED_ORDER_SPLIT_MARKER).write_text(
+                    f'{mold_code}\n{source_dwg}\n',
+                    encoding='utf-8',
+                )
+            except Exception:
+                logger.debug('[drawing lookup] write attached-order split marker failed', exc_info=True)
+        return images
     except Exception as exc:
         logger.warning('[drawing lookup] attached-order split failed: %s/%s (%s)', mold_code, source_dwg, exc)
         return []
@@ -361,8 +402,12 @@ async def _lookup_single(db: AsyncSession, mold_code: str, part_code: str, cad_r
             'file_3d': row.file_3d,
         }
 
-    # Step2: 检查该模具是否已做过全量拆图（避免重复拆）
+    # Step2: 附图订购优先复用已生成的预览图片；首次未生成时触发一次 DWG 拆图。
     preview_candidates = _iter_attached_order_preview_candidates(cad_root, mold_code, part_code)
+    if cad_root and not preview_candidates and not _has_attached_order_split_marker(cad_root, mold_code):
+        _split_attached_order_dwg_to_preview_images(cad_root, mold_code)
+        preview_candidates = _iter_attached_order_preview_candidates(cad_root, mold_code, part_code)
+
     if preview_candidates:
         drawing = await _register_existing_preview_image(db, mold_code, part_code, preview_candidates[0])
         logger.info(

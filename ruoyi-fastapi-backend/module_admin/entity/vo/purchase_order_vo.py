@@ -32,6 +32,7 @@ class PurchaseOrderModel(BaseModel):
     status: int | None = Field(default=None, description='Status')
     supplier_confirm_status: int | None = Field(default=None, description='Supplier confirm status')
     supplier_confirm_time: datetime | None = Field(default=None, description='Supplier confirm time')
+    supplier_promised_delivery_date: datetime | None = Field(default=None, description='Supplier promised delivery date')
     supplier_confirm_user_id: int | None = Field(default=None, description='Supplier confirm user ID')
     supplier_confirm_user_name: str | None = Field(default=None, description='Supplier confirm user name')
     supplier_confirm_remark: str | None = Field(default=None, description='Supplier confirm remark')

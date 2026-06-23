@@ -46,6 +46,7 @@ from module_admin.entity.vo.design_order_vo import (
 from module_admin.entity.vo.workflow_vo import StartProcessModel
 from module_admin.entity.vo.workflow_vo import ApproveModel
 from module_admin.service.material_service import MaterialService
+from module_admin.service.design_agent_sync_service import DesignAgentSyncService
 from module_admin.service.purchase_supplier_ai_dispatch_lifecycle_service import (
     PurchaseSupplierAiDispatchLifecycleService,
 )
@@ -114,6 +115,29 @@ class DesignOrderService:
             return None
         text = str(value).strip()
         return text or None
+
+    @classmethod
+    async def _notify_agent_design_status(
+        cls,
+        request: PurchaseRequest | None,
+        *,
+        status: str,
+        comment: str | None = None,
+    ) -> None:
+        if request is None:
+            return
+        await DesignAgentSyncService.notify_design_status(
+            {
+                "status": status,
+                "requestId": getattr(request, "id", None),
+                "designOrderId": getattr(request, "id", None),
+                "requestNo": getattr(request, "request_no", None),
+                "orderNo": getattr(request, "request_no", None),
+                "moldNo": getattr(request, "mold_no", None),
+                "comment": comment,
+                "reason": comment,
+            }
+        )
 
     @classmethod
     def _match_text(cls, value) -> str:
@@ -1979,6 +2003,91 @@ class DesignOrderService:
         return {"requestId": request_id, "approvalStatus": "pending", "workflowInstanceId": request.workflow_instance_id}
 
     @classmethod
+    async def resubmit_design_order_services(
+        cls,
+        db: AsyncSession,
+        request_id: int,
+        user_id: int | None,
+        user_name: str | None = None,
+    ) -> dict:
+        draft = await DesignOrderDraftDao.get_draft_by_id(db, request_id) if hasattr(db, "execute") else None
+        live_request_id = int(request_id)
+        if draft:
+            draft_status = str(getattr(draft, "status", None) or "").strip()
+            converted_request_id = getattr(draft, "converted_request_id", None)
+            if draft_status == "rejected":
+                now = datetime.now()
+                await DesignOrderDraftDao.update_draft(
+                    db,
+                    int(getattr(draft, "id")),
+                    {
+                        "status": "pending",
+                        "reject_reason": None,
+                        "approval_user_id": None,
+                        "approval_user_name": None,
+                        "approval_time": None,
+                        "updated_by": user_id,
+                        "updated_at": now,
+                    },
+                )
+                await db.commit()
+                await DesignAgentSyncService.notify_design_status(
+                    {
+                        "status": "resubmitted",
+                        "requestId": getattr(draft, "id", None),
+                        "designOrderId": getattr(draft, "id", None),
+                        "requestNo": getattr(draft, "draft_no", None),
+                        "orderNo": getattr(draft, "draft_no", None),
+                    }
+                )
+                return {
+                    "draftId": int(getattr(draft, "id")),
+                    "approvalStatus": "pending",
+                    "currentStageCode": "approval_confirm",
+                }
+            if draft_status == "converted" and converted_request_id:
+                live_request_id = int(converted_request_id)
+            elif draft_status:
+                raise ServiceException(message="只有已驳回的设计草稿才能重新提交")
+
+        request = await db.get(PurchaseRequest, live_request_id)
+        if not request or getattr(request, "source_system", None) != "design_upload":
+            raise ServiceException(message="设计订单不存在")
+        if str(getattr(request, "approval_status", None) or "").strip() != "rejected":
+            raise ServiceException(message="只有已驳回的设计订单才能重新提交")
+
+        detail_ids = await cls._query_design_order_detail_ids(db, int(live_request_id))
+        if await cls._has_purchase_order_details(db, detail_ids):
+            raise ServiceException(message="已下单的设计订单不能重新提交")
+
+        now = datetime.now()
+        request.status = 0
+        request.approval_status = "design_pending"
+        request.approval_comment = None
+        request.approval_id = None
+        request.approval_name = None
+        request.approval_time = None
+        request.last_approval_time = None
+        request.current_stage_code = "approval_confirm"
+        request.stage_snapshot = UnifiedProcurementFlowService._build_snapshot(
+            {"upload_import"},
+            "approval_confirm",
+        )
+        request.updated_by = user_id
+        request.updated_at = now
+
+        instance = await cls._ensure_design_approval_workflow(db, request, user_id, user_name)
+        request.workflow_instance_id = instance.id
+        await db.commit()
+        await cls._notify_agent_design_status(request, status="resubmitted")
+        return {
+            "requestId": int(live_request_id),
+            "approvalStatus": "design_pending",
+            "workflowInstanceId": int(instance.id),
+            "currentStageCode": "approval_confirm",
+        }
+
+    @classmethod
     async def _ensure_design_approval_workflow(
         cls,
         db: AsyncSession,
@@ -2030,6 +2139,7 @@ class DesignOrderService:
             return
 
         cls._mark_design_template_workflow_approved(request, user_id, user_name, comment)
+        await cls._notify_agent_design_status(request, status="approval_approved", comment=comment)
 
     @classmethod
     async def on_design_manager_node_approved(
@@ -2125,6 +2235,7 @@ class DesignOrderService:
         request.stage_snapshot = None
         request.updated_by = user_id
         request.updated_at = now
+        await cls._notify_agent_design_status(request, status="approval_rejected", comment=reject_comment)
 
     @classmethod
     async def reject_design_order_services(
@@ -2170,6 +2281,7 @@ class DesignOrderService:
         request.updated_by = user_id
         request.updated_at = now
         await db.commit()
+        await cls._notify_agent_design_status(request, status="approval_rejected", comment=reject_comment)
         return {
             "requestId": int(request_id),
             "approvalStatus": "rejected",

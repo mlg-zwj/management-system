@@ -867,6 +867,87 @@ class DesignOrderServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(update_payload["converted_request_id"], 3301)
         fake_db.commit.assert_awaited_once()
 
+    async def test_resubmit_design_order_reopens_rejected_draft(self):
+        draft = SimpleNamespace(
+            id=88,
+            status="rejected",
+            converted_request_id=None,
+        )
+        fake_db = SimpleNamespace(execute=AsyncMock(), commit=AsyncMock())
+
+        with (
+            patch(
+                "module_admin.service.design_order_service.DesignOrderDraftDao.get_draft_by_id",
+                AsyncMock(return_value=draft),
+            ),
+            patch(
+                "module_admin.service.design_order_service.DesignOrderDraftDao.update_draft",
+                AsyncMock(),
+            ) as update_draft,
+        ):
+            result = await DesignOrderService.resubmit_design_order_services(fake_db, 88, 7, "alice")
+
+        self.assertEqual(result["approvalStatus"], "pending")
+        update_payload = update_draft.await_args.args[2]
+        self.assertEqual(update_payload["status"], "pending")
+        self.assertIsNone(update_payload["reject_reason"])
+        self.assertIsNone(update_payload["approval_time"])
+        fake_db.commit.assert_awaited_once()
+
+    async def test_resubmit_design_order_restarts_rejected_design_workflow(self):
+        draft = None
+        request = SimpleNamespace(
+            id=18,
+            request_no="PR202606040001",
+            title="design upload",
+            source_system="design_upload",
+            status=4,
+            approval_status="rejected",
+            approval_comment="missing drawing",
+            approval_id=9,
+            approval_name="manager",
+            approval_time=datetime.now(),
+            last_approval_time=datetime.now(),
+            current_stage_code="cancelled",
+            stage_snapshot=None,
+            workflow_instance_id=6601,
+            applicant_id=7,
+            applicant_name="alice",
+            design_order_type="new_model",
+            updated_by=None,
+            updated_at=None,
+        )
+        fake_db = SimpleNamespace(execute=AsyncMock(), get=AsyncMock(return_value=request), commit=AsyncMock())
+
+        with (
+            patch(
+                "module_admin.service.design_order_service.DesignOrderDraftDao.get_draft_by_id",
+                AsyncMock(return_value=draft),
+            ),
+            patch.object(DesignOrderService, "_query_design_order_detail_ids", AsyncMock(return_value=[101])),
+            patch.object(DesignOrderService, "_has_purchase_order_details", AsyncMock(return_value=False)),
+            patch(
+                "module_admin.service.design_order_service.WorkflowDao.get_process_instance_by_business",
+                AsyncMock(return_value=None),
+            ),
+            patch(
+                "module_admin.service.design_order_service.WorkflowService.start_process_services",
+                AsyncMock(return_value=SimpleNamespace(id=8801)),
+            ) as start_process,
+        ):
+            result = await DesignOrderService.resubmit_design_order_services(fake_db, 18, 7, "alice")
+
+        self.assertEqual(result["approvalStatus"], "design_pending")
+        self.assertEqual(result["workflowInstanceId"], 8801)
+        self.assertEqual(request.status, 0)
+        self.assertEqual(request.approval_status, "design_pending")
+        self.assertIsNone(request.approval_comment)
+        self.assertIsNone(request.approval_id)
+        self.assertEqual(request.current_stage_code, "approval_confirm")
+        self.assertEqual(request.workflow_instance_id, 8801)
+        start_process.assert_awaited_once()
+        fake_db.commit.assert_awaited_once()
+
     async def test_design_workflow_approved_marks_request_approved_without_purchase_workflow(self):
         request = SimpleNamespace(
             id=18,

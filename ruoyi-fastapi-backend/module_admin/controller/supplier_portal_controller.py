@@ -1,4 +1,4 @@
-from datetime import datetime
+﻿from datetime import datetime
 from typing import Annotated
 
 from fastapi import Path, Query, Request, Response
@@ -22,11 +22,16 @@ from module_admin.entity.vo.purchase_supplier_delivery_vo import (
     PurchaseSupplierDeliveryPageQueryModel,
     PurchaseSupplierDeliveryUpdateModel,
     SupplierDeliveryAvailableDetailQueryModel,
+    SupplierExceptionSubmitModel,
+    SupplierMoldQueryModel,
     SupplierOrderConfirmModel,
     SupplierOrderProgressModel,
+    SupplierQuoteSubmitModel,
+    SupplierQuoteTaskQueryModel,
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
+from module_admin.service.purchase_supplier_quote_service import PurchaseSupplierQuoteService
 from utils.log_util import logger
 from utils.response_util import ResponseUtil
 
@@ -40,6 +45,97 @@ supplier_portal_controller = APIRouterPro(
 
 def _current_partner_id(current_user: CurrentUserModel) -> int:
     return PurchaseSupplierDeliveryService.require_supplier_partner_id(getattr(current_user.user, 'partner_id', None))
+
+
+@supplier_portal_controller.get(
+    '/query/by-mold',
+    summary='Supplier query own orders and deliveries by mold no',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('supplier:purchaseOrder:list')],
+)
+async def get_supplier_query_by_mold(
+    request: Request,
+    query: Annotated[SupplierMoldQueryModel, Query()],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await PurchaseSupplierDeliveryService.get_supplier_mold_query_services(
+        query_db,
+        query,
+        _current_partner_id(current_user),
+    )
+    logger.info('Get supplier mold query successfully')
+    return ResponseUtil.success(data=result)
+
+
+@supplier_portal_controller.post(
+    '/exception',
+    summary='Supplier submits order exception or delay request',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('supplier:purchaseOrder:progress')],
+)
+@Log(title='Supplier Order Exception', business_type=BusinessType.INSERT)
+async def submit_supplier_exception(
+    request: Request,
+    payload: SupplierExceptionSubmitModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await PurchaseSupplierDeliveryService.submit_supplier_exception_services(
+        query_db,
+        payload,
+        _current_partner_id(current_user),
+        current_user.user.user_id,
+    )
+    logger.info('Supplier submitted exception successfully')
+    return ResponseUtil.success(data=result, msg='异常已提交')
+
+
+@supplier_portal_controller.get(
+    '/quote-task/list',
+    summary='Supplier quote task list',
+    response_model=PageResponseModel[dict],
+    dependencies=[UserInterfaceAuthDependency('supplier:quote:list')],
+)
+async def get_supplier_quote_task_list(
+    request: Request,
+    query: Annotated[SupplierQuoteTaskQueryModel, Query()],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await PurchaseSupplierQuoteService.get_supplier_quote_task_list_services(
+        query_db,
+        query,
+        _current_partner_id(current_user),
+    )
+    logger.info('Get supplier quote task list successfully')
+    return ResponseUtil.success(model_content=result)
+
+
+@supplier_portal_controller.post(
+    '/quote-task/{task_id}/submit',
+    summary='Supplier submits quote',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('supplier:quote:submit')],
+)
+@Log(title='Supplier Quote Task', business_type=BusinessType.UPDATE)
+async def submit_supplier_quote_task(
+    request: Request,
+    task_id: Annotated[int, Path(description='Quote task ID')],
+    payload: SupplierQuoteSubmitModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await PurchaseSupplierQuoteService.submit_supplier_quote_services(
+        query_db,
+        task_id,
+        _current_partner_id(current_user),
+        payload,
+        current_user.user.user_id,
+        current_user.user.nick_name or current_user.user.user_name,
+    )
+    logger.info('Supplier submitted quote successfully')
+    return ResponseUtil.success(data=result, msg='鎶ヤ环鎴愬姛')
 
 
 @supplier_portal_controller.get(
@@ -103,7 +199,7 @@ async def accept_supplier_purchase_order(
         current_user.user.nick_name or current_user.user.user_name,
     )
     logger.info('Supplier accepted purchase order successfully')
-    return ResponseUtil.success(msg='接单成功')
+    return ResponseUtil.success(msg='鎺ュ崟鎴愬姛')
 
 
 @supplier_portal_controller.put(
@@ -129,7 +225,7 @@ async def reject_supplier_purchase_order(
         current_user.user.nick_name or current_user.user.user_name,
     )
     logger.info('Supplier rejected purchase order successfully')
-    return ResponseUtil.success(msg='拒绝成功')
+    return ResponseUtil.success(msg='鎷掔粷鎴愬姛')
 
 
 @supplier_portal_controller.put(
@@ -150,7 +246,7 @@ async def update_supplier_purchase_order_progress(
         query_db, detail_id, _current_partner_id(current_user), progress_info, current_user.user.user_id
     )
     logger.info('Supplier updated purchase order progress successfully')
-    return ResponseUtil.success(msg='更新成功')
+    return ResponseUtil.success(msg='鏇存柊鎴愬姛')
 
 
 @supplier_portal_controller.get(
@@ -245,11 +341,12 @@ async def add_supplier_delivery(
     current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
 ) -> Response:
     delivery.created_at = datetime.now()
-    await PurchaseSupplierDeliveryService.add_delivery_services(
+    result = await PurchaseSupplierDeliveryService.add_delivery_services(
         query_db, delivery, _current_partner_id(current_user), current_user.user.user_id
     )
+    model = PurchaseSupplierDeliveryModel.model_validate(result, from_attributes=True)
     logger.info('Supplier created delivery successfully')
-    return ResponseUtil.success(msg='发货成功')
+    return ResponseUtil.success(data=model, msg='鍙戣揣鎴愬姛')
 
 
 @supplier_portal_controller.get(
@@ -296,7 +393,7 @@ async def confirm_supplier_delivery_modify_request(
         current_user.user.nick_name or current_user.user.user_name,
     )
     logger.info('Supplier confirmed delivery modify request successfully')
-    return ResponseUtil.success(msg='已确认发货单修改')
+    return ResponseUtil.success(msg='宸茬‘璁ゅ彂璐у崟淇敼')
 
 
 @supplier_portal_controller.put(
@@ -322,7 +419,7 @@ async def reject_supplier_delivery_modify_request(
         current_user.user.nick_name or current_user.user.user_name,
     )
     logger.info('Supplier rejected delivery modify request successfully')
-    return ResponseUtil.success(msg='已驳回发货单修改')
+    return ResponseUtil.success(msg='宸查┏鍥炲彂璐у崟淇敼')
 
 
 @supplier_portal_controller.get(
@@ -386,7 +483,7 @@ async def update_supplier_delivery(
         current_user.user.nick_name or current_user.user.user_name,
     )
     logger.info('Supplier updated delivery successfully')
-    return ResponseUtil.success(msg='淇敼鎴愬姛')
+    return ResponseUtil.success(msg='娣囶喗鏁奸幋鎰')
 
 
 @supplier_portal_controller.put(
@@ -406,7 +503,7 @@ async def cancel_supplier_delivery(
         query_db, delivery_id, _current_partner_id(current_user), current_user.user.user_id
     )
     logger.info('Supplier cancelled delivery successfully')
-    return ResponseUtil.success(msg='取消成功')
+    return ResponseUtil.success(msg='鍙栨秷鎴愬姛')
 
 
 @supplier_portal_controller.delete(
@@ -428,7 +525,7 @@ async def delete_supplier_delivery(
         _current_partner_id(current_user),
     )
     logger.info('Supplier deleted delivery successfully')
-    return ResponseUtil.success(msg='删除成功')
+    return ResponseUtil.success(msg='鍒犻櫎鎴愬姛')
 
 
 @supplier_portal_controller.get(

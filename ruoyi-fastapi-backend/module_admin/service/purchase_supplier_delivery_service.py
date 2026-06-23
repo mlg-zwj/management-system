@@ -41,6 +41,8 @@ from module_admin.entity.vo.purchase_supplier_delivery_vo import (
     PurchaseSupplierDeliveryProcessModel,
     PurchaseSupplierDeliveryUpdateModel,
     SupplierDeliveryAvailableDetailQueryModel,
+    SupplierExceptionSubmitModel,
+    SupplierMoldQueryModel,
     SupplierOrderConfirmModel,
     SupplierOrderProgressModel,
 )
@@ -56,6 +58,7 @@ from module_admin.service.purchase_supplier_delivery_notice_service import Purch
 from module_admin.service.purchase_supplier_delivery_order_service import PurchaseSupplierDeliveryOrderService
 from module_admin.service.purchase_supplier_delivery_quantity_service import PurchaseSupplierDeliveryQuantityService
 from module_admin.service.purchase_supplier_delivery_query_service import PurchaseSupplierDeliveryQueryService
+from module_admin.service.purchase_supplier_delivery_qr_service import PurchaseSupplierDeliveryQrService
 from module_admin.service.purchase_supplier_delivery_read_facade_service import PurchaseSupplierDeliveryReadFacadeService
 from module_admin.service.purchase_supplier_delivery_tracking_service import PurchaseSupplierDeliveryTrackingService
 
@@ -98,6 +101,35 @@ class PurchaseSupplierDeliveryService:
     async def generate_delivery_no(cls, db: AsyncSession) -> str:
         return await PurchaseSupplierDeliveryCreateService.generate_delivery_no(
             db,
+            delivery_service=cls,
+        )
+
+    @classmethod
+    async def ensure_delivery_qr_code(cls, db: AsyncSession, delivery: PurchaseSupplierDelivery, *, commit: bool = False):
+        return await PurchaseSupplierDeliveryQrService.ensure_delivery_qr(db, delivery, commit=commit)
+
+    @classmethod
+    async def bump_delivery_qr_version(
+        cls,
+        db: AsyncSession,
+        delivery_id: int,
+        *,
+        current_token: str | None,
+        current_version: int | None,
+    ) -> None:
+        await PurchaseSupplierDeliveryQrService.bump_delivery_qr_version(
+            db,
+            delivery_id,
+            current_token=current_token,
+            current_version=current_version,
+        )
+
+    @classmethod
+    async def resolve_delivery_qr_services(cls, db: AsyncSession, token: str, version: int | None = None):
+        return await PurchaseSupplierDeliveryQrService.resolve_delivery_qr(
+            db,
+            token,
+            version,
             delivery_service=cls,
         )
 
@@ -420,6 +452,36 @@ class PurchaseSupplierDeliveryService:
             partner_id,
             progress_info,
             user_id,
+            delivery_service=cls,
+        )
+
+    @classmethod
+    async def submit_supplier_exception_services(
+        cls,
+        db: AsyncSession,
+        payload: SupplierExceptionSubmitModel,
+        partner_id: int,
+        user_id: int | None,
+    ) -> dict:
+        return await PurchaseSupplierDeliveryExceptionService.submit_supplier_exception_services(
+            db,
+            payload,
+            partner_id,
+            user_id,
+            delivery_service=cls,
+        )
+
+    @classmethod
+    async def get_supplier_mold_query_services(
+        cls,
+        db: AsyncSession,
+        query: SupplierMoldQueryModel,
+        partner_id: int,
+    ) -> dict:
+        return await PurchaseSupplierDeliveryExceptionService.get_supplier_mold_query_services(
+            db,
+            query,
+            partner_id,
             delivery_service=cls,
         )
 

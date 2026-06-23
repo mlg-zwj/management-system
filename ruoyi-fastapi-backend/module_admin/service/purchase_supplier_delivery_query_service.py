@@ -138,6 +138,7 @@ class PurchaseSupplierDeliveryQueryService:
         if delivery:
             if partner_id is not None and int(delivery.partner_id or 0) != int(partner_id):
                 return None
+            await service.ensure_delivery_qr_code(db, delivery, commit=True)
             detail_list = await detail_dao.get_list_by_delivery_id(db, delivery_id)
             delivery.detail_list = await service._enrich_delivery_detail_list(db, detail_list)
             exception_list = await exception_dao.get_list_by_delivery_id(db, delivery_id)

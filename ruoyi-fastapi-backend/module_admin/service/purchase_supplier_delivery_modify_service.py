@@ -30,6 +30,7 @@ from module_admin.service.purchase_supplier_delivery_modify_snapshot_service imp
     PurchaseSupplierDeliveryModifySnapshotService,
 )
 from module_admin.service.purchase_supplier_delivery_quantity_service import PurchaseSupplierDeliveryQuantityService
+from module_admin.service.purchase_supplier_delivery_qr_service import PurchaseSupplierDeliveryQrService
 from module_admin.service.purchase_supplier_delivery_tracking_service import PurchaseSupplierDeliveryTrackingService
 
 
@@ -340,6 +341,12 @@ class PurchaseSupplierDeliveryModifyService:
                 },
             )
         await PurchaseSupplierDeliveryTrackingService.sync_delivery_tracking(db, {delivery_id})
+        await delivery_service.bump_delivery_qr_version(
+            db,
+            delivery_id,
+            current_token=getattr(delivery, 'qr_token', None),
+            current_version=getattr(delivery, 'qr_version', None),
+        )
         await PurchaseSupplierDeliveryChangeLogDao.add(
             db,
             {
@@ -523,6 +530,13 @@ class PurchaseSupplierDeliveryModifyService:
             await PurchaseSupplierDeliveryDetailDao.edit(db, update_dict)
         await PurchaseSupplierDeliveryTrackingService.sync_delivery_tracking(db, {delivery_id})
         updated_delivery = await PurchaseSupplierDeliveryDao.get_by_id(db, delivery_id)
+        current_delivery = updated_delivery or delivery
+        await PurchaseSupplierDeliveryQrService.bump_delivery_qr_version(
+            db,
+            delivery_id,
+            current_token=getattr(current_delivery, 'qr_token', None),
+            current_version=getattr(current_delivery, 'qr_version', None),
+        )
         after_snapshot = cls.serialize_delivery_snapshot(
             updated_delivery or delivery,
             await PurchaseSupplierDeliveryDetailDao.get_list_by_delivery_id(db, delivery_id),

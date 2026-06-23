@@ -6,6 +6,7 @@ export function parseDesignUpload(formData) {
     method: "post",
     data: formData,
     headers: { "Content-Type": "multipart/form-data" },
+    timeout: 15 * 60 * 1000,
   });
 }
 

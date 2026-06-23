@@ -373,6 +373,7 @@ class PurchaseSupplierDeliveryCreateService:
         delivery.delivery_qty = round(total_qty, 3)
 
         db_delivery = await delivery_dao.add(db, delivery)
+        await service.ensure_delivery_qr_code(db, db_delivery)
         delivery.id = int(db_delivery.id)
         for detail in detail_list:
             detail.delivery_id = int(db_delivery.id)

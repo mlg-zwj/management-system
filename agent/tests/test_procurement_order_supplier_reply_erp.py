@@ -9,6 +9,8 @@ from backend.app.dependencies import ErpUserContext
 from backend.app.modules.procurement import api_context as procurement_api_context
 from backend.app.modules.procurement.adapters.erp_supplier_actions import (
     supplier_reply_erp_payload,
+    supplier_exception_erp_payload,
+    supplier_mold_query_params,
     supplier_shipment_detail_payload,
     supplier_shipment_erp_payload,
 )
@@ -22,6 +24,7 @@ class _FakeSupplierReplyService:
         self.order = order
         self.events = events
         self.record_payloads: list[dict[str, Any]] = []
+        self.exception_payloads: list[dict[str, Any]] = []
         self.queue_acceptance_callback_values: list[bool] = []
 
     async def get_supplier_order_for_supplier(
@@ -58,6 +61,26 @@ class _FakeSupplierReplyService:
             "payload": {**self.order.get("payload", {}), "reply": reply},
         }
 
+    async def report_supplier_exception(
+        self,
+        *,
+        order_supplier_id: str,
+        auth_user_id: Any,
+        supplier_external_id: int | None,
+        payload: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        self.events.append("record-exception")
+        self.exception_payloads.append(payload)
+        assert order_supplier_id == self.order["id"]
+        assert auth_user_id is None
+        assert supplier_external_id == 9001
+        return {
+            "id": "exception-1",
+            "orderSupplierId": order_supplier_id,
+            "reason": payload.get("reason"),
+            "exceptionType": payload.get("exceptionType") or "delay",
+        }
+
 
 class _FakeErpSupplierClient:
     def __init__(self, events: list[str], *, fail: bool = False) -> None:
@@ -66,6 +89,8 @@ class _FakeErpSupplierClient:
         self.calls: list[dict[str, Any]] = []
         self.delivery_option_calls: list[dict[str, Any]] = []
         self.delivery_calls: list[dict[str, Any]] = []
+        self.exception_calls: list[dict[str, Any]] = []
+        self.mold_query_calls: list[dict[str, Any]] = []
 
     def call_agent_procurement_endpoint(
         self,
@@ -89,6 +114,18 @@ class _FakeErpSupplierClient:
         self.events.append("delivery")
         self.delivery_calls.append(payload)
         return {"deliveryId": 9901, "deliveryNo": "DEL202606190001"}
+
+    def submit_supplier_exception(self, payload: dict[str, Any]) -> dict[str, Any]:
+        self.events.append("exception")
+        self.exception_calls.append(payload)
+        if self.fail:
+            raise ProcurementApiError("POST", "/supplier/exception", 400, "ERP 已拒绝异常")
+        return {"exceptionId": 661, "processStatus": "pending"}
+
+    def query_supplier_by_mold(self, **params: Any) -> dict[str, Any]:
+        self.events.append("mold-query")
+        self.mold_query_calls.append(params)
+        return {"moldNo": params["moldNo"], "orders": [{"orderNo": "PO202606100001"}]}
 
 
 def _erp_supplier_user() -> ErpUserContext:
@@ -115,6 +152,13 @@ def _supplier_order() -> dict[str, Any]:
         "payload": {
             "dispatchId": 701,
             "requiresPrice": False,
+            "details": [
+                {
+                    "purchaseOrderDetailId": 778,
+                    "materialNo": "MAT-001",
+                    "partName": "零件A",
+                }
+            ],
             "requestKey": "erp-purchase-order:8801:purchase",
         },
         "order": {
@@ -149,6 +193,32 @@ def test_supplier_reply_payload_prefers_projected_erp_order_id() -> None:
     assert payload["purchaseOrderId"] == 216
     assert payload["replyType"] == "accept_order"
     assert payload["projectionOrderSupplierId"] == "assignment-1"
+
+
+def test_supplier_exception_payload_uses_order_and_matching_detail() -> None:
+    payload = supplier_exception_erp_payload(
+        _supplier_order(),
+        {
+            "exceptionType": "delay",
+            "reason": "交期需要延后",
+            "affectedMaterialNo": "MAT-001",
+            "requestedDeliveryDate": "2026-06-25T10:00:00",
+        },
+    )
+
+    assert payload == {
+        "orderId": 8801,
+        "orderDetailId": 778,
+        "exceptionType": "delay",
+        "reason": "交期需要延后",
+        "requestedDeliveryDate": "2026-06-25 10:00:00",
+    }
+
+
+def test_supplier_mold_query_params_requires_mold_no() -> None:
+    assert supplier_mold_query_params(" M2501 ", page_size=20) == {"moldNo": "M2501", "pageSize": 20}
+    with pytest.raises(ValueError, match="模具号不能为空"):
+        supplier_mold_query_params("")
 
 
 def test_supplier_shipment_detail_payload_accepts_order_detail_id_alias() -> None:
@@ -253,6 +323,48 @@ async def test_supplier_erp_actions_create_delivery_builds_payload_before_call()
 
 
 @pytest.mark.anyio
+async def test_supplier_erp_actions_submit_exception_builds_payload_before_call() -> None:
+    events: list[str] = []
+    client = _FakeErpSupplierClient(events)
+
+    result = await supplier_erp_actions.submit_supplier_exception_to_erp(
+        "erp-token",
+        _supplier_order(),
+        {"reason": "延期", "affectedMaterialNo": "MAT-001"},
+        client_factory=lambda _token: client,
+    )
+
+    assert events == ["exception"]
+    assert client.exception_calls == [
+        {
+            "orderId": 8801,
+            "orderDetailId": 778,
+            "exceptionType": "delay",
+            "reason": "延期",
+        }
+    ]
+    assert result["payload"] == client.exception_calls[0]
+    assert result["erpResult"] == {"exceptionId": 661, "processStatus": "pending"}
+
+
+@pytest.mark.anyio
+async def test_supplier_erp_actions_query_mold_uses_supplier_endpoint() -> None:
+    events: list[str] = []
+    client = _FakeErpSupplierClient(events)
+
+    result = await supplier_erp_actions.query_supplier_mold_in_erp(
+        "erp-token",
+        "M2501",
+        page_size=25,
+        client_factory=lambda _token: client,
+    )
+
+    assert events == ["mold-query"]
+    assert client.mold_query_calls == [{"moldNo": "M2501", "pageSize": 25}]
+    assert result == {"moldNo": "M2501", "orders": [{"orderNo": "PO202606100001"}]}
+
+
+@pytest.mark.anyio
 async def test_supplier_erp_actions_wraps_bad_shipment_payload() -> None:
     with pytest.raises(supplier_erp_actions.SupplierShipmentPayloadError):
         await supplier_erp_actions.create_supplier_delivery_in_erp(
@@ -345,3 +457,110 @@ async def test_supplier_reply_does_not_update_agent_projection_when_erp_fails(
     assert "供应商回复同步失败" in str(exc_info.value.detail)
     assert events == ["lookup", "erp"]
     assert service.record_payloads == []
+
+
+@pytest.mark.anyio
+async def test_supplier_exception_calls_erp_before_agent_projection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[str] = []
+    service = _FakeSupplierReplyService(_supplier_order(), events)
+    erp_client = _FakeErpSupplierClient(events)
+    monkeypatch.setattr(
+        procurement_api_context,
+        "erp_supplier_client",
+        lambda _token: erp_client,
+    )
+    monkeypatch.setattr(
+        procurement_api_context,
+        "procurement_event_dispatcher",
+        _FakeProcurementEventDispatcher(),
+    )
+
+    result = await procurement_supplier_router.report_supplier_order_exception(
+        "assignment-1",
+        procurement_supplier_router.SupplierExceptionBody(
+            exceptionType="delay",
+            reason="供应商申请延期",
+            affectedMaterialNo="MAT-001",
+        ),
+        service,  # type: ignore[arg-type]
+        object(),  # type: ignore[arg-type]
+        object(),  # type: ignore[arg-type]
+        None,
+        _erp_supplier_user(),
+        service,  # type: ignore[arg-type]
+    )
+
+    assert events == ["lookup", "exception", "record-exception"]
+    assert erp_client.exception_calls == [
+        {
+            "orderId": 8801,
+            "orderDetailId": 778,
+            "exceptionType": "delay",
+            "reason": "供应商申请延期",
+        }
+    ]
+    assert service.exception_payloads == [
+        {
+            "exceptionType": "delay",
+            "reason": "供应商申请延期",
+            "affectedMaterialNo": "MAT-001",
+        }
+    ]
+    assert result["erpActionResult"] == {
+        "payload": erp_client.exception_calls[0],
+        "erpResult": {"exceptionId": 661, "processStatus": "pending"},
+    }
+
+
+@pytest.mark.anyio
+async def test_supplier_exception_does_not_update_agent_projection_when_erp_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[str] = []
+    service = _FakeSupplierReplyService(_supplier_order(), events)
+    monkeypatch.setattr(
+        procurement_api_context,
+        "erp_supplier_client",
+        lambda _token: _FakeErpSupplierClient(events, fail=True),
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        await procurement_supplier_router.report_supplier_order_exception(
+            "assignment-1",
+            procurement_supplier_router.SupplierExceptionBody(reason="供应商申请延期"),
+            service,  # type: ignore[arg-type]
+            object(),  # type: ignore[arg-type]
+            object(),  # type: ignore[arg-type]
+            None,
+            _erp_supplier_user(),
+            service,  # type: ignore[arg-type]
+        )
+
+    assert exc_info.value.status_code == 400
+    assert "供应商异常同步失败" in str(exc_info.value.detail)
+    assert events == ["lookup", "exception"]
+    assert service.exception_payloads == []
+
+
+@pytest.mark.anyio
+async def test_supplier_mold_query_route_calls_erp(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[str] = []
+    erp_client = _FakeErpSupplierClient(events)
+    monkeypatch.setattr(
+        procurement_api_context,
+        "erp_supplier_client",
+        lambda _token: erp_client,
+    )
+
+    result = await procurement_supplier_router.query_supplier_orders_by_mold(
+        procurement_supplier_router.SupplierMoldQueryBody(moldNo="M2501", pageSize=25),
+        _erp_supplier_user(),
+    )
+
+    assert events == ["mold-query"]
+    assert erp_client.mold_query_calls == [{"moldNo": "M2501", "pageSize": 25}]
+    assert result == {"moldNo": "M2501", "orders": [{"orderNo": "PO202606100001"}]}

@@ -4,7 +4,7 @@
  * 独立认证页和公开页面使用的紧凑顶部导航。
  */
 
-import { PanelRight } from "lucide-react";
+import { ListChecks, PanelRight } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { t } from "@/lib/localization";
 import { useLocalSettings } from "@/lib/useLocalSettings";
@@ -14,6 +14,8 @@ export function TopFrostedNav() {
   const pathname = usePathname();
   const settings = useLocalSettings();
   const multifunctionOpen = useWorkspaceStore((state) => state.multifunctionOpen);
+  const suggestedActions = useWorkspaceStore((state) => state.suggestedActions);
+  const suggestedActionHandler = useWorkspaceStore((state) => state.suggestedActionHandler);
   const toggleMultifunction = useWorkspaceStore((state) => state.toggleMultifunction);
   const showSessionTools = pathname.startsWith("/session/");
 
@@ -35,6 +37,32 @@ export function TopFrostedNav() {
           >
             <PanelRight size={20} strokeWidth={2} />
           </button>
+          {multifunctionOpen ? (
+            <section className="top-control-panel" aria-label="控制面板">
+              <div className="top-control-panel-title">
+                <ListChecks size={14} />
+                <span>下一步建议</span>
+              </div>
+              {suggestedActions.length ? (
+                <div className="top-control-suggestion-list">
+                  {suggestedActions.map((action, index) => (
+                    <button
+                      className="top-control-suggestion-chip"
+                      data-risk={action.riskLevel ?? "low"}
+                      key={action.id ?? `${action.prompt ?? action.title ?? "suggestion"}:${index}`}
+                      title={action.prompt ?? action.description ?? action.title ?? undefined}
+                      type="button"
+                      onClick={() => suggestedActionHandler?.(action)}
+                    >
+                      {action.title ?? action.label ?? action.prompt ?? "继续追问"}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="top-control-empty">暂无可用建议</div>
+              )}
+            </section>
+          ) : null}
         </div>
       </nav>
     </header>

@@ -51,6 +51,11 @@ const DEFAULT_CAPABILITIES: NormalizedRoleCapabilities = {
 
 const FALLBACK_ROLE_CAPABILITIES: Record<string, Partial<NormalizedRoleCapabilities>> = {
   design_user: { designUpload: true, proactiveConversation: false, workbenchLayout: "design_intake" },
+  material_user: {
+    accountPermissionQuery: true,
+    proactiveConversation: true,
+    workbenchLayout: "material_maintenance",
+  },
   design_manager: {
     approvalProfile: "design_manager",
     warehouseQuery: true,
@@ -87,6 +92,7 @@ const FALLBACK_ROLE_CAPABILITIES: Record<string, Partial<NormalizedRoleCapabilit
 };
 
 const ROLE_LABELS: Record<string, string> = {
+  material_user: "Material maintenance",
   purchase_user: "采购人员",
   purchase_manager: "采购主管",
   outsource_manager: "委外主管",
@@ -140,6 +146,17 @@ const WORKBENCH_LAYOUTS: Record<string, Omit<RoleWorkbenchView, "title" | "featu
     primaryTaskLabel: "打开审批待办",
     conversationLabel: "新建审批对话",
     composerPlaceholder: "可查询审批详情、整理风险或说明处理意见...",
+  },
+  material_maintenance: {
+    layout: "material_maintenance",
+    summary: "Material master-data maintenance tasks raised by design uploads.",
+    lanes: [
+      { key: "maintenance", title: "Maintenance tasks", summary: "Handle missing density, new material and hardware code issues." },
+      { key: "feedback", title: "Design feedback", summary: "Notify design to parse or upload again after maintenance." },
+    ],
+    primaryTaskLabel: "Open material tasks",
+    conversationLabel: "New material conversation",
+    composerPlaceholder: "Ask about missing material data, density, hardware code or maintenance progress...",
   },
   buyer_task_board: {
     layout: "buyer_task_board",

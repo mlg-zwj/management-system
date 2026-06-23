@@ -30,6 +30,7 @@ export type UIAction = {
   title?: string | null;
   description?: string | null;
   actionType?: string | null;
+  completeBeforeOpenInteractionType?: string | null;
   prompt?: string | null;
   routePath?: string | null;
   routeQuery?: Record<string, unknown> | null;
@@ -133,7 +134,19 @@ function isPlainUrl(value: string) {
   return value.startsWith("https://") || value.startsWith("http://");
 }
 
-function renderInlineMarkdown(text: string, keyPrefix: string): ReactNode[] {
+function isInlineOnlyAction(action: UIAction) {
+  return (
+    action.actionType === "embedded.preplan.outsource_suggestions.open" ||
+    action.actionType === "embedded.preplan.formal_schedule.open"
+  );
+}
+
+function renderInlineMarkdown(
+  text: string,
+  keyPrefix: string,
+  actions: UIAction[] = [],
+  onActionClick?: (action: UIAction) => void,
+): ReactNode[] {
   const nodes: ReactNode[] = [];
   const tokenPattern = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\)|https?:\/\/[^\s]+)/g;
   let cursor = 0;
@@ -153,11 +166,31 @@ function renderInlineMarkdown(text: string, keyPrefix: string): ReactNode[] {
       const labelEnd = token.indexOf("](");
       const label = token.slice(1, labelEnd);
       const href = token.slice(labelEnd + 2, -1);
-      nodes.push(
-        <a href={href} key={key} rel="noreferrer" target="_blank">
-          {label}
-        </a>,
-      );
+      if (href.startsWith("agent-action:")) {
+        const actionId = href.slice("agent-action:".length);
+        const action = actions.find((item) => item.id === actionId);
+        nodes.push(
+          <button
+            className="ai-inline-action"
+            disabled={!action}
+            key={key}
+            type="button"
+            onClick={() => {
+              if (action) {
+                onActionClick?.(action);
+              }
+            }}
+          >
+            {label}
+          </button>,
+        );
+      } else {
+        nodes.push(
+          <a href={href} key={key} rel="noreferrer" target="_blank">
+            {label}
+          </a>,
+        );
+      }
     } else if (isPlainUrl(token)) {
       nodes.push(
         <a href={token} key={key} rel="noreferrer" target="_blank">
@@ -174,7 +207,15 @@ function renderInlineMarkdown(text: string, keyPrefix: string): ReactNode[] {
   return nodes;
 }
 
-function MarkdownBlock({ content }: { content: string }) {
+function MarkdownBlock({
+  actions,
+  content,
+  onActionClick,
+}: {
+  actions?: UIAction[];
+  content: string;
+  onActionClick?: (action: UIAction) => void;
+}) {
   const parts = useMemo(() => {
     const blocks: Array<{ type: "text" | "code"; content: string; language?: string }> = [];
     const fencePattern = /```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g;
@@ -217,7 +258,9 @@ function MarkdownBlock({ content }: { content: string }) {
           rendered.push(
             <ul key={`ul-${blockIndex}-${rendered.length}`}>
               {items.map((item, itemIndex) => (
-                <li key={`li-${itemIndex}`}>{renderInlineMarkdown(item, `li-${blockIndex}-${itemIndex}`)}</li>
+                <li key={`li-${itemIndex}`}>
+                  {renderInlineMarkdown(item, `li-${blockIndex}-${itemIndex}`, actions, onActionClick)}
+                </li>
               ))}
             </ul>,
           );
@@ -240,7 +283,7 @@ function MarkdownBlock({ content }: { content: string }) {
             const HeadingTag = `h${heading[1].length}` as "h1" | "h2" | "h3";
             rendered.push(
               <HeadingTag key={`h-${blockIndex}-${lineIndex}`}>
-                {renderInlineMarkdown(heading[2], `h-${blockIndex}-${lineIndex}`)}
+                {renderInlineMarkdown(heading[2], `h-${blockIndex}-${lineIndex}`, actions, onActionClick)}
               </HeadingTag>,
             );
             return;
@@ -248,7 +291,7 @@ function MarkdownBlock({ content }: { content: string }) {
           flushList();
           rendered.push(
             <p key={`p-${blockIndex}-${lineIndex}`}>
-              {renderInlineMarkdown(trimmed, `p-${blockIndex}-${lineIndex}`)}
+              {renderInlineMarkdown(trimmed, `p-${blockIndex}-${lineIndex}`, actions, onActionClick)}
             </p>,
           );
         });
@@ -326,12 +369,13 @@ function UIActionList({
   if (actions.length === 0) {
     return null;
   }
-  const suggestedActions = actions.filter(
-    (action) => action.actionType === "chat.suggested_question.send" && Boolean(action.prompt),
-  );
   const regularActions = actions.filter(
-    (action) => !(action.actionType === "chat.suggested_question.send" && Boolean(action.prompt)),
+    (action) => !(action.actionType === "chat.suggested_question.send" && Boolean(action.prompt)) && !isInlineOnlyAction(action),
   );
+
+  if (regularActions.length === 0) {
+    return null;
+  }
 
   return (
     <div className="ai-action-list">
@@ -367,28 +411,6 @@ function UIActionList({
           </div>
         );
       })}
-      {suggestedActions.length ? (
-        <div className="ai-suggested-question-panel">
-          <div className="ai-suggested-question-title">
-            <ListChecks size={14} />
-            <span>下一步建议</span>
-          </div>
-          <div className="ai-suggested-question-list">
-            {suggestedActions.map((action, index) => (
-              <button
-                className="ai-suggested-question-chip"
-                data-risk={action.riskLevel ?? "low"}
-                key={action.id ?? index}
-                title={action.prompt ?? action.description ?? action.title ?? undefined}
-                type="button"
-                onClick={() => onActionClick?.(action)}
-              >
-                {action.title ?? action.label ?? action.prompt ?? "继续追问"}
-              </button>
-            ))}
-          </div>
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -1386,7 +1408,7 @@ export function AiRichMessage({
         <ReasoningPanel content={reasoningContent} streaming={streaming} />
       ) : null}
       <div className="message-content" data-streaming={streaming ? "true" : "false"}>
-        {content ? <MarkdownBlock content={content} /> : streaming ? " " : null}
+        {content ? <MarkdownBlock actions={uiActions} content={content} onActionClick={onUiActionClick} /> : streaming ? " " : null}
       </div>
       <MessageWidgetList widgets={visibleWidgets} />
       {beforeInteraction}

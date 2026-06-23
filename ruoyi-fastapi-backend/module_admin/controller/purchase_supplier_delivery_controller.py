@@ -16,6 +16,7 @@ from module_admin.entity.vo.purchase_supplier_delivery_vo import (
     PurchaseSupplierDeliveryModel,
     PurchaseSupplierDeliveryExceptionModel,
     PurchaseSupplierDeliveryExceptionPageQueryModel,
+    PurchaseSupplierDeliveryQrResolveModel,
     PurchaseSupplierDeliveryModifyRequestModel,
     PurchaseSupplierDeliveryModifySubmitModel,
     PurchaseSupplierDeliveryPageQueryModel,
@@ -108,6 +109,26 @@ async def create_purchase_supplier_delivery_modify_request(
     )
     logger.info('Create supplier delivery modify request successfully')
     return ResponseUtil.success(data=result, msg='已提交发货单修改申请，等待供应商确认')
+
+
+@purchase_supplier_delivery_controller.get(
+    '/scan',
+    summary='Resolve supplier delivery QR code',
+    response_model=DynamicResponseModel[PurchaseSupplierDeliveryQrResolveModel],
+    dependencies=[UserInterfaceAuthDependency('purchase:supplierDelivery:query')],
+)
+async def resolve_purchase_supplier_delivery_qr(
+    request: Request,
+    token: Annotated[str, Query(description='Delivery QR token')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    version: Annotated[int | None, Query(description='Delivery QR version')] = None,
+) -> Response:
+    result = await PurchaseSupplierDeliveryService.resolve_delivery_qr_services(query_db, token, version)
+    if result.delivery is not None:
+        detail = await PurchaseSupplierDeliveryService.get_delivery_detail_services(query_db, int(result.delivery.id))
+        result.delivery = PurchaseSupplierDeliveryModel.model_validate(detail, from_attributes=True) if detail else result.delivery
+    logger.info('Resolve purchase supplier delivery QR successfully')
+    return ResponseUtil.success(data=result)
 
 
 @purchase_supplier_delivery_controller.get(
