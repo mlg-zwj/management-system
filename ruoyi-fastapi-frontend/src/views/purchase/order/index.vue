@@ -232,6 +232,12 @@
             <el-table-column label="最新预计到货" width="150">
               <template #default="scope">{{ parseTime(scope.row.latestExpectedDate, "{y}-{m}-{d}") || "-" }}</template>
             </el-table-column>
+            <el-table-column label="图纸" width="130">
+              <template #default="scope">
+                <el-tag :type="drawingStatusTagType(scope.row.drawingStatus)" size="small">{{ scope.row.drawingStatusLabel || "-" }}</el-tag>
+                <el-button v-if="scope.row.drawingPreviewUrl" link type="primary" icon="View" @click="openDrawingPreview(scope.row)">预览</el-button>
+              </template>
+            </el-table-column>
             <el-table-column label="是否延期" width="100">
               <template #default="scope">
                 <el-tag v-if="Number(scope.row.delayFlag || 0) === 1" type="danger">延期</el-tag>
@@ -249,6 +255,7 @@
         </template>
       </el-skeleton>
     </el-dialog>
+    <PurchaseDrawingPreviewDialog v-model="drawingPreviewOpen" :drawing="drawingPreviewRow || {}" />
     <ProcurementConversationDialog
       v-model="conversationOpen"
       mode="purchase"
@@ -269,6 +276,7 @@ import { getPurchaseOrder, getPurchaseOrderDetailList, listPurchaseOrder } from 
 import { confirmRejectTransfer, getRejectTransferTask, listRejectTransferTask } from "@/api/purchase/rejectTransfer";
 import { createSupplierProcessConfirm, executeSupplierProcessCancel, listSupplierProcessConfirm } from "@/api/supplierProcessConfirm";
 import ProcurementConversationDialog from "@/components/ProcurementConversationDialog.vue";
+import PurchaseDrawingPreviewDialog from "../components/PurchaseDrawingPreviewDialog.vue";
 
 const { proxy } = getCurrentInstance();
 const route = useRoute();
@@ -290,6 +298,8 @@ const conversationOpen = ref(false);
 const conversationResolvePayload = ref(null);
 const conversationListParams = ref({});
 const dateRange = ref([]);
+const drawingPreviewOpen = ref(false);
+const drawingPreviewRow = ref(null);
 const queryParams = ref({
   pageNum: 1,
   pageSize: 10,
@@ -391,6 +401,21 @@ function deliveryRiskTagType(status) {
   return map[status] || "info";
 }
 
+function drawingStatusTagType(status) {
+  if (status === "has_drawing") return "success";
+  if (status === "no_drawing") return "info";
+  return "warning";
+}
+
+function openDrawingPreview(row = {}) {
+  if (!row.drawingPreviewUrl) {
+    ElMessage.warning("当前明细没有可预览的图纸地址");
+    return;
+  }
+  drawingPreviewRow.value = row;
+  drawingPreviewOpen.value = true;
+}
+
 function canHandleRejectTransfer(row = {}) {
   const hasOpenTask = row?.hasOpenRejectTransferTask ?? row?.has_open_reject_transfer_task;
   if (hasOpenTask !== undefined && hasOpenTask !== null) return Boolean(hasOpenTask);
@@ -437,6 +462,12 @@ function normalizePurchaseOrderDetail(source = {}) {
     latestExpectedDate: source.latestExpectedDate ?? source.latest_expected_date,
     delayFlag: source.delayFlag ?? source.delay_flag ?? 0,
     delayReason: source.delayReason ?? source.delay_reason,
+    drawingStatus: source.drawingStatus ?? source.drawing_status ?? "",
+    drawingStatusLabel: source.drawingStatusLabel ?? source.drawing_status_label ?? "",
+    drawingSource: source.drawingSource ?? source.drawing_source ?? "",
+    drawingPreviewUrl: source.drawingPreviewUrl ?? source.drawing_preview_url ?? "",
+    drawingDownloadUrl: source.drawingDownloadUrl ?? source.drawing_download_url ?? "",
+    drawingFileName: source.drawingFileName ?? source.drawing_file_name ?? "",
     remark: source.remark,
   };
 }

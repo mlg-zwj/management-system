@@ -1,4 +1,5 @@
 import type { PurchaseWorkbenchDetail } from "./types";
+import { PurchaseDrawingPreviewButton } from "./PurchaseDrawingPreview";
 
 export function PurchaseWorkbenchOrderDeliveryDetailTable({ details }: { details: PurchaseWorkbenchDetail[] }) {
   if (details.length === 0) {
@@ -21,6 +22,7 @@ export function PurchaseWorkbenchOrderDeliveryDetailTable({ details }: { details
               <td>
                 <strong>{detail.itemName}</strong>
                 <span>{[detail.partNo, detail.moldNo].filter(Boolean).join(" / ") || detail.specification}</span>
+                <PurchaseDrawingPreviewButton source={detail} />
               </td>
               <td>{detail.totalQuantityLabel}</td>
               <td>

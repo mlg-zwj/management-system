@@ -9,6 +9,7 @@ import {
   purchaseWorkbenchGroupReceiveLabel,
   purchaseWorkbenchGroupSupplierLabel,
 } from "./purchaseWorkbenchGroupDisplayModel";
+import { PurchaseDrawingPreviewButton } from "./PurchaseDrawingPreview";
 import { PurchaseWorkbenchSplitTaskCard } from "./PurchaseWorkbenchSplitTaskCard";
 
 export function PurchaseWorkbenchGroupDetailContent({
@@ -110,6 +111,7 @@ export function PurchaseWorkbenchGroupDetailContent({
                       .filter(Boolean)
                       .join(" / ") || "-"}
                   </span>
+                  <PurchaseDrawingPreviewButton source={detail} />
                 </td>
                 {group.statusTone === "pending" ? (
                   <>

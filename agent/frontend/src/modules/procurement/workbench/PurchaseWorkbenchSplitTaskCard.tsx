@@ -17,6 +17,7 @@ import {
   workbenchSplitGroupKey,
   workbenchSplitGroupName,
 } from "./splitTaskDisplayModel";
+import { PurchaseDrawingPreviewButton } from "./PurchaseDrawingPreview";
 import { useBuyerSplitTaskPublishModel } from "./useBuyerSplitTaskPublishModel";
 
 export function PurchaseWorkbenchSplitTaskCard({
@@ -169,6 +170,7 @@ export function PurchaseWorkbenchSplitTaskCard({
                     <span>名称</span>
                     <span>规格</span>
                     <span>数量</span>
+                    <span>图纸</span>
                     <span>备注</span>
                   </div>
                   {groupDetails.map((detail, detailIndex) => (
@@ -177,6 +179,7 @@ export function PurchaseWorkbenchSplitTaskCard({
                       <strong>{detail.itemName}</strong>
                       <span>{detail.specification}</span>
                       <span>{detail.quantityLabel}</span>
+                      <PurchaseDrawingPreviewButton source={detail} />
                       <span>{detail.partNo ?? item.materialTypeLabel}</span>
                     </div>
                   ))}

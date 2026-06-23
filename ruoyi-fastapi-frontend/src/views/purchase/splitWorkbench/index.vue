@@ -104,7 +104,7 @@
                 <el-table-column label="图纸" min-width="120">
                   <template #default="{ row }">
                     <el-tag :type="drawingStatusTagType(row.drawingStatus)" size="small">{{ row.drawingStatusLabel || "-" }}</el-tag>
-                    <el-button v-if="row.drawingPreviewUrl" link type="primary" icon="View" @click.stop="openDrawingPreview(row)" />
+                    <el-button v-if="row.drawingPreviewUrl" link type="primary" icon="View" @click.stop="openDrawingPreview(row)">预览</el-button>
                   </template>
                 </el-table-column>
                 <el-table-column prop="remainingQuantity" label="剩余数量" min-width="90" />
@@ -220,7 +220,7 @@
                     <div class="detail-secondary">
                       图纸：<el-tag :type="drawingStatusTagType(detail.drawingStatus)" size="small">{{ detail.drawingStatusLabel || "-" }}</el-tag>
                       <span v-if="detail.drawingSource"> / {{ detail.drawingSource }}</span>
-                      <el-button v-if="detail.drawingPreviewUrl" link type="primary" icon="View" @click.stop="openDrawingPreview(detail)" />
+                      <el-button v-if="detail.drawingPreviewUrl" link type="primary" icon="View" @click.stop="openDrawingPreview(detail)">预览</el-button>
                     </div>
                   </div>
                 </div>
@@ -238,6 +238,7 @@
         </template>
       </div>
     </el-drawer>
+    <PurchaseDrawingPreviewDialog v-model="drawingPreviewOpen" :drawing="drawingPreviewRow || {}" />
   </div>
 </template>
 
@@ -248,6 +249,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { parseTime } from "@/utils/ruoyi";
 import { labelProcurementCategory } from "@/utils/procurementMeta";
 import { listReceiveSite } from "@/api/purchase/receiveSite";
+import PurchaseDrawingPreviewDialog from "../components/PurchaseDrawingPreviewDialog.vue";
 import {
   confirmPurchaseWorkbenchSplit,
   getPurchaseWorkbenchSplitDetail,
@@ -273,6 +275,8 @@ const activeGroupKey = ref("");
 const selectedDetailIds = ref([]);
 const stagedAssignments = ref({});
 const initialGroupMap = ref({});
+const drawingPreviewOpen = ref(false);
+const drawingPreviewRow = ref(null);
 
 function normalizeSplitRow(item = {}) {
   return {
@@ -521,9 +525,12 @@ function drawingStatusTagType(status) {
 }
 
 function openDrawingPreview(row = {}) {
-  if (row.drawingPreviewUrl) {
-    window.open(row.drawingPreviewUrl, "_blank");
+  if (!row.drawingPreviewUrl) {
+    ElMessage.warning("当前明细没有可预览的图纸地址");
+    return;
   }
+  drawingPreviewRow.value = row;
+  drawingPreviewOpen.value = true;
 }
 
 function candidateSourceLabel(sourceType) {

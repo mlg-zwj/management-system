@@ -42,6 +42,12 @@ export type PurchaseWorkbenchDetail = {
   warehouseStatusLabel: string;
   shortageLabel: string;
   receiveSiteName?: string;
+  drawingStatus?: string;
+  drawingStatusLabel?: string;
+  drawingSource?: string;
+  drawingPreviewUrl?: string;
+  drawingDownloadUrl?: string;
+  drawingFileName?: string;
 };
 
 export type PurchaseWorkbenchSupplierTask = {

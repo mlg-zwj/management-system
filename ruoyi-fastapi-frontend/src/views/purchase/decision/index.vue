@@ -200,7 +200,7 @@
                 <div class="detail-card__meta">
                   图纸：<el-tag :type="drawingStatusTagType(item.drawingStatus)" size="small">{{ item.drawingStatusLabel || "-" }}</el-tag>
                   <span v-if="item.drawingSource"> / {{ item.drawingSource }}</span>
-                  <el-button v-if="item.drawingPreviewUrl" link type="primary" icon="View" @click="openDrawingPreview(item)" />
+                  <el-button v-if="item.drawingPreviewUrl" link type="primary" icon="View" @click="openDrawingPreview(item)">预览</el-button>
                 </div>
                 <div class="detail-card__meta">分组数量：{{ item.groupQuantity }}</div>
                 <div class="detail-card__meta">
@@ -286,6 +286,7 @@
         <el-button type="primary" :loading="quoteSubmitting" @click="submitHardwareQuote">提交审批</el-button>
       </template>
     </el-dialog>
+    <PurchaseDrawingPreviewDialog v-model="drawingPreviewOpen" :drawing="drawingPreviewRow || {}" />
     <ProcurementConversationDialog
       v-model="conversationOpen"
       mode="purchase"
@@ -316,6 +317,7 @@ import {
 } from "@/api/purchase/decision";
 import { listProcureSupplier } from "@/api/master/procureSupplier";
 import ProcurementConversationDialog from "@/components/ProcurementConversationDialog.vue";
+import PurchaseDrawingPreviewDialog from "../components/PurchaseDrawingPreviewDialog.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -340,6 +342,8 @@ const conversationOpen = ref(false);
 const conversationResolvePayload = ref(null);
 const conversationContextForm = ref(null);
 const conversationListParams = ref({});
+const drawingPreviewOpen = ref(false);
+const drawingPreviewRow = ref(null);
 
 const detailExportColumns = [
   { label: "名称", key: "materialName", width: 22 },
@@ -586,9 +590,12 @@ function drawingStatusTagType(status) {
 }
 
 function openDrawingPreview(row = {}) {
-  if (row.drawingPreviewUrl) {
-    window.open(row.drawingPreviewUrl, "_blank");
+  if (!row.drawingPreviewUrl) {
+    ElMessage.warning("当前明细没有可预览的图纸地址");
+    return;
   }
+  drawingPreviewRow.value = row;
+  drawingPreviewOpen.value = true;
 }
 
 function priorityDisplay(value) {

@@ -28,6 +28,13 @@ export const PURCHASE_WORKBENCH_RECEIVE_SITE_KEYS = [
   "address",
 ];
 
+const PURCHASE_WORKBENCH_DRAWING_STATUS_KEYS = ["drawingStatus", "drawing_status"];
+const PURCHASE_WORKBENCH_DRAWING_STATUS_LABEL_KEYS = ["drawingStatusLabel", "drawing_status_label", "drawingFlag", "drawing_flag"];
+const PURCHASE_WORKBENCH_DRAWING_SOURCE_KEYS = ["drawingSource", "drawing_source", "drawingCategory", "drawing_category"];
+const PURCHASE_WORKBENCH_DRAWING_PREVIEW_URL_KEYS = ["drawingPreviewUrl", "drawing_preview_url"];
+const PURCHASE_WORKBENCH_DRAWING_DOWNLOAD_URL_KEYS = ["drawingDownloadUrl", "drawing_download_url"];
+const PURCHASE_WORKBENCH_DRAWING_FILE_NAME_KEYS = ["drawingFileName", "drawing_file_name", "drawingName", "drawing_name"];
+
 export function normalizePurchaseWorkbenchDetail(
   detail: Record<string, unknown>,
   index: number,
@@ -96,5 +103,11 @@ export function normalizePurchaseWorkbenchDetail(
     shortageLabel: purchaseWorkbenchShortageLabel(records),
     receiveSiteName:
       firstCompactText(records, PURCHASE_WORKBENCH_RECEIVE_SITE_KEYS) ?? undefined,
+    drawingStatus: firstCompactText(records, PURCHASE_WORKBENCH_DRAWING_STATUS_KEYS) ?? undefined,
+    drawingStatusLabel: firstCompactText(records, PURCHASE_WORKBENCH_DRAWING_STATUS_LABEL_KEYS) ?? undefined,
+    drawingSource: firstCompactText(records, PURCHASE_WORKBENCH_DRAWING_SOURCE_KEYS) ?? undefined,
+    drawingPreviewUrl: firstCompactText(records, PURCHASE_WORKBENCH_DRAWING_PREVIEW_URL_KEYS) ?? undefined,
+    drawingDownloadUrl: firstCompactText(records, PURCHASE_WORKBENCH_DRAWING_DOWNLOAD_URL_KEYS) ?? undefined,
+    drawingFileName: firstCompactText(records, PURCHASE_WORKBENCH_DRAWING_FILE_NAME_KEYS) ?? undefined,
   };
 }
