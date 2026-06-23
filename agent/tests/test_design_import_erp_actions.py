@@ -13,8 +13,25 @@ def test_parse_and_check_design_import_calls_parse_then_ai_check(monkeypatch: An
         def __init__(self, base_url: str, token: str, timeout: float | None = None) -> None:
             calls.append(("init", {"base_url": base_url, "token": token, "timeout": timeout}))
 
-        def parse_design_file(self, file_path: Path, sheet_type: str) -> dict[str, Any]:
-            calls.append(("parse", {"file": file_path.name, "sheetType": sheet_type}))
+        def parse_design_file(
+            self,
+            file_path: Path,
+            sheet_type: str,
+            *,
+            design_order_type: str = "new_model",
+            design_order_sub_type: str | None = None,
+        ) -> dict[str, Any]:
+            calls.append(
+                (
+                    "parse",
+                    {
+                        "file": file_path.name,
+                        "sheetType": sheet_type,
+                        "designOrderType": design_order_type,
+                        "designOrderSubType": design_order_sub_type,
+                    },
+                )
+            )
             return {"rows": [{"name": "A"}], "sheetType": sheet_type}
 
         def ai_check(self, parse_result: dict[str, Any]) -> dict[str, Any]:
@@ -28,13 +45,23 @@ def test_parse_and_check_design_import_calls_parse_then_ai_check(monkeypatch: An
         token="erp-token",
         file_path=Path("M250238-P4.xlsx"),
         sheet_type="purchase_request",
+        design_order_type="repair_other",
+        design_order_sub_type="repair_model",
     )
 
     assert parse_result["sheetType"] == "purchase_request"
     assert ai_check_result == {"ok": True}
     assert calls == [
         ("init", {"base_url": "http://erp.local", "token": "erp-token", "timeout": None}),
-        ("parse", {"file": "M250238-P4.xlsx", "sheetType": "purchase_request"}),
+        (
+            "parse",
+            {
+                "file": "M250238-P4.xlsx",
+                "sheetType": "purchase_request",
+                "designOrderType": "repair_other",
+                "designOrderSubType": "repair_model",
+            },
+        ),
         ("ai_check", parse_result),
     ]
 

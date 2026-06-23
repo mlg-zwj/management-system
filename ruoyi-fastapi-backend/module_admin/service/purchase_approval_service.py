@@ -445,6 +445,7 @@ class PurchaseApprovalService:
 
     @classmethod
     def _approval_detail_payload(cls, detail, adjusted_quantity: float) -> dict:
+        drawing_payload = cls._drawing_payload_from_detail(detail)
         return {
             'id': cls._value(detail, 'id'),
             'materialNo': cls._value(detail, 'material_no'),
@@ -452,12 +453,60 @@ class PurchaseApprovalService:
             'materialMark': cls._value(detail, 'material_mark'),
             'specification': cls._value(detail, 'specification'),
             'quantity': adjusted_quantity,
+            **drawing_payload,
             'supplierName': cls._value(detail, 'supplier_name'),
             'orderedQuantity': cls._value(detail, 'ordered_quantity'),
             'arrivalConfirmedQuantity': cls._value(detail, 'arrival_confirmed_quantity'),
             'inboundQuantity': cls._value(detail, 'inbound_quantity'),
             'originalQuantity': cls._value(detail, 'quantity'),
         }
+
+    @classmethod
+    def _drawing_payload_from_detail(cls, detail) -> dict:
+        remark = str(cls._value(detail, 'remark') or '')
+        values = cls._parse_detail_remark_parts(remark)
+        status = values.get('图纸') or cls._value(detail, 'drawing_flag') or cls._value(detail, 'drawingFlag')
+        preview_url = (
+            values.get('图纸预览')
+            or cls._value(detail, 'drawing_preview_url')
+            or cls._value(detail, 'drawingPreviewUrl')
+        )
+        download_url = (
+            values.get('图纸下载')
+            or cls._value(detail, 'drawing_download_url')
+            or cls._value(detail, 'drawingDownloadUrl')
+        )
+        file_name = (
+            values.get('图纸文件')
+            or cls._value(detail, 'drawing_file_name')
+            or cls._value(detail, 'drawingFileName')
+        )
+        status_text = str(status or '').strip()
+        has_image = bool(str(preview_url or download_url or '').strip()) or status_text in {'有图', '有图片', '有'}
+        if not status_text and (preview_url or download_url or file_name):
+            status_text = '有图'
+        if not status_text:
+            status_text = '无图'
+        return {
+            'imageStatus': '有图' if has_image else status_text,
+            'imagePreviewUrl': str(preview_url or '').strip() or None,
+            'imageDownloadUrl': str(download_url or '').strip() or None,
+            'imageFileName': str(file_name or '').strip() or None,
+        }
+
+    @classmethod
+    def _parse_detail_remark_parts(cls, remark: str) -> dict[str, str]:
+        values: dict[str, str] = {}
+        for part in remark.split('|'):
+            if ':' not in part and '：' not in part:
+                continue
+            separator = '：' if '：' in part else ':'
+            key, value = part.split(separator, 1)
+            key = key.strip()
+            value = value.strip()
+            if key and value:
+                values[key] = value
+        return values
 
     @classmethod
     async def _load_purchase_approval_details(cls, db, request_id: int) -> list[dict]:

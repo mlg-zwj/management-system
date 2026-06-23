@@ -172,6 +172,7 @@ import {
   listProcurementSuppliers,
   type AttachmentRef,
   type BuyerProcurementTask,
+  type DesignUploadBusinessType,
   type DesignUploadSheetType,
   type MoldZipImportTask,
   type ProcurementSupplier,
@@ -206,6 +207,7 @@ export function SessionConversation({
   const [busy, setBusy] = useState(false);
   const [uploadingFile, setUploadingFile] = useState(false);
   const [designSheetType, setDesignSheetType] = useState<DesignUploadSheetType>("hardware");
+  const [designBusinessType, setDesignBusinessType] = useState<DesignUploadBusinessType>("new_model");
   const [productionUploadType, setProductionUploadType] = useState<ProductionUploadType>("mold_zip");
   const [pendingAttachments, setPendingAttachments] = useState<AttachmentRef[]>([]);
   const [localMessages, setLocalMessages] = useState<ChatMessage[]>([]);
@@ -1029,6 +1031,7 @@ export function SessionConversation({
 
   async function uploadDesignSheet(file: File) {
     const uploadSheetType = designUploadSheetTypeForFile(file, designSheetType);
+    const uploadBusinessType = designBusinessType;
     if (todoOnly) {
       const uploadTitle = `${designUploadActionLabel(uploadSheetType)}: ${file.name}`;
       const session = await createSessionConversation({
@@ -1036,14 +1039,14 @@ export function SessionConversation({
         roleContext: conversationRoleContext,
         title: uploadTitle,
       });
-      await parseProcurementDesignUpload(session.session_id, file, uploadSheetType);
+      await parseProcurementDesignUpload(session.session_id, file, uploadSheetType, uploadBusinessType);
       touchSession(session.session_id);
       router.push(sessionConversationSessionPath(session.session_id, conversationRoleContext));
       return;
     }
 
     try {
-      await parseProcurementDesignUpload(sessionId, file, uploadSheetType);
+      await parseProcurementDesignUpload(sessionId, file, uploadSheetType, uploadBusinessType);
       touchSession(sessionId);
       return;
     } catch (error) {
@@ -1058,7 +1061,7 @@ export function SessionConversation({
       title: resident.title ?? "设计人员常驻会话",
       roleResidentKey: "design_user",
     });
-    await parseProcurementDesignUpload(resident.session_id, file, uploadSheetType);
+    await parseProcurementDesignUpload(resident.session_id, file, uploadSheetType, uploadBusinessType);
     touchSession(resident.session_id);
     router.replace(replaceSessionIdInCurrentUrl(resident.session_id));
   }
@@ -1642,6 +1645,7 @@ export function SessionConversation({
       {!todoOnly ? (
         <SessionConversationComposer
           busy={busy}
+          designBusinessType={designBusinessType}
           designSheetType={designSheetType}
           designUploadEnabled={designUploadEnabled}
           draft={draft}
@@ -1657,6 +1661,7 @@ export function SessionConversation({
           settings={settings}
           uploadingFile={uploadingFile}
           onAttachClick={handleAttachClick}
+          onDesignBusinessTypeChange={setDesignBusinessType}
           onDesignSheetTypeChange={setDesignSheetType}
           onDraftChange={setDraft}
           onFileChange={handleFileChange}

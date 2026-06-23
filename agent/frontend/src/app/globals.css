@@ -4087,6 +4087,167 @@ button.ai-action-chip:hover {
   max-width: 340px;
 }
 
+.design-upload-drawing-link {
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  background: transparent;
+  color: #16a34a;
+  cursor: pointer;
+  padding: 0;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.design-upload-drawing-link:hover {
+  color: #15803d;
+}
+
+.design-upload-drawing-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  display: grid;
+  place-items: center;
+  background: rgba(15, 23, 42, 0.45);
+  padding: 24px;
+}
+
+.design-upload-drawing-dialog {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(940px, calc(100vw - 48px));
+  max-height: min(760px, calc(100vh - 48px));
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 24px 70px rgba(15, 23, 42, 0.28);
+}
+
+.design-upload-drawing-dialog__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  padding: 14px 16px;
+}
+
+.design-upload-drawing-dialog__header div {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.design-upload-drawing-dialog__header span {
+  color: var(--success);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.design-upload-drawing-dialog__header h3 {
+  overflow: hidden;
+  margin: 0;
+  color: var(--text);
+  font-size: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.design-upload-drawing-dialog__actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.design-upload-drawing-dialog__actions a {
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-strong);
+  color: var(--blue);
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 750;
+  text-decoration: none;
+}
+
+.design-upload-drawing-dialog__actions a:hover {
+  color: #1d4ed8;
+}
+
+.design-upload-drawing-dialog__header button {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-strong);
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 22px;
+  line-height: 1;
+}
+
+.design-upload-drawing-dialog__header button:hover {
+  color: var(--text);
+}
+
+.design-upload-drawing-dialog__body {
+  display: grid;
+  place-items: center;
+  min-height: 420px;
+  overflow: auto;
+  background: var(--surface-strong);
+  padding: 12px;
+}
+
+.design-upload-drawing-dialog__body img {
+  display: block;
+  max-width: 100%;
+  max-height: 68vh;
+  margin: 0 auto;
+  object-fit: contain;
+}
+
+.design-upload-drawing-dialog__body iframe {
+  display: block;
+  width: 100%;
+  height: min(680px, 68vh);
+  border: 0;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.design-upload-drawing-dialog__fallback {
+  display: grid;
+  gap: 8px;
+  width: min(460px, 100%);
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 18px;
+  text-align: center;
+}
+
+.design-upload-drawing-dialog__fallback strong {
+  color: var(--text);
+  font-size: 14px;
+}
+
+.design-upload-drawing-dialog__fallback span {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
 .design-upload-preview-more {
   padding: 0 8px 8px;
 }

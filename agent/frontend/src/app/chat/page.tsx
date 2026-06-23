@@ -23,6 +23,7 @@ import {
   listSupplierOrders,
   parseProcurementDesignUpload,
   previewProductionCostSheet,
+  type DesignUploadBusinessType,
   type DesignUploadSheetType,
   type ErpContext,
   type ErpRoleResident,
@@ -70,6 +71,12 @@ import { useSessionStore } from "@/stores/session";
 const DESIGN_UPLOAD_SHEET_TYPES: Array<{ value: DesignUploadSheetType; label: string }> = [
   { value: "hardware", label: "五金" },
   { value: "steel", label: "钢料" },
+];
+
+const DESIGN_UPLOAD_BUSINESS_TYPES: Array<{ value: DesignUploadBusinessType; label: string }> = [
+  { value: "new_model", label: "新模" },
+  { value: "repair_model", label: "修模" },
+  { value: "change_model", label: "改模" },
 ];
 
 function designUploadSheetTypeLabel(value: DesignUploadSheetType) {
@@ -388,6 +395,7 @@ export default function ChatPage() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [moldZipUploading, setMoldZipUploading] = useState(false);
   const [designSheetType, setDesignSheetType] = useState<DesignUploadSheetType>("hardware");
+  const [designBusinessType, setDesignBusinessType] = useState<DesignUploadBusinessType>("new_model");
   const [productionUploadType, setProductionUploadType] = useState<ProductionUploadType>("mold_zip");
   const [supplierOrders, setSupplierOrders] = useState<ProcurementOrderAssignment[]>([]);
   const [orderPickerOpen, setOrderPickerOpen] = useState(false);
@@ -590,7 +598,7 @@ export default function ChatPage() {
       });
       if (designUploadFile) {
         setStatus(`正在${designUploadActionLabel(uploadSheetType)}`);
-        await parseProcurementDesignUpload(session.session_id, designUploadFile, uploadSheetType);
+        await parseProcurementDesignUpload(session.session_id, designUploadFile, uploadSheetType, designBusinessType);
         setSelectedFile(null);
       }
       if (content) {
@@ -916,8 +924,24 @@ export default function ChatPage() {
                               {option.label}
                             </button>
                           ))}
-                        </div>
-                        <input
+                          </div>
+                          <div className="design-sheet-type-toggle" role="radiogroup" aria-label="设计业务类型">
+                            {DESIGN_UPLOAD_BUSINESS_TYPES.map((option) => (
+                              <button
+                                aria-checked={designBusinessType === option.value}
+                                className="design-sheet-type-button"
+                                data-active={designBusinessType === option.value}
+                                disabled={busy}
+                                key={option.value}
+                                role="radio"
+                                type="button"
+                                onClick={() => setDesignBusinessType(option.value)}
+                              >
+                                {option.label}
+                              </button>
+                            ))}
+                          </div>
+                          <input
                           ref={fileInputRef}
                           hidden
                           type="file"

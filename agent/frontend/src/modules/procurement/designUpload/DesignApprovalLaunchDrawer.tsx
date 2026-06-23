@@ -34,16 +34,24 @@ const DESIGN_ORDER_TYPES = [
     description: "设计主管 -> 采购主管",
   },
   {
-    value: "repair_other",
-    label: "修改模",
+    value: "repair_model",
+    label: "修模",
+    description: "设计主管 -> 总经理 -> 采购主管",
+  },
+  {
+    value: "change_model",
+    label: "改模",
     description: "设计主管 -> 总经理 -> 采购主管",
   },
 ] as const;
 
 const DESIGN_ORDER_PROCESS_CODES: Record<(typeof DESIGN_ORDER_TYPES)[number]["value"], string> = {
   new_model: "design_new_model_approval",
-  repair_other: "design_modify_model_approval",
+  repair_model: "design_modify_model_approval",
+  change_model: "design_modify_model_approval",
 };
+
+type DesignApprovalBusinessType = (typeof DESIGN_ORDER_TYPES)[number]["value"];
 
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -126,6 +134,23 @@ function launchConfigs(interaction: InteractionRequest) {
     return byType;
   }
   return config ? { new_model: config } : {};
+}
+
+function initialBusinessType(interaction: InteractionRequest): DesignApprovalBusinessType {
+  const values = record(interaction.values) ?? {};
+  const subType = text(values.designOrderSubType ?? values.design_order_sub_type);
+  if (subType === "repair_model" || subType === "change_model") {
+    return subType;
+  }
+  return text(values.designOrderType ?? values.design_order_type) === "repair_other" ? "repair_model" : "new_model";
+}
+
+function erpDesignOrderType(value: DesignApprovalBusinessType) {
+  return value === "new_model" ? "new_model" : "repair_other";
+}
+
+function erpDesignOrderSubType(value: DesignApprovalBusinessType) {
+  return value === "new_model" ? "" : value;
 }
 
 function processName(config: Record<string, unknown> | null, fallback: string) {
@@ -244,7 +269,7 @@ export function DesignApprovalLaunchDrawer({
   const submitting = state?.submitting === true;
   const disabled = submitted || submitting;
   const [open, setOpen] = useState(false);
-  const [designOrderType, setDesignOrderType] = useState<"new_model" | "repair_other">("new_model");
+  const [designOrderType, setDesignOrderType] = useState<DesignApprovalBusinessType>(() => initialBusinessType(interaction));
   const [approverValues, setApproverValues] = useState<Record<string, string>>({});
   const [openPickerNode, setOpenPickerNode] = useState("");
   const [pickerFilters, setPickerFilters] = useState<PickerFilters>({});
@@ -255,7 +280,7 @@ export function DesignApprovalLaunchDrawer({
   const [error, setError] = useState("");
   const configs = useMemo(() => launchConfigs(interaction), [interaction]);
   const mergedConfigs = useMemo(() => ({ ...configs, ...fetchedConfigs }), [configs, fetchedConfigs]);
-  const currentConfig = record(mergedConfigs[designOrderType]);
+  const currentConfig = record(mergedConfigs[erpDesignOrderType(designOrderType)]);
   const currentNodes = useMemo(() => approvalNodes(currentConfig), [currentConfig]);
   const currentRenderNodes = useMemo(() => renderNodes(currentNodes), [currentNodes]);
   const selectedType = DESIGN_ORDER_TYPES.find((item) => item.value === designOrderType) ?? DESIGN_ORDER_TYPES[0];
@@ -286,7 +311,7 @@ export function DesignApprovalLaunchDrawer({
         }
         const config = unwrapConfig(payload);
         if (config) {
-          setFetchedConfigs((current) => ({ ...current, [designOrderType]: config }));
+      setFetchedConfigs((current) => ({ ...current, [erpDesignOrderType(designOrderType)]: config }));
         }
       })
       .catch((fetchError: unknown) => {
@@ -306,7 +331,7 @@ export function DesignApprovalLaunchDrawer({
     return null;
   }
 
-  function updateType(nextType: "new_model" | "repair_other") {
+  function updateType(nextType: DesignApprovalBusinessType) {
     setDesignOrderType(nextType);
     setApproverValues({});
     setOpenPickerNode("");
@@ -350,7 +375,8 @@ export function DesignApprovalLaunchDrawer({
       values: {
         ...(interaction.values ?? {}),
         accepted: true,
-        designOrderType,
+        designOrderType: erpDesignOrderType(designOrderType),
+        designOrderSubType: erpDesignOrderSubType(designOrderType),
         remark,
         approverOverrides,
         selectedApprovers,

@@ -15,9 +15,16 @@ def parse_and_check_design_import(
     token: str,
     file_path: Path,
     sheet_type: str,
+    design_order_type: str = "new_model",
+    design_order_sub_type: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     client = ProcurementApiClient(base_url=base_url, token=token)
-    parse_result = client.parse_design_file(file_path, sheet_type)
+    parse_result = client.parse_design_file(
+        file_path,
+        sheet_type,
+        design_order_type=design_order_type,
+        design_order_sub_type=design_order_sub_type,
+    )
     ai_check_result = client.ai_check(parse_result)
     return parse_result, ai_check_result
 

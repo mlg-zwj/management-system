@@ -178,6 +178,23 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
         columns = PurchaseRequest.__table__.columns.keys()
         self.assertIn("design_order_type", columns)
 
+    def test_build_detail_remark_keeps_drawing_preview_fields(self):
+        remark = DesignUploadImportService._build_detail_remark(
+            {
+                "drawing_flag": "有图",
+                "drawing_preview_url": "/design/upload/standard-drawing-preview?fileName=A01.png",
+                "drawing_download_url": "/design/upload/standard-drawing-download?fileName=A01.png",
+                "drawing_file_name": "A01.png",
+                "remark": "加急",
+            }
+        )
+
+        self.assertEqual(
+            remark,
+            "图纸:有图 | 图纸预览:/design/upload/standard-drawing-preview?fileName=A01.png | "
+            "图纸下载:/design/upload/standard-drawing-download?fileName=A01.png | 图纸文件:A01.png | 加急",
+        )
+
     def test_resolve_design_approval_process_code_routes_new_model_and_repair(self):
         self.assertEqual(
             DesignUploadImportService._resolve_design_approval_process_code("new_model"),

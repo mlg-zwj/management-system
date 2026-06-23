@@ -35,6 +35,47 @@ from module_admin.service.purchase_approval_service import PurchaseApprovalServi
 
 
 class PurchaseApprovalServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_approval_detail_payload_extracts_drawing_from_remark(self):
+        detail = SimpleNamespace(
+            id=1,
+            material_no='M250238-P4-A01',
+            material_name='顶针销',
+            material_mark='',
+            specification='M250238-P4-A01',
+            quantity=1,
+            supplier_name=None,
+            ordered_quantity=0,
+            arrival_confirmed_quantity=0,
+            inbound_quantity=0,
+            remark='图纸:有图 | 图纸预览:/design/upload/standard-drawing-preview?fileName=A01.png | 图纸文件:A01.png',
+        )
+
+        payload = PurchaseApprovalService._approval_detail_payload(detail, 1)
+
+        self.assertEqual(payload['imageStatus'], '有图')
+        self.assertEqual(payload['imagePreviewUrl'], '/design/upload/standard-drawing-preview?fileName=A01.png')
+        self.assertEqual(payload['imageFileName'], 'A01.png')
+
+    async def test_approval_detail_payload_defaults_missing_drawing_to_no_image(self):
+        detail = SimpleNamespace(
+            id=2,
+            material_no='M250238-P4-A02',
+            material_name='板金件',
+            material_mark='',
+            specification='M250238-P4-A02',
+            quantity=1,
+            supplier_name=None,
+            ordered_quantity=0,
+            arrival_confirmed_quantity=0,
+            inbound_quantity=0,
+            remark='图纸:无图',
+        )
+
+        payload = PurchaseApprovalService._approval_detail_payload(detail, 1)
+
+        self.assertEqual(payload['imageStatus'], '无图')
+        self.assertIsNone(payload['imagePreviewUrl'])
+
     async def test_get_todo_list_enriches_purchase_request_fields(self):
         todo = SimpleNamespace(
             id=101,

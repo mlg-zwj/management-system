@@ -1,13 +1,16 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { ClipboardList, Eye } from "lucide-react";
 import type { InteractionRequest } from "@/components/AiRichMessage";
 import type { StandardEvent } from "@/lib/api";
+import { agentProxyPath, authHeaders } from "@/lib/apiTransport";
 
 export type DesignUploadPreview = {
   id: string;
   idempotencyKey?: string | null;
   fileName: string;
+  sheetType: string;
   sheetTypeLabel: string;
   statusLabel: string;
   moldCode?: string | null;
@@ -27,6 +30,7 @@ export type DesignUploadPreview = {
 export type DesignUploadPreviewColumn = {
   key: string;
   label: string;
+  valueKeys?: string[];
 };
 
 export type DesignUploadTechRequirements = {
@@ -55,8 +59,8 @@ const DESIGN_UPLOAD_PREVIEW_COLUMN_LABELS: Record<string, string> = {
   thickTol: "厚度公差",
   length_tol: "长宽公差",
   lengthTol: "长宽公差",
-  item_code_full: "料号",
-  itemCodeFull: "料号",
+  item_code_full: "编号",
+  itemCodeFull: "编号",
   item_code: "编码",
   itemCode: "编码",
   part_no: "零件号",
@@ -107,6 +111,60 @@ const DESIGN_UPLOAD_PREVIEW_COLUMN_LABELS: Record<string, string> = {
   tech_requirements: "技术要求",
   techRequirements: "技术要求",
 };
+
+const DESIGN_UPLOAD_HARDWARE_PREVIEW_COLUMNS: DesignUploadPreviewColumn[] = [
+  {
+    key: "hardware_item_name",
+    label: "名称",
+    valueKeys: ["item_name", "itemName", "material_name", "materialName", "part_name", "partName", "name", "名称"],
+  },
+  {
+    key: "hardware_item_code",
+    label: "编号",
+    valueKeys: [
+      "item_code_full",
+      "itemCodeFull",
+      "item_code",
+      "itemCode",
+      "part_no",
+      "partNo",
+      "material_no",
+      "materialNo",
+      "编号",
+      "料号",
+    ],
+  },
+  {
+    key: "hardware_spec",
+    label: "规格",
+    valueKeys: ["spec_raw", "specRaw", "specification", "spec", "规格"],
+  },
+  {
+    key: "hardware_qty",
+    label: "数量",
+    valueKeys: ["qty", "quantity", "数量"],
+  },
+  {
+    key: "hardware_brand",
+    label: "品牌",
+    valueKeys: ["brand", "品牌"],
+  },
+  {
+    key: "hardware_type",
+    label: "类型",
+    valueKeys: ["material_type", "materialType", "type", "类型", "材料类型"],
+  },
+  {
+    key: "hardware_drawing",
+    label: "图纸",
+    valueKeys: ["drawing_flag", "drawingFlag", "drawing_name", "drawingName", "drawing_match", "drawingMatch", "图纸"],
+  },
+  {
+    key: "hardware_remark",
+    label: "备注",
+    valueKeys: ["remark", "备注"],
+  },
+];
 
 function getString(value: unknown): string | null {
   return typeof value === "string" ? value : null;
@@ -215,6 +273,18 @@ function designUploadSheetTypeDisplay(value: unknown) {
   return raw || "设计料单";
 }
 
+function designUploadSheetTypeKey(value: unknown) {
+  const raw = compactDisplayText(value) ?? "";
+  const normalized = raw.toLowerCase();
+  if (normalized.includes("steel") || normalized.includes("gang") || raw.includes("钢")) {
+    return "steel";
+  }
+  if (normalized.includes("hardware") || normalized.includes("wj") || raw.includes("五金")) {
+    return "hardware";
+  }
+  return normalized || raw;
+}
+
 function designUploadStatusLabel(state: Record<string, unknown>, errors: string[], missingItems: string[]) {
   const importStatus = firstCompactText([state], ["importStatus", "import_status", "status"])?.toLowerCase();
   if (importStatus === "imported") {
@@ -247,7 +317,13 @@ function designUploadPreviewRowsFromState(
   return data ? designUploadPreviewRowsFromState(data, data) : [];
 }
 
-export function designUploadPreviewColumns(rows: Array<Record<string, unknown>>): DesignUploadPreviewColumn[] {
+export function designUploadPreviewColumns(
+  rows: Array<Record<string, unknown>>,
+  sheetType?: string | null,
+): DesignUploadPreviewColumn[] {
+  if (sheetType === "hardware") {
+    return DESIGN_UPLOAD_HARDWARE_PREVIEW_COLUMNS;
+  }
   const keys: string[] = [];
   const seen = new Set<string>();
   rows.forEach((row) => {
@@ -263,6 +339,138 @@ export function designUploadPreviewColumns(rows: Array<Record<string, unknown>>)
     key,
     label: DESIGN_UPLOAD_PREVIEW_COLUMN_LABELS[key] ?? key,
   }));
+}
+
+function designUploadPreviewColumnValue(row: Record<string, unknown>, column: DesignUploadPreviewColumn) {
+  if (!column.valueKeys) {
+    return row[column.key];
+  }
+  for (const key of column.valueKeys) {
+    const value = row[key];
+    if (value !== null && value !== undefined && value !== "") {
+      return value;
+    }
+  }
+  return undefined;
+}
+
+function designUploadDrawingPreviewUrl(row: Record<string, unknown>) {
+  return firstCompactText(
+    [row],
+    [
+      "drawing_preview_url",
+      "drawingPreviewUrl",
+      "preview_url",
+      "previewUrl",
+      "drawing_download_url",
+      "drawingDownloadUrl",
+      "download_url",
+      "downloadUrl",
+    ],
+  );
+}
+
+function designUploadDrawingDownloadUrl(row: Record<string, unknown>) {
+  return firstCompactText(
+    [row],
+    ["drawing_download_url", "drawingDownloadUrl", "download_url", "downloadUrl"],
+  );
+}
+
+function designUploadDrawingTitle(row: Record<string, unknown>) {
+  return (
+    firstCompactText(
+      [row],
+      [
+        "drawing_name",
+        "drawingName",
+        "drawing_file_name",
+        "drawingFileName",
+        "item_code_full",
+        "itemCodeFull",
+        "spec_raw",
+        "specRaw",
+      ],
+    ) ?? "图纸预览"
+  );
+}
+
+function designUploadDrawingSource(row: Record<string, unknown>) {
+  return firstCompactText([row], ["drawing_source", "drawingSource", "drawing_category", "drawingCategory"]);
+}
+
+function designUploadDrawingFileText(row: Record<string, unknown>) {
+  return [
+    firstCompactText([row], ["drawing_file_name", "drawingFileName"]),
+    firstCompactText([row], ["drawing_file_path", "drawingFilePath", "drawing_pdf", "drawingPdf"]),
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+function designUploadDrawingIsImage(row: Record<string, unknown>) {
+  return /\.(png|jpe?g|webp|bmp)(?:$|\?)/i.test(designUploadDrawingFileText(row));
+}
+
+function designUploadDrawingMimeType(row: Record<string, unknown>) {
+  const fileText = designUploadDrawingFileText(row).toLowerCase();
+  if (/\.png(?:$|\?)/i.test(fileText)) {
+    return "image/png";
+  }
+  if (/\.jpe?g(?:$|\?)/i.test(fileText)) {
+    return "image/jpeg";
+  }
+  if (/\.webp(?:$|\?)/i.test(fileText)) {
+    return "image/webp";
+  }
+  if (/\.bmp(?:$|\?)/i.test(fileText)) {
+    return "image/bmp";
+  }
+  if (/\.pdf(?:$|\?)/i.test(fileText)) {
+    return "application/pdf";
+  }
+  return null;
+}
+
+function designUploadDrawingPrimaryUrl(row: Record<string, unknown>) {
+  const previewUrl = designUploadDrawingPreviewUrl(row);
+  const downloadUrl = designUploadDrawingDownloadUrl(row);
+  if (designUploadDrawingSource(row) === "附图订购" && designUploadDrawingIsImage(row)) {
+    return downloadUrl ?? previewUrl;
+  }
+  return previewUrl ?? downloadUrl;
+}
+
+function designUploadDrawingFrameUrl(url: string) {
+  if (/^https?:\/\//i.test(url)) {
+    return url;
+  }
+  return agentProxyPath(url.startsWith("/") ? url : `/${url}`);
+}
+
+async function fetchDesignUploadDrawingBlobUrl(url: string, fallbackMimeType?: string | null) {
+  const response = await fetch(url, { headers: authHeaders() });
+  if (!response.ok) {
+    const body = await response.text();
+    let message = body || `HTTP ${response.status}`;
+    try {
+      const parsed = JSON.parse(body) as { detail?: unknown; message?: unknown; msg?: unknown };
+      message = String(parsed.detail ?? parsed.message ?? parsed.msg ?? message);
+    } catch {
+      // 非 JSON 错误保留原文。
+    }
+    throw new Error(message);
+  }
+  const blob = await response.blob();
+  const responseMimeType = blob.type || response.headers.get("content-type") || "";
+  const shouldUseFallbackMimeType =
+    fallbackMimeType &&
+    (!responseMimeType ||
+      responseMimeType === "application/octet-stream" ||
+      responseMimeType === "binary/octet-stream");
+  return URL.createObjectURL(
+    shouldUseFallbackMimeType ? new Blob([blob], { type: fallbackMimeType }) : blob,
+  );
 }
 
 function designUploadRequirementLines(values: string[]) {
@@ -432,11 +640,14 @@ function designUploadPreviewFromState(value: unknown): DesignUploadPreview | nul
   const warnings = textList(state.warnings ?? parseResult.warnings);
   const missingItems = textList(state.missingItems ?? state.missing_items ?? parseResult.missingItems ?? parseResult.missing_items);
   const techRequirements = designUploadTechRequirementsFromState(state, parseResult, previewRows);
+  const sheetTypeValue = state.sheetType ?? state.sheet_type ?? parseResult.sheetType ?? parseResult.sheet_type;
+  const sheetType = designUploadSheetTypeKey(sheetTypeValue);
   return {
     id: idempotencyKey ?? [fileName, parseSessionId].filter(Boolean).join(":") ?? fileName,
     idempotencyKey,
     fileName,
-    sheetTypeLabel: designUploadSheetTypeDisplay(state.sheetType ?? state.sheet_type ?? parseResult.sheetType ?? parseResult.sheet_type),
+    sheetType,
+    sheetTypeLabel: designUploadSheetTypeDisplay(sheetTypeValue),
     statusLabel: designUploadStatusLabel(state, errors, missingItems),
     moldCode: firstCompactText([state, parseResult], ["moldCode", "mold_code"]),
     rowCount: previewRows.length,
@@ -445,7 +656,7 @@ function designUploadPreviewFromState(value: unknown): DesignUploadPreview | nul
     warningCount: warnings.length,
     missingCount: missingItems.length,
     techRequirements,
-    columns: designUploadPreviewColumns(previewRows),
+    columns: designUploadPreviewColumns(previewRows, sheetType),
     rows: previewRows,
     errors,
     warnings,
@@ -562,6 +773,49 @@ function DesignUploadTechRequirementsPanel({
 export function DesignUploadFilePreview({ preview }: { preview: DesignUploadPreview }) {
   const visibleRows = preview.rows;
   const visibleColumns = preview.columns;
+  const [drawingPreview, setDrawingPreview] = useState<{
+    title: string;
+    url: string;
+    sourceUrl: string;
+    canEmbed: boolean;
+    isImage: boolean;
+    mimeType?: string | null;
+    loading?: boolean;
+    error?: string;
+    objectUrl?: string;
+  } | null>(null);
+  useEffect(() => {
+    const objectUrl = drawingPreview?.objectUrl;
+    return () => {
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+  }, [drawingPreview?.objectUrl]);
+  const openDrawingPreview = async (preview: {
+    title: string;
+    sourceUrl: string;
+    canEmbed: boolean;
+    isImage: boolean;
+    mimeType?: string | null;
+  }) => {
+    if (!preview.canEmbed) {
+      setDrawingPreview({ ...preview, url: preview.sourceUrl });
+      return;
+    }
+    setDrawingPreview({ ...preview, url: "", loading: true });
+    try {
+      const objectUrl = await fetchDesignUploadDrawingBlobUrl(preview.sourceUrl, preview.mimeType);
+      setDrawingPreview({ ...preview, url: objectUrl, objectUrl });
+    } catch (error) {
+      setDrawingPreview({
+        ...preview,
+        url: preview.sourceUrl,
+        canEmbed: false,
+        error: error instanceof Error ? error.message : "图纸加载失败",
+      });
+    }
+  };
   const issueItems = [...preview.errors, ...preview.missingItems, ...preview.warnings].slice(0, 3);
   const summary = [
     preview.sheetTypeLabel,
@@ -629,7 +883,13 @@ export function DesignUploadFilePreview({ preview }: { preview: DesignUploadPrev
                 {visibleRows.map((row, rowIndex) => (
                   <tr key={`${preview.id}:${rowIndex}`}>
                     {visibleColumns.map((column) => (
-                      <td key={column.key}>{designUploadPreviewCellValue(row[column.key], column.key)}</td>
+                      <td key={column.key}>
+                        {column.key === "hardware_drawing" ? (
+                          <DesignUploadDrawingCell row={row} openPreview={openDrawingPreview} />
+                        ) : (
+                          designUploadPreviewCellValue(designUploadPreviewColumnValue(row, column), column.key)
+                        )}
+                      </td>
                     ))}
                   </tr>
                 ))}
@@ -652,6 +912,92 @@ export function DesignUploadFilePreview({ preview }: { preview: DesignUploadPrev
           </div>
         ) : null}
       </div>
+      {drawingPreview ? (
+        <div className="design-upload-drawing-dialog-backdrop" role="presentation" onClick={() => setDrawingPreview(null)}>
+          <section
+            className="design-upload-drawing-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label={drawingPreview.title}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header className="design-upload-drawing-dialog__header">
+              <div>
+                <span>图纸预览</span>
+                <h3>{drawingPreview.title}</h3>
+              </div>
+              <div className="design-upload-drawing-dialog__actions">
+                <a href={drawingPreview.url || drawingPreview.sourceUrl} target="_blank" rel="noreferrer">
+                  新窗口打开
+                </a>
+                <button type="button" aria-label="关闭图纸预览" onClick={() => setDrawingPreview(null)}>
+                  ×
+                </button>
+              </div>
+            </header>
+            <div className="design-upload-drawing-dialog__body">
+              {drawingPreview.loading ? (
+                <div className="design-upload-drawing-dialog__fallback">
+                  <strong>正在加载图纸</strong>
+                  <span>正在通过 Agent 代理读取 ERP 图纸文件。</span>
+                </div>
+              ) : drawingPreview.canEmbed ? (
+                drawingPreview.isImage ? (
+                  <img src={drawingPreview.url} alt={drawingPreview.title} />
+                ) : (
+                  <iframe src={drawingPreview.url} title={drawingPreview.title} />
+                )
+              ) : (
+                <div className="design-upload-drawing-dialog__fallback">
+                  <strong>当前图纸不能直接在 Agent 弹窗内预览</strong>
+                  <span>{drawingPreview.error || "请使用右上角“新窗口打开”查看或下载原始图纸。"}</span>
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      ) : null}
     </details>
+  );
+}
+
+function DesignUploadDrawingCell({
+  row,
+  openPreview,
+}: {
+  row: Record<string, unknown>;
+  openPreview: (preview: {
+    title: string;
+    sourceUrl: string;
+    canEmbed: boolean;
+    isImage: boolean;
+    mimeType?: string | null;
+  }) => void;
+}) {
+  const value = designUploadPreviewCellValue(designUploadPreviewColumnValue(row, DESIGN_UPLOAD_HARDWARE_PREVIEW_COLUMNS[6]), "hardware_drawing");
+  const previewUrl = designUploadDrawingPrimaryUrl(row);
+  if (!previewUrl || value === "-") {
+    return <>{value}</>;
+  }
+  const title = designUploadDrawingTitle(row);
+  const isImage = designUploadDrawingIsImage(row);
+  const source = designUploadDrawingSource(row);
+  const mimeType = designUploadDrawingMimeType(row);
+  return (
+    <button
+      type="button"
+      className="design-upload-drawing-link"
+      onClick={() =>
+        openPreview({
+          title,
+          sourceUrl: designUploadDrawingFrameUrl(previewUrl),
+          canEmbed: isImage || source !== "附图订购",
+          isImage,
+          mimeType,
+        })
+      }
+    >
+      {value}
+    </button>
   );
 }

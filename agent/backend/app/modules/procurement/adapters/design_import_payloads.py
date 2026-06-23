@@ -30,6 +30,8 @@ def design_import_state(
     ai_check_result: dict[str, Any],
     sheet_type: str,
     created_at: str,
+    design_order_type: str = "new_model",
+    design_order_sub_type: str | None = None,
 ) -> dict[str, Any]:
     preview_rows = design_preview_rows(parse_result)
     errors = list_any(parse_result.get("errors")) + list_any(ai_check_result.get("errors"))
@@ -54,6 +56,9 @@ def design_import_state(
         "filePath": str(file_path),
         "parseSessionId": parse_session_id,
         "sheetType": parse_result.get("sheetType") or sheet_type,
+        "designOrderType": normalize_design_order_type(design_order_type),
+        "designOrderSubType": design_order_sub_type or "",
+        "expectedDate": first_non_empty(parse_result, "expectedDate", "expected_date"),
         "status": "parsed",
         "parseResult": parse_result,
         "aiCheckResult": ai_check_result,
@@ -118,6 +123,7 @@ def design_import_confirm_payload(current: dict[str, Any], payload: dict[str, An
         "importMode": normalize_design_import_mode(payload.get("importMode")),
         "designOrderType": normalize_design_order_type(payload.get("designOrderType")),
         "designOrderSubType": payload.get("designOrderSubType") or "",
+        "expectedDate": payload.get("expectedDate") or current.get("expectedDate") or parse_result.get("expectedDate") or "",
         "approverOverrides": approver_overrides,
         "selectedApprovers": list_dicts(payload.get("selectedApprovers") or payload.get("selected_approvers")),
         "hasExistingPurchaseContext": bool(parse_result.get("hasExistingPurchaseContext")),
@@ -167,7 +173,16 @@ def normalize_design_order_type(value: Any) -> str:
     return (
         "repair_other"
         if str(value or "").strip()
-        in {"repair_other", "customer_change", "process_abnormal", "process_improve", "repair", "other"}
+        in {
+            "repair_other",
+            "repair_model",
+            "change_model",
+            "customer_change",
+            "process_abnormal",
+            "process_improve",
+            "repair",
+            "other",
+        }
         else "new_model"
     )
 

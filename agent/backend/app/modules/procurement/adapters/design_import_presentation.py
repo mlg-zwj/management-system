@@ -55,8 +55,10 @@ def mold_repair_widget(state: dict[str, Any]) -> dict[str, Any]:
 def design_import_message(state: dict[str, Any]) -> str:
     errors = payloads.list_any(state.get("errors"))
     file_name = payloads.design_import_display_filename(state)
+    business_label = design_order_type_label(state)
+    expected_date = state.get("expectedDate") or "-"
     if state.get("canImport"):
-        return f"设计文件 {file_name} 已解析完成，可提交设计审批。"
+        return f"设计文件 {file_name} 已解析完成（{business_label}，默认交期 {expected_date}），可提交设计审批。"
     duplicate_record = payloads.duplicate_design_upload_record(errors)
     if duplicate_record:
         duplicate_label, duplicate_no = duplicate_record
@@ -87,6 +89,8 @@ def design_import_widget(state: dict[str, Any]) -> dict[str, Any]:
         "subtitle": "设计上传解析和 AI 校验",
         "badges": [str(state.get("importStatus") or "parsed")],
         "stats": [
+            {"label": "类型", "value": design_order_type_label(state)},
+            {"label": "交期", "value": state.get("expectedDate") or "-"},
             {"label": "明细", "value": len(rows)},
             {"label": "异常", "value": len(payloads.list_any(state.get("errors")))},
             {"label": "警告", "value": len(payloads.list_any(state.get("warnings")))},
@@ -113,7 +117,7 @@ def design_import_interaction(state: dict[str, Any]) -> dict[str, Any]:
         "id": f"design-import-confirm:{state.get('idempotencyKey') or payloads.stable_hash(state)}",
         "type": "form",
         "title": "提交设计审批",
-        "message": "请选择新模或修改模，再按对应审批流程添加审批人员。",
+        "message": "请确认新模、修模或改模，再按对应审批流程添加审批人员。",
         "actionType": "procurement.design_import.confirm",
         "riskLevel": "medium",
         "schema": [],
@@ -122,13 +126,27 @@ def design_import_interaction(state: dict[str, Any]) -> dict[str, Any]:
             "remark": "",
             "urgencyLevel": "normal",
             "importMode": "new_request",
-            "designOrderType": "new_model",
+            "designOrderType": payloads.normalize_design_order_type(state.get("designOrderType")),
+            "designOrderSubType": state.get("designOrderSubType") or "",
+            "expectedDate": state.get("expectedDate") or "",
             "idempotencyKey": state.get("idempotencyKey"),
             "launchConfig": launch_config,
             "launchConfigs": launch_config.get("byDesignOrderType") or {},
         },
         "submitLabel": "提交设计审批",
     }
+
+
+def design_order_type_label(state: dict[str, Any]) -> str:
+    order_type = payloads.normalize_design_order_type(state.get("designOrderType"))
+    sub_type = str(state.get("designOrderSubType") or "").strip()
+    if order_type == "new_model":
+        return "新模"
+    if sub_type == "change_model":
+        return "改模"
+    if sub_type == "repair_model":
+        return "修模"
+    return "修改模"
 
 
 def normalize_launch_config(value: Any) -> dict[str, Any]:

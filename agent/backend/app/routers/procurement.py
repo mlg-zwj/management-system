@@ -130,6 +130,8 @@ async def parse_design_upload(
     erp_user: Annotated[ErpUserContext, Depends(get_current_erp_user)],
     file: Annotated[UploadFile, File()],
     sheet_type: Annotated[str, Form(alias="sheetType")] = "",
+    design_order_type: Annotated[str, Form(alias="designOrderType")] = "new_model",
+    design_order_sub_type: Annotated[str | None, Form(alias="designOrderSubType")] = None,
 ) -> AgentMessageResponse:
     del session_id
     _require_erp_permission(erp_user, "design:upload:parse", "当前 ERP 用户没有设计上传解析权限。")
@@ -143,11 +145,13 @@ async def parse_design_upload(
     return await agent_service.parse_procurement_design_upload(
         snapshot=snapshot,
         trace_id=request.headers.get("x-trace-id") or "",
-        file_path=target,
-        original_filename=original_filename,
-        sheet_type=sheet_type.strip() or "steel_plate",
-        bearer_token=erp_user.token,
-    )
+          file_path=target,
+          original_filename=original_filename,
+          sheet_type=sheet_type.strip() or "steel_plate",
+          design_order_type=design_order_type.strip() or "new_model",
+          design_order_sub_type=(design_order_sub_type or "").strip() or None,
+          bearer_token=erp_user.token,
+      )
 
 
 @router.post("/{session_id}/production/mold-zip/import")

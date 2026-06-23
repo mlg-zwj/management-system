@@ -75,6 +75,8 @@ async def parse_procurement_design_upload(
     bearer_token: str | None,
     settings: Any,
     deps: DesignImportDependencies,
+    design_order_type: str = "new_model",
+    design_order_sub_type: str | None = None,
 ) -> Any:
     token = deps.procurement_token(bearer_token, settings.procurement_token)
     if not token:
@@ -106,6 +108,8 @@ async def parse_procurement_design_upload(
             token=token,
             file_path=file_path,
             sheet_type=normalized_sheet_type or sheet_type,
+            design_order_type=design_order_type,
+            design_order_sub_type=design_order_sub_type,
         )
     except Exception as exc:
         return await deps.assistant_only(
@@ -123,6 +127,8 @@ async def parse_procurement_design_upload(
         parse_result=parse_result,
         ai_check_result=ai_check_result,
         sheet_type=normalized_sheet_type or sheet_type,
+        design_order_type=design_order_type,
+        design_order_sub_type=design_order_sub_type,
         created_at=datetime.now(timezone.utc).isoformat(),
     )
     launch_config = await design_import_launch_config(

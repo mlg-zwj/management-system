@@ -31,6 +31,8 @@ def test_approval_detail_widget_keeps_material_identity_fields() -> None:
                     "material_no": "MAT-001",
                     "item_name": "下模板",
                     "material_mark": "45#",
+                    "drawing_flag": "有图",
+                    "drawing_preview_url": "/design/upload/standard-drawing-preview?fileName=MAT-001.png",
                     "spec_raw": "706.526L*705.79W*70.46T",
                     "qty": 1,
                 }
@@ -43,7 +45,7 @@ def test_approval_detail_widget_keeps_material_identity_fields() -> None:
         "seq",
         "materialNo",
         "materialName",
-        "materialMark",
+        "imageStatus",
         "specification",
         "quantity",
         "idleDecision",
@@ -51,6 +53,8 @@ def test_approval_detail_widget_keeps_material_identity_fields() -> None:
     ]
     assert section["rows"][0]["materialNo"] == "MAT-001"
     assert section["rows"][0]["materialName"] == "下模板"
+    assert section["rows"][0]["imageStatus"] == "有图"
+    assert section["rows"][0]["imagePreviewUrl"] == "/design/upload/standard-drawing-preview?fileName=MAT-001.png"
 
 
 def test_approval_detail_widget_includes_workflow_nodes_without_duplicate_context_keys() -> None:
