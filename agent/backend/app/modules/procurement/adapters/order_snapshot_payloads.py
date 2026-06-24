@@ -11,6 +11,9 @@ from backend.app.modules.procurement.adapters.order_payload_utils import (
     _list_dicts,
     _str_or_none,
 )
+from backend.app.modules.procurement.adapters.split_group_categories import (
+    split_groups_from_payload,
+)
 
 
 def erp_order_snapshot_request(order_payload: dict[str, Any]) -> dict[str, Any] | None:
@@ -76,12 +79,21 @@ def merge_erp_purchase_order_snapshot(
     payload = _dict(order_payload.get("payload"))
     existing_erp_payload = _dict(payload.get("erpPayload"))
     snapshot = dict(erp_order)
+    details = _list_dicts(payload.get("details")) or _list_dicts(snapshot.get("details"))
+    split_groups = split_groups_from_payload(snapshot, fallback_details=details) or split_groups_from_payload(
+        payload,
+        fallback_details=details,
+    )
+    if split_groups:
+        snapshot["splitGroups"] = split_groups
+        payload["splitGroups"] = split_groups
     payload["erpPayload"] = {
         **existing_erp_payload,
         **snapshot,
         "progressSnapshot": snapshot,
     }
     payload["erpProgress"] = snapshot
+    payload["erpEvidence"] = "purchase_order"
     order_payload["payload"] = payload
     order_payload["erpProgress"] = snapshot
 

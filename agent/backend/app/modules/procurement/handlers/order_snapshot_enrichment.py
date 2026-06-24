@@ -1,23 +1,41 @@
-"""采购订单工作台 ERP 快照和到货指标补全。"""
+"""Enrich Agent procurement order projections with ERP authority snapshots."""
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any
-
-import httpx
 
 from backend.app.config.settings import Settings, get_settings
 from backend.app.modules.procurement.adapters.order_delivery_metrics import (
     attach_erp_supplier_delivery_metrics,
     attach_erp_supplier_delivery_metrics_from_database,
 )
-from backend.app.modules.procurement.adapters.order_snapshot_payloads import (
-    erp_order_snapshot_request,
-    first_erp_order,
-    merge_erp_purchase_order_snapshot,
+from backend.app.modules.procurement.adapters.order_snapshot_authority import (
+    ErpAuthorityLookupFailed,
+    attach_authority_snapshot,
+    authoritative_purchase_order_payloads,
 )
-from backend.app.workflow.procurement.client import ProcurementApiClient, ProcurementApiError
+from backend.app.workflow.procurement.client import ProcurementApiClient
+
+
+async def list_erp_authoritative_purchase_orders(
+    *,
+    erp_token: str | None,
+    settings: Settings | None,
+) -> list[dict[str, Any]] | None:
+    runtime_settings = settings or get_settings()
+    base_url = (runtime_settings.procurement_base_url or "").strip()
+    token = (erp_token or "").strip()
+    if not base_url or not token:
+        return None
+    client = ProcurementApiClient(
+        base_url,
+        token=token,
+        timeout=runtime_settings.procurement_callback_timeout_seconds,
+    )
+    try:
+        return await authoritative_purchase_order_payloads(client)
+    except (ErpAuthorityLookupFailed, KeyError, TypeError, ValueError):
+        return None
 
 
 async def attach_erp_purchase_order_snapshots(
@@ -25,34 +43,26 @@ async def attach_erp_purchase_order_snapshots(
     *,
     erp_token: str | None,
     settings: Settings | None,
+    filter_authoritative: bool = False,
 ) -> None:
     runtime_settings = settings or get_settings()
     base_url = (runtime_settings.procurement_base_url or "").strip()
     token = (erp_token or "").strip()
     if not orders:
         return
-
     client = (
-        ProcurementApiClient(
-            base_url,
-            token=token,
-            timeout=runtime_settings.procurement_callback_timeout_seconds,
-        )
+        ProcurementApiClient(base_url, token=token, timeout=runtime_settings.procurement_callback_timeout_seconds)
         if base_url and token
         else None
     )
+    retained_orders: list[dict[str, Any]] = []
     for order_payload in orders:
-        request = erp_order_snapshot_request(order_payload) if client is not None else None
-        if request is not None and client is not None:
-            try:
-                response = await asyncio.to_thread(client.query_procurement, request)
-            except (ProcurementApiError, ValueError, httpx.HTTPError):
-                response = {}
-            erp_order = first_erp_order(response)
-            if erp_order:
-                merge_erp_purchase_order_snapshot(order_payload, erp_order)
+        authoritative, lookup_failed = await attach_authority_snapshot(order_payload, client)
+        if filter_authoritative and client is not None and not authoritative and not lookup_failed:
+            continue
+        if client is not None:
             await attach_erp_supplier_delivery_metrics(order_payload, client)
-        await attach_erp_supplier_delivery_metrics_from_database(
-            order_payload,
-            runtime_settings,
-        )
+        await attach_erp_supplier_delivery_metrics_from_database(order_payload, runtime_settings)
+        retained_orders.append(order_payload)
+    if filter_authoritative and client is not None:
+        orders[:] = retained_orders

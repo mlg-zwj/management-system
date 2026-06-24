@@ -16,6 +16,7 @@ import {
   purchaseWorkbenchRouteStatusLabel,
 } from "./purchaseWorkbenchRouteStatusModel";
 import { purchaseWorkbenchContextLines } from "./purchaseWorkbenchGroupContextModel";
+import { safePurchaseWorkbenchRuleLabel } from "./purchaseWorkbenchSplitGroupLabelModel";
 import { purchaseProgressLabel, purchaseStatusRank } from "./purchaseWorkbenchStatusModel";
 import {
   compactDisplayText,
@@ -164,13 +165,14 @@ export function createPurchaseWorkbenchGroup(input: {
       "splitGroupId",
       "split_group_id",
     ]);
+  const ruleLabel = safePurchaseWorkbenchRuleLabel(input.ruleLabel, "拆单分组");
   const group: PurchaseWorkbenchGroup = {
     id: input.id,
     projectLabel: input.projectLabel,
     orderLabel: input.orderLabel,
     rawOrderLabel: input.rawOrderLabel ?? input.orderLabel,
     label: input.label,
-    ruleLabel: input.ruleLabel ?? "未同步规则类别",
+    ruleLabel,
     moldNo: input.moldNo ?? undefined,
     materialTypeLabel: input.materialTypeLabel ?? input.label,
     completedCount,

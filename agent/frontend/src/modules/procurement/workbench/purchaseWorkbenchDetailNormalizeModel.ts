@@ -52,7 +52,7 @@ export function normalizePurchaseWorkbenchDetail(
     [detail],
     options.fallbackMaterialTypeLabel ?? "物料",
   );
-  const splitType = splitTypeLabel(detail, [], options.fallbackSplitTypeLabel ?? "未同步规则类别");
+  const splitType = splitTypeLabel(detail, [], options.fallbackSplitTypeLabel ?? "拆单分组");
   const itemName =
     firstCompactText(records, [
       "materialName",

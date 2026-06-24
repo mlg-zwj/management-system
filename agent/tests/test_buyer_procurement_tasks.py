@@ -780,6 +780,8 @@ async def test_refresh_split_detail_repairs_existing_default_group_task() -> Non
     assert refreshed is not None
     task = refreshed["task"]
     assert [group["groupName"] for group in task["splitGroups"]] == ["模架", "零件"]
+    assert task["splitGroups"][0]["categoryName"] == "模架"
+    assert task["splitGroups"][0]["category_name"] == "模架"
     assert task["splitGroups"][0]["detailIndexes"] == [0]
     assert task["splitGroups"][1]["detailIndexes"] == [1]
     assert (

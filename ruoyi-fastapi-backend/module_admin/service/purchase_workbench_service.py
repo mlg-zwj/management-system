@@ -140,7 +140,7 @@ class PurchaseWorkbenchService:
         return PurchaseSplitWorkbenchService._derive_biz_type(row)
 
     @classmethod
-    def _derive_category_name(cls, row: dict) -> str:
+    def _derive_category_name(cls, row: dict) -> str | None:
         return PurchaseSplitWorkbenchService._derive_category_name(row)
 
     @classmethod

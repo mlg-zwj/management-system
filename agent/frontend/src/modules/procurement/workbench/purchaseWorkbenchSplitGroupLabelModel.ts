@@ -56,32 +56,46 @@ function normalizeWorkbenchToken(value: string) {
   return value.trim().toLowerCase().replace(/[\s-]+/g, "_");
 }
 
-function isMaterialTypeOnlyLabel(text: string) {
-  const normalized = text.trim();
-  if (!normalized) {
-    return false;
-  }
-  if (PURCHASE_WORKBENCH_MATERIAL_LABELS[normalizeWorkbenchToken(normalized)]) {
-    return true;
-  }
-  return ["钢料", "五金"].includes(normalized);
+const INTERNAL_RULE_CATEGORY_LABELS = new Set(
+  [
+    "unmatched",
+    "matched",
+    "missing_rule_category",
+    "missingRuleCategory",
+    "unknown",
+    "null",
+    "none",
+    "未匹配规则",
+    "未匹配规则类型",
+    "未同步规则类别",
+    "未同步规则类型",
+  ].map(normalizeWorkbenchToken),
+);
+
+export function isInternalRuleCategoryLabel(value: unknown) {
+  const text = compactDisplayText(value);
+  return Boolean(text && INTERNAL_RULE_CATEGORY_LABELS.has(normalizeWorkbenchToken(text)));
 }
 
-function splitTypeLabelFromText(text: string, fallback = "未匹配规则") {
-  const normalized = text.trim();
-  if (!normalized) {
+export function safePurchaseWorkbenchRuleLabel(
+  value: unknown,
+  fallback = "拆单分组",
+) {
+  const text = compactDisplayText(value);
+  if (!text || isInternalRuleCategoryLabel(text)) {
     return fallback;
   }
-  if (isMaterialTypeOnlyLabel(normalized)) {
-    return fallback;
-  }
-  return normalized;
+  return PURCHASE_WORKBENCH_MATERIAL_LABELS[normalizeWorkbenchToken(text)] ?? text;
+}
+
+function splitTypeLabelFromText(text: string, fallback = "拆单分组") {
+  return safePurchaseWorkbenchRuleLabel(text, fallback);
 }
 
 export function splitTypeLabel(
   source: Record<string, unknown> | null | undefined,
   details: Record<string, unknown>[],
-  fallback = "未匹配规则",
+  fallback = "拆单分组",
 ) {
   const sourceLabel = firstCompactText([source], PURCHASE_WORKBENCH_SPLIT_TYPE_KEYS);
   if (sourceLabel) {
@@ -97,7 +111,7 @@ export function splitTypeLabel(
 export function splitTypeLabelFromRecords(
   records: Array<Record<string, unknown> | null | undefined>,
   details: Record<string, unknown>[],
-  fallback = "未同步规则类别",
+  fallback = "拆单分组",
 ) {
   const sourceLabel = firstCompactText(records, PURCHASE_WORKBENCH_SPLIT_TYPE_KEYS);
   if (sourceLabel) {
@@ -143,5 +157,8 @@ export function groupTitleLabelFromRecords(
   records: Array<Record<string, unknown> | null | undefined>,
   fallback = "拆单组",
 ) {
-  return firstCompactText(records, PURCHASE_WORKBENCH_GROUP_TITLE_KEYS) ?? fallback;
+  return safePurchaseWorkbenchRuleLabel(
+    firstCompactText(records, PURCHASE_WORKBENCH_GROUP_TITLE_KEYS),
+    fallback,
+  );
 }

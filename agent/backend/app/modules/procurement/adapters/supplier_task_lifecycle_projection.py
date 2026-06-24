@@ -79,7 +79,7 @@ def supplier_lifecycle_projection(
         stage = "accepted"
         label = "已接单，待发货"
         action_kind = "record_shipment"
-        agent_status = "done"
+        agent_status = "in_progress"
     elif (
         status in {"delivery_created", "shipment_created", "shipping", "arrival_pending"}
         or shipments

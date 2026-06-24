@@ -130,7 +130,7 @@ def test_supplier_order_projects_quote_timeout_lifecycle() -> None:
     assert task.payload["lifecycle"]["actionKind"] == "handle_timeout"
 
 
-def test_supplier_order_acceptance_completes_response_task() -> None:
+def test_supplier_order_acceptance_keeps_shipment_action_active() -> None:
     task = supplier_order_to_agent_task(
         {
             "id": "assignment-accepted",
@@ -143,7 +143,7 @@ def test_supplier_order_acceptance_completes_response_task() -> None:
         now=NOW,
     )
 
-    assert task.status == "done"
+    assert task.status == "in_progress"
     assert task.summary == "已接单，待发货"
     assert task.payload["lifecycle"]["stage"] == "accepted"
     assert task.payload["lifecycle"]["actionKind"] == "record_shipment"

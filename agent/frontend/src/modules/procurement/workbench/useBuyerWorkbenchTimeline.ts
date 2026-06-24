@@ -16,6 +16,7 @@ type UseBuyerWorkbenchTimelineOptions = {
   orders: ProcurementPurchaseOrder[];
   submittedQuoteIds: Set<string>;
   publishedTaskIds: Set<string>;
+  authoritativeOrderList?: boolean;
 };
 
 export function useBuyerWorkbenchTimeline({
@@ -24,6 +25,7 @@ export function useBuyerWorkbenchTimeline({
   orders,
   submittedQuoteIds,
   publishedTaskIds,
+  authoritativeOrderList = false,
 }: UseBuyerWorkbenchTimelineOptions) {
   const allBuyerQuoteTimelineItems = useMemo(
     () =>
@@ -36,9 +38,9 @@ export function useBuyerWorkbenchTimeline({
   const buyerQuoteTimelineItems = useMemo(
     () =>
       allBuyerQuoteTimelineItems.filter((item) =>
-        canSubmitBuyerQuoteForCurrentOrders(item.notification, orders),
+        canSubmitBuyerQuoteForCurrentOrders(item.notification, orders, authoritativeOrderList),
       ),
-    [allBuyerQuoteTimelineItems, orders],
+    [allBuyerQuoteTimelineItems, authoritativeOrderList, orders],
   );
 
   const buyerTaskTimelineItems = useMemo(
@@ -55,14 +57,10 @@ export function useBuyerWorkbenchTimeline({
         orders,
         quoteItems: buyerQuoteTimelineItems,
         taskItems: buyerTaskTimelineItems,
+        authoritativeOrderList,
       }),
-    [buyerQuoteTimelineItems, buyerTaskTimelineItems, orders],
+    [authoritativeOrderList, buyerQuoteTimelineItems, buyerTaskTimelineItems, orders],
   );
 
-  return {
-    allBuyerQuoteTimelineItems,
-    buyerQuoteTimelineItems,
-    buyerTaskTimelineItems,
-    snapshot,
-  };
+  return { allBuyerQuoteTimelineItems, buyerQuoteTimelineItems, buyerTaskTimelineItems, snapshot };
 }

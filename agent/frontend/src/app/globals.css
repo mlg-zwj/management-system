@@ -9264,6 +9264,8 @@ button.ai-action-chip:hover {
 }
 
 .purchase-workbench-project,
+.purchase-workbench-design-order-list,
+.purchase-workbench-design-order,
 .purchase-workbench-order-list,
 .purchase-workbench-order,
 .purchase-workbench-group-list {
@@ -9273,6 +9275,10 @@ button.ai-action-chip:hover {
 }
 
 .purchase-workbench-order-list {
+  padding-left: 18px;
+}
+
+.purchase-workbench-design-order-list {
   padding-left: 18px;
 }
 
@@ -9297,6 +9303,14 @@ button.ai-action-chip:hover {
 .purchase-workbench-node.project {
   grid-template-columns: 18px minmax(0, 1fr) auto auto;
   padding: 0;
+}
+
+.purchase-workbench-node.design-order {
+  grid-template-columns: 18px minmax(0, 1fr) auto auto;
+  border: 1px solid rgba(47, 111, 221, 0.16);
+  border-radius: 8px;
+  background: rgba(47, 111, 221, 0.04);
+  padding: 8px 10px;
 }
 
 .purchase-workbench-node.order {
@@ -10966,11 +10980,13 @@ html[data-theme="dark"] .embedded-preplan-table td {
 
   .purchase-workbench-alert,
   .purchase-workbench-node.project,
+  .purchase-workbench-node.design-order,
   .purchase-workbench-node.order,
   .purchase-workbench-group {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .purchase-workbench-design-order-list,
   .purchase-workbench-order-list,
   .purchase-workbench-group-list {
     padding-left: 0;

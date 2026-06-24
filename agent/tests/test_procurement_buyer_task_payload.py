@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from backend.app.modules.procurement.adapters.buyer_intake_payloads import (
+    _normalize_intake_payload,
+)
 from backend.app.modules.procurement.adapters.buyer_split_payloads import (
     _erp_split_assignments,
     _existing_erp_group_from_decision,
@@ -53,6 +56,29 @@ def test_erp_split_assignments_bind_receive_sites_by_erp_group_key() -> None:
             "receiveAddressSnapshot": "江苏",
         },
     ]
+
+
+def test_intake_split_groups_backfill_category_from_consistent_details() -> None:
+    normalized = _normalize_intake_payload(
+        {
+            "requestKey": "purchase-approved:PR-1",
+            "details": [
+                {"requestDetailId": 11, "materialName": "模板", "categoryName": "钢料"},
+                {"requestDetailId": 12, "materialName": "底板", "category_name": "钢料"},
+            ],
+            "splitGroups": [
+                {"groupKey": "erp-steel", "detailIds": [11, 12], "categoryName": "unmatched"}
+            ],
+        }
+    )
+
+    group = normalized["splitGroups"][0]
+    assert group["categoryName"] == "钢料"
+    assert group["category_name"] == "钢料"
+    assert group["ruleCategory"] == "钢料"
+    assert group["splitRuleCategory"] == "钢料"
+    assert group["groupName"] == "钢料"
+    assert "missingRuleCategory" not in group
 
 
 def test_receive_sites_match_recovered_erp_groups_by_mold_no() -> None:

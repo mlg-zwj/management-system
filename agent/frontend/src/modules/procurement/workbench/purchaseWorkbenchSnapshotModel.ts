@@ -5,15 +5,7 @@ import type {
   PurchaseWorkbenchGroup,
   PurchaseWorkbenchSnapshot,
 } from "./types";
-import {
-  purchaseWorkbenchGroupInboundComplete,
-} from "./purchaseWorkbenchDetailModel";
-import {
-  aggregatePurchaseNode,
-} from "./purchaseWorkbenchStatusModel";
-import {
-  purchaseWorkbenchMaterialTypeLabels,
-} from "./purchaseWorkbenchMaterialGroupModel";
+import { purchaseWorkbenchGroupInboundComplete } from "./purchaseWorkbenchDetailModel";
 import {
   addWorkbenchLinkKeys,
   buyerTaskLinkKeys,
@@ -22,9 +14,8 @@ import {
   purchaseOrderLinkKeys,
   quoteOrderFrom,
 } from "./purchaseWorkbenchSourceModel";
-import {
-  mergePurchaseWorkbenchGroups,
-} from "./purchaseWorkbenchGroupModel";
+import { mergePurchaseWorkbenchGroups } from "./purchaseWorkbenchGroupModel";
+import { createPurchaseWorkbenchProjectNodes } from "./purchaseWorkbenchDesignOrderModel";
 import { purchaseWorkbenchGroupsFromOrder } from "./purchaseWorkbenchOrderSourceModel";
 import { purchaseWorkbenchGroupsFromTask } from "./purchaseWorkbenchTaskSourceModel";
 import { purchaseWorkbenchGroupsFromQuote } from "./purchaseWorkbenchQuoteSourceModel";
@@ -32,11 +23,14 @@ import { purchaseWorkbenchGroupsFromQuote } from "./purchaseWorkbenchQuoteSource
 export { purchaseWorkbenchGroupsFromOrder } from "./purchaseWorkbenchOrderSourceModel";
 export { purchaseWorkbenchGroupsFromTask } from "./purchaseWorkbenchTaskSourceModel";
 export { purchaseWorkbenchGroupsFromQuote } from "./purchaseWorkbenchQuoteSourceModel";
+export { purchaseWorkbenchMaterialTypeLabels } from "./purchaseWorkbenchMaterialGroupModel";
+export { aggregatePurchaseNode } from "./purchaseWorkbenchStatusModel";
 
 export function buildPurchaseWorkbenchSnapshot(input: {
   orders: ProcurementPurchaseOrder[];
   taskItems: BuyerProcurementTaskTimelineItem[];
   quoteItems: BuyerQuoteTimelineItem[];
+  authoritativeOrderList?: boolean;
 }): PurchaseWorkbenchSnapshot {
   const groupsByKey = new Map<string, PurchaseWorkbenchGroup>();
   const hiddenInboundKeys = new Set<string>();
@@ -55,6 +49,7 @@ export function buildPurchaseWorkbenchSnapshot(input: {
       purchaseOrderLinkKeys(order).forEach((key) => advancedLinkKeys.add(key));
     }
   }
+
   const addGroup = (group: PurchaseWorkbenchGroup) => {
     const key = `${group.projectLabel}:${group.orderLabel}:${group.label}`;
     if (hiddenInboundKeys.has(key)) {
@@ -66,17 +61,17 @@ export function buildPurchaseWorkbenchSnapshot(input: {
       return;
     }
     const current = groupsByKey.get(key);
-    if (!current) {
-      groupsByKey.set(key, group);
-    } else {
-      groupsByKey.set(key, mergePurchaseWorkbenchGroups(current, group));
-    }
+    groupsByKey.set(key, current ? mergePurchaseWorkbenchGroups(current, group) : group);
   };
+
   for (const order of input.orders) {
     purchaseWorkbenchGroupsFromOrder(order).forEach(addGroup);
   }
   for (const item of input.taskItems) {
     if (hasWorkbenchLinkMatch(buyerTaskLinkKeys(item.task), advancedLinkKeys)) {
+      continue;
+    }
+    if (input.authoritativeOrderList) {
       continue;
     }
     purchaseWorkbenchGroupsFromTask(item).forEach(addGroup);
@@ -100,40 +95,13 @@ export function buildPurchaseWorkbenchSnapshot(input: {
       }
     });
   }
-  const projects = new Map<string, Map<string, PurchaseWorkbenchGroup[]>>();
-  for (const group of groupsByKey.values()) {
-    const project = projects.get(group.projectLabel) ?? new Map<string, PurchaseWorkbenchGroup[]>();
-    project.set(group.orderLabel, [...(project.get(group.orderLabel) ?? []), group]);
-    projects.set(group.projectLabel, project);
-  }
-
-  const projectNodes = Array.from(projects.entries())
-    .map(([projectLabel, orderMap]) => {
-      const orders = Array.from(orderMap.entries())
-        .map(([orderLabel, groups]) => ({
-          id: `${projectLabel}:${orderLabel}`,
-          label: orderLabel,
-          sourceOrder: orderByLabel.get(orderLabel.trim()),
-          materialTypeLabels: purchaseWorkbenchMaterialTypeLabels(groups),
-          groups: groups.sort((left, right) => left.label.localeCompare(right.label, "zh-CN")),
-          ...aggregatePurchaseNode(groups),
-        }))
-        .sort((left, right) => left.label.localeCompare(right.label, "zh-CN"));
-      const allGroups = orders.flatMap((order) => order.groups);
-      return {
-        id: projectLabel,
-        label: projectLabel,
-        orders,
-        ...aggregatePurchaseNode(allGroups),
-      };
-    })
-    .sort((left, right) => left.label.localeCompare(right.label, "zh-CN"));
+  const projectNodes = createPurchaseWorkbenchProjectNodes([...groupsByKey.values()], orderByLabel);
 
   return {
     projects: projectNodes,
     followupCount: projectNodes
-      .flatMap((project) => project.orders)
-      .filter((order) => order.groups.length > 0).length,
+      .flatMap((project) => project.designOrders)
+      .filter((designOrder) => designOrder.orders.some((order) => order.groups.length > 0)).length,
     groupCount: groupsByKey.size,
   };
 }

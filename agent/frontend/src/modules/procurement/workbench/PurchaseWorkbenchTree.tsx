@@ -14,7 +14,7 @@ import type {
   PurchaseWorkbenchSupplierTask,
 } from "./types";
 import { purchaseWorkbenchPrimaryAction } from "./purchaseWorkbenchTaskComponentModel";
-import { PurchaseWorkbenchOrderNode as PurchaseWorkbenchOrderNodeView } from "./PurchaseWorkbenchOrderNode";
+import { PurchaseWorkbenchDesignOrderNode as PurchaseWorkbenchOrderNodeView } from "./PurchaseWorkbenchDesignOrderNode";
 
 export function PurchaseWorkbenchTree({
   busy,
@@ -40,20 +40,26 @@ export function PurchaseWorkbenchTree({
   onSendInquiry: (group: PurchaseWorkbenchGroup, task: PurchaseWorkbenchSupplierTask) => void;
 }) {
   const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({});
+  const [expandedDesignOrders, setExpandedDesignOrders] = useState<Record<string, boolean>>({});
   const [expandedOrders, setExpandedOrders] = useState<Record<string, boolean>>({});
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const [activeSplitGroupId, setActiveSplitGroupId] = useState<string | null>(null);
 
-  const isProjectExpanded = (id: string) => expandedProjects[id] ?? true;
-  const isOrderExpanded = (id: string) => expandedOrders[id] ?? true;
+  const isProjectExpanded = (id: string) => expandedProjects[id] ?? false;
+  const isDesignOrderExpanded = (id: string) => expandedDesignOrders[id] ?? false;
+  const isOrderExpanded = (id: string) => expandedOrders[id] ?? false;
   const isGroupExpanded = (id: string) => expandedGroups[id] ?? false;
 
   function toggleProject(id: string) {
-    setExpandedProjects((current) => ({ ...current, [id]: !(current[id] ?? true) }));
+    setExpandedProjects((current) => ({ ...current, [id]: !(current[id] ?? false) }));
+  }
+
+  function toggleDesignOrder(id: string) {
+    setExpandedDesignOrders((current) => ({ ...current, [id]: !(current[id] ?? false) }));
   }
 
   function toggleOrder(id: string) {
-    setExpandedOrders((current) => ({ ...current, [id]: !(current[id] ?? true) }));
+    setExpandedOrders((current) => ({ ...current, [id]: !(current[id] ?? false) }));
   }
 
   function toggleGroup(id: string) {
@@ -89,16 +95,17 @@ export function PurchaseWorkbenchTree({
             </span>
           </button>
           {isProjectExpanded(project.id) ? (
-            <div className="purchase-workbench-order-list">
-              {project.orders.map((order) => (
+            <div className="purchase-workbench-design-order-list">
+              {project.designOrders.map((designOrder) => (
                 <PurchaseWorkbenchOrderNodeView
                   activeSplitGroupId={activeSplitGroupId}
                   busy={busy}
+                  designOrder={designOrder}
                   getOrderDeliveryDetails={getOrderDeliveryDetails}
-                  isExpanded={isOrderExpanded(order.id)}
+                  isExpanded={isDesignOrderExpanded(designOrder.id)}
                   isGroupExpanded={isGroupExpanded}
-                  key={order.id}
-                  order={order}
+                  isOrderExpanded={isOrderExpanded}
+                  key={designOrder.id}
                   quoteItems={quoteItems}
                   receiveSites={receiveSites}
                   todoOnly={todoOnly}
@@ -107,6 +114,7 @@ export function PurchaseWorkbenchTree({
                   onPrimaryAction={handlePrimaryAction}
                   onPublishSplit={onPublishSplit}
                   onSendInquiry={onSendInquiry}
+                  onToggleDesignOrder={toggleDesignOrder}
                   onToggleGroup={toggleGroup}
                   onToggleOrder={toggleOrder}
                 />

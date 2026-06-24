@@ -79,6 +79,7 @@ from module_admin.service.purchase_workbench_service import PurchaseWorkbenchSer
 from module_admin.service.purchase_workbench_summary_service import PurchaseWorkbenchSummaryService
 from module_admin.service.purchase_workbench_overview_snapshot_service import PurchaseWorkbenchOverviewSnapshotService
 from module_admin.service.purchase_group_supplier_candidate_service import PurchaseGroupSupplierCandidateService
+from module_admin.service.purchase_split_grouping_service import PurchaseSplitGroupingService
 
 
 class _FakeMappingResult:
@@ -124,6 +125,25 @@ class _CaptureScalarExecuteDb:
 
 
 class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_derive_category_name_does_not_emit_internal_unmatched_placeholder(self):
+        self.assertIsNone(PurchaseWorkbenchService._derive_category_name({}))
+        self.assertIsNone(PurchaseSplitGroupingService._derive_category_name({}))
+        self.assertEqual(
+            PurchaseWorkbenchService._derive_category_name({'category_name': '钢料'}),
+            '钢料',
+        )
+        self.assertEqual(
+            PurchaseSplitGroupingService._build_group_key(
+                supplier_id=None,
+                mold_id=None,
+                receive_mode='company_warehouse',
+                biz_type='steel_plate',
+                category_name=None,
+                mold_no='M-01',
+            ),
+            'pc:steel_plate:no_category:M-01:company_warehouse',
+        )
+
     def test_split_pricing_logic_is_owned_by_pricing_service(self):
         workbench_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_workbench_service.py'

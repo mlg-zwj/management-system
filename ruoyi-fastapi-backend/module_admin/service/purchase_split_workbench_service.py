@@ -195,12 +195,11 @@ class PurchaseSplitWorkbenchService:
         return cls._clean_text(row.get('biz_type')) or cls._clean_text(row.get('material_category')) or 'general'
 
     @classmethod
-    def _derive_category_name(cls, row: dict) -> str:
+    def _derive_category_name(cls, row: dict) -> str | None:
         return (
             cls._clean_text(row.get('category_name'))
             or cls._clean_text(row.get('legacy_category_name'))
             or cls._clean_text(row.get('material_category'))
-            or 'unmatched'
         )
 
     @classmethod
@@ -471,8 +470,7 @@ class PurchaseSplitWorkbenchService:
                 category_name = (
                     service._clean_text(getattr(matched_rule, 'category_name', None))
                     or service._clean_text(getattr(matched_rule, 'legacy_category_name', None))
-                    or material_category
-                    or 'matched'
+                    or service._derive_category_name(row)
                 )
                 candidate_suppliers, candidate_supplier_summary = service._build_rule_candidate_supplier_snapshot(
                     matched_rules

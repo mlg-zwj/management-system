@@ -25,6 +25,10 @@ from backend.app.modules.procurement.adapters.buyer_split_receive_sites import (
 from backend.app.modules.procurement.adapters.buyer_split_supplier_refs import (
     _suppliers_for_inquiry_group,
 )
+from backend.app.modules.procurement.adapters.split_group_categories import (
+    consistent_detail_rule_category,
+    first_rule_category,
+)
 
 DEFAULT_PRICED_REPLY_TIMEOUT_MINUTES = 30
 
@@ -111,11 +115,7 @@ def _inquiry_groups_from_erp_split(
             or site_by_group_key.get(group_key)
         )
         group_no = _str_or_none(_first_non_empty(result_group, "groupNo", "group_no"))
-        category_name = _str_or_none(
-            _first_non_empty(
-                erp_group, "categoryName", "category_name", "ruleCategory", "rule_category"
-            )
-        )
+        category_name = first_rule_category(erp_group) or consistent_detail_rule_category(group_details)
         biz_type = _str_or_none(
             _first_non_empty(
                 erp_group, "bizType", "biz_type", "materialCategory", "material_category"

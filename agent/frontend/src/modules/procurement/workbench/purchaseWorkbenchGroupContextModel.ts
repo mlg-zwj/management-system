@@ -1,6 +1,8 @@
 import type { PurchaseWorkbenchGroup } from "./types";
+import { safePurchaseWorkbenchRuleLabel } from "./purchaseWorkbenchSplitGroupLabelModel";
 
 export function purchaseWorkbenchContextLines(group: PurchaseWorkbenchGroup) {
+  const ruleLabel = safePurchaseWorkbenchRuleLabel(group.ruleLabel, "拆单分组");
   return [
     `订单层级：${group.projectLabel} -> ${group.orderLabel} -> ${group.label}`,
     group.rawOrderLabel !== group.orderLabel ? `订单号：${group.rawOrderLabel}` : "",
@@ -15,7 +17,7 @@ export function purchaseWorkbenchContextLines(group: PurchaseWorkbenchGroup) {
     group.moldNo ? `模号：${group.moldNo}` : "",
     `物料类别：${group.materialTypeLabel}`,
     `拆单组：${group.label}`,
-    `拆单规则类别：${group.ruleLabel}`,
+    `拆单规则类别：${ruleLabel}`,
     group.receiveSiteName ? `收货点：${group.receiveSiteName}` : "",
     group.receiveAddressSnapshot && group.receiveAddressSnapshot !== group.receiveSiteName
       ? `收货地址：${group.receiveAddressSnapshot}`

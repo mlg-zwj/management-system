@@ -86,6 +86,31 @@ def test_purchase_workbench_hides_internal_purchase_approval_keys() -> None:
     assert 'lower_text.startswith("purchase-approval:")' in backend_projection
 
 
+def test_purchase_workbench_does_not_render_internal_rule_category_labels() -> None:
+    workbench_root = FRONTEND_ROOT / "modules" / "procurement" / "workbench"
+    label_model = (workbench_root / "purchaseWorkbenchSplitGroupLabelModel.ts").read_text(
+        encoding="utf-8"
+    )
+
+    assert "safePurchaseWorkbenchRuleLabel" in label_model
+    assert "isInternalRuleCategoryLabel" in label_model
+    assert '"未同步规则类别"' in label_model
+    assert '"unmatched"' in label_model
+
+    for relative_path in [
+        "PurchaseWorkbenchOrderNode.tsx",
+        "purchaseWorkbenchGroupDisplayModel.ts",
+        "purchaseWorkbenchGroupContextModel.ts",
+        "purchaseWorkbenchGroupModel.ts",
+        "purchaseWorkbenchRawDetailModel.ts",
+        "purchaseWorkbenchDetailNormalizeModel.ts",
+        "splitTaskDisplayModel.ts",
+    ]:
+        source = (workbench_root / relative_path).read_text(encoding="utf-8")
+        assert "未同步规则类别" not in source
+        assert "未匹配规则" not in source
+
+
 def test_purchase_workbench_sends_hardware_inquiry_from_supplier_row() -> None:
     proxy = (
         FRONTEND_ROOT

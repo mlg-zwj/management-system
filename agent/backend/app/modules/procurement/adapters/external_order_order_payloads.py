@@ -11,6 +11,9 @@ from backend.app.modules.procurement.adapters.external_order_inputs import (
     dict_payload,
     str_or_none,
 )
+from backend.app.modules.procurement.adapters.split_group_categories import (
+    split_groups_from_payload,
+)
 
 
 def external_create_order_payload(
@@ -19,6 +22,7 @@ def external_create_order_payload(
     normalized: CreateExternalOrderInput,
     candidate_suppliers: list[dict[str, Any]],
 ) -> dict[str, Any]:
+    split_groups = split_groups_from_payload(raw_payload, fallback_details=normalized.details)
     return {
         "source": "erp_push",
         "requestKey": normalized.request_key,
@@ -43,6 +47,7 @@ def external_create_order_payload(
         ),
         "replyTimeoutMinutes": normalized.timeout_minutes,
         "details": normalized.details,
+        "splitGroups": split_groups,
         "candidateSuppliers": candidate_suppliers,
         "erpPayload": raw_payload,
     }

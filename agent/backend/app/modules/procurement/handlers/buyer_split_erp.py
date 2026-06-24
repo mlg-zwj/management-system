@@ -62,6 +62,9 @@ async def confirm_erp_split(
         }
         split_result = await asyncio.to_thread(client.confirm_split, confirm_payload)
     except ProcurementApiError as exc:
+        stale_error = stale_request_error_from_erp(exc, request_id=request_id, task=task)
+        if stale_error is not None:
+            raise stale_error from exc
         recovered_split = await _recover_when_no_split_detail(
             client=client,
             task=task,

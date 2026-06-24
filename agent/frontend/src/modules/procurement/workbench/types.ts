@@ -135,6 +135,19 @@ export type PurchaseWorkbenchOrderNode = {
   groups: PurchaseWorkbenchGroup[];
 };
 
+export type PurchaseWorkbenchDesignOrderNode = {
+  id: string;
+  label: string;
+  materialTypeLabels: string[];
+  progressLabel: string;
+  completedCount: number;
+  totalCount: number;
+  progressPercent: number;
+  statusLabel: string;
+  statusTone: PurchaseWorkbenchStatusTone;
+  orders: PurchaseWorkbenchOrderNode[];
+};
+
 export type PurchaseWorkbenchProjectNode = {
   id: string;
   label: string;
@@ -144,7 +157,7 @@ export type PurchaseWorkbenchProjectNode = {
   progressPercent: number;
   statusLabel: string;
   statusTone: PurchaseWorkbenchStatusTone;
-  orders: PurchaseWorkbenchOrderNode[];
+  designOrders: PurchaseWorkbenchDesignOrderNode[];
 };
 
 export type PurchaseWorkbenchSnapshot = {

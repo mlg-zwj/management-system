@@ -105,5 +105,5 @@ def _normalize_intake_payload(payload: dict[str, Any]) -> dict[str, Any]:
         "split_groups",
         "dispatchGroups",
     )
-    normalized["splitGroups"] = _normalize_split_groups(raw_groups)
+    normalized["splitGroups"] = _normalize_split_groups(raw_groups, normalized["details"])
     return normalized

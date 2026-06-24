@@ -81,10 +81,11 @@ function buyerQuoteMatchesPurchaseOrder(notification: BuyerQuoteNotification, or
 export function canSubmitBuyerQuoteForCurrentOrders(
   notification: BuyerQuoteNotification,
   orders: ProcurementPurchaseOrder[],
+  requireCurrentOrder = false,
 ) {
   const currentOrder = orders.find((order) => buyerQuoteMatchesPurchaseOrder(notification, order));
   if (!currentOrder) {
-    return canSubmitBuyerQuote(notification);
+    return requireCurrentOrder ? false : canSubmitBuyerQuote(notification);
   }
   const payload = getRecord(currentOrder.payload) ?? {};
   const businessStage = compactDisplayText(currentOrder.businessStage ?? payload.businessStage)?.toLowerCase();

@@ -2,6 +2,7 @@ import type {
   PurchaseWorkbenchAction,
   PurchaseWorkbenchGroup,
 } from "./types";
+import { safePurchaseWorkbenchRuleLabel } from "./purchaseWorkbenchSplitGroupLabelModel";
 
 export function purchaseWorkbenchActionLabel(action: PurchaseWorkbenchAction) {
   if (action === "materials") {
@@ -63,9 +64,10 @@ export function purchaseWorkbenchGroupFocusTitle(group: PurchaseWorkbenchGroup) 
 
 export function purchaseWorkbenchGroupFocusItems(group: PurchaseWorkbenchGroup) {
   const supplierLabel = purchaseWorkbenchGroupSupplierLabel(group);
+  const ruleLabel = safePurchaseWorkbenchRuleLabel(group.ruleLabel, "拆单分组");
   if (group.statusTone === "pending") {
     return [
-      { label: "拆单依据", value: group.ruleLabel },
+      { label: "拆单依据", value: ruleLabel },
       { label: "收货点", value: purchaseWorkbenchGroupReceiveLabel(group) },
       { label: "候选供应商", value: supplierLabel },
       { label: "后续流向", value: group.routeStatusLabel ?? "确认后判定" },

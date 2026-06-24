@@ -6,6 +6,7 @@ import type {
   ProcurementPurchaseOrder,
   StandardEvent,
 } from "@/lib/api";
+import { readErpHandoff, readErpToken } from "@/lib/auth";
 import type {
   BuyerProcurementTaskTimelineItem,
   BuyerQuoteTimelineItem,
@@ -66,11 +67,7 @@ export function usePurchaseWorkbenchController({
   setWorkflowSubmitting,
   touchSession,
 }: UsePurchaseWorkbenchControllerOptions): UsePurchaseWorkbenchControllerResult {
-  const ordersResource = usePurchaseWorkbenchOrdersResource({
-    sessionId,
-    enabled,
-    defaultOpen,
-  });
+  const ordersResource = usePurchaseWorkbenchOrdersResource({ sessionId, enabled, defaultOpen });
   const receiveSites = useBuyerReceiveSitesResource({
     enabled,
     sessionId,
@@ -94,12 +91,14 @@ export function usePurchaseWorkbenchController({
     refresh: ordersResource.refresh,
     setWorkflowSubmitting,
   });
+  const authoritativeOrderList = Boolean(readErpToken() || readErpHandoff());
   const timeline = useBuyerWorkbenchTimeline({
     sessionState,
     events,
     orders: ordersResource.orders,
     submittedQuoteIds: quoteSubmission.submittedQuoteIds,
     publishedTaskIds: splitTaskActions.publishedTaskIds,
+    authoritativeOrderList,
   });
 
   return {

@@ -12,6 +12,7 @@ import type {
   PurchaseWorkbenchSupplierTask,
 } from "./types";
 import { purchaseWorkbenchActionLabel } from "./purchaseWorkbenchGroupDisplayModel";
+import { safePurchaseWorkbenchRuleLabel } from "./purchaseWorkbenchSplitGroupLabelModel";
 import { purchaseWorkbenchPrimaryAction } from "./purchaseWorkbenchTaskComponentModel";
 import { PurchaseWorkbenchGroupDetailContent } from "./PurchaseWorkbenchGroupDetailContent";
 import { PurchaseWorkbenchOrderSupplierStatus } from "./PurchaseWorkbenchOrderSupplierStatus";
@@ -154,7 +155,9 @@ function PurchaseWorkbenchGroupRow({
     : group.details.length;
   const fixedGroupCount = relatedGroups.length;
   const primaryAction = purchaseWorkbenchPrimaryAction(group);
-  const title = isPendingSplitGroup ? "拆单处理" : group.ruleLabel || group.label;
+  const title = isPendingSplitGroup
+    ? "拆单处理"
+    : safePurchaseWorkbenchRuleLabel(group.ruleLabel, group.label || "拆单分组");
 
   return (
     <div className="purchase-workbench-group">

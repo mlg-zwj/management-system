@@ -23,6 +23,12 @@ from backend.app.modules.procurement.adapters import order_delivery_metrics_db
 from backend.app.modules.procurement.adapters.erp_supplier_actions import (
     filter_supplier_delivery_rows_for_order,
 )
+from backend.app.modules.procurement.adapters.order_snapshot_payloads import (
+    merge_erp_purchase_order_snapshot,
+)
+from backend.app.modules.procurement.adapters.order_snapshot_authority import (
+    authoritative_purchase_order_payloads,
+)
 from backend.app.modules.procurement.core import ensure_assignment_can_reply
 from backend.app.modules.procurement.handlers import (
     erp_callback_outbox,
@@ -436,7 +442,16 @@ def test_external_order_with_price_defaults_to_purchase_stage(
             {
                 "requestKey": "REQ-PRICED",
                 "orderNo": "PO-PRICED",
-                "details": [{"partName": "part-a", "unitPrice": 88.5, "quantity": 2}],
+                "details": [
+                    {
+                        "requestDetailId": 11,
+                        "partName": "part-a",
+                        "unitPrice": 88.5,
+                        "quantity": 2,
+                        "categoryName": "钢料",
+                    }
+                ],
+                "splitGroups": [{"groupKey": "steel", "detailIds": [11], "categoryName": "unmatched"}],
                 "suppliers": [{"supplierCode": supplier.supplier_code}],
             }
         )
@@ -449,6 +464,169 @@ def test_external_order_with_price_defaults_to_purchase_stage(
     assert assignment["status"] == "published"
     assert assignment["payload"]["requiresPrice"] is False
     assert assignment["payload"]["inquiryMode"] == "acceptance_only"
+    assert order["payload"]["splitGroups"][0]["categoryName"] == "钢料"
+    assert order["payload"]["splitGroups"][0]["category_name"] == "钢料"
+
+
+def test_merge_erp_purchase_order_snapshot_preserves_split_group_categories() -> None:
+    order_payload = {
+        "payload": {
+            "details": [
+                {"requestDetailId": 11, "materialName": "模板", "categoryName": "钢料"}
+            ],
+            "splitGroups": [{"groupKey": "old-steel", "detailIds": [11], "categoryName": "unmatched"}],
+        }
+    }
+
+    merge_erp_purchase_order_snapshot(
+        order_payload,
+        {
+            "orderNo": "PO-1",
+            "splitGroups": [{"groupKey": "erp-steel", "detailIds": [11], "category_name": "钢料"}],
+        },
+    )
+
+    payload = order_payload["payload"]
+    assert payload["splitGroups"][0]["groupKey"] == "erp-steel"
+    assert payload["splitGroups"][0]["categoryName"] == "钢料"
+    assert payload["splitGroups"][0]["category_name"] == "钢料"
+    assert payload["erpPayload"]["splitGroups"][0]["categoryName"] == "钢料"
+
+
+def test_authoritative_order_payloads_include_erp_pr_pg_and_po_stages() -> None:
+    class FakeAuthorityClient:
+        def list_design_orders(self, **_params: Any) -> dict[str, Any]:
+            return {"data": {"rows": [{"id": 101, "requestNo": "PR-1", "moldNo": "M250238-P4"}]}}
+
+        def list_split_requests(self) -> dict[str, Any]:
+            return {
+                "data": [
+                    {
+                        "requestId": 101,
+                        "requestNo": "PR-1",
+                        "moldNo": "M250238-P4",
+                        "pendingDetailCount": 1,
+                        "quantity": 1,
+                    }
+                ]
+            }
+
+        def get_split_detail(self, request_id: int) -> dict[str, Any]:
+            assert request_id == 101
+            return {
+                "data": {
+                    "requestId": 101,
+                    "requestNo": "PR-1",
+                    "pendingDetails": [
+                        {"requestDetailId": 11, "materialName": "顶针销", "quantity": 1, "moldNo": "M250238-P4"}
+                    ],
+                    "groups": [{"groupKey": "hardware", "detailIds": [11], "categoryName": "五金"}],
+                }
+            }
+
+        def list_decisions(self) -> dict[str, Any]:
+            return {
+                "data": [
+                    {
+                        "groupId": 501,
+                        "groupNo": "PG-1",
+                        "requestId": 101,
+                        "requestNo": "PR-1",
+                        "moldNo": "M250238-P4",
+                        "groupStatus": "pending_decision",
+                        "decisionStatusLabel": "待下单",
+                    }
+                ]
+            }
+
+        def get_decision(self, group_id: int) -> dict[str, Any]:
+            assert group_id == 501
+            return {
+                "data": {
+                    "groupId": 501,
+                    "groupNo": "PG-1",
+                    "requestId": 101,
+                    "requestNo": "PR-1",
+                    "moldNo": "M250238-P4",
+                    "details": [
+                        {
+                            "requestDetailId": 11,
+                            "materialName": "顶针销",
+                            "groupQuantity": 1,
+                            "moldNo": "M250238-P4",
+                        }
+                    ],
+                }
+            }
+
+        def list_orders(self, **params: Any) -> dict[str, Any]:
+            assert params["requestId"] == 101
+            return {
+                "data": {
+                    "rows": [
+                        {
+                            "id": 900,
+                            "orderNo": "PO-1",
+                            "requestId": 101,
+                            "requestNo": "PR-1",
+                            "moldNo": "M250238-P4",
+                            "partnerName": "供应商A",
+                        }
+                    ]
+                }
+            }
+
+        def list_order_details(self, order_id: int) -> dict[str, Any]:
+            assert order_id == 900
+            return {
+                "data": [
+                    {"orderDetailId": 9001, "materialName": "顶针销", "quantity": 1, "moldNo": "M250238-P4"}
+                ]
+            }
+
+    result = _run(authoritative_purchase_order_payloads(FakeAuthorityClient()))  # type: ignore[arg-type]
+
+    assert [item["orderNo"] for item in result] == ["PR-1", "PG-1", "PO-1"]
+    assert [item["requestNo"] for item in result] == ["PR-1", "PR-1", "PR-1"]
+    assert result[0]["status"] == "pending_split"
+    assert result[0]["payload"]["splitGroups"][0]["categoryName"] == "五金"
+    assert result[1]["payload"]["splitGroups"][0]["groupNo"] == "PG-1"
+    assert result[2]["payload"]["erpEvidence"] == "purchase_order"
+
+
+def test_authoritative_order_payloads_hide_pg_when_formal_po_exists() -> None:
+    class FakeAuthorityClient:
+        def list_design_orders(self, **_params: Any) -> dict[str, Any]:
+            return {"data": [{"id": 101, "requestNo": "PR-1", "moldNo": "M250238-P4"}]}
+
+        def list_split_requests(self) -> dict[str, Any]:
+            return {"data": []}
+
+        def list_decisions(self) -> dict[str, Any]:
+            return {
+                "data": [
+                    {
+                        "groupId": 501,
+                        "groupNo": "PG-1",
+                        "requestId": 101,
+                        "requestNo": "PR-1",
+                        "orderId": 900,
+                        "orderNo": "PO-1",
+                    }
+                ]
+            }
+
+        def list_orders(self, **_params: Any) -> dict[str, Any]:
+            return {"data": [{"id": 900, "orderNo": "PO-1", "requestId": 101, "requestNo": "PR-1"}]}
+
+        def list_order_details(self, order_id: int) -> dict[str, Any]:
+            assert order_id == 900
+            return {"data": []}
+
+    result = _run(authoritative_purchase_order_payloads(FakeAuthorityClient()))  # type: ignore[arg-type]
+
+    assert [item["orderNo"] for item in result] == ["PO-1"]
+    assert all(item["orderNo"] != "PG-1" for item in result)
 
 
 def test_external_purchase_order_uses_erp_awarded_supplier_only(
@@ -867,6 +1045,104 @@ def test_list_purchase_orders_ignores_erp_snapshot_errors(
 
     assert result[0]["id"] == str(order.id)
     assert result[0]["payload"]["details"] == [{"materialName": "part-a", "quantity": 18}]
+
+
+def test_list_purchase_orders_filters_local_projection_when_erp_has_no_record(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    order = _order(stage="purchase", status="accepted", payload={"erpPayload": {"orderNo": "PO-MISSING"}})
+    session = _FakeSession(execute_rows=[order])
+
+    async def fake_assignments_for_order(
+        _session: _FakeSession,
+        _order_id: UUID,
+    ) -> list[ProcurementOrderSupplier]:
+        return []
+
+    def fake_query_procurement(_client: Any, _request: dict[str, Any]) -> dict[str, Any]:
+        return {"orders": []}
+
+    def fake_list_design_orders(_client: Any, **_params: Any) -> dict[str, Any]:
+        return {"data": {"rows": []}}
+
+    monkeypatch.setattr(procurement_orders, "_assignments_for_order", fake_assignments_for_order)
+    monkeypatch.setattr(order_snapshot_enrichment.ProcurementApiClient, "query_procurement", fake_query_procurement)
+    monkeypatch.setattr(order_snapshot_enrichment.ProcurementApiClient, "list_design_orders", fake_list_design_orders)
+
+    service = ProcurementOrderService(session_factory=lambda: session)  # type: ignore[arg-type]
+    result = _run(
+        service.list_purchase_orders(
+            erp_token="erp-token",
+            settings=Settings(PROCUREMENT_BASE_URL="http://erp.test"),
+        )
+    )
+
+    assert result == []
+
+
+def test_list_purchase_orders_keeps_projection_when_erp_design_order_exists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    order = _order(stage="purchase", status="accepted", payload={"erpPayload": {"requestNo": "PR-1"}})
+    session = _FakeSession(execute_rows=[order])
+
+    async def fake_assignments_for_order(
+        _session: _FakeSession,
+        _order_id: UUID,
+    ) -> list[ProcurementOrderSupplier]:
+        return []
+
+    def fake_query_procurement(_client: Any, _request: dict[str, Any]) -> dict[str, Any]:
+        return {"orders": []}
+
+    def fake_list_design_orders(_client: Any, **params: Any) -> dict[str, Any]:
+        assert params["keyword"] == "PR-1"
+        return {"data": {"rows": [{"requestNo": "PR-1", "moldNo": "M250238-P4"}]}}
+
+    monkeypatch.setattr(procurement_orders, "_assignments_for_order", fake_assignments_for_order)
+    monkeypatch.setattr(order_snapshot_enrichment.ProcurementApiClient, "query_procurement", fake_query_procurement)
+    monkeypatch.setattr(order_snapshot_enrichment.ProcurementApiClient, "list_design_orders", fake_list_design_orders)
+
+    service = ProcurementOrderService(session_factory=lambda: session)  # type: ignore[arg-type]
+    result = _run(
+        service.list_purchase_orders(
+            erp_token="erp-token",
+            settings=Settings(PROCUREMENT_BASE_URL="http://erp.test"),
+        )
+    )
+
+    assert len(result) == 1
+    assert result[0]["payload"]["erpEvidence"] == "design_order"
+    assert result[0]["payload"]["erpDesignOrder"]["requestNo"] == "PR-1"
+
+
+def test_list_purchase_orders_filters_cancelled_erp_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    order = _order(stage="purchase", status="accepted", payload={"erpPayload": {"orderNo": "PO-1"}})
+    session = _FakeSession(execute_rows=[order])
+
+    async def fake_assignments_for_order(
+        _session: _FakeSession,
+        _order_id: UUID,
+    ) -> list[ProcurementOrderSupplier]:
+        return []
+
+    def fake_query_procurement(_client: Any, _request: dict[str, Any]) -> dict[str, Any]:
+        return {"orders": [{"orderNo": "PO-1", "status": 4}]}
+
+    monkeypatch.setattr(procurement_orders, "_assignments_for_order", fake_assignments_for_order)
+    monkeypatch.setattr(order_snapshot_enrichment.ProcurementApiClient, "query_procurement", fake_query_procurement)
+
+    service = ProcurementOrderService(session_factory=lambda: session)  # type: ignore[arg-type]
+    result = _run(
+        service.list_purchase_orders(
+            erp_token="erp-token",
+            settings=Settings(PROCUREMENT_BASE_URL="http://erp.test"),
+        )
+    )
+
+    assert result == []
 
 
 def test_db_delivery_fallback_connection_error_keeps_local_payload(

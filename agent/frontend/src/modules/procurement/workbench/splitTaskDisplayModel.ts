@@ -1,5 +1,6 @@
 import type { BuyerTaskReceiveSiteOption, PurchaseWorkbenchGroup } from "./types";
 import { defaultBuyerReceiveSite, receiveSiteValueFromGroup } from "./receiveSiteHelpers";
+import { safePurchaseWorkbenchRuleLabel } from "./purchaseWorkbenchSplitGroupLabelModel";
 import {
   splitGroupDetailCount,
   splitGroupKey,
@@ -124,7 +125,7 @@ export function nextWorkbenchSplitExpandedGroupKeys(
 export function workbenchSplitGroupName(group: PurchaseWorkbenchGroup, index: number) {
   return (
     group.buyerTaskGroupName ??
-    (group.ruleLabel && group.ruleLabel !== "未同步规则类别" ? group.ruleLabel : group.label) ??
+    safePurchaseWorkbenchRuleLabel(group.ruleLabel, group.label || `拆单分组 ${index + 1}`) ??
     `拆单分组 ${index + 1}`
   );
 }

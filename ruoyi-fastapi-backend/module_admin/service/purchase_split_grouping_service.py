@@ -26,12 +26,11 @@ class PurchaseSplitGroupingService:
         return cls._clean_text(row.get('biz_type')) or cls._clean_text(row.get('material_category')) or 'general'
 
     @classmethod
-    def _derive_category_name(cls, row: dict) -> str:
+    def _derive_category_name(cls, row: dict) -> str | None:
         return (
             cls._clean_text(row.get('category_name'))
             or cls._clean_text(row.get('legacy_category_name'))
             or cls._clean_text(row.get('material_category'))
-            or 'unmatched'
         )
 
     @classmethod
@@ -106,7 +105,7 @@ class PurchaseSplitGroupingService:
     ) -> str:
         service = workbench_service or cls
         normalized_biz_type = service._clean_text(biz_type) or 'general'
-        normalized_category = service._clean_text(category_name) or 'unmatched'
+        normalized_category = service._clean_text(category_name) or 'no_category'
         normalized_mold = str(mold_id) if mold_id is not None else (service._clean_text(mold_no) or 'no_mold')
         base_key = f'pc:{normalized_biz_type}:{normalized_category}:{normalized_mold}:{receive_mode}'
         if service._is_hardware_biz_type(normalized_biz_type) and price_status:

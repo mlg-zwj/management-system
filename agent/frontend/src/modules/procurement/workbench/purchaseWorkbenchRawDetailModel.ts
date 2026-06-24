@@ -1,4 +1,5 @@
 import { normalizePurchaseWorkbenchDetail } from "./purchaseWorkbenchDetailNormalizeModel";
+import { safePurchaseWorkbenchRuleLabel } from "./purchaseWorkbenchSplitGroupLabelModel";
 import type { PurchaseWorkbenchDetail } from "./types";
 
 export function groupPurchaseWorkbenchDetails(
@@ -25,23 +26,25 @@ export function groupPurchaseWorkbenchDetails(
   for (const detail of normalized) {
     const projectLabel = detail.moldNo ?? options.fallbackProjectLabel;
     const materialTypeLabel = detail.materialTypeLabel || options.fallbackMaterialTypeLabel;
-    const split = detail.splitTypeLabel || options.fallbackSplitTypeLabel;
-    const key = `${projectLabel}:${materialTypeLabel}:${split}`;
+    const split = safePurchaseWorkbenchRuleLabel(detail.splitTypeLabel, options.fallbackSplitTypeLabel || "拆单分组");
+    const groupIdentity = options.fallbackGroupLabel || split;
+    const key = `${projectLabel}:${materialTypeLabel}:${groupIdentity}:${split}`;
     groups.set(key, [...(groups.get(key) ?? []), detail]);
   }
   if (groups.size === 0) {
     groups.set(
-      `${options.fallbackProjectLabel}:${options.fallbackMaterialTypeLabel}:${options.fallbackSplitTypeLabel}`,
+      `${options.fallbackProjectLabel}:${options.fallbackMaterialTypeLabel}:${options.fallbackGroupLabel || options.fallbackSplitTypeLabel}:${safePurchaseWorkbenchRuleLabel(options.fallbackSplitTypeLabel, "拆单分组")}`,
       [],
     );
   }
   return Array.from(groups.entries()).map(([key, rows]) => {
-    const [projectLabel, materialTypeLabel, ruleLabel] = key.split(":");
+    const [projectLabel, materialTypeLabel, groupLabel, ruleLabel] = key.split(":");
+    const safeRuleLabel = safePurchaseWorkbenchRuleLabel(ruleLabel, "拆单分组");
     return {
       projectLabel: projectLabel || options.fallbackProjectLabel,
       materialTypeLabel: materialTypeLabel || options.fallbackMaterialTypeLabel,
-      label: options.fallbackGroupLabel || ruleLabel || options.fallbackSplitTypeLabel,
-      ruleLabel: ruleLabel || options.fallbackSplitTypeLabel,
+      label: groupLabel || safeRuleLabel,
+      ruleLabel: safeRuleLabel,
       details: rows,
     };
   });

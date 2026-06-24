@@ -195,6 +195,13 @@ async def list_purchase_orders(
     purchase_order_payload: PurchaseOrderPayload,
     order_supplier_payload: OrderSupplierPayload,
 ) -> list[dict[str, Any]]:
+    authoritative_payloads = await order_snapshot_enrichment.list_erp_authoritative_purchase_orders(
+        erp_token=erp_token,
+        settings=settings,
+    )
+    if authoritative_payloads is not None:
+        return authoritative_payloads
+
     async with session_factory() as session:
         result = await session.execute(
             select(ProcurementPurchaseOrder).order_by(
@@ -216,5 +223,6 @@ async def list_purchase_orders(
         visible_payloads,
         erp_token=erp_token,
         settings=settings,
+        filter_authoritative=bool(erp_token),
     )
     return visible_payloads
