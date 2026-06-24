@@ -6,14 +6,6 @@
       @files-selected="handleFilesSelected"
     />
 
-    <mold-repair-result-card
-      v-for="card in moldRepairCards"
-      :key="card.id"
-      :card="card"
-      @remove="removeMoldRepairCard"
-      @view-exceptions="goExceptionReport"
-    />
-
     <upload-result-card
       v-for="card in cards"
       :key="card.sessionId"
@@ -202,18 +194,16 @@ import { computed, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElLoading, ElMessage, ElNotification } from "element-plus";
 
-import { confirmDesignUploadImport, parseDesignUpload, uploadMoldRepairDrawing } from "@/api/design/upload";
+import { confirmDesignUploadImport, parseDesignUpload, validateDesignUpload } from "@/api/design/upload";
 import { getProcessLaunchConfig } from "@/api/workflow";
 import UploadDropZone from "./components/UploadDropZone.vue";
 import UploadResultCard from "./components/UploadResultCard.vue";
-import MoldRepairResultCard from "./components/MoldRepairResultCard.vue";
 
 const route = useRoute();
 const router = useRouter();
-const allowedSheetTypes = new Set(["steel", "hardware", "mold_repair"]);
+const allowedSheetTypes = new Set(["steel", "hardware", "other"]);
 const sheetType = ref(normalizeSheetType(route.query.sheetType));
 const cards = ref([]);
-const moldRepairCards = ref([]);
 const approvalPickerOpen = ref(false);
 const approvalPickerLoading = ref(false);
 const approvalSubmitting = ref(false);
@@ -280,19 +270,19 @@ function normalizeCard(source = {}) {
   };
 }
 
-function normalizeMoldRepairCard(source = {}, fileName = "") {
+function uniqueMessages(values = []) {
+  return Array.from(new Set(values.map((item) => String(item || "").trim()).filter(Boolean)));
+}
+
+function mergeValidationResult(card, validation = {}) {
+  const errors = uniqueMessages([...(card.errors || []), ...(validation.errors || [])]);
+  const warnings = uniqueMessages([...(card.warnings || []), ...(validation.warnings || [])]);
+  const validationCanImport = validation.canImport ?? validation.can_import;
   return {
-    id: `${Date.now()}-${fileName}`,
-    fileName: source.fileName ?? source.file_name ?? fileName,
-    factoryModel: source.factoryModel ?? source.factory_model ?? "",
-    oldDxf: source.oldDxf ?? source.old_dxf ?? "",
-    summaryModify: Number(source.summaryModify ?? source.summary_modify ?? 0),
-    summaryAdd: Number(source.summaryAdd ?? source.summary_add ?? 0),
-    summaryDelete: Number(source.summaryDelete ?? source.summary_delete ?? 0),
-    totalExceptions: Number(source.totalExceptions ?? source.total_exceptions ?? 0),
-    exceptions: Array.isArray(source.exceptions) ? source.exceptions : [],
-    warnings: Array.isArray(source.warnings) ? source.warnings : [],
-    statusText: source.message ?? "已上报异常",
+    ...card,
+    errors,
+    warnings,
+    canImport: Boolean(card.canImport && validationCanImport !== false && !errors.length),
   };
 }
 
@@ -302,40 +292,16 @@ function updateCard(sessionId, patch) {
 
 function showOnlyLatestUploadCard(card) {
   cards.value = [card];
-  moldRepairCards.value = [];
-}
-
-function showOnlyLatestMoldRepairCard(card) {
-  moldRepairCards.value = [card];
-  cards.value = [];
 }
 
 function handleCancelCard(card) {
   cards.value = cards.value.filter((item) => item.sessionId !== card.sessionId);
 }
 
-function removeMoldRepairCard(card) {
-  moldRepairCards.value = moldRepairCards.value.filter((item) => item.id !== card.id);
-}
-
 function normalizeSheetType(value) {
   const raw = Array.isArray(value) ? value[0] : value;
   const normalized = String(raw || "").trim();
   return allowedSheetTypes.has(normalized) ? normalized : "hardware";
-}
-
-function goExceptionReport(card = {}, exceptionRow = null) {
-  const firstException = exceptionRow || (Array.isArray(card.exceptions) ? card.exceptions[0] : null);
-  router.push({
-    path: "/scheduling/planning/exception-center",
-    query: {
-      sourceType: "design",
-      type: "mold_repair_modify",
-      moldNo: card.factoryModel || undefined,
-      partNo: firstException?.partNo || firstException?.partKey || undefined,
-      exceptionId: firstException?.exceptionId || undefined,
-    },
-  });
 }
 
 function isValidDesignUploadFileName(fileName) {
@@ -360,26 +326,6 @@ function handleSheetTypeChange(value) {
   });
 }
 
-async function handleMoldRepairUpload(file) {
-  const formData = new FormData();
-  formData.append("file", file);
-  const loading = ElLoading.service({
-    lock: true,
-    text: "正在解析改模图纸并创建异常，请稍候...",
-    background: "rgba(0, 0, 0, 0.35)",
-  });
-  try {
-    const response = await uploadMoldRepairDrawing(formData);
-    const data = response.data || response;
-    showOnlyLatestMoldRepairCard(normalizeMoldRepairCard(data, file.name));
-    ElMessage.success(data.message || `已创建 ${data.totalExceptions ?? 0} 条修模改模异常`);
-  } catch (error) {
-    ElMessage.error(error?.message || `修模改模处理失败：${file.name}`);
-  } finally {
-    loading.close();
-  }
-}
-
 async function handleFilesSelected(files) {
   const invalidFiles = getInvalidDesignUploadFiles(files);
   if (invalidFiles.length) {
@@ -390,13 +336,6 @@ async function handleFilesSelected(files) {
 
   const validFiles = files.filter((file) => isValidDesignUploadFileName(file?.name));
   if (!validFiles.length) {
-    return;
-  }
-
-  if (sheetType.value === "mold_repair") {
-    for (const file of validFiles) {
-      await handleMoldRepairUpload(file);
-    }
     return;
   }
 
@@ -411,7 +350,15 @@ async function handleFilesSelected(files) {
     });
     try {
       const response = await parseDesignUpload(formData);
-      showOnlyLatestUploadCard(normalizeCard(response.data || response));
+      const parsedCard = normalizeCard(response.data || response);
+      const validationResponse = await validateDesignUpload({
+        sessionId: parsedCard.sessionId,
+        sheetType: parsedCard.sheetType,
+        moldCode: parsedCard.moldCode,
+        previewRows: parsedCard.previewRows,
+      });
+      const validation = validationResponse.data || validationResponse || {};
+      showOnlyLatestUploadCard(mergeValidationResult(parsedCard, validation));
       ElMessage.success(`已解析文件：${file.name}`);
     } catch (error) {
       ElMessage.error(error?.message || `解析失败：${file.name}`);

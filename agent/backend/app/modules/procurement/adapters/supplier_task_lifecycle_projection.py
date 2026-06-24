@@ -79,7 +79,7 @@ def supplier_lifecycle_projection(
         stage = "accepted"
         label = "已接单，待发货"
         action_kind = "record_shipment"
-        agent_status = "in_progress"
+        agent_status = "done"
     elif (
         status in {"delivery_created", "shipment_created", "shipping", "arrival_pending"}
         or shipments
@@ -87,7 +87,7 @@ def supplier_lifecycle_projection(
         stage = "shipping"
         label = "已发货，待仓库到货确认"
         action_kind = "track_delivery"
-        agent_status = "in_progress"
+        agent_status = "done"
     elif status in {"exception_reported", "followup_exception"} or latest_exception:
         stage = "exception"
         label = "供应商已报异常，待处理"

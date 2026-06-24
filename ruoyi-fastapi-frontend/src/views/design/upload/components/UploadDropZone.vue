@@ -10,7 +10,7 @@
     />
     <div
       class="upload-drop-zone__panel"
-      :class="{ 'is-dragover': dragover, 'is-mold-repair': isMoldRepair }"
+      :class="{ 'is-dragover': dragover }"
       @click="openFileSelector"
       @dragover.prevent="dragover = true"
       @dragleave.prevent="dragover = false"
@@ -50,26 +50,15 @@ const typeOptions = [
   { label: "钢料清单", value: "steel" },
   { label: "五金清单", value: "hardware" },
   { label: "其他文件", value: "other" },
-  { label: "修模改模", value: "mold_repair" },
 ];
 
-const isMoldRepair = computed(() => props.sheetType === "mold_repair");
+const acceptTypes = computed(() => ".xlsx,.xls,.csv");
 
-const acceptTypes = computed(() =>
-  isMoldRepair.value ? ".dxf" : ".xlsx,.xls,.csv"
-);
+const allowMultiple = computed(() => true);
 
-const allowMultiple = computed(() => !isMoldRepair.value);
+const panelTitle = computed(() => "拖拽或点击上传采购清单");
 
-const panelTitle = computed(() =>
-  isMoldRepair.value ? "拖拽或点击上传改模图纸" : "拖拽或点击上传采购清单"
-);
-
-const panelHint = computed(() =>
-  isMoldRepair.value
-    ? "支持 .dxf 格式，上传后自动在异常上报创建修模改模异常"
-    : "支持 .xlsx / .xls / .csv 格式"
-);
+const panelHint = computed(() => "支持 .xlsx / .xls / .csv 格式");
 
 function openFileSelector() {
   fileInputRef.value?.click();
@@ -78,9 +67,6 @@ function openFileSelector() {
 function filterFiles(files) {
   if (!files.length) {
     return [];
-  }
-  if (isMoldRepair.value) {
-    return files.filter((file) => file.name?.toLowerCase().endsWith(".dxf")).slice(0, 1);
   }
   return files;
 }
@@ -118,19 +104,10 @@ function handleDrop(event) {
   transition: border-color 0.2s ease, transform 0.2s ease;
 }
 
-.upload-drop-zone__panel.is-mold-repair {
-  border-color: #3b82f6;
-}
-
 .upload-drop-zone__panel.is-dragover,
 .upload-drop-zone__panel:hover {
   border-color: #f59c4a;
   transform: translateY(-1px);
-}
-
-.upload-drop-zone__panel.is-mold-repair.is-dragover,
-.upload-drop-zone__panel.is-mold-repair:hover {
-  border-color: #60a5fa;
 }
 
 .upload-drop-zone__icon {

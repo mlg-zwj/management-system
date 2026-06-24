@@ -130,6 +130,25 @@ def test_supplier_order_projects_quote_timeout_lifecycle() -> None:
     assert task.payload["lifecycle"]["actionKind"] == "handle_timeout"
 
 
+def test_supplier_order_acceptance_completes_response_task() -> None:
+    task = supplier_order_to_agent_task(
+        {
+            "id": "assignment-accepted",
+            "status": "accepted",
+            "payload": {
+                "requestKey": "erp-purchase-order:8806:purchase",
+                "orderNo": "PO202606180006",
+            },
+        },
+        now=NOW,
+    )
+
+    assert task.status == "done"
+    assert task.summary == "已接单，待发货"
+    assert task.payload["lifecycle"]["stage"] == "accepted"
+    assert task.payload["lifecycle"]["actionKind"] == "record_shipment"
+
+
 def test_supplier_order_projects_exception_and_shipment_lifecycle() -> None:
     exception_task = supplier_order_to_agent_task(
         {
@@ -160,7 +179,7 @@ def test_supplier_order_projects_exception_and_shipment_lifecycle() -> None:
     assert exception_task.title == "供应商异常：PO202606180004"
     assert exception_task.payload["lifecycle"]["stage"] == "exception"
     assert exception_task.payload["lifecycle"]["latestException"] == {"reason": "delivery_delay"}
-    assert shipment_task.status == "in_progress"
+    assert shipment_task.status == "done"
     assert shipment_task.title == "供应商发货：PO202606180005"
     assert shipment_task.payload["lifecycle"]["stage"] == "shipping"
     assert shipment_task.payload["lifecycle"]["shipmentCount"] == 1

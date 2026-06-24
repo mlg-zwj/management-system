@@ -27,7 +27,6 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
                 logger.warning(f'database session warmup failed, retrying {attempt}/3: {exc}')
                 await asyncio.sleep(min(attempt, 2))
                 continue
-
             try:
                 yield current_db
             except Exception:

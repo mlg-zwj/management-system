@@ -104,7 +104,6 @@ export function supplierTodoSections(
   const acceptanceOrders = orders.filter(
     (order) => order.status === "published" && !supplierOrderRequiresPrice(order),
   );
-  const shipmentOrders = orders.filter(canSupplierShipOrder);
   return [
     {
       key: "quote",
@@ -117,12 +116,6 @@ export function supplierTodoSections(
       title: "接单确认",
       hint: "确认是否承接订单",
       orders: acceptanceOrders,
-    },
-    {
-      key: "shipment",
-      title: "发货登记",
-      hint: "已接单订单登记发货",
-      orders: shipmentOrders,
     },
   ].filter((section) => section.orders.length > 0);
 }

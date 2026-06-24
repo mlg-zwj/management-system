@@ -321,6 +321,12 @@ class _AlreadySplitErpClient(_FakeErpClient):
         }
 
 
+class _AlreadySplitValueErrorErpClient(_AlreadySplitErpClient):
+    def get_split_detail(self, request_id: int) -> dict[str, Any]:
+        self.split_detail_request_id = request_id
+        raise ValueError("当前申请没有可拆单明细")
+
+
 class _StaleOrderedErpClient(_FakeErpClient):
     def get_split_detail(self, request_id: int) -> dict[str, Any]:
         self.split_detail_request_id = request_id
@@ -1167,11 +1173,17 @@ async def test_publish_inquiry_requires_erp_returned_supplier_candidates() -> No
 
 
 @pytest.mark.anyio
-async def test_publish_inquiry_recovers_existing_erp_split_when_no_pending_details() -> None:
+@pytest.mark.parametrize(
+    "erp_client_cls",
+    [_AlreadySplitErpClient, _AlreadySplitValueErrorErpClient],
+)
+async def test_publish_inquiry_recovers_existing_erp_split_when_no_pending_details(
+    erp_client_cls,
+) -> None:
     session_state = _FakeSessionState()
     event_store = _FakeEventStore()
     procurement_orders = _FakeProcurementOrders()
-    erp_client = _AlreadySplitErpClient()
+    erp_client = erp_client_cls()
     service = _service(
         session_state,
         event_store,

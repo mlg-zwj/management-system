@@ -47,6 +47,11 @@ def test_supplier_order_home_is_owned_by_supplier_module() -> None:
         "const ACTIVE_ORDER_STATUSES",
     ]:
         assert marker in home_model
+    for marker in [
+        'title: "发货登记"',
+        'hint: "已接单订单登记发货"',
+    ]:
+        assert marker not in home_model
 
 
 def test_supplier_order_timeline_model_is_owned_by_supplier_module() -> None:

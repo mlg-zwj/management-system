@@ -668,14 +668,6 @@ const roleActionProfiles = {
       icon: "Upload",
     },
     {
-      key: "design-upload-mold-repair",
-      label: "上传修模改模",
-      path: "/design/upload/index",
-      query: { sheetType: "mold_repair" },
-      type: "warning",
-      icon: "Upload",
-    },
-    {
       key: "design-order",
       label: "设计订单",
       path: "/design/order/index",

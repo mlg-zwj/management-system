@@ -1268,15 +1268,6 @@ const quickEntries = computed(() => {
       route: { path: '/design/upload', query: { sheetType: 'steel' } }
     },
     {
-      key: 'designUploadRepair',
-      label: '修模改模上传',
-      icon: RefreshRight,
-      tone: 'red',
-      domain: 'design',
-      permissions: ['design:upload:list', 'design:upload:parse', 'design:upload:import', 'design:upload:change'],
-      route: { path: '/design/upload', query: { sheetType: 'mold_repair' } }
-    },
-    {
       key: 'designOrder',
       label: '设计订单',
       icon: Document,
