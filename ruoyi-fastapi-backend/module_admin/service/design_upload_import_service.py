@@ -10,6 +10,7 @@ from module_admin.entity.do.purchase_request_do import PurchaseRequest
 from module_admin.dao.mold_dao import MoldDao
 from module_admin.dao.part_dao import PartDao
 from module_admin.service.design_upload_parse_service import DesignUploadParseService
+from module_admin.service.design_upload_validation_service import DesignUploadValidationService
 from module_admin.service.material_service import MaterialService
 from module_admin.service.purchase_request_detail_service import PurchaseRequestDetailService
 from module_admin.service.purchase_request_service import PurchaseRequestService
@@ -105,6 +106,8 @@ class DesignUploadImportService:
             spec_raw = DesignUploadParseService._normalize_text(str(row.get("spec_raw") or row.get("specification") or ""))
             if spec_raw:
                 row["spec_raw"] = re.sub(r"\s*[xX脳]\s*", "*", spec_raw)
+            if not str(row.get("material_type") or "").strip():
+                row["material_type"] = DesignUploadParseService._detect_steel_material_type(str(row.get("spec_raw") or ""))
             if material_mark and row.get("weight") in (None, "", 0):
                 needs_density = True
 
@@ -154,6 +157,18 @@ class DesignUploadImportService:
             )
         if missing:
             raise ServiceException(message=f"未维护密度材质：{', '.join(missing)}，请先在设计管理 > 材质密度维护后再下单")
+
+    @classmethod
+    def _validate_preview_rows_for_import(
+        cls,
+        sheet_type: str,
+        mold_code: str | None,
+        preview_rows: list[dict],
+    ) -> None:
+        result = DesignUploadValidationService.validate_preview_rows(preview_rows, mold_code, sheet_type)
+        errors = result.get("errors") or []
+        if errors:
+            raise ServiceException(message="；".join(str(item) for item in errors))
 
     @classmethod
     def _build_expected_date(
@@ -241,6 +256,7 @@ class DesignUploadImportService:
             raise ServiceException(message=f"duplicate upload: {duplicate_context.get('requestNo')}")
         preview_rows = await cls._prepare_preview_rows_for_import(db, sheet_type, preview_rows)
         cls._validate_required_density(sheet_type, preview_rows)
+        cls._validate_preview_rows_for_import(sheet_type, mold_code, preview_rows)
 
         request_no = await PurchaseRequestService.generate_request_no(db)
         source_type = sheet_type if import_mode == "new_request" else f"{sheet_type}:{import_mode}"

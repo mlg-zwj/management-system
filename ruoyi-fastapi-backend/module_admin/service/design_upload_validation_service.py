@@ -154,7 +154,7 @@ class DesignUploadValidationService:
                         risk_items,
                         row_index,
                         "item_code_full",
-                        f"Row {row_index} hardware item code is invalid or missing.",
+                        f"第 {row_index} 行五金编号无效：编号不能为空、纯数字或仅包含直径/尺寸信息，请填写真实料号。",
                         "error",
                     )
 

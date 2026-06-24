@@ -130,7 +130,7 @@ function calculateDefaultExpectedDays(card) {
   const lineCount = getPreviewLineCount(card);
 
   if (sheetType === "hardware") {
-    return isNewModel ? 15 : 5;
+    return isNewModel ? 15 : null;
   }
 
   if (sheetType === "steel") {

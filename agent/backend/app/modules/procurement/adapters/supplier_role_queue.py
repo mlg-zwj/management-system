@@ -41,14 +41,12 @@ async def supplier_queue_items(
 
 
 def is_actionable_supplier_order(order: dict[str, Any]) -> bool:
-    return str(order.get("status") or "") in {"published", "accepted", "exception_reported"}
+    return str(order.get("status") or "") in {"published", "exception_reported"}
 
 
 def _supplier_order_queue_hint(status: str, requires_price: bool) -> str:
     if status == "published":
         return "请提交报价和交期" if requires_price else "请确认是否接单"
-    if status == "accepted":
-        return "可登记发货或上报异常"
     if status == "exception_reported":
         return "异常已上报，关注后续处理"
     return "待处理"

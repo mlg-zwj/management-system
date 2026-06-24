@@ -412,7 +412,7 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 session_id=11,
                 mold_code="M250230-P1",
                 sheet_type="hardware",
-                preview_rows=[{"item_name": "GuidePin", "spec_raw": "20x120", "qty": 2}],
+                preview_rows=[{"item_code_full": "GP-20-120", "item_name": "GuidePin", "spec_raw": "20x120", "qty": 2}],
                 user_id=1,
                 user_name="admin",
             )
@@ -495,7 +495,7 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 session_id=26,
                 mold_code="M250238-P4",
                 sheet_type="hardware",
-                preview_rows=[{"item_name": "GuidePin", "spec_raw": "20x120", "qty": 2}],
+                preview_rows=[{"item_code_full": "GP-20-120", "item_name": "GuidePin", "spec_raw": "20x120", "qty": 2}],
                 user_id=1,
                 user_name="admin",
                 design_order_type="process_abnormal",
@@ -525,7 +525,7 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 session_id=30,
                 mold_code="M250238-P4",
                 sheet_type="hardware",
-                preview_rows=[{"item_name": "GuidePin", "spec_raw": "20x120", "qty": 2}],
+                preview_rows=[{"item_code_full": "GP-20-120", "item_name": "GuidePin", "spec_raw": "20x120", "qty": 2}],
                 user_id=1,
                 user_name="admin",
                 design_order_type="customer_change",
@@ -746,6 +746,34 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIn("change-submit", str(context.exception))
         self.assertEqual(db.added, [])
 
+    async def test_confirm_import_rejects_invalid_hardware_item_code_without_ai_check(self):
+        db = FakeDb()
+        session = SimpleNamespace(file_name="hardware.csv", status="parsed")
+
+        with patch.object(DesignUploadImportService, "_load_session", AsyncMock(return_value=session)):
+            with self.assertRaises(Exception) as context:
+                await DesignUploadImportService.confirm_import_services(
+                    db=db,
+                    session_id=8,
+                    mold_code="M250230-P1",
+                    sheet_type="hardware",
+                    preview_rows=[
+                        {
+                            "rowIndex": 1,
+                            "item_code_full": "Φ10",
+                            "item_name": "导柱",
+                            "spec_raw": "Φ10*80",
+                            "qty": 2,
+                            "brand": "MISUMI",
+                        }
+                    ],
+                    user_id=1,
+                    user_name="admin",
+                )
+
+        self.assertIn("五金编号无效", str(context.exception))
+        self.assertEqual(db.added, [])
+
     async def disabled_test_confirm_import_rejects_existing_purchase_context(self):
         db = FakeDb()
         session = SimpleNamespace(file_name="hardware.csv", status="parsed")
@@ -912,7 +940,7 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 session_id=31,
                 mold_code="M250230-P1",
                 sheet_type="hardware",
-                preview_rows=[{"item_name": "GuidePin", "spec_raw": "20x120", "qty": 2}],
+                preview_rows=[{"item_code_full": "GP-20-120", "item_name": "GuidePin", "spec_raw": "20x120", "qty": 2}],
                 user_id=1,
                 user_name="admin",
                 expected_date="2026-06-05",
@@ -937,7 +965,7 @@ class DesignUploadImportServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 session_id=32,
                 mold_code="M250230-P1",
                 sheet_type="hardware",
-                preview_rows=[{"item_name": "GuidePin", "spec_raw": "20x120", "qty": 2}],
+                preview_rows=[{"item_code_full": "GP-20-120", "item_name": "GuidePin", "spec_raw": "20x120", "qty": 2}],
                 user_id=1,
                 user_name="admin",
                 design_order_type="repair_other",

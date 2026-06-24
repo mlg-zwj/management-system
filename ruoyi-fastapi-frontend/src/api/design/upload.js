@@ -43,13 +43,3 @@ export function previewMisumiDrawing(category, fileName) {
     responseType: "blob",
   });
 }
-
-export function uploadMoldRepairDrawing(formData) {
-  return request({
-    url: "/design/upload/mold-repair",
-    method: "post",
-    data: formData,
-    headers: { "Content-Type": "multipart/form-data" },
-    timeout: 600000,
-  });
-}

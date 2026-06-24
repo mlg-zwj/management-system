@@ -231,7 +231,8 @@ def test_role_queue_helpers_only_mark_actionable_items() -> None:
     assert is_actionable_buyer_quote_notification({"status": "quote_collecting"})
     assert not is_actionable_buyer_quote_notification({"status": "quote_submitted_to_erp"})
     assert is_actionable_supplier_order({"status": "published"})
-    assert is_actionable_supplier_order({"status": "accepted"})
+    assert not is_actionable_supplier_order({"status": "accepted"})
+    assert is_actionable_supplier_order({"status": "exception_reported"})
     assert not is_actionable_supplier_order({"status": "expired"})
 
 

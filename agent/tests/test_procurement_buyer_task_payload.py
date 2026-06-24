@@ -5,6 +5,7 @@ from backend.app.modules.procurement.adapters.buyer_split_payloads import (
     _existing_erp_group_from_decision,
     _inquiry_groups_from_erp_split,
     _matching_decision_rows_for_task,
+    _receive_sites_by_erp_group_key,
 )
 
 
@@ -52,6 +53,40 @@ def test_erp_split_assignments_bind_receive_sites_by_erp_group_key() -> None:
             "receiveAddressSnapshot": "江苏",
         },
     ]
+
+
+def test_receive_sites_match_recovered_erp_groups_by_mold_no() -> None:
+    site_by_group_key = _receive_sites_by_erp_group_key(
+        [
+            {
+                "groupKey": "erp-existing:687",
+                "moldNo": "M250238-P4",
+                "categoryName": "模架",
+            },
+            {
+                "groupKey": "erp-existing:688",
+                "moldNo": "M250238-P4",
+                "categoryName": "零件",
+            },
+        ],
+        [
+            {
+                "groupKey": "frame",
+                "moldNo": "M250238-P4",
+                "categoryName": "模架",
+                "receiveSiteName": "青岛",
+            },
+            {
+                "groupKey": "parts",
+                "moldNo": "M250238-P4",
+                "categoryName": "零件",
+                "receiveSiteName": "青岛",
+            },
+        ],
+    )
+
+    assert site_by_group_key["erp-existing:687"]["receiveSiteName"] == "青岛"
+    assert site_by_group_key["erp-existing:688"]["receiveSiteName"] == "青岛"
 
 
 def test_inquiry_groups_from_erp_split_preserves_erp_identity_and_sites() -> None:

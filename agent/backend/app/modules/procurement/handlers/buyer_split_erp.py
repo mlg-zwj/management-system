@@ -58,19 +58,28 @@ async def confirm_erp_split(
         }
         split_result = await asyncio.to_thread(client.confirm_split, confirm_payload)
     except ProcurementApiError as exc:
-        if buyer_split_erp_recovery.is_no_split_detail_error(exc.message):
-            recovered_split = await buyer_split_erp_recovery.recover_existing_erp_split(
-                client=client,
-                task=task,
-                request_id=request_id,
-                requested_groups=groups,
-                assignments=assignments,
-                reason=exc.message,
-            )
-            if recovered_split is not None:
-                return recovered_split
+        recovered_split = await _recover_when_no_split_detail(
+            client=client,
+            task=task,
+            request_id=request_id,
+            requested_groups=groups,
+            assignments=assignments,
+            reason=exc.message,
+        )
+        if recovered_split is not None:
+            return recovered_split
         raise ValueError(f"ERP 拆单提交失败：{exc.message}") from exc
     except Exception as exc:
+        recovered_split = await _recover_when_no_split_detail(
+            client=client,
+            task=task,
+            request_id=request_id,
+            requested_groups=groups,
+            assignments=assignments,
+            reason=str(exc),
+        )
+        if recovered_split is not None:
+            return recovered_split
         raise ValueError(f"ERP 拆单提交失败：{exc}") from exc
 
     if split_detail is None:
@@ -113,3 +122,24 @@ def task_request_id(task: dict[str, Any]) -> int | None:
 
 def is_no_split_detail_error(message: str | None) -> bool:
     return buyer_split_erp_recovery.is_no_split_detail_error(message)
+
+
+async def _recover_when_no_split_detail(
+    *,
+    client: Any,
+    task: dict[str, Any],
+    request_id: int,
+    requested_groups: list[dict[str, Any]],
+    assignments: list[dict[str, Any]],
+    reason: str,
+) -> dict[str, Any] | None:
+    if not buyer_split_erp_recovery.is_no_split_detail_error(reason):
+        return None
+    return await buyer_split_erp_recovery.recover_existing_erp_split(
+        client=client,
+        task=task,
+        request_id=request_id,
+        requested_groups=requested_groups,
+        assignments=assignments,
+        reason=reason,
+    )

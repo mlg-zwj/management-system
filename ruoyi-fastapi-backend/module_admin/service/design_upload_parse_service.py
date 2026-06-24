@@ -268,7 +268,7 @@ class DesignUploadParseService:
         is_new_model = cls._is_default_expected_date_new_model(design_order_type, design_order_sub_type)
 
         if sheet == "hardware":
-            return 15 if is_new_model else 5
+            return 15 if is_new_model else None
         if sheet == "steel":
             if is_new_model:
                 return 2 if row_count < 10 else 3

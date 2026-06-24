@@ -533,8 +533,13 @@ def test_supplier_queue_reads_actionable_supplier_orders() -> None:
             },
             {
                 "id": "supplier-order-2",
-                "status": "expired",
+                "status": "accepted",
                 "payload": {"orderNo": "PO-2"},
+            },
+            {
+                "id": "supplier-order-3",
+                "status": "expired",
+                "payload": {"orderNo": "PO-3"},
             },
         ]
 

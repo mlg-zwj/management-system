@@ -779,9 +779,8 @@ class DesignUploadParseServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 DesignUploadParseService.build_default_expected_date("hardware", "new_model", None, 1),
                 "2026-06-14",
             )
-            self.assertEqual(
-                DesignUploadParseService.build_default_expected_date("hardware", "repair_other", None, 1),
-                "2026-06-04",
+            self.assertIsNone(
+                DesignUploadParseService.build_default_expected_date("hardware", "repair_other", None, 1)
             )
 
     async def test_build_parse_result_expected_date_ignores_qty_sum(self):

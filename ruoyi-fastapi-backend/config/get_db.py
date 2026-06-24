@@ -19,8 +19,6 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
         async with AsyncSessionLocal() as current_db:
             try:
                 await current_db.execute(text('select 1'))
-                yield current_db
-                return
             except Exception as exc:
                 last_error = exc
                 await current_db.rollback()
@@ -28,6 +26,13 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
                     break
                 logger.warning(f'database session warmup failed, retrying {attempt}/3: {exc}')
                 await asyncio.sleep(min(attempt, 2))
+                continue
+            try:
+                yield current_db
+            except Exception:
+                await current_db.rollback()
+                raise
+            return
     if last_error is not None:
         raise last_error
 
