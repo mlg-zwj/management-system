@@ -145,6 +145,39 @@ def test_purchase_workbench_sends_hardware_inquiry_from_supplier_row() -> None:
     assert "创建询价会话" not in inquiry_hook
 
 
+def test_purchase_workbench_drawing_preview_uses_erp_proxy_blob() -> None:
+    preview = (
+        FRONTEND_ROOT
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "PurchaseDrawingPreview.tsx"
+    ).read_text(encoding="utf-8")
+    proxy = (
+        FRONTEND_ROOT
+        / "app"
+        / "api"
+        / "procurement-agent"
+        / "[...path]"
+        / "route.ts"
+    ).read_text(encoding="utf-8")
+
+    assert '"design/upload"' in proxy
+    assert '"entrust/drawing"' in proxy
+    assert "headers.set(\"authorization\", normalizeAuthorization(procurementToken))" in proxy
+    assert 'path.replace(/^\\/dev-api(?=\\/)/, "")' in preview
+    assert "return agentProxyPath(erpPath);" in preview
+    assert "fetch(previewUrl, { headers: authHeaders() })" in preview
+    assert "URL.createObjectURL(blob)" in preview
+    assert "URL.revokeObjectURL(nextObjectUrl)" in preview
+    assert "assertDrawingPreviewBlob(blob, contentType)" in preview
+    assert 'normalizedType.includes("text/html")' in preview
+    assert "接口返回了页面内容" in preview
+    assert '<iframe className="purchase-drawing-preview-frame" src={frameUrl}' in preview
+    assert '<img className="purchase-drawing-preview-frame" src={frameUrl}' in preview
+    assert 'src={info.previewUrl}' not in preview
+
+
 def test_role_task_queue_panel_owns_full_task_cards() -> None:
     panel = (FRONTEND_ROOT / "components" / "RoleTaskQueuePanel.tsx").read_text(encoding="utf-8")
     todo_page = (FRONTEND_ROOT / "app" / "todo" / "page.tsx").read_text(encoding="utf-8")

@@ -769,6 +769,34 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(candidate.supplierPriorityNo, 2)
         self.assertEqual(candidate.rankingReason, 'category_config')
 
+    def test_build_workbench_group_model_accepts_candidate_supplier_model(self):
+        candidate = PurchaseWorkbenchService._candidate_supplier_payload_to_workbench_model(
+            {
+                'supplier_id': 88,
+                'supplier_name': 'Supplier A',
+                'rank_no': 1,
+            }
+        )
+
+        group = PurchaseWorkbenchService._build_workbench_group_model(
+            {
+                'group_key': 'pc:hardware:parts:M-1001:company_warehouse',
+                'mold_id': None,
+                'mold_no': 'M-1001',
+                'biz_type': 'hardware',
+                'category_name': 'parts',
+                'receive_mode': 'company_warehouse',
+                'detail_count': 1,
+                'total_quantity': 2,
+                'candidate_suppliers': [candidate],
+                'details': [{'request_detail_id': 501}],
+            }
+        )
+
+        self.assertEqual(group.candidateSuppliers[0].supplierId, 88)
+        self.assertEqual(group.candidateSuppliers[0].supplierName, 'Supplier A')
+        self.assertEqual(group.candidateSuppliers[0].rankNo, 1)
+
     def test_build_workbench_group_model_includes_receive_site_fields(self):
         group = PurchaseWorkbenchService._build_workbench_group_model(
             {

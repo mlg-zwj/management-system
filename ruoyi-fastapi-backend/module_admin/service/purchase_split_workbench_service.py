@@ -366,8 +366,10 @@ class PurchaseSplitWorkbenchService:
 
     @classmethod
     def _candidate_supplier_payload_to_workbench_model(
-        cls, payload: dict, *, workbench_service=None
+        cls, payload: dict | PurchaseWorkbenchCandidateSupplierModel, *, workbench_service=None
     ) -> PurchaseWorkbenchCandidateSupplierModel:
+        if isinstance(payload, PurchaseWorkbenchCandidateSupplierModel):
+            return payload
         service = cls._workbench_service(workbench_service)
         metadata = payload.get('metadata') or payload.get('metadata_json') or {}
         supplier_priority_no = None

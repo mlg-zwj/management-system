@@ -92,6 +92,7 @@ function DrawingPreviewDialog({
   onClose: () => void;
 }) {
   const [objectUrl, setObjectUrl] = useState("");
+  const [previewMode, setPreviewMode] = useState<"image" | "frame">("frame");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const shouldFetchPreview = shouldFetchDrawingPreview(previewUrl);
@@ -101,25 +102,31 @@ function DrawingPreviewDialog({
     let active = true;
     let nextObjectUrl = "";
     setObjectUrl("");
+    setPreviewMode("frame");
     setError("");
     if (!previewUrl || !shouldFetchPreview) {
+      setPreviewMode(isImageDrawingPreview(info, previewUrl, "") ? "image" : "frame");
       setLoading(false);
       return () => undefined;
     }
     setLoading(true);
     fetch(previewUrl, { headers: authHeaders() })
       .then(async (response) => {
+        const contentType = response.headers.get("content-type") || "";
         if (!response.ok) {
-          throw new Error(`图纸预览加载失败：HTTP ${response.status}`);
+          throw new Error(await drawingPreviewResponseMessage(response));
         }
-        return response.blob();
+        const blob = await response.blob();
+        await assertDrawingPreviewBlob(blob, contentType);
+        return { blob, contentType: contentType || blob.type || "" };
       })
-      .then((blob) => {
+      .then(({ blob, contentType }) => {
         if (!active) {
           return;
         }
         nextObjectUrl = URL.createObjectURL(blob);
         setObjectUrl(nextObjectUrl);
+        setPreviewMode(isImageDrawingPreview(info, previewUrl, contentType) ? "image" : "frame");
       })
       .catch((previewError) => {
         if (!active) {
@@ -138,7 +145,7 @@ function DrawingPreviewDialog({
         URL.revokeObjectURL(nextObjectUrl);
       }
     };
-  }, [previewUrl, shouldFetchPreview]);
+  }, [info, previewUrl, shouldFetchPreview]);
 
   return (
     <div className="purchase-drawing-preview-backdrop" role="presentation" onClick={onClose}>
@@ -172,6 +179,8 @@ function DrawingPreviewDialog({
           </div>
         ) : error ? (
           <div className="purchase-drawing-preview-empty">{error}</div>
+        ) : frameUrl && previewMode === "image" ? (
+          <img className="purchase-drawing-preview-frame" src={frameUrl} alt="采购图纸预览" />
         ) : frameUrl ? (
           <iframe className="purchase-drawing-preview-frame" src={frameUrl} title="采购图纸预览" />
         ) : (
@@ -187,15 +196,70 @@ function resolveDrawingPreviewUrl(url: string) {
   if (!value) {
     return "";
   }
-  if (/^(https?:|blob:|data:)/i.test(value) || value.startsWith("/api/procurement-agent/")) {
+  if (/^(blob:|data:)/i.test(value) || value.startsWith("/api/procurement-agent/")) {
     return value;
   }
-  if (value.startsWith("/design/upload/") || value.startsWith("/entrust/drawing/")) {
-    return agentProxyPath(value);
+  try {
+    const parsed = new URL(value, "http://agent.local");
+    const path = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    const erpPath = path.replace(/^\/dev-api(?=\/)/, "");
+    if (erpPath.startsWith("/design/upload/") || erpPath.startsWith("/entrust/drawing/")) {
+      return agentProxyPath(erpPath);
+    }
+  } catch {
+    // fall through to the raw value below
   }
   return value;
 }
 
 function shouldFetchDrawingPreview(url: string) {
   return url.startsWith("/api/procurement-agent/");
+}
+
+function isImageDrawingPreview(info: DrawingPreviewInfo, previewUrl: string, contentType: string) {
+  const normalizedType = contentType.toLowerCase();
+  if (normalizedType.startsWith("image/")) {
+    return true;
+  }
+  const sourceText = `${info.fileName ?? ""} ${previewUrl}`;
+  return /\.(png|jpe?g|gif|webp|bmp)(?:$|[?#])/i.test(sourceText);
+}
+
+async function drawingPreviewResponseMessage(response: Response) {
+  const fallback = `图纸预览加载失败：HTTP ${response.status}`;
+  try {
+    const text = await response.text();
+    if (!text) {
+      return fallback;
+    }
+    try {
+      const payload = JSON.parse(text) as { detail?: unknown; message?: unknown; msg?: unknown };
+      const detail = Array.isArray(payload.detail) ? payload.detail.join("; ") : payload.detail;
+      return String(payload.msg ?? payload.message ?? detail ?? fallback);
+    } catch {
+      const normalizedText = text.trim().toLowerCase();
+      return normalizedText.startsWith("<!doctype") || normalizedText.startsWith("<html") ? fallback : text;
+    }
+  } catch {
+    return fallback;
+  }
+}
+
+async function assertDrawingPreviewBlob(blob: Blob, contentType: string) {
+  const normalizedType = String(contentType || blob.type || "").toLowerCase();
+  if (normalizedType.includes("application/json")) {
+    try {
+      const payload = JSON.parse(await blob.text()) as { detail?: unknown; message?: unknown; msg?: unknown };
+      const detail = Array.isArray(payload.detail) ? payload.detail.join("; ") : payload.detail;
+      throw new Error(String(payload.msg ?? payload.message ?? detail ?? "图纸预览失败"));
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        throw new Error("图纸预览失败");
+      }
+      throw error;
+    }
+  }
+  if (normalizedType.includes("text/html")) {
+    throw new Error("图纸预览加载失败：接口返回了页面内容，请检查预览地址或权限。");
+  }
 }
