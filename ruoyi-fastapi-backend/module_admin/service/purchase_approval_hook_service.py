@@ -3,6 +3,9 @@ from datetime import datetime
 from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.service.message_center_service import MessageCenterService
 from module_admin.service.notification_recipient_service import NotificationRecipientService
+from module_admin.service.procurement_agent_intake_task_sync_service import (
+    ProcurementAgentIntakeTaskSyncService,
+)
 from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
 
 
@@ -83,7 +86,6 @@ class PurchaseApprovalHookService:
                 'from': 'message',
             },
         )
-
     @classmethod
     async def on_rejected(
         cls,
@@ -153,6 +155,17 @@ class PurchaseApprovalHookService:
                 'requestNo': str(cls._value(purchase_request, 'request_no') or ''),
                 'from': 'message',
             },
+        )
+        await ProcurementAgentIntakeTaskSyncService.notify_task_deleted(
+            {
+                'requestId': purchase_request_id,
+                'externalRequestId': purchase_request_id,
+                'requestNo': cls._value(purchase_request, 'request_no'),
+                'requestKey': f'purchase-approval:{purchase_request_id}',
+                'status': 'rejected',
+                'reason': comment,
+            },
+            status='rejected',
         )
 
     @classmethod

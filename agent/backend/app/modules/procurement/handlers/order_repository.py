@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.db.models import ProcurementOrderSupplier, ProcurementPurchaseOrder
@@ -68,6 +68,56 @@ async def next_queued_supplier(
     return queued[0]
 
 
+async def close_orders_by_business_keys(
+    session_factory: Callable[[], AsyncSession],
+    keys: Iterable[str],
+    *,
+    status: str = "cancelled",
+    reason: str = "erp_request_deleted",
+) -> int:
+    normalized_keys = {normalized for key in keys if (normalized := _normalize_key(key))}
+    if not normalized_keys:
+        return 0
+
+    now = datetime.now(UTC)
+    async with session_factory() as session:
+        result = await session.execute(
+            select(ProcurementPurchaseOrder).where(
+                or_(
+                    func.lower(ProcurementPurchaseOrder.request_key).in_(normalized_keys),
+                    func.lower(ProcurementPurchaseOrder.external_order_id).in_(normalized_keys),
+                    func.lower(ProcurementPurchaseOrder.order_no).in_(normalized_keys),
+                    func.lower(ProcurementPurchaseOrder.request_no).in_(normalized_keys),
+                ),
+            )
+        )
+        orders = list(result.scalars().all())
+        if not orders:
+            return 0
+        changed = 0
+        for order in orders:
+            order_changed = False
+            if order.status != status or order.closed_at is None or order.closed_reason != reason:
+                order.status = status
+                order.closed_at = now
+                order.closed_reason = reason
+                order_changed = True
+            for assignment in await assignments_for_order(session, order.id):
+                if (
+                    assignment.status != status
+                    or assignment.closed_at is None
+                    or assignment.closed_reason != reason
+                ):
+                    assignment.status = status
+                    assignment.closed_at = now
+                    assignment.closed_reason = reason
+                    order_changed = True
+            if order_changed:
+                changed += 1
+        await session.commit()
+        return changed
+
+
 def _dict(value: Any) -> dict[str, Any]:
     if isinstance(value, str):
         try:
@@ -85,3 +135,10 @@ def _int_or_none(value: Any) -> int | None:
         return int(float(str(value)))
     except (TypeError, ValueError):
         return None
+
+
+def _normalize_key(value: Any) -> str | None:
+    if value in (None, ""):
+        return None
+    text = str(value).strip()
+    return text.lower() if text else None

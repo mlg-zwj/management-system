@@ -17,6 +17,10 @@ from backend.app.modules.procurement.adapters.buyer_split_erp_details import (
     _erp_split_summary,
 )
 from backend.app.modules.procurement.handlers import buyer_split_erp_recovery
+from backend.app.modules.procurement.handlers.buyer_erp_errors import (
+    erp_api_error_message,
+    stale_request_error_from_erp,
+)
 from backend.app.workflow.procurement.client import ProcurementApiError
 
 
@@ -69,7 +73,11 @@ async def confirm_erp_split(
             )
             if recovered_split is not None:
                 return recovered_split
-        raise ValueError(f"ERP 拆单提交失败：{exc.message}") from exc
+        stale_error = stale_request_error_from_erp(exc, request_id=request_id, task=task)
+        if stale_error is not None:
+            raise stale_error from exc
+        structured_message = erp_api_error_message(exc)
+        raise ValueError(f"ERP 拆单提交失败：{structured_message}") from exc
     except Exception as exc:
         raise ValueError(f"ERP 拆单提交失败：{exc}") from exc
 

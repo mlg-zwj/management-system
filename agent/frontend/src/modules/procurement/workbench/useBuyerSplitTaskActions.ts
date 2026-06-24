@@ -95,6 +95,7 @@ export function useBuyerSplitTaskActions({
             publishError instanceof Error ? publishError.message : "发布询价失败",
             "采购询价",
           );
+          touchSessionRef.current(sessionId);
         })
         .finally(() => setWorkflowSubmittingRef.current(false));
     },

@@ -76,7 +76,7 @@ export function buyerTaskPublishMessage(task: BuyerProcurementTask, result: Publ
   }
   if (previewErrors.length > 0) {
     messages.push(
-      `部分分组路由预览失败，已按询价兜底处理：${previewErrors.map(routePreviewLabel).join("、")}`,
+      `部分分组路由预览失败，已转人工处理：${previewErrors.map(routePreviewLabel).join("、")}`,
     );
   }
   if (messages.length > 0) {
@@ -101,16 +101,16 @@ export function buyerTaskPublishStep(result: PublishBuyerInquiryResult) {
   const purchaseOrders = result.orders.filter((order) => order.businessStage === "purchase");
   const steps: string[] = [];
 
-  if (quoteRoutes.length > 0 || quoteOrders.length > 0 || previewErrors.length > 0) {
+  if (quoteRoutes.length > 0 || quoteOrders.length > 0) {
     steps.push("自动询价/供应商报价");
   }
   if (awards.length > 0 || purchaseOrders.length > 0) {
     steps.push("自动派单/供应商接单");
   }
-  if (manualRoutes.length > 0 || pricedRoutes.length > 0) {
+  if (manualRoutes.length > 0 || pricedRoutes.length > 0 || previewErrors.length > 0) {
     steps.push("人工复核/确认供应商");
   }
-  if (blockedRoutes.length > 0) {
+  if (blockedRoutes.length > 0 || previewErrors.length > 0) {
     steps.push("异常处理");
   }
   if (steps.length === 0 && result.task.status === "route_resolved") {

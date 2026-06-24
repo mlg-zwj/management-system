@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
@@ -169,6 +169,58 @@ class AgentTaskService:
             for row in rows
             if self.can_view(row, access) and _matches_filters(row, filters)
         ]
+
+    async def delete_tasks_by_business_keys(
+        self,
+        *,
+        keys: Iterable[str],
+        domain: str | None = None,
+        task_type: str | None = None,
+        role_key: str | None = None,
+        source_system: str | None = None,
+        source_biz_type: str | None = None,
+    ) -> int:
+        """Physically remove task rows whose source identity matches any business key."""
+
+        normalized_keys = {
+            key for key in (_normalize_business_key(item) for item in keys) if key
+        }
+        if not normalized_keys:
+            return 0
+
+        stmt: Select[tuple[AgentTask]] = select(AgentTask)
+        filters = {
+            "domain": _str_or_none(domain),
+            "task_type": _str_or_none(task_type),
+            "role_key": _normalize_role_key_or_none(role_key),
+            "source_system": _str_or_none(source_system),
+            "source_biz_type": _str_or_none(source_biz_type),
+        }
+        if filters["domain"]:
+            stmt = stmt.where(AgentTask.domain == filters["domain"])
+        if filters["task_type"]:
+            stmt = stmt.where(AgentTask.task_type == filters["task_type"])
+        if filters["role_key"]:
+            stmt = stmt.where(AgentTask.role_key == filters["role_key"])
+        if filters["source_system"]:
+            stmt = stmt.where(AgentTask.source_system == filters["source_system"])
+        if filters["source_biz_type"]:
+            stmt = stmt.where(AgentTask.source_biz_type == filters["source_biz_type"])
+
+        async with self._session_factory() as session:
+            result = await session.execute(stmt)
+            rows = result.scalars().all()
+            matched = [
+                row
+                for row in rows
+                if _matches_filters(row, filters)
+                and _task_matches_business_keys(row, normalized_keys)
+            ]
+            for row in matched:
+                await session.delete(row)
+            if matched:
+                await session.commit()
+        return len(matched)
 
     async def get_task(
         self,
@@ -453,8 +505,52 @@ def _str_or_none(value: Any) -> str | None:
     return str(value)
 
 
+def _normalize_business_key(value: Any) -> str | None:
+    text = _str_or_none(value)
+    return text.strip().lower() if text else None
+
+
 def _coerce_payload(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
+
+
+def _task_matches_business_keys(row: AgentTask, keys: set[str]) -> bool:
+    candidates = [
+        str(row.id),
+        row.source_biz_id,
+        row.correlation_id,
+        *list(_payload_business_key_values(_coerce_payload(row.payload))),
+    ]
+    return any(_normalize_business_key(candidate) in keys for candidate in candidates)
+
+
+def _payload_business_key_values(payload: dict[str, Any]) -> Iterable[Any]:
+    for key in (
+        "requestKey",
+        "request_key",
+        "externalRequestId",
+        "external_request_id",
+        "requestNo",
+        "request_no",
+        "orderNo",
+        "order_no",
+        "externalOrderId",
+        "external_order_id",
+        "requestId",
+        "request_id",
+        "businessNo",
+        "business_no",
+        "sourceBizId",
+        "source_biz_id",
+    ):
+        value = payload.get(key)
+        if value not in (None, "", [], {}):
+            yield value
+
+    for key in ("erpPayload", "payload", "buyerTask", "task"):
+        nested = payload.get(key)
+        if isinstance(nested, dict):
+            yield from _payload_business_key_values(nested)
 
 
 def _bounded_limit(value: int) -> int:

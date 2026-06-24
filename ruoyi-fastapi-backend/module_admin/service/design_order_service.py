@@ -47,6 +47,9 @@ from module_admin.entity.vo.workflow_vo import StartProcessModel
 from module_admin.entity.vo.workflow_vo import ApproveModel
 from module_admin.service.material_service import MaterialService
 from module_admin.service.design_agent_sync_service import DesignAgentSyncService
+from module_admin.service.procurement_agent_intake_task_sync_service import (
+    ProcurementAgentIntakeTaskSyncService,
+)
 from module_admin.service.purchase_supplier_ai_dispatch_lifecycle_service import (
     PurchaseSupplierAiDispatchLifecycleService,
 )
@@ -137,6 +140,28 @@ class DesignOrderService:
                 "comment": comment,
                 "reason": comment,
             }
+        )
+
+    @classmethod
+    async def _notify_agent_procurement_task_deleted(
+        cls,
+        request: PurchaseRequest | None,
+        *,
+        status: str,
+        reason: str | None = None,
+    ) -> None:
+        if request is None:
+            return
+        await ProcurementAgentIntakeTaskSyncService.notify_task_deleted(
+            {
+                "requestId": getattr(request, "id", None),
+                "externalRequestId": getattr(request, "id", None),
+                "requestNo": getattr(request, "request_no", None),
+                "requestKey": f"purchase-approval:{getattr(request, 'id', '')}",
+                "status": status,
+                "reason": reason,
+            },
+            status=status,
         )
 
     @classmethod
@@ -2236,6 +2261,11 @@ class DesignOrderService:
         request.updated_by = user_id
         request.updated_at = now
         await cls._notify_agent_design_status(request, status="approval_rejected", comment=reject_comment)
+        await cls._notify_agent_procurement_task_deleted(
+            request,
+            status="rejected",
+            reason=reject_comment,
+        )
 
     @classmethod
     async def reject_design_order_services(
@@ -2282,6 +2312,11 @@ class DesignOrderService:
         request.updated_at = now
         await db.commit()
         await cls._notify_agent_design_status(request, status="approval_rejected", comment=reject_comment)
+        await cls._notify_agent_procurement_task_deleted(
+            request,
+            status="rejected",
+            reason=reject_comment,
+        )
         return {
             "requestId": int(request_id),
             "approvalStatus": "rejected",
@@ -2420,6 +2455,11 @@ class DesignOrderService:
         request.updated_by = user_id
         request.updated_at = now
         await db.commit()
+        await cls._notify_agent_procurement_task_deleted(
+            request,
+            status="deleted",
+            reason="设计订单删除",
+        )
         return {
             "requestId": int(request_id),
             "deleted": True,

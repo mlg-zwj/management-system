@@ -3,7 +3,7 @@ import type {
   BuyerQuoteNotification,
   ProcurementPurchaseOrder,
 } from "@/lib/api";
-import { procurementBusinessKeyLabel } from "@/modules/procurement/procurementDisplayLabels";
+import { procurementDocumentLabel } from "@/modules/procurement/procurementDisplayLabels";
 
 import { compactDisplayText, firstCompactText, getRecord } from "./utils";
 
@@ -24,51 +24,42 @@ export function buyerQuoteDetails(notification: BuyerQuoteNotification): Record<
     : [];
 }
 
-function preferWorkbenchOrderLabel(values: Array<string | null | undefined>) {
-  const labels = values
-    .map((value) => value?.trim())
-    .filter((value): value is string => Boolean(value));
-  if (labels.length === 0) {
-    return "当前订单";
-  }
-  const moldPlain = labels.find((value) => /^M\d{4,}(?:[.-]?P\d+)?$/i.test(value));
-  if (moldPlain) {
-    return moldPlain;
-  }
-  const moldLike = labels.find((value) => /^M\d{4,}/i.test(value));
-  if (moldLike) {
-    return moldLike;
-  }
-  return (
-    labels.find((value) => !/^PR/i.test(value) && !/^\d+$/.test(value)) ??
-    labels.find((value) => /^PR/i.test(value)) ??
-    labels[0]
-  );
-}
-
 export function purchaseOrderDisplayLabel(order: ProcurementPurchaseOrder) {
   const payload = getRecord(order.payload) ?? {};
-  return preferWorkbenchOrderLabel([
-    firstCompactText([payload], ["requestNo", "externalOrderNo", "orderNo", "externalOrderId"]),
-    order.requestNo,
-    order.orderNo,
-    order.externalOrderId,
-    procurementBusinessKeyLabel(order.requestKey),
-  ]);
+  return procurementDocumentLabel(
+    [
+      order.orderNo,
+      firstCompactText([payload], ["orderNo", "externalOrderNo", "purchaseOrderNo"]),
+      order.requestNo,
+      firstCompactText([payload], ["requestNo", "purchaseRequestNo", "businessNo"]),
+      order.externalOrderId,
+    ],
+    "当前订单",
+  ) ?? "当前订单";
 }
 
 export function buyerTaskDisplayLabel(task: BuyerProcurementTask) {
   const erpPayload = getRecord(task.erpPayload) ?? {};
   const detailRecords = buyerTaskNestedRecords(task);
-  return preferWorkbenchOrderLabel([
-    task.requestNo,
-    task.orderNo,
-    firstCompactText([erpPayload], ["requestNo", "externalOrderNo", "orderNo", "externalOrderId"]),
-    firstCompactText(detailRecords, ["requestNo", "orderNo", "externalOrderNo"]),
-    task.externalOrderId,
-    task.externalRequestId,
-    procurementBusinessKeyLabel(task.requestKey),
-  ]);
+  const records = [task as unknown as Record<string, unknown>, erpPayload, ...detailRecords];
+  return procurementDocumentLabel(
+    [
+      task.orderNo,
+      firstCompactText(records, ["orderNo", "externalOrderNo", "purchaseOrderNo"]),
+      task.requestNo,
+      firstCompactText(records, ["requestNo", "purchaseRequestNo", "businessNo"]),
+      task.externalOrderId,
+      firstCompactText(records, [
+        "groupNo",
+        "group_no",
+        "splitGroupNo",
+        "split_group_no",
+        "erpSplitGroupNo",
+        "erp_split_group_no",
+      ]),
+    ],
+    "待拆单采购任务",
+  ) ?? "待拆单采购任务";
 }
 
 function buyerTaskNestedRecords(task: BuyerProcurementTask) {
@@ -103,11 +94,14 @@ function buyerTaskNestedRecords(task: BuyerProcurementTask) {
 
 export function buyerQuoteDisplayLabel(notification: BuyerQuoteNotification) {
   const order = quoteOrderFrom(notification);
-  return preferWorkbenchOrderLabel([
-    notification.requestNo,
-    notification.orderNo,
-    order ? purchaseOrderDisplayLabel(order) : null,
-  ]);
+  return procurementDocumentLabel(
+    [
+      notification.orderNo,
+      notification.requestNo,
+      order ? purchaseOrderDisplayLabel(order) : null,
+    ],
+    "当前订单",
+  ) ?? "当前订单";
 }
 
 function normalizedWorkbenchLinkKey(value: unknown) {

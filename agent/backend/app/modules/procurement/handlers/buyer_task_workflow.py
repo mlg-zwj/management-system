@@ -18,6 +18,7 @@ from backend.app.modules.procurement.handlers import (
     buyer_split_refresh,
     buyer_task_identity,
     buyer_task_projection,
+    buyer_task_sync_delete,
 )
 from backend.app.modules.procurement.ports.order_projection import CreateProcurementOrder
 from backend.app.workflow.procurement.client import ProcurementApiClient
@@ -45,6 +46,7 @@ class BuyerProcurementTaskWorkflow:
         event_store: EventStore,
         create_procurement_order: CreateProcurementOrder,
         agent_tasks: AgentTaskService | None = None,
+        close_purchase_orders_by_keys: Callable[..., Any] | None = None,
         erp_client_factory: Callable[[str, str, float], Any] | None = None,
     ) -> None:
         self._session_factory = session_factory
@@ -53,6 +55,7 @@ class BuyerProcurementTaskWorkflow:
         self._event_store = event_store
         self._create_procurement_order = create_procurement_order
         self._agent_tasks = agent_tasks
+        self._close_purchase_orders_by_keys = close_purchase_orders_by_keys
         self._erp_client_factory = erp_client_factory or (
             lambda base_url, token, timeout: ProcurementApiClient(
                 base_url,
@@ -78,6 +81,23 @@ class BuyerProcurementTaskWorkflow:
             payload=payload,
             normalized_payload=normalized_payload,
             settings=runtime_settings,
+        )
+
+    async def sync_delete_from_external_payload(
+        self,
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        return await buyer_task_sync_delete.sync_delete_buyer_procurement_task(
+            session_state=self._session_state,
+            agent_tasks=self._agent_tasks,
+            payload=payload,
+            close_purchase_orders_by_keys=self._close_purchase_orders_by_keys,
+        )
+
+    async def list_current_external_tasks(self) -> dict[str, Any]:
+        return await buyer_task_sync_delete.list_current_buyer_procurement_tasks(
+            session_state=self._session_state,
+            agent_tasks=self._agent_tasks,
         )
 
     async def refresh_split_detail(
@@ -113,6 +133,7 @@ class BuyerProcurementTaskWorkflow:
             event_store=self._event_store,
             erp_client_factory=self._erp_client_factory,
             create_procurement_order=self._create_procurement_order,
+            agent_tasks=self._agent_tasks,
             upsert_task_in_resident=self._upsert_task_in_resident,
             upsert_unified_task_projection=self._upsert_unified_task_projection,
             task_id=str(task_id),

@@ -70,6 +70,10 @@ class _FakeSession:
     async def refresh(self, _row: Any) -> None:
         return None
 
+    async def delete(self, row: Any) -> None:
+        if isinstance(row, AgentTask):
+            self.tasks.pop(row.id, None)
+
 
 class _FakeSessionFactory:
     def __init__(self, *tasks: AgentTask) -> None:
@@ -283,6 +287,72 @@ def test_admin_can_list_all_tasks() -> None:
     result = _run(service.list_tasks(access=AgentTaskAccessContext(is_admin=True)))
 
     assert {task.id for task in result} == {str(buyer.id), str(supplier.id)}
+
+
+def test_delete_tasks_by_business_keys_matches_source_and_nested_payload() -> None:
+    stale = _task(
+        role_key="purchase_user",
+        task_type="procurement_intake",
+        status="pending",
+    )
+    stale.source_biz_type = "buyer_procurement_task"
+    stale.source_biz_id = "purchase-approval:460"
+    stale.payload = {
+        "requestNo": "PR20260623001",
+        "erpPayload": {"externalRequestId": "460"},
+    }
+    kept = _task(
+        role_key="purchase_user",
+        task_type="procurement_intake",
+        status="pending",
+    )
+    kept.source_biz_type = "buyer_procurement_task"
+    kept.source_biz_id = "purchase-approval:999"
+    kept.payload = {"requestNo": "PR-KEEP"}
+    kept_wrong_domain = _task(
+        domain="other",
+        role_key="purchase_user",
+        task_type="procurement_intake",
+        status="pending",
+    )
+    kept_wrong_domain.source_biz_id = "purchase-approval:460"
+    kept_wrong_type = _task(
+        role_key="purchase_user",
+        task_type="supplier_quote",
+        status="pending",
+    )
+    kept_wrong_type.source_biz_id = "purchase-approval:460"
+    kept_wrong_role = _task(
+        role_key="purchase_manager",
+        task_type="procurement_intake",
+        status="pending",
+    )
+    kept_wrong_role.source_biz_id = "purchase-approval:460"
+    factory = _FakeSessionFactory(
+        stale,
+        kept,
+        kept_wrong_domain,
+        kept_wrong_type,
+        kept_wrong_role,
+    )
+    service = AgentTaskService(factory)  # type: ignore[arg-type]
+
+    deleted = _run(
+        service.delete_tasks_by_business_keys(
+            keys={"purchase-approval:460", "PR20260623001"},
+            domain="procurement",
+            task_type="procurement_intake",
+            role_key="purchase_user",
+        )
+    )
+
+    assert deleted == 1
+    assert set(factory.tasks) == {
+        kept.id,
+        kept_wrong_domain.id,
+        kept_wrong_type.id,
+        kept_wrong_role.id,
+    }
 
 
 def test_transition_increments_version_and_appends_event() -> None:

@@ -1,7 +1,7 @@
 "use client";
 
 import type { AgentTask } from "@/lib/api";
-import { procurementBusinessKeyLabel } from "@/modules/procurement/procurementDisplayLabels";
+import { procurementDocumentLabel } from "@/modules/procurement/procurementDisplayLabels";
 import { TaskCardDetailTable, TaskCardFrame, TaskCardMetricStrip, TaskCardSection } from "@/platform/tasks/cards/TaskCardTemplate";
 import {
   compactNumber,
@@ -77,11 +77,16 @@ export function ProcurementIntakeTaskCard({
   const payload = recordFrom(task.payload);
   const details = detailRows(task);
   const groups = splitGroups(task);
-  const titleKey = firstString(
-    payload.requestNo,
+  const titleKey = procurementDocumentLabel(
+    [
     payload.orderNo,
-    procurementBusinessKeyLabel(payload.requestKey),
-    procurementBusinessKeyLabel(task.source_biz_id),
+      payload.requestNo,
+      payload.externalOrderNo,
+      payload.purchaseOrderNo,
+      payload.purchaseRequestNo,
+      payload.businessNo,
+    ],
+    null,
   );
   const quoteTtl = firstString(payload.quoteTtlHours, payload.quote_ttl_hours, payload.quoteTtl);
   const routeLabel = firstString(payload.routeStatusLabel, payload.nextStepLabel, payload.route_status_label);

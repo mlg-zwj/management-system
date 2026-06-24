@@ -4,6 +4,7 @@ import type {
   ProcurementPurchaseOrder,
   StandardEvent,
 } from "@/lib/api";
+import { procurementDocumentLabel } from "@/modules/procurement/procurementDisplayLabels";
 import type {
   BuyerProcurementTaskTimelineItem,
   BuyerQuoteTimelineItem,
@@ -169,7 +170,7 @@ export function buyerProcurementTaskTimelineItems(
 }
 
 export function buyerProcurementTaskLabel(task: BuyerProcurementTask) {
-  return plainText(task.requestNo ?? task.orderNo ?? task.externalRequestId ?? task.requestKey, "");
+  return procurementDocumentLabel([task.orderNo, task.requestNo], "") ?? "";
 }
 
 export function isVisibleBuyerProcurementTask(task: BuyerProcurementTask) {

@@ -21,6 +21,7 @@ from backend.app.modules.procurement.adapters.buyer_split_inquiry_groups import 
 )
 from backend.app.modules.procurement.core import BuyerFlowStatus
 from backend.app.modules.procurement.handlers import (
+    buyer_erp_errors,
     buyer_route_executor,
     buyer_route_preview,
     buyer_split_erp,
@@ -35,6 +36,7 @@ async def publish_inquiry_task(
     event_store: Any,
     erp_client_factory: Callable[[str, str, float], Any],
     create_procurement_order: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]],
+    agent_tasks: Any | None,
     upsert_task_in_resident: Callable[..., Awaitable[Any]],
     upsert_unified_task_projection: Callable[[dict[str, Any]], Awaitable[None]] | None,
     task_id: str,
@@ -52,17 +54,27 @@ async def publish_inquiry_task(
     if str(task.get("status")) != "pending_split":
         raise ValueError("当前采购任务已处理，不能重复发布询价。")
 
-    result = await BuyerSplitPublishFlow(
-        erp_client_factory=erp_client_factory,
-        create_procurement_order=create_procurement_order,
-        split_timeout_seconds=split_timeout_seconds,
-        default_reply_timeout_minutes=default_reply_timeout_minutes,
-    ).publish(
-        task=task,
-        payload=payload,
-        erp_token=erp_token,
-        settings=settings,
-    )
+    try:
+        result = await BuyerSplitPublishFlow(
+            erp_client_factory=erp_client_factory,
+            create_procurement_order=create_procurement_order,
+            split_timeout_seconds=split_timeout_seconds,
+            default_reply_timeout_minutes=default_reply_timeout_minutes,
+        ).publish(
+            task=task,
+            payload=payload,
+            erp_token=erp_token,
+            settings=settings,
+        )
+    except buyer_erp_errors.ProcurementStaleRequestError as exc:
+        from backend.app.modules.procurement.handlers import buyer_task_sync_delete
+
+        await buyer_task_sync_delete.sync_delete_buyer_procurement_task(
+            session_state=session_state,
+            agent_tasks=agent_tasks,
+            payload=exc.delete_payload,
+        )
+        raise ValueError(f"{exc}，已从采购 AI 待办删除。") from exc
     completed_task = result["task"]
     await upsert_task_in_resident(resident.id, completed_task, announce=False)
     if upsert_unified_task_projection is not None:
@@ -126,6 +138,16 @@ class BuyerSplitPublishFlow:
         )
         if not inquiry_groups:
             raise ValueError("ERP 拆单成功，但未返回可发布询价的拆单分组。")
+        missing_erp_group_ids = [
+            group.get("groupName") or group.get("groupKey") or "未命名分组"
+            for group in inquiry_groups
+            if group.get("erpSplitGroupId") in (None, "")
+        ]
+        if missing_erp_group_ids:
+            raise ValueError(
+                "ERP 未返回有效拆单组 groupId，不能继续路由/询价："
+                + "、".join(str(item) for item in missing_erp_group_ids)
+            )
 
         auto_route_results = _auto_route_results_from_split(erp_split)
         route_previews = await buyer_route_preview.preview_erp_group_routes(

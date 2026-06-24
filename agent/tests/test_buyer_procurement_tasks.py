@@ -10,6 +10,10 @@ from backend.app.db.models.user import User
 from backend.app.modules.procurement.adapters.buyer_intake_payloads import (
     _normalize_intake_payload,
 )
+from backend.app.modules.procurement.adapters.buyer_quote_notifications import (
+    buyer_quote_notifications_from_order,
+    is_actionable_buyer_quote_notification,
+)
 from backend.app.modules.procurement.adapters.buyer_split_payloads import (
     _receive_sites_by_erp_group_key,
     _suppliers_for_inquiry_group,
@@ -60,6 +64,9 @@ class _FakeSessionState:
         assert user_id == self.owner.id
         return self.snapshot
 
+    async def find_role_resident_session(self, role_key: str) -> SessionSnapshot | None:
+        return self.snapshot if role_key == "purchase_user" else None
+
     async def ensure_dev_user(self) -> User:
         return self.dev_user
 
@@ -87,6 +94,7 @@ class _FakeEventStore:
 class _FakeProcurementOrders:
     def __init__(self) -> None:
         self.payloads: list[dict[str, Any]] = []
+        self.closed: list[dict[str, Any]] = []
 
     async def create_external_procurement_order(self, _payload: dict[str, Any]) -> dict[str, Any]:
         self.payloads.append(_payload)
@@ -107,14 +115,30 @@ class _FakeProcurementOrders:
             ],
         }
 
+    async def close_purchase_orders_by_keys(
+        self,
+        keys: set[str],
+        **kwargs: Any,
+    ) -> int:
+        self.closed.append({"keys": keys, **kwargs})
+        return 1
+
 
 class _FakeAgentTasks:
     def __init__(self) -> None:
         self.upserts: list[Any] = []
+        self.deleted: list[dict[str, Any]] = []
 
     async def upsert_task_by_source(self, body: Any) -> Any:
         self.upserts.append(body)
         return body
+
+    async def list_tasks(self, **_kwargs: Any) -> list[Any]:
+        return []
+
+    async def delete_tasks_by_business_keys(self, **kwargs: Any) -> int:
+        self.deleted.append(kwargs)
+        return 1
 
 
 class _FakeErpClient:
@@ -359,6 +383,45 @@ class _StaleOrderedErpClient(_FakeErpClient):
         raise AssertionError("ordered groups should not preview decision routes")
 
 
+class _DeletedPurchaseRequestErpClient(_FakeErpClient):
+    def get_split_detail(self, request_id: int) -> dict[str, Any]:
+        self.split_detail_request_id = request_id
+        raise ProcurementApiError(
+            "GET",
+            f"/purchase/workbench/split/{request_id}",
+            404,
+            "采购申请不存在或已删除",
+        )
+
+    def confirm_split(self, payload: dict[str, Any]) -> dict[str, Any]:
+        raise AssertionError("deleted requests should not submit split")
+
+
+class _PreviewFailureErpClient(_FakeErpClient):
+    def preview_decision_route(
+        self,
+        group_id: int,
+        supplier_ids: list[int] | None = None,
+    ) -> dict[str, Any]:
+        self.preview_calls.append((group_id, supplier_ids))
+        raise ProcurementApiError(
+            "GET",
+            f"/purchase/decision/{group_id}/route-preview",
+            500,
+            "ERP 路由预览失败",
+        )
+
+
+class _MissingGroupIdErpClient(_FakeErpClient):
+    def confirm_split(self, payload: dict[str, Any]) -> dict[str, Any]:
+        self.confirm_payload = payload
+        return {
+            "requestId": payload["requestId"],
+            "groupCount": 1,
+            "groups": [{"groupNo": "PG-MISSING-ID"}],
+        }
+
+
 class _FakeScalarResult:
     def all(self) -> list[Any]:
         return []
@@ -397,6 +460,7 @@ def _service(
         event_store=event_store,  # type: ignore[arg-type]
         create_procurement_order=procurement_orders.create_external_procurement_order,
         agent_tasks=agent_tasks,  # type: ignore[arg-type]
+        close_purchase_orders_by_keys=procurement_orders.close_purchase_orders_by_keys,
         erp_client_factory=lambda _base_url, _token, _timeout: erp_client,
     )
 
@@ -501,6 +565,118 @@ def test_multi_split_group_does_not_reuse_global_supplier_candidates() -> None:
             allow_task_fallback=True,
         )
     ] == [101]
+
+
+@pytest.mark.anyio
+async def test_sync_delete_removes_cancelled_purchase_request_from_resident_and_agent_tasks() -> None:
+    session_state = _FakeSessionState()
+    event_store = _FakeEventStore()
+    agent_tasks = _FakeAgentTasks()
+    procurement_orders = _FakeProcurementOrders()
+    service = _service(
+        session_state,
+        event_store,
+        procurement_orders=procurement_orders,
+        agent_tasks=agent_tasks,
+    )
+    stale_task = {
+        "id": "task-stale",
+        "requestKey": "purchase-approval:460",
+        "externalRequestId": "460",
+        "requestNo": "PR20260623001",
+        "status": "pending_split",
+    }
+    kept_task = {
+        "id": "task-kept",
+        "requestKey": "purchase-approval:999",
+        "externalRequestId": "999",
+        "requestNo": "PR-KEEP",
+        "status": "pending_split",
+    }
+    session_state.snapshot = SessionSnapshot(
+        id=session_state.snapshot.id,
+        user_id=session_state.snapshot.user_id,
+        title=session_state.snapshot.title,
+        state={
+            **session_state.snapshot.state,
+            "buyer_procurement_tasks": [stale_task, kept_task],
+            "buyer_procurement_task_history": [stale_task, kept_task],
+        },
+    )
+
+    result = await service.sync_delete_from_external_payload(
+        {
+            "requestId": 460,
+            "requestNo": "PR20260623001",
+            "status": "cancelled",
+        }
+    )
+
+    assert result["deleted"] is True
+    assert result["residentRemoved"] == 2
+    assert session_state.snapshot.state["buyer_procurement_tasks"] == [kept_task]
+    assert session_state.snapshot.state["buyer_procurement_task_history"] == [kept_task]
+    assert agent_tasks.deleted[0]["domain"] == "procurement"
+    assert "purchase-approval:460" in agent_tasks.deleted[0]["keys"]
+    assert agent_tasks.deleted[0].get("source_biz_type") is None
+    assert procurement_orders.closed[0]["status"] == "cancelled"
+    assert procurement_orders.closed[0]["reason"] == "erp_request_cancelled"
+    assert "pr20260623001" in procurement_orders.closed[0]["keys"]
+
+
+@pytest.mark.anyio
+async def test_sync_delete_matches_legacy_purchase_approval_key_from_external_request_id() -> None:
+    session_state = _FakeSessionState()
+    event_store = _FakeEventStore()
+    agent_tasks = _FakeAgentTasks()
+    service = _service(session_state, event_store, agent_tasks=agent_tasks)
+    stale_task = {
+        "id": "task-stale",
+        "requestKey": "purchase-approval:460",
+        "status": "pending_split",
+    }
+    session_state.snapshot = SessionSnapshot(
+        id=session_state.snapshot.id,
+        user_id=session_state.snapshot.user_id,
+        title=session_state.snapshot.title,
+        state={
+            **session_state.snapshot.state,
+            "buyer_procurement_tasks": [stale_task],
+            "buyer_procurement_task_history": [stale_task],
+        },
+    )
+
+    result = await service.sync_delete_from_external_payload(
+        {
+            "externalRequestId": "460",
+            "status": "not_found",
+        }
+    )
+
+    assert result["deleted"] is True
+    assert session_state.snapshot.state["buyer_procurement_tasks"] == []
+    assert session_state.snapshot.state["buyer_procurement_task_history"] == []
+    assert "purchase-approval:460" in agent_tasks.deleted[0]["keys"]
+
+
+def test_cancelled_agent_purchase_order_no_longer_creates_buyer_quote_todo() -> None:
+    notifications = buyer_quote_notifications_from_order(
+        {
+            "id": "po-local-1",
+            "status": "cancelled",
+            "businessStage": "quote",
+            "orderNo": "PG20260624001",
+            "requestNo": "PR20260624083330",
+            "payload": {
+                "quoteResults": [{"orderSupplierId": "supplier-1", "supplierName": "供应商A"}],
+                "details": [{"materialName": "下垫脚"}],
+            },
+            "assignments": [{"id": "supplier-1", "supplierName": "供应商A"}],
+        }
+    )
+
+    assert len(notifications) == 1
+    assert is_actionable_buyer_quote_notification(notifications[0]) is False
 
 
 @pytest.mark.anyio
@@ -744,9 +920,13 @@ async def test_publish_inquiry_removes_task_from_active_workbench() -> None:
     assert result["assignments"][0]["payload"]["dispatchId"] == 701
     assert result["routePreviews"][0]["routeStatus"] == "inquiry_required"
     assert result["routeActions"][0]["action"] == "dispatch_quote"
+    assert erp_client.preview_calls == [(501, None)]
     assert erp_client.agent_calls[0]["path"] == "/api/agent/procurement/actions/dispatch-quote"
+    assert erp_client.agent_calls[0]["payload"]["groupId"] == 501
+    assert erp_client.agent_calls[0]["payload"]["requestKey"] == "agent-route:split:501:quote"
     assert erp_client.agent_calls[0]["payload"]["forceInquiry"] is True
     assert erp_client.agent_calls[0]["payload"]["autoAwardPriced"] is False
+    assert erp_client.agent_calls[0]["idempotency_key"] == "agent-route|quote|501|101"
     assert session_state.snapshot.state["buyer_procurement_tasks"] == []
     history = session_state.snapshot.state["buyer_procurement_task_history"]
     assert history[0]["requestKey"] == "purchase-approved:PR-2"
@@ -770,6 +950,159 @@ async def test_publish_inquiry_removes_task_from_active_workbench() -> None:
         "workflow.buyer.procurement_task_updated",
         "workflow.buyer.inquiry_publish_confirmed",
     ]
+
+
+@pytest.mark.anyio
+async def test_publish_inquiry_deletes_stale_task_when_erp_request_is_gone() -> None:
+    session_state = _FakeSessionState()
+    event_store = _FakeEventStore()
+    agent_tasks = _FakeAgentTasks()
+    erp_client = _DeletedPurchaseRequestErpClient()
+    service = _service(
+        session_state,
+        event_store,
+        agent_tasks=agent_tasks,
+        erp_client=erp_client,
+    )
+    settings = Settings(ENV="dev", PROCUREMENT_BASE_URL="http://erp.test")
+
+    created = await service.create_from_external_payload(
+        {
+            "requestKey": "purchase-approval:205",
+            "requestId": 205,
+            "requestNo": "PR-DELETED",
+            "details": [{"materialName": "零件A", "quantity": 1}],
+        },
+        settings=settings,
+    )
+
+    with pytest.raises(ValueError, match="已从采购 AI 待办删除"):
+        await service.publish_inquiry(
+            task_id=created["task"]["id"],
+            actor_user_id=session_state.owner.id,
+            payload={
+                "groups": [
+                    {
+                        "groupKey": "group-1",
+                        "receiveSiteId": 1,
+                        "receiveSiteName": "青岛",
+                        "receiveSiteType": "factory",
+                        "receiveAddressSnapshot": "青岛",
+                    }
+                ]
+            },
+            erp_token="erp-token",
+            settings=settings,
+        )
+
+    assert erp_client.split_detail_request_id == 205
+    assert erp_client.confirm_payload is None
+    assert session_state.snapshot.state["buyer_procurement_tasks"] == []
+    assert session_state.snapshot.state.get("buyer_procurement_task_history", []) == []
+    assert "purchase-approval:205" in agent_tasks.deleted[-1]["keys"]
+    assert "pr-deleted" in agent_tasks.deleted[-1]["keys"]
+
+
+@pytest.mark.anyio
+async def test_publish_inquiry_does_not_dispatch_quote_when_route_preview_fails() -> None:
+    session_state = _FakeSessionState()
+    event_store = _FakeEventStore()
+    procurement_orders = _FakeProcurementOrders()
+    erp_client = _PreviewFailureErpClient()
+    service = _service(
+        session_state,
+        event_store,
+        procurement_orders=procurement_orders,
+        erp_client=erp_client,
+    )
+    settings = Settings(ENV="dev", PROCUREMENT_BASE_URL="http://erp.test")
+
+    created = await service.create_from_external_payload(
+        {
+            "requestKey": "purchase-approved:PR-PREVIEW-FAIL",
+            "requestId": 206,
+            "requestNo": "PR-PREVIEW-FAIL",
+            "details": [{"materialName": "零件A", "quantity": 1}],
+        },
+        settings=settings,
+    )
+
+    result = await service.publish_inquiry(
+        task_id=created["task"]["id"],
+        actor_user_id=session_state.owner.id,
+        payload={
+            "groups": [
+                {
+                    "groupKey": "group-1",
+                    "receiveSiteId": 1,
+                    "receiveSiteName": "青岛",
+                    "receiveSiteType": "factory",
+                    "receiveAddressSnapshot": "青岛",
+                }
+            ]
+        },
+        erp_token="erp-token",
+        settings=settings,
+    )
+
+    assert result is not None
+    assert erp_client.preview_calls == [(501, None)]
+    assert erp_client.agent_calls == []
+    assert procurement_orders.payloads == []
+    assert result["routePreviews"][0]["routeStatus"] == "preview_error"
+    assert result["routePreviews"][0]["shouldDispatchQuote"] is False
+    assert result["routeActions"][0]["action"] == "manual_review"
+    assert result["routeActions"][0]["status"] == "preview_failed"
+    assert result["routeActions"][0]["message"].startswith("ERP 路由预览失败")
+
+
+@pytest.mark.anyio
+async def test_publish_inquiry_stops_when_erp_split_result_has_no_group_id() -> None:
+    session_state = _FakeSessionState()
+    event_store = _FakeEventStore()
+    procurement_orders = _FakeProcurementOrders()
+    erp_client = _MissingGroupIdErpClient()
+    service = _service(
+        session_state,
+        event_store,
+        procurement_orders=procurement_orders,
+        erp_client=erp_client,
+    )
+    settings = Settings(ENV="dev", PROCUREMENT_BASE_URL="http://erp.test")
+
+    created = await service.create_from_external_payload(
+        {
+            "requestKey": "purchase-approved:PR-NO-GROUP-ID",
+            "requestId": 207,
+            "requestNo": "PR-NO-GROUP-ID",
+            "details": [{"materialName": "零件A", "quantity": 1}],
+        },
+        settings=settings,
+    )
+
+    with pytest.raises(ValueError, match="ERP 未返回有效拆单组"):
+        await service.publish_inquiry(
+            task_id=created["task"]["id"],
+            actor_user_id=session_state.owner.id,
+            payload={
+                "groups": [
+                    {
+                        "groupKey": "group-1",
+                        "receiveSiteId": 1,
+                        "receiveSiteName": "青岛",
+                        "receiveSiteType": "factory",
+                        "receiveAddressSnapshot": "青岛",
+                    }
+                ]
+            },
+            erp_token="erp-token",
+            settings=settings,
+        )
+
+    assert erp_client.confirm_payload is not None
+    assert erp_client.preview_calls == []
+    assert erp_client.agent_calls == []
+    assert procurement_orders.payloads == []
 
 
 @pytest.mark.anyio
@@ -1059,11 +1392,12 @@ async def test_publish_inquiry_direct_award_confirms_order_and_creates_projectio
 
     assert result is not None
     assert erp_client.preview_calls == [(501, None)]
-    assert erp_client.confirm_decision_calls[0][0] == 501
-    assert erp_client.confirm_decision_calls[0][1]["supplierId"] == 9001
-    assert erp_client.create_order_calls == [501]
+    assert erp_client.confirm_decision_calls == []
+    assert erp_client.create_order_calls == []
     assert erp_client.agent_calls[0]["path"] == "/api/agent/procurement/actions/award"
-    assert erp_client.agent_calls[0]["payload"]["createOrder"] is False
+    assert erp_client.agent_calls[0]["payload"]["groupId"] == 501
+    assert erp_client.agent_calls[0]["payload"]["supplierId"] == 9001
+    assert erp_client.agent_calls[0]["payload"]["createOrder"] is True
     assert len(procurement_orders.payloads) == 1
     assert procurement_orders.payloads[0]["orderType"] == "purchase"
     assert procurement_orders.payloads[0]["externalOrderId"] == "8801"
@@ -1132,9 +1466,10 @@ async def test_publish_inquiry_creates_order_when_route_blocks_already_confirmed
 
     assert result is not None
     assert erp_client.confirm_decision_calls == []
-    assert erp_client.create_order_calls == [501]
+    assert erp_client.create_order_calls == []
     assert erp_client.agent_calls[0]["path"] == "/api/agent/procurement/actions/award"
     assert erp_client.agent_calls[0]["payload"]["supplierId"] == 9001
+    assert erp_client.agent_calls[0]["payload"]["createOrder"] is True
     assert len(procurement_orders.payloads) == 1
     assert procurement_orders.payloads[0]["orderType"] == "purchase"
     assert procurement_orders.payloads[0]["suppliers"][0]["supplierId"] == 9001
@@ -1201,7 +1536,7 @@ async def test_publish_inquiry_recovers_acceptance_when_route_blocks_already_ord
     assert result is not None
     assert erp_client.confirm_decision_calls == []
     assert erp_client.create_order_calls == []
-    assert erp_client.get_order_calls == [8801]
+    assert erp_client.get_order_calls == []
     assert erp_client.agent_calls[0]["path"] == "/api/agent/procurement/actions/award"
     assert erp_client.agent_calls[0]["payload"]["createOrder"] is False
     assert erp_client.agent_calls[0]["payload"]["orderId"] == 8801
@@ -1291,7 +1626,7 @@ async def test_direct_award_projection_uses_created_order_supplier() -> None:
 
     assert len(procurement_orders.payloads) == 1
     payload = procurement_orders.payloads[0]
-    assert payload["externalOrderId"] == "8802"
-    assert payload["partnerId"] == 9002
+    assert payload["externalOrderId"] == "8801"
+    assert payload["partnerId"] == 9001
     assert payload["deliveryDate"] == "2026-06-13T10:00:00"
-    assert [supplier["externalSupplierId"] for supplier in payload["suppliers"]] == [9002]
+    assert [supplier["externalSupplierId"] for supplier in payload["suppliers"]] == [9001]

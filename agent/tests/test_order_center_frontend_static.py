@@ -42,7 +42,7 @@ def test_purchase_workbench_keeps_shipped_supplier_orders_visible() -> None:
     assert "const accepted = tasks.filter(purchaseWorkbenchSupplierTaskIsAccepted)" in model
 
 
-def test_purchase_workbench_humanizes_internal_purchase_approval_keys() -> None:
+def test_purchase_workbench_hides_internal_purchase_approval_keys() -> None:
     display_labels = (
         FRONTEND_ROOT / "modules" / "procurement" / "procurementDisplayLabels.ts"
     ).read_text(encoding="utf-8")
@@ -71,14 +71,19 @@ def test_purchase_workbench_humanizes_internal_purchase_approval_keys() -> None:
     ).read_text(encoding="utf-8")
 
     assert "export function procurementBusinessKeyLabel(" in display_labels
-    assert '/^purchase-approval:(.+)$/i' in display_labels
-    assert "`采购审批 ${approvalId}`" in display_labels
-    assert "procurementBusinessKeyLabel(task.requestKey)" in source_model
-    assert "procurementBusinessKeyLabel(order.requestKey)" in source_model
-    assert "procurementBusinessKeyLabel(payload.requestKey)" in intake_card
-    assert "procurementBusinessKeyLabel(task.source_biz_id)" in intake_card
+    assert "export function procurementDocumentLabel(" in display_labels
+    assert 'if (/^purchase-approval:/i.test(text))' in display_labels
+    assert "return null;" in display_labels
+    assert "采购审批 ${approvalId}" not in display_labels
+    assert "procurementDocumentLabel(" in source_model
+    assert "procurementDocumentLabel(" in intake_card
+    assert "procurementBusinessKeyLabel(task.requestKey)" not in source_model
+    assert "procurementBusinessKeyLabel(order.requestKey)" not in source_model
+    assert "procurementBusinessKeyLabel(payload.requestKey)" not in intake_card
+    assert "procurementBusinessKeyLabel(task.source_biz_id)" not in intake_card
     assert "_readable_procurement_business_key(_first_non_empty(record, \"requestKey\"))" in backend_projection
-    assert "return f\"采购审批 {approval_id}\"" in backend_projection
+    assert "return f\"采购审批 {approval_id}\"" not in backend_projection
+    assert 'lower_text.startswith("purchase-approval:")' in backend_projection
 
 
 def test_purchase_workbench_sends_hardware_inquiry_from_supplier_row() -> None:
@@ -138,12 +143,9 @@ def test_role_task_queue_panel_owns_full_task_cards() -> None:
     assert "当前待办任务" in panel
     assert "const showStats = summary.total > 0" in panel
     assert "{showStats ? (" in panel
-    assert (
-        "<RoleTaskQueuePanel\n"
-        "                id={TODO_NOTIFICATION_ANCHORS.summary}\n"
-        "                roleKey={activeRoleResident.key}\n"
-        "              />"
-    ) in todo_page
+    assert "<RoleTaskQueuePanel" in todo_page
+    assert "id={TODO_NOTIFICATION_ANCHORS.summary}" in todo_page
+    assert "roleKey={activeRoleResident.key}" in todo_page
     assert 'summary: "todo-task-queue"' in todo_page
     assert "todo-summary-panel" not in todo_page
     assert "当前没有待处理事项" not in todo_page

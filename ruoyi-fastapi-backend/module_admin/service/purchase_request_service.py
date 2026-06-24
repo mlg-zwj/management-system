@@ -20,6 +20,9 @@ from module_admin.service.message_center_service import MessageCenterService
 from module_admin.service.purchase_request_detail_service import PurchaseRequestDetailService
 from module_admin.service.purchase_request_execution_snapshot_service import PurchaseRequestExecutionSnapshotService
 from module_admin.service.purchase_request_read_model_service import PurchaseRequestReadModelService
+from module_admin.service.procurement_agent_intake_task_sync_service import (
+    ProcurementAgentIntakeTaskSyncService,
+)
 from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
 from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
 from module_admin.service.workflow_service import WorkflowService
@@ -275,6 +278,7 @@ class PurchaseRequestService:
         purchase_request_id_list = delete_purchase_request.ids.split(',') if delete_purchase_request.ids else []
         if purchase_request_id_list:
             request_ids = [int(purchase_request_id) for purchase_request_id in purchase_request_id_list]
+            agent_delete_payloads: list[dict] = []
             detail_ids: list[int] = []
             bom_ids: set[int] = set()
             for request_id in request_ids:
@@ -285,6 +289,16 @@ class PurchaseRequestService:
                 current_status = int(getattr(purchase_request, 'status', 0) or 0)
                 if current_status not in {0, 4}:
                     raise ValueError('只有待审批或已取消状态的采购申请允许删除')
+                agent_delete_payloads.append(
+                    {
+                        'requestId': request_id,
+                        'externalRequestId': request_id,
+                        'requestNo': getattr(purchase_request, 'request_no', None),
+                        'requestKey': f'purchase-approval:{request_id}',
+                        'status': 'deleted',
+                        'reason': '采购申请删除',
+                    }
+                )
                 detail_list = await PurchaseRequestDetailDao.get_purchase_request_detail_list_by_request_id(db, request_id)
                 detail_ids.extend([detail.id for detail in detail_list if detail.id is not None])
                 bom_ids.update(int(detail.bom_id) for detail in detail_list if detail.bom_id is not None)
@@ -298,6 +312,11 @@ class PurchaseRequestService:
             await PurchaseRequestDao.delete_purchase_request_dao(db, request_ids)
             await PurchaseRequestDetailService._sync_bom_purchase_state(db, bom_ids)
             await db.commit()
+            for payload in agent_delete_payloads:
+                await ProcurementAgentIntakeTaskSyncService.notify_task_deleted(
+                    payload,
+                    status='deleted',
+                )
 
     @classmethod
     async def get_purchase_request_detail_services(cls, db: AsyncSession, purchase_request_id: int) -> PurchaseRequest | None:
@@ -379,6 +398,17 @@ class PurchaseRequestService:
             message_type='business',
         )
         await db.commit()
+        await ProcurementAgentIntakeTaskSyncService.notify_task_deleted(
+            {
+                'requestId': purchase_request_id,
+                'externalRequestId': purchase_request_id,
+                'requestNo': getattr(purchase_request, 'request_no', None),
+                'requestKey': f'purchase-approval:{purchase_request_id}',
+                'status': 'cancelled',
+                'reason': '采购申请取消',
+            },
+            status='cancelled',
+        )
 
     @classmethod
     async def sync_status_by_detail_services(cls, db: AsyncSession, purchase_request_ids: set[int] | list[int]) -> None:

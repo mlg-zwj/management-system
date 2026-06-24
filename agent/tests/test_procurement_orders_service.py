@@ -28,6 +28,7 @@ from backend.app.modules.procurement.handlers import (
     erp_callback_outbox,
     external_order_projection,
     followup_tasks,
+    order_repository,
     order_snapshot_enrichment,
     supplier_order_backend_decision_lifecycle,
     supplier_order_exception_lifecycle,
@@ -331,6 +332,42 @@ def _supplier(*, auth_user_id: UUID | None = None) -> ProcurementSupplier:
         created_at=now,
         updated_at=now,
     )
+
+
+@pytest.mark.anyio
+async def test_close_orders_by_business_keys_cancels_order_projection_and_assignments() -> None:
+    order = _order(status="quote_collecting")
+    order.request_key = "purchase-approved:PR20260624083330"
+    order.external_order_id = "501"
+    order.order_no = "PG20260624001"
+    order.request_no = "PR20260624083330"
+    assignment = _assignment(order, status="published")
+    session = _FakeSession(execute_rows=[order])
+
+    async def fake_assignments(_session: Any, order_id: UUID) -> list[ProcurementOrderSupplier]:
+        assert order_id == order.id
+        return [assignment]
+
+    original_assignments_for_order = order_repository.assignments_for_order
+    order_repository.assignments_for_order = fake_assignments
+    try:
+        closed = await order_repository.close_orders_by_business_keys(
+            lambda: session,  # type: ignore[arg-type]
+            {"PR20260624083330", "purchase-approved:PR20260624083330"},
+            status="cancelled",
+            reason="erp_request_deleted",
+        )
+    finally:
+        order_repository.assignments_for_order = original_assignments_for_order
+
+    assert closed == 1
+    assert session.commits == 1
+    assert order.status == "cancelled"
+    assert order.closed_reason == "erp_request_deleted"
+    assert order.closed_at is not None
+    assert assignment.status == "cancelled"
+    assert assignment.closed_reason == "erp_request_deleted"
+    assert assignment.closed_at is not None
 
 
 def test_external_procurement_body_preserves_extra_erp_fields() -> None:

@@ -14,6 +14,7 @@ from backend.app.events import event_bus
 from backend.app.modules.procurement.handlers.buyer_order_workflow import BuyerOrderWorkflow
 from backend.app.modules.procurement.handlers.buyer_task_workflow import BuyerProcurementTaskWorkflow
 from backend.app.modules.procurement.handlers.external_order_workflow import ExternalOrderWorkflow
+from backend.app.modules.procurement.handlers.order_repository import close_orders_by_business_keys
 from backend.app.modules.procurement.handlers.maintenance_workflow import ProcurementMaintenanceWorkflow
 from backend.app.modules.procurement.handlers.supplier_order_query import SupplierOrderQuery
 from backend.app.modules.procurement.handlers.supplier_order_workflow import SupplierOrderWorkflow
@@ -127,6 +128,11 @@ def get_buyer_procurement_task_workflow() -> BuyerProcurementTaskWorkflow:
             get_external_order_workflow().create_external_procurement_order
         ),
         agent_tasks=_get_agent_task_service(),
+        close_purchase_orders_by_keys=lambda keys, **kwargs: close_orders_by_business_keys(
+            async_session_factory,
+            keys,
+            **kwargs,
+        ),
     )
 
 

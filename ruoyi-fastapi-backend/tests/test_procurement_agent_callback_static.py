@@ -193,6 +193,26 @@ class ProcurementAgentCallbackStaticTestCase(unittest.TestCase):
         self.assertIn('Stop-ProcessTree', stop_content)
         self.assertIn('19081', start_content)
 
+    def test_procurement_intake_task_sync_uses_agent_base_url_and_request_no_guard(self):
+        content = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'procurement_agent_intake_task_sync_service.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertIn('PROCUREMENT_AI_BASE_URL', content)
+        self.assertIn('def _request_no_from_task', content)
+        self.assertIn('order_no.upper().startswith("PR")', content)
+        self.assertIn('purchase-approved[:\\-](PR\\S+)', content)
+        self.assertNotIn('"orderNo", "order_no")\n        )', content)
+
+    def test_get_db_rolls_back_request_errors_without_retrying_generator_yield(self):
+        content = (BACKEND_ROOT / 'config' / 'get_db.py').read_text(encoding='utf-8')
+
+        self.assertIn("await current_db.execute(text('select 1'))", content)
+        self.assertIn('logger.warning(f\'database session warmup failed, retrying {attempt}/3: {exc}\')', content)
+        self.assertIn('continue\n\n            try:\n                yield current_db', content)
+        self.assertIn('except Exception:\n                await current_db.rollback()\n                raise', content)
+        self.assertNotIn('yield current_db\n                return\n            except Exception as exc:', content)
+
 
 if __name__ == '__main__':
     unittest.main()

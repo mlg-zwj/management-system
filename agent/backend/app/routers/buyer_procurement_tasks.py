@@ -57,6 +57,21 @@ class ProcurementIntakeTaskBody(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
+class ProcurementIntakeTaskStatusBody(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    requestId: int | str | None = None
+    requestNo: str | None = None
+    requestKey: str | None = None
+    externalRequestId: str | None = None
+    externalOrderId: str | None = None
+    orderNo: str | None = None
+    status: str | None = None
+    deleted: bool | None = None
+    reason: str | None = None
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
 class PublishInquiryBody(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -114,6 +129,40 @@ async def create_external_procurement_intake_task(
         return await service.create_from_external_payload(payload)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@external_router.get("", dependencies=[Depends(require_external_procurement_token)])
+async def list_external_procurement_intake_tasks(
+    service: Annotated[
+        BuyerProcurementTaskWorkflow,
+        Depends(get_buyer_procurement_task_workflow),
+    ],
+) -> dict[str, Any]:
+    return await service.list_current_external_tasks()
+
+
+@external_router.post("/status", dependencies=[Depends(require_external_procurement_token)])
+async def sync_external_procurement_intake_task_status(
+    body: ProcurementIntakeTaskStatusBody,
+    service: Annotated[
+        BuyerProcurementTaskWorkflow,
+        Depends(get_buyer_procurement_task_workflow),
+    ],
+) -> dict[str, Any]:
+    payload = _model_payload(body)
+    return await service.sync_delete_from_external_payload(payload)
+
+
+@external_router.delete("", dependencies=[Depends(require_external_procurement_token)])
+async def delete_external_procurement_intake_task(
+    body: ProcurementIntakeTaskStatusBody,
+    service: Annotated[
+        BuyerProcurementTaskWorkflow,
+        Depends(get_buyer_procurement_task_workflow),
+    ],
+) -> dict[str, Any]:
+    payload = {**_model_payload(body), "deleted": True, "status": body.status or "deleted"}
+    return await service.sync_delete_from_external_payload(payload)
 
 
 @router.post("/{task_id}/refresh-split-detail")

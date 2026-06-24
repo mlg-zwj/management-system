@@ -7,7 +7,11 @@ from typing import Any
 
 from backend.app.config.settings import Settings
 from backend.app.modules.procurement.adapters import buyer_route_preview_payloads
-from backend.app.modules.procurement.handlers import buyer_route_award, buyer_route_dispatch_quote
+from backend.app.modules.procurement.handlers import (
+    buyer_route_award,
+    buyer_route_dispatch_quote,
+    buyer_route_error_actions,
+)
 from backend.app.modules.procurement.handlers.buyer_route_fields import (
     first_non_empty,
     int_or_none,
@@ -44,6 +48,12 @@ async def route_confirmed_erp_groups(
             continue
         group = group_by_id.get(group_id) or {}
         status = str_or_none(first_non_empty(preview, "routeStatus", "route_status"))
+        if status == "preview_error":
+            route_actions.append(buyer_route_error_actions.preview_failed_action(preview))
+            continue
+        if status == "already_ordered":
+            route_actions.append(buyer_route_error_actions.already_ordered_action(preview))
+            continue
         if status == "direct_award":
             route_actions.append(
                 await buyer_route_award.confirm_order_for_route(
@@ -82,16 +92,5 @@ async def route_confirmed_erp_groups(
                 )
             )
             continue
-        route_actions.append(
-            {
-                "groupId": group_id,
-                "groupNo": str_or_none(first_non_empty(preview, "groupNo", "group_no")),
-                "action": "manual_review" if status == "manual_review" else "blocked",
-                "status": "blocked" if status in {"blocked", "manual_review"} else "skipped",
-                "routeStatus": status,
-                "message": str_or_none(first_non_empty(preview, "routeReason", "route_reason"))
-                or "ERP 路由预览未要求自动写入。",
-                "projection": {"orders": [], "assignments": []},
-            }
-        )
+        route_actions.append(buyer_route_error_actions.fallback_action(preview, status))
     return route_actions

@@ -54,7 +54,7 @@ def buyer_procurement_task_to_agent_task(
         "published_at",
     )
     title_key = (
-        _first_non_empty(record, "requestNo", "orderNo", "title")
+        _first_non_empty(record, "orderNo", "requestNo")
         or _readable_procurement_business_key(_first_non_empty(record, "requestKey"))
     )
     status = str(record.get("status") or "").strip()
@@ -101,8 +101,13 @@ def _readable_procurement_business_key(value: Any) -> str | None:
     text = str(value).strip()
     if not text:
         return None
-    prefix = "purchase-approval:"
-    if text.lower().startswith(prefix):
-        approval_id = text[len(prefix) :].strip()
-        return f"采购审批 {approval_id}" if approval_id else "采购审批任务"
+    lower_text = text.lower()
+    if lower_text.startswith("purchase-approval:"):
+        return None
+    approved_prefix = "purchase-approved:"
+    if lower_text.startswith(approved_prefix):
+        request_no = text[len(approved_prefix) :].strip()
+        return request_no if request_no.upper().startswith(("PR", "PO")) else None
+    if ":" in text or text.isdigit():
+        return None
     return text

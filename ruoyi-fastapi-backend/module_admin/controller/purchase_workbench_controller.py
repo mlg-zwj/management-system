@@ -19,6 +19,9 @@ from module_admin.entity.vo.purchase_workbench_vo import (
     PurchaseWorkbenchSummaryModel,
 )
 from module_admin.entity.vo.user_vo import CurrentUserModel
+from module_admin.service.procurement_agent_intake_task_sync_service import (
+    ProcurementAgentIntakeTaskSyncService,
+)
 from module_admin.service.purchase_workbench_service import PurchaseWorkbenchService
 from utils.log_util import logger
 from utils.response_util import ResponseUtil
@@ -141,3 +144,18 @@ async def confirm_purchase_workbench_split(
     else:
         msg = '拆单已提交'
     return ResponseUtil.success(data=result, msg=msg)
+
+
+@purchase_workbench_controller.post(
+    '/agent-tasks/reconcile',
+    summary='Reconcile Agent buyer procurement intake tasks with ERP purchase requests',
+    response_model=DataResponseModel[dict],
+    dependencies=[UserInterfaceAuthDependency('purchase:workbench:list')],
+)
+async def reconcile_purchase_workbench_agent_tasks(
+    request: Request,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+) -> Response:
+    result = await ProcurementAgentIntakeTaskSyncService.reconcile_agent_tasks(query_db)
+    logger.info('Reconcile purchase workbench Agent tasks successfully')
+    return ResponseUtil.success(data=result)

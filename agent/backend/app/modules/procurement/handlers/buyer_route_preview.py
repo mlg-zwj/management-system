@@ -97,6 +97,6 @@ def _preview_error_payload(
         "groupNo": group_no,
         "routeStatus": "preview_error",
         "priceStatus": "unknown",
-        "shouldDispatchQuote": True,
+        "shouldDispatchQuote": False,
         "routeReason": f"ERP 路由预览失败：{message}",
     }
