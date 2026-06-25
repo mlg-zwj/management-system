@@ -33,7 +33,7 @@ def supplier_order_reply_plan(
             accepted=True,
             requires_price=True,
             assignment_status="quoted",
-            enrich_reply_delivery=True,
+            enrich_reply_delivery=False,
         )
     if accepted:
         return SupplierOrderReplyPlan(

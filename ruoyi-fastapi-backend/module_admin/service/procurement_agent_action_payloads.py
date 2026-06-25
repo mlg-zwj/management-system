@@ -17,7 +17,27 @@ def json_payload(payload: dict[str, Any]) -> dict[str, Any]:
 
 def decision_confirm_payload(payload: dict[str, Any]) -> PurchaseDecisionConfirmModel | None:
     supplier_id = as_int(value(payload, 'supplierId', 'supplier_id', 'partnerId', 'partner_id'))
-    delivery_date = parse_datetime(value(payload, 'deliveryDate', 'delivery_date', 'expectedDate', 'expected_date'))
+    delivery_date = parse_datetime(
+        first_path(
+            payload,
+            'deliveryDate',
+            'delivery_date',
+            'promisedDeliveryDate',
+            'promised_delivery_date',
+            'supplierDeliveryDate',
+            'supplier_delivery_date',
+            'quoteDeliveryDate',
+            'quote_delivery_date',
+            'expectedDeliveryDate',
+            'expected_delivery_date',
+            'expectedDate',
+            'expected_date',
+            'selectedQuote.deliveryDate',
+            'selectedQuote.delivery_date',
+            'quote.deliveryDate',
+            'reply.deliveryDate',
+        )
+    )
     final_price = number(value(payload, 'finalConfirmedPrice', 'final_confirmed_price', 'totalPrice', 'total_price'))
     if supplier_id is None or delivery_date is None or final_price is None:
         return None

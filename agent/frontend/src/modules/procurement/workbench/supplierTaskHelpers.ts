@@ -118,7 +118,16 @@ function purchaseWorkbenchSupplierTaskFromQuote(notification: BuyerQuoteNotifica
       typeof finalConfirmedPrice === "number" || typeof finalConfirmedPrice === "string"
         ? finalConfirmedPrice
         : null,
-    deliveryDate: getString(quoteResult.deliveryDate),
+    deliveryDate: getString(
+      quoteResult.deliveryDate ??
+        quoteResult.delivery_date ??
+        quoteResult.promisedDeliveryDate ??
+        quoteResult.promised_delivery_date ??
+        quoteResult.supplierDeliveryDate ??
+        quoteResult.supplier_delivery_date ??
+        quoteResult.quoteDeliveryDate ??
+        quoteResult.quote_delivery_date,
+    ),
     deliveryDays: getNumberLike(quoteResult.deliveryDays),
     quotedAt: notification.quotedAt ?? getString(quoteResult.quotedAt),
     deadlineAt: notification.quoteExpiresAt,

@@ -37,9 +37,39 @@ export function buyerQuoteLinePrices(notification: BuyerQuoteNotification): Reco
   return getRecordArray(quoteResult.linePrices);
 }
 
+function quoteLineQuantity(
+  line: Record<string, unknown>,
+  detail: Record<string, unknown> | undefined,
+) {
+  return (
+    getNumberLike(line.quantity ?? line.qty ?? line.orderQuantity ?? line.order_quantity) ??
+    getNumberLike(detail?.quantity ?? detail?.qty ?? detail?.orderQuantity ?? detail?.order_quantity) ??
+    1
+  );
+}
+
+function quoteLineTotal(
+  lines: Record<string, unknown>[],
+  details: Record<string, unknown>[],
+) {
+  let total = 0;
+  let hasPrice = false;
+  lines.forEach((line, index) => {
+    const price = getNumberLike(line.quotedPrice ?? line.unitPrice ?? line.price);
+    if (price === null) {
+      return;
+    }
+    total += price * quoteLineQuantity(line, details[index]);
+    hasPrice = true;
+  });
+  return hasPrice && total > 0 ? Math.round((total + Number.EPSILON) * 100) / 100 : null;
+}
+
 export function buyerQuoteSummary(notification: BuyerQuoteNotification) {
   const quoteResult = quoteResultFrom(notification);
   const order = quoteOrderFrom(notification);
+  const linePrices = buyerQuoteLinePrices(notification);
+  const details = buyerQuoteDetails(notification);
   return {
     orderNo: notification.orderNo ?? order?.orderNo ?? "未返回单号",
     supplierName: notification.supplierName ?? "供应商",
@@ -48,9 +78,22 @@ export function buyerQuoteSummary(notification: BuyerQuoteNotification) {
     quoteCount: notification.quoteCount ?? 1,
     supplierCount: notification.supplierCount ?? 0,
     quotedAt: notification.quotedAt ?? getString(quoteResult.quotedAt),
-    deliveryDate: getString(quoteResult.deliveryDate),
+    deliveryDate: getString(
+      quoteResult.deliveryDate ??
+        quoteResult.delivery_date ??
+        quoteResult.promisedDeliveryDate ??
+        quoteResult.promised_delivery_date ??
+        quoteResult.supplierDeliveryDate ??
+        quoteResult.supplier_delivery_date ??
+        quoteResult.quoteDeliveryDate ??
+        quoteResult.quote_delivery_date,
+    ),
     deliveryDays: getNumberLike(quoteResult.deliveryDays),
-    finalConfirmedPrice: quoteResult.finalConfirmedPrice,
+    finalConfirmedPrice:
+      getNumberLike(quoteResult.finalConfirmedPrice) ??
+      getNumberLike(quoteResult.final_confirmed_price) ??
+      getNumberLike(quoteResult.totalPrice ?? quoteResult.total_price ?? quoteResult.quoteAmount) ??
+      quoteLineTotal(linePrices, details),
     remark: getString(quoteResult.remark),
     status: notification.status ?? order?.status ?? "",
   };

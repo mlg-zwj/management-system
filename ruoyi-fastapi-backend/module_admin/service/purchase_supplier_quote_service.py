@@ -75,9 +75,12 @@ class PurchaseSupplierQuoteService:
             raise ValueError('报价截止时间已过，不能提交普通报价')
         if payload.unit_price is None and payload.total_price is None and not payload.line_prices:
             raise ValueError('报价必须填写单价、总价或明细报价')
+        total_price = payload.total_price
+        if total_price is None:
+            total_price = cls._line_prices_total(payload.line_prices)
         reply = {
             'unitPrice': payload.unit_price,
-            'totalPrice': payload.total_price,
+            'totalPrice': total_price,
             'linePrices': payload.line_prices,
             'deliveryDate': payload.delivery_date.isoformat(),
             'remark': payload.remark,
@@ -222,10 +225,38 @@ class PurchaseSupplierQuoteService:
         return None
 
     @classmethod
+    def _line_prices_total(cls, lines: list[dict]) -> float | None:
+        total = 0.0
+        has_price = False
+        for line in lines:
+            if not isinstance(line, dict):
+                continue
+            price = cls._number(
+                cls._first_value(line, 'quotedPrice', 'unitPrice', 'price', 'quoted_price', 'unit_price')
+            )
+            if price is None:
+                continue
+            quantity = cls._number(
+                cls._first_value(line, 'quantity', 'qty', 'orderQuantity', 'order_quantity')
+            )
+            total += price * (1.0 if quantity is None else quantity)
+            has_price = True
+        return round(total, 2) if has_price and total > 0 else None
+
+    @classmethod
     def _first_text(cls, source: dict[str, Any], *keys: str) -> str | None:
         value = cls._first_value(source, *keys)
         text = str(value or '').strip()
         return text or None
+
+    @staticmethod
+    def _number(value: Any) -> float | None:
+        if value in (None, ''):
+            return None
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
 
     @staticmethod
     def _parse_datetime(value: str | None) -> datetime | None:

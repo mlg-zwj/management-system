@@ -17,6 +17,8 @@ import {
   numberOrNull,
   orderDeliveryDate,
   orderStatusTone,
+  quoteDetailQuantity,
+  quoteLineTotal,
   text,
 } from "./supplierOrderSessionModel";
 import {
@@ -65,13 +67,10 @@ export function SupplierOrderSessionPanel({
     detailIndex: index + 1,
     materialName: text(detail.materialName ?? detail.partName, ""),
     specification: text(detail.specification, ""),
-    quantity: detail.quantity as number | string | null | undefined,
+    quantity: quoteDetailQuantity(detail),
     quotedPrice: numberOrNull(linePrices[index] ?? ""),
   }));
-  const lineTotal = linePricePayload.reduce(
-    (sum, item) => sum + (item.quotedPrice ?? 0),
-    0,
-  );
+  const lineTotal = quoteLineTotal(linePricePayload);
   const showExceptionForm = canReportException;
   const statusTone = orderStatusTone(order.status);
   const shipmentRecords = shipmentRowsFrom(order);

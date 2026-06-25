@@ -67,6 +67,34 @@ def test_supplier_quote_reply_order_payload_upserts_quote_result() -> None:
     assert payload["backendDecision"]["decisionLogic"] == "blank"
 
 
+def test_supplier_quote_reply_order_payload_derives_total_from_line_quantity() -> None:
+    now = datetime(2026, 6, 19, 11, 0, tzinfo=timezone.utc)
+    assignment = SimpleNamespace(
+        id=uuid4(),
+        supplier_code="S1",
+        supplier_name="渚涘簲鍟嗕竴",
+        payload={},
+    )
+
+    payload = supplier_quote_reply_order_payload(
+        {"details": [{"materialName": "A", "quantity": 2}, {"materialName": "B", "quantity": 3}]},
+        assignment=assignment,
+        reply={
+            "deliveryDate": "2026-06-30",
+            "linePrices": [
+                {"detailIndex": 1, "quotedPrice": 8},
+                {"detailIndex": 2, "quotedPrice": 9},
+            ],
+        },
+        now=now,
+    )
+
+    quote_result = payload["quoteResults"][0]
+    assert quote_result["finalConfirmedPrice"] == 43
+    assert quote_result["linePrices"][0]["quantity"] == 2
+    assert quote_result["linePrices"][1]["quantity"] == 3
+
+
 def test_supplier_quote_rejection_payload_records_rejection_and_backend_decision() -> None:
     now = datetime(2026, 6, 19, 11, 0, tzinfo=timezone.utc)
     assignment = SimpleNamespace(

@@ -48,6 +48,28 @@ export function numberValue(value: unknown) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+export function quoteDetailQuantity(detail: DetailRow) {
+  const quantity = numberValue(detail.orderQuantity ?? detail.order_quantity ?? detail.quantity ?? detail.qty);
+  return quantity === null ? 1 : quantity;
+}
+
+export function quoteLineAmount(unitPrice: unknown, quantity: unknown) {
+  const price = typeof unitPrice === "string" ? numberOrNull(unitPrice) : numberValue(unitPrice);
+  if (price === null) {
+    return 0;
+  }
+  const parsedQuantity = numberValue(quantity);
+  return price * (parsedQuantity === null ? 1 : parsedQuantity);
+}
+
+export function quoteLineTotal(lines: { quotedPrice?: unknown; quantity?: unknown }[]) {
+  const total = lines.reduce(
+    (sum, line) => sum + quoteLineAmount(line.quotedPrice, line.quantity),
+    0,
+  );
+  return Math.round((total + Number.EPSILON) * 100) / 100;
+}
+
 export function formatNumber(value: unknown) {
   const parsed = numberValue(value);
   if (parsed === null) {

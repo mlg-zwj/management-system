@@ -14,15 +14,21 @@ def supplier_assignment_quote_payload(
     reply: dict[str, Any],
     quoted_at: datetime,
 ) -> dict[str, Any]:
+    delivery_date = buyer_quote_result_payloads.quote_delivery_date(reply)
+    line_prices = _list_dicts(reply.get("linePrices"))
+    final_price = reply.get("finalConfirmedPrice") or buyer_quote_result_payloads.quote_total_price(
+        {**reply, "linePrices": line_prices}
+    )
     return {
         **_dict(current_payload),
-        "finalConfirmedPrice": reply.get("finalConfirmedPrice"),
-        "linePrices": _list_dicts(reply.get("linePrices")),
+        "finalConfirmedPrice": final_price,
+        "linePrices": line_prices,
+        "deliveryDate": delivery_date,
         "quotedAt": quoted_at.isoformat(),
         "quote": {
-            "finalConfirmedPrice": reply.get("finalConfirmedPrice"),
-            "linePrices": _list_dicts(reply.get("linePrices")),
-            "deliveryDate": reply.get("deliveryDate"),
+            "finalConfirmedPrice": final_price,
+            "linePrices": line_prices,
+            "deliveryDate": delivery_date,
             "remark": reply.get("remark"),
             "quotedAt": quoted_at.isoformat(),
         },
@@ -37,7 +43,12 @@ def supplier_quote_reply_order_payload(
     now: datetime,
 ) -> dict[str, Any]:
     payload = _dict(current_payload)
-    quote_result = buyer_quote_result_payloads.quote_result_payload(assignment, reply, now)
+    quote_result = buyer_quote_result_payloads.quote_result_payload(
+        assignment,
+        reply,
+        now,
+        details=payload.get("details"),
+    )
     quote_results = _upsert_by_key(
         _list_dicts(payload.get("quoteResults")),
         key="orderSupplierId",

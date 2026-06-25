@@ -7,37 +7,78 @@ from typing import Any
 
 from backend.app.db.models import ProcurementOrderSupplier
 from backend.app.modules.procurement.adapters.buyer_quote_payload_utils import (
-    date_or_none,
     dict_payload,
     float_or_none,
+    first_present,
     int_or_none,
     list_dicts,
     str_or_none,
 )
+from backend.app.modules.procurement.adapters.quote_delivery_payloads import (
+    quote_delivery_date,
+)
+
+
+def _quote_line_price(line: dict[str, Any]) -> float | None:
+    return float_or_none(
+        first_present(line, "quotedPrice", "unitPrice", "price", "quoted_price", "unit_price")
+    )
+
+
+def _quote_line_quantity(line: dict[str, Any]) -> float:
+    quantity = float_or_none(
+        first_present(line, "quantity", "qty", "orderQuantity", "order_quantity")
+    )
+    return 1.0 if quantity is None else quantity
+
+
+def _line_prices_with_quantities(
+    line_prices: list[dict[str, Any]],
+    details: Any,
+) -> list[dict[str, Any]]:
+    detail_rows = list_dicts(details)
+    enriched: list[dict[str, Any]] = []
+    for index, line in enumerate(line_prices, start=1):
+        item = dict(line)
+        if first_present(item, "quantity", "qty", "orderQuantity", "order_quantity") is None:
+            detail_index = int_or_none(item.get("detailIndex")) or index
+            if 0 < detail_index <= len(detail_rows):
+                quantity = first_present(
+                    detail_rows[detail_index - 1],
+                    "quantity",
+                    "qty",
+                    "orderQuantity",
+                    "order_quantity",
+                )
+                if quantity is not None:
+                    item["quantity"] = quantity
+        enriched.append(item)
+    return enriched
 
 
 def quote_total_price(quote: dict[str, Any]) -> float | None:
     explicit = float_or_none(
-        quote.get("finalConfirmedPrice")
-        or quote.get("final_confirmed_price")
-        or quote.get("totalPrice")
-        or quote.get("total_price")
-        or quote.get("quoteAmount")
-        or quote.get("amount")
+        first_present(
+            quote,
+            "finalConfirmedPrice",
+            "final_confirmed_price",
+            "totalPrice",
+            "total_price",
+            "quoteAmount",
+            "amount",
+        )
     )
     if explicit is not None and explicit > 0:
         return explicit
     total = 0.0
     has_line_price = False
     for line in list_dicts(quote.get("linePrices")):
-        price = float_or_none(
-            line.get("quotedPrice") or line.get("unitPrice") or line.get("price")
-        )
+        price = _quote_line_price(line)
         if price is None:
             continue
-        total += price
+        total += price * _quote_line_quantity(line)
         has_line_price = True
-    return total if has_line_price and total > 0 else None
+    return round(total, 2) if has_line_price and total > 0 else None
 
 
 def best_quote_result(quote_results: list[dict[str, Any]]) -> dict[str, Any]:
@@ -57,14 +98,27 @@ def quote_result_payload(
     assignment: ProcurementOrderSupplier,
     reply: dict[str, Any],
     now: datetime,
+    details: Any = None,
 ) -> dict[str, Any]:
+    delivery_date = quote_delivery_date(reply)
+    line_prices = _line_prices_with_quantities(
+        list_dicts(reply.get("linePrices")),
+        details,
+    )
+    total_price = quote_total_price({**reply, "linePrices": line_prices})
     return {
         "orderSupplierId": str(assignment.id),
         "supplierCode": assignment.supplier_code,
         "supplierName": assignment.supplier_name,
-        "finalConfirmedPrice": reply.get("finalConfirmedPrice"),
-        "linePrices": list_dicts(reply.get("linePrices")),
-        "deliveryDate": reply.get("deliveryDate"),
+        "finalConfirmedPrice": reply.get("finalConfirmedPrice") or total_price,
+        "linePrices": line_prices,
+        "deliveryDate": delivery_date,
+        "deliveryDays": int_or_none(
+            reply.get("deliveryDays")
+            or reply.get("delivery_days")
+            or reply.get("leadTimeDays")
+            or reply.get("lead_time_days")
+        ),
         "remark": reply.get("remark"),
         "quotedAt": now.isoformat(),
     }
@@ -84,14 +138,6 @@ def supplier_candidate_payload(
         ),
         "status": assignment.status,
     }
-
-
-def quote_delivery_date(quote: dict[str, Any]) -> str | None:
-    delivery_text = str_or_none(quote.get("deliveryDate") or quote.get("expectedDate"))
-    if delivery_text:
-        parsed = date_or_none(delivery_text)
-        return parsed.isoformat() if parsed is not None else None
-    return None
 
 
 def details_with_quotes(

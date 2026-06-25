@@ -60,6 +60,25 @@ def test_normalize_supplier_response_inherits_prompt_price_and_delivery() -> Non
     assert "deliveryDays" not in response
 
 
+def test_normalize_supplier_quote_response_keeps_supplier_delivery() -> None:
+    response = normalize_supplier_response_for_resume(
+        workflow={
+            "supplierInquiry": {
+                "requiresPrice": True,
+                "deliveryDate": "2026-07-01",
+            }
+        },
+        response={
+            "accepted": True,
+            "supplierName": "测试供应商",
+            "finalConfirmedPrice": 88,
+            "deliveryDate": "2026-07-05",
+        },
+    )
+
+    assert response["deliveryDate"] == "2026-07-05"
+
+
 def test_procurement_receive_site_options_normalizes_and_falls_back() -> None:
     options = procurement_receive_site_options(
         '[{"receiveSiteId": 8, "receiveSiteName": "即墨", "addressSnapshot": "即墨厂区"}]'

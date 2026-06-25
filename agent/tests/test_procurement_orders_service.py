@@ -1640,10 +1640,10 @@ def test_supplier_quote_stays_collecting_until_buyer_or_deadline(
     assert session.added == []
     assert order.payload["backendDecision"]["status"] == "pending_order_confirmation"
     assert order.payload["quoteResults"][0]["finalConfirmedPrice"] == 1280.5
-    assert order.payload["quoteResults"][0]["deliveryDate"] == "2026-06-20"
-    assert "deliveryDays" not in order.payload["quoteResults"][0]
-    assert assignment.reply["deliveryDate"] == "2026-06-20"
-    assert "deliveryDays" not in assignment.reply
+    assert order.payload["quoteResults"][0]["deliveryDate"] == "2099-01-01"
+    assert order.payload["quoteResults"][0]["deliveryDays"] == 5
+    assert assignment.reply["deliveryDate"] == "2099-01-01"
+    assert assignment.reply["deliveryDays"] == 5
 
 
 def test_supplier_quote_replies_upsert_same_agent_task_source() -> None:

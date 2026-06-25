@@ -166,7 +166,21 @@ class ProcurementAgentBuyerActionService(ProcurementAgentActionSupportService):
             group_id=int(source['sourceId']),
             supplier_ids=supplier_ids,
             delivery_date=cls._parse_datetime(
-                cls._value(payload, 'deliveryDate', 'delivery_date', 'expectedDate', 'expected_date')
+                cls._first_path(
+                    payload,
+                    'deliveryDate',
+                    'delivery_date',
+                    'promisedDeliveryDate',
+                    'promised_delivery_date',
+                    'supplierDeliveryDate',
+                    'supplier_delivery_date',
+                    'quoteDeliveryDate',
+                    'quote_delivery_date',
+                    'expectedDeliveryDate',
+                    'expected_delivery_date',
+                    'expectedDate',
+                    'expected_date',
+                )
             ),
             pricing_mode=cls._clean_text(cls._value(payload, 'pricingMode', 'pricing_mode')),
         )
@@ -189,10 +203,40 @@ class ProcurementAgentBuyerActionService(ProcurementAgentActionSupportService):
             else {}
         )
         supplier_id = cls._as_int(decision_payload.get('supplierId') or decision_payload.get('supplier_id'))
-        final_price = cls._number(decision_payload.get('finalConfirmedPrice') or decision_payload.get('final_confirmed_price'))
+        final_price = cls._number(
+            decision_payload.get('finalConfirmedPrice') or decision_payload.get('final_confirmed_price')
+        )
         delivery_date = cls._parse_datetime(
-            cls._value(payload, 'deliveryDate', 'delivery_date', 'expectedDate', 'expected_date')
-        ) or decision_payload.get('deliveryDate') or decision_payload.get('delivery_date')
+            cls._first_path(
+                payload,
+                'deliveryDate',
+                'delivery_date',
+                'promisedDeliveryDate',
+                'promised_delivery_date',
+                'supplierDeliveryDate',
+                'supplier_delivery_date',
+                'quoteDeliveryDate',
+                'quote_delivery_date',
+                'expectedDeliveryDate',
+                'expected_delivery_date',
+                'expectedDate',
+                'expected_date',
+            )
+        ) or cls._first_path(
+            decision_payload,
+            'deliveryDate',
+            'delivery_date',
+            'promisedDeliveryDate',
+            'promised_delivery_date',
+            'supplierDeliveryDate',
+            'supplier_delivery_date',
+            'quoteDeliveryDate',
+            'quote_delivery_date',
+            'expectedDeliveryDate',
+            'expected_delivery_date',
+            'expectedDate',
+            'expected_date',
+        )
         pricing_mode = cls._clean_text(
             cls._value(payload, 'pricingMode', 'pricing_mode')
             or decision_payload.get('pricingMode')
@@ -297,7 +341,9 @@ class ProcurementAgentBuyerActionService(ProcurementAgentActionSupportService):
             elif group_status != 'decision_confirmed':
                 decision_payload = cls._decision_confirm_payload(payload)
                 if decision_payload is None:
-                    raise ServiceException(message='award 需要 supplierId、deliveryDate 和 finalConfirmedPrice 才能确认 ERP 采购决策')
+                    raise ServiceException(
+                        message='award 需要 supplierId、deliveryDate 和 finalConfirmedPrice 才能确认 ERP 采购决策'
+                    )
                 decision = await PurchaseDecisionService.confirm_group_decision_services(
                     db,
                     group_id=group_id,

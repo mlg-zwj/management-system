@@ -45,7 +45,9 @@ class ProcurementAgentSupplierActionService(ProcurementAgentActionSupportService
 
         reply_type = cls._supplier_reply_type(payload)
         if reply_type not in cls.SUPPLIER_REPLY_TYPES:
-            raise ServiceException(message='供应商回复必须明确 replyType: quote_submit / accept_order / reject_order / ship_order')
+            raise ServiceException(
+                message='供应商回复必须明确 replyType: quote_submit / accept_order / reject_order / ship_order'
+            )
 
         dispatch = await cls._resolve_dispatch_for_supplier(db, payload, partner_id=partner_id)
         if reply_type == 'quote_submit':
@@ -385,11 +387,14 @@ class ProcurementAgentSupplierActionService(ProcurementAgentActionSupportService
         payload: dict[str, Any],
     ) -> dict[str, Any]:
         normalized = dict(payload)
+        reply = normalized.get('reply')
+        supplier_delivery_date = cls._payload_delivery_text(normalized)
+        if not supplier_delivery_date and isinstance(reply, dict):
+            supplier_delivery_date = cls._payload_delivery_text(reply)
+        delivery_date = supplier_delivery_date or cls._payload_delivery_text(dispatch.payload)
         cls._remove_delivery_fields(normalized)
-        delivery_date = cls._payload_delivery_text(dispatch.payload)
         if delivery_date:
             normalized['deliveryDate'] = delivery_date
-        reply = normalized.get('reply')
         if isinstance(reply, dict):
             normalized_reply = dict(reply)
             cls._remove_delivery_fields(normalized_reply)

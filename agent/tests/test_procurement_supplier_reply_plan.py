@@ -17,7 +17,7 @@ def test_supplier_quote_reply_plan_requires_price_and_marks_quoted() -> None:
     assert plan.assignment_status == "quoted"
     assert plan.accepted is True
     assert plan.requires_price is True
-    assert plan.enrich_reply_delivery is True
+    assert plan.enrich_reply_delivery is False
 
 
 def test_supplier_quote_reply_plan_accepts_line_price() -> None:

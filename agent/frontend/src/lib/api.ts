@@ -233,6 +233,8 @@ export type SupplierResponseInput = {
   supplierName?: string | null;
   accepted: boolean;
   finalConfirmedPrice?: number | null;
+  deliveryDate?: string | null;
+  promisedDeliveryDate?: string | null;
   remark?: string | null;
 };
 

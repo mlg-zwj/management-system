@@ -115,3 +115,35 @@ def test_erp_buyer_actions_owns_quote_selection_and_projection_payloads() -> Non
         "supplierPriorityIndex": 1,
         "status": "accepted",
     }
+
+
+def test_quote_total_price_multiplies_line_price_by_quantity() -> None:
+    quote = {
+        "linePrices": [
+            {"detailIndex": 1, "quotedPrice": 8, "quantity": 2},
+            {"detailIndex": 2, "quotedPrice": "9.5", "orderQuantity": "3"},
+        ]
+    }
+
+    assert erp_buyer_actions.quote_total_price(quote) == 44.5
+
+
+def test_quote_delivery_date_accepts_supplier_quote_delivery_aliases() -> None:
+    assert (
+        erp_buyer_actions.quote_delivery_date(
+            {
+                "supplierDeliveryDate": "2026-06-25 00:00:00",
+                "expectedDate": "2026-06-20",
+            }
+        )
+        == "2026-06-25"
+    )
+
+
+def test_quote_delivery_date_can_resolve_lead_time_days_from_quote_time() -> None:
+    assert (
+        erp_buyer_actions.quote_delivery_date(
+            {"deliveryDays": 3, "quotedAt": "2026-06-20T09:00:00"}
+        )
+        == "2026-06-23"
+    )

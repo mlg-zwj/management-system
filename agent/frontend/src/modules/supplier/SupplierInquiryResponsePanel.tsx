@@ -79,6 +79,14 @@ export function SupplierInquiryResponsePanel({
         <strong>{prompt.requiresPrice === false ? "订单交期" : "要求交期"}</strong>
         <span>{prompt.deliveryDate ?? "暂未返回"}</span>
       </div>
+      <div className="workflow-inline-fields single">
+        <input
+          placeholder="供应商最终交期"
+          type="date"
+          value={dateInputValue(form.deliveryDate)}
+          onChange={(event) => onFormChange({ deliveryDate: event.target.value || null })}
+        />
+      </div>
       {prompt.requiresPrice === false ? (
         <div className="workflow-supplier-summary">
           <strong>询价单已带价格</strong>
@@ -111,4 +119,15 @@ export function SupplierInquiryResponsePanel({
       </div>
     </section>
   );
+}
+
+function dateInputValue(value: unknown) {
+  if (typeof value !== "string" || !value.trim()) {
+    return "";
+  }
+  const parsed = new Date(value);
+  if (!Number.isNaN(parsed.getTime())) {
+    return parsed.toISOString().slice(0, 10);
+  }
+  return value.slice(0, 10);
 }

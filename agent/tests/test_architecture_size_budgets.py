@@ -301,7 +301,7 @@ def test_controlled_big_files_do_not_exceed_current_growth_budget() -> None:
         "agent/frontend/src/modules/procurement/workbench/purchaseWorkbenchRouteStatusModel.ts": 175,
         "agent/frontend/src/modules/procurement/workbench/purchaseWorkbenchSupplierStatusModel.ts": 130,
         "agent/frontend/src/modules/procurement/workbench/supplierProgressDisplayModel.ts": 90,
-        "agent/frontend/src/modules/procurement/workbench/supplierTaskHelpers.ts": 180,
+        "agent/frontend/src/modules/procurement/workbench/supplierTaskHelpers.ts": 280,
         "agent/frontend/src/modules/procurement/workbench/purchaseWorkbenchSupplierTaskStateModel.ts": 115,
         "agent/frontend/src/modules/procurement/workbench/BuyerProcurementTaskPanel.tsx": 175,
         "agent/frontend/src/modules/procurement/workbench/PurchaseWorkbenchSplitTaskCard.tsx": 210,
@@ -347,9 +347,9 @@ def test_controlled_big_files_do_not_exceed_current_growth_budget() -> None:
         "agent/frontend/src/modules/supplier/SupplierOrderShipmentPanel.tsx": 230,
         "agent/frontend/src/modules/supplier/supplierOrderSessionModel.ts": 330,
         "agent/frontend/src/modules/supplier/supplierOrderShipmentModel.ts": 100,
-        "agent/frontend/src/modules/supplier/SupplierInquiryResponsePanel.tsx": 114,
-        "agent/frontend/src/modules/supplier/supplierInquiryModel.ts": 140,
-        "agent/frontend/src/modules/supplier/useSupplierInquiryResponse.ts": 64,
+        "agent/frontend/src/modules/supplier/SupplierInquiryResponsePanel.tsx": 140,
+        "agent/frontend/src/modules/supplier/supplierInquiryModel.ts": 145,
+        "agent/frontend/src/modules/supplier/useSupplierInquiryResponse.ts": 72,
     }
 
     for relative_path, budget in line_budgets.items():

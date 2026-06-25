@@ -16,6 +16,14 @@ def payload_delivery_text(payload: Any) -> str | None:
     for key in (
         'deliveryDate',
         'delivery_date',
+        'promisedDeliveryDate',
+        'promised_delivery_date',
+        'supplierDeliveryDate',
+        'supplier_delivery_date',
+        'quoteDeliveryDate',
+        'quote_delivery_date',
+        'expectedDeliveryDate',
+        'expected_delivery_date',
         'deliveryDueAt',
         'delivery_due_at',
         'expectedDate',
@@ -28,7 +36,7 @@ def payload_delivery_text(payload: Any) -> str | None:
         value = payloads.text(payload.get(key))
         if value:
             return value
-    for key in ('awardPayload', 'erpPayload', 'payload', 'order'):
+    for key in ('reply', 'quote', 'selectedQuote', 'awardPayload', 'erpPayload', 'payload', 'order'):
         value = payload_delivery_text(payload.get(key))
         if value:
             return value
@@ -39,8 +47,16 @@ def remove_delivery_fields(payload: dict[str, Any]) -> None:
     for key in (
         'deliveryDate',
         'delivery_date',
+        'promisedDeliveryDate',
+        'promised_delivery_date',
+        'supplierDeliveryDate',
+        'supplier_delivery_date',
+        'quoteDeliveryDate',
+        'quote_delivery_date',
         'deliveryDays',
         'delivery_days',
+        'leadTimeDays',
+        'lead_time_days',
         'expectedDate',
         'expected_date',
     ):
@@ -181,7 +197,12 @@ def delivery_model_from_supplier_reply(
             payloads.first_path(delivery_source, 'receiveSiteType', 'receive_site_type', 'destination.receiveSiteType')
         ),
         receiver_partner_id=payloads.as_int(
-            payloads.first_path(delivery_source, 'receiverPartnerId', 'receiver_partner_id', 'destination.receiverPartnerId')
+            payloads.first_path(
+                delivery_source,
+                'receiverPartnerId',
+                'receiver_partner_id',
+                'destination.receiverPartnerId',
+            )
         ),
         receiver_partner_name=payloads.text(
             payloads.first_path(

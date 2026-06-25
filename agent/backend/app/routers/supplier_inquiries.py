@@ -30,6 +30,8 @@ class SupplierInquiryReplyBody(BaseModel):
     supplierId: int | None = None
     accepted: bool
     finalConfirmedPrice: float | None = None
+    deliveryDate: str | None = None
+    promisedDeliveryDate: str | None = None
     remark: str | None = None
 
 
@@ -72,14 +74,23 @@ async def reply_supplier_inquiry(
         raise HTTPException(status_code=400, detail="询价单未带价格，接单时必须提供最终价格")
     if body.accepted and final_confirmed_price is None and not requires_price:
         final_confirmed_price = _float_or_none(inherited_price)
-    current_supplier = payload.get("currentSupplier") if isinstance(payload.get("currentSupplier"), dict) else {}
-    delivery_date = _first_non_empty(
-        payload,
-        "deliveryDate",
-        "delivery_date",
-        "deliveryDueAt",
-        "expectedDate",
-    ) or _first_non_empty(current_supplier, "deliveryDate", "delivery_date", "expectedDate")
+    current_supplier_value = payload.get("currentSupplier")
+    current_supplier = current_supplier_value if isinstance(current_supplier_value, dict) else {}
+    delivery_date = (
+        _first_non_empty(
+            {"deliveryDate": body.deliveryDate, "promisedDeliveryDate": body.promisedDeliveryDate},
+            "deliveryDate",
+            "promisedDeliveryDate",
+        )
+        or _first_non_empty(
+            payload,
+            "deliveryDate",
+            "delivery_date",
+            "deliveryDueAt",
+            "expectedDate",
+        )
+        or _first_non_empty(current_supplier, "deliveryDate", "delivery_date", "expectedDate")
+    )
 
     reply = _clean(
         {

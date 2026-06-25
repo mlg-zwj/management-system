@@ -75,6 +75,8 @@ class SupplierResponseBody(BaseModel):
     supplierName: str | None = None
     accepted: bool
     finalConfirmedPrice: float | None = None
+    deliveryDate: str | None = None
+    promisedDeliveryDate: str | None = None
     remark: str | None = None
 
 

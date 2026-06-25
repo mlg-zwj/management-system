@@ -101,7 +101,23 @@ def normalize_supplier_response_for_resume(
     normalized = dict(response)
     normalized.pop("deliveryDays", None)
     inherited_delivery = supplier_prompt_delivery_date(inquiry)
-    if inherited_delivery not in (None, ""):
+    response_delivery = _first_non_empty(
+        normalized,
+        "deliveryDate",
+        "delivery_date",
+        "promisedDeliveryDate",
+        "promised_delivery_date",
+        "supplierDeliveryDate",
+        "supplier_delivery_date",
+    )
+    if requires_price:
+        if response_delivery not in (None, ""):
+            normalized["deliveryDate"] = response_delivery
+        elif inherited_delivery not in (None, ""):
+            normalized["deliveryDate"] = inherited_delivery
+        else:
+            normalized.pop("deliveryDate", None)
+    elif inherited_delivery not in (None, ""):
         normalized["deliveryDate"] = inherited_delivery
     else:
         normalized.pop("deliveryDate", None)

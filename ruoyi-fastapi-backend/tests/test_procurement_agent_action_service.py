@@ -51,6 +51,7 @@ from module_admin.service.procurement_agent_action_service import ProcurementAge
 from module_admin.service.procurement_agent_buyer_action_service import ProcurementAgentBuyerActionService
 from module_admin.service.procurement_agent_supplier_action_service import ProcurementAgentSupplierActionService
 from module_admin.service import procurement_agent_supplier_delivery_payloads
+from module_admin.service.purchase_supplier_quote_service import PurchaseSupplierQuoteService
 from module_admin.entity.vo.purchase_decision_vo import PurchaseDecisionRoutePreviewModel
 
 
@@ -64,6 +65,16 @@ class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(payload['deliveryDate'], '2026-06-30T08:15:00')
+
+    def test_supplier_quote_line_total_multiplies_quantity(self):
+        total = PurchaseSupplierQuoteService._line_prices_total(
+            [
+                {'quotedPrice': 8, 'quantity': 2},
+                {'unitPrice': '9.5', 'orderQuantity': '3'},
+            ]
+        )
+
+        self.assertEqual(total, 44.5)
 
     async def test_action_facade_delegates_buyer_actions(self):
         current_user = SimpleNamespace(
@@ -87,7 +98,14 @@ class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_action_facade_delegates_supplier_actions(self):
         current_user = SimpleNamespace(
             roles=['supplier'],
-            user=SimpleNamespace(user_id=9, nick_name='供应商用户', user_name='supplier', admin=False, partner_id=88, role=[]),
+            user=SimpleNamespace(
+                user_id=9,
+                nick_name='供应商用户',
+                user_name='supplier',
+                admin=False,
+                partner_id=88,
+                role=[],
+            ),
         )
         with patch.object(
             ProcurementAgentSupplierActionService,
@@ -605,6 +623,60 @@ class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resolve_split_group.await_args.kwargs['group_id'], 41)
         add_message.assert_awaited_once()
         db.commit.assert_awaited_once()
+
+    async def test_supplier_quote_reply_keeps_supplier_delivery_before_fallback(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        current_user = SimpleNamespace(
+            roles=['supplier'],
+            user=SimpleNamespace(
+                user_id=9,
+                nick_name='供应商用户',
+                user_name='supplier',
+                admin=False,
+                partner_id=88,
+                role=[],
+            ),
+        )
+        dispatch = SimpleNamespace(
+            id=603,
+            source_type='split_group',
+            source_id=41,
+            supplier_id=88,
+            external_session_id='session-603',
+            payload={'requiredDeliveryDate': '2026-06-30'},
+            stage='quote',
+            status='quote_pending',
+            reply=None,
+            replied_at=None,
+            submitted_to_erp_at=None,
+            updated_by=None,
+            updated_at=None,
+        )
+        payload = {
+            'replyType': 'quote_submit',
+            'sourceType': 'split_group',
+            'groupId': 41,
+            'finalConfirmedPrice': 50,
+            'deliveryDate': '2026-07-05',
+            'linePrices': [{'detailIndex': 1, 'quotedPrice': 50}],
+        }
+
+        with (
+            patch.object(ProcurementAgentSupplierActionService, '_duplicate_result', AsyncMock(return_value=None)),
+            patch.object(
+                ProcurementAgentSupplierActionService,
+                '_resolve_split_group_quote_dispatch_for_supplier',
+                AsyncMock(return_value=dispatch),
+            ),
+            patch.object(ProcurementAgentSupplierActionService, '_add_message', AsyncMock()),
+        ):
+            await ProcurementAgentSupplierActionService.supplier_reply(
+                db,
+                payload=payload,
+                current_user=current_user,
+            )
+
+        self.assertEqual(dispatch.reply['deliveryDate'], '2026-07-05')
 
     def test_supplier_reply_type_infers_ship_order_from_shipped_payload(self):
         payload = {

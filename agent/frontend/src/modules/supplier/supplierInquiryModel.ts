@@ -62,6 +62,7 @@ export function initialSupplierResponseForm(prompt: SupplierInquiryPrompt): Supp
     accepted: true,
     finalConfirmedPrice:
       prompt.finalConfirmedPrice ?? prompt.suggestedPrice ?? getNumberLike(supplier.suggestedPrice),
+    deliveryDate: prompt.deliveryDate ?? supplier.deliveryDate ?? null,
     remark: "",
   };
 }

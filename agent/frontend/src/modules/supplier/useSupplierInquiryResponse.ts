@@ -44,6 +44,10 @@ export function useSupplierInquiryResponse({
       appendAssistantMessage("请填写供应商最终报价。", "供应商确认");
       return;
     }
+    if (accepted && !payload.deliveryDate) {
+      appendAssistantMessage("请填写供应商最终交期。", "供应商确认");
+      return;
+    }
     setWorkflowSubmitting(true);
     void submitProcurementSupplierResponse(sessionId, payload)
       .catch((error: unknown) => {
