@@ -706,6 +706,7 @@ class ProcurePriceService:
                         ProcureSteelPrice.is_deleted == 0,
                         ProcureSteelPrice.effective_status == 'active',
                         ProcureSteelPrice.approval_status == 'approved',
+                        (ProcureSteelPrice.expire_date.is_(None)) | (ProcureSteelPrice.expire_date >= func.now()),
                     )
                 )
             )
@@ -719,6 +720,7 @@ class ProcurePriceService:
                         ProcureSteelLongFeeRule.is_deleted == 0,
                         ProcureSteelLongFeeRule.effective_status == 'active',
                         ProcureSteelLongFeeRule.approval_status == 'approved',
+                        (ProcureSteelLongFeeRule.expire_date.is_(None)) | (ProcureSteelLongFeeRule.expire_date >= func.now()),
                     )
                 )
             )
@@ -732,6 +734,7 @@ class ProcurePriceService:
                         ProcureHardwarePrice.is_deleted == 0,
                         ProcureHardwarePrice.effective_status == 'active',
                         ProcureHardwarePrice.approval_status == 'approved',
+                        (ProcureHardwarePrice.expire_date.is_(None)) | (ProcureHardwarePrice.expire_date >= func.now()),
                     )
                 )
             )

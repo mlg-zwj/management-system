@@ -115,6 +115,12 @@ class PurchaseDecisionReadModelService:
                 preview_supplier_id=preview_supplier_id,
             )
         candidates = await service._get_or_rebuild_group_candidates(db, group_id, group_snapshot, details)
+        quote_status_map = await service._build_candidate_quote_status_map(
+            db,
+            group=group_snapshot,
+            details=details,
+            candidates=candidates,
+        )
         source_map = await service._load_group_detail_source_map(db, details)
         drawing_map = PurchaseDrawingSnapshotService.snapshot_map_by_request_detail_id(source_map)
         detail_rows = [
@@ -155,7 +161,7 @@ class PurchaseDecisionReadModelService:
             final_confirmed_price=float(group_snapshot.get('final_confirmed_price', 0))
             if group_snapshot.get('final_confirmed_price') is not None
             else None,
-            pricing_remark=group_snapshot.get('pricing_remark'),
+            pricing_remark=service._localize_pricing_remark(group_snapshot.get('pricing_remark')),
             group_status=normalized_status,
             decision_status_label=service._build_status_label(group_snapshot),
             current_stage_code=group_snapshot.get('current_stage_code'),
@@ -167,5 +173,5 @@ class PurchaseDecisionReadModelService:
             order_id=int(group_snapshot['order_id']) if group_snapshot.get('order_id') is not None else None,
             order_no=group_snapshot.get('order_no'),
             details=[PurchaseDecisionDetailItemModel.model_validate(item) for item in detail_rows],
-            candidates=service._build_group_candidate_models(candidates, group_snapshot),
+            candidates=service._build_group_candidate_models(candidates, group_snapshot, quote_status_map),
         )

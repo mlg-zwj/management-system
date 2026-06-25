@@ -119,6 +119,14 @@ class PurchaseDecisionGroupCandidateModel(BaseModel):
     site_priority_level: int | None = Field(default=None, description='Receive site priority level')
     site_priority_type: str | None = Field(default=None, description='Receive site priority type')
     ranking_reason: str | None = Field(default=None, description='Ranking reason')
+    quote_status: str | None = Field(default=None, description='Candidate quote status')
+    quote_status_label: str | None = Field(default=None, description='Candidate quote status label')
+    price_source: str | None = Field(default=None, description='Candidate price source')
+    price_source_label: str | None = Field(default=None, description='Candidate price source label')
+    price_effective_date: datetime | None = Field(default=None, description='Candidate price effective date')
+    price_expire_date: datetime | None = Field(default=None, description='Candidate price expire date')
+    quoted_at: datetime | None = Field(default=None, description='Supplier quoted at')
+    quoted_supplier_count: int = Field(default=0, description='Quoted supplier count in this group')
 
 
 class PurchaseDecisionRouteSupplierModel(BaseModel):
@@ -251,6 +259,35 @@ class PurchaseDecisionSupplierInquirySendResultModel(BaseModel):
     invitation_id: int = Field(description='Created or reused invitation ID')
     status: str = Field(description='Invitation status')
     reused: bool = Field(default=False, description='Whether reused an existing invitation')
+
+
+class PurchaseDecisionGroupInquirySendModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    quote_deadline: datetime | None = Field(default=None, description='Quote deadline')
+
+
+class PurchaseDecisionGroupInquirySupplierResultModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    supplier_id: int = Field(description='Target supplier ID')
+    supplier_name: str | None = Field(default=None, description='Target supplier name')
+    dispatch_id: int = Field(description='Created or reused dispatch ID')
+    status: str = Field(description='Dispatch status')
+    reused: bool = Field(default=False, description='Whether reused existing dispatch')
+
+
+class PurchaseDecisionGroupInquirySendResultModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    group_id: int = Field(description='Split group ID')
+    group_no: str = Field(description='Split group no')
+    supplier_count: int = Field(default=0, description='Candidate supplier count')
+    dispatch_count: int = Field(default=0, description='Created or reused dispatch count')
+    suppliers: list[PurchaseDecisionGroupInquirySupplierResultModel] = Field(
+        default_factory=list,
+        description='Inquiry dispatch results by supplier',
+    )
 
 
 class PurchaseDecisionConfirmResultModel(BaseModel):

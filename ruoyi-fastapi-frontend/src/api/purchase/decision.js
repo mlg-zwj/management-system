@@ -40,6 +40,14 @@ export function sendPurchaseDecisionInquiry(groupId, data) {
   })
 }
 
+export function sendPurchaseDecisionGroupInquiry(groupId, data) {
+  return request({
+    url: '/purchase/decision/' + groupId + '/inquiry',
+    method: 'post',
+    data
+  })
+}
+
 export function createPurchaseDecisionOrder(groupId) {
   return request({
     url: '/purchase/decision/' + groupId + '/create-order',

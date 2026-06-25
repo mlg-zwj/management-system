@@ -542,6 +542,70 @@ class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(add_message.await_args.kwargs['event_type'], 'supplier_order_shipped')
         db.commit.assert_awaited_once()
 
+    async def test_supplier_quote_reply_resolves_split_group_dispatch_without_dispatch_id(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        current_user = SimpleNamespace(
+            roles=['supplier'],
+            user=SimpleNamespace(
+                user_id=9,
+                nick_name='供应商用户',
+                user_name='supplier',
+                admin=False,
+                partner_id=88,
+                role=[],
+            ),
+        )
+        dispatch = SimpleNamespace(
+            id=602,
+            source_type='split_group',
+            source_id=41,
+            supplier_id=88,
+            external_session_id='session-602',
+            payload={'requiredDeliveryDate': '2026-06-30'},
+            stage='quote',
+            status='quote_pending',
+            reply=None,
+            replied_at=None,
+            submitted_to_erp_at=None,
+            updated_by=None,
+            updated_at=None,
+        )
+        payload = {
+            'replyType': 'quote_submit',
+            'sourceType': 'split_group',
+            'groupId': 41,
+            'finalConfirmedPrice': 50,
+            'linePrices': [{'detailIndex': 1, 'quotedPrice': 50}],
+            'remark': '供应商报价',
+        }
+
+        with (
+            patch.object(ProcurementAgentSupplierActionService, '_duplicate_result', AsyncMock(return_value=None)),
+            patch.object(
+                ProcurementAgentSupplierActionService,
+                '_resolve_split_group_quote_dispatch_for_supplier',
+                AsyncMock(return_value=dispatch),
+            ) as resolve_split_group,
+            patch.object(ProcurementAgentSupplierActionService, '_add_message', AsyncMock()) as add_message,
+        ):
+            result = await ProcurementAgentSupplierActionService.supplier_reply(
+                db,
+                payload=payload,
+                current_user=current_user,
+            )
+
+        self.assertEqual(result['dispatchId'], 602)
+        self.assertEqual(result['replyType'], 'quote_submit')
+        self.assertIn('dispatch.quote_replied', result['updated'])
+        self.assertEqual(dispatch.status, 'quote_replied')
+        self.assertEqual(dispatch.reply['finalConfirmedPrice'], 50)
+        self.assertEqual(dispatch.reply['deliveryDate'], '2026-06-30')
+        resolve_split_group.assert_awaited_once()
+        self.assertEqual(resolve_split_group.await_args.kwargs['partner_id'], 88)
+        self.assertEqual(resolve_split_group.await_args.kwargs['group_id'], 41)
+        add_message.assert_awaited_once()
+        db.commit.assert_awaited_once()
+
     def test_supplier_reply_type_infers_ship_order_from_shipped_payload(self):
         payload = {
             'orderId': 200,

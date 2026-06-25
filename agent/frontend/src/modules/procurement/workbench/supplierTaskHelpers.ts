@@ -82,11 +82,16 @@ function purchaseWorkbenchSupplierTasksFromCandidates(
   order: ProcurementPurchaseOrder,
 ): PurchaseWorkbenchSupplierTask[] {
   const payload = getRecord(order.payload) ?? {};
+  const erpPayload = getRecord(payload.erpPayload) ?? {};
   const candidates = Array.isArray(payload.candidateSuppliers)
     ? payload.candidateSuppliers
     : Array.isArray(payload.suppliers)
       ? payload.suppliers
-      : [];
+      : Array.isArray(erpPayload.candidateSuppliers)
+        ? erpPayload.candidateSuppliers
+        : Array.isArray(erpPayload.suppliers)
+          ? erpPayload.suppliers
+          : [];
   const isAcceptanceQueue = order.businessStage === "purchase" || order.priceStatus === "priced";
   return candidates
     .filter((item): item is Record<string, unknown> => Boolean(getRecord(item)))
@@ -96,20 +101,39 @@ function purchaseWorkbenchSupplierTasksFromCandidates(
           item.order_supplier_id ??
           item.dispatchId ??
           item.dispatch_id ??
+          item.erpDispatchId ??
+          item.erp_dispatch_id ??
+          item.partnerId ??
+          item.partner_id ??
           item.supplierId ??
           item.supplier_id ??
           item.id,
         `candidate-${index + 1}`,
       ),
-      supplierId: getString(item.supplierId ?? item.supplier_id ?? item.id) ?? undefined,
-      supplierCode: getString(item.supplierCode ?? item.supplier_code ?? item.code) ?? undefined,
-      supplierName: plainText(item.supplierName ?? item.supplier_name ?? item.name, "候选供应商"),
-      priorityIndex: getNumberLike(item.priorityIndex ?? item.priority_index ?? item.rank) ?? index + 1,
-      status: isAcceptanceQueue ? "queued" : "quote_pending",
-      statusLabel: isAcceptanceQueue ? "排队待派" : "待报价",
+      supplierId: getString(item.supplierId ?? item.supplier_id ?? item.partnerId ?? item.partner_id ?? item.id) ?? undefined,
+      supplierCode: getString(item.supplierCode ?? item.supplier_code ?? item.partnerCode ?? item.partner_code ?? item.code) ?? undefined,
+      supplierName: plainText(
+        item.supplierName ?? item.supplier_name ?? item.partnerName ?? item.partner_name ?? item.name,
+        "候选供应商",
+      ),
+      priorityIndex: getNumberLike(item.priorityIndex ?? item.priority_index ?? item.rank ?? item.rankNo ?? item.rank_no) ?? index + 1,
+      status: getString(item.status ?? item.acceptanceStatus ?? item.acceptance_status) ?? (isAcceptanceQueue ? "pending_acceptance" : "quote_pending"),
+      statusLabel: isAcceptanceQueue
+        ? purchaseWorkbenchSupplierStatusLabel(
+            getString(item.status ?? item.acceptanceStatus ?? item.acceptance_status) ?? "pending_acceptance",
+          )
+        : "待报价",
       finalConfirmedPrice: null,
       deliveryDate: getString(item.deliveryDate ?? item.delivery_date),
       deliveryDays: getNumberLike(item.deliveryDays ?? item.delivery_days),
+      deadlineAt: getString(
+        item.deadlineAt ??
+          item.deadline_at ??
+          item.acceptDeadlineAt ??
+          item.accept_deadline_at ??
+          item.acceptanceDeadlineAt ??
+          item.acceptance_deadline_at,
+      ),
     }));
 }
 

@@ -9866,6 +9866,16 @@ button.ai-action-chip:hover {
   font-size: 12px;
 }
 
+.purchase-workbench-detail-empty strong,
+.purchase-workbench-detail-empty span {
+  display: block;
+}
+
+.purchase-workbench-detail-empty strong {
+  color: var(--text);
+  margin-bottom: 4px;
+}
+
 .buyer-workbench-panel {
   gap: 14px;
 }

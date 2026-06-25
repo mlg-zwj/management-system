@@ -100,10 +100,12 @@ class PurchaseDecisionRoutePreviewService:
             )
 
         supplier_routes: list[PurchaseDecisionRouteSupplierModel] = []
+        candidate_order_map: dict[int, int] = {}
         for candidate in candidates:
             supplier_id = helpers._route_candidate_supplier_id(candidate)
             if supplier_id is None:
                 continue
+            candidate_order_map.setdefault(int(supplier_id), len(candidate_order_map) + 1)
             pricing_payload = await helpers._resolve_group_pricing(
                 db,
                 group_snapshot,
@@ -163,9 +165,7 @@ class PurchaseDecisionRoutePreviewService:
             recommended = sorted(
                 priced_suppliers,
                 key=lambda item: (
-                    float(item.price or 0),
-                    item.rank_no is None,
-                    int(item.rank_no or 999999),
+                    candidate_order_map.get(int(item.supplier_id), 999999),
                     str(item.supplier_name or ''),
                 ),
             )[0]

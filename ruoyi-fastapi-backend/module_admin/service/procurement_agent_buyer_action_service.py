@@ -14,6 +14,7 @@ from module_admin.service.purchase_decision_service import PurchaseDecisionServi
 from module_admin.service.purchase_supplier_ai_dispatch_lifecycle_service import (
     PurchaseSupplierAiDispatchLifecycleService,
 )
+from utils.log_util import logger
 
 
 class ProcurementAgentBuyerActionService(ProcurementAgentActionSupportService):
@@ -119,6 +120,22 @@ class ProcurementAgentBuyerActionService(ProcurementAgentActionSupportService):
             dispatch_ids.append(int(dispatch.id))
 
         await db.commit()
+        if source.get('sourceType') == 'split_group' and source.get('sourceId'):
+            try:
+                sync_result = await PurchaseDecisionService.sync_group_inquiry_to_agent_services(
+                    db,
+                    group_id=int(source['sourceId']),
+                    operator_id=cls._user_id(current_user),
+                )
+                logger.info(
+                    'Agent dispatch inquiry synced to procurement AI successfully: '
+                    f"group_id={source['sourceId']}, notification_count={sync_result.get('notificationCount', 0)}"
+                )
+            except Exception as exc:
+                logger.warning(
+                    'Agent dispatch inquiry sync to procurement AI failed: '
+                    f"group_id={source.get('sourceId')}, error={exc}"
+                )
         return {
             'actionName': 'dispatch_quote',
             'idempotencyKey': idempotency_key,

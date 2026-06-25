@@ -335,7 +335,7 @@ class PurchaseSplitGroupingService:
                 group['suggested_price'] = group_total_amount
                 group['final_confirmed_price'] = None
                 group['pricing_mode'] = 'hardware_price'
-                group['pricing_remark'] = 'Hardware price matched during split; pending manual supplier decision'
+                group['pricing_remark'] = '已命中五金当前有效价，等待采购确认候选供应商'
                 group['group_status'] = PurchaseStatusRegistry.GROUP_STATUS_PENDING_SUPPLIER_CONFIRM
                 group['split_status'] = 'pending_supplier_decision'
                 group['abnormal_flag'] = False

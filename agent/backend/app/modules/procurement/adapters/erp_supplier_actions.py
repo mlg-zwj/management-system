@@ -215,6 +215,78 @@ def erp_order_id_from_supplier_order(order: dict[str, Any]) -> int | None:
     return None
 
 
+def erp_split_group_id_from_supplier_order(order: dict[str, Any]) -> int | None:
+    purchase_order = order.get("order") if isinstance(order.get("order"), dict) else {}
+    payload = order.get("payload") if isinstance(order.get("payload"), dict) else {}
+    erp_payload = (
+        purchase_order.get("payload") if isinstance(purchase_order.get("payload"), dict) else {}
+    )
+    raw_erp_payload = erp_payload.get("erpPayload") if isinstance(erp_payload.get("erpPayload"), dict) else {}
+    raw_erp_inner_payload = (
+        raw_erp_payload.get("payload") if isinstance(raw_erp_payload.get("payload"), dict) else {}
+    )
+    sources = [payload, erp_payload, raw_erp_inner_payload, raw_erp_payload, purchase_order]
+    for source in sources:
+        parsed = int_or_none(
+            source.get("groupId")
+            or source.get("group_id")
+            or source.get("splitGroupId")
+            or source.get("split_group_id")
+            or source.get("decisionGroupId")
+            or source.get("decision_group_id")
+        )
+        if parsed is not None:
+            return parsed
+    if is_decision_group_quote_order(order):
+        return int_or_none(purchase_order.get("externalOrderId") or payload.get("externalOrderId"))
+    return None
+
+
+def is_decision_group_quote_order(order: dict[str, Any]) -> bool:
+    purchase_order = order.get("order") if isinstance(order.get("order"), dict) else {}
+    payload = order.get("payload") if isinstance(order.get("payload"), dict) else {}
+    erp_payload = (
+        purchase_order.get("payload") if isinstance(purchase_order.get("payload"), dict) else {}
+    )
+    raw_erp_payload = erp_payload.get("erpPayload") if isinstance(erp_payload.get("erpPayload"), dict) else {}
+    raw_erp_inner_payload = (
+        raw_erp_payload.get("payload") if isinstance(raw_erp_payload.get("payload"), dict) else {}
+    )
+    for source in (payload, erp_payload, raw_erp_inner_payload, raw_erp_payload, purchase_order):
+        request_key = str(source.get("requestKey") or "").strip()
+        source_text = str(source.get("source") or "").strip()
+        if request_key.startswith(("erp-purchase-inquiry:", "erp-decision-group:")):
+            return True
+        if "erp_decision_group" in source_text:
+            return True
+    return False
+
+
+def erp_split_group_no_from_supplier_order(order: dict[str, Any]) -> str | None:
+    purchase_order = order.get("order") if isinstance(order.get("order"), dict) else {}
+    payload = order.get("payload") if isinstance(order.get("payload"), dict) else {}
+    erp_payload = (
+        purchase_order.get("payload") if isinstance(purchase_order.get("payload"), dict) else {}
+    )
+    raw_erp_payload = erp_payload.get("erpPayload") if isinstance(erp_payload.get("erpPayload"), dict) else {}
+    raw_erp_inner_payload = (
+        raw_erp_payload.get("payload") if isinstance(raw_erp_payload.get("payload"), dict) else {}
+    )
+    for source in (payload, erp_payload, raw_erp_inner_payload, raw_erp_payload, purchase_order):
+        value = (
+            source.get("groupNo")
+            or source.get("group_no")
+            or source.get("decisionGroupNo")
+            or source.get("decision_group_no")
+            or source.get("externalOrderNo")
+            or source.get("orderNo")
+        )
+        text = str(value or "").strip()
+        if text:
+            return text
+    return None
+
+
 def supplier_reply_erp_payload(order: dict[str, Any], reply: dict[str, Any]) -> dict[str, Any]:
     assignment_payload = order.get("payload") if isinstance(order.get("payload"), dict) else {}
     purchase_order = order.get("order") if isinstance(order.get("order"), dict) else {}
@@ -224,12 +296,13 @@ def supplier_reply_erp_payload(order: dict[str, Any], reply: dict[str, Any]) -> 
     dispatch_id = int_or_none(
         assignment_payload.get("dispatchId")
         or assignment_payload.get("erpDispatchId")
-        or assignment_payload.get("orderSupplierId")
         or order_payload.get("dispatchId")
         or order_payload.get("erpDispatchId")
     )
     erp_order_id = erp_order_id_from_supplier_order(order)
     requires_price = assignment_payload.get("requiresPrice") is True
+    erp_group_id = erp_split_group_id_from_supplier_order(order) if requires_price else None
+    erp_group_no = erp_split_group_no_from_supplier_order(order) if requires_price else None
     accepted = reply.get("accepted") is True
     if requires_price:
         reply_type = "quote_submit"
@@ -241,6 +314,10 @@ def supplier_reply_erp_payload(order: dict[str, Any], reply: dict[str, Any]) -> 
         {
             "dispatchId": dispatch_id,
             "orderSupplierId": dispatch_id,
+            "sourceType": "split_group" if erp_group_id is not None else None,
+            "groupId": erp_group_id,
+            "splitGroupId": erp_group_id,
+            "groupNo": erp_group_no,
             "orderId": erp_order_id,
             "purchaseOrderId": erp_order_id,
             "replyType": reply_type,

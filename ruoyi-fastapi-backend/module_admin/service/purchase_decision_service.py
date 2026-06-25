@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.dao.mold_dao import MoldDao
@@ -14,12 +14,15 @@ from module_admin.dao.purchase_request_supplier_candidate_dao import PurchaseReq
 from module_admin.dao.scrap_inventory_dao import ScrapInventoryDao
 from module_admin.dao.scrap_inventory_flow_dao import ScrapInventoryFlowDao
 from module_admin.entity.do.purchase_request_detail_scrap_decision_do import PurchaseRequestDetailScrapDecision
+from module_admin.entity.do.purchase_supplier_ai_dispatch_do import PurchaseSupplierAiDispatch
 from module_admin.entity.do.scrap_inventory_flow_do import ScrapInventoryFlow
 from module_admin.dao.partner_dao import PartnerDao
 from module_admin.dao.purchase_order_dao import PurchaseOrderDao
 from module_admin.dao.receive_site_dao import ReceiveSiteDao
 from module_admin.dao.supplier_split_category_config_dao import SupplierSplitCategoryConfigDao
 from module_admin.dao.supplier_receive_site_priority_dao import SupplierReceiveSitePriorityDao
+from module_ai.service.agent_notification_service import AgentNotificationService
+from module_ai.service.procurement_ai_adapter import ProcurementAiAdapter
 from module_admin.entity.vo.purchase_decision_vo import (
     PurchaseDecisionConfirmModel,
     PurchaseDecisionConfirmResultModel,
@@ -32,9 +35,13 @@ from module_admin.entity.vo.purchase_decision_vo import (
     PurchaseDecisionRowModel,
     PurchaseDecisionSupplierInquirySendModel,
     PurchaseDecisionSupplierInquirySendResultModel,
+    PurchaseDecisionGroupInquirySendModel,
+    PurchaseDecisionGroupInquirySendResultModel,
 )
 from module_admin.entity.vo.procure_price_vo import ProcureHardwarePriceModel, ProcurePriceApprovalModel
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderBatchCreateItemModel, PurchaseOrderBatchCreateResultModel
+from module_entrust.entity.do.entrust_do import EntrustAgentNotification
+from module_entrust.service.chat_notify_service import ChatNotifyService
 from module_admin.service.purchase_order_service import PurchaseOrderService
 from module_admin.service.purchase_request_detail_service import PurchaseRequestDetailService
 from module_admin.service.purchase_request_service import PurchaseRequestService
@@ -102,6 +109,10 @@ class PurchaseDecisionService:
     @classmethod
     def _apply_candidate_total_scores(cls, payloads: list[dict]) -> None:
         PurchaseDecisionCandidateService.apply_candidate_total_scores(payloads)
+
+    @classmethod
+    def sort_steel_candidate_priority(cls, payloads: list[dict]) -> list[dict]:
+        return PurchaseDecisionCandidateService.sort_steel_candidate_priority(payloads)
 
     @classmethod
     async def _apply_supplier_category_config_priority(cls, db: AsyncSession, group, payloads: list[dict]) -> list[dict]:
@@ -279,8 +290,33 @@ class PurchaseDecisionService:
         return PurchaseDecisionCandidateService.normalize_match_rule_reason_text(reason, material_category)
 
     @classmethod
-    def _build_group_candidate_models(cls, candidates: list, group) -> list[PurchaseDecisionGroupCandidateModel]:
-        return PurchaseDecisionCandidateService.build_group_candidate_models(candidates, group)
+    def _build_group_candidate_models(
+        cls,
+        candidates: list,
+        group,
+        quote_status_map: dict[int, dict] | None = None,
+    ) -> list[PurchaseDecisionGroupCandidateModel]:
+        return PurchaseDecisionCandidateService.build_group_candidate_models(candidates, group, quote_status_map)
+
+    @classmethod
+    def _localize_pricing_remark(cls, value: str | None) -> str | None:
+        return PurchaseDecisionCandidateService.localize_pricing_remark(value)
+
+    @classmethod
+    async def _build_candidate_quote_status_map(
+        cls,
+        db: AsyncSession,
+        *,
+        group,
+        details: list[dict],
+        candidates: list,
+    ) -> dict[int, dict]:
+        return await PurchaseDecisionCandidateService.build_candidate_quote_status_map(
+            db,
+            group=group,
+            details=details,
+            candidates=candidates,
+        )
 
     @classmethod
     def _build_status_label(cls, group) -> str:
@@ -400,6 +436,178 @@ class PurchaseDecisionService:
             operator_id=operator_id,
             decision_service=cls,
         )
+
+    @classmethod
+    async def send_group_inquiry_services(
+        cls,
+        db: AsyncSession,
+        *,
+        group_id: int,
+        payload: PurchaseDecisionGroupInquirySendModel,
+        operator_id: int,
+    ) -> PurchaseDecisionGroupInquirySendResultModel:
+        return await PurchaseDecisionInquiryService.send_group_inquiry_services(
+            db,
+            group_id=group_id,
+            payload=payload,
+            operator_id=operator_id,
+            decision_service=cls,
+        )
+
+    @classmethod
+    async def sync_group_inquiry_to_agent_services(
+        cls,
+        db: AsyncSession,
+        *,
+        group_id: int,
+        operator_id: int | None = None,
+    ) -> dict[str, object]:
+        detail = await cls.get_group_detail_services(db, group_id)
+        group_no = str(detail.group_no or detail.group_id or group_id)
+        request_key = f'erp-purchase-inquiry:{group_no}:quote'
+        notification_count = 0
+        seen_supplier_ids: set[int] = set()
+        supplier_ids = [
+            int(candidate.partner_id)
+            for candidate in detail.candidates
+            if getattr(candidate, 'partner_id', None) is not None
+        ]
+        supplier_dispatch_payloads = await cls._group_quote_dispatch_payloads(
+            db,
+            group_id=int(group_id),
+            supplier_ids=supplier_ids,
+        )
+
+        for candidate in detail.candidates:
+            supplier_id = getattr(candidate, 'partner_id', None)
+            if supplier_id is None:
+                continue
+            supplier_id = int(supplier_id)
+            if supplier_id in seen_supplier_ids:
+                continue
+            seen_supplier_ids.add(supplier_id)
+
+            target_user_id = await ChatNotifyService._supplier_login_user_id(db, supplier_id)
+            if target_user_id is None:
+                logger.warning(
+                    f'Publish purchase inquiry notification skipped, no bound supplier user: group_id={group_id}, supplier_id={supplier_id}'
+                )
+                continue
+
+            notification_key = f'{request_key}:supplier:{supplier_id}'
+            existing = (
+                await db.execute(
+                    select(EntrustAgentNotification.id).where(
+                        EntrustAgentNotification.target_user_id == int(target_user_id),
+                        EntrustAgentNotification.notification_type == 'purchase_quote_pending',
+                        EntrustAgentNotification.session_id == notification_key,
+                        EntrustAgentNotification.status == 'unread',
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing is not None:
+                continue
+
+            supplier_name = getattr(candidate, 'partner_name', None) or f'供应商 {supplier_id}'
+            payload = {
+                'groupId': int(detail.group_id),
+                'groupNo': group_no,
+                'supplierId': supplier_id,
+                'supplierName': supplier_name,
+                'quoteStatus': 'inquired',
+                'quoteStatusLabel': '已询价',
+                **supplier_dispatch_payloads.get(supplier_id, {}),
+                'uiActions': [
+                    {
+                        'id': f'open-supplier-quote-{group_no}-{supplier_id}',
+                        'title': '打开报价任务',
+                        'description': '打开 ERP 供应商报价任务页',
+                        'actionType': 'erp.page.open',
+                        'routePath': '/supplier/quote',
+                        'routeQuery': {
+                            'status': 'quote_pending',
+                            'from': 'agent',
+                            'groupNo': group_no,
+                            'supplierId': str(supplier_id),
+                        },
+                        'riskLevel': 'low',
+                    },
+                ],
+            }
+            await AgentNotificationService.create_notification(
+                db,
+                target_user_id=int(target_user_id),
+                supplier_id=supplier_id,
+                supplier_name=supplier_name,
+                notification_type='purchase_quote_pending',
+                title='采购询价待报价',
+                message=f'采购分组 {group_no} 已向您发起询价，请打开报价任务页提交报价。',
+                payload=payload,
+                session_id=notification_key,
+            )
+            notification_count += 1
+
+        await db.commit()
+
+        agent_result: dict[str, object] = {}
+        try:
+            agent_result = await ProcurementAiAdapter.push_decision_group_task(
+                detail=detail,
+                order_type='quote',
+                request_key=request_key,
+                external_order_id=detail.group_id,
+                order_no=group_no,
+                price_status='unpriced',
+                extra_payload={
+                    'source': 'erp_decision_group_inquiry',
+                    'quoteOnly': True,
+                    'quoteStatus': 'inquired',
+                    'quoteStatusLabel': '已询价',
+                    'publishedByUserId': operator_id,
+                },
+                supplier_payloads=supplier_dispatch_payloads,
+            )
+        except Exception as exc:
+            logger.warning(f'Push group inquiry to procurement AI failed, group_id={group_id}: {exc}')
+
+        return {
+            'groupId': int(detail.group_id),
+            'groupNo': group_no,
+            'requestKey': request_key,
+            'notificationCount': notification_count,
+            'agentResult': agent_result,
+        }
+
+    @classmethod
+    async def _group_quote_dispatch_payloads(
+        cls,
+        db: AsyncSession,
+        *,
+        group_id: int,
+        supplier_ids: list[int],
+    ) -> dict[int, dict[str, int]]:
+        if not supplier_ids:
+            return {}
+        result = await db.execute(
+            select(PurchaseSupplierAiDispatch).where(
+                PurchaseSupplierAiDispatch.source_type == 'split_group',
+                PurchaseSupplierAiDispatch.source_id == int(group_id),
+                PurchaseSupplierAiDispatch.stage == 'quote',
+                PurchaseSupplierAiDispatch.supplier_id.in_(supplier_ids),
+                func.coalesce(PurchaseSupplierAiDispatch.is_deleted, 0) != 1,
+            )
+        )
+        dispatch_payloads: dict[int, dict[str, int]] = {}
+        for dispatch in result.scalars().all():
+            supplier_id = int(dispatch.supplier_id)
+            current = dispatch_payloads.get(supplier_id)
+            if current is not None and int(dispatch.id) < int(current.get('dispatchId') or 0):
+                continue
+            dispatch_payloads[supplier_id] = {
+                'dispatchId': int(dispatch.id),
+                'erpDispatchId': int(dispatch.id),
+            }
+        return dispatch_payloads
 
     @staticmethod
     def _date_value(value):

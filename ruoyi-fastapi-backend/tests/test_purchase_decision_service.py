@@ -1,7 +1,9 @@
+import json
 import sys
 import types
 import unittest
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -69,6 +71,7 @@ from module_admin.entity.vo.purchase_decision_vo import (
 )
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderBatchCreateItemModel
 from module_admin.service.purchase_decision_confirm_service import PurchaseDecisionConfirmService
+from module_admin.service.purchase_decision_inquiry_service import PurchaseDecisionInquiryService
 from module_admin.service.purchase_decision_read_model_service import PurchaseDecisionReadModelService
 from module_admin.service.purchase_decision_service import PurchaseDecisionService
 
@@ -110,6 +113,9 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             'async def get_or_rebuild_group_candidates',
             'async def build_hardware_price_candidate_payloads',
             'def build_group_candidate_models',
+            'async def build_candidate_quote_status_map',
+            'def sort_steel_candidate_priority',
+            'def localize_pricing_remark',
             'async def apply_supplier_category_config_priority',
         ]:
             self.assertIn(marker, candidate_service)
@@ -118,6 +124,9 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             'config_order_map = {}',
             "'source_type': 'hardware_price'",
             'PurchaseDecisionGroupCandidateModel.model_validate(item).model_dump()',
+            "'quote_status_label': '已报价'",
+            "'price_source_label': '当前有效价'",
+            "'price_source_label': '本次报价'",
         ]:
             self.assertNotIn(marker, decision_service)
             self.assertIn(marker, candidate_service)
@@ -277,6 +286,7 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         for marker in [
             'PurchaseDecisionInquiryService.send_supplier_inquiry_services',
+            'PurchaseDecisionInquiryService.send_group_inquiry_services',
             'PurchaseDecisionInquiryService.date_value',
             'PurchaseDecisionInquiryService.build_supplier_inquiry_scope',
         ]:
@@ -285,7 +295,9 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         for marker in [
             'class PurchaseDecisionInquiryService:',
             'async def send_supplier_inquiry_services',
+            'async def send_group_inquiry_services',
             'def build_supplier_inquiry_scope',
+            'PurchaseSupplierAiDispatch',
             'EntrustOutsourceRequest',
             'EntrustInvitation',
             'ProcurePriceDao',
@@ -300,9 +312,60 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             "status='sent'",
             "'pricing_mode': 'detail_sum'",
             "'purchase_group_no': group_snapshot.get('group_no')",
+            "source_type='split_group'",
+            "status='quote_pending'",
+            "'pricing_remark': '已按 ERP 候选供应商发布询价，等待供应商报价'",
         ]:
             self.assertNotIn(marker, decision_service)
             self.assertIn(marker, inquiry_service)
+
+    def test_group_inquiry_dispatch_payload_is_json_serializable_with_decimal_details(self):
+        group_snapshot = {
+            'id': 740,
+            'group_no': 'PG20260624022',
+            'request_id': 496,
+            'request_no': 'PR20260624191450',
+            'biz_type': 'hardware_standard',
+            'mold_no': 'M250238-P4',
+            'receive_site_id': None,
+            'receive_site_name': None,
+        }
+        details = [
+            {
+                'request_detail_id': 576,
+                'material_no': 'M250238-P4-A01',
+                'material_name': '顶料销',
+                'specification': 'M250238-P4-A01',
+                'material_mark': None,
+                'group_quantity': Decimal('1.000'),
+                'weight': Decimal('0.250'),
+                'unit_price': Decimal('37.00'),
+                'total_price': Decimal('37.00'),
+            }
+        ]
+        candidate = SimpleNamespace(partner_id=920208, partner_name='青岛邓澳模具制造有限公司', rank_no=1)
+        scope_json = PurchaseDecisionInquiryService.build_supplier_inquiry_scope(
+            group_snapshot,
+            details,
+            decision_service=PurchaseDecisionService,
+        )
+
+        payload = PurchaseDecisionInquiryService.build_group_dispatch_payload(
+            group_snapshot,
+            details,
+            candidate=candidate,
+            scope_json=scope_json,
+            deadline=datetime(2026, 7, 9),
+        )
+
+        json.dumps(payload, ensure_ascii=False)
+        self.assertEqual(payload['sourceType'], 'split_group')
+        self.assertEqual(payload['externalOrderId'], '740')
+        self.assertEqual(payload['groupId'], 740)
+        self.assertEqual(payload['details'][0]['quantity'], 1.0)
+        self.assertEqual(payload['details'][0]['weight'], 0.25)
+        self.assertEqual(payload['quoteScope'][0]['unit_price'], 37.0)
+        self.assertEqual(payload['requiredDeliveryDate'], '2026-07-09T00:00:00')
 
     def test_hardware_quote_logic_is_owned_by_hardware_quote_service(self):
         decision_service = (

@@ -168,9 +168,9 @@ class PurchaseDecisionRoutePreviewServiceTestCase(unittest.IsolatedAsyncioTestCa
 
         self.assertEqual(result.route_status, 'direct_award')
         self.assertEqual(result.price_status, 'priced')
-        self.assertEqual(result.recommended_supplier_id, 920208)
-        self.assertEqual(result.final_confirmed_price, 180)
-        self.assertEqual(result.decision_payload['supplierId'], 920208)
+        self.assertEqual(result.recommended_supplier_id, 920216)
+        self.assertEqual(result.final_confirmed_price, 200)
+        self.assertEqual(result.decision_payload['supplierId'], 920216)
 
     async def test_preview_returns_inquiry_required_when_no_supplier_has_price(self):
         result = await self._preview_with_pricing(

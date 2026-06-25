@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -10,6 +11,7 @@ from backend.app.config.settings import Settings, get_settings
 from backend.app.modules.procurement.adapters.buyer_intake_payloads import (
     _normalize_intake_payload,
 )
+from backend.app.modules.procurement.adapters import buyer_resident_tasks
 from backend.app.modules.procurement.adapters.buyer_split_inquiry_groups import (
     DEFAULT_PRICED_REPLY_TIMEOUT_MINUTES,
 )
@@ -144,6 +146,32 @@ class BuyerProcurementTaskWorkflow:
             default_reply_timeout_minutes=DEFAULT_PRICED_REPLY_TIMEOUT_MINUTES,
         )
 
+    async def publish_inquiry_for_request_id(
+        self,
+        *,
+        request_id: str | int,
+        actor_user_id: str | UUID,
+        payload: dict[str, Any],
+        erp_token: str | None = None,
+        settings: Settings | None = None,
+    ) -> dict[str, Any] | None:
+        runtime_settings = settings or get_settings()
+        task = await self._ensure_request_id_task(
+            request_id=request_id,
+            actor_user_id=actor_user_id,
+            erp_token=erp_token,
+            settings=runtime_settings,
+        )
+        if task is None:
+            return None
+        return await self.publish_inquiry(
+            task_id=task["id"],
+            actor_user_id=actor_user_id,
+            payload=payload,
+            erp_token=erp_token,
+            settings=runtime_settings,
+        )
+
     async def _resolve_buyer_user(self, payload: dict[str, Any], settings: Settings) -> User:
         return await buyer_task_identity.resolve_buyer_user(
             auth_session_factory=self._auth_session_factory,
@@ -172,3 +200,144 @@ class BuyerProcurementTaskWorkflow:
             agent_tasks=self._agent_tasks,
             task=task,
         )
+
+    async def _ensure_request_id_task(
+        self,
+        *,
+        request_id: str | int,
+        actor_user_id: str | UUID,
+        erp_token: str | None,
+        settings: Settings,
+    ) -> dict[str, Any] | None:
+        resident_owner = await self._session_state.ensure_role_resident_identity("purchase_user")
+        resident = await self._session_state.ensure_buyer_resident_session(user_id=resident_owner.id)
+        request_id_text = str(request_id).strip()
+        if not request_id_text:
+            return None
+        split_detail = await self._load_split_request_detail(request_id_text, erp_token, settings)
+        if not split_detail:
+            return None
+        request_no = _first_text(
+            split_detail.get("requestNo"),
+            split_detail.get("request_no"),
+            split_detail.get("orderNo"),
+            split_detail.get("order_no"),
+        )
+        request_key = f"purchase-approved:{request_no or request_id_text}"
+        existing_task = buyer_resident_tasks.find_task_by_request_key(resident.state, request_key)
+        if existing_task is None:
+            existing_task = buyer_resident_tasks.find_task_history_by_request_key(
+                resident.state,
+                request_key,
+            )
+        if existing_task is None:
+            existing_task = _find_task_by_request_identity(resident.state, request_id_text)
+        if existing_task is not None:
+            return existing_task
+        create_payload = {
+            **split_detail,
+            "requestKey": request_key,
+            "requestId": request_id_text,
+            "requestNo": request_no,
+            "orderNo": request_no,
+            "orderType": "quote",
+            "priceStatus": "pending_split",
+            "buyerAuthUserId": str(actor_user_id) if str(actor_user_id).strip() else None,
+            "splitDetail": split_detail,
+        }
+        projection = await self.create_from_external_payload(create_payload, settings=settings)
+        return projection.get("task")
+
+    async def _load_split_request_detail(
+        self,
+        request_id: str,
+        erp_token: str | None,
+        settings: Settings,
+    ) -> dict[str, Any] | None:
+        token = str(erp_token or "").strip()
+        base_url = str(settings.procurement_base_url or "").strip()
+        if not token or not base_url:
+            return None
+        try:
+            request_int = int(str(request_id))
+        except (TypeError, ValueError):
+            return None
+        client = self._erp_client_factory(base_url, token, ERP_SPLIT_TIMEOUT_SECONDS)
+        try:
+            response = await asyncio.to_thread(client.get_split_detail, request_int)
+        except Exception:
+            return None
+        return _erp_data_object(response)
+
+
+def _find_task_by_request_identity(state: dict[str, Any], request_id: str) -> dict[str, Any] | None:
+    tasks = state.get("buyer_procurement_tasks")
+    if not isinstance(tasks, list):
+        return None
+    normalized = request_id.strip().lower()
+    if not normalized:
+        return None
+    for item in tasks:
+        if isinstance(item, dict) and _task_matches_request_identity(item, normalized):
+            return dict(item)
+    history = state.get("buyer_procurement_task_history")
+    if isinstance(history, list):
+        for item in history:
+            if isinstance(item, dict) and _task_matches_request_identity(item, normalized):
+                return dict(item)
+    return None
+
+
+def _task_matches_request_identity(task: dict[str, Any], request_id: str) -> bool:
+    candidates = [
+        task.get("requestKey"),
+        task.get("requestNo"),
+        task.get("orderNo"),
+        task.get("externalRequestId"),
+        task.get("externalOrderId"),
+    ]
+    erp_payload = task.get("erpPayload")
+    if isinstance(erp_payload, dict):
+        candidates.extend(
+            [
+                erp_payload.get("requestKey"),
+                erp_payload.get("requestNo"),
+                erp_payload.get("orderNo"),
+                erp_payload.get("requestId"),
+            ]
+        )
+    payload = task.get("payload")
+    if isinstance(payload, dict):
+        nested_erp_payload = payload.get("erpPayload")
+        if isinstance(nested_erp_payload, dict):
+            candidates.extend(
+                [
+                    nested_erp_payload.get("requestKey"),
+                    nested_erp_payload.get("requestNo"),
+                    nested_erp_payload.get("orderNo"),
+                    nested_erp_payload.get("requestId"),
+                ]
+            )
+    for candidate in candidates:
+        if candidate in (None, ""):
+            continue
+        if str(candidate).strip().lower() == request_id:
+            return True
+    return False
+
+
+def _first_text(*values: Any) -> str | None:
+    for value in values:
+        if value in (None, ""):
+            continue
+        text = str(value).strip()
+        if text:
+            return text
+    return None
+
+
+def _erp_data_object(payload: dict[str, Any]) -> dict[str, Any]:
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if isinstance(data, dict):
+        return dict(data)
+    return dict(payload) if isinstance(payload, dict) else {}

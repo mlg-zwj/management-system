@@ -37,7 +37,8 @@ export function PurchaseWorkbenchOrderSupplierStatus({
   if (view.kind === "empty") {
     return (
       <div className="purchase-workbench-detail-empty">
-        当前订单还没有同步到供应商询价任务。
+        <strong>{view.title}</strong>
+        <span>{view.message}</span>
       </div>
     );
   }

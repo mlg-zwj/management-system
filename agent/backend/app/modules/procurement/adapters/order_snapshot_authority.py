@@ -76,6 +76,7 @@ async def fetch_erp_purchase_order_payloads(
         for purchase_order in purchase_orders:
             if not erp_purchase_order_is_active(purchase_order):
                 continue
+            purchase_order = await enrich_erp_purchase_order_header(client, purchase_order)
             details = await fetch_erp_purchase_order_details(client, purchase_order)
             result.append(erp_purchase_order_payload(design_order, purchase_order, details))
     return result
@@ -163,6 +164,34 @@ async def fetch_erp_purchase_order_details(
         return []
     response = await _erp_call(client.list_order_details, order_id)
     return erp_rows(response)
+
+
+async def enrich_erp_purchase_order_header(
+    client: ProcurementApiClient,
+    purchase_order: dict[str, Any],
+) -> dict[str, Any]:
+    if erp_purchase_order_has_supplier(purchase_order) or not hasattr(client, "get_order"):
+        return purchase_order
+    order_id = _int_or_none(
+        _field(purchase_order, "id", "orderId", "order_id", "purchaseOrderId", "purchase_order_id")
+    )
+    if order_id is None:
+        return purchase_order
+    try:
+        detail = await fetch_erp_purchase_order_header(client, order_id)
+    except ErpAuthorityLookupFailed:
+        return purchase_order
+    if not detail:
+        return purchase_order
+    return {**purchase_order, **detail}
+
+
+async def fetch_erp_purchase_order_header(
+    client: ProcurementApiClient,
+    order_id: int,
+) -> dict[str, Any]:
+    response = await _erp_call(client.get_order, order_id)
+    return erp_data_object(response)
 
 
 async def attach_authority_snapshot(
@@ -440,7 +469,77 @@ def split_groups_from_split_detail(
     details: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     groups = _list_dicts(split_detail.get("groups") or split_detail.get("splitGroups") or split_detail.get("split_groups"))
-    return normalize_split_groups_categories(groups, details=details) if groups else []
+    normalized = normalize_split_groups_categories(groups, details=details) if groups else []
+    return [split_group_with_details(group, details) for group in normalized]
+
+
+def split_group_with_details(
+    group: dict[str, Any],
+    details: list[dict[str, Any]],
+) -> dict[str, Any]:
+    group_details = _list_dicts(group.get("details"))
+    if group_details:
+        return group
+    matched_details = split_group_matching_details(group, details)
+    if not matched_details and len(details) > 0:
+        matched_details = details if not split_group_has_detail_selector(group) else []
+    if not matched_details:
+        return group
+    return {
+        **group,
+        "details": matched_details,
+        "detailCount": _int_or_none(_field(group, "detailCount", "detail_count"))
+        or len(matched_details),
+    }
+
+
+def split_group_matching_details(
+    group: dict[str, Any],
+    details: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    indexes = split_group_detail_indexes(group, len(details))
+    if not indexes:
+        detail_index_by_id = {
+            key: index
+            for index, detail in enumerate(details)
+            for key in request_detail_identity_keys(detail)
+        }
+        for detail_id in split_group_detail_ids(group):
+            index = detail_index_by_id.get(_identity_key(detail_id) or "")
+            if index is not None and index not in indexes:
+                indexes.append(index)
+    return [details[index] for index in indexes if 0 <= index < len(details)]
+
+
+def split_group_detail_indexes(group: dict[str, Any], detail_count: int) -> list[int]:
+    indexes: list[int] = []
+    value = group.get("detailIndexes") or group.get("detail_indexes")
+    if not isinstance(value, list):
+        return indexes
+    for item in value:
+        index = _int_or_none(item)
+        if index is not None and 0 <= index < detail_count and index not in indexes:
+            indexes.append(index)
+    return indexes
+
+
+def split_group_detail_ids(group: dict[str, Any]) -> list[Any]:
+    for key in ("detailIds", "requestDetailIds", "detail_ids", "request_detail_ids"):
+        value = group.get(key)
+        if isinstance(value, list) and value:
+            return value
+    return []
+
+
+def split_group_has_detail_selector(group: dict[str, Any]) -> bool:
+    return bool(split_group_detail_indexes(group, 1_000_000) or split_group_detail_ids(group))
+
+
+def request_detail_identity_keys(detail: dict[str, Any]) -> set[str]:
+    values = [
+        _field(detail, "requestDetailId", "request_detail_id", "detailId", "detail_id", "id"),
+    ]
+    return {key for value in values for key in [_identity_key(value)] if key}
 
 
 def normalize_decision_details(
@@ -643,6 +742,72 @@ def erp_purchase_order_assignments(
     if not supplier_name and not supplier_code:
         return []
     partner_id = _int_or_none(_field(purchase_order, "partnerId", "partner_id", "supplierId", "supplier_id"))
+    dispatch_id = _int_or_none(
+        _field(
+            purchase_order,
+            "dispatchId",
+            "dispatch_id",
+            "erpDispatchId",
+            "erp_dispatch_id",
+            "supplierDispatchId",
+            "supplier_dispatch_id",
+            "acceptDispatchId",
+            "accept_dispatch_id",
+        )
+    )
+    deadline_at = _str_or_none(
+        _field(
+            purchase_order,
+            "deadlineAt",
+            "deadline_at",
+            "acceptDeadlineAt",
+            "accept_deadline_at",
+            "acceptanceDeadlineAt",
+            "acceptance_deadline_at",
+            "replyDeadlineAt",
+            "reply_deadline_at",
+            "replyDeadline",
+            "reply_deadline",
+        )
+    )
+    submitted_at = _str_or_none(
+        _field(
+            purchase_order,
+            "submittedAt",
+            "submitted_at",
+            "dispatchAt",
+            "dispatch_at",
+            "sentAt",
+            "sent_at",
+        )
+    )
+    closed_at = _str_or_none(
+        _field(
+            purchase_order,
+            "closedAt",
+            "closed_at",
+            "acceptedAt",
+            "accepted_at",
+            "supplierAcceptedAt",
+            "supplier_accepted_at",
+            "confirmTime",
+            "confirm_time",
+        )
+    )
+    payload = {
+        "partnerId": partner_id,
+        "supplierName": supplier_name,
+        "supplierCode": supplier_code,
+    }
+    if dispatch_id is not None:
+        payload["dispatchId"] = dispatch_id
+        payload["erpDispatchId"] = dispatch_id
+    if deadline_at:
+        payload["deadlineAt"] = deadline_at
+    if submitted_at:
+        payload["submittedAt"] = submitted_at
+    if closed_at:
+        payload["closedAt"] = closed_at
     return [
         {
             "id": f"erp:{order_key}:supplier:{partner_id or supplier_code or supplier_name}",
@@ -653,13 +818,28 @@ def erp_purchase_order_assignments(
             "priorityIndex": 1,
             "status": status,
             "partnerId": partner_id,
-            "payload": {
-                "partnerId": partner_id,
-                "supplierName": supplier_name,
-                "supplierCode": supplier_code,
-            },
+            "deadlineAt": deadline_at,
+            "submittedAt": submitted_at,
+            "closedAt": closed_at,
+            "payload": payload,
         }
     ]
+
+
+def erp_purchase_order_has_supplier(purchase_order: dict[str, Any]) -> bool:
+    return bool(
+        _field(
+            purchase_order,
+            "partnerName",
+            "partner_name",
+            "supplierName",
+            "supplier_name",
+            "partnerCode",
+            "partner_code",
+            "supplierCode",
+            "supplier_code",
+        )
+    )
 
 
 def erp_purchase_order_status(purchase_order: dict[str, Any]) -> str:

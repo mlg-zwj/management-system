@@ -163,26 +163,15 @@
               <el-table-column prop="totalScore" label="总分" width="100">
                 <template #default="{ row }">{{ formatScore(row.totalScore) }}</template>
               </el-table-column>
-              <el-table-column label="操作" width="230" fixed="right">
+              <el-table-column label="报价状态" width="180" fixed="right">
                 <template #default="{ row }">
-                  <div class="candidate-actions">
-                    <el-button link type="primary" @click="openCandidateConversation(row)">{{ hasCandidatePrice(row) ? "聊天" : "询价" }}</el-button>
-                    <el-button
-                      v-if="isHardwarePricingGroup(detail)"
-                      link
-                      type="warning"
-                      @click="openCandidateInquiryTest(row)"
-                    >
-                      询价测试
-                    </el-button>
-                    <el-button
-                      v-if="isHardwarePricingGroup(detail) || isSteelPricingGroup(detail)"
-                      link
-                      type="success"
-                      @click="openCandidateTestConversation(row, 'direct_order')"
-                    >
-                      下单测试
-                    </el-button>
+                  <div class="candidate-quote-status">
+                    <el-tag :type="candidateQuoteStatusTagType(row.quoteStatus)" size="small">
+                      {{ row.quoteStatusLabel || "未询价" }}
+                    </el-tag>
+                    <span v-if="row.priceSourceLabel" class="candidate-quote-status__source">
+                      {{ row.priceSourceLabel }}
+                    </span>
                   </div>
                 </template>
               </el-table-column>
@@ -220,6 +209,15 @@
           </section>
 
           <section class="drawer-actions">
+            <el-button
+              v-if="canSendGroupInquiry(detail)"
+              type="warning"
+              plain
+              :loading="inquirySending"
+              @click="sendGroupInquiry"
+            >
+              发起询价
+            </el-button>
             <el-button
               v-if="canSubmitHardwareQuote(detail)"
               type="warning"
@@ -298,16 +296,6 @@
       </template>
     </el-dialog>
     <PurchaseDrawingPreviewDialog v-model="drawingPreviewOpen" :drawing="drawingPreviewRow || {}" />
-    <ProcurementConversationDialog
-      v-model="conversationOpen"
-      mode="purchase"
-      title="采购供应商会话"
-      :hide-session-list="true"
-      :resolve-payload="conversationResolvePayload"
-      :context-form="conversationContextForm"
-      :list-params="conversationListParams"
-      @supplier-order-confirmed="handleConversationOrderConfirmed"
-    />
   </div>
 </template>
 
@@ -323,11 +311,10 @@ import {
   confirmPurchaseDecision,
   getPurchaseDecisionDetail,
   listPurchaseDecisionGroups,
-  sendPurchaseDecisionInquiry,
+  sendPurchaseDecisionGroupInquiry,
   submitHardwareQuoteApproval,
 } from "@/api/purchase/decision";
 import { listProcureSupplier } from "@/api/master/procureSupplier";
-import ProcurementConversationDialog from "@/components/ProcurementConversationDialog.vue";
 import PurchaseDrawingPreviewDialog from "../components/PurchaseDrawingPreviewDialog.vue";
 
 const route = useRoute();
@@ -338,6 +325,7 @@ const drawerOpen = ref(false);
 const drawerLoading = ref(false);
 const confirming = ref(false);
 const creatingOrder = ref(false);
+const inquirySending = ref(false);
 const quoteDialogOpen = ref(false);
 const quoteSubmitting = ref(false);
 const rows = ref([]);
@@ -349,10 +337,6 @@ const detail = ref(null);
 const form = ref(createEmptyForm());
 const supplierOptions = ref([]);
 const quoteForm = ref(createEmptyQuoteForm());
-const conversationOpen = ref(false);
-const conversationResolvePayload = ref(null);
-const conversationContextForm = ref(null);
-const conversationListParams = ref({});
 const drawingPreviewOpen = ref(false);
 const drawingPreviewRow = ref(null);
 
@@ -462,6 +446,12 @@ function normalizeDetail(source = {}) {
       totalScore: item.totalScore ?? item.total_score,
       status: item.status ?? "",
       matchReason: item.matchReason ?? item.match_reason ?? "",
+      quoteStatus: item.quoteStatus ?? item.quote_status ?? "not_inquired",
+      quoteStatusLabel: item.quoteStatusLabel ?? item.quote_status_label ?? "未询价",
+      priceSource: item.priceSource ?? item.price_source ?? "",
+      priceSourceLabel: item.priceSourceLabel ?? item.price_source_label ?? "",
+      quotedAt: item.quotedAt ?? item.quoted_at ?? "",
+      quotedSupplierCount: Number(item.quotedSupplierCount ?? item.quoted_supplier_count ?? 0),
     })),
     details: (source.details || []).map(item => ({
       requestDetailId: Number(item.requestDetailId ?? item.request_detail_id ?? 0),
@@ -531,7 +521,7 @@ function hasAvailableHardwarePrice(row = {}) {
   const details = row.details || [];
   return (
     (details.length > 0 && details.every(item => hasDetailPrice(item))) ||
-    (row.candidates || []).some(item => hasCandidatePrice(item))
+    (row.candidates || []).some(item => item.quoteStatus === "quoted" && item.priceSource === "master_price")
   );
 }
 
@@ -607,6 +597,14 @@ function drawingStatusTagType(status) {
   if (status === "has_drawing") return "success";
   if (status === "no_drawing") return "info";
   return "warning";
+}
+
+function candidateQuoteStatusTagType(status) {
+  if (status === "quoted") return "success";
+  if (status === "inquired") return "warning";
+  if (status === "closed_no_quote") return "info";
+  if (status === "late_quote") return "danger";
+  return "";
 }
 
 function openDrawingPreview(row = {}) {
@@ -766,28 +764,12 @@ async function loadPage() {
   }
 }
 
-async function handleConversationOrderConfirmed() {
-  const currentGroupId = detail.value?.groupId;
-  await loadRows();
-  if (!currentGroupId) {
-    return;
-  }
-  const refreshedRow = rows.value.find(item => Number(item.groupId) === Number(currentGroupId));
-  await openDecisionDrawer(refreshedRow || normalizeRow({ ...activeRow.value, groupId: currentGroupId }));
-  if (detail.value?.orderNo) {
-    ElMessage.success(`采购订单 ${detail.value.orderNo} 已生成`);
-  }
-}
-
 function resetDrawer() {
   activeRow.value = null;
   detail.value = null;
   form.value = createEmptyForm();
   quoteForm.value = createEmptyQuoteForm();
   quoteDialogOpen.value = false;
-  conversationResolvePayload.value = null;
-  conversationContextForm.value = null;
-  conversationListParams.value = {};
 }
 
 async function openDecisionDrawer(row) {
@@ -900,104 +882,6 @@ async function submitHardwareQuote() {
   }
 }
 
-function openCandidateConversation(candidate = {}) {
-  openCandidateConversationByType(candidate, hasCandidatePrice(candidate) ? "direct_order" : "inquiry");
-}
-
-function openCandidateTestConversation(candidate = {}, type = "inquiry") {
-  openCandidateConversationByType(candidate, type === "direct_order" ? "direct_order" : "inquiry");
-}
-
-async function openCandidateInquiryTest(candidate = {}) {
-  if (!detail.value?.groupId || !candidate.partnerId) {
-    ElMessage.warning("缺少采购分组或供应商信息");
-    return;
-  }
-  try {
-    const currentGroupId = detail.value.groupId;
-    const currentGroupNo = detail.value.groupNo;
-    const response = await sendPurchaseDecisionInquiry(currentGroupId, { supplierId: candidate.partnerId });
-    ElMessage.success(response?.msg || "询价已发送给供应商");
-    await loadRows();
-    if (detail.value?.groupId === currentGroupId) {
-      await openDecisionDrawer(normalizeRow({ ...activeRow.value, groupId: currentGroupId, groupNo: currentGroupNo }));
-    }
-  } catch (error) {
-    ElMessage.error(error?.message || "发送询价失败");
-  }
-}
-
-function openCandidateConversationByType(candidate = {}, type = "inquiry") {
-  if (!detail.value?.groupId || !candidate.partnerId) {
-    ElMessage.warning("缺少采购分组或供应商信息");
-    return;
-  }
-  conversationResolvePayload.value = null;
-  conversationContextForm.value = null;
-  conversationListParams.value = {};
-  const groupLocked = [PURCHASE_GROUP_STATUS.DECISION_CONFIRMED, PURCHASE_GROUP_STATUS.ORDERED].includes(detail.value.groupStatus);
-  const isSelectedSupplier = String(candidate.partnerId) === String(detail.value.supplierId || "");
-  if (detail.value.groupStatus === PURCHASE_GROUP_STATUS.ORDERED && isSelectedSupplier && detail.value.orderId) {
-    conversationResolvePayload.value = {
-      bizStage: "order",
-      orderId: detail.value.orderId,
-    };
-    conversationListParams.value = { orderId: detail.value.orderId };
-    conversationOpen.value = true;
-    return;
-  }
-  if (groupLocked && !isSelectedSupplier) {
-    conversationResolvePayload.value = null;
-    conversationListParams.value = {
-      groupId: detail.value.groupId,
-      supplierId: candidate.partnerId,
-    };
-    conversationOpen.value = true;
-    return;
-  }
-  const bizStage = type === "direct_order" ? "direct_order" : "decision";
-  conversationResolvePayload.value = {
-    bizStage,
-    groupId: detail.value.groupId,
-    supplierId: candidate.partnerId,
-  };
-  conversationContextForm.value = buildConversationContextForm(candidate, bizStage === "direct_order");
-  conversationListParams.value = { groupId: detail.value.groupId, supplierId: candidate.partnerId };
-  conversationOpen.value = true;
-}
-
-function buildConversationContextForm(candidate = {}, hasPrice = false) {
-  const currentDetail = detail.value || {};
-  const isSteelOrder = hasPrice && isSteelPricingGroup(currentDetail);
-  return {
-    type: hasPrice ? "direct_order" : "inquiry",
-    title: hasPrice ? "供应商接单确认通知" : "采购询价信息",
-    groupNo: currentDetail.groupNo || "",
-    orderNo: currentDetail.orderNo || "",
-    requestNo: currentDetail.requestNo || "",
-    bizType: currentDetail.bizType || "",
-    moldNo: currentDetail.moldNo || "",
-    totalAmount: hasPrice ? (form.value.finalConfirmedPrice ?? currentDetail.finalConfirmedPrice ?? currentDetail.totalAmount) : undefined,
-    supplierId: candidate.partnerId,
-    supplierName: candidate.partnerName || "",
-    deliveryDueAt: form.value.deliveryDate || currentDetail.deliveryDate || "",
-    remark: hasPrice ? "请确认是否接单，并反馈预计发货安排。" : "请按明细反馈单价、交期和报价有效期。",
-    items: (currentDetail.details || []).map((item, index) => ({
-      lineNo: String(index + 1),
-      materialNo: item.materialNo || "",
-      partName: item.materialName || item.partName || item.materialNo || `物料${index + 1}`,
-      spec: item.specification || item.materialMark || "",
-      quantity: item.groupQuantity || 1,
-      unit: "件",
-      unitPrice: hasPrice ? item.unitPrice : undefined,
-      weight: isSteelOrder ? item.splitWeight : undefined,
-      steelBaseAmount: isSteelOrder ? item.steelBaseAmount : undefined,
-      steelLongFeeAmount: isSteelOrder ? item.steelLongFeeAmount : undefined,
-      totalPrice: hasPrice ? item.totalPrice : undefined,
-    })),
-  };
-}
-
 function handleQuery() {
   loadPage();
 }
@@ -1029,6 +913,30 @@ async function submitDecision() {
     ElMessage.error(error?.message || "确认采购决策失败");
   } finally {
     confirming.value = false;
+  }
+}
+
+function canSendGroupInquiry(row = {}) {
+  if (!row?.groupId || isDecisionFinalized(row.groupStatus)) {
+    return false;
+  }
+  return (row.candidates || []).some(item => !["quoted", "late_quote"].includes(item.quoteStatus));
+}
+
+async function sendGroupInquiry() {
+  if (!detail.value?.groupId) {
+    return;
+  }
+  inquirySending.value = true;
+  try {
+    const response = await sendPurchaseDecisionGroupInquiry(detail.value.groupId, {});
+    ElMessage.success(response?.msg || "询价已发布给候选供应商");
+    await loadRows();
+    await openDecisionDrawer(normalizeRow({ ...activeRow.value, groupId: detail.value.groupId, groupNo: detail.value.groupNo }));
+  } catch (error) {
+    ElMessage.error(error?.message || "发起询价失败");
+  } finally {
+    inquirySending.value = false;
   }
 }
 
@@ -1125,15 +1033,16 @@ onMounted(async () => {
   min-height: 100%;
 }
 
-.candidate-actions {
+.candidate-quote-status {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px 8px;
+  gap: 6px;
 }
 
-.candidate-actions :deep(.el-button + .el-button) {
-  margin-left: 0;
+.candidate-quote-status__source {
+  font-size: 12px;
+  color: #6b7280;
 }
 
 .summary-grid {

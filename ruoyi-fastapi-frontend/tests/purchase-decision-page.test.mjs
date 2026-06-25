@@ -6,11 +6,6 @@ const pageSource = readFileSync(
   resolve("src/views/purchase/decision/index.vue"),
   "utf8",
 );
-const conversationDialogSource = readFileSync(
-  resolve("src/components/ProcurementConversationDialog.vue"),
-  "utf8",
-);
-
 assert.match(pageSource, /PURCHASE_GROUP_STATUS/, "purchase decision page should use shared group status constants");
 assert.match(pageSource, /decisionGroupTagType/, "purchase decision page should use shared decision tag helper");
 assert.match(pageSource, /isDecisionConfirmed/, "purchase decision page should use shared decision confirmation helper");
@@ -102,36 +97,22 @@ assert.match(pageSource, /canSubmitHardwareQuote/, "purchase decision page shoul
 assert.match(pageSource, /hasAvailableHardwarePrice/, "priced hardware groups should be allowed to confirm procurement decisions");
 assert.match(pageSource, /!hasAvailableHardwarePrice\(row\)/, "hardware quote approval should only block confirmation when no usable price exists");
 assert.doesNotMatch(pageSource, /openSelectedSupplierInquiry/, "purchase decision page should not show duplicated bottom inquiry action");
-assert.match(pageSource, /ProcurementConversationDialog/, "candidate supplier inquiry should still open the conversation dialog");
-assert.match(pageSource, /@supplier-order-confirmed="handleConversationOrderConfirmed"/, "purchase decision page should refresh after supplier confirms an AI order");
-assert.match(pageSource, /const currentGroupId = detail\.value\?\.groupId;/, "AI order confirmation refresh should remember the open decision group");
-assert.match(pageSource, /await loadRows\(\);[\s\S]*rows\.value\.find\(item => Number\(item\.groupId\) === Number\(currentGroupId\)\)/, "AI order confirmation refresh should reload rows and locate the updated group");
-assert.match(pageSource, /await openDecisionDrawer\(refreshedRow \|\| normalizeRow/, "AI order confirmation refresh should reload the current drawer detail");
-assert.match(pageSource, /if \(detail\.value\?\.orderNo\) \{[\s\S]*detail\.value\.orderNo[\s\S]*已生成/, "AI order confirmation refresh should show the generated order number");
-assert.match(pageSource, /hasCandidatePrice\(row\) \? "聊天" : "询价"/, "unpriced candidate action should be labeled as inquiry");
-assert.match(pageSource, /openCandidateConversation\(row\)/, "candidate supplier action should open the supplier conversation");
-assert.match(pageSource, /询价测试/, "hardware candidate action should show inquiry test entry");
-assert.match(pageSource, /下单测试/, "hardware and steel candidate action should show order test entry");
-assert.match(pageSource, /v-if="isHardwarePricingGroup\(detail\)"/, "inquiry test entry should only show for hardware groups");
-assert.match(pageSource, /v-if="isHardwarePricingGroup\(detail\) \|\| isSteelPricingGroup\(detail\)"/, "order test entry should show for hardware and steel groups");
-assert.match(pageSource, /openCandidateInquiryTest\(row\)/, "inquiry test entry should send the inquiry form to supplier inquiry");
-assert.match(pageSource, /sendPurchaseDecisionInquiry\(currentGroupId,\s*\{ supplierId: candidate\.partnerId \}\)/, "inquiry test should send the inquiry to the selected supplier through the backend");
+assert.match(pageSource, /label="报价状态"/, "candidate table should keep a quote status column");
+assert.match(pageSource, /candidateQuoteStatusTagType\(row\.quoteStatus\)/, "candidate quote status should use ERP-returned status");
+assert.match(pageSource, /row\.priceSourceLabel/, "candidate quote status should show the price source label");
+assert.match(pageSource, /sendPurchaseDecisionGroupInquiry/, "decision page should use the group-level inquiry API");
+assert.match(pageSource, /canSendGroupInquiry/, "decision page should expose a group-level inquiry action");
+assert.match(pageSource, /发起询价/, "decision drawer should show a group-level inquiry button");
+assert.doesNotMatch(pageSource, /ProcurementConversationDialog/, "candidate supplier status column should not open conversation buttons");
+assert.doesNotMatch(pageSource, /hasCandidatePrice\(row\) \? "聊天" : "询价"/, "candidate row should not show chat or inquiry button text");
+assert.doesNotMatch(pageSource, /openCandidateConversation\(row\)/, "candidate row should not open supplier conversation");
+assert.doesNotMatch(pageSource, /询价测试/, "candidate row should not show inquiry test entry");
+assert.doesNotMatch(pageSource, /下单测试/, "candidate row should not show order test entry");
+assert.doesNotMatch(pageSource, /openCandidateInquiryTest\(row\)/, "candidate row should not send single-row test inquiry");
+assert.doesNotMatch(pageSource, /sendPurchaseDecisionInquiry\(currentGroupId,\s*\{ supplierId: candidate\.partnerId \}\)/, "decision page should not call the old single-row test inquiry");
 assert.doesNotMatch(pageSource, /sessionStorage\.setItem/, "inquiry test should not store supplier inquiry drafts locally");
 assert.doesNotMatch(pageSource, /path:\s*"\/purchase\/supplierInquiry"/, "inquiry test should not navigate procurement into the supplier inquiry page");
 assert.doesNotMatch(pageSource, /buildSupplierInquiryDraft/, "inquiry test should not build a local supplier inquiry draft");
-assert.match(pageSource, /openCandidateTestConversation\(row, 'direct_order'\)/, "order test entry should force direct order conversation");
 assert.match(pageSource, /五金报价审批/, "purchase decision page should show hardware quote approval dialog");
 assert.match(pageSource, /无有效价需要先发起询价/, "decision confirmation without effective price should guide the buyer to inquiry first");
 assert.match(pageSource, /orderCreateBlockReason/, "purchase decision page should show ERP order-create block reasons");
-assert.match(conversationDialogSource, /launchFormOpen\.value = true;/, "purchase conversation dialog should keep form mode open for launch flows");
-assert.match(conversationDialogSource, /shouldReuseExistingLaunchConversation/, "purchase inquiry launch should check for an existing conversation before showing the inquiry form");
-assert.match(
-  conversationDialogSource,
-  /const existingSession = await loadSessions\(\);[\s\S]*if \(existingSession\) \{[\s\S]*return;[\s\S]*\}/,
-  "existing supplier inquiry conversations should open chat instead of forcing the inquiry form again",
-);
-assert.match(
-  conversationDialogSource,
-  /String\(props\.resolvePayload\?\.bizStage \|\| ""\) === "decision"/,
-  "only decision inquiry launches should reuse existing conversations before the form",
-);

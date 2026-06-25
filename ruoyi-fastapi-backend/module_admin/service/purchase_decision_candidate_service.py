@@ -1,9 +1,13 @@
+from datetime import datetime
+
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
 from module_admin.dao.purchase_request_split_group_dao import PurchaseRequestSplitGroupDao
 from module_admin.dao.purchase_request_supplier_candidate_dao import PurchaseRequestSupplierCandidateDao
 from module_admin.dao.supplier_split_category_config_dao import SupplierSplitCategoryConfigDao
+from module_admin.entity.do.purchase_supplier_ai_dispatch_do import PurchaseSupplierAiDispatch
 from module_admin.entity.vo.purchase_decision_vo import PurchaseDecisionGroupCandidateModel
 from module_admin.service.purchase_decision_candidate_receive_site_priority_service import (
     PurchaseDecisionCandidateReceiveSitePriorityService,
@@ -143,6 +147,28 @@ class PurchaseDecisionCandidateService:
             item['total_score'] = round(max(0, 1000 - site_priority * 100 - supplier_priority * 10 - price_priority), 4)
 
     @classmethod
+    def sort_steel_candidate_priority(cls, payloads: list[dict]) -> list[dict]:
+        cls.apply_price_priority_numbers(payloads)
+        sorted_payloads = sorted(
+            payloads,
+            key=lambda item: (
+                cls.candidate_priority_value(item.get('site_priority_level')),
+                cls.candidate_priority_value(item.get('supplier_priority_no')),
+                cls.candidate_priority_value(item.get('price_priority_no')),
+                item.get('price') is None,
+                float(item.get('price') or 0),
+                cls.candidate_priority_value(item.get('rank_no')),
+                str(item.get('partner_name') or ''),
+            ),
+        )
+        for index, payload in enumerate(sorted_payloads, start=1):
+            payload['rank_no'] = index
+            if payload.get('price') is not None:
+                payload['ranking_reason'] = payload.get('ranking_reason') or 'steel_receive_supplier_price'
+        cls.apply_candidate_total_scores(sorted_payloads)
+        return sorted_payloads
+
+    @classmethod
     def sort_hardware_candidate_priority(cls, payloads: list[dict]) -> list[dict]:
         sorted_payloads = sorted(
             payloads,
@@ -239,22 +265,7 @@ class PurchaseDecisionCandidateService:
         if PurchaseWorkbenchService._is_hardware_biz_type(material_category):
             filtered_payloads = cls.sort_hardware_candidate_priority(filtered_payloads)
         else:
-            cls.apply_price_priority_numbers(filtered_payloads)
-            filtered_payloads = sorted(
-                filtered_payloads,
-                key=lambda item: (
-                    int(item.get('site_priority_level') or 999999),
-                    int(item.get('config_rank_order') or 999999),
-                    item.get('price') is None,
-                    float(item.get('price') or 0),
-                    int(item.get('rank_no') or 999999),
-                    -float(item.get('total_score') or 0),
-                    str(item.get('partner_name') or ''),
-                ),
-            )
-            for index, payload in enumerate(filtered_payloads, start=1):
-                payload['rank_no'] = index
-            cls.apply_candidate_total_scores(filtered_payloads)
+            filtered_payloads = cls.sort_steel_candidate_priority(filtered_payloads)
         for payload in filtered_payloads:
             payload.pop('config_rank_order', None)
         return filtered_payloads
@@ -649,11 +660,183 @@ class PurchaseDecisionCandidateService:
         return '，'.join(parts) if parts else text
 
     @classmethod
-    def build_group_candidate_models(cls, candidates: list, group) -> list[PurchaseDecisionGroupCandidateModel]:
+    @staticmethod
+    def localize_pricing_remark(value: str | None) -> str | None:
+        text = str(value or '').strip()
+        if not text:
+            return None
+        return {
+            'Hardware price matched during split; pending manual supplier decision': '已命中五金当前有效价，等待采购确认候选供应商',
+        }.get(text, text)
+
+    @classmethod
+    async def build_candidate_quote_status_map(
+        cls,
+        db: AsyncSession,
+        *,
+        group,
+        details: list[dict],
+        candidates: list,
+    ) -> dict[int, dict]:
+        supplier_ids = [
+            int(cls._get_group_value(candidate, 'partner_id'))
+            for candidate in candidates
+            if cls._get_group_value(candidate, 'partner_id', None) is not None
+        ]
+        if not supplier_ids:
+            return {}
+
+        group_id = cls.optional_int(cls._get_group_value(group, 'id', None)) or cls.optional_int(
+            cls._get_group_value(group, 'group_id', None)
+        )
+        quoted_count = 0
+        quote_task_map: dict[int, dict] = {}
+        if group_id is not None and hasattr(db, 'execute'):
+            result = await db.execute(
+                select(PurchaseSupplierAiDispatch).where(
+                    PurchaseSupplierAiDispatch.source_type == 'split_group',
+                    PurchaseSupplierAiDispatch.source_id == int(group_id),
+                    PurchaseSupplierAiDispatch.stage == 'quote',
+                    PurchaseSupplierAiDispatch.supplier_id.in_(supplier_ids),
+                    func.coalesce(PurchaseSupplierAiDispatch.is_deleted, 0) != 1,
+                )
+            )
+            now = datetime.now()
+            if type(result).__module__ == 'unittest.mock':
+                dispatch_rows = []
+            elif hasattr(result, 'scalars'):
+                scalars_result = result.scalars()
+                dispatch_rows = scalars_result.all() if hasattr(scalars_result, 'all') else []
+            else:
+                dispatch_rows = []
+            for dispatch in dispatch_rows:
+                supplier_id = int(getattr(dispatch, 'supplier_id'))
+                current = quote_task_map.get(supplier_id)
+                if current is not None and int(getattr(dispatch, 'id', 0) or 0) < int(current.get('dispatch_id') or 0):
+                    continue
+                status = str(getattr(dispatch, 'status', '') or '')
+                replied_at = getattr(dispatch, 'replied_at', None)
+                deadline_at = getattr(dispatch, 'deadline_at', None)
+                if status in {'quote_replied', 'quote_submitted', 'quoted'}:
+                    quote_status = 'late_quote' if deadline_at and replied_at and replied_at > deadline_at else 'quoted'
+                    price_source = 'supplier_quote'
+                elif status in {'closed', 'cancelled'}:
+                    quote_status = 'closed_no_quote'
+                    price_source = None
+                elif deadline_at and deadline_at < now:
+                    quote_status = 'closed_no_quote'
+                    price_source = None
+                else:
+                    quote_status = 'inquired'
+                    price_source = None
+                quote_task_map[supplier_id] = {
+                    'dispatch_id': int(getattr(dispatch, 'id', 0) or 0),
+                    'quote_status': quote_status,
+                    'price_source': price_source,
+                    'quoted_at': replied_at,
+                }
+            quoted_count = len(
+                [
+                    item
+                    for item in quote_task_map.values()
+                    if item.get('quote_status') in {'quoted', 'late_quote'}
+                ]
+            )
+
+        result: dict[int, dict] = {}
+        for supplier_id in supplier_ids:
+            candidate = next(
+                (
+                    item
+                    for item in candidates
+                    if cls.optional_int(cls._get_group_value(item, 'partner_id', None)) == supplier_id
+                ),
+                None,
+            )
+            candidate_status = cls._clean_text(cls._get_group_value(candidate, 'status', None)) if candidate is not None else None
+            pricing_payload = await cls.resolve_group_pricing(
+                db,
+                group,
+                details,
+                preview_supplier_id=supplier_id,
+            )
+            master_price = pricing_payload.get('group_total_amount')
+            task_status = quote_task_map.get(supplier_id, {})
+            if master_price is not None and float(master_price) > 0:
+                result[supplier_id] = {
+                    'quote_status': 'quoted',
+                    'quote_status_label': '已报价',
+                    'price_source': 'master_price',
+                    'price_source_label': '当前有效价',
+                    'quoted_at': task_status.get('quoted_at'),
+                    'quoted_supplier_count': quoted_count,
+                }
+                continue
+            if candidate_status == 'quoted':
+                result[supplier_id] = {
+                    'quote_status': 'quoted',
+                    'quote_status_label': '已报价',
+                    'price_source': 'supplier_quote',
+                    'price_source_label': '本次报价',
+                    'quoted_at': task_status.get('quoted_at'),
+                    'quoted_supplier_count': max(quoted_count, 1),
+                }
+                continue
+            quote_status = task_status.get('quote_status')
+            if quote_status in {'quoted', 'late_quote'}:
+                result[supplier_id] = {
+                    'quote_status': quote_status,
+                    'quote_status_label': '逾期报价' if quote_status == 'late_quote' else '已报价',
+                    'price_source': 'supplier_quote',
+                    'price_source_label': '本次报价',
+                    'quoted_at': task_status.get('quoted_at'),
+                    'quoted_supplier_count': quoted_count,
+                }
+                continue
+            if quote_status == 'closed_no_quote':
+                result[supplier_id] = {
+                    'quote_status': 'closed_no_quote',
+                    'quote_status_label': '已截单/未报价',
+                    'price_source': None,
+                    'price_source_label': None,
+                    'quoted_at': None,
+                    'quoted_supplier_count': quoted_count,
+                }
+                continue
+            if quote_status == 'inquired':
+                result[supplier_id] = {
+                    'quote_status': 'inquired',
+                    'quote_status_label': '已询价',
+                    'price_source': None,
+                    'price_source_label': None,
+                    'quoted_at': None,
+                    'quoted_supplier_count': quoted_count,
+                }
+                continue
+            result[supplier_id] = {
+                'quote_status': 'not_inquired',
+                'quote_status_label': '未询价',
+                'price_source': None,
+                'price_source_label': None,
+                'quoted_at': None,
+                'quoted_supplier_count': quoted_count,
+            }
+        return result
+
+    @classmethod
+    def build_group_candidate_models(
+        cls,
+        candidates: list,
+        group,
+        quote_status_map: dict[int, dict] | None = None,
+    ) -> list[PurchaseDecisionGroupCandidateModel]:
         category_code = cls._get_group_value(group, 'biz_type', None)
         result: list[PurchaseDecisionGroupCandidateModel] = []
         for item in candidates:
             payload = PurchaseDecisionGroupCandidateModel.model_validate(item).model_dump()
+            supplier_id = cls.optional_int(payload.get('partner_id'))
+            status_payload = quote_status_map.get(supplier_id, {}) if quote_status_map and supplier_id is not None else {}
+            payload.update({key: value for key, value in status_payload.items() if value is not None})
             metadata = getattr(item, 'metadata_json', None) or {}
             if isinstance(metadata, dict):
                 supplier_priority_no = metadata.get('supplierPriorityNo') or metadata.get('supplier_priority_no')

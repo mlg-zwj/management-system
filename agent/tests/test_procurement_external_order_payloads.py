@@ -140,6 +140,40 @@ def test_external_award_assignment_payload_adds_award_identity() -> None:
     assert payload["awardPayload"] is award_payload
 
 
+def test_external_quote_assignment_payload_preserves_erp_dispatch_identity() -> None:
+    order = SimpleNamespace(
+        id=uuid4(),
+        request_key="erp-purchase-inquiry:PG20260625009:quote",
+        external_order_id="506",
+        order_no="PG20260625009",
+        request_no="PR20260625094045",
+        order_type="quote",
+        price_status="unpriced",
+    )
+    supplier = SimpleNamespace(
+        id=uuid4(),
+        external_supplier_id=920217,
+        supplier_code="ERP-PARTNER-920217",
+        supplier_name="青岛邓澳模具制造有限公司",
+    )
+
+    payload = external_order_payloads.external_assignment_payload(
+        order=order,  # type: ignore[arg-type]
+        supplier=supplier,  # type: ignore[arg-type]
+        raw_supplier={"externalSupplierId": 920217, "dispatchId": 5761, "erpDispatchId": 5761},
+        details=[{"partName": "顶料销"}],
+        candidate_suppliers=[{"supplierCode": "ERP-PARTNER-920217"}],
+        requires_price=True,
+        deadline_at=None,
+        priority_index=1,
+        delivery_date="2026-06-26 09:47:00",
+    )
+
+    assert payload["requiresPrice"] is True
+    assert payload["dispatchId"] == 5761
+    assert payload["erpDispatchId"] == 5761
+
+
 def test_superseded_quote_order_payload_records_purchase_order_reference() -> None:
     purchase_order = SimpleNamespace(
         id=uuid4(),

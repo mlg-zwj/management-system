@@ -36,7 +36,9 @@ export function buildPurchaseWorkbenchSnapshot(input: {
   const hiddenInboundKeys = new Set<string>();
   const advancedLinkKeys = new Set<string>();
   for (const order of input.orders) {
-    purchaseOrderLinkKeys(order).forEach((key) => advancedLinkKeys.add(key));
+    if (purchaseOrderShouldHideBuyerTask(order)) {
+      purchaseOrderLinkKeys(order).forEach((key) => advancedLinkKeys.add(key));
+    }
   }
   for (const item of input.quoteItems) {
     const order = quoteOrderFrom(item.notification);
@@ -71,9 +73,6 @@ export function buildPurchaseWorkbenchSnapshot(input: {
     if (hasWorkbenchLinkMatch(buyerTaskLinkKeys(item.task), advancedLinkKeys)) {
       continue;
     }
-    if (input.authoritativeOrderList) {
-      continue;
-    }
     purchaseWorkbenchGroupsFromTask(item).forEach(addGroup);
   }
   for (const item of input.quoteItems) {
@@ -104,4 +103,14 @@ export function buildPurchaseWorkbenchSnapshot(input: {
       .filter((designOrder) => designOrder.orders.some((order) => order.groups.length > 0)).length,
     groupCount: groupsByKey.size,
   };
+}
+
+function purchaseOrderShouldHideBuyerTask(order: ProcurementPurchaseOrder) {
+  const businessStage = String(order.businessStage ?? "").trim().toLowerCase();
+  const status = String(order.status ?? "").trim().toLowerCase();
+  const priceStatus = String(order.priceStatus ?? "").trim().toLowerCase();
+  if (businessStage === "split" || status === "pending_split" || priceStatus === "pending_split") {
+    return false;
+  }
+  return true;
 }

@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import os
 import re
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 
 import httpx
@@ -52,9 +53,10 @@ class ProcurementAiAdapter:
             if admin:
                 headers['x-admin-token'] = token
         url = f'{base_url}{path}'
+        json_payload = cls._json_safe_payload(json) if json is not None else None
         try:
             async with httpx.AsyncClient(timeout=30.0, trust_env=False) as client:
-                response = await client.request(method, url, params=params, json=json, headers=headers or None)
+                response = await client.request(method, url, params=params, json=json_payload, headers=headers or None)
         except httpx.RequestError as exc:
             raise ServiceException(message=f'采购 AI 服务不可用：{exc}') from exc
         if response.status_code >= 400:
@@ -214,6 +216,7 @@ class ProcurementAiAdapter:
         order_no: str | None = None,
         price_status: str | None = None,
         extra_payload: dict[str, Any] | None = None,
+        supplier_payloads: dict[int, dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         payload = {
             'requestKey': request_key or cls._decision_group_request_key(detail, order_type),
@@ -224,7 +227,11 @@ class ProcurementAiAdapter:
             'requestNo': cls._text(cls._attr(detail, 'request_no')),
             'priceStatus': price_status or cls._decision_group_price_status(detail),
             'details': cls._decision_group_details(detail),
-            'suppliers': cls._decision_group_suppliers(detail, order_type=order_type),
+            'suppliers': cls._decision_group_suppliers(
+                detail,
+                order_type=order_type,
+                supplier_payloads=supplier_payloads,
+            ),
             'payload': {
                 'source': 'erp_decision_group',
                 'groupId': cls._attr(detail, 'group_id'),
@@ -684,9 +691,16 @@ class ProcurementAiAdapter:
         return normalized
 
     @classmethod
-    def _decision_group_suppliers(cls, detail: Any, *, order_type: str) -> list[dict[str, Any]]:
+    def _decision_group_suppliers(
+        cls,
+        detail: Any,
+        *,
+        order_type: str,
+        supplier_payloads: dict[int, dict[str, Any]] | None = None,
+    ) -> list[dict[str, Any]]:
         candidates = cls._attr(detail, 'candidates') or []
         rows = [cls._model_dict(item) for item in candidates if item is not None]
+        supplier_payloads = supplier_payloads or {}
         if str(order_type).lower() in {'purchase', 'order', 'acceptance'}:
             selected_supplier_id = cls._attr(detail, 'supplier_id')
             selected_first = [
@@ -705,12 +719,14 @@ class ProcurementAiAdapter:
             partner_name = cls._value(item, 'partnerName', 'partner_name', 'supplierName', 'supplier_name')
             rank_no = cls._value(item, 'rankNo', 'rank_no', 'priorityIndex', 'priority_index')
             priority = cls._as_int(rank_no) or index
+            supplier_id = cls._as_int(partner_id)
+            supplier_extra = supplier_payloads.get(supplier_id or -1, {}) if supplier_payloads else {}
             suppliers.append(
                 cls._drop_empty(
                     {
-                        'externalSupplierId': cls._as_int(partner_id),
-                        'supplierId': cls._as_int(partner_id),
-                        'partnerId': cls._as_int(partner_id),
+                        'externalSupplierId': supplier_id,
+                        'supplierId': supplier_id,
+                        'partnerId': supplier_id,
                         'supplierCode': f'ERP-PARTNER-{partner_id}' if partner_id is not None else None,
                         'supplierName': partner_name or f'ERP供应商{index}',
                         'priorityIndex': index if str(order_type).lower() in {'purchase', 'order', 'acceptance'} else priority,
@@ -719,6 +735,7 @@ class ProcurementAiAdapter:
                         'matchScore': cls._value(item, 'matchScore', 'match_score'),
                         'totalScore': cls._value(item, 'totalScore', 'total_score'),
                         'rankingReason': cls._value(item, 'rankingReason', 'ranking_reason'),
+                        **supplier_extra,
                     }
                 )
             )
@@ -768,6 +785,22 @@ class ProcurementAiAdapter:
     @classmethod
     def _drop_empty(cls, payload: dict[str, Any]) -> dict[str, Any]:
         return {key: value for key, value in payload.items() if value not in (None, '')}
+
+    @classmethod
+    def _json_safe_payload(cls, value: Any) -> Any:
+        if isinstance(value, dict):
+            return {key: cls._json_safe_payload(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple, set)):
+            return [cls._json_safe_payload(item) for item in value]
+        if isinstance(value, Decimal):
+            return float(value)
+        if isinstance(value, (datetime, date)):
+            return value.isoformat()
+        if hasattr(value, 'model_dump'):
+            return cls._json_safe_payload(value.model_dump(mode='json', by_alias=True))
+        if hasattr(value, 'dict'):
+            return cls._json_safe_payload(value.dict())
+        return value
 
     @classmethod
     def _parse_datetime(cls, value: Any) -> datetime | None:

@@ -63,9 +63,16 @@ async def create_external_procurement_order(
                     purchase_order=existing,
                     now=now,
                 )
+            assignments = await deps.assignments_for_order(session, existing.id)
+            updated_assignment_identity = _sync_existing_assignment_erp_dispatches(
+                assignments,
+                normalized.suppliers,
+            )
+            if normalized.stage == "purchase" or updated_assignment_identity:
                 await session.commit()
                 await session.refresh(existing)
-            assignments = await deps.assignments_for_order(session, existing.id)
+                for assignment in assignments:
+                    await session.refresh(assignment)
             return ExternalProcurementOrderResult(
                 result={
                     "created": False,
@@ -176,6 +183,78 @@ async def create_external_procurement_order(
         result=result,
         supplier_task_payloads=list(result["assignments"]),
     )
+
+
+def _sync_existing_assignment_erp_dispatches(
+    assignments: list[ProcurementOrderSupplier],
+    raw_suppliers: list[dict[str, Any]],
+) -> bool:
+    updated = False
+    for assignment in assignments:
+        raw_supplier = _matching_raw_supplier(assignment, raw_suppliers)
+        if raw_supplier is None:
+            continue
+        dispatch_id = _int_or_none(
+            raw_supplier.get("dispatchId")
+            or raw_supplier.get("dispatch_id")
+            or raw_supplier.get("erpDispatchId")
+            or raw_supplier.get("erp_dispatch_id")
+        )
+        if dispatch_id is None:
+            continue
+        payload = dict(assignment.payload or {})
+        if payload.get("dispatchId") == dispatch_id and payload.get("erpDispatchId") == dispatch_id:
+            continue
+        assignment.payload = {
+            **payload,
+            "dispatchId": dispatch_id,
+            "erpDispatchId": dispatch_id,
+        }
+        updated = True
+    return updated
+
+
+def _matching_raw_supplier(
+    assignment: ProcurementOrderSupplier,
+    raw_suppliers: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    assignment_external_id = _int_or_none(_payload_supplier_value(assignment.payload, "externalSupplierId", "partnerId"))
+    assignment_code = str(assignment.supplier_code or "").strip()
+    for raw in raw_suppliers:
+        raw_external_id = _int_or_none(
+            raw.get("externalSupplierId")
+            or raw.get("external_supplier_id")
+            or raw.get("partnerId")
+            or raw.get("partner_id")
+            or raw.get("supplierId")
+            or raw.get("supplier_id")
+        )
+        if assignment_external_id is not None and raw_external_id == assignment_external_id:
+            return raw
+        raw_code = str(raw.get("supplierCode") or raw.get("supplier_code") or "").strip()
+        if assignment_code and raw_code and assignment_code == raw_code:
+            return raw
+    return None
+
+
+def _payload_supplier_value(payload: Any, *keys: str) -> Any:
+    source = payload if isinstance(payload, dict) else {}
+    supplier = source.get("supplier") if isinstance(source.get("supplier"), dict) else {}
+    for key in keys:
+        if key in source:
+            return source.get(key)
+        if key in supplier:
+            return supplier.get(key)
+    return None
+
+
+def _int_or_none(value: Any) -> int | None:
+    if value in (None, ""):
+        return None
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
 
 
 async def _close_related_decision_quote_orders(

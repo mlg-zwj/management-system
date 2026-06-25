@@ -190,6 +190,14 @@ class _FakeErpClient:
         return {
             "requestId": request_id,
             "requestNo": "PR-2",
+            "suppliers": [
+                {
+                    "externalSupplierId": 920207,
+                    "supplierCode": "ERP-920207",
+                    "supplierName": "青岛韩跃金属制品有限公司",
+                    "dispatchId": 701,
+                }
+            ],
             "pendingDetails": [
                 {
                     "requestDetailId": 11,
@@ -953,6 +961,58 @@ async def test_publish_inquiry_removes_task_from_active_workbench() -> None:
     assert agent_tasks.upserts[-1].source_biz_id == "purchase-approved:PR-2"
     assert agent_tasks.upserts[-1].status == "done"
     assert agent_tasks.upserts[-1].payload["status"] == "route_resolved"
+    assert [event.type for event in event_store.events] == [
+        "workflow.buyer.procurement_intake_received",
+        "workflow.buyer.procurement_task_updated",
+        "workflow.buyer.inquiry_publish_confirmed",
+    ]
+
+
+@pytest.mark.anyio
+async def test_publish_inquiry_for_request_id_creates_task_from_erp_split_detail() -> None:
+    session_state = _FakeSessionState()
+    event_store = _FakeEventStore()
+    procurement_orders = _FakeProcurementOrders()
+    agent_tasks = _FakeAgentTasks()
+    erp_client = _FakeErpClient()
+    service = _service(
+        session_state,
+        event_store,
+        procurement_orders=procurement_orders,
+        agent_tasks=agent_tasks,
+        erp_client=erp_client,
+    )
+    settings = Settings(ENV="dev", PROCUREMENT_BASE_URL="http://erp.test")
+
+    result = await service.publish_inquiry_for_request_id(
+        request_id=200,
+        actor_user_id=session_state.owner.id,
+        payload={
+            "groups": [
+                {
+                    "groupKey": "pc:steel_plate:steel_plate:M-1:company_warehouse",
+                    "receiveSiteId": 1,
+                    "receiveSiteName": "青岛",
+                    "receiveSiteType": "factory",
+                    "receiveAddressSnapshot": "青岛",
+                }
+            ]
+        },
+        erp_token="erp-token",
+        settings=settings,
+    )
+
+    assert result is not None
+    assert erp_client.split_detail_request_id == 200
+    assert erp_client.confirm_payload is not None
+    assert erp_client.confirm_payload["requestId"] == 200
+    assert procurement_orders.payloads[0]["requestNo"] == "PR-2"
+    assert procurement_orders.payloads[0]["suppliers"][0]["dispatchId"] == 701
+    assert result["assignments"][0]["payload"]["dispatchId"] == 701
+    assert session_state.snapshot.state["buyer_procurement_tasks"] == []
+    history = session_state.snapshot.state["buyer_procurement_task_history"]
+    assert history[0]["requestKey"] == "purchase-approved:PR-2"
+    assert history[0]["publishResult"]["identityMap"]["erpRequestId"] == 200
     assert [event.type for event in event_store.events] == [
         "workflow.buyer.procurement_intake_received",
         "workflow.buyer.procurement_task_updated",

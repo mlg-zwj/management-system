@@ -14,6 +14,8 @@ from module_admin.entity.vo.purchase_decision_vo import (
     PurchaseDecisionConfirmModel,
     PurchaseDecisionConfirmResultModel,
     PurchaseDecisionDetailModel,
+    PurchaseDecisionGroupInquirySendModel,
+    PurchaseDecisionGroupInquirySendResultModel,
     PurchaseDecisionHardwareQuoteSubmitModel,
     PurchaseDecisionHardwareQuoteSubmitResultModel,
     PurchaseDecisionRoutePreviewModel,
@@ -135,6 +137,38 @@ async def submit_hardware_quote_for_approval(
     )
     logger.info('Submit hardware quote approval successfully')
     return ResponseUtil.success(data=result, msg='五金报价已提交审批')
+
+
+@purchase_decision_controller.post(
+    '/{group_id}/inquiry',
+    summary='Send group inquiry to ERP-generated candidate suppliers',
+    response_model=DataResponseModel[PurchaseDecisionGroupInquirySendResultModel],
+    dependencies=[UserInterfaceAuthDependency('purchase:workbench:list')],
+)
+async def send_group_inquiry_from_decision_group(
+    request: Request,
+    group_id: Annotated[int, Path(description='Split group ID')],
+    body: PurchaseDecisionGroupInquirySendModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await PurchaseDecisionService.send_group_inquiry_services(
+        query_db,
+        group_id=group_id,
+        payload=body,
+        operator_id=current_user.user.user_id,
+    )
+    sync_result = await PurchaseDecisionService.sync_group_inquiry_to_agent_services(
+        query_db,
+        group_id=group_id,
+        operator_id=current_user.user.user_id,
+    )
+    logger.info(
+        'Group inquiry synced to procurement AI successfully: '
+        f'group_id={group_id}, notification_count={sync_result.get("notificationCount", 0)}'
+    )
+    logger.info('Send group inquiry from decision group successfully')
+    return ResponseUtil.success(data=result, msg='询价已发布给候选供应商')
 
 
 @purchase_decision_controller.post(

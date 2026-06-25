@@ -145,6 +145,30 @@ def test_purchase_workbench_sends_hardware_inquiry_from_supplier_row() -> None:
     assert "创建询价会话" not in inquiry_hook
 
 
+def test_purchase_workbench_supplier_status_uses_acceptance_queue_empty_state() -> None:
+    component = (
+        FRONTEND_ROOT
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "PurchaseWorkbenchOrderSupplierStatus.tsx"
+    ).read_text(encoding="utf-8")
+    model = (
+        FRONTEND_ROOT
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchSupplierStatusModel.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "view.title" in component
+    assert "view.message" in component
+    assert "供应商接单队列" in model
+    assert "当前订单暂未形成供应商协同队列" in model
+    assert "当前订单还没有同步到供应商询价任务" not in component
+    assert "当前订单还没有同步到供应商询价任务" not in model
+
+
 def test_purchase_workbench_drawing_preview_uses_erp_proxy_blob() -> None:
     preview = (
         FRONTEND_ROOT

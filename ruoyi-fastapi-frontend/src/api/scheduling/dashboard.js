@@ -23,7 +23,7 @@ export function fetchDashboardOverview() {
 export function fetchDashboardOrders(params) {
   return http.get('/scheduling/api/dashboard/orders/', {
     params,
-    timeout: 10000,
+    timeout: 60000,
   })
 }
 

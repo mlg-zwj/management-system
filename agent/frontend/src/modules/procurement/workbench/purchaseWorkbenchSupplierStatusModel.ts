@@ -14,7 +14,7 @@ import {
 } from "./purchaseWorkbenchSupplierTaskStateModel";
 
 type PurchaseWorkbenchOrderSupplierStatusView =
-  | { kind: "empty" }
+  | { kind: "empty"; title: string; message: string }
   | {
       kind: "ready";
       canSendInquiry: boolean;
@@ -91,14 +91,14 @@ export function purchaseWorkbenchOrderSupplierStatusView({
   quoteItems: BuyerQuoteTimelineItem[];
 }): PurchaseWorkbenchOrderSupplierStatusView {
   if (!order.sourceOrder) {
-    return { kind: "empty" };
+    return emptySupplierStatusView(order);
   }
   const supplierTasks = purchaseWorkbenchVisibleSupplierTasks(
     order.statusTone,
     purchaseWorkbenchSupplierTasksFromOrder(order.sourceOrder, quoteItems),
   );
   if (supplierTasks.length === 0) {
-    return { kind: "empty" };
+    return emptySupplierStatusView(order);
   }
   const isAcceptanceFollowup = order.statusTone === "done" && purchaseWorkbenchOrderIsAcceptanceFollowup(order);
   return {
@@ -111,6 +111,21 @@ export function purchaseWorkbenchOrderSupplierStatusView({
       isAcceptanceFollowup,
       statusTone: order.statusTone,
     }),
+  };
+}
+
+function emptySupplierStatusView(order: PurchaseWorkbenchOrderNode): PurchaseWorkbenchOrderSupplierStatusView {
+  if (order.statusTone === "accepting") {
+    return {
+      kind: "empty",
+      title: "供应商接单队列",
+      message: "当前采购订单还没有返回供应商接单队列，请刷新订单中心或等待 ERP 同步供应商分配。",
+    };
+  }
+  return {
+    kind: "empty",
+    title: "供应商询价状态",
+    message: "当前订单暂未形成供应商协同队列，请刷新订单中心或等待 ERP 同步。",
   };
 }
 

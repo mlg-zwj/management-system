@@ -200,7 +200,7 @@ class PurchaseSplitWorkbenchSubmitService:
                 recalculated_group['suggested_price'] = total_amount
                 recalculated_group['final_confirmed_price'] = None
                 recalculated_group['pricing_mode'] = 'hardware_price'
-                recalculated_group['pricing_remark'] = 'Hardware price matched during split; pending manual supplier decision'
+                recalculated_group['pricing_remark'] = '已命中五金当前有效价，等待采购确认候选供应商'
                 recalculated_group['group_status'] = PurchaseStatusRegistry.GROUP_STATUS_PENDING_SUPPLIER_CONFIRM
                 recalculated_group['split_status'] = 'pending_supplier_decision'
                 recalculated_group['abnormal_flag'] = False

@@ -315,20 +315,8 @@ class PurchaseDecisionPricingService:
                 payload['price'] = reference_price
 
         service.apply_price_priority_numbers(payloads)
-        payloads = sorted(
-            payloads,
-            key=lambda item: (
-                int(item.get('site_priority_level') or 999999),
-                item.get('price') is None,
-                float(item.get('price') or 0),
-                int(item.get('rank_no') or 999999),
-                -float(item.get('total_score') or 0),
-                str(item.get('partner_name') or ''),
-            ),
-        )
-        for index, payload in enumerate(payloads, start=1):
-            payload['rank_no'] = index
+        payloads = service.sort_steel_candidate_priority(payloads)
+        for payload in payloads:
             if payload.get('price') is not None:
-                payload['ranking_reason'] = payload.get('ranking_reason') or 'supplier_price'
-        service.apply_candidate_total_scores(payloads)
+                payload['ranking_reason'] = payload.get('ranking_reason') or 'steel_receive_supplier_price'
         return payloads

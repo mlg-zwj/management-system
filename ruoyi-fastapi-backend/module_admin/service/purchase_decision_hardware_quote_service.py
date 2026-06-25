@@ -136,7 +136,7 @@ class PurchaseDecisionHardwareQuoteService:
             {
                 'group_status': status_registry.GROUP_STATUS_PENDING_PRICING_CONFIRM,
                 'pricing_mode': 'hardware_quote',
-                'pricing_remark': f'Hardware quote approval pending: {",".join(str(item) for item in approval_ids)}',
+                'pricing_remark': f'五金报价审批待处理：审批单 {",".join(str(item) for item in approval_ids)}',
                 'updated_by': operator_id,
                 'updated_at': now,
             },

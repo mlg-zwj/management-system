@@ -7,7 +7,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.agent.policy import CAPABILITY_PROCUREMENT
 from backend.app.auth_db.models import AuthUser
@@ -17,16 +17,24 @@ from backend.app.dependencies import (
     get_current_auth_user,
     get_current_auth_user_optional,
     get_current_erp_user_optional,
+    get_effective_user,
     get_event_store,
     get_session_state_service,
 )
 from backend.app.modules.procurement import api_context
 from backend.app.modules.procurement.adapters.supplier_registry_payloads import supplier_payload
 from backend.app.modules.procurement.dependencies import (
+    get_buyer_procurement_task_workflow,
     get_buyer_order_workflow,
     get_supplier_registry_workflow,
 )
 from backend.app.modules.procurement.handlers.buyer_order_workflow import BuyerOrderWorkflow
+from backend.app.modules.procurement.handlers.buyer_task_workflow import (
+    BuyerProcurementTaskWorkflow,
+)
+from backend.app.modules.procurement.handlers.supplier_sessions import (
+    notify_supplier_resident_orders,
+)
 from backend.app.modules.procurement.handlers.supplier_registry_workflow import (
     SupplierRegistryWorkflow,
 )
@@ -65,6 +73,14 @@ class SupplierPatchBody(BaseModel):
     isActive: bool | None = None
     status: str | None = None
     remark: str | None = None
+
+
+class PublishInquiryBody(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    groups: list[dict[str, Any]] = Field(default_factory=list)
+    quoteTtlHours: int | None = None
+    replyTimeoutMinutes: int | None = None
 
 
 @router.get("/suppliers")
@@ -173,3 +189,44 @@ async def submit_purchase_order_quotes(
             source="api.procurement_orders",
         )
     return result
+
+
+@router.post("/split-requests/{request_id}/publish-inquiry")
+async def publish_split_request_inquiry(
+    request_id: str,
+    body: PublishInquiryBody,
+    service: Annotated[
+        BuyerProcurementTaskWorkflow,
+        Depends(get_buyer_procurement_task_workflow),
+    ],
+    session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
+    event_store: Annotated[EventStore, Depends(get_event_store)],
+    user: Annotated[Any, Depends(get_effective_user)],
+    current_user: Annotated[AuthUser | None, Depends(get_current_auth_user_optional)],
+    erp_user: Annotated[ErpUserContext | None, Depends(get_current_erp_user_optional)],
+) -> dict[str, Any]:
+    api_context.require_procurement_actor(current_user, erp_user, "当前角色不能发布拆单询价。")
+    try:
+        result = await service.publish_inquiry_for_request_id(
+            request_id=request_id,
+            actor_user_id=user.id,
+            payload=_model_payload(body),
+            erp_token=erp_user.token if erp_user is not None else None,
+            settings=get_settings(),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail="ERP 待拆单申请不存在或尚未同步。")
+    await notify_supplier_resident_orders(
+        session_state=session_state,
+        event_store=event_store,
+        assignments=result.get("assignments"),
+    )
+    return result
+
+
+def _model_payload(model: BaseModel) -> dict[str, Any]:
+    payload = model.model_dump(mode="json")
+    payload.update(model.model_extra or {})
+    return {key: value for key, value in payload.items() if value is not None}

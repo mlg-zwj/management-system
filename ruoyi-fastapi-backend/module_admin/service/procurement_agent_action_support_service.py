@@ -10,6 +10,7 @@ from exceptions.exception import PermissionException, ServiceException
 from module_admin.dao.purchase_order_dao import PurchaseOrderDao
 from module_admin.dao.purchase_request_split_group_dao import PurchaseRequestSplitGroupDao
 from module_admin.entity.do.partner_do import Partner
+from module_admin.entity.do.purchase_request_split_group_do import PurchaseRequestSplitGroup
 from module_admin.entity.do.purchase_supplier_ai_dispatch_do import (
     PurchaseSupplierAiDispatch,
     PurchaseSupplierAiMessage,
@@ -236,10 +237,47 @@ class ProcurementAgentActionSupportService:
     ) -> PurchaseSupplierAiDispatch:
         dispatch_id = cls._as_int(cls._value(payload, 'dispatchId', 'dispatch_id', 'orderSupplierId', 'order_supplier_id'))
         order_id = cls._as_int(cls._value(payload, 'orderId', 'order_id', 'purchaseOrderId', 'purchase_order_id'))
+        source_type = cls._clean_text(cls._value(payload, 'sourceType', 'source_type'))
+        group_id = cls._as_int(
+            cls._value(payload, 'groupId', 'group_id', 'splitGroupId', 'split_group_id', 'decisionGroupId', 'decision_group_id')
+        )
+        if group_id is None and source_type == 'split_group' and order_id is not None:
+            group_id = int(order_id)
+        group_no = cls._text(
+            cls._value(
+                payload,
+                'groupNo',
+                'group_no',
+                'decisionGroupNo',
+                'decision_group_no',
+                'sourceNo',
+                'source_no',
+                'externalOrderNo',
+                'external_order_no',
+            )
+        )
         query = select(PurchaseSupplierAiDispatch).where(func.coalesce(PurchaseSupplierAiDispatch.is_deleted, 0) != 1)
         if dispatch_id:
             query = query.where(PurchaseSupplierAiDispatch.id == int(dispatch_id))
-        elif order_id:
+            dispatch = (await db.execute(query.order_by(PurchaseSupplierAiDispatch.id.desc()).limit(1))).scalars().first()
+            if dispatch is not None:
+                if int(dispatch.supplier_id or 0) != int(partner_id):
+                    raise PermissionException(message='当前供应商账号无权处理该派发任务')
+                return dispatch
+
+        if source_type == 'split_group' or group_id is not None or group_no:
+            dispatch = await cls._resolve_split_group_quote_dispatch_for_supplier(
+                db,
+                payload=payload,
+                partner_id=partner_id,
+                group_id=group_id,
+                group_no=group_no,
+            )
+            if dispatch is not None:
+                return dispatch
+
+        query = select(PurchaseSupplierAiDispatch).where(func.coalesce(PurchaseSupplierAiDispatch.is_deleted, 0) != 1)
+        if order_id:
             query = query.where(
                 PurchaseSupplierAiDispatch.source_type == 'purchase_order',
                 PurchaseSupplierAiDispatch.source_id == int(order_id),
@@ -253,6 +291,122 @@ class ProcurementAgentActionSupportService:
         if int(dispatch.supplier_id or 0) != int(partner_id):
             raise PermissionException(message='当前供应商账号无权处理该派发任务')
         return dispatch
+
+    @classmethod
+    async def _resolve_split_group_quote_dispatch_for_supplier(
+        cls,
+        db: AsyncSession,
+        *,
+        payload: dict[str, Any],
+        partner_id: int,
+        group_id: int | None,
+        group_no: str | None,
+    ) -> PurchaseSupplierAiDispatch | None:
+        conditions = [
+            PurchaseSupplierAiDispatch.source_type == 'split_group',
+            PurchaseSupplierAiDispatch.supplier_id == int(partner_id),
+            PurchaseSupplierAiDispatch.stage == 'quote',
+            func.coalesce(PurchaseSupplierAiDispatch.is_deleted, 0) != 1,
+        ]
+        if group_id is not None:
+            conditions.append(PurchaseSupplierAiDispatch.source_id == int(group_id))
+        elif group_no:
+            conditions.append(PurchaseSupplierAiDispatch.source_no == group_no)
+        else:
+            return None
+        dispatch = (
+            await db.execute(
+                select(PurchaseSupplierAiDispatch)
+                .where(*conditions)
+                .order_by(PurchaseSupplierAiDispatch.id.desc())
+                .limit(1)
+            )
+        ).scalars().first()
+        if dispatch is not None:
+            return dispatch
+        return await cls._recover_split_group_quote_dispatch_for_supplier(
+            db,
+            payload=payload,
+            partner_id=partner_id,
+            group_id=group_id,
+            group_no=group_no,
+        )
+
+    @classmethod
+    async def _recover_split_group_quote_dispatch_for_supplier(
+        cls,
+        db: AsyncSession,
+        *,
+        payload: dict[str, Any],
+        partner_id: int,
+        group_id: int | None,
+        group_no: str | None,
+    ) -> PurchaseSupplierAiDispatch | None:
+        group = await cls._resolve_split_group_for_recovery(db, group_id=group_id, group_no=group_no)
+        if group is None:
+            return None
+        supplier = (
+            await db.execute(
+                select(Partner).where(
+                    Partner.id == int(partner_id),
+                    func.coalesce(Partner.is_deleted, 0) != 1,
+                ).limit(1)
+            )
+        ).scalars().first()
+        now = datetime.now()
+        dispatch_payload = {
+            'sourceType': 'split_group',
+            'groupId': int(group.id),
+            'groupNo': getattr(group, 'group_no', None),
+            'requestId': getattr(group, 'request_id', None),
+            'requestNo': getattr(group, 'request_no', None),
+            'supplierId': int(partner_id),
+            'supplierCode': getattr(supplier, 'partner_code', None),
+            'supplierName': getattr(supplier, 'partner_name', None),
+            'recoveredFrom': 'supplier_reply',
+            'agentPayload': payload,
+        }
+        dispatch = PurchaseSupplierAiDispatch(
+            source_type='split_group',
+            source_id=int(group.id),
+            source_no=getattr(group, 'group_no', None) or group_no,
+            supplier_id=int(partner_id),
+            supplier_code=getattr(supplier, 'partner_code', None),
+            supplier_name=getattr(supplier, 'partner_name', None),
+            stage='quote',
+            status='quote_pending',
+            priority_index=9999,
+            payload=cls._json_payload(dispatch_payload),
+            published_at=now,
+            external_order_id=str(int(group.id)),
+            created_at=now,
+            updated_at=now,
+            is_deleted=0,
+        )
+        db.add(dispatch)
+        await db.flush()
+        return dispatch
+
+    @classmethod
+    async def _resolve_split_group_for_recovery(
+        cls,
+        db: AsyncSession,
+        *,
+        group_id: int | None,
+        group_no: str | None,
+    ) -> PurchaseRequestSplitGroup | None:
+        if group_id is not None:
+            return await PurchaseRequestSplitGroupDao.get_group_by_id(db, int(group_id))
+        if not group_no:
+            return None
+        return (
+            await db.execute(
+                select(PurchaseRequestSplitGroup).where(
+                    PurchaseRequestSplitGroup.group_no == group_no,
+                    PurchaseRequestSplitGroup.is_deleted == 0,
+                ).limit(1)
+            )
+        ).scalars().first()
 
     @classmethod
     async def _assert_supplier_payload_scope(cls, db: AsyncSession, payload: dict[str, Any], *, partner_id: int) -> None:

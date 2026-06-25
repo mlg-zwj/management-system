@@ -195,6 +195,41 @@ def test_supplier_reply_payload_prefers_projected_erp_order_id() -> None:
     assert payload["projectionOrderSupplierId"] == "assignment-1"
 
 
+def test_supplier_quote_reply_payload_marks_decision_group_source() -> None:
+    payload = supplier_reply_erp_payload(
+        {
+            "id": "assignment-quote-1",
+            "payload": {
+                "requiresPrice": True,
+                "requestKey": "erp-purchase-inquiry:PG20260625009:quote",
+            },
+            "order": {
+                "externalOrderId": "506",
+                "orderNo": "PG20260625009",
+                "payload": {
+                    "externalOrderId": "506",
+                    "erpPayload": {
+                        "payload": {
+                            "source": "erp_decision_group_inquiry",
+                            "groupId": 506,
+                            "groupNo": "PG20260625009",
+                        }
+                    },
+                },
+            },
+        },
+        {"accepted": True, "finalConfirmedPrice": 50, "linePrices": []},
+    )
+
+    assert payload["replyType"] == "quote_submit"
+    assert payload["sourceType"] == "split_group"
+    assert payload["groupId"] == 506
+    assert payload["splitGroupId"] == 506
+    assert payload["groupNo"] == "PG20260625009"
+    assert payload["orderId"] == 506
+    assert payload["finalConfirmedPrice"] == 50
+
+
 def test_supplier_exception_payload_uses_order_and_matching_detail() -> None:
     payload = supplier_exception_erp_payload(
         _supplier_order(),

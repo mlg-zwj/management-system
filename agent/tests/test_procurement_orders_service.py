@@ -629,6 +629,71 @@ def test_authoritative_order_payloads_hide_pg_when_formal_po_exists() -> None:
     assert all(item["orderNo"] != "PG-1" for item in result)
 
 
+def test_authoritative_purchase_order_enriches_supplier_acceptance_assignment() -> None:
+    class FakeAuthorityClient:
+        def __init__(self) -> None:
+            self.get_order_calls: list[int] = []
+
+        def list_design_orders(self, **_params: Any) -> dict[str, Any]:
+            return {"data": [{"id": 101, "requestNo": "PR-1", "moldNo": "M250238-P4"}]}
+
+        def list_split_requests(self) -> dict[str, Any]:
+            return {"data": []}
+
+        def list_decisions(self) -> dict[str, Any]:
+            return {"data": []}
+
+        def list_orders(self, **params: Any) -> dict[str, Any]:
+            assert params["requestId"] == 101
+            return {
+                "data": {
+                    "rows": [
+                        {
+                            "id": 900,
+                            "orderNo": "PO-1",
+                            "requestId": 101,
+                            "requestNo": "PR-1",
+                        }
+                    ]
+                }
+            }
+
+        def get_order(self, order_id: int) -> dict[str, Any]:
+            self.get_order_calls.append(order_id)
+            return {
+                "data": {
+                    "id": order_id,
+                    "partnerId": 920207,
+                    "partnerName": "青岛韩跃金属制品有限公司",
+                    "supplierConfirmStatus": "0",
+                    "dispatchId": 701,
+                    "acceptDeadlineAt": "2026-06-27 00:00:00",
+                }
+            }
+
+        def list_order_details(self, order_id: int) -> dict[str, Any]:
+            assert order_id == 900
+            return {
+                "data": [
+                    {"orderDetailId": 9001, "materialName": "下垫脚", "quantity": 1, "moldNo": "M250238-P4"}
+                ]
+            }
+
+    client = FakeAuthorityClient()
+    result = _run(authoritative_purchase_order_payloads(client))  # type: ignore[arg-type]
+
+    assert client.get_order_calls == [900]
+    assert result[0]["businessStage"] == "purchase"
+    assert result[0]["status"] == "awaiting_supplier_acceptance"
+    assert result[0]["payload"]["details"][0]["materialName"] == "下垫脚"
+    assignment = result[0]["assignments"][0]
+    assert assignment["supplierName"] == "青岛韩跃金属制品有限公司"
+    assert assignment["status"] == "awaiting_supplier_acceptance"
+    assert assignment["deadlineAt"] == "2026-06-27 00:00:00"
+    assert assignment["payload"]["dispatchId"] == 701
+    assert assignment["payload"]["erpDispatchId"] == 701
+
+
 def test_external_purchase_order_uses_erp_awarded_supplier_only(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
