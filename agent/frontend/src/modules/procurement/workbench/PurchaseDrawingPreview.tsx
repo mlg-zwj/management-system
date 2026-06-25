@@ -22,6 +22,7 @@ const DRAWING_SOURCE_KEYS = ["drawingSource", "drawing_source", "drawingCategory
 const DRAWING_PREVIEW_URL_KEYS = ["drawingPreviewUrl", "drawing_preview_url"];
 const DRAWING_FILE_NAME_KEYS = ["drawingFileName", "drawing_file_name", "drawingName", "drawing_name"];
 const MATERIAL_NAME_KEYS = ["materialName", "material_name", "partName", "part_name", "itemName", "item_name", "name"];
+const ERP_DRAWING_PREVIEW_PATH_PREFIXES = ["/design/upload/", "/entrust/drawing/", "/profile/"];
 
 export function purchaseDrawingPreviewInfo(source: DrawingSource): DrawingPreviewInfo | null {
   if (!source) {
@@ -202,8 +203,8 @@ function resolveDrawingPreviewUrl(url: string) {
   try {
     const parsed = new URL(value, "http://agent.local");
     const path = `${parsed.pathname}${parsed.search}${parsed.hash}`;
-    const erpPath = path.replace(/^\/dev-api(?=\/)/, "");
-    if (erpPath.startsWith("/design/upload/") || erpPath.startsWith("/entrust/drawing/")) {
+    const erpPath = path.replace(/^\/(?:dev-api|prod-api)(?=\/)/, "");
+    if (ERP_DRAWING_PREVIEW_PATH_PREFIXES.some((prefix) => erpPath.startsWith(prefix))) {
       return agentProxyPath(erpPath);
     }
   } catch {
@@ -247,14 +248,34 @@ async function drawingPreviewResponseMessage(response: Response) {
 
 async function assertDrawingPreviewBlob(blob: Blob, contentType: string) {
   const normalizedType = String(contentType || blob.type || "").toLowerCase();
-  if (normalizedType.includes("application/json")) {
+  const shouldInspectText =
+    normalizedType.includes("application/json") ||
+    normalizedType.startsWith("text/") ||
+    (!normalizedType.startsWith("image/") &&
+      !normalizedType.includes("pdf") &&
+      blob.size > 0 &&
+      blob.size < 16_384);
+  if (shouldInspectText) {
+    const text = await blob.text();
+    const normalizedText = text.trim().toLowerCase();
+    if (normalizedText.startsWith("<!doctype") || normalizedText.startsWith("<html")) {
+      throw new Error("图纸预览加载失败：接口返回了页面内容，请检查预览地址或权限。");
+    }
     try {
-      const payload = JSON.parse(await blob.text()) as { detail?: unknown; message?: unknown; msg?: unknown };
+      const payload = JSON.parse(text) as {
+        code?: unknown;
+        detail?: unknown;
+        message?: unknown;
+        msg?: unknown;
+        success?: unknown;
+      };
       const detail = Array.isArray(payload.detail) ? payload.detail.join("; ") : payload.detail;
-      throw new Error(String(payload.msg ?? payload.message ?? detail ?? "图纸预览失败"));
+      if (payload.success === false || payload.code || payload.msg || payload.message || detail) {
+        throw new Error(String(payload.msg ?? payload.message ?? detail ?? "图纸预览失败"));
+      }
     } catch (error) {
       if (error instanceof SyntaxError) {
-        throw new Error("图纸预览失败");
+        return;
       }
       throw error;
     }

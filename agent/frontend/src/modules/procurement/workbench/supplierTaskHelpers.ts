@@ -3,7 +3,7 @@ import type {
   BuyerQuoteTimelineItem,
   PurchaseWorkbenchSupplierTask,
 } from "./types";
-import { getNumberLike, getRecord, getString, plainText } from "./utils";
+import { getNumberLike, getRecord, getRecordArray, getString, plainText } from "./utils";
 import {
   purchaseWorkbenchSupplierStatusLabel,
   purchaseWorkbenchSupplierStatusRank,
@@ -32,6 +32,35 @@ function buyerQuoteMatchesPurchaseOrder(notification: BuyerQuoteNotification, or
   );
 }
 
+function normalizedAcceptanceStatus(value: unknown, fallback: string) {
+  const normalized = String(value ?? "").trim().toLowerCase();
+  if (["1", "accepted", "order_accepted", "supplier_order_accepted", "已接单"].includes(normalized)) {
+    return "accepted";
+  }
+  if (["rejected", "order_rejected", "supplier_rejected", "已拒单", "拒单", "已拒绝"].includes(normalized)) {
+    return "rejected";
+  }
+  if (["delivery_created", "supplier_delivery_created", "shipment_created"].includes(normalized)) {
+    return "delivery_created";
+  }
+  if (["shipping", "delivering", "arrival_pending", "发货中"].includes(normalized)) {
+    return "shipping";
+  }
+  if (
+    [
+      "awaiting_supplier_acceptance",
+      "accept_pending",
+      "pending_acceptance",
+      "published",
+      "待接单",
+      "待供应商接单",
+    ].includes(normalized)
+  ) {
+    return "pending_acceptance";
+  }
+  return normalized || fallback;
+}
+
 function purchaseWorkbenchSupplierTaskFromAssignment(
   assignment: ProcurementOrderAssignment,
 ): PurchaseWorkbenchSupplierTask {
@@ -55,6 +84,25 @@ function purchaseWorkbenchSupplierTaskFromAssignment(
     submittedAt: assignment.submittedAt,
     closedAt: assignment.closedAt,
   };
+}
+
+function supplierQueueRecords(order: ProcurementPurchaseOrder): Record<string, unknown>[] {
+  const payload = getRecord(order.payload) ?? {};
+  const erpPayload = getRecord(payload.erpPayload) ?? {};
+  const sources = [payload, erpPayload];
+  const keys = [
+    "candidateSuppliers",
+    "candidate_suppliers",
+    "suppliers",
+    "supplierQueue",
+    "supplier_queue",
+    "acceptanceQueue",
+    "acceptance_queue",
+    "supplierAssignments",
+    "supplier_assignments",
+    "assignments",
+  ];
+  return sources.flatMap((source) => keys.flatMap((key) => getRecordArray(source[key])));
 }
 
 function purchaseWorkbenchSupplierTaskFromQuote(notification: BuyerQuoteNotification): PurchaseWorkbenchSupplierTask {
@@ -81,60 +129,90 @@ function purchaseWorkbenchSupplierTaskFromQuote(notification: BuyerQuoteNotifica
 function purchaseWorkbenchSupplierTasksFromCandidates(
   order: ProcurementPurchaseOrder,
 ): PurchaseWorkbenchSupplierTask[] {
-  const payload = getRecord(order.payload) ?? {};
-  const erpPayload = getRecord(payload.erpPayload) ?? {};
-  const candidates = Array.isArray(payload.candidateSuppliers)
-    ? payload.candidateSuppliers
-    : Array.isArray(payload.suppliers)
-      ? payload.suppliers
-      : Array.isArray(erpPayload.candidateSuppliers)
-        ? erpPayload.candidateSuppliers
-        : Array.isArray(erpPayload.suppliers)
-          ? erpPayload.suppliers
-          : [];
+  const candidates = supplierQueueRecords(order);
   const isAcceptanceQueue = order.businessStage === "purchase" || order.priceStatus === "priced";
   return candidates
     .filter((item): item is Record<string, unknown> => Boolean(getRecord(item)))
-    .map((item, index) => ({
-      id: plainText(
-        item.orderSupplierId ??
-          item.order_supplier_id ??
-          item.dispatchId ??
-          item.dispatch_id ??
-          item.erpDispatchId ??
-          item.erp_dispatch_id ??
-          item.partnerId ??
-          item.partner_id ??
-          item.supplierId ??
-          item.supplier_id ??
-          item.id,
-        `candidate-${index + 1}`,
-      ),
-      supplierId: getString(item.supplierId ?? item.supplier_id ?? item.partnerId ?? item.partner_id ?? item.id) ?? undefined,
-      supplierCode: getString(item.supplierCode ?? item.supplier_code ?? item.partnerCode ?? item.partner_code ?? item.code) ?? undefined,
-      supplierName: plainText(
-        item.supplierName ?? item.supplier_name ?? item.partnerName ?? item.partner_name ?? item.name,
-        "候选供应商",
-      ),
-      priorityIndex: getNumberLike(item.priorityIndex ?? item.priority_index ?? item.rank ?? item.rankNo ?? item.rank_no) ?? index + 1,
-      status: getString(item.status ?? item.acceptanceStatus ?? item.acceptance_status) ?? (isAcceptanceQueue ? "pending_acceptance" : "quote_pending"),
-      statusLabel: isAcceptanceQueue
-        ? purchaseWorkbenchSupplierStatusLabel(
-            getString(item.status ?? item.acceptanceStatus ?? item.acceptance_status) ?? "pending_acceptance",
-          )
-        : "待报价",
-      finalConfirmedPrice: null,
-      deliveryDate: getString(item.deliveryDate ?? item.delivery_date),
-      deliveryDays: getNumberLike(item.deliveryDays ?? item.delivery_days),
-      deadlineAt: getString(
-        item.deadlineAt ??
-          item.deadline_at ??
+    .map((item, index) => {
+      const acceptanceStatus =
+        item.supplierConfirmStatus ??
+        item.supplier_confirm_status ??
+        item.acceptanceStatus ??
+        item.acceptance_status ??
+        item.status;
+      const hasAcceptanceQueueEvidence =
+        getString(acceptanceStatus) !== null ||
+        getString(
           item.acceptDeadlineAt ??
-          item.accept_deadline_at ??
-          item.acceptanceDeadlineAt ??
-          item.acceptance_deadline_at,
-      ),
-    }));
+            item.accept_deadline_at ??
+            item.acceptanceDeadlineAt ??
+            item.acceptance_deadline_at ??
+            item.replyDeadlineAt ??
+            item.reply_deadline_at ??
+            item.dispatchId ??
+            item.dispatch_id ??
+            item.purchaseOrderSupplierId ??
+            item.purchase_order_supplier_id,
+        ) !== null;
+      const status = isAcceptanceQueue
+        ? hasAcceptanceQueueEvidence
+          ? normalizedAcceptanceStatus(acceptanceStatus, "pending_acceptance")
+          : "queued_acceptance"
+        : (getString(item.status ?? item.acceptanceStatus ?? item.acceptance_status) ?? "quote_pending");
+      return {
+        id: plainText(
+          item.orderSupplierId ??
+            item.order_supplier_id ??
+            item.dispatchId ??
+            item.dispatch_id ??
+            item.erpDispatchId ??
+            item.erp_dispatch_id ??
+            item.purchaseOrderSupplierId ??
+            item.purchase_order_supplier_id ??
+            item.partnerId ??
+            item.partner_id ??
+            item.supplierId ??
+            item.supplier_id ??
+            item.id,
+          `candidate-${index + 1}`,
+        ),
+        supplierId: getString(item.supplierId ?? item.supplier_id ?? item.partnerId ?? item.partner_id ?? item.id) ?? undefined,
+        supplierCode: getString(item.supplierCode ?? item.supplier_code ?? item.partnerCode ?? item.partner_code ?? item.code) ?? undefined,
+        supplierName: plainText(
+          item.supplierName ?? item.supplier_name ?? item.partnerName ?? item.partner_name ?? item.name,
+          "候选供应商",
+        ),
+        priorityIndex: getNumberLike(item.priorityIndex ?? item.priority_index ?? item.rank ?? item.rankNo ?? item.rank_no) ?? index + 1,
+        status,
+        statusLabel: isAcceptanceQueue ? purchaseWorkbenchSupplierStatusLabel(status) : "待报价",
+        finalConfirmedPrice: getNumberLike(item.finalConfirmedPrice ?? item.final_confirmed_price),
+        deliveryDate: getString(item.deliveryDate ?? item.delivery_date ?? item.promisedDeliveryDate ?? item.promised_delivery_date),
+        deliveryDays: getNumberLike(item.deliveryDays ?? item.delivery_days),
+        deadlineAt: getString(
+          item.deadlineAt ??
+            item.deadline_at ??
+            item.acceptDeadlineAt ??
+            item.accept_deadline_at ??
+            item.acceptanceDeadlineAt ??
+            item.acceptance_deadline_at ??
+            item.replyDeadlineAt ??
+            item.reply_deadline_at ??
+            item.replyDeadline ??
+            item.reply_deadline,
+        ),
+        submittedAt: getString(item.submittedAt ?? item.submitted_at ?? item.dispatchAt ?? item.dispatch_at ?? item.sentAt ?? item.sent_at),
+        closedAt: getString(
+          item.closedAt ??
+            item.closed_at ??
+            item.acceptedAt ??
+            item.accepted_at ??
+            item.supplierAcceptedAt ??
+            item.supplier_accepted_at ??
+            item.confirmTime ??
+            item.confirm_time,
+        ),
+      };
+    });
 }
 
 function mergePurchaseWorkbenchSupplierTasks(

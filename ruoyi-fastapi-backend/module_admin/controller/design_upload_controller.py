@@ -32,15 +32,15 @@ design_upload_controller = APIRouterPro(
     prefix="/design/upload",
     order_num=21,
     tags=["设计管理-设计上传"],
-    dependencies=[PreAuthDependency()],
+    dependencies=[
+        PreAuthDependency(
+            exclude_routes=[
+                {"path": "/design/upload/standard-drawing-preview", "methods": ["GET"]},
+                {"path": "/design/upload/misumi-drawing-preview", "methods": ["GET"]},
+            ]
+        )
+    ],
 )
-
-DRAWING_PREVIEW_PERMISSIONS = [
-    "design:upload:parse",
-    "purchase:workbench:list",
-    "purchase:order:list",
-]
-
 
 @design_upload_controller.post(
     "/parse",
@@ -72,7 +72,6 @@ async def parse_design_upload_file(
 @design_upload_controller.get(
     "/standard-drawing-preview",
     summary="预览厂内标准件图纸",
-    dependencies=[UserInterfaceAuthDependency(DRAWING_PREVIEW_PERMISSIONS)],
 )
 async def preview_standard_hardware_drawing(
     request: Request,
@@ -91,7 +90,6 @@ async def preview_standard_hardware_drawing(
 @design_upload_controller.get(
     "/misumi-drawing-preview",
     summary="预览米思米图纸",
-    dependencies=[UserInterfaceAuthDependency(DRAWING_PREVIEW_PERMISSIONS)],
 )
 async def preview_misumi_hardware_drawing(
     request: Request,

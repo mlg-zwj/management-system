@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 const DEFAULT_API_PORT = process.env.NEXT_PUBLIC_API_PORT ?? "19080";
-const ERP_RAW_PATH_PREFIXES = ["purchase/decision", "workflow/process", "design/upload", "entrust/drawing"];
+const ERP_RAW_PATH_PREFIXES = ["purchase/decision", "workflow/process", "design/upload", "entrust/drawing", "profile"];
 const ERP_PROXY_PREFIXES = ["ai/agent-notification", ...ERP_RAW_PATH_PREFIXES];
 const CORRELATION_HEADER = "x-correlation-id";
 const TRACE_HEADER = "x-trace-id";
@@ -25,14 +25,19 @@ function erpBackendBaseUrl() {
 
 function backendPath(params: { path?: string[] }, proxyToErp: boolean) {
   const path = (params.path ?? []).map(encodeURIComponent).join("/");
-  if (proxyToErp && ERP_RAW_PATH_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))) {
-    return `/${path}`;
+  const erpPath = stripErpGatewayPrefix(path);
+  if (proxyToErp && ERP_RAW_PATH_PREFIXES.some((prefix) => erpPath === prefix || erpPath.startsWith(`${prefix}/`))) {
+    return `/${erpPath}`;
   }
   return `/api/${path}`;
 }
 
+function stripErpGatewayPrefix(path: string) {
+  return path.replace(/^(?:dev-api|prod-api)\//, "");
+}
+
 function shouldProxyToErp(pathSegments: string[]) {
-  const joined = pathSegments.join("/");
+  const joined = stripErpGatewayPrefix(pathSegments.join("/"));
   return ERP_PROXY_PREFIXES.some(
     (prefix) => joined === prefix || joined.startsWith(`${prefix}/`),
   );

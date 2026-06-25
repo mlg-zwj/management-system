@@ -33,8 +33,11 @@ export function purchaseWorkbenchSupplierStatusLabel(status: string | null | und
   if (["closed", "not_awarded_by_erp"].includes(normalized)) {
     return "未中标";
   }
-  if (["awaiting_supplier_acceptance", "accept_pending", "published"].includes(normalized)) {
+  if (["awaiting_supplier_acceptance", "accept_pending", "pending_acceptance", "published"].includes(normalized)) {
     return "待回复";
+  }
+  if (["queued_acceptance", "acceptance_queued", "queued"].includes(normalized)) {
+    return "排队待派";
   }
   return plainText(status, "待报价");
 }

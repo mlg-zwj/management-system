@@ -188,8 +188,11 @@ def test_purchase_workbench_drawing_preview_uses_erp_proxy_blob() -> None:
 
     assert '"design/upload"' in proxy
     assert '"entrust/drawing"' in proxy
+    assert '"profile"' in proxy
+    assert "stripErpGatewayPrefix" in proxy
     assert "headers.set(\"authorization\", normalizeAuthorization(procurementToken))" in proxy
-    assert 'path.replace(/^\\/dev-api(?=\\/)/, "")' in preview
+    assert '"/profile/"' in preview
+    assert 'path.replace(/^\\/(?:dev-api|prod-api)(?=\\/)/, "")' in preview
     assert "return agentProxyPath(erpPath);" in preview
     assert "fetch(previewUrl, { headers: authHeaders() })" in preview
     assert "URL.createObjectURL(blob)" in preview

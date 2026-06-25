@@ -1208,25 +1208,160 @@ test.describe("ERP 当前状态轻量审批壳", () => {
           },
         ],
       },
+      {
+        id: "po-20260625005-e2e",
+        orderNo: "PO20260625005",
+        requestNo: "PR20260625005",
+        status: "pending_acceptance",
+        businessStage: "purchase",
+        priceStatus: "awarded",
+        payload: {
+          details: [{ materialName: "定位片", specification: "A01", quantity: 1 }],
+          supplierQueue: [
+            {
+              partnerId: "920209",
+              partnerCode: "ERP-920209",
+              partnerName: "青岛宏兴泰精密机械有限公司",
+              priorityIndex: 1,
+              acceptanceStatus: "pending_acceptance",
+              acceptDeadlineAt: "2026-06-27T00:00:00+08:00",
+            },
+          ],
+        },
+        assignments: [],
+      },
+      {
+        id: "po-20260625006-e2e",
+        orderNo: "PO20260625006",
+        requestNo: "PR20260625006",
+        status: "awaiting_supplier_acceptance",
+        businessStage: "purchase",
+        priceStatus: "awarded",
+        payload: {
+          details: [{ materialName: "快速定位块", specification: "B02", quantity: 1 }],
+          erpPayload: {
+            assignments: [
+              {
+                partnerId: "920210",
+                partnerCode: "ERP-920210",
+                partnerName: "青岛韩跃金属制品有限公司",
+                priorityIndex: 1,
+                status: "pending_acceptance",
+                replyDeadlineAt: "2026-06-27T00:00:00+08:00",
+              },
+            ],
+          },
+        },
+        assignments: [],
+      },
     ];
 
     await gotoRoleSession(page.goto.bind(page), "buyer-quotes-e2e", "purchase_user");
     await page.getByRole("button", { name: "订单中心" }).click();
     await expect(page.locator(".purchase-workbench-panel")).toBeVisible();
 
-    const quoteOrder = page.locator(".purchase-workbench-order").filter({ hasText: "PG-E2E-QUOTE" });
+    const expandOrder = async (label: string) => {
+      const escapedLabel = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const name = new RegExp(`^${escapedLabel}\\b`);
+      const matchingButtons = page.getByRole("button", { name });
+      const firstToggle = matchingButtons.first();
+      await firstToggle.click();
+      let order = firstToggle.locator(
+        "xpath=ancestor::section[contains(concat(' ', normalize-space(@class), ' '), ' purchase-workbench-order ')][1]",
+      );
+      if ((await order.count()) > 0) {
+        try {
+          await expect(order.locator(".purchase-workbench-order-supplier-status")).toBeVisible({ timeout: 1000 });
+          return order;
+        } catch {
+          // Some orders have one more nested row with the same label.
+        }
+      }
+      for (let index = 1; index < 4; index += 1) {
+        const orderToggle = matchingButtons.nth(index);
+        if ((await orderToggle.count()) === 0) {
+          break;
+        }
+        await expect(orderToggle).toBeVisible();
+        if ((await orderToggle.getAttribute("aria-expanded")) !== "true") {
+          await orderToggle.click();
+        }
+        const candidateOrder = orderToggle.locator(
+          "xpath=ancestor::section[contains(concat(' ', normalize-space(@class), ' '), ' purchase-workbench-order ')][1]",
+        );
+        if ((await candidateOrder.count()) === 0) {
+          continue;
+        }
+        order = candidateOrder;
+        try {
+          await expect(order.locator(".purchase-workbench-order-supplier-status")).toBeVisible({ timeout: 1000 });
+          return order;
+        } catch {
+          // Keep expanding nested order/group nodes until the supplier status card is rendered.
+        }
+      }
+      for (let index = 1; index < 4; index += 1) {
+        const nestedToggle = order.getByRole("button").nth(index);
+        if ((await nestedToggle.count()) === 0) {
+          break;
+        }
+        if ((await nestedToggle.getAttribute("aria-expanded")) !== "true") {
+          await nestedToggle.click();
+        }
+        const candidateOrder = nestedToggle.locator(
+          "xpath=ancestor::section[contains(concat(' ', normalize-space(@class), ' '), ' purchase-workbench-order ')][1]",
+        );
+        if ((await candidateOrder.count()) > 0) {
+          order = candidateOrder;
+        }
+        try {
+          await expect(order.locator(".purchase-workbench-order-supplier-status")).toBeVisible({ timeout: 1000 });
+          return order;
+        } catch {
+          // Continue through nested rows whose label differs from the parent order.
+        }
+      }
+      await expect(order.locator(".purchase-workbench-order-supplier-status")).toBeVisible();
+      return order;
+    };
+
+    const expandPurchaseOrderPath = async (purchaseOrderLabel: string, requestLabel: string) => {
+      const purchaseOrderName = new RegExp(`^${purchaseOrderLabel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);
+      const requestName = new RegExp(`^${requestLabel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);
+      const parentToggle = page.getByRole("button", { name: purchaseOrderName }).first();
+      if ((await parentToggle.getAttribute("aria-expanded")) !== "true") {
+        await parentToggle.click();
+      }
+      const requestToggle = page.getByRole("button", { name: requestName }).first();
+      await expect(requestToggle).toBeVisible();
+      if ((await requestToggle.getAttribute("aria-expanded")) !== "true") {
+        await requestToggle.click();
+      }
+      const orderToggle = page.getByRole("button", { name: purchaseOrderName }).nth(1);
+      await expect(orderToggle).toBeVisible();
+      if ((await orderToggle.getAttribute("aria-expanded")) !== "true") {
+        await orderToggle.click();
+      }
+      const order = orderToggle.locator(
+        "xpath=ancestor::section[contains(concat(' ', normalize-space(@class), ' '), ' purchase-workbench-order ')][1]",
+      );
+      await expect(order.locator(".purchase-workbench-order-supplier-status")).toBeVisible();
+      return order;
+    };
+
+    const quoteOrder = await expandOrder("PR-E2E-QUOTE");
     await expect(quoteOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("供应商A");
     await expect(quoteOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("供应商B");
     await expect(quoteOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("供应商C");
     await expect(quoteOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("1/3 已完成");
 
-    const submittedOrder = page.locator(".purchase-workbench-order").filter({ hasText: "PG-E2E-SUBMITTED" });
+    const submittedOrder = await expandOrder("PR-E2E-SUBMITTED");
     await expect(submittedOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("报价供应商A");
     await expect(submittedOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("报价供应商C");
     await expect(submittedOrder.locator(".purchase-workbench-order-supplier-status")).not.toContainText("未报价供应商B");
     await expect(submittedOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("2/2 已完成");
 
-    const directOrder = page.locator(".purchase-workbench-order").filter({ hasText: "PG-E2E-DIRECT" });
+    const directOrder = await expandOrder("PR-E2E-DIRECT");
     await expect(directOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("供应商接单队列");
     await expect(directOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("直采供应商A");
     await expect(directOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("直采供应商B");
@@ -1234,7 +1369,25 @@ test.describe("ERP 当前状态轻量审批壳", () => {
     await expect(directOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("待回复");
     await expect(directOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("排队待派");
 
-    const acceptedOrder = page.locator(".purchase-workbench-order").filter({ hasText: "PG-E2E-ACCEPTED" });
+    const queueOrderA = await expandPurchaseOrderPath("PO20260625005", "PR20260625005");
+    const queueStatusA = queueOrderA.locator(".purchase-workbench-order-supplier-status");
+    await expect(queueStatusA).toContainText("供应商接单队列");
+    await expect(queueStatusA).toContainText("青岛宏兴泰精密机械有限公司");
+    await expect(queueStatusA).toContainText("ERP-920209 / 优先级 1");
+    await expect(queueStatusA).toContainText("待回复");
+    await expect(queueStatusA).toContainText("0/1 已接单");
+    await expect(queueStatusA).not.toContainText("当前采购订单还没有返回供应商接单队列");
+
+    const queueOrderB = await expandPurchaseOrderPath("PO20260625006", "PR20260625006");
+    const queueStatusB = queueOrderB.locator(".purchase-workbench-order-supplier-status");
+    await expect(queueStatusB).toContainText("供应商接单队列");
+    await expect(queueStatusB).toContainText("青岛韩跃金属制品有限公司");
+    await expect(queueStatusB).toContainText("ERP-920210 / 优先级 1");
+    await expect(queueStatusB).toContainText("待回复");
+    await expect(queueStatusB).toContainText("0/1 已接单");
+    await expect(queueStatusB).not.toContainText("当前采购订单还没有返回供应商接单队列");
+
+    const acceptedOrder = await expandOrder("PR-E2E-ACCEPTED");
     const acceptedStatus = acceptedOrder.locator(".purchase-workbench-order-supplier-status").first();
     await expect(acceptedStatus).toContainText("接单供应商A");
     await expect(acceptedStatus).not.toContainText("未中标供应商B");

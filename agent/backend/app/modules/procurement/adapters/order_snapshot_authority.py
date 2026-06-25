@@ -620,27 +620,21 @@ def erp_decision_group_assignments(
     group_id: str | None,
     status: str,
 ) -> list[dict[str, Any]]:
-    supplier_id = _int_or_none(_field(decision_detail, "supplierId", "supplier_id") or _field(decision_row, "supplierId", "supplier_id"))
-    supplier_name = _str_or_none(_field(decision_detail, "supplierName", "supplier_name") or _field(decision_row, "supplierName", "supplier_name"))
-    if supplier_id is None and not supplier_name:
-        return []
-    supplier_key = supplier_id or supplier_name or "supplier"
+    supplier_records = [decision_detail, decision_row, *_supplier_queue_records(decision_detail), *_supplier_queue_records(decision_row)]
     return [
-        {
-            "id": f"erp:decision:{group_id or 'group'}:supplier:{supplier_key}",
-            "purchaseOrderId": f"erp:decision:{group_id or 'group'}",
-            "supplierId": str(supplier_key),
-            "supplierCode": str(supplier_key),
-            "supplierName": supplier_name or str(supplier_key),
-            "priorityIndex": 1,
-            "status": status,
-            "partnerId": supplier_id,
-            "payload": {
-                "partnerId": supplier_id,
-                "supplierName": supplier_name,
-            },
-        }
-    ]
+        assignment
+        for index, source in enumerate(supplier_records)
+        for assignment in [
+            erp_supplier_assignment_payload(
+                source,
+                order_key=f"decision:{group_id or 'group'}",
+                purchase_order_id=f"erp:decision:{group_id or 'group'}",
+                fallback_status=status,
+                fallback_priority=index + 1,
+            )
+        ]
+        if assignment is not None
+    ][:1]
 
 
 def erp_purchase_order_payload(
@@ -739,91 +733,32 @@ def erp_purchase_order_assignments(
     supplier_code: str | None,
     status: str,
 ) -> list[dict[str, Any]]:
-    if not supplier_name and not supplier_code:
-        return []
-    partner_id = _int_or_none(_field(purchase_order, "partnerId", "partner_id", "supplierId", "supplier_id"))
-    dispatch_id = _int_or_none(
-        _field(
-            purchase_order,
-            "dispatchId",
-            "dispatch_id",
-            "erpDispatchId",
-            "erp_dispatch_id",
-            "supplierDispatchId",
-            "supplier_dispatch_id",
-            "acceptDispatchId",
-            "accept_dispatch_id",
-        )
-    )
-    deadline_at = _str_or_none(
-        _field(
-            purchase_order,
-            "deadlineAt",
-            "deadline_at",
-            "acceptDeadlineAt",
-            "accept_deadline_at",
-            "acceptanceDeadlineAt",
-            "acceptance_deadline_at",
-            "replyDeadlineAt",
-            "reply_deadline_at",
-            "replyDeadline",
-            "reply_deadline",
-        )
-    )
-    submitted_at = _str_or_none(
-        _field(
-            purchase_order,
-            "submittedAt",
-            "submitted_at",
-            "dispatchAt",
-            "dispatch_at",
-            "sentAt",
-            "sent_at",
-        )
-    )
-    closed_at = _str_or_none(
-        _field(
-            purchase_order,
-            "closedAt",
-            "closed_at",
-            "acceptedAt",
-            "accepted_at",
-            "supplierAcceptedAt",
-            "supplier_accepted_at",
-            "confirmTime",
-            "confirm_time",
-        )
-    )
-    payload = {
-        "partnerId": partner_id,
-        "supplierName": supplier_name,
-        "supplierCode": supplier_code,
-    }
-    if dispatch_id is not None:
-        payload["dispatchId"] = dispatch_id
-        payload["erpDispatchId"] = dispatch_id
-    if deadline_at:
-        payload["deadlineAt"] = deadline_at
-    if submitted_at:
-        payload["submittedAt"] = submitted_at
-    if closed_at:
-        payload["closedAt"] = closed_at
-    return [
+    explicit_sources = _supplier_queue_records(purchase_order)
+    sources = explicit_sources or [
         {
-            "id": f"erp:{order_key}:supplier:{partner_id or supplier_code or supplier_name}",
-            "purchaseOrderId": f"erp:{order_key}",
-            "supplierId": str(partner_id or supplier_code or supplier_name),
-            "supplierCode": supplier_code or str(partner_id or supplier_name),
-            "supplierName": supplier_name or supplier_code or str(partner_id),
-            "priorityIndex": 1,
-            "status": status,
-            "partnerId": partner_id,
-            "deadlineAt": deadline_at,
-            "submittedAt": submitted_at,
-            "closedAt": closed_at,
-            "payload": payload,
+            **purchase_order,
+            "supplierName": supplier_name,
+            "supplierCode": supplier_code,
         }
     ]
+    assignments: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for index, source in enumerate(sources):
+        assignment = erp_supplier_assignment_payload(
+            source,
+            order_key=order_key,
+            purchase_order_id=f"erp:{order_key}",
+            fallback_status=status,
+            fallback_priority=index + 1,
+        )
+        if assignment is None:
+            continue
+        key = str(assignment.get("supplierId") or assignment.get("supplierCode") or assignment.get("supplierName"))
+        if key in seen:
+            continue
+        seen.add(key)
+        assignments.append(assignment)
+    return assignments
 
 
 def erp_purchase_order_has_supplier(purchase_order: dict[str, Any]) -> bool:
@@ -847,21 +782,176 @@ def erp_purchase_order_status(purchase_order: dict[str, Any]) -> str:
     supplier_confirm_status = _str_or_none(
         _field(purchase_order, "supplierConfirmStatus", "supplier_confirm_status")
     )
-    if supplier_confirm_status in {"1", "accepted", "已接单"} or stage in {
-        "follow_up",
-        "shipping_logistics",
-        "receiving_inspection",
-        "finish_inbound",
-    }:
+    normalized_confirm_status = (supplier_confirm_status or "").strip().lower()
+    if normalized_confirm_status in {"0", "pending", "pending_acceptance", "awaiting_supplier_acceptance", "待接单"}:
+        return "pending_acceptance"
+    if normalized_confirm_status in {"1", "accepted", "order_accepted", "supplier_order_accepted", "已接单"}:
         return "accepted"
+    if normalized_confirm_status in {"rejected", "order_rejected", "supplier_rejected", "已拒单", "拒单", "已拒绝"}:
+        return "rejected"
     status = _str_or_none(_field(purchase_order, "status", "orderStatus", "order_status"))
     if status == "4":
         return "cancelled"
     if status == "3" or stage == "finish_inbound":
         return "completed"
+    if stage in {"shipping_logistics", "receiving_inspection"}:
+        return "shipping"
+    if stage == "follow_up":
+        return "accepted"
     if status == "2" or stage in {"shipping_logistics", "receiving_inspection"}:
         return "accepted"
     return status or "awaiting_supplier_acceptance"
+
+
+def erp_supplier_assignment_payload(
+    source: dict[str, Any],
+    *,
+    order_key: str,
+    purchase_order_id: str,
+    fallback_status: str,
+    fallback_priority: int,
+) -> dict[str, Any] | None:
+    partner_id = _int_or_none(_field(source, "partnerId", "partner_id", "supplierId", "supplier_id"))
+    supplier_code = _str_or_none(
+        _field(source, "partnerCode", "partner_code", "supplierCode", "supplier_code", "code")
+    )
+    supplier_name = _str_or_none(
+        _field(source, "partnerName", "partner_name", "supplierName", "supplier_name", "name")
+    )
+    if partner_id is None and not supplier_code and not supplier_name:
+        return None
+    supplier_key = partner_id or supplier_code or supplier_name or "supplier"
+    dispatch_id = _int_or_none(
+        _field(
+            source,
+            "dispatchId",
+            "dispatch_id",
+            "erpDispatchId",
+            "erp_dispatch_id",
+            "supplierDispatchId",
+            "supplier_dispatch_id",
+            "acceptDispatchId",
+            "accept_dispatch_id",
+            "orderSupplierId",
+            "order_supplier_id",
+        )
+    )
+    deadline_at = _str_or_none(
+        _field(
+            source,
+            "deadlineAt",
+            "deadline_at",
+            "acceptDeadlineAt",
+            "accept_deadline_at",
+            "acceptanceDeadlineAt",
+            "acceptance_deadline_at",
+            "replyDeadlineAt",
+            "reply_deadline_at",
+            "replyDeadline",
+            "reply_deadline",
+            "expectedDate",
+            "expected_date",
+            "deliveryDate",
+            "delivery_date",
+            "supplierPromisedDeliveryDate",
+            "supplier_promised_delivery_date",
+        )
+    )
+    submitted_at = _str_or_none(
+        _field(source, "submittedAt", "submitted_at", "dispatchAt", "dispatch_at", "sentAt", "sent_at")
+    )
+    closed_at = _str_or_none(
+        _field(
+            source,
+            "closedAt",
+            "closed_at",
+            "acceptedAt",
+            "accepted_at",
+            "supplierAcceptedAt",
+            "supplier_accepted_at",
+            "confirmTime",
+            "confirm_time",
+        )
+    )
+    priority_index = _int_or_none(_field(source, "priorityIndex", "priority_index", "rank", "rankNo", "rank_no"))
+    payload = {
+        "partnerId": partner_id,
+        "supplierName": supplier_name,
+        "supplierCode": supplier_code,
+    }
+    if dispatch_id is not None:
+        payload["dispatchId"] = dispatch_id
+        payload["erpDispatchId"] = dispatch_id
+    if deadline_at:
+        payload["deadlineAt"] = deadline_at
+    if submitted_at:
+        payload["submittedAt"] = submitted_at
+    if closed_at:
+        payload["closedAt"] = closed_at
+    return {
+        "id": f"erp:{order_key}:supplier:{supplier_key}",
+        "purchaseOrderId": purchase_order_id,
+        "supplierId": str(supplier_key),
+        "supplierCode": supplier_code or str(partner_id or supplier_name),
+        "supplierName": supplier_name or supplier_code or str(partner_id),
+        "priorityIndex": priority_index or fallback_priority,
+        "status": erp_supplier_assignment_status(source, fallback=fallback_status),
+        "partnerId": partner_id,
+        "deadlineAt": deadline_at,
+        "submittedAt": submitted_at,
+        "closedAt": closed_at,
+        "payload": payload,
+    }
+
+
+def erp_supplier_assignment_status(source: dict[str, Any], *, fallback: str) -> str:
+    status = _str_or_none(
+        _field(
+            source,
+            "supplierConfirmStatus",
+            "supplier_confirm_status",
+            "acceptanceStatus",
+            "acceptance_status",
+            "status",
+        )
+    )
+    normalized = (status or "").strip().lower()
+    if normalized in {"1", "accepted", "order_accepted", "supplier_order_accepted", "已接单"}:
+        return "accepted"
+    if normalized in {"rejected", "order_rejected", "supplier_rejected", "已拒单", "拒单", "已拒绝"}:
+        return "rejected"
+    if normalized in {"delivery_created", "supplier_delivery_created", "shipment_created"}:
+        return "delivery_created"
+    if normalized in {"shipping", "delivering", "arrival_pending", "发货中"}:
+        return "shipping"
+    if normalized in {
+        "awaiting_supplier_acceptance",
+        "accept_pending",
+        "pending_acceptance",
+        "pending",
+        "0",
+        "published",
+        "待接单",
+        "待供应商接单",
+    }:
+        return "pending_acceptance"
+    return fallback or "pending_acceptance"
+
+
+def _supplier_queue_records(record: dict[str, Any]) -> list[dict[str, Any]]:
+    return _list_dicts(
+        record.get("supplierQueue")
+        or record.get("supplier_queue")
+        or record.get("acceptanceQueue")
+        or record.get("acceptance_queue")
+        or record.get("supplierAssignments")
+        or record.get("supplier_assignments")
+        or record.get("assignments")
+        or record.get("candidateSuppliers")
+        or record.get("candidate_suppliers")
+        or record.get("suppliers")
+        or record.get("candidates")
+    )
 
 
 def purchase_order_total_quantity(purchase_order: dict[str, Any], details: list[dict[str, Any]]) -> float | int | None:

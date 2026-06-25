@@ -64,7 +64,19 @@ export function purchaseStatusFromRaw(
     "draft",
     "created",
   ];
-  const acceptedStatuses = ["accepted", "order_accepted", "supplier_order_accepted", "已接单", "接单"];
+  const acceptedStatuses = [
+    "accepted",
+    "order_accepted",
+    "supplier_order_accepted",
+    "delivery_created",
+    "supplier_delivery_created",
+    "shipment_created",
+    "shipping",
+    "delivering",
+    "arrival_pending",
+    "已接单",
+    "接单",
+  ];
   const waitingAcceptanceStatuses = [
     "awaiting_supplier_acceptance",
     "supplier_acceptance_published",
@@ -97,7 +109,18 @@ export function purchaseStatusFromRaw(
   if (
     acceptedStatuses.includes(normalized) ||
     completedStatuses.includes(normalized) ||
-    hasAssignmentStatus(["accepted", "order_accepted", "supplier_order_accepted", "submitted_to_erp"])
+    hasAssignmentStatus([
+      "accepted",
+      "order_accepted",
+      "supplier_order_accepted",
+      "submitted_to_erp",
+      "delivery_created",
+      "supplier_delivery_created",
+      "shipment_created",
+      "shipping",
+      "delivering",
+      "arrival_pending",
+    ])
   ) {
     return { label: "跟单中", tone: "done" };
   }

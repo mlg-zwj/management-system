@@ -17,7 +17,13 @@ def mount_staticfiles(app: FastAPI) -> None:
     """
     挂载静态文件
     """
-    app.mount(f'{UploadConfig.UPLOAD_PREFIX}', StaticFiles(directory=f'{UploadConfig.UPLOAD_PATH}'), name='profile')
+    for prefix in {
+        UploadConfig.UPLOAD_PREFIX,
+        f'/dev-api{UploadConfig.UPLOAD_PREFIX}',
+        f'/prod-api{UploadConfig.UPLOAD_PREFIX}',
+    }:
+        mount_name = prefix.strip('/').replace('/', '-')
+        app.mount(prefix, StaticFiles(directory=f'{UploadConfig.UPLOAD_PATH}'), name=mount_name)
     for public_prefix, directory in PUBLIC_APP_SUBDIRECTORIES.items():
         if directory.exists():
             mount_name = public_prefix.strip('/').replace('/', '-')

@@ -141,31 +141,45 @@ async function responseMessage(response) {
 
 async function assertBlobIsFile(blob, contentType) {
   const normalizedType = String(contentType || blob?.type || "").toLowerCase();
-  if (!normalizedType.includes("application/json")) {
-    if (normalizedType.includes("text/html")) {
-      throw new Error("图纸预览加载失败，请检查预览地址或权限");
-    }
+  const shouldInspectText =
+    normalizedType.includes("application/json") ||
+    normalizedType.startsWith("text/") ||
+    (!normalizedType.startsWith("image/") &&
+      !normalizedType.includes("pdf") &&
+      blob?.size > 0 &&
+      blob.size < 16 * 1024);
+  if (!shouldInspectText) {
     return;
   }
+  const text = await blob.text();
+  const normalizedText = text.trim().toLowerCase();
+  if (
+    normalizedType.includes("text/html") ||
+    normalizedText.startsWith("<!doctype") ||
+    normalizedText.startsWith("<html")
+  ) {
+    throw new Error("图纸预览加载失败，请检查预览地址或权限");
+  }
   try {
-    const payload = JSON.parse(await blob.text());
+    const payload = JSON.parse(text);
     const detail = Array.isArray(payload.detail) ? payload.detail.join("; ") : payload.detail;
-    throw new Error(payload.msg || payload.message || detail || "图纸预览失败");
-  } catch (error) {
-    if (error instanceof SyntaxError) {
-      throw new Error("图纸预览失败");
+    if (payload.success === false || payload.code || payload.msg || payload.message || detail) {
+      throw new Error(payload.msg || payload.message || detail || "图纸预览失败");
     }
-    throw error;
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) {
+      throw error;
+    }
+    if (normalizedType.includes("application/json")) {
+      throw new Error("图纸预览加载失败，请检查预览地址或权限");
+    }
   }
 }
 
 async function fetchPreviewBlob(fetchUrl) {
   const token = getToken();
-  if (!token) {
-    throw new Error("请先登录后再预览图纸");
-  }
   const response = await fetch(fetchUrl, {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
     credentials: "include",
   });
   const contentType = response.headers.get("content-type") || "";

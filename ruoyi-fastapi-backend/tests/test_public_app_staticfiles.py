@@ -24,6 +24,13 @@ class PublicAppStaticFilesTestCase(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertGreater(int(response.headers.get('content-length', '0')), 0)
 
+    def test_mount_staticfiles_exposes_profile_under_gateway_prefixes(self):
+        source = (BACKEND_ROOT / 'sub_applications' / 'staticfiles.py').read_text(encoding='utf-8')
+
+        self.assertIn("UploadConfig.UPLOAD_PREFIX", source)
+        self.assertIn("f'/dev-api{UploadConfig.UPLOAD_PREFIX}'", source)
+        self.assertIn("f'/prod-api{UploadConfig.UPLOAD_PREFIX}'", source)
+
     def test_mount_staticfiles_does_not_shadow_app_version_api(self):
         app = FastAPI()
         mount_staticfiles(app)

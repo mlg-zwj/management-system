@@ -44,7 +44,7 @@ assert.equal(isPdfDrawingFile("卸料板导柱导套一概要.pdf"), true, "PDF 
 assert.equal(isDxfDrawingFile("part.dwg"), true, "DWG drawings should use the DXF preview flow");
 
 assert.match(dialogSource, /fetch\(fetchUrl/, "purchase drawing dialog should fetch the preview file instead of embedding the raw backend URL");
-assert.match(dialogSource, /Authorization: `Bearer \$\{token\}`/, "purchase drawing dialog should send the login token when fetching previews");
+assert.match(dialogSource, /headers: token \? \{ Authorization: `Bearer \$\{token\}` \} : \{\}/, "purchase drawing dialog should allow public previews without requiring a token");
 assert.match(dialogSource, /URL\.createObjectURL\(blob\)/, "purchase drawing dialog should render fetched files through a blob URL");
 assert.match(dialogSource, /URL\.revokeObjectURL/, "purchase drawing dialog should release blob URLs on close");
 assert.match(dialogSource, /text\/html/, "purchase drawing dialog should reject HTML error pages instead of embedding them");

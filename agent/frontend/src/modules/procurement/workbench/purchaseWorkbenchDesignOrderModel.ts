@@ -26,7 +26,7 @@ export function createPurchaseWorkbenchProjectNodes(
             .map(([orderLabel, orderGroups]) => ({
               id: `${projectLabel}:${designOrderLabel}:${orderLabel}`,
               label: orderLabel,
-              sourceOrder: orderByLabel.get(orderLabel.trim()),
+              sourceOrder: purchaseWorkbenchSourceOrderForNode(orderLabel, orderGroups, orderByLabel),
               materialTypeLabels: purchaseWorkbenchMaterialTypeLabels(orderGroups),
               groups: orderGroups.sort((left, right) => left.label.localeCompare(right.label, "zh-CN")),
               ...aggregatePurchaseNode(orderGroups),
@@ -53,6 +53,36 @@ export function createPurchaseWorkbenchProjectNodes(
       };
     })
     .sort((left, right) => left.label.localeCompare(right.label, "zh-CN"));
+}
+
+function purchaseWorkbenchSourceOrderForNode(
+  orderLabel: string,
+  groups: PurchaseWorkbenchGroup[],
+  orderByLabel: Map<string, ProcurementPurchaseOrder>,
+) {
+  const keys = [
+    orderLabel,
+    ...groups.flatMap((group) => [
+      group.rawOrderLabel,
+      group.queryOrderNo,
+      group.requestNo,
+      group.requestKey,
+      group.externalOrderId,
+      group.sourceOrderId,
+      group.erpOrderId,
+    ]),
+  ];
+  for (const key of keys) {
+    const normalized = compactDisplayText(key);
+    if (!normalized) {
+      continue;
+    }
+    const order = orderByLabel.get(normalized);
+    if (order) {
+      return order;
+    }
+  }
+  return undefined;
 }
 
 function purchaseWorkbenchDesignOrderLabel(group: PurchaseWorkbenchGroup) {

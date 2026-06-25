@@ -28,6 +28,7 @@ from backend.app.modules.procurement.adapters.order_snapshot_payloads import (
 )
 from backend.app.modules.procurement.adapters.order_snapshot_authority import (
     authoritative_purchase_order_payloads,
+    erp_purchase_order_payload,
 )
 from backend.app.modules.procurement.core import ensure_assignment_can_reply
 from backend.app.modules.procurement.handlers import (
@@ -570,7 +571,10 @@ def test_authoritative_order_payloads_include_erp_pr_pg_and_po_stages() -> None:
                             "requestId": 101,
                             "requestNo": "PR-1",
                             "moldNo": "M250238-P4",
+                            "partnerCode": "ERP-920209",
                             "partnerName": "供应商A",
+                            "acceptDeadlineAt": "2026-06-27T00:00:00+08:00",
+                            "supplierConfirmStatus": 0,
                         }
                     ]
                 }
@@ -592,6 +596,91 @@ def test_authoritative_order_payloads_include_erp_pr_pg_and_po_stages() -> None:
     assert result[0]["payload"]["splitGroups"][0]["categoryName"] == "五金"
     assert result[1]["payload"]["splitGroups"][0]["groupNo"] == "PG-1"
     assert result[2]["payload"]["erpEvidence"] == "purchase_order"
+    assert result[2]["assignments"] == [
+        {
+            "id": "erp:900:supplier:ERP-920209",
+            "purchaseOrderId": "erp:900",
+            "supplierId": "ERP-920209",
+            "supplierCode": "ERP-920209",
+            "supplierName": "供应商A",
+            "priorityIndex": 1,
+            "status": "pending_acceptance",
+            "partnerId": None,
+            "deadlineAt": "2026-06-27T00:00:00+08:00",
+            "submittedAt": None,
+            "closedAt": None,
+            "payload": {
+                "partnerId": None,
+                "supplierName": "供应商A",
+                "supplierCode": "ERP-920209",
+                "deadlineAt": "2026-06-27T00:00:00+08:00",
+            },
+        }
+    ]
+
+
+def test_erp_purchase_order_payload_maps_supplier_acceptance_queue_statuses() -> None:
+    design_order = {"id": 101, "requestNo": "PR-1", "moldNo": "M250238-P4"}
+    accepted = erp_purchase_order_payload(
+        design_order,
+        {
+            "id": 901,
+            "orderNo": "PO-ACCEPTED",
+            "partnerName": "已接单供应商",
+            "supplierConfirmStatus": "1",
+            "acceptedAt": "2026-06-25T10:00:00+08:00",
+        },
+        [],
+    )
+    pending = erp_purchase_order_payload(
+        design_order,
+        {
+            "id": 900,
+            "orderNo": "PO-PENDING",
+            "partnerName": "待接单供应商",
+            "supplierConfirmStatus": 0,
+            "expectedDate": "2026-06-28T00:00:00+08:00",
+        },
+        [],
+    )
+    rejected = erp_purchase_order_payload(
+        design_order,
+        {
+            "id": 902,
+            "orderNo": "PO-REJECTED",
+            "partnerName": "拒单供应商",
+            "supplierConfirmStatus": "supplier_rejected",
+        },
+        [],
+    )
+    shipping = erp_purchase_order_payload(
+        design_order,
+        {
+            "id": 903,
+            "orderNo": "PO-SHIPPING",
+            "partnerName": "发货供应商",
+            "currentStageCode": "shipping_logistics",
+        },
+        [],
+    )
+    no_supplier = erp_purchase_order_payload(
+        design_order,
+        {"id": 904, "orderNo": "PO-NO-SUPPLIER"},
+        [],
+    )
+
+    assert pending["status"] == "pending_acceptance"
+    assert pending["assignments"][0]["status"] == "pending_acceptance"
+    assert pending["assignments"][0]["supplierName"] == "待接单供应商"
+    assert pending["assignments"][0]["deadlineAt"] == "2026-06-28T00:00:00+08:00"
+    assert accepted["status"] == "accepted"
+    assert accepted["assignments"][0]["status"] == "accepted"
+    assert accepted["assignments"][0]["closedAt"] == "2026-06-25T10:00:00+08:00"
+    assert rejected["status"] == "rejected"
+    assert rejected["assignments"][0]["status"] == "rejected"
+    assert shipping["status"] == "shipping"
+    assert shipping["assignments"][0]["status"] == "shipping"
+    assert no_supplier["assignments"] == []
 
 
 def test_authoritative_order_payloads_hide_pg_when_formal_po_exists() -> None:
@@ -684,11 +773,11 @@ def test_authoritative_purchase_order_enriches_supplier_acceptance_assignment() 
 
     assert client.get_order_calls == [900]
     assert result[0]["businessStage"] == "purchase"
-    assert result[0]["status"] == "awaiting_supplier_acceptance"
+    assert result[0]["status"] == "pending_acceptance"
     assert result[0]["payload"]["details"][0]["materialName"] == "下垫脚"
     assignment = result[0]["assignments"][0]
     assert assignment["supplierName"] == "青岛韩跃金属制品有限公司"
-    assert assignment["status"] == "awaiting_supplier_acceptance"
+    assert assignment["status"] == "pending_acceptance"
     assert assignment["deadlineAt"] == "2026-06-27 00:00:00"
     assert assignment["payload"]["dispatchId"] == 701
     assert assignment["payload"]["erpDispatchId"] == 701

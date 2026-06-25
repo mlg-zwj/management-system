@@ -31,6 +31,7 @@ from backend.app.routers import (
     external_design_sync_router,
     external_procurement_router,
     external_role_messages_router,
+    erp_public_files_router,
     files_router,
     messages_router,
     procurement_orders_router,
@@ -99,6 +100,7 @@ app.include_router(external_buyer_procurement_tasks_router)
 app.include_router(external_design_sync_router)
 app.include_router(external_procurement_router)
 app.include_router(external_role_messages_router)
+app.include_router(erp_public_files_router)
 app.include_router(files_router)
 app.include_router(messages_router)
 app.include_router(buyer_procurement_tasks_router)
