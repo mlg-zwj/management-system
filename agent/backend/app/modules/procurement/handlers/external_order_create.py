@@ -55,6 +55,11 @@ async def create_external_procurement_order(
 
     async with session_factory() as session:
         existing = await deps.get_order_by_request_key(session, normalized.request_key)
+        if existing is None and normalized.stage == "quote":
+            existing = await _find_existing_quote_order_by_erp_source(
+                session,
+                normalized=normalized,
+            )
         if existing is not None:
             if normalized.stage == "purchase":
                 await _close_related_decision_quote_orders(
@@ -183,6 +188,38 @@ async def create_external_procurement_order(
         result=result,
         supplier_task_payloads=list(result["assignments"]),
     )
+
+
+async def _find_existing_quote_order_by_erp_source(
+    session: AsyncSession,
+    *,
+    normalized: external_order_inputs.CreateExternalOrderInput,
+) -> ProcurementPurchaseOrder | None:
+    conditions = []
+    if normalized.external_order_id:
+        conditions.append(
+            ProcurementPurchaseOrder.external_order_id == normalized.external_order_id
+        )
+    order_nos = {
+        value
+        for value in (normalized.order_no, normalized.external_order_no)
+        if value
+    }
+    if order_nos:
+        conditions.append(ProcurementPurchaseOrder.order_no.in_(sorted(order_nos)))
+    if not conditions:
+        return None
+    result = await session.execute(
+        select(ProcurementPurchaseOrder)
+        .where(
+            ProcurementPurchaseOrder.business_stage == "quote",
+            ProcurementPurchaseOrder.status.notin_(("closed", "cancelled")),
+            or_(*conditions),
+        )
+        .order_by(ProcurementPurchaseOrder.created_at.desc())
+    )
+    rows = result.scalars().all()
+    return rows[0] if rows else None
 
 
 def _sync_existing_assignment_erp_dispatches(

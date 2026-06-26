@@ -152,9 +152,21 @@ def test_purchase_workbench_sends_hardware_inquiry_from_supplier_row() -> None:
     assert "sendPurchaseDecisionInquiry" in api
     assert "send-inquiry" in api
     assert "<span>询价</span>" in supplier_list
+    assert "已询价" in supplier_list
     assert "onSendInquiry(task)" in supplier_list
     assert "sendPurchaseDecisionInquiry(groupId, supplierId)" in inquiry_hook
     assert "创建询价会话" not in inquiry_hook
+
+
+def test_purchase_workbench_quote_matching_does_not_fall_back_to_pr_when_pg_exists() -> None:
+    workbench_root = FRONTEND_ROOT / "modules" / "procurement" / "workbench"
+    for relative_path in ["supplierTaskHelpers.ts", "buyerTaskModel.ts"]:
+        source = (workbench_root / relative_path).read_text(encoding="utf-8")
+        assert "function concreteOrderIdentifiers(" in source
+        assert "function concreteQuoteIdentifiers(" in source
+        assert "isConcreteProcurementOrderNo(requestNo)" in source
+        assert "if (orderIds.length > 0 || quoteIds.length > 0)" in source
+        assert "return false;" in source
 
 
 def test_purchase_workbench_supplier_status_uses_acceptance_queue_empty_state() -> None:

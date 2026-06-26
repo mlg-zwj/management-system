@@ -23,13 +23,76 @@ function quoteResultFrom(notification: BuyerQuoteNotification): Record<string, u
   return getRecord(notification.quoteResult) ?? {};
 }
 
+function normalizedIdentifier(value: unknown) {
+  if (typeof value !== "string" && typeof value !== "number") {
+    return null;
+  }
+  const text = String(value).trim();
+  return text.length > 0 ? text : null;
+}
+
+function isConcreteProcurementOrderNo(value: string | null) {
+  return value ? /^(PO|PG)/i.test(value) : false;
+}
+
+function concreteOrderIdentifiers(order: ProcurementPurchaseOrder) {
+  const payload = getRecord(order.payload) ?? {};
+  const values = [
+    order.id,
+    order.orderNo,
+    order.externalOrderId,
+    order.requestKey,
+    payload.orderNo,
+    payload.groupNo,
+    payload.externalOrderId,
+    payload.groupId,
+  ];
+  const requestNo = normalizedIdentifier(order.requestNo);
+  if (isConcreteProcurementOrderNo(requestNo)) {
+    values.push(requestNo);
+  }
+  return values.map(normalizedIdentifier).filter((value): value is string => Boolean(value));
+}
+
+function concreteQuoteIdentifiers(notification: BuyerQuoteNotification) {
+  const quoteResult = quoteResultFrom(notification);
+  const order = getRecord(notification.order) ?? {};
+  const payload = getRecord(order.payload) ?? {};
+  const values = [
+    notification.purchaseOrderId,
+    notification.orderNo,
+    order.id,
+    order.orderNo,
+    order.externalOrderId,
+    order.requestKey,
+    payload.orderNo,
+    payload.groupNo,
+    payload.externalOrderId,
+    payload.groupId,
+    quoteResult.orderNo,
+    quoteResult.groupNo,
+    quoteResult.externalOrderId,
+    quoteResult.groupId,
+  ];
+  const requestNo = normalizedIdentifier(notification.requestNo);
+  if (isConcreteProcurementOrderNo(requestNo)) {
+    values.push(requestNo);
+  }
+  return values.map(normalizedIdentifier).filter((value): value is string => Boolean(value));
+}
+
 function buyerQuoteMatchesPurchaseOrder(notification: BuyerQuoteNotification, order: ProcurementPurchaseOrder) {
-  const orderIds = [order.id, order.orderNo, order.requestNo, order.externalOrderId, order.requestKey]
-    .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
-    .map((value) => value.trim());
-  return [notification.purchaseOrderId, notification.orderNo, notification.requestNo].some(
-    (value) => typeof value === "string" && orderIds.includes(value.trim()),
-  );
+  const orderIds = concreteOrderIdentifiers(order);
+  const quoteIds = concreteQuoteIdentifiers(notification);
+  if (quoteIds.some((value) => orderIds.includes(value))) {
+    return true;
+  }
+  if (orderIds.length > 0 || quoteIds.length > 0) {
+    return false;
+  }
+  const orderRequestNo = normalizedIdentifier(order.requestNo);
+  const quoteRequestNo = normalizedIdentifier(notification.requestNo);
+  return Boolean(orderRequestNo && quoteRequestNo && orderRequestNo === quoteRequestNo);
 }
 
 function normalizedAcceptanceStatus(value: unknown, fallback: string) {
@@ -66,14 +129,20 @@ function purchaseWorkbenchSupplierTaskFromAssignment(
 ): PurchaseWorkbenchSupplierTask {
   const reply = getRecord(assignment.reply) ?? {};
   const payload = getRecord(assignment.payload) ?? {};
+  const status = assignment.status;
+  const isQuoteDispatch =
+    payload.requiresPrice !== false &&
+    ["published", "quote_pending", "quote_collecting", "pending_quote"].includes(
+      String(status || "").toLowerCase(),
+    );
   return {
     id: assignment.id,
     supplierId: assignment.supplierId,
     supplierCode: assignment.supplierCode,
     supplierName: assignment.supplierName,
     priorityIndex: assignment.priorityIndex,
-    status: assignment.status,
-    statusLabel: purchaseWorkbenchSupplierStatusLabel(assignment.status),
+    status,
+    statusLabel: isQuoteDispatch ? "已询价" : purchaseWorkbenchSupplierStatusLabel(status),
     finalConfirmedPrice:
       getNumberLike(reply.finalConfirmedPrice ?? reply.final_confirmed_price) ??
       getNumberLike(payload.finalConfirmedPrice ?? payload.final_confirmed_price),
@@ -83,6 +152,7 @@ function purchaseWorkbenchSupplierTaskFromAssignment(
     deadlineAt: assignment.deadlineAt,
     submittedAt: assignment.submittedAt,
     closedAt: assignment.closedAt,
+    inquiryDispatched: isQuoteDispatch,
   };
 }
 
@@ -168,6 +238,22 @@ function purchaseWorkbenchSupplierTasksFromCandidates(
           ? normalizedAcceptanceStatus(acceptanceStatus, "pending_acceptance")
           : "queued_acceptance"
         : (getString(item.status ?? item.acceptanceStatus ?? item.acceptance_status) ?? "quote_pending");
+      const hasInquiryDispatchEvidence =
+        !isAcceptanceQueue &&
+        getString(
+          item.dispatchId ??
+            item.dispatch_id ??
+            item.erpDispatchId ??
+            item.erp_dispatch_id ??
+            item.purchaseOrderSupplierId ??
+            item.purchase_order_supplier_id ??
+            item.submittedAt ??
+            item.submitted_at ??
+            item.dispatchAt ??
+            item.dispatch_at ??
+            item.sentAt ??
+            item.sent_at,
+        ) !== null;
       return {
         id: plainText(
           item.orderSupplierId ??
@@ -193,7 +279,7 @@ function purchaseWorkbenchSupplierTasksFromCandidates(
         ),
         priorityIndex: getNumberLike(item.priorityIndex ?? item.priority_index ?? item.rank ?? item.rankNo ?? item.rank_no) ?? index + 1,
         status,
-        statusLabel: isAcceptanceQueue ? purchaseWorkbenchSupplierStatusLabel(status) : "待报价",
+        statusLabel: isAcceptanceQueue ? purchaseWorkbenchSupplierStatusLabel(status) : hasInquiryDispatchEvidence ? "已询价" : "待报价",
         finalConfirmedPrice: getNumberLike(item.finalConfirmedPrice ?? item.final_confirmed_price),
         deliveryDate: getString(item.deliveryDate ?? item.delivery_date ?? item.promisedDeliveryDate ?? item.promised_delivery_date),
         deliveryDays: getNumberLike(item.deliveryDays ?? item.delivery_days),
@@ -220,6 +306,7 @@ function purchaseWorkbenchSupplierTasksFromCandidates(
             item.confirmTime ??
             item.confirm_time,
         ),
+        inquiryDispatched: hasInquiryDispatchEvidence,
       };
     });
 }

@@ -105,20 +105,75 @@ export function canSubmitBuyerQuote(notification: BuyerQuoteNotification) {
 }
 
 function buyerQuoteMatchesPurchaseOrder(notification: BuyerQuoteNotification, order: ProcurementPurchaseOrder) {
-  const orderIds = [
+  const orderIds = concreteOrderIdentifiers(order);
+  const quoteIds = concreteQuoteIdentifiers(notification);
+  if (quoteIds.some((value) => orderIds.includes(value))) {
+    return true;
+  }
+  if (orderIds.length > 0 || quoteIds.length > 0) {
+    return false;
+  }
+  const orderRequestNo = normalizedIdentifier(order.requestNo);
+  const quoteRequestNo = normalizedIdentifier(notification.requestNo);
+  return Boolean(orderRequestNo && quoteRequestNo && orderRequestNo === quoteRequestNo);
+}
+
+function normalizedIdentifier(value: unknown) {
+  if (typeof value !== "string" && typeof value !== "number") {
+    return null;
+  }
+  const text = String(value).trim();
+  return text.length > 0 ? text : null;
+}
+
+function isConcreteProcurementOrderNo(value: string | null) {
+  return value ? /^(PO|PG)/i.test(value) : false;
+}
+
+function concreteOrderIdentifiers(order: ProcurementPurchaseOrder) {
+  const payload = getRecord(order.payload) ?? {};
+  const values = [
     order.id,
     order.orderNo,
-    order.requestNo,
     order.externalOrderId,
     order.requestKey,
-  ]
-    .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
-    .map((value) => value.trim());
-  return [
+    payload.orderNo,
+    payload.groupNo,
+    payload.externalOrderId,
+    payload.groupId,
+  ];
+  const requestNo = normalizedIdentifier(order.requestNo);
+  if (isConcreteProcurementOrderNo(requestNo)) {
+    values.push(requestNo);
+  }
+  return values.map(normalizedIdentifier).filter((value): value is string => Boolean(value));
+}
+
+function concreteQuoteIdentifiers(notification: BuyerQuoteNotification) {
+  const quoteResult = quoteResultFrom(notification);
+  const order = getRecord(notification.order) ?? {};
+  const payload = getRecord(order.payload) ?? {};
+  const values = [
     notification.purchaseOrderId,
     notification.orderNo,
-    notification.requestNo,
-  ].some((value) => typeof value === "string" && orderIds.includes(value.trim()));
+    order.id,
+    order.orderNo,
+    order.externalOrderId,
+    order.requestKey,
+    payload.orderNo,
+    payload.groupNo,
+    payload.externalOrderId,
+    payload.groupId,
+    quoteResult.orderNo,
+    quoteResult.groupNo,
+    quoteResult.externalOrderId,
+    quoteResult.groupId,
+  ];
+  const requestNo = normalizedIdentifier(notification.requestNo);
+  if (isConcreteProcurementOrderNo(requestNo)) {
+    values.push(requestNo);
+  }
+  return values.map(normalizedIdentifier).filter((value): value is string => Boolean(value));
 }
 
 export function canSubmitBuyerQuoteForCurrentOrders(

@@ -74,6 +74,7 @@ function PurchaseWorkbenchSupplierProgressRow({
   });
   const acceptedAction = row.action.kind === "accepted" ? row.action : null;
   const canSendInquiry = row.action.kind === "inquiry" && onSendInquiry;
+  const alreadyInquired = row.action.kind === "inquired";
   const quoteNotification = row.action.kind === "quote" ? row.action.notification : null;
   return (
     <div className="purchase-workbench-supplier-row">
@@ -133,6 +134,8 @@ function PurchaseWorkbenchSupplierProgressRow({
           <Send size={14} />
           <span>询价</span>
         </button>
+      ) : alreadyInquired ? (
+        <span className="purchase-workbench-supplier-placeholder">已询价</span>
       ) : (
         <span className="purchase-workbench-supplier-placeholder">-</span>
       )}

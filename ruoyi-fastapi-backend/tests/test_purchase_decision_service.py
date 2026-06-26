@@ -72,6 +72,7 @@ from module_admin.entity.vo.purchase_decision_vo import (
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderBatchCreateItemModel
 from module_admin.service.purchase_decision_confirm_service import PurchaseDecisionConfirmService
 from module_admin.service.purchase_decision_inquiry_service import PurchaseDecisionInquiryService
+from module_admin.service.purchase_decision_order_service import PurchaseDecisionOrderService
 from module_admin.service.purchase_decision_read_model_service import PurchaseDecisionReadModelService
 from module_admin.service.purchase_decision_service import PurchaseDecisionService
 
@@ -3657,6 +3658,132 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(detail_payload['mold_no'], 'M260013-P3')
         self.assertEqual(detail_payload['unit_price'], 5.9)
         self.assertEqual(detail_payload['total_price'], 119.24)
+
+    async def test_create_purchase_order_from_group_uses_supplier_quote_prices(self):
+        db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock(), execute=AsyncMock())
+        group = SimpleNamespace(
+            id=25,
+            group_no='PG20260626025',
+            request_id=55,
+            request_no='PR20260626130719',
+            supplier_id=920217,
+            supplier_name='青岛邓澳模具制造有限公司',
+            mold_id=None,
+            mold_no='M250238-P4',
+            receive_mode='company_warehouse',
+            total_quantity=1,
+            total_amount=0,
+            delivery_date=datetime(2026, 7, 10, 8, 0, 0),
+            pricing_mode='supplier_quote',
+            final_confirmed_price=8,
+            pricing_remark='supplier quote',
+            group_status='decision_confirmed',
+            abnormal_flag=False,
+            abnormal_reason=None,
+            biz_type='hardware_standard',
+        )
+        detail = SimpleNamespace(
+            request_detail_id=81301,
+            material_no='M250238-P4-A01',
+            material_name='顶料销',
+            specification='M250238-P4-A01',
+            part_name='顶料销',
+            group_quantity=1,
+            unit_price=None,
+            total_price=0,
+        )
+        order_result = SimpleNamespace(orders=[SimpleNamespace(order_id=7025, order_no='PO20260626025')])
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id_for_update',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestDao.get_purchase_request_by_id',
+                AsyncMock(return_value=SimpleNamespace(id=55, request_no='PR20260626130719')),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseOrderDao.get_purchase_order_entity_by_order_no',
+                AsyncMock(return_value=None),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.list_group_details',
+                AsyncMock(return_value=[detail]),
+            ),
+            patch.object(
+                PurchaseDecisionService,
+                '_resolve_group_pricing',
+                AsyncMock(
+                    return_value={
+                        'detail_rows': [
+                            {
+                                'request_detail_id': 81301,
+                                'material_no': 'M250238-P4-A01',
+                                'material_name': '顶料销',
+                                'specification': 'M250238-P4-A01',
+                                'group_quantity': 1,
+                                'unit_price': None,
+                                'total_price': 0,
+                            }
+                        ],
+                        'group_total_amount': None,
+                    }
+                ),
+            ),
+            patch.object(
+                PurchaseDecisionOrderService,
+                '_load_supplier_quote_for_group',
+                AsyncMock(
+                    return_value={
+                        'finalConfirmedPrice': 8,
+                        'linePrices': [{'detailIndex': 1, 'quotedPrice': 8}],
+                    }
+                ),
+            ) as load_quote,
+            patch(
+                'module_admin.service.purchase_decision_service.MoldDao.get_mold_by_mold_no',
+                AsyncMock(return_value=SimpleNamespace(id=921259, mold_no='M250238-P4')),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestDetailScrapDecisionDao.get_active_by_detail_ids',
+                AsyncMock(return_value=[]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestDetailService.sync_tracking_for_request_details',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestService.sync_status_by_detail_services',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestService.refresh_purchase_request_flow_fields',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseOrderService.create_purchase_orders_from_workbench_groups_services',
+                AsyncMock(return_value=order_result),
+            ) as create_orders,
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.mark_group_ordered',
+                AsyncMock(),
+            ),
+        ):
+            await PurchaseDecisionService.create_purchase_order_from_group_services(
+                db,
+                group_id=25,
+                operator_id=7,
+                operator_name='tester',
+            )
+
+        load_quote.assert_awaited_once()
+        self.assertEqual(load_quote.await_args.kwargs['group_id'], 25)
+        self.assertEqual(load_quote.await_args.kwargs['supplier_id'], 920217)
+        group_payload = create_orders.await_args.args[1][0]
+        self.assertEqual(group_payload['total_amount'], 8)
+        self.assertEqual(group_payload['details'][0]['unit_price'], 8)
+        self.assertEqual(group_payload['details'][0]['total_price'], 8)
 
     async def test_create_purchase_order_from_group_recalculates_hardware_detail_price(self):
         db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock(), execute=AsyncMock())

@@ -44,7 +44,9 @@ async def list_supplier_orders(
         if active_statuses is not None:
             stmt = stmt.where(ProcurementOrderSupplier.status.in_(active_statuses))
         result = await session.execute(stmt)
-        return [order_supplier_payload(assignment, order) for assignment, order in result.all()]
+        return dedupe_supplier_order_payloads(
+            [order_supplier_payload(assignment, order) for assignment, order in result.all()]
+        )
 
 
 async def list_supplier_orders_for_supplier(
@@ -79,7 +81,129 @@ async def list_supplier_orders_for_supplier(
         if active_statuses is not None:
             stmt = stmt.where(ProcurementOrderSupplier.status.in_(active_statuses))
         result = await session.execute(stmt)
-        return [order_supplier_payload(assignment, order) for assignment, order in result.all()]
+        return dedupe_supplier_order_payloads(
+            [order_supplier_payload(assignment, order) for assignment, order in result.all()]
+        )
+
+
+def dedupe_supplier_order_payloads(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Hide duplicate local projections for the same ERP dispatch in supplier queues."""
+
+    selected: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for item in items:
+        key = _supplier_order_dedupe_key(item)
+        if key is None:
+            selected[("row", _text(item.get("id")) or str(len(selected)), "")] = item
+            continue
+        current = selected.get(key)
+        if current is None or _supplier_order_rank(item) > _supplier_order_rank(current):
+            selected[key] = item
+    return sorted(selected.values(), key=_supplier_order_sort_key, reverse=True)
+
+
+def _supplier_order_dedupe_key(item: dict[str, Any]) -> tuple[str, str, str] | None:
+    order = _dict(item.get("order"))
+    payload = _dict(item.get("payload"))
+    order_payload = _dict(order.get("payload"))
+    supplier_key = _first_text(
+        payload,
+        item,
+        "externalSupplierId",
+        "external_supplier_id",
+        "partnerId",
+        "partner_id",
+        "supplierCode",
+        "supplier_code",
+        "supplierName",
+        "supplier_name",
+    )
+    if not supplier_key:
+        return None
+    dispatch_id = _first_text(
+        payload,
+        "dispatchId",
+        "dispatch_id",
+        "erpDispatchId",
+        "erp_dispatch_id",
+        "purchaseOrderSupplierId",
+        "purchase_order_supplier_id",
+    )
+    if dispatch_id:
+        return ("dispatch", supplier_key, dispatch_id)
+    order_key = _first_text(
+        order,
+        order_payload,
+        payload,
+        "externalOrderId",
+        "external_order_id",
+        "groupId",
+        "group_id",
+        "orderNo",
+        "order_no",
+        "groupNo",
+        "group_no",
+    )
+    if not order_key:
+        return None
+    return ("order", supplier_key, order_key)
+
+
+def _supplier_order_rank(item: dict[str, Any]) -> tuple[int, str]:
+    status_rank = {
+        "accepted": 80,
+        "quoted": 70,
+        "submitted_to_erp": 65,
+        "quote_submitted_to_erp": 65,
+        "published": 50,
+        "quote_pending": 50,
+        "quote_collecting": 50,
+        "rejected": 30,
+        "expired": 20,
+        "closed": 10,
+    }
+    status = str(item.get("status") or "").lower()
+    return (status_rank.get(status, 0), _supplier_order_sort_time(item))
+
+
+def _supplier_order_sort_key(item: dict[str, Any]) -> str:
+    return _supplier_order_sort_time(item)
+
+
+def _supplier_order_sort_time(item: dict[str, Any]) -> str:
+    order = _dict(item.get("order"))
+    return max(
+        _text(item.get("repliedAt")) or "",
+        _text(item.get("submittedAt")) or "",
+        _text(item.get("createdAt")) or "",
+        _text(order.get("createdAt")) or "",
+    )
+
+
+def _dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _text(value: Any) -> str | None:
+    if value in (None, ""):
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _first_text(*sources_and_keys: Any) -> str | None:
+    sources: list[dict[str, Any]] = []
+    keys: list[str] = []
+    for item in sources_and_keys:
+        if isinstance(item, dict):
+            sources.append(item)
+        elif isinstance(item, str):
+            keys.append(item)
+    for source in sources:
+        for key in keys:
+            value = _text(source.get(key))
+            if value:
+                return value
+    return None
 
 
 async def get_supplier_order(

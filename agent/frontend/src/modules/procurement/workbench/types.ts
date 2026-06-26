@@ -65,6 +65,7 @@ export type PurchaseWorkbenchSupplierTask = {
   deadlineAt?: string | null;
   submittedAt?: string | null;
   closedAt?: string | null;
+  inquiryDispatched?: boolean;
   quoteNotification?: BuyerQuoteNotification | null;
 };
 

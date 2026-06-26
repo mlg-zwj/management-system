@@ -418,6 +418,97 @@ def test_get_supplier_order_by_id_returns_assignment_payload() -> None:
     assert result["order"]["orderNo"] == order.order_no
 
 
+def test_supplier_order_list_dedupes_same_erp_dispatch() -> None:
+    older = {
+        "id": "old-assignment",
+        "status": "published",
+        "supplierCode": "ERP-920217",
+        "createdAt": "2026-06-26T13:11:00",
+        "payload": {"erpDispatchId": 750, "externalSupplierId": 920217},
+        "order": {"orderNo": "PG20260626025", "externalOrderId": "813"},
+    }
+    latest = {
+        "id": "latest-assignment",
+        "status": "quoted",
+        "supplierCode": "ERP-920217",
+        "createdAt": "2026-06-26T13:12:00",
+        "repliedAt": "2026-06-26T13:15:00",
+        "payload": {"dispatchId": 750, "externalSupplierId": 920217},
+        "order": {"orderNo": "PG20260626025", "externalOrderId": "813"},
+    }
+
+    result = procurement_orders.order_queries.dedupe_supplier_order_payloads(
+        [older, latest]
+    )
+
+    assert [item["id"] for item in result] == ["latest-assignment"]
+
+
+def test_external_quote_projection_reuses_existing_pg_order_by_erp_identity() -> None:
+    existing = _order()
+    existing.request_key = "erp-purchase-inquiry:PG20260626025:quote"
+    existing.external_order_id = "813"
+    existing.order_no = "PG20260626025"
+    existing.request_no = "PR20260626130719"
+    assignment = _assignment(existing, status="published")
+    assignment.payload = {"externalSupplierId": 920217}
+    session = _FakeSession(execute_rows=[existing])
+
+    async def fake_get_order_by_request_key(
+        _session: _FakeSession,
+        _request_key: str,
+    ) -> None:
+        return None
+
+    async def fake_assignments_for_order(
+        _session: _FakeSession,
+        order_id: UUID,
+    ) -> list[ProcurementOrderSupplier]:
+        assert order_id == existing.id
+        return [assignment]
+
+    async def fail_ensure_supplier(*_args: Any, **_kwargs: Any) -> ProcurementSupplier:
+        raise AssertionError("existing PG projection should be reused")
+
+    dependencies = (
+        external_order_projection.default_external_order_projection_dependencies(
+            get_order_by_request_key=fake_get_order_by_request_key,
+            assignments_for_order=fake_assignments_for_order,
+            ensure_supplier_from_external=fail_ensure_supplier,
+        )
+    )
+
+    transaction = _run(
+        external_order_projection.create_external_procurement_order(
+            lambda: session,  # type: ignore[arg-type]
+            {
+                "requestKey": "erp-quote-dispatch:813:750",
+                "externalOrderId": "813",
+                "externalOrderNo": "PG20260626025",
+                "orderNo": "PG20260626025",
+                "requestNo": "PR20260626130719",
+                "orderType": "quote",
+                "suppliers": [
+                    {
+                        "externalSupplierId": 920217,
+                        "supplierCode": "ERP-920217",
+                        "dispatchId": 750,
+                    }
+                ],
+            },
+            default_quote_ttl_hours=24,
+            default_reply_timeout_minutes=30,
+            dependencies=dependencies,
+        )
+    )
+
+    assert transaction.result["created"] is False
+    assert transaction.supplier_task_payloads == []
+    assert assignment.payload["dispatchId"] == 750
+    assert assignment.payload["erpDispatchId"] == 750
+    assert session.added == []
+
+
 def test_external_order_with_price_defaults_to_purchase_stage(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1905,6 +1996,7 @@ def test_award_resets_quote_reply_for_formal_acceptance(
             order.id,
             {
                 "replyTimeoutMinutes": 10,
+                "deliveryDate": "2026-06-20",
                 "selectedSuppliers": [{"supplierCode": supplier.supplier_code}],
             },
         )
@@ -1926,6 +2018,23 @@ def test_award_resets_quote_reply_for_formal_acceptance(
     assert trace.responsible_role == "supplier"
     assert trace.request_no == order.request_no
     assert trace.order_no == order.order_no
+
+    session.get_map[(ProcurementOrderSupplier, assignment.id)] = assignment
+    accepted = _run(
+        service.record_supplier_reply(
+            order_supplier_id=assignment.id,
+            auth_user_id=assignment.supplier_auth_user_id,
+            reply={"accepted": True},
+        )
+    )
+
+    assert accepted is not None
+    assert order.status == "accepted"
+    assert assignment.status == "accepted"
+    followup = next(item for item in session.added if isinstance(item, ProcurementFollowupTask))
+    assert followup.purchase_order_id == order.id
+    assert followup.order_supplier_id == assignment.id
+    assert followup.delivery_date == "2026-06-20"
 
 
 def test_supplier_acceptance_callback_includes_request_no(

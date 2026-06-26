@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import sys
 
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.dao.purchase_order_dao import PurchaseOrderDao
 from module_admin.dao.purchase_request_dao import PurchaseRequestDao
 from module_admin.dao.purchase_request_split_group_dao import PurchaseRequestSplitGroupDao
+from module_admin.entity.do.purchase_supplier_ai_dispatch_do import PurchaseSupplierAiDispatch
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderBatchCreateResultModel
 from module_admin.service.purchase_order_service import PurchaseOrderService
 from module_admin.service.purchase_request_detail_service import PurchaseRequestDetailService
@@ -41,6 +43,199 @@ class PurchaseDecisionOrderService:
             return None
         try:
             return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def _clean_text(value) -> str | None:
+        text = str(value or '').strip()
+        return text or None
+
+    @classmethod
+    async def _resolve_supplier_quote_pricing_payload(
+        cls,
+        db: AsyncSession,
+        *,
+        group_snapshot: dict,
+        order_details: list[dict],
+        pricing_payload: dict,
+    ) -> dict:
+        if cls._clean_text(group_snapshot.get('pricing_mode')) != 'supplier_quote':
+            return pricing_payload
+        supplier_id = cls._to_int(group_snapshot.get('supplier_id'))
+        group_id = cls._to_int(group_snapshot.get('id'))
+        if supplier_id is None or group_id is None or not order_details:
+            return pricing_payload
+        quote = await cls._load_supplier_quote_for_group(
+            db,
+            group_id=group_id,
+            supplier_id=supplier_id,
+        )
+        if quote is None:
+            return pricing_payload
+        detail_rows = cls._supplier_quote_detail_rows(
+            order_details=order_details,
+            pricing_payload=pricing_payload,
+            quote=quote,
+            final_confirmed_price=cls._to_float(group_snapshot.get('final_confirmed_price')),
+        )
+        if not detail_rows:
+            return pricing_payload
+        has_unpriced = any(item.get('unit_price') is None for item in detail_rows)
+        total_amount = (
+            None
+            if has_unpriced
+            else round(sum(float(item.get('total_price') or 0) for item in detail_rows), 2)
+        )
+        return {
+            **pricing_payload,
+            'detail_rows': detail_rows,
+            'group_total_amount': total_amount,
+            'pricing_source': 'supplier_quote',
+        }
+
+    @classmethod
+    async def _load_supplier_quote_for_group(
+        cls,
+        db: AsyncSession,
+        *,
+        group_id: int,
+        supplier_id: int,
+    ) -> dict | None:
+        result = await db.execute(
+            select(PurchaseSupplierAiDispatch)
+            .where(
+                PurchaseSupplierAiDispatch.source_type == 'split_group',
+                PurchaseSupplierAiDispatch.source_id == int(group_id),
+                PurchaseSupplierAiDispatch.supplier_id == int(supplier_id),
+                PurchaseSupplierAiDispatch.stage == 'quote',
+                PurchaseSupplierAiDispatch.status == 'quote_replied',
+                func.coalesce(PurchaseSupplierAiDispatch.is_deleted, 0) != 1,
+            )
+            .order_by(PurchaseSupplierAiDispatch.id.desc())
+        )
+        dispatch = result.scalars().first()
+        if dispatch is None:
+            return None
+        reply = getattr(dispatch, 'reply', None)
+        if not isinstance(reply, dict):
+            return None
+        quote_results = reply.get('quoteResults')
+        if isinstance(quote_results, list):
+            for item in quote_results:
+                if isinstance(item, dict):
+                    return item
+            return None
+        return reply
+
+    @classmethod
+    def _supplier_quote_detail_rows(
+        cls,
+        *,
+        order_details: list[dict],
+        pricing_payload: dict,
+        quote: dict,
+        final_confirmed_price: float | None,
+    ) -> list[dict]:
+        base_rows = {
+            int(item.get('request_detail_id')): item
+            for item in pricing_payload.get('detail_rows', [])
+            if item.get('request_detail_id') is not None
+        }
+        line_prices = [
+            item for item in quote.get('linePrices', []) if isinstance(item, dict)
+        ]
+        rows: list[dict] = []
+        for index, detail in enumerate(order_details):
+            request_detail_id = cls._to_int(detail.get('request_detail_id'))
+            base_row = dict(base_rows.get(request_detail_id, {}))
+            line = cls._supplier_quote_line_for_detail(
+                line_prices,
+                detail=detail,
+                index=index,
+            )
+            quantity = cls._to_float(detail.get('group_quantity')) or 1
+            unit_price, total_price = cls._supplier_quote_line_amounts(
+                line,
+                quantity=quantity,
+                fallback_total=final_confirmed_price if len(order_details) == 1 else None,
+            )
+            rows.append(
+                {
+                    **base_row,
+                    'request_detail_id': request_detail_id,
+                    'material_no': base_row.get('material_no') or detail.get('material_no'),
+                    'material_name': base_row.get('material_name') or detail.get('material_name'),
+                    'specification': base_row.get('specification') or detail.get('specification'),
+                    'part_name': base_row.get('part_name') or detail.get('part_name'),
+                    'group_quantity': quantity,
+                    'unit_price': unit_price,
+                    'total_price': total_price,
+                }
+            )
+        return rows
+
+    @classmethod
+    def _supplier_quote_line_for_detail(
+        cls,
+        line_prices: list[dict],
+        *,
+        detail: dict,
+        index: int,
+    ) -> dict | None:
+        request_detail_id = cls._to_int(detail.get('request_detail_id'))
+        material_no = cls._clean_text(detail.get('material_no'))
+        for line in line_prices:
+            line_detail_id = cls._to_int(
+                line.get('requestDetailId')
+                or line.get('request_detail_id')
+                or line.get('detailId')
+                or line.get('detail_id')
+            )
+            if request_detail_id is not None and line_detail_id == request_detail_id:
+                return line
+            line_index = cls._to_int(line.get('detailIndex') or line.get('detail_index'))
+            if line_index is not None and line_index in {index, index + 1}:
+                return line
+            line_material_no = cls._clean_text(line.get('materialNo') or line.get('material_no'))
+            if material_no and line_material_no == material_no:
+                return line
+        return line_prices[index] if index < len(line_prices) else None
+
+    @classmethod
+    def _supplier_quote_line_amounts(
+        cls,
+        line: dict | None,
+        *,
+        quantity: float,
+        fallback_total: float | None,
+    ) -> tuple[float | None, float | None]:
+        line = line or {}
+        unit_price = cls._to_float(
+            line.get('quotedPrice')
+            or line.get('unitPrice')
+            or line.get('price')
+            or line.get('unit_price')
+        )
+        total_price = cls._to_float(
+            line.get('totalPrice')
+            or line.get('total_price')
+            or line.get('amount')
+        )
+        if unit_price is None and total_price is None:
+            total_price = fallback_total
+        if unit_price is None and total_price is not None:
+            unit_price = round(total_price / quantity, 6) if quantity else total_price
+        if total_price is None and unit_price is not None:
+            total_price = round(unit_price * quantity, 2)
+        return unit_price, total_price
+
+    @staticmethod
+    def _to_int(value) -> int | None:
+        if value in (None, ''):
+            return None
+        try:
+            return int(value)
         except (TypeError, ValueError):
             return None
 
@@ -157,6 +352,12 @@ class PurchaseDecisionOrderService:
         if not order_details and not applied_idle_decisions:
             raise ValueError('当前分组没有可下单明细')
         pricing_payload = await service._resolve_group_pricing(db, group_snapshot, order_details)
+        pricing_payload = await cls._resolve_supplier_quote_pricing_payload(
+            db,
+            group_snapshot=group_snapshot,
+            order_details=order_details,
+            pricing_payload=pricing_payload,
+        )
         block_reason = cls.build_order_create_block_reason(
             group_snapshot=group_snapshot,
             normalized_status=normalized_status,

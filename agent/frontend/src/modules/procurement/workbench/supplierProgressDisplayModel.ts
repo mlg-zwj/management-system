@@ -6,6 +6,7 @@ import { formatDateTime, formatNumber } from "./utils";
 
 type SupplierProgressAction =
   | { kind: "accepted"; canFollowup: boolean; canReportException: boolean }
+  | { kind: "inquired" }
   | { kind: "inquiry" }
   | { kind: "quote"; notification: BuyerQuoteNotification }
   | { kind: "none" };
@@ -81,7 +82,19 @@ function supplierProgressAction({
     return { kind: "quote", notification: task.quoteNotification };
   }
   if (canSendInquiry && task.supplierId) {
+    if (supplierProgressTaskAlreadyInquired(task)) {
+      return { kind: "inquired" };
+    }
     return { kind: "inquiry" };
   }
   return { kind: "none" };
+}
+
+function supplierProgressTaskAlreadyInquired(task: PurchaseWorkbenchSupplierTask) {
+  const status = String(task.status || "").toLowerCase();
+  return (
+    Boolean(task.inquiryDispatched) ||
+    (["published", "quote_pending", "quote_collecting", "pending_quote"].includes(status) &&
+      Boolean(task.submittedAt || task.deadlineAt || task.closedAt))
+  );
 }
