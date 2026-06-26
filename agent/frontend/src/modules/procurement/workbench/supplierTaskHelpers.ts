@@ -124,6 +124,54 @@ function normalizedAcceptanceStatus(value: unknown, fallback: string) {
   return normalized || fallback;
 }
 
+function finalConfirmedPriceFromRecords(records: Array<Record<string, unknown> | null | undefined>) {
+  for (const record of records) {
+    if (!record) {
+      continue;
+    }
+    const price = getNumberLike(
+      record.finalConfirmedPrice ??
+        record.final_confirmed_price ??
+        record.totalPrice ??
+        record.total_price ??
+        record.totalAmount ??
+        record.total_amount ??
+        record.quoteAmount ??
+        record.quote_amount ??
+        record.price,
+    );
+    if (price !== null) {
+      return price;
+    }
+  }
+  return null;
+}
+
+function assignmentFinalConfirmedPrice(
+  assignment: ProcurementOrderAssignment,
+  reply: Record<string, unknown>,
+  payload: Record<string, unknown>,
+) {
+  const order = getRecord(assignment.order);
+  const orderPayload = getRecord(order?.payload);
+  return finalConfirmedPriceFromRecords([
+    reply,
+    payload,
+    getRecord(payload.awardPayload),
+    getRecord(payload.award_payload),
+    getRecord(payload.acceptedSupplier),
+    getRecord(payload.accepted_supplier),
+    getRecord(payload.supplier),
+    order,
+    orderPayload,
+    getRecord(orderPayload?.awardPayload),
+    getRecord(orderPayload?.award_payload),
+    getRecord(orderPayload?.acceptedSupplier),
+    getRecord(orderPayload?.accepted_supplier),
+    getRecord(orderPayload?.supplier),
+  ]);
+}
+
 function purchaseWorkbenchSupplierTaskFromAssignment(
   assignment: ProcurementOrderAssignment,
 ): PurchaseWorkbenchSupplierTask {
@@ -143,9 +191,7 @@ function purchaseWorkbenchSupplierTaskFromAssignment(
     priorityIndex: assignment.priorityIndex,
     status,
     statusLabel: isQuoteDispatch ? "已询价" : purchaseWorkbenchSupplierStatusLabel(status),
-    finalConfirmedPrice:
-      getNumberLike(reply.finalConfirmedPrice ?? reply.final_confirmed_price) ??
-      getNumberLike(payload.finalConfirmedPrice ?? payload.final_confirmed_price),
+    finalConfirmedPrice: assignmentFinalConfirmedPrice(assignment, reply, payload),
     deliveryDate: getString(reply.deliveryDate ?? reply.delivery_date),
     deliveryDays: getNumberLike(reply.deliveryDays ?? reply.delivery_days),
     quotedAt: getString(assignment.repliedAt ?? reply.quotedAt ?? reply.quoted_at),
@@ -280,7 +326,7 @@ function purchaseWorkbenchSupplierTasksFromCandidates(
         priorityIndex: getNumberLike(item.priorityIndex ?? item.priority_index ?? item.rank ?? item.rankNo ?? item.rank_no) ?? index + 1,
         status,
         statusLabel: isAcceptanceQueue ? purchaseWorkbenchSupplierStatusLabel(status) : hasInquiryDispatchEvidence ? "已询价" : "待报价",
-        finalConfirmedPrice: getNumberLike(item.finalConfirmedPrice ?? item.final_confirmed_price),
+        finalConfirmedPrice: finalConfirmedPriceFromRecords([item]),
         deliveryDate: getString(item.deliveryDate ?? item.delivery_date ?? item.promisedDeliveryDate ?? item.promised_delivery_date),
         deliveryDays: getNumberLike(item.deliveryDays ?? item.delivery_days),
         deadlineAt: getString(
@@ -330,6 +376,14 @@ function mergePurchaseWorkbenchSupplierTasks(
     byId.set(key, {
       ...(existing ?? {}),
       ...task,
+      finalConfirmedPrice: task.finalConfirmedPrice ?? existing?.finalConfirmedPrice,
+      deliveryDate: task.deliveryDate ?? existing?.deliveryDate,
+      deliveryDays: task.deliveryDays ?? existing?.deliveryDays,
+      quotedAt: task.quotedAt ?? existing?.quotedAt,
+      deadlineAt: task.deadlineAt ?? existing?.deadlineAt,
+      submittedAt: task.submittedAt ?? existing?.submittedAt,
+      closedAt: task.closedAt ?? existing?.closedAt,
+      inquiryDispatched: task.inquiryDispatched ?? existing?.inquiryDispatched,
       status: statusSource.status,
       statusLabel: statusSource.statusLabel,
       quoteNotification: task.quoteNotification ?? existing?.quoteNotification ?? null,

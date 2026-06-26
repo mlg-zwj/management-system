@@ -70,6 +70,7 @@ from module_admin.entity.vo.purchase_decision_vo import (
     PurchaseDecisionHardwareQuoteSubmitModel,
 )
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderBatchCreateItemModel
+from module_admin.service.purchase_decision_candidate_service import PurchaseDecisionCandidateService
 from module_admin.service.purchase_decision_confirm_service import PurchaseDecisionConfirmService
 from module_admin.service.purchase_decision_inquiry_service import PurchaseDecisionInquiryService
 from module_admin.service.purchase_decision_order_service import PurchaseDecisionOrderService
@@ -125,9 +126,11 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             'config_order_map = {}',
             "'source_type': 'hardware_price'",
             'PurchaseDecisionGroupCandidateModel.model_validate(item).model_dump()',
-            "'quote_status_label': '已报价'",
-            "'price_source_label': '当前有效价'",
-            "'price_source_label': '本次报价'",
+            "def quote_status_payload(",
+            "label = '已截单/已报价未中标'",
+            "label = '已中标'",
+            "price_source_label='当前有效价'",
+            "price_source_label='本次报价'",
         ]:
             self.assertNotIn(marker, decision_service)
             self.assertIn(marker, candidate_service)
@@ -367,6 +370,67 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload['details'][0]['weight'], 0.25)
         self.assertEqual(payload['quoteScope'][0]['unit_price'], 37.0)
         self.assertEqual(payload['requiredDeliveryDate'], '2026-07-09T00:00:00')
+
+    async def test_candidate_quote_status_keeps_closed_quoted_supplier_as_not_awarded(self):
+        db = SimpleNamespace(
+            execute=AsyncMock(
+                return_value=_FakeDbResult(
+                    [
+                        SimpleNamespace(
+                            id=10,
+                            supplier_id=1,
+                            status='quote_replied',
+                            replied_at=datetime(2026, 6, 26, 10, 0, 0),
+                            deadline_at=datetime(2026, 6, 27, 10, 0, 0),
+                            reply={'finalConfirmedPrice': 56},
+                        ),
+                        SimpleNamespace(
+                            id=11,
+                            supplier_id=2,
+                            status='closed',
+                            replied_at=datetime(2026, 6, 26, 10, 1, 0),
+                            deadline_at=datetime(2026, 6, 27, 10, 0, 0),
+                            reply={'finalConfirmedPrice': 72},
+                        ),
+                        SimpleNamespace(
+                            id=12,
+                            supplier_id=3,
+                            status='closed',
+                            replied_at=None,
+                            deadline_at=datetime(2026, 6, 27, 10, 0, 0),
+                            reply={'linePrices': [{'quotedPrice': 64}]},
+                        ),
+                    ]
+                )
+            )
+        )
+        group = SimpleNamespace(id=740, supplier_id=1, group_status='decision_confirmed')
+        candidates = [
+            SimpleNamespace(partner_id=1, status='selected'),
+            SimpleNamespace(partner_id=2, status='pending'),
+            SimpleNamespace(partner_id=3, status='pending'),
+        ]
+
+        with patch.object(
+            PurchaseDecisionCandidateService,
+            'resolve_group_pricing',
+            AsyncMock(return_value={'group_total_amount': None}),
+        ):
+            result = await PurchaseDecisionCandidateService.build_candidate_quote_status_map(
+                db,
+                group=group,
+                details=[],
+                candidates=candidates,
+            )
+
+        self.assertEqual(result[1]['quote_status'], 'awarded_quote')
+        self.assertEqual(result[1]['quote_status_label'], '已中标')
+        self.assertEqual(result[1]['price_source_label'], '本次报价')
+        self.assertEqual(result[2]['quote_status'], 'closed_quoted_not_awarded')
+        self.assertEqual(result[2]['quote_status_label'], '已截单/已报价未中标')
+        self.assertEqual(result[2]['price_source_label'], '本次报价')
+        self.assertEqual(result[3]['quote_status_label'], '已截单/已报价未中标')
+        self.assertEqual(result[1]['quoted_supplier_count'], 3)
 
     def test_hardware_quote_logic_is_owned_by_hardware_quote_service(self):
         decision_service = (
@@ -1805,6 +1869,102 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.details[0].unit_price, 2)
         self.assertEqual(result.details[0].total_price, 6)
         self.assertEqual(result.total_amount, 6)
+
+    async def test_get_group_detail_uses_selected_supplier_quote_prices_after_order(self):
+        db = SimpleNamespace()
+        group = SimpleNamespace(
+            id=25,
+            group_no='PG20260626025',
+            request_id=55,
+            request_no='PR20260626130719',
+            supplier_id=920217,
+            supplier_name='Supplier A',
+            biz_type='hardware_standard',
+            category_name='hardware',
+            mold_no='M250238-P4',
+            receive_mode='company_warehouse',
+            detail_count=1,
+            total_quantity=1,
+            total_amount=0,
+            delivery_date=datetime(2026, 7, 10, 8, 0, 0),
+            pricing_mode='supplier_quote',
+            final_confirmed_price=8,
+            group_status='ordered',
+            order_id=7025,
+            order_no='PO20260626025',
+        )
+        detail = SimpleNamespace(
+            request_detail_id=81301,
+            material_no='M250238-P4-A01',
+            material_name='Top Pin',
+            specification='M250238-P4-A01',
+            part_name='Top Pin',
+            group_quantity=1,
+            unit_price=None,
+            total_price=0,
+        )
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.list_group_details',
+                AsyncMock(return_value=[detail]),
+            ),
+            patch.object(
+                PurchaseDecisionService,
+                '_resolve_group_pricing',
+                AsyncMock(
+                    return_value={
+                        'detail_rows': [
+                            {
+                                'request_detail_id': 81301,
+                                'material_no': 'M250238-P4-A01',
+                                'material_name': 'Top Pin',
+                                'specification': 'M250238-P4-A01',
+                                'group_quantity': 1,
+                                'unit_price': None,
+                                'total_price': 0,
+                            }
+                        ],
+                        'group_total_amount': None,
+                    }
+                ),
+            ),
+            patch.object(
+                PurchaseDecisionOrderService,
+                '_load_supplier_quote_for_group',
+                AsyncMock(
+                    return_value={
+                        'finalConfirmedPrice': 8,
+                        'linePrices': [{'requestDetailId': 81301, 'quotedPrice': 8}],
+                    }
+                ),
+            ) as load_quote,
+            patch.object(
+                PurchaseDecisionService,
+                '_get_or_rebuild_group_candidates',
+                AsyncMock(return_value=[]),
+            ),
+            patch.object(
+                PurchaseDecisionService,
+                '_build_candidate_quote_status_map',
+                AsyncMock(return_value={}),
+            ),
+            patch.object(
+                PurchaseDecisionService,
+                '_load_group_detail_source_map',
+                AsyncMock(return_value={}),
+            ),
+        ):
+            result = await PurchaseDecisionService.get_group_detail_services(db, 25)
+
+        load_quote.assert_awaited_once()
+        self.assertEqual(result.total_amount, 8)
+        self.assertEqual(result.details[0].unit_price, 8)
+        self.assertEqual(result.details[0].total_price, 8)
 
     async def test_get_group_detail_exposes_steel_long_fee_breakdown(self):
         db = SimpleNamespace(execute=AsyncMock())
@@ -3784,6 +3944,29 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(group_payload['total_amount'], 8)
         self.assertEqual(group_payload['details'][0]['unit_price'], 8)
         self.assertEqual(group_payload['details'][0]['total_price'], 8)
+
+    async def test_supplier_quote_loader_keeps_closed_replied_quote(self):
+        replied_dispatch = SimpleNamespace(
+            reply={
+                'quoteResults': [
+                    {
+                        'finalConfirmedPrice': 8,
+                        'linePrices': [{'requestDetailId': 81301, 'quotedPrice': 8}],
+                    }
+                ]
+            }
+        )
+        empty_dispatch = SimpleNamespace(reply=None)
+        db = SimpleNamespace(execute=AsyncMock(return_value=_FakeDbResult([empty_dispatch, replied_dispatch])))
+
+        result = await PurchaseDecisionOrderService._load_supplier_quote_for_group(
+            db,
+            group_id=25,
+            supplier_id=920217,
+        )
+
+        self.assertEqual(result['finalConfirmedPrice'], 8)
+        self.assertEqual(result['linePrices'][0]['quotedPrice'], 8)
 
     async def test_create_purchase_order_from_group_recalculates_hardware_detail_price(self):
         db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock(), execute=AsyncMock())

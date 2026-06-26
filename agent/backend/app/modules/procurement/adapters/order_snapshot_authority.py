@@ -655,11 +655,14 @@ def erp_purchase_order_payload(
     status = erp_purchase_order_status(purchase_order)
     order_key = order_id or order_no or f"{request_no or 'request'}:{len(details)}"
     detail_payload = normalize_erp_purchase_order_details(details, purchase_order, design_order)
+    total_amount = purchase_order_total_amount(purchase_order, detail_payload)
     erp_payload = {
         **purchase_order,
         "orderNo": order_no,
         "requestNo": request_no,
         "moldNo": mold_no,
+        "totalAmount": total_amount,
+        "finalConfirmedPrice": total_amount,
         "designOrder": design_order,
         "progressSnapshot": purchase_order,
     }
@@ -672,6 +675,8 @@ def erp_purchase_order_payload(
         "detailCount": len(detail_payload) or _int_or_none(_field(design_order, "itemCount", "item_count")),
         "itemCount": len(detail_payload) or _int_or_none(_field(design_order, "itemCount", "item_count")),
         "totalQuantity": purchase_order_total_quantity(purchase_order, detail_payload),
+        "totalAmount": total_amount,
+        "finalConfirmedPrice": total_amount,
         "deliveryQuantity": purchase_order_delivery_quantity(purchase_order, detail_payload),
         "erpPayload": erp_payload,
         "erpProgress": purchase_order,
@@ -696,6 +701,7 @@ def erp_purchase_order_payload(
             supplier_name=supplier_name,
             supplier_code=supplier_code,
             status=status,
+            total_amount=total_amount,
         ),
         "createdAt": _str_or_none(_field(purchase_order, "createdAt", "created_at", "orderDate", "order_date")),
     }
@@ -722,7 +728,69 @@ def normalize_erp_purchase_order_details(
                 "moldNo": _field(detail, "moldNo", "mold_no") or mold_no,
             }
         )
-    return normalized
+    return fill_purchase_order_detail_amounts(
+        normalized,
+        total_amount=purchase_order_direct_total_amount(purchase_order),
+    )
+
+
+def fill_purchase_order_detail_amounts(
+    details: list[dict[str, Any]],
+    *,
+    total_amount: float | int | None,
+) -> list[dict[str, Any]]:
+    if not details or total_amount is None or total_amount <= 0:
+        return details
+    missing_indexes: list[int] = []
+    existing_total = 0.0
+    for index, detail in enumerate(details):
+        total_price = purchase_order_detail_total_amount(detail)
+        unit_price = purchase_order_detail_unit_price(detail)
+        if (total_price is None or total_price == 0) and unit_price is not None and unit_price > 0:
+            quantity = purchase_order_detail_quantity(detail)
+            total_price = round(unit_price * quantity, 2)
+        if total_price is None or (total_price == 0 and (unit_price is None or unit_price == 0)):
+            missing_indexes.append(index)
+            continue
+        existing_total += float(total_price)
+        if unit_price is None:
+            quantity = purchase_order_detail_quantity(detail)
+            detail["unitPrice"] = round(float(total_price) / quantity, 6) if quantity else total_price
+            detail["unit_price"] = detail["unitPrice"]
+        detail["totalPrice"] = total_price
+        detail["total_price"] = total_price
+    remaining_amount = round(float(total_amount) - existing_total, 2)
+    if not missing_indexes or remaining_amount <= 0:
+        return details
+    total_quantity = sum(purchase_order_detail_quantity(details[index]) for index in missing_indexes)
+    allocated_amount = 0.0
+    for position, index in enumerate(missing_indexes):
+        detail = details[index]
+        quantity = purchase_order_detail_quantity(detail)
+        if position == len(missing_indexes) - 1:
+            line_total = round(remaining_amount - allocated_amount, 2)
+        else:
+            line_total = round(remaining_amount * quantity / total_quantity, 2) if total_quantity else 0
+            allocated_amount = round(allocated_amount + line_total, 2)
+        unit_price = round(line_total / quantity, 6) if quantity else line_total
+        detail["unitPrice"] = unit_price
+        detail["unit_price"] = unit_price
+        detail["totalPrice"] = line_total
+        detail["total_price"] = line_total
+    return details
+
+
+def purchase_order_detail_quantity(detail: dict[str, Any]) -> float:
+    quantity = _float_or_none(_field(detail, "quantity", "qty", "orderQuantity", "order_quantity"))
+    return quantity if quantity and quantity > 0 else 1.0
+
+
+def purchase_order_detail_unit_price(detail: dict[str, Any]) -> float | None:
+    return _float_or_none(_field(detail, "unitPrice", "unit_price", "price"))
+
+
+def purchase_order_detail_total_amount(detail: dict[str, Any]) -> float | None:
+    return _float_or_none(_field(detail, "totalPrice", "total_price", "lineAmount", "line_amount", "amount"))
 
 
 def erp_purchase_order_assignments(
@@ -732,6 +800,7 @@ def erp_purchase_order_assignments(
     supplier_name: str | None,
     supplier_code: str | None,
     status: str,
+    total_amount: float | int | None = None,
 ) -> list[dict[str, Any]]:
     explicit_sources = _supplier_queue_records(purchase_order)
     sources = explicit_sources or [
@@ -744,6 +813,10 @@ def erp_purchase_order_assignments(
     assignments: list[dict[str, Any]] = []
     seen: set[str] = set()
     for index, source in enumerate(sources):
+        source = {
+            **({"totalAmount": total_amount, "finalConfirmedPrice": total_amount} if total_amount is not None else {}),
+            **source,
+        }
         assignment = erp_supplier_assignment_payload(
             source,
             order_key=order_key,
@@ -874,11 +947,16 @@ def erp_supplier_assignment_payload(
         )
     )
     priority_index = _int_or_none(_field(source, "priorityIndex", "priority_index", "rank", "rankNo", "rank_no"))
+    total_amount = purchase_order_total_amount(source, [])
     payload = {
         "partnerId": partner_id,
         "supplierName": supplier_name,
         "supplierCode": supplier_code,
     }
+    if total_amount is not None:
+        payload["totalAmount"] = total_amount
+        payload["totalPrice"] = total_amount
+        payload["finalConfirmedPrice"] = total_amount
     if dispatch_id is not None:
         payload["dispatchId"] = dispatch_id
         payload["erpDispatchId"] = dispatch_id
@@ -960,6 +1038,37 @@ def purchase_order_total_quantity(purchase_order: dict[str, Any], details: list[
         return direct
     total = sum(_float_or_none(_field(row, "quantity", "qty", "orderQuantity", "order_quantity")) or 0 for row in details)
     return total or None
+
+
+def purchase_order_total_amount(purchase_order: dict[str, Any], details: list[dict[str, Any]]) -> float | int | None:
+    direct = purchase_order_direct_total_amount(purchase_order)
+    if direct is not None:
+        return direct
+    total = sum(
+        _float_or_none(
+            _field(row, "totalPrice", "total_price", "lineAmount", "line_amount", "amount")
+        )
+        or 0
+        for row in details
+    )
+    return total or None
+
+
+def purchase_order_direct_total_amount(purchase_order: dict[str, Any]) -> float | int | None:
+    return _float_or_none(
+        _field(
+            purchase_order,
+            "finalConfirmedPrice",
+            "final_confirmed_price",
+            "totalPrice",
+            "total_price",
+            "totalAmount",
+            "total_amount",
+            "orderAmount",
+            "order_amount",
+            "amount",
+        )
+    )
 
 
 def purchase_order_delivery_quantity(purchase_order: dict[str, Any], details: list[dict[str, Any]]) -> float | int | None:

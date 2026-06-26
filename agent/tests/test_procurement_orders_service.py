@@ -858,6 +858,7 @@ def test_authoritative_purchase_order_enriches_supplier_acceptance_assignment() 
                     "partnerId": 920207,
                     "partnerName": "青岛韩跃金属制品有限公司",
                     "supplierConfirmStatus": "0",
+                    "totalAmount": 8,
                     "dispatchId": 701,
                     "acceptDeadlineAt": "2026-06-27 00:00:00",
                 }
@@ -877,13 +878,61 @@ def test_authoritative_purchase_order_enriches_supplier_acceptance_assignment() 
     assert client.get_order_calls == [900]
     assert result[0]["businessStage"] == "purchase"
     assert result[0]["status"] == "pending_acceptance"
+    assert result[0]["payload"]["totalAmount"] == 8
+    assert result[0]["payload"]["finalConfirmedPrice"] == 8
     assert result[0]["payload"]["details"][0]["materialName"] == "下垫脚"
+    assert result[0]["payload"]["details"][0]["unitPrice"] == 8
+    assert result[0]["payload"]["details"][0]["totalPrice"] == 8
     assignment = result[0]["assignments"][0]
     assert assignment["supplierName"] == "青岛韩跃金属制品有限公司"
     assert assignment["status"] == "pending_acceptance"
     assert assignment["deadlineAt"] == "2026-06-27 00:00:00"
     assert assignment["payload"]["dispatchId"] == 701
     assert assignment["payload"]["erpDispatchId"] == 701
+    assert assignment["payload"]["finalConfirmedPrice"] == 8
+
+
+def test_erp_purchase_order_payload_distributes_header_amount_to_unpriced_details() -> None:
+    result = erp_purchase_order_payload(
+        {"id": 101, "requestNo": "PR-1", "moldNo": "M250238-P4"},
+        {
+            "id": 900,
+            "orderNo": "PO-1",
+            "partnerName": "Supplier A",
+            "totalAmount": 40,
+        },
+        [
+            {"orderDetailId": 1, "materialName": "Part A", "quantity": 1, "totalPrice": 0},
+            {"orderDetailId": 2, "materialName": "Part B", "quantity": 3, "totalPrice": 0},
+        ],
+    )
+
+    assert result["payload"]["details"][0]["unitPrice"] == 10
+    assert result["payload"]["details"][0]["totalPrice"] == 10
+    assert result["payload"]["details"][1]["unitPrice"] == 10
+    assert result["payload"]["details"][1]["totalPrice"] == 30
+    assert result["payload"]["totalAmount"] == 40
+
+
+def test_erp_purchase_order_payload_prefers_detail_unit_price_for_subtotal() -> None:
+    result = erp_purchase_order_payload(
+        {"id": 101, "requestNo": "PR-1", "moldNo": "M250238-P4"},
+        {
+            "id": 900,
+            "orderNo": "PO-1",
+            "partnerName": "Supplier A",
+            "totalAmount": 20,
+        },
+        [
+            {"orderDetailId": 1, "materialName": "Part A", "quantity": 2, "unitPrice": 7, "totalPrice": 0},
+            {"orderDetailId": 2, "materialName": "Part B", "quantity": 1, "totalPrice": 0},
+        ],
+    )
+
+    assert result["payload"]["details"][0]["unitPrice"] == 7
+    assert result["payload"]["details"][0]["totalPrice"] == 14
+    assert result["payload"]["details"][1]["unitPrice"] == 6
+    assert result["payload"]["details"][1]["totalPrice"] == 6
 
 
 def test_external_purchase_order_uses_erp_awarded_supplier_only(

@@ -669,6 +669,54 @@ class PurchaseDecisionCandidateService:
             'Hardware price matched during split; pending manual supplier decision': '已命中五金当前有效价，等待采购确认候选供应商',
         }.get(text, text)
 
+    @staticmethod
+    def dispatch_reply_has_quote(reply) -> bool:
+        if not isinstance(reply, dict):
+            return False
+        for key in (
+            'finalConfirmedPrice',
+            'final_confirmed_price',
+            'totalPrice',
+            'total_price',
+            'totalAmount',
+            'total_amount',
+            'quoteAmount',
+            'quote_amount',
+        ):
+            if reply.get(key) not in (None, ''):
+                return True
+        line_prices = reply.get('linePrices') or reply.get('line_prices')
+        return isinstance(line_prices, list) and len(line_prices) > 0
+
+    @classmethod
+    def quote_status_payload(
+        cls,
+        *,
+        supplier_id: int,
+        selected_supplier_id: int | None,
+        quote_status: str,
+        price_source: str | None,
+        price_source_label: str | None,
+        quoted_at,
+        quoted_supplier_count: int,
+    ) -> dict:
+        label = '逾期报价' if quote_status == 'late_quote' else '已报价'
+        status = quote_status
+        if selected_supplier_id == supplier_id:
+            status = 'awarded_quote'
+            label = '已中标'
+        elif selected_supplier_id is not None:
+            status = 'closed_quoted_not_awarded'
+            label = '已截单/已报价未中标'
+        return {
+            'quote_status': status,
+            'quote_status_label': label,
+            'price_source': price_source,
+            'price_source_label': price_source_label,
+            'quoted_at': quoted_at,
+            'quoted_supplier_count': quoted_supplier_count,
+        }
+
     @classmethod
     async def build_candidate_quote_status_map(
         cls,
@@ -689,6 +737,7 @@ class PurchaseDecisionCandidateService:
         group_id = cls.optional_int(cls._get_group_value(group, 'id', None)) or cls.optional_int(
             cls._get_group_value(group, 'group_id', None)
         )
+        selected_supplier_id = cls.optional_int(cls._get_group_value(group, 'supplier_id', None))
         quoted_count = 0
         quote_task_map: dict[int, dict] = {}
         if group_id is not None and hasattr(db, 'execute'):
@@ -717,7 +766,11 @@ class PurchaseDecisionCandidateService:
                 status = str(getattr(dispatch, 'status', '') or '')
                 replied_at = getattr(dispatch, 'replied_at', None)
                 deadline_at = getattr(dispatch, 'deadline_at', None)
-                if status in {'quote_replied', 'quote_submitted', 'quoted'}:
+                reply = getattr(dispatch, 'reply', None)
+                has_quote_reply = replied_at is not None or cls.dispatch_reply_has_quote(reply)
+                if status in {'quote_replied', 'quote_submitted', 'quoted'} or (
+                    status in {'closed', 'cancelled'} and has_quote_reply
+                ):
                     quote_status = 'late_quote' if deadline_at and replied_at and replied_at > deadline_at else 'quoted'
                     price_source = 'supplier_quote'
                 elif status in {'closed', 'cancelled'}:
@@ -763,35 +816,38 @@ class PurchaseDecisionCandidateService:
             master_price = pricing_payload.get('group_total_amount')
             task_status = quote_task_map.get(supplier_id, {})
             if master_price is not None and float(master_price) > 0:
-                result[supplier_id] = {
-                    'quote_status': 'quoted',
-                    'quote_status_label': '已报价',
-                    'price_source': 'master_price',
-                    'price_source_label': '当前有效价',
-                    'quoted_at': task_status.get('quoted_at'),
-                    'quoted_supplier_count': quoted_count,
-                }
+                result[supplier_id] = cls.quote_status_payload(
+                    supplier_id=supplier_id,
+                    selected_supplier_id=selected_supplier_id,
+                    quote_status='quoted',
+                    price_source='master_price',
+                    price_source_label='当前有效价',
+                    quoted_at=task_status.get('quoted_at'),
+                    quoted_supplier_count=quoted_count,
+                )
                 continue
             if candidate_status == 'quoted':
-                result[supplier_id] = {
-                    'quote_status': 'quoted',
-                    'quote_status_label': '已报价',
-                    'price_source': 'supplier_quote',
-                    'price_source_label': '本次报价',
-                    'quoted_at': task_status.get('quoted_at'),
-                    'quoted_supplier_count': max(quoted_count, 1),
-                }
+                result[supplier_id] = cls.quote_status_payload(
+                    supplier_id=supplier_id,
+                    selected_supplier_id=selected_supplier_id,
+                    quote_status='quoted',
+                    price_source='supplier_quote',
+                    price_source_label='本次报价',
+                    quoted_at=task_status.get('quoted_at'),
+                    quoted_supplier_count=max(quoted_count, 1),
+                )
                 continue
             quote_status = task_status.get('quote_status')
             if quote_status in {'quoted', 'late_quote'}:
-                result[supplier_id] = {
-                    'quote_status': quote_status,
-                    'quote_status_label': '逾期报价' if quote_status == 'late_quote' else '已报价',
-                    'price_source': 'supplier_quote',
-                    'price_source_label': '本次报价',
-                    'quoted_at': task_status.get('quoted_at'),
-                    'quoted_supplier_count': quoted_count,
-                }
+                result[supplier_id] = cls.quote_status_payload(
+                    supplier_id=supplier_id,
+                    selected_supplier_id=selected_supplier_id,
+                    quote_status=quote_status,
+                    price_source='supplier_quote',
+                    price_source_label='本次报价',
+                    quoted_at=task_status.get('quoted_at'),
+                    quoted_supplier_count=quoted_count,
+                )
                 continue
             if quote_status == 'closed_no_quote':
                 result[supplier_id] = {

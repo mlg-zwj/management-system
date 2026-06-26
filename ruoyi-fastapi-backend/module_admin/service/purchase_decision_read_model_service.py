@@ -48,6 +48,12 @@ class PurchaseDecisionReadModelService:
                 await PurchaseRequestSplitGroupDao.list_group_details(db, int(group_snapshot['id']))
             )
             pricing_payload = await service._resolve_group_pricing(db, group_snapshot, details)
+            pricing_payload = await PurchaseDecisionOrderService._resolve_supplier_quote_pricing_payload(
+                db,
+                group_snapshot=group_snapshot,
+                order_details=details,
+                pricing_payload=pricing_payload,
+            )
             order_create_block_reason = PurchaseDecisionOrderService.build_order_create_block_reason(
                 group_snapshot=group_snapshot,
                 normalized_status=normalized_status,
@@ -114,6 +120,17 @@ class PurchaseDecisionReadModelService:
                 details,
                 preview_supplier_id=preview_supplier_id,
             )
+        pricing_group_snapshot = (
+            {**group_snapshot, 'supplier_id': int(preview_supplier_id)}
+            if preview_supplier_id is not None
+            else group_snapshot
+        )
+        pricing_payload = await PurchaseDecisionOrderService._resolve_supplier_quote_pricing_payload(
+            db,
+            group_snapshot=pricing_group_snapshot,
+            order_details=details,
+            pricing_payload=pricing_payload,
+        )
         candidates = await service._get_or_rebuild_group_candidates(db, group_id, group_snapshot, details)
         quote_status_map = await service._build_candidate_quote_status_map(
             db,

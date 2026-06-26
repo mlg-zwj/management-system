@@ -109,24 +109,25 @@ class PurchaseDecisionOrderService:
                 PurchaseSupplierAiDispatch.source_id == int(group_id),
                 PurchaseSupplierAiDispatch.supplier_id == int(supplier_id),
                 PurchaseSupplierAiDispatch.stage == 'quote',
-                PurchaseSupplierAiDispatch.status == 'quote_replied',
+                PurchaseSupplierAiDispatch.status.in_(
+                    ('quote_replied', 'quote_submitted', 'quoted', 'closed', 'cancelled')
+                ),
                 func.coalesce(PurchaseSupplierAiDispatch.is_deleted, 0) != 1,
             )
             .order_by(PurchaseSupplierAiDispatch.id.desc())
         )
-        dispatch = result.scalars().first()
-        if dispatch is None:
-            return None
-        reply = getattr(dispatch, 'reply', None)
-        if not isinstance(reply, dict):
-            return None
-        quote_results = reply.get('quoteResults')
-        if isinstance(quote_results, list):
-            for item in quote_results:
-                if isinstance(item, dict):
-                    return item
-            return None
-        return reply
+        for dispatch in result.scalars().all():
+            reply = getattr(dispatch, 'reply', None)
+            if not isinstance(reply, dict):
+                continue
+            quote_results = reply.get('quoteResults')
+            if isinstance(quote_results, list):
+                for item in quote_results:
+                    if isinstance(item, dict):
+                        return item
+                continue
+            return reply
+        return None
 
     @classmethod
     def _supplier_quote_detail_rows(

@@ -2,6 +2,7 @@ import type { ProcurementPurchaseOrder } from "@/lib/api";
 import type { PurchaseWorkbenchGroup, PurchaseWorkbenchProjectNode } from "./types";
 import { purchaseWorkbenchMaterialTypeLabels } from "./purchaseWorkbenchMaterialGroupModel";
 import { aggregatePurchaseNode } from "./purchaseWorkbenchStatusModel";
+import { purchaseWorkbenchSummaryGroups } from "./purchaseWorkbenchTreeModel";
 import { compactDisplayText } from "./utils";
 
 export function createPurchaseWorkbenchProjectNodes(
@@ -23,16 +24,19 @@ export function createPurchaseWorkbenchProjectNodes(
       const designOrders = Array.from(designOrderMap.entries())
         .map(([designOrderLabel, orderMap]) => {
           const orders = Array.from(orderMap.entries())
-            .map(([orderLabel, orderGroups]) => ({
-              id: `${projectLabel}:${designOrderLabel}:${orderLabel}`,
-              label: orderLabel,
-              sourceOrder: purchaseWorkbenchSourceOrderForNode(orderLabel, orderGroups, orderByLabel),
-              materialTypeLabels: purchaseWorkbenchMaterialTypeLabels(orderGroups),
-              groups: orderGroups.sort((left, right) => left.label.localeCompare(right.label, "zh-CN")),
-              ...aggregatePurchaseNode(orderGroups),
-            }))
+            .map(([orderLabel, orderGroups]) => {
+              const summaryGroups = purchaseWorkbenchSummaryGroups(orderGroups);
+              return {
+                id: `${projectLabel}:${designOrderLabel}:${orderLabel}`,
+                label: orderLabel,
+                sourceOrder: purchaseWorkbenchSourceOrderForNode(orderLabel, orderGroups, orderByLabel),
+                materialTypeLabels: purchaseWorkbenchMaterialTypeLabels(summaryGroups),
+                groups: orderGroups.sort((left, right) => left.label.localeCompare(right.label, "zh-CN")),
+                ...aggregatePurchaseNode(summaryGroups),
+              };
+            })
             .sort((left, right) => left.label.localeCompare(right.label, "zh-CN"));
-          const allGroups = orders.flatMap((order) => order.groups);
+          const allGroups = orders.flatMap((order) => purchaseWorkbenchSummaryGroups(order.groups));
           return {
             id: `${projectLabel}:${designOrderLabel}`,
             label: designOrderLabel,
@@ -43,7 +47,7 @@ export function createPurchaseWorkbenchProjectNodes(
         })
         .sort((left, right) => left.label.localeCompare(right.label, "zh-CN"));
       const allGroups = designOrders.flatMap((designOrder) =>
-        designOrder.orders.flatMap((order) => order.groups),
+        designOrder.orders.flatMap((order) => purchaseWorkbenchSummaryGroups(order.groups)),
       );
       return {
         id: projectLabel,

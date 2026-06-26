@@ -1,4 +1,5 @@
 import type { PurchaseWorkbenchGroup, PurchaseWorkbenchOrderNode } from "./types";
+import { mergePurchaseWorkbenchGroups } from "./purchaseWorkbenchGroupModel";
 import { compactDisplayText } from "./utils";
 
 export function isPendingBuyerTaskSplitGroup(group: PurchaseWorkbenchGroup) {
@@ -35,6 +36,28 @@ export function shouldRenderPurchaseWorkbenchGroup(
 
 export function purchaseWorkbenchRelatedDetailCount(groups: PurchaseWorkbenchGroup[]) {
   return groups.reduce((sum, item) => sum + item.details.length, 0);
+}
+
+export function purchaseWorkbenchSummaryGroups(groups: PurchaseWorkbenchGroup[]) {
+  const result: PurchaseWorkbenchGroup[] = [];
+  const visited = new Set<string>();
+  for (const group of groups) {
+    if (visited.has(group.id)) {
+      continue;
+    }
+    if (!isPendingBuyerTaskSplitGroup(group)) {
+      visited.add(group.id);
+      result.push(group);
+      continue;
+    }
+    const candidates = groups.filter((item) => pendingSplitGroupsShareIdentity(item, group));
+    const preferredFamily = preferredPendingSplitSourceFamily(candidates);
+    const relatedGroups = candidates.filter((item) => pendingSplitSourceFamily(item) === preferredFamily);
+    candidates.forEach((item) => visited.add(item.id));
+    const [first, ...rest] = relatedGroups.length > 0 ? relatedGroups : [group];
+    result.push(rest.reduce((current, item) => mergePurchaseWorkbenchGroups(current, item), first));
+  }
+  return result;
 }
 
 function pendingSplitGroupsShareIdentity(left: PurchaseWorkbenchGroup, right: PurchaseWorkbenchGroup) {

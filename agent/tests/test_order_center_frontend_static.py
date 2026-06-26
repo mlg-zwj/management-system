@@ -169,6 +169,23 @@ def test_purchase_workbench_quote_matching_does_not_fall_back_to_pr_when_pg_exis
         assert "return false;" in source
 
 
+def test_purchase_workbench_supplier_progress_uses_award_price_fallbacks() -> None:
+    source = (
+        FRONTEND_ROOT
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "supplierTaskHelpers.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "function assignmentFinalConfirmedPrice(" in source
+    assert "getRecord(payload.awardPayload)" in source
+    assert "getRecord(orderPayload?.awardPayload)" in source
+    assert "record.totalAmount" in source
+    assert "record.quoteAmount" in source
+    assert "finalConfirmedPrice: task.finalConfirmedPrice ?? existing?.finalConfirmedPrice" in source
+
+
 def test_purchase_workbench_supplier_status_uses_acceptance_queue_empty_state() -> None:
     component = (
         FRONTEND_ROOT
@@ -237,6 +254,13 @@ def test_purchase_workbench_keeps_split_tasks_for_best_source_selection() -> Non
         / "workbench"
         / "purchaseWorkbenchSnapshotModel.ts"
     ).read_text(encoding="utf-8")
+    design_model = (
+        FRONTEND_ROOT
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchDesignOrderModel.ts"
+    ).read_text(encoding="utf-8")
     tree_model = (
         FRONTEND_ROOT
         / "modules"
@@ -264,6 +288,10 @@ def test_purchase_workbench_keeps_split_tasks_for_best_source_selection() -> Non
     assert "items.length" in tree_model
     assert "purchaseWorkbenchRelatedDetailCount(items)" in tree_model
     assert "pendingSplitSourceFamilyRank(family)" in tree_model
+    assert "export function purchaseWorkbenchSummaryGroups(" in tree_model
+    assert "mergePurchaseWorkbenchGroups(current, item)" in tree_model
+    assert "purchaseWorkbenchSummaryGroups(orderGroups)" in design_model
+    assert "purchaseWorkbenchSummaryGroups(order.groups)" in design_model
 
 
 def test_purchase_workbench_prefers_pg_order_label_over_request_no() -> None:
