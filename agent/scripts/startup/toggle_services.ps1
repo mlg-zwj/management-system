@@ -262,6 +262,56 @@ function Test-HttpOk([string]$Url, [int]$TimeoutSeconds = 5) {
   }
 }
 
+function Test-FrontendApiProxyHealthy([int]$Port, [string]$BasePath) {
+  $normalizedBasePath = $BasePath.Trim().TrimEnd("/")
+  $apiPath = if ([string]::IsNullOrWhiteSpace($normalizedBasePath)) {
+    "/api/procurement-agent/sessions/role-queue/purchase_user"
+  } else {
+    "$normalizedBasePath/api/procurement-agent/sessions/role-queue/purchase_user"
+  }
+  $url = "http://127.0.0.1:$Port$apiPath"
+  try {
+    $response = Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec 5
+    $contentType = [string]$response.Headers["Content-Type"]
+    return [int]$response.StatusCode -ge 200 -and [int]$response.StatusCode -lt 400 -and $contentType.ToLowerInvariant().Contains("application/json")
+  } catch {
+    $webResponse = $_.Exception.Response
+    if ($null -eq $webResponse) {
+      return $false
+    }
+    $statusCode = [int]$webResponse.StatusCode
+    $contentType = [string]$webResponse.Headers["Content-Type"]
+    if ([string]::IsNullOrWhiteSpace($contentType) -and $webResponse.ContentType) {
+      $contentType = [string]$webResponse.ContentType
+    }
+    return ($statusCode -in @(401, 403) -and $contentType.ToLowerInvariant().Contains("application/json"))
+  }
+}
+
+function Test-FrontendHealthy([int]$Port, [string]$BasePath) {
+  $normalizedBasePath = $BasePath.Trim().TrimEnd("/")
+  $frontendPath = if ([string]::IsNullOrWhiteSpace($normalizedBasePath)) {
+    "/chat"
+  } else {
+    "$normalizedBasePath/chat"
+  }
+  $frontendUrl = "http://127.0.0.1:$Port$frontendPath"
+  return (Test-HttpOk $frontendUrl) -and (Test-FrontendApiProxyHealthy $Port $BasePath)
+}
+
+function Wait-FrontendHealthy([int]$Port, [string]$BasePath, [int]$TimeoutSeconds = 60) {
+  Write-Info "Waiting for frontend app and API proxy on port $Port..."
+  $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+  while ((Get-Date) -lt $deadline) {
+    if (Test-FrontendHealthy $Port $BasePath) {
+      Write-Info "Frontend app and API proxy are ready on http://127.0.0.1:$Port$BasePath"
+      return
+    }
+    Start-Sleep -Seconds 2
+  }
+  throw "Frontend health check failed: chat page or /api/procurement-agent proxy is unhealthy."
+}
+
 function Clear-FrontendDevCache {
   $frontendRoot = (Resolve-Path (Join-Path $ProjectDir "frontend")).Path
   $cacheDir = Join-Path $frontendRoot ".next\dev"
@@ -735,12 +785,11 @@ function Start-Backend {
 
 function Start-Frontend {
   if (Test-ProjectPortRunning $FrontendPort $FrontendPidFile) {
-    $frontendUrl = "http://127.0.0.1:$FrontendPort$FrontendBasePath/chat"
-    if (Test-HttpOk $frontendUrl) {
+    if (Test-FrontendHealthy $FrontendPort $FrontendBasePath) {
       Write-Info "Frontend already running on $FrontendPort"
       return
     }
-    Write-Info "Frontend owns port $FrontendPort but $frontendUrl is not healthy; restarting frontend."
+    Write-Info "Frontend owns port $FrontendPort but page or API proxy is not healthy; restarting frontend."
     Stop-PidFileProcess $FrontendPidFile "frontend"
     Stop-ProjectProcessByPort $FrontendPort "frontend"
   }
@@ -773,6 +822,7 @@ function Start-Frontend {
     -PassThru
   Set-Content -LiteralPath $FrontendPidFile -Value $process.Id
   Wait-ProjectPortReady $FrontendPort "Frontend" $FrontendPidFile $FrontendErrLog 60
+  Wait-FrontendHealthy $FrontendPort $FrontendBasePath 90
 }
 
 function Stop-PidFileProcess([string]$PidFile, [string]$Name) {

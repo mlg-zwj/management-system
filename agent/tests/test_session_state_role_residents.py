@@ -12,6 +12,7 @@ from backend.app.modules.procurement.adapters.role_queue import (
     is_actionable_buyer_quote_notification,
     is_actionable_supplier_order,
 )
+from backend.app.modules.procurement.adapters import buyer_execution_visibility
 from backend.app.modules.procurement.handlers.role_resident_sync import (
     sync_buyer_resident_quotes as _sync_buyer_resident_quotes,
     sync_purchase_manager_execution_state as _sync_purchase_manager_execution_state,
@@ -353,6 +354,65 @@ def test_buyer_quote_sync_removes_stale_submitted_quote_notification() -> None:
     assert session_state.patch is not None
     assert session_state.patch["buyer_quote_notifications"] == []
     assert updated.state["buyer_quote_notifications"] == []
+
+
+def test_buyer_resident_sync_removes_erp_terminal_procurement_items(monkeypatch) -> None:
+    cancelled_task = {
+        "id": "task-cancelled",
+        "status": "pending_order",
+        "requestNo": "PR-CANCELLED",
+        "externalRequestId": "525",
+    }
+    active_task = {
+        "id": "task-active",
+        "status": "pending_split",
+        "requestNo": "PR-ACTIVE",
+        "externalRequestId": "526",
+    }
+    cancelled_quote = {
+        "id": "quote-cancelled",
+        "status": "quote_collecting",
+        "requestNo": "PR-CANCELLED",
+        "orderNo": "PG-CANCELLED",
+    }
+    snapshot = SessionSnapshot(
+        id=uuid4(),
+        user_id=uuid4(),
+        title="采购人员常驻会话",
+        state={
+            "roleResidentKey": "purchase_user",
+            "buyer_procurement_tasks": [cancelled_task, active_task],
+            "buyer_procurement_task_history": [cancelled_task],
+            "buyer_quote_notifications": [cancelled_quote],
+            "messages": [],
+        },
+    )
+    session_state = _FakeSessionStatePatch()
+
+    async def fake_terminal_request_identities(_records, _settings):
+        return {"PR-CANCELLED"}, {"525"}
+
+    monkeypatch.setattr(
+        buyer_execution_visibility.order_visibility_db,
+        "terminal_purchase_request_identities_from_database",
+        fake_terminal_request_identities,
+    )
+
+    updated = _run(
+        _sync_buyer_resident_quotes(
+            session_state=session_state,  # type: ignore[arg-type]
+            snapshot=snapshot,
+            purchase_orders=[],
+            buyer_user_id=str(snapshot.user_id),
+            include_all=True,
+        )
+    )
+
+    assert session_state.patch is not None
+    assert session_state.patch["buyer_procurement_tasks"] == [active_task]
+    assert session_state.patch["buyer_procurement_task_history"] == []
+    assert session_state.patch["buyer_quote_notifications"] == []
+    assert updated.state["buyer_procurement_tasks"] == [active_task]
 
 
 def test_role_queue_filters_design_approval_rows_by_actionable_flag() -> None:

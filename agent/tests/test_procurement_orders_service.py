@@ -50,6 +50,18 @@ from backend.app.services.procurement_orders import ProcurementOrderService
 UTC = timezone.utc
 
 
+@pytest.fixture(autouse=True)
+def _disable_erp_db_workbench_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def no_db_workbench_payloads(_settings: Settings) -> list[dict[str, Any]]:
+        return []
+
+    monkeypatch.setattr(
+        procurement_orders.order_queries.order_snapshot_db,
+        "active_purchase_workbench_payloads",
+        no_db_workbench_payloads,
+    )
+
+
 class _ScalarRows:
     def __init__(self, rows: list[Any]) -> None:
         self._rows = rows
@@ -1158,6 +1170,58 @@ def test_list_purchase_orders_uses_db_delivery_fallback_without_erp_token(
 
     assert len(fallback_calls) == 1
     assert result[0]["payload"]["details"][0]["supplierDeliveryQuantity"] == 1
+
+
+def test_list_purchase_orders_hides_locally_cancelled_projection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    order = _order(status="cancelled")
+    session = _FakeSession(execute_rows=[order])
+
+    async def fake_terminal_requests(_payloads: list[dict[str, Any]], _settings: Settings) -> set[str]:
+        return set()
+
+    monkeypatch.setattr(
+        procurement_orders.order_queries.order_visibility.order_visibility_db,
+        "terminal_purchase_request_nos_from_database",
+        fake_terminal_requests,
+    )
+
+    service = ProcurementOrderService(session_factory=lambda: session)  # type: ignore[arg-type]
+    result = _run(service.list_purchase_orders(erp_token=None, settings=Settings(DB_HOST="")))
+
+    assert result == []
+
+
+def test_list_purchase_orders_hides_local_projection_when_erp_request_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    order = _order(status="quote_collecting", payload={"erpPayload": {"requestNo": "PR-1"}})
+    session = _FakeSession(execute_rows=[order])
+    seen_payloads: list[dict[str, Any]] = []
+
+    async def fake_assignments_for_order(
+        _session: _FakeSession,
+        _order_id: UUID,
+    ) -> list[ProcurementOrderSupplier]:
+        return []
+
+    async def fake_terminal_requests(payloads: list[dict[str, Any]], _settings: Settings) -> set[str]:
+        seen_payloads.extend(payloads)
+        return {"PR-1"}
+
+    monkeypatch.setattr(procurement_orders, "_assignments_for_order", fake_assignments_for_order)
+    monkeypatch.setattr(
+        procurement_orders.order_queries.order_visibility.order_visibility_db,
+        "terminal_purchase_request_nos_from_database",
+        fake_terminal_requests,
+    )
+
+    service = ProcurementOrderService(session_factory=lambda: session)  # type: ignore[arg-type]
+    result = _run(service.list_purchase_orders(erp_token=None, settings=Settings(DB_HOST="192.168.3.5")))
+
+    assert seen_payloads[0]["requestNo"] == "PR-1"
+    assert result == []
 
 
 def test_list_purchase_orders_ignores_erp_snapshot_errors(

@@ -2,19 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import {
-  publishBuyerProcurementTaskInquiry,
-  refreshBuyerProcurementTaskSplitDetail,
-  type BuyerProcurementTask,
-} from "@/lib/api";
+import { refreshBuyerProcurementTaskSplitDetail, type BuyerProcurementTask } from "@/lib/api";
 import {
   isVisibleBuyerProcurementTask,
   shouldRefreshBuyerTaskSplitDetail,
 } from "@/modules/procurement/workbench/buyerTaskModel";
-import {
-  buyerTaskPublishMessage,
-  buyerTaskPublishStep,
-} from "@/modules/procurement/workbench/buyerTaskPublishFeedbackModel";
+import { buyerTaskPublishMessage, buyerTaskPublishStep } from "@/modules/procurement/workbench/buyerTaskPublishFeedbackModel";
+import { publishBuyerSplitTaskInquiry as publishBuyerProcurementTaskInquiry } from "@/modules/procurement/workbench/buyerSplitTaskPublishRequest";
 
 type UseBuyerSplitTaskActionsOptions = {
   sessionId: string;
@@ -75,11 +69,12 @@ export function useBuyerSplitTaskActions({
   const publishBuyerTaskInquiry = useCallback(
     (task: BuyerProcurementTask, groups: Record<string, unknown>[]) => {
       setWorkflowSubmittingRef.current(true);
-      void publishBuyerProcurementTaskInquiry(task.id, {
+      const input = {
         groups,
         quoteTtlHours: task.quoteTtlHours,
         replyTimeoutMinutes: task.replyTimeoutMinutes,
-      })
+      };
+      void publishBuyerProcurementTaskInquiry(task, input)
         .then((result) => {
           const feedback = buyerTaskPublishMessage(task, result);
           const nextStep = buyerTaskPublishStep(result);

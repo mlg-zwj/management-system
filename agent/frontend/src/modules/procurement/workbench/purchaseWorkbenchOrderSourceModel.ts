@@ -43,10 +43,11 @@ import {
   getRecord,
   getRecordArray,
 } from "./utils";
+import { pendingSplitTaskFromOrder } from "./purchaseWorkbenchPendingSplitTaskModel";
 
 export function purchaseWorkbenchGroupsFromOrder(order: ProcurementPurchaseOrder): PurchaseWorkbenchGroup[] {
   const payload = getRecord(order.payload) ?? {};
-  const erpPayload = getRecord(payload.erpPayload);
+  const erpPayload = getRecord(payload.erpPayload) ?? {};
   const sourceRecords = expandPurchaseWorkbenchRecords([order, payload, erpPayload]);
   const orderLabel = purchaseOrderDisplayLabel(order);
   const details = detailRowsFromRecord(payload);
@@ -93,6 +94,7 @@ export function purchaseWorkbenchGroupsFromOrder(order: ProcurementPurchaseOrder
   const splitGroups = getRecordArray(payload.splitGroups).length
     ? getRecordArray(payload.splitGroups)
     : getRecordArray(payload.groups);
+  const pendingSplitTask = pendingSplitTaskFromOrder(order, payload, erpPayload, details, splitGroups);
   const groups =
     splitGroups.length > 0
       ? splitGroups.flatMap((group, index) => {
@@ -150,6 +152,9 @@ export function purchaseWorkbenchGroupsFromOrder(order: ProcurementPurchaseOrder
               supplierName,
               details: detailGroup.details,
               sourceRecords: groupSourceRecords,
+              buyerTask: pendingSplitTask,
+              buyerTaskGroupKey: pendingSplitTask ? splitGroupKey(group, index) : undefined,
+              buyerTaskGroupName: pendingSplitTask ? groupTitleLabelFromRecords(groupSourceRecords, splitGroupKey(group, index)) : undefined,
             }),
           );
         })
@@ -193,6 +198,9 @@ export function purchaseWorkbenchGroupsFromOrder(order: ProcurementPurchaseOrder
             supplierName,
             details: group.details,
             sourceRecords,
+            buyerTask: pendingSplitTask,
+            buyerTaskGroupKey: pendingSplitTask ? "material" : undefined,
+            buyerTaskGroupName: pendingSplitTask ? group.label : undefined,
           });
         });
   return groups;

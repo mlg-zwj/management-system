@@ -9,26 +9,20 @@ from uuid import UUID
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.config.settings import Settings
+from backend.app.config.settings import Settings, get_settings
 from backend.app.db.models import (
     ProcurementOrderSupplier,
     ProcurementPurchaseOrder,
     ProcurementSupplier,
 )
 from backend.app.modules.procurement.handlers import order_snapshot_enrichment
+from backend.app.modules.procurement.adapters import order_snapshot_db, order_visibility
 
 
-OrderSupplierPayload = Callable[
-    [ProcurementOrderSupplier, ProcurementPurchaseOrder | None],
-    dict[str, Any],
-]
+OrderSupplierPayload = Callable[[ProcurementOrderSupplier, ProcurementPurchaseOrder | None], dict[str, Any]]
 PurchaseOrderPayload = Callable[[ProcurementPurchaseOrder], dict[str, Any] | None]
-AssignmentsForOrder = Callable[
-    [AsyncSession, UUID],
-    Awaitable[list[ProcurementOrderSupplier]],
-]
+AssignmentsForOrder = Callable[[AsyncSession, UUID], Awaitable[list[ProcurementOrderSupplier]]]
 SupplierIdentityConditions = Callable[..., list[Any]]
-
 
 async def list_supplier_orders(
     session_factory: Callable[[], AsyncSession],
@@ -195,12 +189,14 @@ async def list_purchase_orders(
     purchase_order_payload: PurchaseOrderPayload,
     order_supplier_payload: OrderSupplierPayload,
 ) -> list[dict[str, Any]]:
+    runtime_settings = settings or get_settings()
     authoritative_payloads = await order_snapshot_enrichment.list_erp_authoritative_purchase_orders(
         erp_token=erp_token,
-        settings=settings,
+        settings=runtime_settings,
     )
     if authoritative_payloads is not None:
-        return authoritative_payloads
+        db_payloads = await order_snapshot_db.active_purchase_workbench_payloads(runtime_settings)
+        return order_snapshot_db.merge_workbench_payloads(authoritative_payloads, db_payloads)
 
     async with session_factory() as session:
         result = await session.execute(
@@ -211,6 +207,8 @@ async def list_purchase_orders(
         orders = list(result.scalars().all())
         payloads = []
         for order in orders:
+            if not order_visibility.local_purchase_order_is_visible(order):
+                continue
             assignments = await assignments_for_order(session, order.id)
             order_payload = purchase_order_payload(order)
             if order_payload is not None:
@@ -218,11 +216,15 @@ async def list_purchase_orders(
                     order_supplier_payload(assignment, order) for assignment in assignments
                 ]
             payloads.append(order_payload)
-    visible_payloads = [item for item in payloads if item is not None]
+    visible_payloads = await order_visibility.filter_visible_local_payloads(
+        [item for item in payloads if item is not None],
+        runtime_settings,
+    )
     await order_snapshot_enrichment.attach_erp_purchase_order_snapshots(
         visible_payloads,
         erp_token=erp_token,
-        settings=settings,
+        settings=runtime_settings,
         filter_authoritative=bool(erp_token),
     )
-    return visible_payloads
+    db_payloads = await order_snapshot_db.active_purchase_workbench_payloads(runtime_settings)
+    return order_snapshot_db.merge_workbench_payloads(visible_payloads, db_payloads)

@@ -18,6 +18,7 @@ from backend.app.modules.procurement.adapters.buyer_split_inquiry_groups import 
 from backend.app.modules.procurement.handlers import (
     buyer_split_publish,
     buyer_split_refresh,
+    buyer_task_terminal_guard,
     buyer_task_identity,
     buyer_task_projection,
     buyer_task_sync_delete,
@@ -130,6 +131,13 @@ class BuyerProcurementTaskWorkflow:
         settings: Settings | None = None,
     ) -> dict[str, Any] | None:
         runtime_settings = settings or get_settings()
+        task = await buyer_task_terminal_guard.resident_task(self._session_state, str(task_id))
+        if task is not None:
+            await buyer_task_terminal_guard.reject_terminal_purchase_request(
+                task,
+                settings=runtime_settings,
+                sync_delete=self.sync_delete_from_external_payload,
+            )
         return await buyer_split_publish.publish_inquiry_task(
             session_state=self._session_state,
             event_store=self._event_store,
@@ -214,6 +222,11 @@ class BuyerProcurementTaskWorkflow:
         request_id_text = str(request_id).strip()
         if not request_id_text:
             return None
+        await buyer_task_terminal_guard.reject_terminal_purchase_request(
+            {"requestId": request_id_text},
+            settings=settings,
+            sync_delete=self.sync_delete_from_external_payload,
+        )
         split_detail = await self._load_split_request_detail(request_id_text, erp_token, settings)
         if not split_detail:
             return None

@@ -23,7 +23,13 @@ drawing_controller = APIRouterPro(
     prefix='/entrust/drawing',
     order_num=13,
     tags=['委外管理-图纸管理'],
-    dependencies=[PreAuthDependency()],
+    dependencies=[
+        PreAuthDependency(
+            exclude_routes=[
+                {'path': '/entrust/drawing/preview-file/{drawing_id}', 'methods': ['GET']},
+            ]
+        )
+    ],
 )
 
 

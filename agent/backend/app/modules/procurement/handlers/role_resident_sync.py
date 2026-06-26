@@ -4,17 +4,14 @@ from __future__ import annotations
 
 from typing import Any
 
+from backend.app.config.settings import Settings, get_settings
+from backend.app.modules.procurement.adapters import buyer_execution_visibility
 from backend.app.modules.procurement.adapters.buyer_quote_notifications import (
     buyer_quote_notifications_from_order,
     is_actionable_buyer_quote_notification,
 )
 
-PURCHASE_MANAGER_EXECUTION_STATE_KEYS = (
-    "buyer_procurement_tasks",
-    "buyer_procurement_task_history",
-    "buyer_quote_notifications",
-    "buyer_supplier_reply_notifications",
-)
+PURCHASE_MANAGER_EXECUTION_STATE_KEYS = buyer_execution_visibility.BUYER_EXECUTION_STATE_KEYS
 
 
 async def sync_purchase_manager_execution_state(
@@ -118,12 +115,25 @@ async def sync_buyer_resident_quotes(
     purchase_orders: list[dict[str, Any]],
     buyer_user_id: str,
     include_all: bool,
+    settings: Settings | None = None,
 ) -> Any:
     state = dict(snapshot.state)
+    terminal_nos, terminal_ids = await buyer_execution_visibility.terminal_purchase_request_identities(
+        state=state,
+        purchase_orders=purchase_orders,
+        settings=settings or get_settings(),
+    )
+    state = buyer_execution_visibility.without_terminal_purchase_requests(state, terminal_nos, terminal_ids)
+    purchase_orders = [
+        order
+        for order in purchase_orders
+        if not buyer_execution_visibility.matches_terminal_purchase_request(order, terminal_nos, terminal_ids)
+    ]
     current_notifications = [
         item
         for item in state.get("buyer_quote_notifications", [])
         if isinstance(item, dict) and item.get("id")
+        and not buyer_execution_visibility.matches_terminal_purchase_request(item, terminal_nos, terminal_ids)
     ]
     current_ids = {str(item.get("id")) for item in current_notifications}
     merged_by_id: dict[str, dict[str, Any]] = {}
@@ -177,11 +187,12 @@ async def sync_buyer_resident_quotes(
         "buyer_quote_notifications": next_notifications[:80],
         "messages": messages[-100:],
     }
+    for key in ("buyer_procurement_tasks", "buyer_procurement_task_history"):
+        if state.get(key) != snapshot.state.get(key):
+            patch[key] = state.get(key, [])
     if next_notifications:
         patch["status"] = "buyer_resident_active"
-    if patch["buyer_quote_notifications"] == state.get(
-        "buyer_quote_notifications"
-    ) and patch["messages"] == state.get("messages"):
+    if all(snapshot.state.get(key) == value for key, value in patch.items()):
         return snapshot
     return await session_state.patch_state(snapshot.id, patch)
 

@@ -118,6 +118,26 @@ def test_controlled_files_are_declared_in_developer_rules() -> None:
         assert file_name in rules
 
 
+def test_start_scripts_validate_agent_frontend_api_proxy_before_reuse() -> None:
+    root_start = (PROJECT_ROOT / "start_all.ps1").read_text(encoding="utf-8")
+    agent_toggle = (
+        AGENT_ROOT / "scripts" / "startup" / "toggle_services.ps1"
+    ).read_text(encoding="utf-8")
+    api_probe = "/api/procurement-agent/sessions/role-queue/purchase_user"
+
+    assert "Clear-AgentFrontendDevCache" in root_start
+    assert "Wait-AgentFrontendDevAppHealthy" in root_start
+    assert ".next\\dev" in root_start
+    assert api_probe in root_start
+    assert "Test-AgentFrontendDevAppHealthy -Port $CaiGouFrontendPort" in root_start
+
+    assert "Clear-FrontendDevCache" in agent_toggle
+    assert "Wait-FrontendHealthy" in agent_toggle
+    assert ".next\\dev" in agent_toggle
+    assert api_probe in agent_toggle
+    assert "Test-FrontendHealthy $FrontendPort $FrontendBasePath" in agent_toggle
+
+
 def test_order_center_shell_does_not_import_business_module_cards_directly() -> None:
     order_center = (FRONTEND_SRC / "components" / "OrderCenter.tsx").read_text(
         encoding="utf-8"

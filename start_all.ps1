@@ -431,6 +431,21 @@ function Clear-ErpFrontendViteCache {
     Remove-Item -LiteralPath $cacheDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+function Clear-AgentFrontendDevCache {
+    $agentFrontendRoot = Join-Path $CaiGouRoot 'frontend'
+    $cacheDir = Join-Path $agentFrontendRoot '.next\dev'
+    if (-not (Test-Path -LiteralPath $cacheDir)) {
+        return
+    }
+    $resolvedCache = (Resolve-Path -LiteralPath $cacheDir).Path
+    $resolvedFrontendRoot = (Resolve-Path -LiteralPath $agentFrontendRoot).Path
+    if (-not $resolvedCache.StartsWith($resolvedFrontendRoot, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing to clear Agent frontend cache outside Agent frontend root: $resolvedCache"
+    }
+    Write-Host "clearing Agent frontend Next dev cache: $cacheDir"
+    Remove-Item -LiteralPath $cacheDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 function Test-ErpFrontendDevAppHealthy {
     param([int]$Port)
     try {
@@ -472,14 +487,57 @@ function Wait-ErpFrontendDevAppHealthy {
 function Test-AgentFrontendDevAppHealthy {
     param([int]$Port, [string]$BasePath)
     $normalizedBasePath = $BasePath.Trim().TrimEnd('/')
-    $path = if ([string]::IsNullOrWhiteSpace($normalizedBasePath)) { '/chat' } else { "$normalizedBasePath/chat" }
+    $chatPath = if ([string]::IsNullOrWhiteSpace($normalizedBasePath)) { '/chat' } else { "$normalizedBasePath/chat" }
+    $apiPath = if ([string]::IsNullOrWhiteSpace($normalizedBasePath)) {
+        '/api/procurement-agent/sessions/role-queue/purchase_user'
+    } else {
+        "$normalizedBasePath/api/procurement-agent/sessions/role-queue/purchase_user"
+    }
     try {
-        $response = Invoke-WebRequest -Uri "http://127.0.0.1:$Port$path" -UseBasicParsing -TimeoutSec 5
-        return [int]$response.StatusCode -ge 200 -and [int]$response.StatusCode -lt 400
+        $response = Invoke-WebRequest -Uri "http://127.0.0.1:$Port$chatPath" -UseBasicParsing -TimeoutSec 5
+        if ([int]$response.StatusCode -lt 200 -or [int]$response.StatusCode -ge 400) {
+            return $false
+        }
     }
     catch {
         return $false
     }
+    return Test-AgentFrontendApiProxyHealthy -Port $Port -Path $apiPath
+}
+
+function Test-AgentFrontendApiProxyHealthy {
+    param([int]$Port, [string]$Path)
+    $url = "http://127.0.0.1:$Port$Path"
+    try {
+        $response = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 5
+        $contentType = [string]$response.Headers['Content-Type']
+        return ([int]$response.StatusCode -ge 200 -and [int]$response.StatusCode -lt 400 -and $contentType.ToLowerInvariant().Contains('application/json'))
+    }
+    catch {
+        $webResponse = $_.Exception.Response
+        if ($null -eq $webResponse) {
+            return $false
+        }
+        $statusCode = [int]$webResponse.StatusCode
+        $contentType = [string]$webResponse.Headers['Content-Type']
+        if ([string]::IsNullOrWhiteSpace($contentType) -and $webResponse.ContentType) {
+            $contentType = [string]$webResponse.ContentType
+        }
+        return ($statusCode -in @(401, 403) -and $contentType.ToLowerInvariant().Contains('application/json'))
+    }
+}
+
+function Wait-AgentFrontendDevAppHealthy {
+    param([int]$Port, [string]$BasePath, [int]$TimeoutSec = 90)
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    do {
+        if (Test-AgentFrontendDevAppHealthy -Port $Port -BasePath $BasePath) {
+            Write-Host "Agent frontend healthy: http://127.0.0.1:$Port$BasePath/chat"
+            return
+        }
+        Start-Sleep -Seconds 2
+    } while ((Get-Date) -lt $deadline)
+    throw "Agent frontend health check failed: chat page or /api/procurement-agent proxy is unhealthy."
 }
 
 function Test-TcpPort {
@@ -948,6 +1006,7 @@ function Start-AgentApp {
         Start-Sleep -Seconds 1
     }
     if (-not (Test-PortListening -Port $CaiGouFrontendPort)) {
+        Clear-AgentFrontendDevCache
         Start-HiddenProcess `
             -Name 'agent-frontend' `
             -FilePath $node `
@@ -956,11 +1015,9 @@ function Start-AgentApp {
             -Environment $frontendEnv
     }
 
-    Wait-HttpAny `
-        -Name 'Agent frontend' `
-        -Urls @(
-            "http://127.0.0.1:$CaiGouFrontendPort$AgentWebBasePath/chat"
-        ) `
+    Wait-AgentFrontendDevAppHealthy `
+        -Port $CaiGouFrontendPort `
+        -BasePath $AgentWebBasePath `
         -TimeoutSec 90
 }
 

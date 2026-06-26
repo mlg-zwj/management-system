@@ -2957,6 +2957,24 @@ export async function publishBuyerProcurementTaskInquiry(
   );
 }
 
+export async function publishBuyerProcurementRequestInquiry(
+  requestId: string | number,
+  input: PublishBuyerInquiryInput,
+): Promise<PublishBuyerInquiryResult> {
+  return requestJson<PublishBuyerInquiryResult>(
+    `/api/procurement/split-requests/${encodeURIComponent(String(requestId))}/publish-inquiry`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+    {
+      timeoutMs: AGENT_MESSAGE_TIMEOUT_MS,
+      proxy: true,
+      fetchErrorMessage: "采购员发布询价请求失败，请刷新页面后重试。",
+    },
+  );
+}
+
 export async function refreshBuyerProcurementTaskSplitDetail(
   taskId: string,
 ): Promise<BuyerProcurementTaskProjection> {
