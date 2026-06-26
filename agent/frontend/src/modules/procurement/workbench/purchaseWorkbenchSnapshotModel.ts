@@ -34,21 +34,21 @@ export function buildPurchaseWorkbenchSnapshot(input: {
 }): PurchaseWorkbenchSnapshot {
   const groupsByKey = new Map<string, PurchaseWorkbenchGroup>();
   const hiddenInboundKeys = new Set<string>();
-  const advancedLinkKeys = new Set<string>();
+  const taskSuppressionLinkKeys = new Set<string>();
   for (const order of input.orders) {
     if (purchaseOrderShouldHideBuyerTask(order)) {
-      purchaseOrderLinkKeys(order).forEach((key) => advancedLinkKeys.add(key));
+      purchaseOrderLinkKeys(order).forEach((key) => taskSuppressionLinkKeys.add(key));
     }
   }
   for (const item of input.quoteItems) {
     const order = quoteOrderFrom(item.notification);
-    addWorkbenchLinkKeys(advancedLinkKeys, [
+    addWorkbenchLinkKeys(taskSuppressionLinkKeys, [
       item.notification.requestNo,
       item.notification.orderNo,
       item.notification.purchaseOrderId,
     ]);
     if (order) {
-      purchaseOrderLinkKeys(order).forEach((key) => advancedLinkKeys.add(key));
+      purchaseOrderLinkKeys(order).forEach((key) => taskSuppressionLinkKeys.add(key));
     }
   }
 
@@ -70,7 +70,7 @@ export function buildPurchaseWorkbenchSnapshot(input: {
     purchaseWorkbenchGroupsFromOrder(order).forEach(addGroup);
   }
   for (const item of input.taskItems) {
-    if (hasWorkbenchLinkMatch(buyerTaskLinkKeys(item.task), advancedLinkKeys)) {
+    if (hasWorkbenchLinkMatch(buyerTaskLinkKeys(item.task), taskSuppressionLinkKeys)) {
       continue;
     }
     purchaseWorkbenchGroupsFromTask(item).forEach(addGroup);

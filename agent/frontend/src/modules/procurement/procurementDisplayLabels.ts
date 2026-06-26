@@ -25,7 +25,7 @@ export function procurementBusinessKeyLabel(value: unknown): string | null {
   const approvedRequestMatch = text.match(/^purchase-approved:(.+)$/i);
   if (approvedRequestMatch) {
     const requestNo = approvedRequestMatch[1]?.trim();
-    return requestNo && /^(PR|PO)/i.test(requestNo) ? requestNo : null;
+    return requestNo && /^(PO|PG|PR)/i.test(requestNo) ? requestNo : null;
   }
   return isInternalProcurementBusinessKey(text) ? null : text;
 }
@@ -45,8 +45,8 @@ export function procurementDocumentLabel(
   const labels = values.map(normalizedDocumentNo).filter((value): value is string => Boolean(value));
   return (
     labels.find((value) => /^PO/i.test(value)) ??
-    labels.find((value) => /^PR/i.test(value)) ??
     labels.find((value) => /^PG/i.test(value)) ??
+    labels.find((value) => /^PR/i.test(value)) ??
     fallback
   );
 }

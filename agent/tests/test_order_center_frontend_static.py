@@ -86,6 +86,18 @@ def test_purchase_workbench_hides_internal_purchase_approval_keys() -> None:
     assert 'lower_text.startswith("purchase-approval:")' in backend_projection
 
 
+def test_procurement_document_label_priority_is_po_pg_pr() -> None:
+    display_labels = (
+        FRONTEND_ROOT / "modules" / "procurement" / "procurementDisplayLabels.ts"
+    ).read_text(encoding="utf-8")
+
+    po_index = display_labels.index("labels.find((value) => /^PO/i.test(value))")
+    pg_index = display_labels.index("labels.find((value) => /^PG/i.test(value))")
+    pr_index = display_labels.index("labels.find((value) => /^PR/i.test(value))")
+    assert po_index < pg_index < pr_index
+    assert "/^(PO|PG|PR)/i.test(requestNo)" in display_labels
+
+
 def test_purchase_workbench_does_not_render_internal_rule_category_labels() -> None:
     workbench_root = FRONTEND_ROOT / "modules" / "procurement" / "workbench"
     label_model = (workbench_root / "purchaseWorkbenchSplitGroupLabelModel.ts").read_text(
@@ -203,6 +215,58 @@ def test_purchase_workbench_drawing_preview_uses_erp_proxy_blob() -> None:
     assert '<iframe className="purchase-drawing-preview-frame" src={frameUrl}' in preview
     assert '<img className="purchase-drawing-preview-frame" src={frameUrl}' in preview
     assert 'src={info.previewUrl}' not in preview
+
+
+def test_purchase_workbench_keeps_split_tasks_for_best_source_selection() -> None:
+    snapshot_model = (
+        FRONTEND_ROOT
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchSnapshotModel.ts"
+    ).read_text(encoding="utf-8")
+    tree_model = (
+        FRONTEND_ROOT
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchTreeModel.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "const taskSuppressionLinkKeys = new Set<string>();" in snapshot_model
+    assert (
+        "if (purchaseOrderShouldHideBuyerTask(order))"
+        in snapshot_model
+    )
+    assert 'businessStage === "split"' in snapshot_model
+    assert 'status === "pending_split"' in snapshot_model
+    assert 'priceStatus === "pending_split"' in snapshot_model
+    assert "return false;" in snapshot_model
+    assert (
+        "hasWorkbenchLinkMatch(buyerTaskLinkKeys(item.task), taskSuppressionLinkKeys)"
+        in snapshot_model
+    )
+    assert "advancedLinkKeys" not in snapshot_model
+    assert "pendingSplitGroupsShareIdentity" in tree_model
+    assert "preferredPendingSplitSourceFamily" in tree_model
+    assert "items.length" in tree_model
+    assert "purchaseWorkbenchRelatedDetailCount(items)" in tree_model
+    assert "pendingSplitSourceFamilyRank(family)" in tree_model
+
+
+def test_purchase_workbench_prefers_pg_order_label_over_request_no() -> None:
+    source_model = (
+        FRONTEND_ROOT
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchSourceModel.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "const concreteOrderNo = firstCompactText(" in source_model
+    assert '/^(PO|PG)/i.test(concreteOrderNo)' in source_model
+    assert "return concreteOrderNo;" in source_model
+    assert "order.requestNo" in source_model
 
 
 def test_role_task_queue_panel_owns_full_task_cards() -> None:

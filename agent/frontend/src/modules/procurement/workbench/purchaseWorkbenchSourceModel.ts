@@ -26,6 +26,13 @@ export function buyerQuoteDetails(notification: BuyerQuoteNotification): Record<
 
 export function purchaseOrderDisplayLabel(order: ProcurementPurchaseOrder) {
   const payload = getRecord(order.payload) ?? {};
+  const concreteOrderNo = firstCompactText(
+    [order as unknown as Record<string, unknown>, payload],
+    ["orderNo", "externalOrderNo", "purchaseOrderNo"],
+  );
+  if (concreteOrderNo && /^(PO|PG)/i.test(concreteOrderNo)) {
+    return concreteOrderNo;
+  }
   return procurementDocumentLabel(
     [
       order.orderNo,

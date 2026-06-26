@@ -138,13 +138,27 @@ def merge_workbench_payloads(
 ) -> list[dict[str, Any]]:
     if not fallback:
         return primary
-    fallback_request_nos = {
+    fallback_request_level_nos = {
         request_no
         for item in fallback
+        if _is_request_level_payload(item)
         if (request_no := _str_or_none(item.get("requestNo")))
     }
+    fallback_group_level_request_nos = {
+        request_no
+        for item in fallback
+        if _is_group_level_payload(item)
+        if (request_no := _str_or_none(item.get("requestNo")))
+    }
+    fallback_group_level_keys = {
+        key for item in fallback if (key := _group_level_identity_key(item))
+    }
     merged = [
-        item for item in primary if not _is_group_level_duplicate(item, fallback_request_nos)
+        item
+        for item in primary
+        if not _is_group_level_duplicate(item, fallback_request_level_nos)
+        and not _is_request_level_duplicate(item, fallback_group_level_request_nos)
+        and not _is_matching_group_level_duplicate(item, fallback_group_level_keys)
     ]
     existing_keys = {_payload_identity_key(item) for item in merged}
     for item in fallback:
@@ -155,6 +169,18 @@ def merge_workbench_payloads(
     return merged
 
 
+def _is_request_level_payload(payload: dict[str, Any]) -> bool:
+    request_no = _str_or_none(payload.get("requestNo"))
+    order_no = _str_or_none(payload.get("orderNo"))
+    return bool(request_no and (not order_no or order_no == request_no))
+
+
+def _is_group_level_payload(payload: dict[str, Any]) -> bool:
+    request_no = _str_or_none(payload.get("requestNo"))
+    order_no = _str_or_none(payload.get("orderNo"))
+    return bool(request_no and order_no and order_no != request_no and order_no.upper().startswith("PG"))
+
+
 def _is_group_level_duplicate(payload: dict[str, Any], request_nos: set[str]) -> bool:
     request_no = _str_or_none(payload.get("requestNo"))
     order_no = _str_or_none(payload.get("orderNo"))
@@ -163,6 +189,27 @@ def _is_group_level_duplicate(payload: dict[str, Any], request_nos: set[str]) ->
     if order_no == request_no:
         return False
     return order_no.upper().startswith("PG")
+
+
+def _is_request_level_duplicate(payload: dict[str, Any], request_nos: set[str]) -> bool:
+    request_no = _str_or_none(payload.get("requestNo"))
+    order_no = _str_or_none(payload.get("orderNo"))
+    return bool(request_no and request_no in request_nos and (not order_no or order_no == request_no))
+
+
+def _is_matching_group_level_duplicate(payload: dict[str, Any], group_keys: set[str]) -> bool:
+    key = _group_level_identity_key(payload)
+    return bool(key and key in group_keys)
+
+
+def _group_level_identity_key(payload: dict[str, Any]) -> str | None:
+    if not _is_group_level_payload(payload):
+        return None
+    request_no = _str_or_none(payload.get("requestNo"))
+    order_no = _str_or_none(payload.get("orderNo"))
+    if not request_no or not order_no:
+        return None
+    return f"{request_no.upper()}:{order_no.upper()}"
 
 
 def _workbench_payloads(
@@ -182,77 +229,201 @@ def _workbench_payloads(
 
     payloads: list[dict[str, Any]] = []
     for request_key, request_groups in groups_by_request.items():
-        split_groups = [
-            _split_group_payload(
-                group,
-                details_by_group.get(_str_or_none(group.get("group_id")) or "", []),
-                candidates_by_group.get(_str_or_none(group.get("group_id")) or "", []),
+        if _request_should_emit_group_payloads(request_groups, dispatches_by_group):
+            payloads.extend(
+                _group_workbench_payload(
+                    group,
+                    details_by_group.get(_str_or_none(group.get("group_id")) or "", []),
+                    dispatches_by_group.get(_str_or_none(group.get("group_id")) or "", []),
+                    candidates_by_group.get(_str_or_none(group.get("group_id")) or "", []),
+                )
+                for group in request_groups
             )
-            for group in request_groups
-        ]
-        assignments = [
-            _assignment_payload(row)
-            for group in request_groups
-            for row in (
-                dispatches_by_group.get(_str_or_none(group.get("group_id")) or "", [])
-                or candidates_by_group.get(_str_or_none(group.get("group_id")) or "", [])
-            )
-        ]
-        assignments = [item for item in assignments if item is not None]
-        all_details = [
-            detail
-            for group in split_groups
-            for detail in group.get("details", [])
-            if isinstance(detail, dict)
-        ]
-        first_group = request_groups[0]
-        request_no = _str_or_none(first_group.get("request_no")) or request_key
-        request_id = _str_or_none(first_group.get("request_id")) or request_key
-        has_dispatch = bool(assignments)
-        status = "quote_collecting" if has_dispatch else "pending_split"
-        business_stage = "quote" if has_dispatch else "split"
-        price_status = "requires_quote" if has_dispatch else "pending_split"
-        payload = {
-            "requestId": request_id,
-            "requestNo": request_no,
-            "orderNo": request_no,
-            "moldNo": _str_or_none(first_group.get("mold_no")),
-            "details": all_details,
-            "pendingDetails": all_details,
-            "splitGroups": split_groups,
-            "detailCount": len(all_details),
-            "itemCount": len(all_details),
-            "totalQuantity": sum(_number(detail.get("quantity")) for detail in all_details) or None,
-            "erpPayload": {
-                "requestId": request_id,
-                "requestNo": request_no,
-                "groups": request_groups,
-                "source": "erp_db_workbench",
-            },
-            "erpEvidence": "erp_db_workbench",
-        }
+            continue
         payloads.append(
-            {
-                "id": f"erp:workbench:{request_id}",
-                "requestKey": f"erp:{request_id or request_no}",
-                "externalOrderId": request_id,
-                "orderNo": request_no,
-                "requestNo": request_no,
-                "orderType": "erp_purchase_request",
-                "priceStatus": price_status,
-                "businessStage": business_stage,
-                "status": status,
-                "payload": payload,
-                "erpProgress": {
-                    "requestId": request_id,
-                    "requestNo": request_no,
-                    "source": "erp_db_workbench",
-                },
-                "assignments": assignments,
-                "createdAt": _str_or_none(first_group.get("expected_date")),
-            }
+            _request_workbench_payload(
+                request_key,
+                request_groups,
+                details_by_group,
+                candidates_by_group,
+            )
         )
     return payloads
+
+
+def _request_should_emit_group_payloads(
+    request_groups: list[dict[str, Any]],
+    dispatches_by_group: dict[str, list[dict[str, Any]]],
+) -> bool:
+    return any(
+        dispatches_by_group.get(_str_or_none(group.get("group_id")) or "")
+        or _group_is_after_split_stage(group)
+        for group in request_groups
+    )
+
+
+def _group_is_after_split_stage(group: dict[str, Any]) -> bool:
+    advanced_values = {
+        "supplier_decision",
+        "pending_pricing_confirm",
+        "pricing_confirm",
+        "pending_decision",
+        "decision_pending",
+        "quote_collecting",
+        "quote_pending",
+        "inquiry_sent",
+        "quoted",
+        "quote_collected",
+        "manual_review",
+        "direct_award",
+    }
+    for key in ("group_status", "split_status", "current_stage_code"):
+        value = (_str_or_none(group.get(key)) or "").strip().lower()
+        if value in advanced_values:
+            return True
+    return False
+
+
+def _request_workbench_payload(
+    request_key: str,
+    request_groups: list[dict[str, Any]],
+    details_by_group: dict[str, list[dict[str, Any]]],
+    candidates_by_group: dict[str, list[dict[str, Any]]],
+) -> dict[str, Any]:
+    split_groups = [
+        _split_group_payload(
+            group,
+            details_by_group.get(_str_or_none(group.get("group_id")) or "", []),
+            candidates_by_group.get(_str_or_none(group.get("group_id")) or "", []),
+        )
+        for group in request_groups
+    ]
+    all_details = [
+        detail
+        for group in split_groups
+        for detail in group.get("details", [])
+        if isinstance(detail, dict)
+    ]
+    first_group = request_groups[0]
+    request_no = _str_or_none(first_group.get("request_no")) or request_key
+    request_id = _str_or_none(first_group.get("request_id")) or request_key
+    payload = {
+        "requestId": request_id,
+        "requestNo": request_no,
+        "orderNo": request_no,
+        "moldNo": _str_or_none(first_group.get("mold_no")),
+        "details": all_details,
+        "pendingDetails": all_details,
+        "splitGroups": split_groups,
+        "detailCount": len(all_details),
+        "itemCount": len(all_details),
+        "totalQuantity": sum(_number(detail.get("quantity")) for detail in all_details) or None,
+        "erpPayload": {
+            "requestId": request_id,
+            "requestNo": request_no,
+            "groups": request_groups,
+            "source": "erp_db_workbench",
+        },
+        "erpEvidence": "erp_db_workbench",
+    }
+    return {
+        "id": f"erp:workbench:{request_id}",
+        "requestKey": f"erp:{request_id or request_no}",
+        "externalOrderId": request_id,
+        "orderNo": request_no,
+        "requestNo": request_no,
+        "orderType": "erp_purchase_request",
+        "priceStatus": "pending_split",
+        "businessStage": "split",
+        "status": "pending_split",
+        "payload": payload,
+        "erpProgress": {
+            "requestId": request_id,
+            "requestNo": request_no,
+            "source": "erp_db_workbench",
+        },
+        "assignments": [],
+        "createdAt": _str_or_none(first_group.get("expected_date")),
+    }
+
+
+def _group_workbench_payload(
+    group: dict[str, Any],
+    details: list[dict[str, Any]],
+    dispatches: list[dict[str, Any]],
+    candidates: list[dict[str, Any]],
+) -> dict[str, Any]:
+    split_group = _split_group_payload(group, details, candidates)
+    group_details = [
+        detail for detail in split_group.get("details", []) if isinstance(detail, dict)
+    ]
+    assignments = [_assignment_payload(row) for row in dispatches]
+    assignments = [item for item in assignments if item is not None]
+    request_id = _str_or_none(group.get("request_id"))
+    request_no = _str_or_none(group.get("request_no")) or request_id
+    group_id = _str_or_none(group.get("group_id"))
+    group_no = _str_or_none(group.get("group_no")) or f"PG-{group_id or request_no}"
+    status, business_stage, price_status = _group_workbench_status(group, bool(assignments))
+    candidate_suppliers = split_group.get("candidateSuppliers") or []
+    payload = {
+        "requestId": request_id,
+        "requestNo": request_no,
+        "orderNo": group_no,
+        "groupId": group_id,
+        "group_id": group_id,
+        "groupNo": group_no,
+        "group_no": group_no,
+        "moldNo": _str_or_none(group.get("mold_no")),
+        "details": group_details,
+        "pendingDetails": group_details,
+        "splitGroups": [split_group],
+        "candidateSuppliers": candidate_suppliers,
+        "detailCount": len(group_details),
+        "itemCount": len(group_details),
+        "totalQuantity": sum(_number(detail.get("quantity")) for detail in group_details)
+        or group.get("total_quantity"),
+        "erpPayload": {
+            "requestId": request_id,
+            "requestNo": request_no,
+            "group": group,
+            "groups": [group],
+            "source": "erp_db_workbench",
+        },
+        "erpEvidence": "split_group",
+    }
+    return {
+        "id": f"erp:workbench:group:{group_id or group_no}",
+        "requestKey": f"erp:split-group:{group_id or group_no}",
+        "externalOrderId": group_id,
+        "orderNo": group_no,
+        "requestNo": request_no,
+        "orderType": "erp_decision_group",
+        "priceStatus": price_status,
+        "businessStage": business_stage,
+        "status": status,
+        "payload": payload,
+        "erpProgress": {
+            **group,
+            "requestId": request_id,
+            "requestNo": request_no,
+            "groupId": group_id,
+            "groupNo": group_no,
+            "source": "erp_db_workbench",
+        },
+        "assignments": assignments,
+        "createdAt": _str_or_none(group.get("expected_date")),
+    }
+
+
+def _group_workbench_status(
+    group: dict[str, Any],
+    has_dispatch: bool,
+) -> tuple[str, str, str]:
+    if has_dispatch:
+        return "quote_collecting", "quote", "requires_quote"
+    if _group_is_after_split_stage(group):
+        return "pending_decision", "decision", "pending_decision"
+    return "pending_split", "split", "pending_split"
 
 
 def _split_group_payload(
