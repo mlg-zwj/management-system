@@ -42,7 +42,7 @@ def test_design_import_copy_uses_design_approval_language() -> None:
     }
 
     assert design_import_presentation.design_import_message(state) == (
-        "设计文件 M250238-P4.csv 已解析完成，可提交设计审批。"
+        "设计文件 M250238-P4.csv 已解析完成（新模，默认交期 -），可提交设计审批。"
     )
     assert design_import_presentation.design_import_imported_message(state) == (
         "设计上传申请已发起，等待审批：PR202606220001（设计新模审批）。"
@@ -85,7 +85,7 @@ def test_design_import_interaction_carries_launch_config_for_approval_drawer() -
     interaction = design_import_presentation.design_import_interaction(state)
     schema, values = design_import_presentation.design_import_approver_schema(state)
 
-    assert interaction["message"] == "请选择新模或修改模，再按对应审批流程添加审批人员。"
+    assert interaction["message"] == "请确认新模、修模或改模，再按对应审批流程添加审批人员。"
     assert interaction["schema"] == []
     assert interaction["values"]["designOrderType"] == "new_model"
     assert interaction["values"]["launchConfig"] == state["launchConfig"]
@@ -159,7 +159,7 @@ def test_design_import_imported_message_mentions_selected_approvers() -> None:
     )
 
     assert message == (
-        "已选择设计主管作为设计主管审批人，设计上传申请已发起，等待审批：PR202606220001（设计新模审批）。"
+        "设计上传申请已发起：PR202606220001（设计新模审批），等待审批。已指定审批人：设计主管：设计主管。"
     )
 
 

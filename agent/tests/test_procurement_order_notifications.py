@@ -340,66 +340,6 @@ async def test_buyer_supplier_order_session_notification_is_idempotent() -> None
 
 
 @pytest.mark.anyio
-async def test_buyer_followup_creates_supplier_order_session(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    assignment = _accepted_assignment(str(uuid4()))
-    assignment["supplierAuthUserId"] = str(uuid4())
-    session_state = _FakeSupplierFollowupSessionState(assignment)
-    event_bus = _FakeEventBus()
-
-    class FakeSupplierOrderQuery:
-        def __init__(self, _session_factory: Any) -> None:
-            pass
-
-        async def get_supplier_order_by_id(
-            self,
-            *,
-            order_supplier_id: Any,
-            active_only: bool = False,
-        ) -> dict[str, Any] | None:
-            assert str(order_supplier_id) == assignment["id"]
-            assert active_only is True
-            return assignment
-
-    monkeypatch.setattr(
-        agent_service_module.supplier_order_query,
-        "SupplierOrderQuery",
-        FakeSupplierOrderQuery,
-    )
-    service = AgentService(session_state=session_state, event_bus=event_bus)
-
-    await service._notify_supplier_followup_request(
-        action_payload={
-            "orderSupplierId": assignment["id"],
-            "orderNo": "PO-001",
-            "message": "请反馈当前进度。",
-        },
-        result={"idempotencyKey": "followup:PO-001"},
-        trace_id="trace-1",
-    )
-
-    order_messages = session_state.order_session.state["messages"]
-    assert len(order_messages) == 1
-    assert "采购员发起跟单" in order_messages[0]["content"]
-    assert session_state.order_session.state["unread"] is True
-
-    linked_sessions = session_state.resident.state["supplier_order_sessions"]
-    assert len(linked_sessions) == 1
-    assert linked_sessions[0]["sessionId"] == str(session_state.order_session.id)
-    assert linked_sessions[0]["roleResidentKey"] == "supplier"
-    assert linked_sessions[0]["conversationKind"] == "supplier_order"
-    assert session_state.resident.state["unread"] is True
-
-    assert [event.type for event in event_bus.events] == [
-        "message.assistant.created",
-        "message.assistant.created",
-        "workflow.supplier.order_followup_session.updated",
-        "workflow.supplier.followup_requested",
-    ]
-
-
-@pytest.mark.anyio
 async def test_supplier_followup_handler_is_idempotent() -> None:
     assignment = _accepted_assignment(str(uuid4()))
     assignment["supplierAuthUserId"] = str(uuid4())

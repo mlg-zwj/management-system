@@ -42,6 +42,29 @@ class ProcurementQueryContextClientMixin:
     def list_procurement_suppliers(self, **params: Any) -> dict[str, Any]:
         return self._request("GET", "/api/ai/procurement/suppliers", params=_clean(params))
 
+    def procurement_execution_summary(self) -> dict[str, Any]:
+        return self._request("GET", "/api/ai/procurement/execution/summary")
+
+    def list_procurement_execution_items(self, **params: Any) -> dict[str, Any]:
+        return self._request(
+            "GET",
+            "/api/ai/procurement/execution/items",
+            params=_clean(params),
+        )
+
+    def get_procurement_execution_item(self, item_key: str) -> dict[str, Any]:
+        return self._request("GET", f"/api/ai/procurement/execution/items/{item_key}")
+
+    def list_procurement_supplier_execution_orders(self, **params: Any) -> dict[str, Any]:
+        return self._request(
+            "GET",
+            "/api/ai/procurement/supplier/orders",
+            params=_clean(params),
+        )
+
+    def get_procurement_supplier_execution_order(self, item_key: str) -> dict[str, Any]:
+        return self._request("GET", f"/api/ai/procurement/supplier/orders/{item_key}")
+
     def current_user_context(self) -> dict[str, Any]:
         """Read ERP current-user identity and permission context."""
 

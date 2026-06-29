@@ -1,4 +1,4 @@
-"""采购/设计审批提交和采购员任务投影 payload 适配。"""
+"""采购/设计审批提交 payload 适配。"""
 
 from __future__ import annotations
 
@@ -178,83 +178,6 @@ def approval_success_payload(
         "result": result,
         "submittedAt": submitted_at,
     }
-
-
-def buyer_task_payload_from_purchase_approval(
-    approval: dict[str, Any],
-    detail: dict[str, Any],
-    result: dict[str, Any],
-) -> dict[str, Any]:
-    request_id = approval.get("requestId")
-    request_no = (
-        first_non_empty(approval, "requestNo", "businessNo", "orderNo")
-        or first_non_empty(detail, "requestNo", "businessNo", "orderNo")
-        or first_non_empty(result, "requestNo", "businessNo", "orderNo")
-    )
-    split_detail = (
-        approval.get("splitDetail") if isinstance(approval.get("splitDetail"), dict) else {}
-    )
-    details = (
-        approval_presentation_common.approval_detail_rows(split_detail)
-        or approval_presentation_common.approval_detail_rows(detail)
-        or approval_presentation_common.approval_detail_rows(result)
-    )
-    suppliers = (
-        first_list_dicts(detail, "suppliers", "candidateSuppliers", "supplierList")
-        or first_list_dicts(result, "suppliers", "candidateSuppliers", "supplierList")
-    )
-    split_groups = (
-        first_list_dicts(split_detail, "splitGroups", "groups", "dispatchGroups")
-        or first_list_dicts(detail, "splitGroups", "groups", "dispatchGroups")
-        or first_list_dicts(result, "splitGroups", "groups", "dispatchGroups")
-    )
-    return {
-        "requestKey": str(
-            first_non_empty(result, "requestKey", "businessKey")
-            or f"purchase-approval:{request_id}"
-        ),
-        "source": "agent_purchase_manager_approved",
-        "externalRequestId": str(request_id) if request_id is not None else None,
-        "externalOrderId": first_non_empty(result, "externalOrderId", "orderId"),
-        "orderNo": first_non_empty(result, "orderNo", "businessNo") or request_no,
-        "requestNo": request_no,
-        "moldNo": first_non_empty(approval, "moldNo")
-        or first_non_empty(detail, "moldNo", "moldCode"),
-        "orderType": "quote",
-        "priceStatus": "requires_quote",
-        "buyerErpUserId": first_non_empty(result, "buyerErpUserId", "buyerUserId"),
-        "details": details,
-        "suppliers": suppliers,
-        "splitGroups": split_groups,
-        "approvalResult": json_snapshot(
-            {key: value for key, value in approval.items() if key != "detail"}
-        ),
-        "purchaseApproval": json_snapshot(detail),
-        "splitDetail": json_snapshot(split_detail),
-        "payload": json_snapshot(result),
-    }
-
-
-def buyer_projection_summary(projection: dict[str, Any] | None) -> dict[str, Any] | None:
-    if not isinstance(projection, dict):
-        return None
-    task = projection.get("task") if isinstance(projection.get("task"), dict) else {}
-    session = projection.get("session") if isinstance(projection.get("session"), dict) else {}
-    return json_snapshot(
-        {
-            "task": {
-                "id": first_non_empty(task, "id", "taskId"),
-                "status": first_non_empty(task, "status"),
-                "orderNo": first_non_empty(task, "orderNo", "purchaseOrderNo"),
-                "requestNo": first_non_empty(task, "requestNo", "businessNo"),
-                "externalRequestId": first_non_empty(task, "externalRequestId"),
-            },
-            "session": {
-                "sessionId": first_non_empty(session, "session_id", "id"),
-                "title": first_non_empty(session, "title"),
-            },
-        }
-    )
 
 
 def first_list_dicts(source: dict[str, Any], *keys: str) -> list[dict[str, Any]]:

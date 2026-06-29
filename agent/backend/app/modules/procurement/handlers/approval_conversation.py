@@ -48,8 +48,6 @@ class ApprovalConversationDependencies:
     approval_result_message: Callable[[str, dict[str, Any]], str]
     load_purchase_split_detail: Callable[..., Awaitable[dict[str, Any] | None]]
     record_design_approval_submitted_trace: Callable[[dict[str, Any]], Awaitable[None]]
-    project_purchase_approval_to_buyer_task: Callable[..., Awaitable[dict[str, Any]]]
-    buyer_projection_summary: Callable[[dict[str, Any] | None], dict[str, Any] | None]
     int_or_none: Callable[[Any], int | None]
     agent_tasks: AgentTaskService | None = None
 
@@ -332,11 +330,17 @@ async def submit_approval_action(
         )
         if isinstance(split_detail, dict):
             success["splitDetail"] = split_detail
-        buyer_projection = await deps.project_purchase_approval_to_buyer_task(
-            approval=success,
-            trace_id=trace_id,
-        )
-        success["buyerProjection"] = deps.buyer_projection_summary(buyer_projection)
+        success["buyerProjection"] = {
+            "source": "erp_realtime_execution",
+            "status": "erp_realtime",
+            "requestId": request_id,
+            "requestNo": approval_payloads.first_non_empty(
+                success,
+                "requestNo",
+                "businessNo",
+                "orderNo",
+            ),
+        }
     try:
         refreshed_rows_payload = await asyncio.to_thread(
             deps.load_current_approval_todos,

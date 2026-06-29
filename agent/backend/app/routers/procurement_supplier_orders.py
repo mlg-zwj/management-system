@@ -1,38 +1,17 @@
-"""供应商订单、供应商回复、异常和发货路由。"""
+"""Supplier procurement execution routes backed by ERP real-time data."""
 
 from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from backend.app.agent.policy import CAPABILITY_SUPPLIER_REPLY
-from backend.app.agent.role_profiles import role_state_payload
-from backend.app.auth_db.models import AuthUser
-from backend.app.dependencies import (
-    ErpUserContext,
-    get_current_auth_user,
-    get_current_auth_user_optional,
-    get_current_erp_user_optional,
-    get_event_store,
-    get_session_state_service,
-)
+from backend.app.dependencies import ErpUserContext, get_current_erp_user_optional
 from backend.app.modules.procurement import api_context
-from backend.app.modules.procurement.dependencies import (
-    get_supplier_order_query,
-    get_supplier_order_workflow,
-    get_supplier_timeout_workflow,
-)
-from backend.app.modules.procurement.handlers import supplier_order_api_workflow
-from backend.app.modules.procurement.handlers.supplier_order_query import SupplierOrderQuery
-from backend.app.modules.procurement.handlers.supplier_order_workflow import (
-    SupplierOrderWorkflow,
-)
-from backend.app.modules.procurement.handlers.supplier_timeout_workflow import (
-    SupplierTimeoutWorkflow,
-)
-from backend.app.services import EventStore, SessionStateService
+from backend.app.modules.procurement.adapters.erp_supplier_actions import model_payload
+from backend.app.modules.procurement.handlers import supplier_erp_actions
+from backend.app.workflow.procurement.client import ProcurementApiError
 
 router = APIRouter(prefix="/api/procurement", tags=["procurement-supplier-orders"])
 
@@ -116,69 +95,30 @@ class SupplierMoldQueryBody(BaseModel):
 
 @router.get("/supplier-orders")
 async def list_supplier_orders(
-    supplier_orders: Annotated[SupplierOrderQuery, Depends(get_supplier_order_query)],
-    current_user: Annotated[AuthUser | None, Depends(get_current_auth_user_optional)],
     erp_user: Annotated[ErpUserContext | None, Depends(get_current_erp_user_optional)],
+    stage: Annotated[str, Query()] = "all",
+    keyword: Annotated[str | None, Query()] = None,
+    page_num: Annotated[int, Query(alias="pageNum", ge=1)] = 1,
+    page_size: Annotated[int, Query(alias="pageSize", ge=1, le=100)] = 20,
 ) -> list[dict[str, Any]]:
-    if erp_user is not None:
-        api_context.require_erp_supplier(erp_user, "当前 ERP 角色不能查看供应商订单。")
-        return await supplier_orders.list_supplier_orders_for_supplier(
-            supplier_external_id=erp_user.partner_id_int,
-        )
-    if current_user is None:
-        raise HTTPException(status_code=401, detail="请先登录。")
-    api_context.require_capability(
-        current_user,
-        CAPABILITY_SUPPLIER_REPLY,
-        "当前角色不能查看供应商订单。",
+    api_context.require_erp_supplier(erp_user, "当前 ERP 角色不能查看供应商订单。")
+    return api_context.list_erp_supplier_execution_orders(
+        erp_user.token,
+        stage=stage,
+        keyword=keyword,
+        pageNum=page_num,
+        pageSize=page_size,
     )
-    return await supplier_orders.list_supplier_orders(auth_user_id=current_user.id)
 
 
 @router.post("/supplier-orders/{order_supplier_id}/buyer-session")
-async def ensure_buyer_supplier_order_session(
-    order_supplier_id: str,
-    supplier_orders: Annotated[SupplierOrderQuery, Depends(get_supplier_order_query)],
-    session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
-    current_user: Annotated[AuthUser | None, Depends(get_current_auth_user_optional)],
-    erp_user: Annotated[ErpUserContext | None, Depends(get_current_erp_user_optional)],
-) -> dict[str, Any]:
-    api_context.require_procurement_actor(current_user, erp_user, "当前角色不能创建采购跟单会话。")
-    try:
-        assignment = await supplier_orders.get_supplier_order_by_id(
-            order_supplier_id=order_supplier_id,
-            active_only=True,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail="供应商任务 ID 格式不正确。") from exc
-    if assignment is None:
-        raise HTTPException(status_code=404, detail="未找到可跟单的供应商任务。")
-    try:
-        snapshot = await session_state.ensure_buyer_supplier_order_session(
-            user_id=api_context.resident_user_id(current_user, erp_user),
-            assignment=assignment,
-            extra_state=role_state_payload("purchase_user"),
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return api_context.session_response(snapshot)
+async def ensure_buyer_supplier_order_session(order_supplier_id: str) -> dict[str, Any]:
+    raise HTTPException(status_code=410, detail="Agent 本地供应商订单投影会话入口已删除，请使用 ERP 实时跟单入口。")
 
 
 @router.post("/supplier-orders/mark-timeouts")
-async def mark_supplier_order_timeouts(
-    body: SupplierTimeoutBody,
-    timeout_workflow: Annotated[SupplierTimeoutWorkflow, Depends(get_supplier_timeout_workflow)],
-    session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
-    event_store: Annotated[EventStore, Depends(get_event_store)],
-    current_user: Annotated[AuthUser, Depends(get_current_auth_user)],
-) -> dict[str, Any]:
-    return await supplier_order_api_workflow.mark_supplier_order_timeouts(
-        timeout_minutes=body.timeoutMinutes,
-        timeout_workflow=timeout_workflow,
-        session_state=session_state,
-        event_store=event_store,
-        current_user=current_user,
-    )
+async def mark_supplier_order_timeouts(body: SupplierTimeoutBody) -> dict[str, Any]:
+    raise HTTPException(status_code=410, detail="Agent 本地供应商超时投影任务已删除，请使用 ERP 跟单/异常规则。")
 
 
 @router.get("/supplier-query/by-mold")
@@ -188,99 +128,128 @@ async def query_supplier_orders_by_mold(
 ) -> dict[str, Any]:
     api_context.require_erp_supplier(erp_user, "当前 ERP 角色不能查询供应商订单。")
     try:
-        return await supplier_order_api_workflow.query_supplier_mold(
-            mold_no=query.moldNo,
+        return await supplier_erp_actions.query_supplier_mold_in_erp(
+            erp_user.token,
+            query.moldNo,
+            client_factory=api_context.erp_supplier_client,
             page_size=query.pageSize,
-            erp_user=erp_user,
         )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ProcurementApiError as exc:
+        raise HTTPException(
+            status_code=exc.status_code if exc.status_code in {400, 401, 403, 404} else 502,
+            detail=f"供应商模号查询失败：{exc.message}",
+        ) from exc
 
 
 @router.post("/supplier-orders/{order_supplier_id}/reply")
 async def reply_supplier_order(
     order_supplier_id: str,
     body: SupplierReplyBody,
-    supplier_orders: Annotated[SupplierOrderQuery, Depends(get_supplier_order_query)],
-    session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
-    event_store: Annotated[EventStore, Depends(get_event_store)],
-    current_user: Annotated[AuthUser | None, Depends(get_current_auth_user_optional)],
     erp_user: Annotated[ErpUserContext | None, Depends(get_current_erp_user_optional)],
-    supplier_workflow: Annotated[
-        SupplierOrderWorkflow,
-        Depends(get_supplier_order_workflow),
-    ],
 ) -> dict[str, Any]:
-    return await supplier_order_api_workflow.reply_supplier_order(
-        order_supplier_id=order_supplier_id,
-        reply=body.model_dump(),
-        supplier_orders=supplier_orders,
-        session_state=session_state,
-        event_store=event_store,
-        current_user=current_user,
-        erp_user=erp_user,
-        supplier_workflow=supplier_workflow,
-    )
+    order = _load_supplier_execution_order(erp_user, order_supplier_id)
+    try:
+        erp_result = await supplier_erp_actions.submit_supplier_reply_to_erp(
+            erp_user.token,
+            order,
+            api_context.clean_payload(body.model_dump()),
+            client_factory=api_context.erp_supplier_client,
+        )
+    except ProcurementApiError as exc:
+        raise HTTPException(
+            status_code=exc.status_code if exc.status_code in {400, 401, 403, 404} else 502,
+            detail=f"供应商回复写入 ERP 失败：{exc.message}",
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    updated = api_context.get_erp_supplier_execution_order(erp_user.token, order_supplier_id) or order
+    updated["erpActionResult"] = erp_result
+    return updated
 
 
 @router.post("/supplier-orders/{order_supplier_id}/exceptions")
 async def report_supplier_order_exception(
     order_supplier_id: str,
     body: SupplierExceptionBody,
-    supplier_orders: Annotated[SupplierOrderQuery, Depends(get_supplier_order_query)],
-    session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
-    event_store: Annotated[EventStore, Depends(get_event_store)],
-    current_user: Annotated[AuthUser | None, Depends(get_current_auth_user_optional)],
     erp_user: Annotated[ErpUserContext | None, Depends(get_current_erp_user_optional)],
-    supplier_workflow: Annotated[
-        SupplierOrderWorkflow,
-        Depends(get_supplier_order_workflow),
-    ],
 ) -> dict[str, Any]:
-    return await supplier_order_api_workflow.report_supplier_order_exception(
-        order_supplier_id=order_supplier_id,
-        exception_payload=body.model_dump(mode="json") | (body.model_extra or {}),
-        supplier_orders=supplier_orders,
-        session_state=session_state,
-        event_store=event_store,
-        current_user=current_user,
-        erp_user=erp_user,
-        supplier_workflow=supplier_workflow,
-    )
+    order = _load_supplier_execution_order(erp_user, order_supplier_id)
+    exception_payload = body.model_dump(mode="json") | (body.model_extra or {})
+    try:
+        result = await supplier_erp_actions.submit_supplier_exception_to_erp(
+            erp_user.token,
+            order,
+            exception_payload,
+            client_factory=api_context.erp_supplier_client,
+        )
+    except ProcurementApiError as exc:
+        raise HTTPException(
+            status_code=exc.status_code if exc.status_code in {400, 401, 403, 404} else 502,
+            detail=f"供应商异常写入 ERP 失败：{exc.message}",
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    updated = api_context.get_erp_supplier_execution_order(erp_user.token, order_supplier_id) or order
+    return {"order": updated, "erpResult": result.get("erpResult"), "payload": result.get("payload")}
 
 
 @router.get("/supplier-orders/{order_supplier_id}/shipment-options")
 async def list_supplier_order_shipment_options(
     order_supplier_id: str,
-    supplier_orders: Annotated[SupplierOrderQuery, Depends(get_supplier_order_query)],
     erp_user: Annotated[ErpUserContext | None, Depends(get_current_erp_user_optional)],
 ) -> dict[str, Any]:
-    return await supplier_order_api_workflow.list_supplier_order_shipment_options(
-        order_supplier_id=order_supplier_id,
-        supplier_orders=supplier_orders,
-        erp_user=erp_user,
-    )
+    order = _load_supplier_execution_order(erp_user, order_supplier_id)
+    try:
+        rows = await supplier_erp_actions.list_supplier_delivery_options(
+            erp_user.token,
+            order,
+            client_factory=api_context.erp_supplier_client,
+            fallback_error_types=(ProcurementApiError,),
+        )
+    except ProcurementApiError as exc:
+        raise HTTPException(
+            status_code=exc.status_code if exc.status_code in {401, 403} else 502,
+            detail=f"读取可发货明细失败：{exc.message}",
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    return {"order": order, "rows": rows}
 
 
 @router.post("/supplier-orders/{order_supplier_id}/shipments")
 async def create_supplier_order_shipment(
     order_supplier_id: str,
     body: SupplierShipmentBody,
-    supplier_orders: Annotated[SupplierOrderQuery, Depends(get_supplier_order_query)],
-    session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
-    event_store: Annotated[EventStore, Depends(get_event_store)],
     erp_user: Annotated[ErpUserContext | None, Depends(get_current_erp_user_optional)],
-    supplier_workflow: Annotated[
-        SupplierOrderWorkflow,
-        Depends(get_supplier_order_workflow),
-    ],
 ) -> dict[str, Any]:
-    return await supplier_order_api_workflow.create_supplier_order_shipment(
-        order_supplier_id=order_supplier_id,
-        shipment_model=body,
-        supplier_orders=supplier_orders,
-        session_state=session_state,
-        event_store=event_store,
-        erp_user=erp_user,
-        supplier_workflow=supplier_workflow,
-    )
+    order = _load_supplier_execution_order(erp_user, order_supplier_id)
+    if order.get("status") not in {"accepted", "exception_reported"}:
+        raise HTTPException(status_code=400, detail="供应商接单后才能登记发货。")
+    try:
+        erp_delivery = await supplier_erp_actions.create_supplier_delivery_in_erp(
+            erp_user.token,
+            model_payload(body),
+            client_factory=api_context.erp_supplier_client,
+        )
+    except supplier_erp_actions.SupplierShipmentPayloadError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ProcurementApiError as exc:
+        raise HTTPException(
+            status_code=exc.status_code if exc.status_code in {401, 403} else 502,
+            detail=f"发货登记失败：{exc.message}",
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    updated = api_context.get_erp_supplier_execution_order(erp_user.token, order_supplier_id) or order
+    return {"order": updated, "erpResult": erp_delivery["erpResult"]}
+
+
+def _load_supplier_execution_order(
+    erp_user: ErpUserContext | None,
+    item_key: str,
+) -> dict[str, Any]:
+    api_context.require_erp_supplier(erp_user, "当前 ERP 角色不能操作供应商订单。")
+    order = api_context.get_erp_supplier_execution_order(erp_user.token, item_key)
+    if order is None:
+        raise HTTPException(status_code=404, detail="未找到可操作的 ERP 供应商订单。")
+    return order

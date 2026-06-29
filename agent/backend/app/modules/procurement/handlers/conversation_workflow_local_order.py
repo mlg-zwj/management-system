@@ -26,6 +26,9 @@ async def try_publish_local_purchase_order(
     file_path: Any,
     deps: ConversationWorkflowLocalOrderDependencies,
 ) -> Any | None:
+    # Agent-side local purchase order projection has been deleted. Procurement
+    # file workflows must continue through ERP-authoritative workflow APIs.
+    return None
     supplier_start, supplier_end = deps.supplier_range_from_content(content)
     supplier_category = deps.supplier_category_from_content(content)
     try:

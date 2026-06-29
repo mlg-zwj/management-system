@@ -19,69 +19,6 @@ from backend.app.routers import procurement_supplier_orders as procurement_suppl
 from backend.app.workflow.procurement.client import ProcurementApiError
 
 
-class _FakeSupplierReplyService:
-    def __init__(self, order: dict[str, Any], events: list[str]) -> None:
-        self.order = order
-        self.events = events
-        self.record_payloads: list[dict[str, Any]] = []
-        self.exception_payloads: list[dict[str, Any]] = []
-        self.queue_acceptance_callback_values: list[bool] = []
-
-    async def get_supplier_order_for_supplier(
-        self,
-        *,
-        order_supplier_id: str,
-        supplier_external_id: int | None,
-        active_only: bool,
-    ) -> dict[str, Any] | None:
-        self.events.append("lookup")
-        assert order_supplier_id == self.order["id"]
-        assert supplier_external_id == 9001
-        assert active_only is False
-        return self.order
-
-    async def record_supplier_reply(
-        self,
-        *,
-        order_supplier_id: str,
-        auth_user_id: Any,
-        supplier_external_id: int | None,
-        reply: dict[str, Any],
-        queue_acceptance_callback: bool = True,
-    ) -> dict[str, Any] | None:
-        self.events.append("record")
-        self.record_payloads.append(reply)
-        self.queue_acceptance_callback_values.append(queue_acceptance_callback)
-        assert order_supplier_id == self.order["id"]
-        assert auth_user_id is None
-        assert supplier_external_id == 9001
-        return {
-            **self.order,
-            "status": "accepted" if reply.get("accepted") is True else "rejected",
-            "payload": {**self.order.get("payload", {}), "reply": reply},
-        }
-
-    async def report_supplier_exception(
-        self,
-        *,
-        order_supplier_id: str,
-        auth_user_id: Any,
-        supplier_external_id: int | None,
-        payload: dict[str, Any],
-    ) -> dict[str, Any] | None:
-        self.events.append("record-exception")
-        self.exception_payloads.append(payload)
-        assert order_supplier_id == self.order["id"]
-        assert auth_user_id is None
-        assert supplier_external_id == 9001
-        return {
-            "id": "exception-1",
-            "orderSupplierId": order_supplier_id,
-            "reason": payload.get("reason"),
-            "exceptionType": payload.get("exceptionType") or "delay",
-        }
-
-
 class _FakeErpSupplierClient:
     def __init__(self, events: list[str], *, fail: bool = False) -> None:
         self.events = events
@@ -409,18 +346,22 @@ async def test_supplier_erp_actions_wraps_bad_shipment_payload() -> None:
         )
 
 
-class _FakeProcurementEventDispatcher:
-    async def dispatch(self, *_args: Any, **_kwargs: Any) -> None:
-        return None
-
-
 @pytest.mark.anyio
-async def test_supplier_reply_calls_erp_before_agent_projection(
+async def test_supplier_reply_writes_erp_and_refreshes_realtime_snapshot(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     events: list[str] = []
-    service = _FakeSupplierReplyService(_supplier_order(), events)
     erp_client = _FakeErpSupplierClient(events)
+
+    def fake_get_supplier_order(token: str, item_key: str) -> dict[str, Any]:
+        assert token == "erp-token"
+        assert item_key == "assignment-1"
+        events.append("refresh" if "erp" in events else "load")
+        order = _supplier_order()
+        if "erp" in events:
+            order["status"] = "accepted"
+        return order
+
     monkeypatch.setattr(
         procurement_api_context,
         "erp_supplier_client",
@@ -428,22 +369,18 @@ async def test_supplier_reply_calls_erp_before_agent_projection(
     )
     monkeypatch.setattr(
         procurement_api_context,
-        "procurement_event_dispatcher",
-        _FakeProcurementEventDispatcher(),
+        "get_erp_supplier_execution_order",
+        fake_get_supplier_order,
     )
 
     result = await procurement_supplier_router.reply_supplier_order(
         "assignment-1",
         procurement_supplier_router.SupplierReplyBody(accepted=True, remark="确认接单"),
-        service,  # type: ignore[arg-type]
-        object(),  # type: ignore[arg-type]
-        object(),  # type: ignore[arg-type]
-        None,
         _erp_supplier_user(),
-        service,  # type: ignore[arg-type]
     )
 
-    assert events == ["lookup", "erp", "record"]
+    assert events == ["load", "erp", "refresh"]
+    assert result["status"] == "accepted"
     assert result["erpActionResult"]["actionName"] == "supplier_reply"
     assert erp_client.calls[0]["path"] == "/api/agent/procurement/actions/supplier-reply"
     assert erp_client.calls[0]["idempotency_key"] == "supplier-reply:701:accept_order"
@@ -460,47 +397,59 @@ async def test_supplier_reply_calls_erp_before_agent_projection(
         "projectionOrderSupplierId": "assignment-1",
         "requestKey": "erp-purchase-order:8801:purchase",
     }
-    assert service.record_payloads == [{"accepted": True, "linePrices": [], "remark": "确认接单"}]
-    assert service.queue_acceptance_callback_values == [False]
 
 
 @pytest.mark.anyio
-async def test_supplier_reply_does_not_update_agent_projection_when_erp_fails(
+async def test_supplier_reply_does_not_refresh_snapshot_when_erp_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     events: list[str] = []
-    service = _FakeSupplierReplyService(_supplier_order(), events)
+
+    def fake_get_supplier_order(token: str, item_key: str) -> dict[str, Any]:
+        assert token == "erp-token"
+        assert item_key == "assignment-1"
+        events.append("load")
+        return _supplier_order()
+
     monkeypatch.setattr(
         procurement_api_context,
         "erp_supplier_client",
         lambda _token: _FakeErpSupplierClient(events, fail=True),
+    )
+    monkeypatch.setattr(
+        procurement_api_context,
+        "get_erp_supplier_execution_order",
+        fake_get_supplier_order,
     )
 
     with pytest.raises(HTTPException) as exc_info:
         await procurement_supplier_router.reply_supplier_order(
             "assignment-1",
             procurement_supplier_router.SupplierReplyBody(accepted=True),
-            service,  # type: ignore[arg-type]
-            object(),  # type: ignore[arg-type]
-            object(),  # type: ignore[arg-type]
-            None,
             _erp_supplier_user(),
-            service,  # type: ignore[arg-type]
         )
 
     assert exc_info.value.status_code == 400
-    assert "供应商回复同步失败" in str(exc_info.value.detail)
-    assert events == ["lookup", "erp"]
-    assert service.record_payloads == []
+    assert "供应商回复写入 ERP 失败" in str(exc_info.value.detail)
+    assert events == ["load", "erp"]
 
 
 @pytest.mark.anyio
-async def test_supplier_exception_calls_erp_before_agent_projection(
+async def test_supplier_exception_writes_erp_and_refreshes_realtime_snapshot(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     events: list[str] = []
-    service = _FakeSupplierReplyService(_supplier_order(), events)
     erp_client = _FakeErpSupplierClient(events)
+
+    def fake_get_supplier_order(token: str, item_key: str) -> dict[str, Any]:
+        assert token == "erp-token"
+        assert item_key == "assignment-1"
+        events.append("refresh" if "exception" in events else "load")
+        order = _supplier_order()
+        if "exception" in events:
+            order["status"] = "exception_reported"
+        return order
+
     monkeypatch.setattr(
         procurement_api_context,
         "erp_supplier_client",
@@ -508,8 +457,8 @@ async def test_supplier_exception_calls_erp_before_agent_projection(
     )
     monkeypatch.setattr(
         procurement_api_context,
-        "procurement_event_dispatcher",
-        _FakeProcurementEventDispatcher(),
+        "get_erp_supplier_execution_order",
+        fake_get_supplier_order,
     )
 
     result = await procurement_supplier_router.report_supplier_order_exception(
@@ -519,15 +468,10 @@ async def test_supplier_exception_calls_erp_before_agent_projection(
             reason="供应商申请延期",
             affectedMaterialNo="MAT-001",
         ),
-        service,  # type: ignore[arg-type]
-        object(),  # type: ignore[arg-type]
-        object(),  # type: ignore[arg-type]
-        None,
         _erp_supplier_user(),
-        service,  # type: ignore[arg-type]
     )
 
-    assert events == ["lookup", "exception", "record-exception"]
+    assert events == ["load", "exception", "refresh"]
     assert erp_client.exception_calls == [
         {
             "orderId": 8801,
@@ -536,47 +480,44 @@ async def test_supplier_exception_calls_erp_before_agent_projection(
             "reason": "供应商申请延期",
         }
     ]
-    assert service.exception_payloads == [
-        {
-            "exceptionType": "delay",
-            "reason": "供应商申请延期",
-            "affectedMaterialNo": "MAT-001",
-        }
-    ]
-    assert result["erpActionResult"] == {
-        "payload": erp_client.exception_calls[0],
-        "erpResult": {"exceptionId": 661, "processStatus": "pending"},
-    }
+    assert result["order"]["status"] == "exception_reported"
+    assert result["payload"] == erp_client.exception_calls[0]
+    assert result["erpResult"] == {"exceptionId": 661, "processStatus": "pending"}
 
 
 @pytest.mark.anyio
-async def test_supplier_exception_does_not_update_agent_projection_when_erp_fails(
+async def test_supplier_exception_does_not_refresh_snapshot_when_erp_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     events: list[str] = []
-    service = _FakeSupplierReplyService(_supplier_order(), events)
+
+    def fake_get_supplier_order(token: str, item_key: str) -> dict[str, Any]:
+        assert token == "erp-token"
+        assert item_key == "assignment-1"
+        events.append("load")
+        return _supplier_order()
+
     monkeypatch.setattr(
         procurement_api_context,
         "erp_supplier_client",
         lambda _token: _FakeErpSupplierClient(events, fail=True),
+    )
+    monkeypatch.setattr(
+        procurement_api_context,
+        "get_erp_supplier_execution_order",
+        fake_get_supplier_order,
     )
 
     with pytest.raises(HTTPException) as exc_info:
         await procurement_supplier_router.report_supplier_order_exception(
             "assignment-1",
             procurement_supplier_router.SupplierExceptionBody(reason="供应商申请延期"),
-            service,  # type: ignore[arg-type]
-            object(),  # type: ignore[arg-type]
-            object(),  # type: ignore[arg-type]
-            None,
             _erp_supplier_user(),
-            service,  # type: ignore[arg-type]
         )
 
     assert exc_info.value.status_code == 400
-    assert "供应商异常同步失败" in str(exc_info.value.detail)
-    assert events == ["lookup", "exception"]
-    assert service.exception_payloads == []
+    assert "供应商异常写入 ERP 失败" in str(exc_info.value.detail)
+    assert events == ["load", "exception"]
 
 
 @pytest.mark.anyio

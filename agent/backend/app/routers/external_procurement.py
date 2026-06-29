@@ -1,4 +1,4 @@
-"""ERP pushes procurement tasks into the agent system."""
+"""Deprecated ERP-to-Agent procurement order projection endpoints."""
 
 from __future__ import annotations
 
@@ -9,14 +9,6 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.config.settings import get_settings
-from backend.app.dependencies import (
-    get_event_store,
-    get_session_state_service,
-)
-from backend.app.modules.procurement.dependencies import get_external_order_workflow
-from backend.app.modules.procurement.handlers import supplier_sessions
-from backend.app.modules.procurement.handlers.external_order_workflow import ExternalOrderWorkflow
-from backend.app.services import EventStore, SessionStateService
 
 router = APIRouter(prefix="/api/external/procurement-orders", tags=["external-procurement"])
 
@@ -81,71 +73,20 @@ async def require_external_procurement_token(
         if scheme.lower() == "bearer":
             provided = token.strip()
     if not expected or provided != expected:
-        raise HTTPException(status_code=401, detail="ERP 推送凭证无效。")
+        raise HTTPException(status_code=401, detail="ERP push token is invalid.")
 
 
 @router.post("", dependencies=[Depends(require_external_procurement_token)])
-async def create_external_procurement_order(
-    body: ExternalProcurementOrderBody,
-    external_orders: Annotated[ExternalOrderWorkflow, Depends(get_external_order_workflow)],
-    session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
-    event_store: Annotated[EventStore, Depends(get_event_store)],
-) -> dict[str, Any]:
-    payload = _model_payload(body)
-    payload["suppliers"] = [_model_payload(item) for item in body.suppliers]
-    payload["erpPayload"] = dict(payload)
-    try:
-        result = await external_orders.create_external_procurement_order(payload)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    await _notify_supplier_resident_sessions(
-        session_state=session_state,
-        event_store=event_store,
-        assignments=result.get("assignments"),
+async def create_external_procurement_order(body: ExternalProcurementOrderBody) -> dict[str, Any]:
+    raise HTTPException(
+        status_code=410,
+        detail="Agent procurement order projection endpoint is deprecated; use ERP execution APIs.",
     )
-    return result
 
 
 @router.post("/{order_id}/award", dependencies=[Depends(require_external_procurement_token)])
-async def award_external_procurement_order(
-    order_id: str,
-    body: ExternalAwardBody,
-    external_orders: Annotated[ExternalOrderWorkflow, Depends(get_external_order_workflow)],
-    session_state: Annotated[SessionStateService, Depends(get_session_state_service)],
-    event_store: Annotated[EventStore, Depends(get_event_store)],
-) -> dict[str, Any]:
-    payload = _model_payload(body)
-    payload["suppliers"] = [_model_payload(item) for item in body.suppliers]
-    payload["selectedSuppliers"] = [_model_payload(item) for item in body.selectedSuppliers]
-    payload["erpPayload"] = dict(payload)
-    try:
-        result = await external_orders.award_external_procurement_order(order_id, payload)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    if result is None:
-        raise HTTPException(status_code=404, detail="采购订单不存在。")
-    await _notify_supplier_resident_sessions(
-        session_state=session_state,
-        event_store=event_store,
-        assignments=result.get("assignments"),
-    )
-    return result
-
-
-def _model_payload(model: BaseModel) -> dict[str, Any]:
-    payload = model.model_dump(mode="json")
-    payload.update(model.model_extra or {})
-    return {key: value for key, value in payload.items() if value is not None}
-
-
-async def _notify_supplier_resident_sessions(
-    *,
-    session_state: SessionStateService,
-    event_store: EventStore,
-    assignments: Any,
-) -> None:
-    await supplier_sessions.notify_supplier_resident_orders(
-        session_state=session_state,
-        event_store=event_store,
-        assignments=assignments,
+async def award_external_procurement_order(order_id: str, body: ExternalAwardBody) -> dict[str, Any]:
+    raise HTTPException(
+        status_code=410,
+        detail="Agent procurement award projection endpoint is deprecated; use ERP decision APIs.",
     )

@@ -6,8 +6,7 @@
 
 from __future__ import annotations
 
-import asyncio
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from time import perf_counter
 
 from fastapi import FastAPI, Request
@@ -20,13 +19,11 @@ from backend.app.config.settings import get_settings
 from backend.app.core.logging import configure_logging, make_logger
 from backend.app.core.tracing import configure_tracing, new_trace_id
 from backend.app.errors import AppError
-from backend.app.modules.procurement.dependencies import get_procurement_maintenance_workflow
 from backend.app.routers import (
     agent_tasks_router,
     agent_workflows_router,
     auth_router,
     buyer_procurement_tasks_router,
-    debug_procurement_router,
     external_buyer_procurement_tasks_router,
     external_design_sync_router,
     external_procurement_router,
@@ -57,29 +54,10 @@ logger = make_logger("api")
 async def lifespan(_app: FastAPI):
     """初始化请求处理前必须准备好的资源。"""
     await init_auth_database()
-    worker_task: asyncio.Task[None] | None = None
-    if settings.procurement_worker_enabled:
-        worker_task = asyncio.create_task(_procurement_worker_loop())
     try:
         yield
     finally:
-        if worker_task is not None:
-            worker_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await worker_task
-
-
-async def _procurement_worker_loop() -> None:
-    maintenance = get_procurement_maintenance_workflow()
-    interval = max(settings.procurement_worker_interval_seconds, 5)
-    while True:
-        try:
-            result = await maintenance.run_maintenance_tick(settings)
-            if any(result.values()):
-                logger.info("procurement_worker_tick", **result)
-        except Exception:
-            logger.exception("procurement_worker_failed")
-        await asyncio.sleep(interval)
+        pass
 
 
 app = FastAPI(title="Agent", version="0.1.0", lifespan=lifespan)
@@ -92,8 +70,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(auth_router)
-if settings.is_dev:
-    app.include_router(debug_procurement_router)
 app.include_router(agent_tasks_router)
 app.include_router(agent_workflows_router)
 app.include_router(external_buyer_procurement_tasks_router)

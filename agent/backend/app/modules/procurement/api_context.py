@@ -90,6 +90,14 @@ def erp_supplier_client(token: str) -> ProcurementApiClient:
     return ProcurementApiClient(base_url, token=token, timeout=20.0)
 
 
+def erp_procurement_execution_client(token: str) -> ProcurementApiClient:
+    settings = get_settings()
+    base_url = settings.procurement_base_url.strip()
+    if not base_url:
+        raise HTTPException(status_code=503, detail="ERP base URL is not configured.")
+    return ProcurementApiClient(base_url, token=token, timeout=10.0)
+
+
 def list_erp_procurement_suppliers(token: str) -> list[dict[str, Any]]:
     settings = get_settings()
     base_url = settings.procurement_base_url.strip()
@@ -116,6 +124,388 @@ def list_erp_procurement_suppliers(token: str) -> list[dict[str, Any]]:
     if not isinstance(items, list):
         raise HTTPException(status_code=502, detail="ERP 供应商列表响应格式不正确。")
     return [item for item in items if isinstance(item, dict)]
+
+
+def list_erp_procurement_execution_orders(
+    token: str,
+    **params: Any,
+) -> list[dict[str, Any]]:
+    try:
+        payload = erp_procurement_execution_client(token).list_procurement_execution_items(
+            pageNum=params.pop("pageNum", 1),
+            pageSize=params.pop("pageSize", 20),
+            stage=params.pop("stage", "all"),
+            **params,
+        )
+    except ProcurementApiError as exc:
+        raise HTTPException(
+            status_code=exc.status_code if exc.status_code in {401, 403} else 502,
+            detail=f"Read ERP procurement execution list failed: {exc.message}",
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    return [_execution_item_purchase_order(item) for item in _payload_items(payload)]
+
+
+def procurement_execution_summary(token: str) -> dict[str, Any]:
+    try:
+        return erp_procurement_execution_client(token).procurement_execution_summary()
+    except ProcurementApiError as exc:
+        raise HTTPException(
+            status_code=exc.status_code if exc.status_code in {401, 403} else 502,
+            detail=f"Read ERP procurement execution summary failed: {exc.message}",
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+
+def publish_erp_split_request(
+    token: str,
+    *,
+    request_id: str | int,
+    groups: list[dict[str, Any]],
+) -> dict[str, Any]:
+    request_id_int = _int_value(request_id)
+    if request_id_int is None:
+        raise HTTPException(status_code=400, detail="ERP requestId is required.")
+    payload = {
+        "requestId": request_id_int,
+        "assignments": _split_assignments(groups),
+        "autoRoute": True,
+    }
+    try:
+        erp_split = erp_procurement_execution_client(token).confirm_split(payload)
+        latest_orders = list_erp_procurement_execution_orders(token, pageSize=20)
+    except ProcurementApiError as exc:
+        raise HTTPException(
+            status_code=exc.status_code if exc.status_code in {400, 401, 403, 404} else 502,
+            detail=f"Confirm ERP split failed: {exc.message}",
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    return {
+        "task": {
+            "id": f"erp:split:{request_id_int}",
+            "source": "erp_authoritative_split",
+            "status": "route_resolved",
+            "externalRequestId": str(request_id_int),
+            "externalOrderId": str(request_id_int),
+            "requestKey": f"request:{request_id_int}",
+            "orderNo": _non_empty(erp_split.get("requestNo")) or _non_empty(erp_split.get("request_no")),
+            "requestNo": _non_empty(erp_split.get("requestNo")) or _non_empty(erp_split.get("request_no")),
+            "priceStatus": "erp_confirmed",
+            "publishResult": {
+                "erpAuthoritative": True,
+                "erpSplit": erp_split,
+            },
+            "erpPayload": erp_split,
+        },
+        "orders": latest_orders,
+        "assignments": [
+            assignment
+            for order in latest_orders
+            for assignment in (order.get("assignments") if isinstance(order.get("assignments"), list) else [])
+            if isinstance(assignment, dict)
+        ],
+        "routePreviews": [],
+        "routeActions": [],
+        "awards": [],
+        "erpSplit": erp_split,
+    }
+
+
+def list_erp_supplier_execution_orders(token: str, **params: Any) -> list[dict[str, Any]]:
+    try:
+        payload = erp_procurement_execution_client(token).list_procurement_supplier_execution_orders(
+            pageNum=params.pop("pageNum", 1),
+            pageSize=params.pop("pageSize", 20),
+            stage=params.pop("stage", "all"),
+            **params,
+        )
+    except ProcurementApiError as exc:
+        raise HTTPException(
+            status_code=exc.status_code if exc.status_code in {401, 403} else 502,
+            detail=f"Read ERP supplier execution orders failed: {exc.message}",
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    return [_execution_item_supplier_assignment(item) for item in _payload_items(payload)]
+
+
+def get_erp_supplier_execution_order(token: str, item_key: str) -> dict[str, Any] | None:
+    try:
+        payload = erp_procurement_execution_client(token).get_procurement_supplier_execution_order(
+            item_key
+        )
+    except ProcurementApiError as exc:
+        raise HTTPException(
+            status_code=exc.status_code if exc.status_code in {401, 403, 404} else 502,
+            detail=f"Read ERP supplier execution order failed: {exc.message}",
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    if payload.get("found") is False:
+        return None
+    item = payload.get("item")
+    if not isinstance(item, dict):
+        return None
+    return _execution_item_supplier_assignment(item, detail=payload)
+
+
+def _payload_items(payload: Any) -> list[dict[str, Any]]:
+    if not isinstance(payload, dict):
+        return []
+    items = payload.get("items")
+    if items is None and isinstance(payload.get("data"), dict):
+        items = payload["data"].get("items")
+    if not isinstance(items, list):
+        raise HTTPException(status_code=502, detail="ERP execution list response format is invalid.")
+    return [item for item in items if isinstance(item, dict)]
+
+
+def _split_assignments(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    assignments: list[dict[str, Any]] = []
+    for index, group in enumerate(groups):
+        if not isinstance(group, dict):
+            continue
+        target_group_key = (
+            _non_empty(group.get("groupKey"))
+            or _non_empty(group.get("targetGroupKey"))
+            or _non_empty(group.get("erpGroupKey"))
+            or _non_empty(group.get("groupName"))
+            or f"group-{index + 1}"
+        )
+        details = group.get("details")
+        if not isinstance(details, list):
+            continue
+        for detail in details:
+            if not isinstance(detail, dict):
+                continue
+            request_detail_id = _int_value(
+                detail.get("requestDetailId")
+                or detail.get("request_detail_id")
+                or detail.get("detailId")
+                or detail.get("detail_id")
+                or detail.get("id")
+            )
+            if request_detail_id is None:
+                continue
+            assignments.append(
+                clean_payload(
+                    {
+                        "requestDetailId": request_detail_id,
+                        "targetGroupKey": target_group_key,
+                        "receiveSiteId": _int_value(group.get("receiveSiteId")),
+                        "receiveSiteName": group.get("receiveSiteName"),
+                        "receiveSiteType": group.get("receiveSiteType"),
+                        "receiveAddressSnapshot": group.get("receiveAddressSnapshot"),
+                    }
+                )
+            )
+    return assignments
+
+
+def _execution_item_purchase_order(item: dict[str, Any]) -> dict[str, Any]:
+    item_key = _non_empty(item.get("itemKey")) or "erp:item"
+    order_no = _display_order_no(item)
+    progress = item.get("progress") if isinstance(item.get("progress"), dict) else {}
+    details = _item_details(item)
+    payload = {
+        "itemKey": item_key,
+        "erpExecutionItem": item,
+        "orderNo": order_no,
+        "requestNo": item.get("requestNo"),
+        "groupNo": item.get("groupNo"),
+        "groupId": item.get("groupId"),
+        "splitGroupId": item.get("groupId"),
+        "dispatchId": item.get("dispatchId"),
+        "erpDispatchId": item.get("dispatchId"),
+        "orderId": item.get("orderId"),
+        "erpOrderId": item.get("orderId"),
+        "purchaseOrderErpId": item.get("orderId"),
+        "moldNo": item.get("moldNo"),
+        "itemCount": item.get("itemCount"),
+        "detailCount": item.get("itemCount"),
+        "progress": progress,
+        "deadlineAt": item.get("deadlineAt"),
+        "updatedAt": item.get("updatedAt"),
+        "actions": item.get("actions") if isinstance(item.get("actions"), list) else [],
+        "details": details,
+        "groupDetails": details,
+    }
+    assignment = _execution_item_supplier_assignment(item) if item.get("supplierId") else None
+    return {
+        "id": item_key,
+        "requestKey": item_key,
+        "externalOrderId": item.get("orderId") or item.get("groupId") or item.get("requestId"),
+        "orderNo": order_no,
+        "requestNo": item.get("requestNo"),
+        "orderType": item.get("stageLabel") or item.get("stage"),
+        "priceStatus": item.get("statusLabel") or item.get("status"),
+        "businessStage": item.get("stage"),
+        "status": _legacy_purchase_status(item),
+        "payload": payload,
+        "erpProgress": progress,
+        "assignments": [assignment] if assignment else [],
+        "quoteExpiresAt": item.get("deadlineAt"),
+        "submittedAt": None,
+        "closedAt": None,
+        "closedReason": None,
+        "createdAt": item.get("updatedAt"),
+    }
+
+
+def _execution_item_supplier_assignment(
+    item: dict[str, Any],
+    *,
+    detail: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    item_key = _non_empty(item.get("itemKey")) or "erp:item"
+    order_no = _display_order_no(item)
+    actions = item.get("actions") if isinstance(item.get("actions"), list) else []
+    details = _detail_rows(detail) if detail else _item_details(item)
+    payload = {
+        "itemKey": item_key,
+        "erpExecutionItem": item,
+        "orderNo": order_no,
+        "requestNo": item.get("requestNo"),
+        "groupNo": item.get("groupNo"),
+        "groupId": item.get("groupId"),
+        "splitGroupId": item.get("groupId"),
+        "dispatchId": item.get("dispatchId"),
+        "erpDispatchId": item.get("dispatchId"),
+        "orderId": item.get("orderId"),
+        "erpOrderId": item.get("orderId"),
+        "purchaseOrderErpId": item.get("orderId"),
+        "moldNo": item.get("moldNo"),
+        "orderType": item.get("stageLabel") or item.get("stage"),
+        "requiresPrice": "submit_quote" in actions or item.get("stage") == "inquiry",
+        "details": details,
+        "groupDetails": details,
+        "candidateSuppliers": _detail_list(detail, "candidateSuppliers"),
+        "dispatches": _detail_list(detail, "dispatches"),
+        "messages": _detail_list(detail, "messages"),
+        "deliveries": _detail_list(detail, "deliveries"),
+        "shipments": _detail_list(detail, "deliveries"),
+        "progress": item.get("progress") if isinstance(item.get("progress"), dict) else {},
+        "actions": actions,
+    }
+    return {
+        "id": item_key,
+        "purchaseOrderId": item_key,
+        "supplierId": str(item.get("supplierId") or ""),
+        "supplierAuthUserId": None,
+        "supplierCode": str(item.get("supplierId") or ""),
+        "supplierName": _non_empty(item.get("supplierName")) or "ERP supplier",
+        "priorityIndex": None,
+        "status": _legacy_supplier_status(item),
+        "payload": payload,
+        "reply": None,
+        "order": {
+            "id": item_key,
+            "orderNo": order_no,
+            "requestNo": item.get("requestNo"),
+            "orderType": item.get("stageLabel") or item.get("stage"),
+            "status": item.get("status"),
+            "payload": payload,
+            "createdAt": item.get("updatedAt"),
+        },
+        "publishedAt": item.get("updatedAt"),
+        "deadlineAt": item.get("deadlineAt"),
+        "submittedAt": None,
+        "repliedAt": item.get("updatedAt") if item.get("status") in {"quote_replied"} else None,
+        "closedAt": None,
+        "closedReason": None,
+    }
+
+
+def _display_order_no(item: dict[str, Any]) -> str:
+    return (
+        _non_empty(item.get("orderNo"))
+        or _non_empty(item.get("groupNo"))
+        or _non_empty(item.get("requestNo"))
+        or _non_empty(item.get("itemKey"))
+        or "ERP procurement item"
+    )
+
+
+def _legacy_purchase_status(item: dict[str, Any]) -> str:
+    stage = str(item.get("stage") or "")
+    status = str(item.get("status") or "")
+    if stage == "exception":
+        return "exception_reported"
+    if status in {"3", "closed", "completed"}:
+        return "closed"
+    if stage in {"followup", "order"}:
+        return "accepted"
+    if stage in {"inquiry", "award", "split"}:
+        return "published"
+    return status or "published"
+
+
+def _legacy_supplier_status(item: dict[str, Any]) -> str:
+    actions = item.get("actions") if isinstance(item.get("actions"), list) else []
+    status = str(item.get("status") or "")
+    if "create_delivery" in actions or item.get("stage") == "followup":
+        return "accepted"
+    if "submit_quote" in actions or "accept_order" in actions or "reject_order" in actions:
+        return "published"
+    if status in {"quote_replied"}:
+        return "quoted"
+    if status in {"accepted", "1"}:
+        return "accepted"
+    if status in {"rejected", "2"}:
+        return "rejected"
+    return status or "published"
+
+
+def _synthetic_details(item: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        {
+            "lineNo": 1,
+            "materialName": item.get("stageLabel") or item.get("statusLabel") or "ERP procurement item",
+            "moldNo": item.get("moldNo"),
+            "quantity": item.get("itemCount") or 0,
+            "orderQuantity": item.get("itemCount") or 0,
+            "unit": "items",
+            "raw": item,
+        }
+    ]
+
+
+def _item_details(item: dict[str, Any]) -> list[dict[str, Any]]:
+    value = item.get("details")
+    details = [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+    return details or _synthetic_details(item)
+
+
+def _detail_rows(detail: dict[str, Any] | None) -> list[dict[str, Any]]:
+    if not isinstance(detail, dict):
+        return []
+    for key in ("requestDetails", "groupDetails", "orderDetails", "deliveryDetails"):
+        rows = _detail_list(detail, key)
+        if rows:
+            return rows
+    return []
+
+
+def _detail_list(detail: dict[str, Any] | None, key: str) -> list[dict[str, Any]]:
+    value = detail.get(key) if isinstance(detail, dict) else None
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _non_empty(value: Any) -> str | None:
+    text = str(value or "").strip()
+    return text or None
+
+
+def _int_value(value: Any) -> int | None:
+    if value in (None, ""):
+        return None
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
 
 
 def require_capability(user: AuthUser, capability: str, detail: str) -> None:

@@ -295,6 +295,53 @@ export type ProcurementPurchaseOrder = {
   createdAt?: string | null;
 };
 
+export type ProcurementExecutionItem = {
+  itemKey: string;
+  stage: string;
+  stageLabel?: string | null;
+  status?: string | null;
+  statusLabel?: string | null;
+  requestId?: number | string | null;
+  requestNo?: string | null;
+  groupId?: number | string | null;
+  groupNo?: string | null;
+  dispatchId?: number | string | null;
+  orderId?: number | string | null;
+  orderNo?: string | null;
+  supplierId?: number | string | null;
+  supplierName?: string | null;
+  moldNo?: string | null;
+  itemCount?: number | null;
+  progress?: Record<string, unknown>;
+  deadlineAt?: string | null;
+  updatedAt?: string | null;
+  actions?: string[];
+};
+
+export type ProcurementExecutionDetail = {
+  found?: boolean;
+  item?: ProcurementExecutionItem;
+  requestDetails?: Record<string, unknown>[];
+  splitGroups?: Record<string, unknown>[];
+  groupDetails?: Record<string, unknown>[];
+  candidateSuppliers?: Record<string, unknown>[];
+  dispatches?: Record<string, unknown>[];
+  messages?: Record<string, unknown>[];
+  orderDetails?: Record<string, unknown>[];
+  deliveries?: Record<string, unknown>[];
+  inbounds?: Record<string, unknown>[];
+  deliveryDetails?: Record<string, unknown>[];
+  arrivalConfirms?: Record<string, unknown>[];
+};
+
+export type SupplierExecutionOrder = ProcurementOrderAssignment & {
+  payload: ProcurementOrderAssignment["payload"] & {
+    itemKey?: string;
+    erpExecutionItem?: ProcurementExecutionItem;
+    actions?: string[];
+  };
+};
+
 export type BuyerQuoteNotification = {
   id: string;
   buyerUserId?: string | null;

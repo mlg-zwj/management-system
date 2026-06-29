@@ -3,22 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 from backend.app.agent.role_profiles import role_capability
-from backend.app.auth_db.session import auth_session_factory
-from backend.app.db.session import async_session_factory
-from backend.app.modules.procurement.handlers import (
-    approval_conversation,
-    buyer_task_projection,
-    external_order_workflow,
-)
-from backend.app.modules.procurement.handlers.buyer_task_workflow import (
-    BuyerProcurementTaskWorkflow,
-)
-from backend.app.platform.tasks.service import AgentTaskService
+from backend.app.modules.procurement.handlers import approval_conversation
 from backend.app.services.session_state import SessionSnapshot
 from backend.app.workflow.procurement.client import ProcurementApiClient
 
@@ -128,40 +118,6 @@ async def submit_procurement_approval_action(
         profile=profile,
         settings=settings,
         deps=deps.approval_conversation_dependencies(),
-    )
-
-
-async def project_purchase_approval_to_buyer_task(
-    *,
-    approval: dict[str, Any],
-    trace_id: str,
-    session_state: Any,
-    event_store: Any,
-    publish: Callable[..., Awaitable[None]],
-    buyer_task_payload_from_purchase_approval: Callable[
-        [dict[str, Any], dict[str, Any], dict[str, Any]],
-        dict[str, Any],
-    ],
-    json_snapshot: Callable[[Any], Any],
-) -> dict[str, Any]:
-    external_orders = external_order_workflow.ExternalOrderWorkflow(async_session_factory)
-    workflow = BuyerProcurementTaskWorkflow(
-        async_session_factory,
-        auth_session_factory,
-        session_state=session_state,
-        event_store=event_store,
-        create_procurement_order=external_orders.create_external_procurement_order,
-        agent_tasks=AgentTaskService(async_session_factory),
-    )
-    return await buyer_task_projection.project_purchase_approval_to_buyer_task(
-        approval=approval,
-        trace_id=trace_id,
-        create_from_external_payload=workflow.create_from_external_payload,
-        publish=publish,
-        buyer_task_payload_from_purchase_approval=(
-            buyer_task_payload_from_purchase_approval
-        ),
-        json_snapshot=json_snapshot,
     )
 
 

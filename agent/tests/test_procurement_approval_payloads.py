@@ -62,55 +62,6 @@ def test_approval_reject_uses_reason_as_comment() -> None:
     assert erp_payload["comment"] == "图纸资料不完整"
 
 
-def test_buyer_task_payload_from_purchase_approval_uses_split_detail() -> None:
-    payload = approval_payloads.buyer_task_payload_from_purchase_approval(
-        {
-            "requestId": 201,
-            "requestNo": "PR201",
-            "splitDetail": {
-                "pendingDetails": [{"requestDetailId": 11, "material_name": "下模板"}],
-                "groups": [{"groupKey": "mold-base", "detailIds": [11]}],
-            },
-        },
-        {"suppliers": [{"supplierName": "供应商A"}]},
-        {"buyerErpUserId": "88"},
-    )
-
-    assert payload["requestKey"] == "purchase-approval:201"
-    assert payload["source"] == "agent_purchase_manager_approved"
-    assert payload["details"][0]["materialName"] == "下模板"
-    assert payload["splitGroups"] == [{"groupKey": "mold-base", "detailIds": [11]}]
-    assert payload["suppliers"] == [{"supplierName": "供应商A"}]
-    assert payload["buyerErpUserId"] == "88"
-
-
-def test_buyer_projection_summary_strips_session_state_and_handles_cycles() -> None:
-    session = {"session_id": "session-1", "title": "采购人员常驻会话"}
-    session["state"] = {"self": session}
-    summary = approval_payloads.buyer_projection_summary(
-        {
-            "task": {
-                "id": "buyer-task-1",
-                "status": "draft",
-                "requestNo": "PR201",
-                "externalRequestId": 201,
-            },
-            "session": session,
-        }
-    )
-
-    assert summary == {
-        "task": {
-            "id": "buyer-task-1",
-            "status": "draft",
-            "orderNo": None,
-            "requestNo": "PR201",
-            "externalRequestId": 201,
-        },
-        "session": {"sessionId": "session-1", "title": "采购人员常驻会话"},
-    }
-
-
 def test_approval_success_payload_keeps_submitted_result() -> None:
     success = approval_payloads.approval_success_payload(
         profile="purchase_manager_approval",

@@ -109,8 +109,6 @@ def test_controlled_files_are_declared_in_developer_rules() -> None:
         "agent/frontend/src/components/SessionConversation.tsx",
         "agent/frontend/src/components/OrderCenter.tsx",
         "agent/backend/app/agent/service.py",
-        "agent/backend/app/services/procurement_orders.py",
-        "agent/backend/app/services/buyer_procurement_tasks.py",
         "agent/backend/app/routers/procurement_orders.py",
         "agent/backend/app/routers/procurement_supplier_orders.py",
     ]
@@ -570,7 +568,6 @@ def test_frontend_interaction_router_does_not_own_business_action_types() -> Non
         "scheduling.",
         "management.exception_report",
         "management.mold_outsource",
-        "procurement.",
         "account.permission",
     ]
     for marker in business_action_markers:
@@ -836,142 +833,6 @@ def test_workflow_platform_service_delegates_access_state_and_task_projection() 
         assert marker in task_projection
     for source in (access, state, task_projection):
         assert "backend.app.platform.workflows.service" not in source
-
-
-def test_task_platform_keeps_business_projection_in_domain_modules() -> None:
-    platform_tasks = BACKEND_APP / "platform" / "tasks"
-    platform_adapter_sources = [
-        source_file.read_text(encoding="utf-8")
-        for source_file in (platform_tasks / "adapters").rglob("*.py")
-    ]
-    platform_projection = (platform_tasks / "projection.py").read_text(encoding="utf-8")
-    domain_projection_files = [
-        BACKEND_APP / "modules" / "procurement" / "adapters" / "task_projection.py",
-        BACKEND_APP
-        / "modules"
-        / "procurement"
-        / "adapters"
-        / "buyer_task_projection_payloads.py",
-        BACKEND_APP
-        / "modules"
-        / "procurement"
-        / "adapters"
-        / "supplier_task_projection_payloads.py",
-        BACKEND_APP
-        / "modules"
-        / "procurement"
-        / "adapters"
-        / "supplier_task_lifecycle_projection.py",
-        BACKEND_APP / "modules" / "warehouse" / "adapters" / "task_projection.py",
-        BACKEND_APP / "modules" / "approval" / "adapters" / "task_projection.py",
-        BACKEND_APP / "modules" / "quality" / "adapters" / "task_projection.py",
-        BACKEND_APP / "modules" / "outsource" / "adapters" / "task_projection.py",
-    ]
-    domain_sources = [path.read_text(encoding="utf-8") for path in domain_projection_files]
-
-    for marker in (
-        "warehouse_payload_to_agent_task",
-        "approval_payload_to_agent_task",
-        "quality_payload_to_agent_task",
-        "outsource_payload_to_agent_task",
-        "buyer_procurement_task_to_agent_task",
-        "supplier_order_to_agent_task",
-    ):
-        assert marker not in platform_projection
-        for source in platform_adapter_sources:
-            assert marker not in source
-        assert any(marker in source for source in domain_sources), marker
-
-    assert "def payload_to_agent_task(" in platform_projection
-    assert "def normalize_task_status(" in platform_projection
-    for source in platform_adapter_sources + [platform_projection]:
-        assert "backend.app.modules." not in source
-
-
-def test_task_platform_keeps_business_role_queue_in_domain_modules() -> None:
-    platform_role_queue = (
-        BACKEND_APP / "platform" / "tasks" / "role_queue.py"
-    ).read_text(encoding="utf-8")
-    procurement_role_queue = (
-        BACKEND_APP / "modules" / "procurement" / "adapters" / "role_queue.py"
-    ).read_text(encoding="utf-8")
-    procurement_role_queue_sources = [
-        source_file.read_text(encoding="utf-8")
-        for source_file in [
-            BACKEND_APP / "modules" / "procurement" / "adapters" / "role_queue.py",
-            BACKEND_APP / "modules" / "procurement" / "adapters" / "buyer_role_queue.py",
-            BACKEND_APP
-            / "modules"
-            / "procurement"
-            / "adapters"
-            / "buyer_quote_notifications.py",
-            BACKEND_APP / "modules" / "procurement" / "adapters" / "supplier_role_queue.py",
-            BACKEND_APP / "modules" / "procurement" / "adapters" / "role_queue_policy.py",
-        ]
-    ]
-    approval_role_queue = (
-        BACKEND_APP / "modules" / "approval" / "adapters" / "role_queue.py"
-    ).read_text(encoding="utf-8")
-
-    for marker in (
-        "purchase_user_queue_items",
-        "supplier_queue_items",
-        "buyer_quote_notifications_from_order",
-        "is_actionable_supplier_order",
-        "procurement_intake",
-        "supplier_order_response",
-        "quote_collecting",
-        "pending_split",
-        "requestKey",
-        "orderSupplierId",
-    ):
-        assert marker not in platform_role_queue
-        assert any(marker in source for source in procurement_role_queue_sources), marker
-    for marker in (
-        "def purchase_user_queue_items(",
-        "def supplier_queue_items(",
-        "def buyer_quote_notifications_from_order(",
-        "def procurement_role_queue_kind_aliases(",
-    ):
-        assert marker not in procurement_role_queue
-
-    for marker in (
-        "resident_state_queue_items",
-        "approval_queue_items",
-        "purchase_manager_approval",
-        "design_order_transfer",
-        "design_pending",
-    ):
-        assert marker not in platform_role_queue
-        assert marker in approval_role_queue, marker
-
-
-def test_sessions_router_delegates_procurement_resident_sync_to_domain_handler() -> None:
-    sessions_router = (BACKEND_APP / "routers" / "sessions.py").read_text(
-        encoding="utf-8"
-    )
-    handler = (
-        BACKEND_APP / "modules" / "procurement" / "handlers" / "role_resident_sync.py"
-    ).read_text(encoding="utf-8")
-
-    for marker in (
-        "role_resident_sync.sync_purchase_manager_execution_state(",
-        "role_resident_sync.sync_supplier_resident_orders(",
-        "role_resident_sync.sync_buyer_resident_quotes(",
-    ):
-        assert marker in sessions_router
-
-    for marker in (
-        "PURCHASE_MANAGER_EXECUTION_STATE_KEYS",
-        "def buyer_quote_notification_message(",
-        "def supplier_resident_order_message(",
-        "buyer_quote_notifications_from_order(",
-        "is_actionable_buyer_quote_notification(",
-    ):
-        assert marker not in sessions_router
-        assert marker in handler, marker
-    assert "adapters.buyer_quote_notifications" in handler
-    assert "adapters.role_queue import" not in handler
 
 
 def test_sessions_router_delegates_sidebar_projection_to_platform_module() -> None:

@@ -81,10 +81,6 @@ async def handle_procurement_event_trace(
         await service.record_event(body)
 
 
-async def record_buyer_task_projected_trace(task: dict[str, Any]) -> None:
-    service = default_procurement_trace_service()
-    for body in buyer_task_projected_trace_events(task):
-        await service.record_event(body)
 
 
 async def record_design_approval_submitted_trace(approval: dict[str, Any]) -> None:
@@ -163,75 +159,12 @@ def design_approval_submitted_trace_events(
     ]
 
 
-def buyer_task_projected_trace_events(
-    task: dict[str, Any],
-    *,
-    occurred_at: datetime | None = None,
-) -> list[ProcurementTraceEventCreate]:
-    identifiers = _identifiers_from_mapping(task)
-    trace_key = _trace_key(identifiers, task.get("requestKey"))
-    now = occurred_at or datetime.now(UTC)
-    return [
-        ProcurementTraceEventCreate(
-            trace_key=trace_key,
-            dedupe_key=f"buyer-task:purchase-request:{trace_key}",
-            event_type="PurchaseRequestGenerated",
-            source=str(task.get("source") or "agent.buyer_task_projection"),
-            correlation_id=trace_key,
-            stage="purchase_request_generated",
-            status_label="已生成采购申请",
-            responsible_role="purchase_user",
-            blocker=None,
-            next_action="采购人员查看采购申请并拆单",
-            actor_role_key="system",
-            request_no=identifiers["requestNo"],
-            order_no=identifiers["orderNo"],
-            part_no=identifiers["partNo"],
-            mold_no=identifiers["moldNo"],
-            design_order_id=identifiers["designOrderId"],
-            payload=_public_payload(task),
-            visible_roles=list(DESIGN_VISIBLE_ROLES),
-            unread_roles=["design_user", "purchase_user"],
-            occurred_at=now,
-        ),
-        ProcurementTraceEventCreate(
-            trace_key=trace_key,
-            dedupe_key=f"buyer-task:pending-split:{trace_key}",
-            event_type="BuyerProcurementTaskProjected",
-            source=str(task.get("source") or "agent.buyer_task_projection"),
-            correlation_id=trace_key,
-            stage="buyer_split_pending",
-            status_label="采购待处理 / 待拆单",
-            responsible_role="purchase_user",
-            blocker=None,
-            next_action="采购人员拆单并发起询价",
-            actor_role_key="purchase_user",
-            request_no=identifiers["requestNo"],
-            order_no=identifiers["orderNo"],
-            part_no=identifiers["partNo"],
-            mold_no=identifiers["moldNo"],
-            design_order_id=identifiers["designOrderId"],
-            payload=_public_payload(task),
-            visible_roles=list(DESIGN_VISIBLE_ROLES),
-            unread_roles=["design_user", "purchase_user"],
-            occurred_at=now + timedelta(microseconds=1),
-        ),
-    ]
-
-
 async def record_design_imported_trace(state: dict[str, Any]) -> None:
     service = default_procurement_trace_service()
-    result = state.get("result") if isinstance(state.get("result"), dict) else {}
-    import_payload = (
-        state.get("importPayload") if isinstance(state.get("importPayload"), dict) else {}
-    )
-    if not import_payload:
-        import_payload = (
-            state.get("import_payload")
-            if isinstance(state.get("import_payload"), dict)
-            else {}
-        )
-    identifiers = _identifiers_from_mapping({**import_payload, **result})
+    result = _dict(state.get("result"))
+    import_payload = _dict(state.get("importPayload")) or _dict(state.get("import_payload"))
+    merged = {**import_payload, **result, **state}
+    identifiers = _identifiers_from_mapping(merged)
     trace_key = _trace_key(identifiers, result.get("requestKey") or state.get("id"))
     await service.record_event(
         ProcurementTraceEventCreate(
@@ -244,14 +177,14 @@ async def record_design_imported_trace(state: dict[str, Any]) -> None:
             status_label="设计已提交",
             responsible_role="design_user",
             blocker=None,
-            next_action="已生成采购申请并推送采购人员",
+            next_action="采购申请已进入 ERP 实时执行列表",
             actor_role_key="design_user",
             request_no=identifiers["requestNo"],
             order_no=identifiers["orderNo"],
             part_no=identifiers["partNo"],
             mold_no=identifiers["moldNo"],
             design_order_id=identifiers["designOrderId"],
-            payload=_public_payload({**import_payload, **result}),
+            payload=_public_payload(merged),
             visible_roles=list(DESIGN_VISIBLE_ROLES),
             unread_roles=["design_user", "purchase_user"],
             occurred_at=datetime.now(UTC),

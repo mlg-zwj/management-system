@@ -28,18 +28,8 @@ from backend.app.llm import DeepSeekLLM, LLMAdapter, LocalQwenLLM, MockLLM
 from backend.app.platform.tasks.service import AgentTaskService
 from backend.app.platform.workflows.service import WorkflowService
 from backend.app.modules.procurement.dependencies import (
-    get_buyer_order_workflow,
-    get_buyer_procurement_task_service,
-    get_buyer_procurement_task_workflow,
-    get_external_order_workflow,
-    get_procurement_maintenance_workflow,
-    get_procurement_order_service,
     get_procurement_supplier_inquiry_service,
     get_procurement_trace_service,
-    get_supplier_order_query,
-    get_supplier_order_workflow,
-    get_supplier_registry_workflow,
-    get_supplier_timeout_workflow,
 )
 from backend.app.services import (
     AIConversationWriter,

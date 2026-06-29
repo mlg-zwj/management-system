@@ -60,16 +60,6 @@ def test_purchase_workbench_hides_internal_purchase_approval_keys() -> None:
         / "taskCards"
         / "ProcurementIntakeTaskCard.tsx"
     ).read_text(encoding="utf-8")
-    backend_projection = (
-        Path(__file__).resolve().parents[1]
-        / "backend"
-        / "app"
-        / "modules"
-        / "procurement"
-        / "adapters"
-        / "buyer_task_projection_payloads.py"
-    ).read_text(encoding="utf-8")
-
     assert "export function procurementBusinessKeyLabel(" in display_labels
     assert "export function procurementDocumentLabel(" in display_labels
     assert 'if (/^purchase-approval:/i.test(text))' in display_labels
@@ -81,9 +71,6 @@ def test_purchase_workbench_hides_internal_purchase_approval_keys() -> None:
     assert "procurementBusinessKeyLabel(order.requestKey)" not in source_model
     assert "procurementBusinessKeyLabel(payload.requestKey)" not in intake_card
     assert "procurementBusinessKeyLabel(task.source_biz_id)" not in intake_card
-    assert "_readable_procurement_business_key(_first_non_empty(record, \"requestKey\"))" in backend_projection
-    assert "return f\"采购审批 {approval_id}\"" not in backend_projection
-    assert 'lower_text.startswith("purchase-approval:")' in backend_projection
 
 
 def test_procurement_document_label_priority_is_po_pg_pr() -> None:

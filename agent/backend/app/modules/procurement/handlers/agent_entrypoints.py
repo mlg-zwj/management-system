@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -36,11 +37,17 @@ from backend.app.modules.procurement.handlers import (
     design_import,
     trace_projection,
 )
-from backend.app.modules.procurement.dependencies import _get_agent_task_service
+from backend.app.db.session import async_session_factory
+from backend.app.platform.tasks.service import AgentTaskService
 from backend.app.modules.procurement.tracing.service import default_procurement_trace_service
 
 PROCUREMENT_FILE_EXTENSIONS = procurement_query_intent.PROCUREMENT_FILE_EXTENSIONS
 procurement_token = procurement_query_intent.procurement_token
+
+
+@lru_cache
+def _get_agent_task_service() -> AgentTaskService:
+    return AgentTaskService(async_session_factory)
 
 def workflow_runtime_dependencies(
     *,
@@ -151,27 +158,6 @@ def conversation_action_dependencies(
     )
 
 
-async def project_purchase_approval_to_buyer_task(
-    *,
-    approval: dict[str, Any],
-    trace_id: str,
-    session_state: Any,
-    event_store: Any,
-    publish: Callable[..., Any],
-) -> dict[str, Any]:
-    return await approval_entry.project_purchase_approval_to_buyer_task(
-        approval=approval,
-        trace_id=trace_id,
-        session_state=session_state,
-        event_store=event_store,
-        publish=publish,
-        buyer_task_payload_from_purchase_approval=(
-            approval_payloads.buyer_task_payload_from_purchase_approval
-        ),
-        json_snapshot=approval_payloads.json_snapshot,
-    )
-
-
 def approval_entry_dependencies(
     *,
     active_role_profile: Callable[..., Any],
@@ -188,7 +174,6 @@ def approval_conversation_dependencies(
     session_state: Any,
     assistant_only: Callable[..., Any],
     publish: Callable[..., Any],
-    project_purchase_approval_to_buyer_task: Callable[..., Any],
 ) -> approval_conversation.ApprovalConversationDependencies:
     return approval_conversation.ApprovalConversationDependencies(
         session_state=session_state,
@@ -216,8 +201,6 @@ def approval_conversation_dependencies(
         record_design_approval_submitted_trace=(
             trace_projection.record_design_approval_submitted_trace
         ),
-        project_purchase_approval_to_buyer_task=project_purchase_approval_to_buyer_task,
-        buyer_projection_summary=approval_payloads.buyer_projection_summary,
         int_or_none=approval_payloads.int_or_none,
         agent_tasks=_get_agent_task_service(),
     )

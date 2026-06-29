@@ -13,7 +13,6 @@ from backend.app.modules.procurement.adapters import (
     approval_presentation,
     approval_presentation_widgets,
 )
-from backend.app.modules.procurement.handlers import approval_entry
 from backend.app.services.session_state import SessionSnapshot
 from backend.app.workflow.approval.client import ApprovalWorkflowApiClient
 from backend.app.workflow.procurement.client import ProcurementApiClient
@@ -49,59 +48,6 @@ class _FakeEventBus:
 
 def _run(awaitable: Any) -> Any:
     return asyncio.run(awaitable)
-
-
-def test_purchase_approval_projection_builds_unified_agent_task_service(
-    monkeypatch: Any,
-) -> None:
-    captured: dict[str, Any] = {}
-
-    class _FakeBuyerWorkflow:
-        def __init__(self, *args: Any, **kwargs: Any) -> None:
-            captured["agent_tasks"] = kwargs.get("agent_tasks")
-
-        async def create_from_external_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
-            captured["payload"] = payload
-            return {
-                "task": {"id": "task-1"},
-                "session": {
-                    "session_id": str(uuid4()),
-                    "user_id": str(uuid4()),
-                    "title": "采购人员常驻会话",
-                    "state": {},
-                },
-            }
-
-    async def fake_projection(**kwargs: Any) -> dict[str, Any]:
-        return await kwargs["create_from_external_payload"]({"requestNo": "PR201"})
-
-    async def fake_publish(*args: Any, **kwargs: Any) -> None:
-        captured["published"] = {"args": args, "kwargs": kwargs}
-
-    monkeypatch.setattr(approval_entry, "BuyerProcurementTaskWorkflow", _FakeBuyerWorkflow)
-    monkeypatch.setattr(
-        approval_entry.buyer_task_projection,
-        "project_purchase_approval_to_buyer_task",
-        fake_projection,
-    )
-
-    result = _run(
-        approval_entry.project_purchase_approval_to_buyer_task(
-            approval={"requestId": 201},
-            trace_id="trace-test",
-            session_state=object(),
-            event_store=object(),
-            publish=fake_publish,
-            buyer_task_payload_from_purchase_approval=lambda approval, detail, result: {
-                "requestNo": "PR201"
-            },
-            json_snapshot=lambda value: value,
-        )
-    )
-
-    assert result["task"]["id"] == "task-1"
-    assert captured["agent_tasks"].__class__.__name__ == "AgentTaskService"
-    assert captured["payload"] == {"requestNo": "PR201"}
 
 
 def test_design_approval_query_reads_workflow_todos_first(monkeypatch: Any) -> None:
@@ -319,32 +265,6 @@ def test_purchase_manager_submit_stores_buyer_projection_without_cycles(monkeypa
             "groups": [{"groupKey": "mold-base", "categoryName": "模架", "detailIds": [11]}],
         }
 
-    buyer_session_id = str(uuid4())
-    projected_approval: dict[str, Any] = {}
-
-    async def fake_project(
-        self: AgentService,
-        *,
-        approval: dict[str, Any],
-        trace_id: str,
-    ) -> dict[str, Any]:
-        projected_approval.update(approval)
-        task = {
-            "id": "buyer-task-201",
-            "status": "draft",
-            "requestNo": "PR201",
-            "erpPayload": {"approvalResult": approval},
-        }
-        return {
-            "task": task,
-            "session": {
-                "session_id": buyer_session_id,
-                "user_id": str(uuid4()),
-                "title": "采购人员常驻会话",
-                "state": {"tasks": [task]},
-            },
-        }
-
     monkeypatch.setattr(
         "backend.app.modules.procurement.handlers.approval_runtime.action_runner",
         lambda profile: fake_action,
@@ -353,7 +273,6 @@ def test_purchase_manager_submit_stores_buyer_projection_without_cycles(monkeypa
         "backend.app.modules.procurement.handlers.approval_runtime.query_runner",
         lambda profile: fake_query,
     )
-    monkeypatch.setattr(AgentService, "_project_purchase_approval_to_buyer_task", fake_project)
     monkeypatch.setattr(ProcurementApiClient, "get_split_detail", fake_split_detail)
 
     response = _run(
@@ -376,18 +295,13 @@ def test_purchase_manager_submit_stores_buyer_projection_without_cycles(monkeypa
         }
     ]
     assert refreshed["latestAction"]["requestNo"] == "PR201"
-    assert projected_approval["splitDetail"]["groups"][0]["categoryName"] == "模架"
+    assert refreshed["latestAction"]["splitDetail"]["groups"][0]["categoryName"] == "模架"
     assert refreshed["latestAction"]["buyerProjection"] == {
-        "task": {
-            "id": "buyer-task-201",
-            "status": "draft",
-            "orderNo": None,
-            "requestNo": "PR201",
-            "externalRequestId": None,
-        },
-        "session": {"sessionId": buyer_session_id, "title": "采购人员常驻会话"},
+        "source": "erp_realtime_execution",
+        "status": "erp_realtime",
+        "requestId": 201,
+        "requestNo": "PR201",
     }
-    assert "state" not in refreshed["latestAction"]["buyerProjection"]["session"]
     submitted_event = next(
         event for event in event_bus.events
         if event.type == "workflow.procurement.purchase_approval.submitted"
@@ -447,28 +361,19 @@ def test_design_approval_detail_widget_keeps_material_identity_fields() -> None:
         "seq",
         "materialNo",
         "materialName",
-        "materialMark",
+        "imageStatus",
         "specification",
         "quantity",
         "idleDecision",
         "statusLabel",
     ]
-    assert section["rows"][0] == {
-        "material_no": "MAT-001",
-        "item_name": "下模板",
-        "material_mark": "45#",
-        "spec_raw": "706.526L*705.79W*70.46T",
-        "qty": 1,
-        "materialNo": "MAT-001",
-        "materialName": "下模板",
-        "materialMark": "45#",
-        "specification": "706.526L*705.79W*70.46T",
-        "quantity": 1,
-        "seq": "-",
-        "idleDecision": "-",
-        "statusLabel": "-",
-        "supplierName": "-",
-    }
+    row = section["rows"][0]
+    assert row["materialNo"] == "MAT-001"
+    assert row["materialName"] == "下模板"
+    assert row["materialMark"] == "45#"
+    assert row["specification"] == "706.526L*705.79W*70.46T"
+    assert row["quantity"] == 1
+    assert row["imagePreviewUrl"] is None
 
 
 def test_frontend_approval_api_uses_agent_proxy() -> None:

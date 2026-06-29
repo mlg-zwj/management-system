@@ -27,7 +27,7 @@ async def notify_supplier_followup_request(
     result: dict[str, Any],
     trace_id: str,
     session_state: Any,
-    get_supplier_order_by_id: GetSupplierOrderById,
+    get_supplier_order_by_id: GetSupplierOrderById | None = None,
     publish: PublishEvent,
 ) -> None:
     order_supplier_id = (
@@ -35,15 +35,15 @@ async def notify_supplier_followup_request(
             action_payload,
         )
     )
-    if not order_supplier_id:
-        return
-    try:
-        assignment = await get_supplier_order_by_id(
-            order_supplier_id=order_supplier_id,
-            active_only=True,
-        )
-    except (TypeError, ValueError):
-        return
+    assignment = _assignment_from_result(result)
+    if assignment is None and order_supplier_id and get_supplier_order_by_id is not None:
+        try:
+            assignment = await get_supplier_order_by_id(
+                order_supplier_id=order_supplier_id,
+                active_only=True,
+            )
+        except (TypeError, ValueError):
+            return
     if assignment is None:
         return
 
@@ -77,6 +77,19 @@ async def notify_supplier_followup_request(
             session_state=session_state,
             publish=publish,
         )
+
+
+def _assignment_from_result(result: dict[str, Any]) -> dict[str, Any] | None:
+    for key in ("assignment", "supplierOrder", "supplier_order", "order", "item"):
+        value = result.get(key)
+        if isinstance(value, dict):
+            return value
+    snapshot = result.get("snapshot")
+    if isinstance(snapshot, dict):
+        item = snapshot.get("item")
+        if isinstance(item, dict):
+            return item
+    return None
 
 
 async def supplier_followup_residents(

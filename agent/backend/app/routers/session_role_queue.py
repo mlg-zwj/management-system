@@ -22,8 +22,6 @@ async def resolve_role_queue_summary(
     *,
     role_key: str,
     session_state: Any,
-    supplier_order_query: Any,
-    buyer_orders: Any,
     agent_tasks: Any,
     current_user: Any | None,
     erp_user: Any | None,
@@ -46,8 +44,6 @@ async def resolve_role_queue_summary(
             label=profile.label if profile is not None else normalized,
             dependencies={
                 "find_role_resident_session": session_state.find_role_resident_session,
-                "list_purchase_orders": buyer_orders.list_purchase_orders,
-                "supplier_order_query": supplier_order_query,
                 "agent_tasks": agent_tasks,
             },
             current_user=current_user,

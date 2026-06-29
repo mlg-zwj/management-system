@@ -37,7 +37,6 @@ from backend.app.agent.skills import (
 from backend.app.agent.skills.scheduling_action import run_scheduling_action_skill
 from backend.app.config.settings import get_settings
 from backend.app.core.tracing import new_trace_id
-from backend.app.db.session import async_session_factory
 from backend.app.events import EventBus, EventLayer
 from backend.app.llm import LLMAdapter
 from backend.app.modules.account.handlers import permission as account_permission_handler
@@ -54,7 +53,6 @@ from backend.app.modules.procurement.handlers import (
     conversation_workflow_runtime,
     design_import,
     supplier_followup_notifications,
-    supplier_order_query,
     supplier_sessions,
 )
 from backend.app.modules.scheduling.adapters import query_intent as scheduling_query_intent
@@ -438,13 +436,11 @@ class AgentService:
         result: dict[str, Any],
         trace_id: str,
     ) -> None:
-        supplier_orders = supplier_order_query.SupplierOrderQuery(async_session_factory)
         await supplier_followup_notifications.notify_supplier_followup_request(
             action_payload=action_payload,
             result=result,
             trace_id=trace_id,
             session_state=self.session_state,
-            get_supplier_order_by_id=supplier_orders.get_supplier_order_by_id,
             publish=self._publish,
         )
 
@@ -924,20 +920,6 @@ class AgentService:
             deps=self._approval_entry_dependencies(),
         )
 
-    async def _project_purchase_approval_to_buyer_task(
-        self,
-        *,
-        approval: dict[str, Any],
-        trace_id: str,
-    ) -> dict[str, Any]:
-        return await procurement_agent_entrypoints.project_purchase_approval_to_buyer_task(
-            approval=approval,
-            trace_id=trace_id,
-            session_state=self.session_state,
-            event_store=self.event_bus,
-            publish=self._publish,
-        )
-
     def _approval_entry_dependencies(
         self,
     ) -> Any:
@@ -953,7 +935,6 @@ class AgentService:
             session_state=self.session_state,
             assistant_only=self._assistant_only,
             publish=self._publish,
-            project_purchase_approval_to_buyer_task=self._project_purchase_approval_to_buyer_task,
         )
 
     def _procurement_design_import_dependencies(
