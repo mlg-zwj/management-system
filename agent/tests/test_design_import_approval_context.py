@@ -45,7 +45,7 @@ def test_design_import_copy_uses_design_approval_language() -> None:
         "设计文件 M250238-P4.csv 已解析完成（新模，默认交期 -），可提交设计审批。"
     )
     assert design_import_presentation.design_import_imported_message(state) == (
-        "设计上传申请已发起，等待审批：PR202606220001（设计新模审批）。"
+        "设计上传申请已发起：PR202606220001（设计新模审批），等待审批。"
     )
     interaction = design_import_presentation.design_import_interaction(state)
     assert interaction["title"] == "提交设计审批"

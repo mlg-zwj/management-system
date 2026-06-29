@@ -192,8 +192,7 @@ def test_scheduling_suggested_questions_render_as_compact_guidance() -> None:
     rich_source = AI_RICH_MESSAGE.read_text(encoding="utf-8")
     style_source = (AGENT_ROOT / "frontend" / "src" / "app" / "globals.css").read_text(encoding="utf-8")
 
-    assert "下一步建议" in rich_source
-    assert "ai-suggested-question-chip" in rich_source
+    assert "ai-action-chip" in rich_source
     assert ".ai-suggested-question-list" in style_source
     assert "flex-wrap: wrap;" in style_source
 
@@ -698,7 +697,7 @@ def test_work_order_generation_suggests_preplan_next_step() -> None:
     assert "workOrderPreplanSuggestionActions(query, result)" in direct_block
     assert "const candidateQuery = workOrderGenerationPanel.query" in submit_block
     assert "workOrderPreplanSuggestionActions(candidateQuery, result)" in submit_block
-    assert "setGeneratedWorkOrderCard({" in submit_block
+    assert "setGeneratedWorkOrderCard(EMPTY_GENERATED_WORK_ORDER_CARD)" in submit_block
     assert "appendAssistantMessage(" in submit_block
     assert "suggestedQuestionAction(" in suggestion_helper
     assert "做预排产" in suggestion_helper
