@@ -9,7 +9,6 @@ from common.aspect.pre_auth import CurrentUserDependency
 from common.aspect.pre_auth import PreAuthDependency
 from common.router import APIRouterPro
 from common.vo import DataResponseModel
-from exceptions.exception import ServiceException
 from module_admin.entity.vo.purchase_decision_vo import (
     PurchaseDecisionConfirmModel,
     PurchaseDecisionConfirmResultModel,
@@ -26,7 +25,6 @@ from module_admin.entity.vo.purchase_decision_vo import (
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderBatchCreateResultModel
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.purchase_decision_service import PurchaseDecisionService
-from module_ai.service.procurement_ai_adapter import ProcurementAiAdapter
 from utils.log_util import logger
 from utils.response_util import ResponseUtil
 
@@ -212,38 +210,8 @@ async def create_purchase_order_from_decision_group(
         operator_id=current_user.user.user_id,
         operator_name=current_user.user.nick_name or getattr(current_user.user, 'user_name', None),
     )
-    await _push_created_order_to_procurement_agent(query_db, group_id, result)
     logger.info('Create purchase order from decision group successfully')
     return ResponseUtil.success(
         data=result,
         msg='采购订单已生成' if int(result.order_count or 0) > 0 else '已使用闲置料，无需生成采购订单',
     )
-
-
-async def _push_created_order_to_procurement_agent(
-    query_db: AsyncSession,
-    group_id: int,
-    result: PurchaseOrderBatchCreateResultModel,
-) -> None:
-    if int(result.order_count or 0) <= 0 or not result.orders:
-        return
-    first_order = result.orders[0]
-    try:
-        detail = await PurchaseDecisionService.get_group_detail_services(query_db, group_id)
-        await ProcurementAiAdapter.push_decision_group_task(
-            detail=detail,
-            order_type='purchase',
-            request_key=f'erp-purchase-order:{first_order.order_id}:purchase',
-            external_order_id=first_order.order_id,
-            order_no=first_order.order_no,
-            price_status='priced',
-            extra_payload={
-                'purchaseOrderId': first_order.order_id,
-                'purchaseOrderNo': first_order.order_no,
-                'totalAmount': first_order.total_amount,
-            },
-        )
-    except ServiceException as exc:
-        logger.warning(f'Push purchase order task to procurement AI failed, group_id={group_id}: {exc.message or exc}')
-    except Exception as exc:
-        logger.warning(f'Push purchase order task to procurement AI failed, group_id={group_id}: {exc}')

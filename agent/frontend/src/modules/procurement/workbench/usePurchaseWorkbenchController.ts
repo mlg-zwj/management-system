@@ -14,6 +14,7 @@ import type {
   PurchaseWorkbenchGroup,
   PurchaseWorkbenchSnapshot,
   PurchaseWorkbenchSupplierTask,
+  BuyerPriceApprovalDraft,
 } from "@/modules/procurement/workbench/types";
 import { useBuyerQuoteSubmission } from "@/modules/procurement/workbench/useBuyerQuoteSubmission";
 import { useBuyerReceiveSitesResource } from "@/modules/procurement/workbench/useBuyerReceiveSitesResource";
@@ -42,6 +43,7 @@ export type UsePurchaseWorkbenchControllerResult = {
   orders: ProcurementPurchaseOrder[];
   receiveSites: BuyerTaskReceiveSiteOption[];
   selectedBuyerQuote: BuyerQuoteNotification | null;
+  priceApprovalDraft: BuyerPriceApprovalDraft | null;
   allBuyerQuoteTimelineItems: BuyerQuoteTimelineItem[];
   buyerQuoteTimelineItems: BuyerQuoteTimelineItem[];
   buyerTaskTimelineItems: BuyerProcurementTaskTimelineItem[];
@@ -51,6 +53,7 @@ export type UsePurchaseWorkbenchControllerResult = {
   refresh: () => void;
   ensureOrders: () => Promise<ProcurementPurchaseOrder[]>;
   submitBuyerQuotes: (notification: BuyerQuoteNotification) => void;
+  submitBuyerPriceApproval: (draft: BuyerPriceApprovalDraft) => void;
   sendDecisionInquiry: (group: PurchaseWorkbenchGroup, task: PurchaseWorkbenchSupplierTask) => void;
   refreshBuyerTaskSplitDetail: (task: BuyerProcurementTask) => void;
   publishBuyerTaskInquiry: (task: BuyerProcurementTask, groups: Record<string, unknown>[]) => void;
@@ -105,12 +108,14 @@ export function usePurchaseWorkbenchController({
     ...ordersResource,
     receiveSites,
     selectedBuyerQuote: quoteSubmission.selectedBuyerQuote,
+    priceApprovalDraft: quoteSubmission.priceApprovalDraft,
     allBuyerQuoteTimelineItems: timeline.allBuyerQuoteTimelineItems,
     buyerQuoteTimelineItems: timeline.buyerQuoteTimelineItems,
     buyerTaskTimelineItems: timeline.buyerTaskTimelineItems,
     snapshot: timeline.snapshot,
     setSelectedBuyerQuote: quoteSubmission.setSelectedBuyerQuote,
     submitBuyerQuotes: quoteSubmission.submitBuyerQuotes,
+    submitBuyerPriceApproval: quoteSubmission.submitBuyerPriceApproval,
     sendDecisionInquiry,
     refreshBuyerTaskSplitDetail: splitTaskActions.refreshBuyerTaskSplitDetail,
     publishBuyerTaskInquiry: splitTaskActions.publishBuyerTaskInquiry,

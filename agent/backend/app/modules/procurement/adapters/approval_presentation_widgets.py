@@ -6,6 +6,7 @@ from typing import Any
 
 from backend.app.modules.procurement.adapters import approval_context_cards
 from backend.app.modules.procurement.adapters.approval_presentation_common import (
+    GENERAL_MANAGER_PRICE_APPROVAL_PROFILE,
     PURCHASE_MANAGER_APPROVAL_PROFILE,
     approval_detail_rows,
     approval_label,
@@ -39,12 +40,30 @@ def approval_list_widget(profile: str, rows: list[dict[str, Any]], total: int) -
 
 def approval_detail_widget(profile: str, detail: dict[str, Any]) -> dict[str, Any]:
     rows = approval_detail_rows(detail)
-    label = "采购审批详情" if profile == PURCHASE_MANAGER_APPROVAL_PROFILE else "设计审批详情"
+    if profile == PURCHASE_MANAGER_APPROVAL_PROFILE:
+        label = "采购审批详情"
+    elif profile == GENERAL_MANAGER_PRICE_APPROVAL_PROFILE:
+        label = "价格审批详情"
+    else:
+        label = "设计审批详情"
     request_no = approval_request_no(detail) or "-"
     business_cards = approval_context_cards.approval_context_cards(detail)
     workflow_section = approval_workflow_section(detail)
-    detail_section_title = "采购明细" if profile == PURCHASE_MANAGER_APPROVAL_PROFILE else "物料明细"
-    detail_columns = (
+    if profile == GENERAL_MANAGER_PRICE_APPROVAL_PROFILE:
+        detail_section_title = "价格明细"
+        detail_columns = [
+            {"key": "seq", "label": "序号"},
+            {"key": "materialNo", "label": "编码"},
+            {"key": "materialName", "label": "名称"},
+            {"key": "specification", "label": "规格"},
+            {"key": "supplierName", "label": "供应商"},
+            {"key": "beforePrice", "label": "原价"},
+            {"key": "afterPrice", "label": "审批价"},
+            {"key": "statusLabel", "label": "状态"},
+        ]
+    else:
+        detail_section_title = "采购明细" if profile == PURCHASE_MANAGER_APPROVAL_PROFILE else "物料明细"
+        detail_columns = (
         [
             {"key": "seq", "label": "序号"},
             {"key": "materialNo", "label": "编码"},
@@ -66,7 +85,7 @@ def approval_detail_widget(profile: str, detail: dict[str, Any]) -> dict[str, An
             {"key": "idleDecision", "label": "闲置匹配"},
             {"key": "statusLabel", "label": "状态"},
         ]
-    )
+        )
     return {
         "id": f"approval-detail:{profile}:{stable_hash(detail)}",
         "type": f"procurement.{profile}.detail",

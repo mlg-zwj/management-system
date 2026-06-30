@@ -10,7 +10,7 @@ from backend.app.platform.tasks.role_queue_registry import (
     role_queue_registry,
 )
 
-APPROVAL_ROLE_QUEUE_ROLES = {"design_manager", "purchase_manager"}
+APPROVAL_ROLE_QUEUE_ROLES = {"design_manager", "purchase_manager", "general_manager"}
 _registered = False
 
 

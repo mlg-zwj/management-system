@@ -7,6 +7,7 @@ from typing import Any
 
 from backend.app.modules.procurement.adapters.approval_presentation_common import (
     DESIGN_MANAGER_APPROVAL_PROFILE,
+    GENERAL_MANAGER_PRICE_APPROVAL_PROFILE,
     PURCHASE_MANAGER_APPROVAL_PROFILE,
     approval_label as _approval_label,
     approval_request_info,
@@ -110,7 +111,11 @@ def approval_selected_row(state: dict[str, Any], request_id: int) -> dict[str, A
 
 
 def approval_permission_message(profile: str) -> str:
-    return "当前账号没有采购主管审批权限。" if profile == PURCHASE_MANAGER_APPROVAL_PROFILE else "当前账号没有设计主管审批权限。"
+    if profile == PURCHASE_MANAGER_APPROVAL_PROFILE:
+        return "当前账号没有采购主管审批权限。"
+    if profile == GENERAL_MANAGER_PRICE_APPROVAL_PROFILE:
+        return "当前账号没有价格审批权限。"
+    return "当前账号没有设计主管审批权限。"
 
 
 def approval_list_message(profile: str, rows: list[dict[str, Any]]) -> str:
@@ -127,6 +132,8 @@ def approval_detail_message(profile: str, detail: dict[str, Any]) -> str:
 def approval_result_message(profile: str, result: dict[str, Any]) -> str:
     action = str(result.get("action") or "approve")
     request_no = approval_request_no(result) or str(result.get("requestId") or "当前申请")
+    if profile == GENERAL_MANAGER_PRICE_APPROVAL_PROFILE:
+        return f"价格审批已{'驳回' if action == 'reject' else '通过'}：{request_no}。"
     if profile == PURCHASE_MANAGER_APPROVAL_PROFILE:
         return f"采购主管已{'驳回' if action == 'reject' else '通过'}：{request_no}。"
     if profile == DESIGN_MANAGER_APPROVAL_PROFILE:
@@ -168,6 +175,43 @@ def approval_action_interaction(
         or _first_non_empty(detail, "processCode", "templateCode")
         or _first_non_empty(selected, "processCode", "templateCode")
     )
+    approval_ids = (
+        _first_non_empty(request_info, "approvalIds", "approval_ids")
+        or _first_non_empty(detail, "approvalIds", "approval_ids")
+        or _first_non_empty(task_info, "approvalIds", "approval_ids")
+        or _first_non_empty(selected, "approvalIds", "approval_ids")
+    )
+    if profile == GENERAL_MANAGER_PRICE_APPROVAL_PROFILE:
+        values = {
+            "action": "approve",
+            "requestId": request_id,
+            "approvalIds": approval_ids or [],
+            "sourceMode": source_mode or "price_approval_group",
+            "comment": "同意",
+            "rejectSupported": True,
+        }
+        return {
+            "id": f"approval-action:{profile}:{request_id or _stable_hash(detail)}:price-approval",
+            "type": "form",
+            "title": "通过价格审批",
+            "message": "通过后会写入有效价格，并让采购拆单组返回可下单状态。",
+            "actionType": "procurement.approval.action",
+            "riskLevel": "medium",
+            "schema": [
+                {
+                    "name": "action",
+                    "label": "动作",
+                    "type": "select",
+                    "options": [
+                        {"label": "通过", "value": "approve"},
+                        {"label": "驳回", "value": "reject"},
+                    ],
+                },
+                {"name": "comment", "label": "审批意见", "type": "textarea"},
+            ],
+            "values": values,
+            "submitLabel": "提交价格审批",
+        }
     if profile == DESIGN_MANAGER_APPROVAL_PROFILE:
         values = {"action": "approve", "requestId": request_id, "comment": "同意", "rejectSupported": True}
         for key, value in (("taskId", task_id), ("sourceMode", source_mode), ("instanceId", instance_id), ("processCode", process_code)):
@@ -226,6 +270,7 @@ def approval_list_interaction(profile: str, rows: list[dict[str, Any]]) -> dict[
             "sourceMode": _first_non_empty(row, "sourceMode"),
             "instanceId": _first_non_empty(row, "instanceId"),
             "processCode": _first_non_empty(row, "processCode", "templateCode"),
+            "approvalIds": _first_non_empty(row, "approvalIds", "approval_ids"),
         }
         options.append({
             "label": str(value.get("requestNo") or f"审批 {index + 1}"),

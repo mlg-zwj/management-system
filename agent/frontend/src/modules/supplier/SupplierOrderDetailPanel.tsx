@@ -1,13 +1,46 @@
 "use client";
 
+import { PurchaseDrawingPreviewButton } from "@/modules/procurement/workbench/PurchaseDrawingPreview";
 import {
   compactValue,
   detailColumns,
   detailDisplayRecord,
   detailTotals,
+  drawingInfoFromDetail,
+  remarkTextWithoutDrawingMeta,
   text,
   type DetailRow,
 } from "./supplierOrderSessionModel";
+
+const DRAWING_COLUMN = "\u56fe\u7eb8";
+const REMARK_COLUMN = "\u5907\u6ce8";
+
+function renderDrawingCell(detail: DetailRow) {
+  const drawing = drawingInfoFromDetail(detail);
+  if (!drawing.hasDrawing) {
+    return "-";
+  }
+  const drawingSource = {
+    ...detail,
+    drawingStatus: drawing.statusLabel?.includes("\u65e0") ? "no_drawing" : "has_drawing",
+    drawingStatusLabel: drawing.statusLabel ?? "\u6709\u56fe",
+    drawingSource: drawing.source ?? undefined,
+    drawingPreviewUrl: drawing.previewUrl ?? undefined,
+    drawingFileName: drawing.fileName ?? undefined,
+    materialName: detail.materialName ?? detail.material_name ?? detail.partName ?? detail.part_name,
+  };
+  return <PurchaseDrawingPreviewButton source={drawingSource} emptyLabel="-" />;
+}
+
+function renderDetailCell(key: string, value: unknown, detail: DetailRow) {
+  if (key === DRAWING_COLUMN) {
+    return renderDrawingCell(detail);
+  }
+  if (key === REMARK_COLUMN) {
+    return compactValue(key, remarkTextWithoutDrawingMeta(detail));
+  }
+  return compactValue(key, value);
+}
 
 type SupplierOrderDetailPanelProps = {
   canReply: boolean;
@@ -25,7 +58,13 @@ export function SupplierOrderDetailPanel({
   rows,
 }: SupplierOrderDetailPanelProps) {
   const detailRecords = rows.map((detail, index) => detailDisplayRecord(detail, index));
-  const detailColumnKeys = detailColumns(detailRecords);
+  const hasVisibleRemark = rows.some((detail) => remarkTextWithoutDrawingMeta(detail));
+  const hasDrawingColumn = rows.some((detail) => drawingInfoFromDetail(detail).hasDrawing);
+  const detailColumnKeys = detailColumns(detailRecords).filter((key) => key !== REMARK_COLUMN || hasVisibleRemark);
+  if (hasDrawingColumn && !detailColumnKeys.includes(DRAWING_COLUMN)) {
+    const remarkIndex = detailColumnKeys.indexOf(REMARK_COLUMN);
+    detailColumnKeys.splice(remarkIndex >= 0 ? remarkIndex : detailColumnKeys.length, 0, DRAWING_COLUMN);
+  }
   const totals = detailTotals(rows);
   return (
     <section className="supplier-action-section supplier-detail-section">
@@ -56,7 +95,7 @@ export function SupplierOrderDetailPanel({
                 detailRecords.map((detail, index) => (
                   <tr key={`${text(detail["物料名称"] ?? detail["零件"], "row")}:${index}`}>
                     {detailColumnKeys.map((key) => (
-                      <td key={key}>{compactValue(key, detail[key])}</td>
+                      <td key={key}>{renderDetailCell(key, detail[key], rows[index] ?? {})}</td>
                     ))}
                     {requiresPrice ? (
                       <td>

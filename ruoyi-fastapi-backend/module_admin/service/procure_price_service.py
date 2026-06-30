@@ -12,11 +12,17 @@ from common.vo import PageModel
 from exceptions.exception import ServiceException
 from module_admin.dao.design_density_dao import DesignDensityDao
 from module_admin.dao.procure_price_dao import ProcurePriceDao, ProcurePriceQueryDao
+from module_admin.dao.purchase_request_dao import PurchaseRequestDao
+from module_admin.dao.purchase_request_detail_dao import PurchaseRequestDetailDao
+from module_admin.dao.purchase_request_split_group_dao import PurchaseRequestSplitGroupDao
+from module_admin.dao.purchase_request_supplier_candidate_dao import PurchaseRequestSupplierCandidateDao
+from module_admin.dao.user_dao import UserDao
 from module_admin.entity.do.procure_price_do import ProcureHardwarePrice, ProcurePriceApproval, ProcureSteelLongFeeRule, ProcureSteelPrice
 from module_admin.entity.vo.procure_price_vo import (
     DeleteIdsModel,
     ProcureHardwarePriceModel,
     ProcureHardwarePriceListRowModel,
+    ProcureHardwarePriceClearGeneratedResultModel,
     ProcurePriceApprovalModel,
     ProcurePriceApprovalQueryModel,
     ProcurePriceCompareRowModel,
@@ -32,6 +38,10 @@ from module_admin.entity.vo.procure_price_vo import (
     ProcureSupplierQueryModel,
 )
 from module_admin.service.design_density_service import DesignDensityService
+from module_admin.service.message_center_service import MessageCenterService
+from module_admin.service.notification_recipient_service import NotificationRecipientService
+from module_admin.service.purchase_status_registry import PurchaseStatusRegistry
+from module_admin.service.unified_procurement_flow_service import UnifiedProcurementFlowService
 
 
 class ProcurePriceAnalysisService:
@@ -149,6 +159,15 @@ class ProcureMasterService:
 
 
 class ProcurePriceService:
+    PRICE_APPROVAL_TODO_BUSINESS_TYPE = 'purchase_price_approval'
+    PRICE_APPROVAL_TODO_NODE_NAME = '总经理价格审批'
+    GENERAL_MANAGER_ROLE_KEYS = {
+        'general_manager',
+        'vice_general_manager',
+        'deputy_general_manager',
+        'entrust_general_manager',
+    }
+
     @staticmethod
     def _id_list(delete_model: DeleteIdsModel) -> list[int]:
         return [int(item) for item in delete_model.ids.split(',') if item] if delete_model.ids else []
@@ -655,6 +674,36 @@ class ProcurePriceService:
             await ProcurePriceDao.delete_hardware_price(db, ids)
             await db.commit()
 
+    @classmethod
+    async def delete_quote_generated_hardware_prices(
+        cls,
+        db: AsyncSession,
+        *,
+        source_ref: str | None = None,
+        user_id: int | None = None,
+    ) -> ProcureHardwarePriceClearGeneratedResultModel:
+        rows = await ProcurePriceDao.list_quote_generated_hardware_prices(db, source_ref=source_ref)
+        ids = [int(item.id) for item in rows if getattr(item, 'id', None) is not None]
+        for original in rows:
+            await cls._record_approval(
+                db,
+                price_type='hardware',
+                price_id=int(original.id),
+                action_type='disable',
+                material_no=original.material_no,
+                material_name=original.material_name,
+                supplier_id=original.supplier_id,
+                supplier_name=original.supplier_name,
+                before_price=original.unit_price,
+                after_price=None,
+                user_id=user_id,
+                apply_reason='clear quote generated hardware price',
+            )
+        if ids:
+            await ProcurePriceDao.delete_quote_generated_hardware_prices(db, ids, user_id=user_id)
+            await db.commit()
+        return ProcureHardwarePriceClearGeneratedResultModel(deleted_count=len(ids))
+
     @staticmethod
     def _row_from_steel(item: ProcureSteelPrice) -> dict[str, Any]:
         return {
@@ -795,6 +844,7 @@ class ProcurePriceService:
             approval_count += 1
             if getattr(approval, 'id', None) is not None:
                 approval_ids.append(int(approval.id))
+        await cls.ensure_price_approval_todo_tasks(db, approval_ids=approval_ids)
         await db.commit()
         return ProcurePriceNegotiationSubmitResultModel(approval_count=approval_count, approval_ids=approval_ids)
 
@@ -804,18 +854,63 @@ class ProcurePriceService:
 
     @classmethod
     async def list_price_approvals(cls, db: AsyncSession, query: ProcurePriceApprovalQueryModel, is_page: bool = True):
-        return await ProcurePriceDao.list_price_approvals(db, query, is_page)
+        result = await ProcurePriceDao.list_price_approvals(db, query, is_page)
+        return await cls._enrich_price_approval_result(db, result)
 
     @classmethod
     async def get_price_approval(cls, db: AsyncSession, approval_id: int):
-        return await ProcurePriceDao.get_price_approval_by_id(db, approval_id)
+        approval = await ProcurePriceDao.get_price_approval_by_id(db, approval_id)
+        return await cls._price_approval_payload(db, approval) if approval else None
+
+    @classmethod
+    async def _enrich_price_approval_result(cls, db: AsyncSession, result):
+        if isinstance(result, PageModel):
+            rows = [await cls._price_approval_payload(db, row) for row in result.rows]
+            return PageModel[Any](
+                rows=[row for row in rows if row is not None],
+                pageNum=result.page_num,
+                pageSize=result.page_size,
+                total=result.total,
+                hasNext=result.has_next,
+            )
+        if isinstance(result, list):
+            rows = [await cls._price_approval_payload(db, row) for row in result]
+            return [row for row in rows if row is not None]
+        return result
+
+    @classmethod
+    async def _price_approval_payload(cls, db: AsyncSession, approval) -> dict[str, Any] | None:
+        if approval is None:
+            return None
+        if isinstance(approval, dict):
+            payload = dict(approval)
+            price_type = cls._normalize_price_type(payload.get('priceType') or payload.get('price_type'))
+            price_id = payload.get('priceId') or payload.get('price_id')
+        else:
+            payload = ProcurePriceApprovalModel.model_validate(approval).model_dump(by_alias=True)
+            price_type = cls._normalize_price_type(getattr(approval, 'price_type', None))
+            price_id = getattr(approval, 'price_id', None)
+        if price_type == 'hardware' and price_id is not None:
+            price = await ProcurePriceDao.get_hardware_price_by_id(db, int(price_id))
+            if price:
+                payload.update(
+                    {
+                        'specification': getattr(price, 'specification', None),
+                        'unit': getattr(price, 'unit', None),
+                        'sourceType': getattr(price, 'source_type', None),
+                        'sourceRef': getattr(price, 'source_ref', None),
+                    }
+                )
+        return payload
 
     @classmethod
     async def add_price_approval(cls, db: AsyncSession, model: ProcurePriceApprovalModel, user_id: int | None = None) -> None:
         model.status = model.status or 'pending'
         model.applied_by = model.applied_by or user_id
         model.applied_at = model.applied_at or datetime.now()
-        await ProcurePriceDao.add_price_approval(db, model)
+        approval = await ProcurePriceDao.add_price_approval(db, model)
+        if getattr(approval, 'id', None) is not None and str(model.status or '').strip().lower() == 'pending':
+            await cls.ensure_price_approval_todo_tasks(db, approval_ids=[int(approval.id)])
         await db.commit()
 
     @classmethod
@@ -889,6 +984,11 @@ class ProcurePriceService:
             )
         elif price_type == 'hardware':
             await ProcurePriceDao.edit_hardware_price(db, payload)
+            deactivate_source_type = (
+                'split_group_quote'
+                if getattr(price, 'source_type', None) == 'split_group_quote'
+                else None
+            )
             await ProcurePriceDao.deactivate_replaced_hardware_prices(
                 db,
                 current_id=int(approval.price_id),
@@ -897,7 +997,244 @@ class ProcurePriceService:
                 supplier_id=getattr(price, 'supplier_id', None),
                 expire_date=now,
                 user_id=user_id,
+                source_type=deactivate_source_type,
             )
+            await cls._sync_split_group_quote_after_price_approval(db, price, user_id)
+
+    @staticmethod
+    def _split_group_quote_ref_parts(source_ref: str | None) -> tuple[int, int] | None:
+        parts = str(source_ref or '').strip().split(':')
+        if len(parts) != 4 or parts[0] != 'split_group' or parts[2] != 'detail':
+            return None
+        try:
+            return int(parts[1]), int(parts[3])
+        except (TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def _row_value(row: Any, key: str, default: Any = None) -> Any:
+        if isinstance(row, dict):
+            return row.get(key, default)
+        return getattr(row, key, default)
+
+    @classmethod
+    async def _sync_split_group_quote_after_price_approval(
+        cls,
+        db: AsyncSession,
+        price: ProcureHardwarePrice,
+        user_id: int | None,
+    ) -> None:
+        ref = cls._split_group_quote_ref_parts(getattr(price, 'source_ref', None))
+        if ref is None or getattr(price, 'source_type', None) != 'split_group_quote':
+            return
+        if not hasattr(db, 'execute'):
+            return
+        group_id, _detail_id = ref
+        supplier_id = getattr(price, 'supplier_id', None)
+        if supplier_id is None:
+            return
+        group = await PurchaseRequestSplitGroupDao.get_group_by_id(db, group_id)
+        if not group:
+            return
+        details = await PurchaseRequestSplitGroupDao.list_group_details(db, group_id)
+        request_detail_ids = [
+            int(request_detail_id)
+            for request_detail_id in (
+                cls._row_value(detail, 'request_detail_id')
+                for detail in details
+            )
+            if request_detail_id is not None
+        ]
+        if not request_detail_ids:
+            return
+        source_refs = [f'split_group:{group_id}:detail:{request_detail_id}' for request_detail_id in request_detail_ids]
+        rows = (
+            await db.execute(
+                select(ProcurePriceApproval, ProcureHardwarePrice)
+                .join(
+                    ProcureHardwarePrice,
+                    ProcureHardwarePrice.id == ProcurePriceApproval.price_id,
+                )
+                .where(
+                    ProcurePriceApproval.price_type == 'hardware',
+                    ProcurePriceApproval.is_deleted == 0,
+                    ProcureHardwarePrice.is_deleted == 0,
+                    ProcureHardwarePrice.source_type == 'split_group_quote',
+                    ProcureHardwarePrice.source_ref.in_(source_refs),
+                    ProcureHardwarePrice.supplier_id == int(supplier_id),
+                )
+            )
+        ).all()
+        if not rows:
+            return
+        by_detail_id: dict[int, list[tuple[Any, ProcureHardwarePrice]]] = {}
+        for approval, row_price in rows:
+            parsed_ref = cls._split_group_quote_ref_parts(getattr(row_price, 'source_ref', None))
+            if parsed_ref is None:
+                continue
+            by_detail_id.setdefault(parsed_ref[1], []).append((approval, row_price))
+        if set(by_detail_id) != set(request_detail_ids):
+            return
+        if any(
+            str(getattr(approval, 'status', '') or '').strip().lower() == 'pending'
+            for detail_rows in by_detail_id.values()
+            for approval, _row_price in detail_rows
+        ):
+            return
+
+        now = datetime.now()
+        approved_prices_by_detail: dict[int, ProcureHardwarePrice] = {}
+        for request_detail_id, detail_rows in by_detail_id.items():
+            valid_prices = [
+                row_price
+                for approval, row_price in detail_rows
+                if str(getattr(approval, 'status', '') or '').strip().lower() == 'approved'
+                and str(getattr(row_price, 'approval_status', '') or '').strip().lower() == 'approved'
+                and str(getattr(row_price, 'effective_status', '') or '').strip().lower() == 'active'
+                and (
+                    getattr(row_price, 'expire_date', None) is None
+                    or getattr(row_price, 'expire_date') >= now
+                )
+            ]
+            if not valid_prices:
+                return
+            approved_prices_by_detail[request_detail_id] = max(
+                valid_prices,
+                key=lambda row_price: getattr(row_price, 'updated_at', None) or getattr(row_price, 'created_at', None) or now,
+            )
+        approved_prices = list(approved_prices_by_detail.values())
+        supplier_name = getattr(approved_prices[0], 'supplier_name', None)
+        quantity_by_request_detail: dict[int, Decimal] = {}
+        for detail in details:
+            request_detail_id = cls._row_value(detail, 'request_detail_id')
+            if request_detail_id is None:
+                continue
+            quantity = cls._row_value(detail, 'group_quantity', 0) or 0
+            quantity_by_request_detail[int(request_detail_id)] = Decimal(str(quantity))
+
+        total_amount = Decimal('0')
+        for request_detail_id, approved_price in approved_prices_by_detail.items():
+            quantity = quantity_by_request_detail.get(int(request_detail_id))
+            unit_price = Decimal(str(getattr(approved_price, 'unit_price', 0) or 0))
+            line_total = unit_price * (quantity or Decimal('0'))
+            total_amount += line_total
+            await PurchaseRequestSplitGroupDao.update_group_detail_price_snapshot(
+                db,
+                group_id=group_id,
+                request_detail_id=int(request_detail_id),
+                supplier_id=int(supplier_id),
+                supplier_name=supplier_name,
+                unit_price=float(unit_price),
+                total_price=float(line_total),
+            )
+
+        delivery_date = getattr(group, 'delivery_date', None)
+        if delivery_date is None and getattr(group, 'request_id', None) is not None:
+            try:
+                purchase_request = await PurchaseRequestDao.get_purchase_request_by_id(db, int(getattr(group, 'request_id')))
+                delivery_date = getattr(purchase_request, 'expected_date', None) if purchase_request else None
+            except Exception:
+                delivery_date = None
+
+        abnormal_reason = getattr(group, 'abnormal_reason', None)
+        abnormal_note = getattr(group, 'abnormal_note', None)
+        should_clear_abnormal = str(abnormal_reason or '').strip() in {
+            'hardware_price_missing',
+            'price_missing',
+            'missing_price',
+        }
+        abnormal_flag = False if should_clear_abnormal else bool(getattr(group, 'abnormal_flag', False))
+        if should_clear_abnormal:
+            abnormal_reason = None
+            abnormal_note = None
+
+        flow_fields = UnifiedProcurementFlowService.build_group_flow_fields(
+            group_status=PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED,
+            has_order=bool(getattr(group, 'order_id', None)),
+            has_delivery=False,
+            has_arrival=False,
+            has_inbound=False,
+            abnormal_flag=abnormal_flag,
+            abnormal_reason=abnormal_reason,
+            abnormal_note=abnormal_note,
+            frozen_flag=False,
+        )
+        await PurchaseRequestSplitGroupDao.update_group(
+            db,
+            group_id,
+            {
+                'group_status': PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED,
+                'supplier_id': int(supplier_id),
+                'supplier_name': supplier_name,
+                'pricing_mode': 'hardware_quote_approved',
+                'suggested_price': total_amount,
+                'final_confirmed_price': total_amount,
+                'total_amount': total_amount,
+                'delivery_date': delivery_date,
+                'pricing_remark': '五金报价审批已通过，已写入有效价格',
+                'decision_confirmed_by': user_id,
+                'decision_confirmed_at': now,
+                'current_stage_code': flow_fields['current_stage_code'],
+                'stage_snapshot': flow_fields['stage_snapshot'],
+                'abnormal_flag': flow_fields['abnormal_flag'],
+                'abnormal_reason': flow_fields['abnormal_reason'],
+                'abnormal_note': flow_fields['abnormal_note'],
+                'frozen_flag': flow_fields['frozen_flag'],
+                'updated_by': user_id,
+                'updated_at': now,
+            },
+        )
+        await PurchaseRequestSplitGroupDao.update_group_detail_supplier_snapshot(
+            db,
+            group_id=group_id,
+            supplier_id=int(supplier_id),
+            supplier_name=supplier_name,
+        )
+        for detail in details:
+            request_detail_id = cls._row_value(detail, 'request_detail_id')
+            if request_detail_id is None:
+                continue
+            await PurchaseRequestDetailDao.edit_purchase_request_detail_dao(
+                db,
+                {
+                    'id': int(request_detail_id),
+                    'supplier_id': int(supplier_id),
+                    'supplier_name': supplier_name,
+                    'supplier_confirmed_flag': 1,
+                    'updated_by': user_id,
+                    'updated_at': now,
+                },
+            )
+        await PurchaseRequestSupplierCandidateDao.mark_group_candidate_selected(db, group_id, int(supplier_id))
+        await cls._create_order_for_approved_split_group_quote(
+            db,
+            group_id=group_id,
+            user_id=user_id,
+        )
+
+    @classmethod
+    async def _create_order_for_approved_split_group_quote(
+        cls,
+        db: AsyncSession,
+        *,
+        group_id: int,
+        user_id: int | None,
+    ) -> None:
+        group = await PurchaseRequestSplitGroupDao.get_group_by_id(db, group_id)
+        if not group:
+            return
+        if getattr(group, 'order_id', None) is not None or getattr(group, 'order_no', None):
+            return
+        if str(getattr(group, 'group_status', '') or '').strip() != PurchaseStatusRegistry.GROUP_STATUS_DECISION_CONFIRMED:
+            return
+        from module_admin.service.purchase_decision_service import PurchaseDecisionService
+
+        await PurchaseDecisionService.create_purchase_order_from_group_services(
+            db,
+            group_id=group_id,
+            operator_id=int(user_id or 0),
+            operator_name='价格审批自动下单',
+        )
 
     @classmethod
     async def set_price_approval_status(
@@ -918,4 +1255,270 @@ class ProcurePriceService:
             },
         )
         await cls._apply_price_approval_effects(db, approval, status, user_id)
+        await cls.finish_price_approval_todo_if_settled(db, approval)
         await db.commit()
+
+    @classmethod
+    async def ensure_price_approval_todo_tasks(
+        cls,
+        db: AsyncSession,
+        *,
+        approval_ids: list[int],
+    ) -> None:
+        if not hasattr(db, 'execute'):
+            return
+        approval_groups = await cls._price_approval_todo_groups(db, approval_ids)
+        if not approval_groups:
+            return
+        recipient_ids = await NotificationRecipientService.resolve_user_ids(
+            db,
+            role_keys=cls.GENERAL_MANAGER_ROLE_KEYS,
+            include_admin=True,
+        )
+        if not recipient_ids:
+            return
+        users = await UserDao.get_user_basic_list_by_ids(db, recipient_ids)
+        user_map = {int(user.user_id): user for user in users if getattr(user, 'user_id', None) is not None}
+        for group in approval_groups:
+            business_id = int(group['anchorApprovalId'])
+            business_no = group.get('businessNo') or f'PA-{business_id}'
+            supplier_name = group.get('supplierName') or '-'
+            detail_count = int(group.get('detailCount') or 0)
+            title = f'价格审批 {business_no} {supplier_name} {detail_count}条'
+            for user_id in recipient_ids:
+                user = user_map.get(int(user_id))
+                if not user:
+                    continue
+                await MessageCenterService.upsert_todo_task(
+                    db,
+                    business_type=cls.PRICE_APPROVAL_TODO_BUSINESS_TYPE,
+                    business_id=business_id,
+                    business_no=business_no,
+                    title=title,
+                    assignee_id=int(user_id),
+                    assignee_name=getattr(user, 'nick_name', None) or getattr(user, 'user_name', None) or str(user_id),
+                    node_name=cls.PRICE_APPROVAL_TODO_NODE_NAME,
+                )
+
+    @classmethod
+    async def get_price_approval_todo_detail(
+        cls,
+        db: AsyncSession,
+        *,
+        todo_id: int,
+        user_id: int,
+        is_admin: bool = False,
+    ) -> dict[str, Any]:
+        todo = await cls._get_price_approval_todo_task(db, todo_id, user_id=user_id, is_admin=is_admin)
+        approvals = await cls._price_approval_rows_for_anchor(db, int(todo.business_id))
+        rows = [await cls._price_approval_payload(db, approval) for approval in approvals]
+        rows = [row for row in rows if row is not None]
+        pending_rows = [row for row in rows if str(row.get('status') or '').lower() == 'pending']
+        first = rows[0] if rows else {}
+        return {
+            'todo': cls._todo_payload(todo),
+            'summary': {
+                'businessNo': getattr(todo, 'business_no', None),
+                'title': getattr(todo, 'title', None),
+                'supplierId': first.get('supplierId'),
+                'supplierName': first.get('supplierName'),
+                'materialCount': len(rows),
+                'pendingCount': len(pending_rows),
+                'status': 'pending' if pending_rows else 'settled',
+            },
+            'rows': rows,
+            'approvalIds': [int(row.get('id')) for row in pending_rows if row.get('id') is not None],
+        }
+
+    @classmethod
+    async def approve_price_approval_todo(
+        cls,
+        db: AsyncSession,
+        *,
+        todo_id: int,
+        status: str,
+        comment: str | None,
+        user_id: int,
+        is_admin: bool = False,
+    ) -> dict[str, Any]:
+        if status not in {'approved', 'rejected'}:
+            raise ServiceException(message='unsupported price approval action')
+        todo = await cls._get_price_approval_todo_task(db, todo_id, user_id=user_id, is_admin=is_admin)
+        approvals = await cls._price_approval_rows_for_anchor(db, int(todo.business_id))
+        pending_approvals = [
+            approval for approval in approvals
+            if str(getattr(approval, 'status', '') or '').strip().lower() == 'pending'
+        ]
+        if not pending_approvals:
+            await MessageCenterService.finish_todo_tasks(
+                db,
+                business_type=cls.PRICE_APPROVAL_TODO_BUSINESS_TYPE,
+                business_id=int(todo.business_id),
+            )
+            await db.commit()
+            return {'handledCount': 0, 'businessId': int(todo.business_id)}
+
+        now = datetime.now()
+        for approval in pending_approvals:
+            await ProcurePriceDao.edit_price_approval(
+                db,
+                {
+                    'id': int(approval.id),
+                    'status': status,
+                    'approval_comment': comment,
+                    'approved_by': user_id,
+                    'approved_at': now,
+                    'updated_at': now,
+                },
+            )
+            await cls._apply_price_approval_effects(db, approval, status, user_id)
+        await MessageCenterService.finish_todo_tasks(
+            db,
+            business_type=cls.PRICE_APPROVAL_TODO_BUSINESS_TYPE,
+            business_id=int(todo.business_id),
+        )
+        await db.commit()
+        return {'handledCount': len(pending_approvals), 'businessId': int(todo.business_id)}
+
+    @classmethod
+    async def finish_price_approval_todo_if_settled(cls, db: AsyncSession, approval) -> None:
+        if approval is None:
+            return
+        if not hasattr(db, 'execute'):
+            return
+        anchor_id = await cls._price_approval_anchor_id_for_approval(db, approval)
+        if not anchor_id:
+            return
+        pending = await cls._pending_price_approval_rows_for_anchor(db, anchor_id)
+        if pending:
+            return
+        await MessageCenterService.finish_todo_tasks(
+            db,
+            business_type=cls.PRICE_APPROVAL_TODO_BUSINESS_TYPE,
+            business_id=anchor_id,
+        )
+
+    @classmethod
+    async def _get_price_approval_todo_task(cls, db: AsyncSession, todo_id: int, *, user_id: int, is_admin: bool):
+        from module_admin.dao.workflow_dao import WorkflowDao
+
+        todo = await WorkflowDao.get_todo_task_by_id(db, int(todo_id))
+        if not todo or getattr(todo, 'business_type', None) != cls.PRICE_APPROVAL_TODO_BUSINESS_TYPE:
+            raise ServiceException(message='price approval todo not found')
+        if getattr(todo, 'status', None) != 'pending':
+            raise ServiceException(message='price approval todo already handled')
+        if int(getattr(todo, 'assignee_id', 0) or 0) != int(user_id) and not is_admin:
+            raise ServiceException(message='no permission to handle price approval todo')
+        return todo
+
+    @staticmethod
+    def _todo_payload(todo) -> dict[str, Any]:
+        return {
+            'id': getattr(todo, 'id', None),
+            'businessType': getattr(todo, 'business_type', None),
+            'businessId': getattr(todo, 'business_id', None),
+            'businessNo': getattr(todo, 'business_no', None),
+            'title': getattr(todo, 'title', None),
+            'nodeName': getattr(todo, 'node_name', None),
+            'createdAt': getattr(todo, 'created_at', None),
+        }
+
+    @classmethod
+    async def _price_approval_todo_groups(cls, db: AsyncSession, approval_ids: list[int]) -> list[dict[str, Any]]:
+        normalized_ids = [int(item) for item in approval_ids if item]
+        if not normalized_ids:
+            return []
+        approvals = []
+        for approval_id in normalized_ids:
+            approval = await ProcurePriceDao.get_price_approval_by_id(db, approval_id)
+            if approval and str(getattr(approval, 'status', '') or '').strip().lower() == 'pending':
+                approvals.append(approval)
+        groups: dict[tuple[Any, ...], dict[str, Any]] = {}
+        for approval in approvals:
+            group_id, _detail_id = await cls._price_approval_split_ref(db, approval)
+            supplier_id = getattr(approval, 'supplier_id', None)
+            if group_id is not None:
+                group_key = ('split_group', int(group_id), int(supplier_id or 0))
+            else:
+                group_key = ('approval', int(approval.id))
+            bucket = groups.setdefault(
+                group_key,
+                {
+                    'anchorApprovalId': int(approval.id),
+                    'approvalIds': [],
+                    'groupId': group_id,
+                    'supplierId': supplier_id,
+                    'supplierName': getattr(approval, 'supplier_name', None),
+                    'businessNo': None,
+                    'detailCount': 0,
+                },
+            )
+            bucket['anchorApprovalId'] = min(int(bucket['anchorApprovalId']), int(approval.id))
+            bucket['approvalIds'].append(int(approval.id))
+            bucket['detailCount'] = len(set(bucket['approvalIds']))
+            if not bucket.get('supplierName'):
+                bucket['supplierName'] = getattr(approval, 'supplier_name', None)
+        for bucket in groups.values():
+            group_id = bucket.get('groupId')
+            if group_id is not None:
+                group = await PurchaseRequestSplitGroupDao.get_group_by_id(db, int(group_id))
+                bucket['businessNo'] = (
+                    getattr(group, 'group_no', None)
+                    or getattr(group, 'request_no', None)
+                    or f'PG-{group_id}'
+                )
+            else:
+                bucket['businessNo'] = f'PA-{bucket["anchorApprovalId"]}'
+        return list(groups.values())
+
+    @classmethod
+    async def _price_approval_split_ref(cls, db: AsyncSession, approval) -> tuple[int | None, int | None]:
+        price_type = cls._normalize_price_type(getattr(approval, 'price_type', None))
+        if price_type != 'hardware' or getattr(approval, 'price_id', None) is None:
+            return None, None
+        price = await cls._get_price_by_type(db, price_type, int(approval.price_id))
+        if not price or getattr(price, 'source_type', None) != 'split_group_quote':
+            return None, None
+        return cls._split_group_quote_ref_parts(getattr(price, 'source_ref', None))
+
+    @classmethod
+    async def _price_approval_anchor_id_for_approval(cls, db: AsyncSession, approval) -> int | None:
+        approval_id = getattr(approval, 'id', None)
+        if approval_id is None:
+            return None
+        rows = await cls._price_approval_rows_for_anchor(db, int(approval_id))
+        ids = [int(getattr(row, 'id')) for row in rows if getattr(row, 'id', None) is not None]
+        return min(ids) if ids else int(approval_id)
+
+    @classmethod
+    async def _price_approval_rows_for_anchor(cls, db: AsyncSession, anchor_approval_id: int) -> list[ProcurePriceApproval]:
+        anchor = await ProcurePriceDao.get_price_approval_by_id(db, int(anchor_approval_id))
+        if not anchor:
+            return []
+        group_id, _detail_id = await cls._price_approval_split_ref(db, anchor)
+        supplier_id = getattr(anchor, 'supplier_id', None)
+        if group_id is None:
+            return [anchor]
+        rows = (
+            await db.execute(
+                select(ProcurePriceApproval)
+                .join(ProcureHardwarePrice, ProcureHardwarePrice.id == ProcurePriceApproval.price_id)
+                .where(
+                    ProcurePriceApproval.price_type == 'hardware',
+                    ProcurePriceApproval.is_deleted == 0,
+                    ProcureHardwarePrice.is_deleted == 0,
+                    ProcureHardwarePrice.source_type == 'split_group_quote',
+                    ProcureHardwarePrice.source_ref.like(f'split_group:{int(group_id)}:detail:%'),
+                    ProcureHardwarePrice.supplier_id == int(supplier_id) if supplier_id is not None else ProcureHardwarePrice.supplier_id.is_(None),
+                )
+                .order_by(ProcurePriceApproval.id.asc())
+            )
+        ).scalars().all()
+        return list(rows)
+
+    @classmethod
+    async def _pending_price_approval_rows_for_anchor(cls, db: AsyncSession, anchor_approval_id: int) -> list[ProcurePriceApproval]:
+        return [
+            approval for approval in await cls._price_approval_rows_for_anchor(db, anchor_approval_id)
+            if str(getattr(approval, 'status', '') or '').strip().lower() == 'pending'
+        ]

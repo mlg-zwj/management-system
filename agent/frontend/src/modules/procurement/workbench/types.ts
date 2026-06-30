@@ -16,6 +16,25 @@ export type BuyerQuoteTimelineItem = {
   seq: number;
 };
 
+export type BuyerPriceApprovalLine = {
+  requestDetailId: string | number;
+  materialName?: string | null;
+  specification?: string | null;
+  quantity?: number | string | null;
+  quotedUnitPrice?: number | string | null;
+  unitPrice?: number | string | null;
+};
+
+export type BuyerPriceApprovalDraft = {
+  purchaseOrderId: string;
+  groupId: string | number;
+  supplierId: string | number;
+  supplierName?: string | null;
+  remark?: string | null;
+  blockReason?: string | null;
+  lines: BuyerPriceApprovalLine[];
+};
+
 export type BuyerProcurementTaskTimelineItem = {
   id: string;
   task: BuyerProcurementTask;
@@ -67,6 +86,7 @@ export type PurchaseWorkbenchSupplierTask = {
   closedAt?: string | null;
   inquiryDispatched?: boolean;
   quoteNotification?: BuyerQuoteNotification | null;
+  actionLabel?: string | null;
 };
 
 export type PurchaseWorkbenchGroup = {

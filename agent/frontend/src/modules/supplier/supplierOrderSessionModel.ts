@@ -165,6 +165,157 @@ export function orderDeliveryDate(order: ProcurementOrderAssignment) {
   );
 }
 
+export type DetailDrawingInfo = {
+  statusLabel: string | null;
+  previewUrl: string | null;
+  fileName: string | null;
+  source: string | null;
+  hasDrawing: boolean;
+};
+
+const DRAWING_REMARK_KEYS = new Set([
+  "\u56fe\u7eb8",
+  "\u56fe\u7eb8\u72b6\u6001",
+  "\u56fe\u7eb8\u6765\u6e90",
+  "\u56fe\u7eb8\u9884\u89c8",
+  "\u56fe\u7eb8\u4e0b\u8f7d",
+  "\u56fe\u7eb8\u6587\u4ef6",
+  "drawing",
+  "drawingstatus",
+  "drawing_status",
+  "drawingstatuslabel",
+  "drawing_status_label",
+  "drawingsource",
+  "drawing_source",
+  "drawingpreviewurl",
+  "drawing_preview_url",
+  "drawingdownloadurl",
+  "drawing_download_url",
+  "drawingfilename",
+  "drawing_file_name",
+]);
+
+function cleanString(value: unknown) {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed || null;
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  return null;
+}
+
+function detailValue(detail: DetailRow, keys: readonly string[]) {
+  const raw = isRecord(detail.raw) ? detail.raw : {};
+  for (const source of [detail, raw]) {
+    for (const key of keys) {
+      const value = cleanString(source[key]);
+      if (value) {
+        return value;
+      }
+    }
+  }
+  return null;
+}
+
+function remarkSeparatorIndex(part: string) {
+  const half = part.indexOf(":");
+  const full = part.indexOf("\uff1a");
+  if (half === -1) {
+    return full;
+  }
+  if (full === -1) {
+    return half;
+  }
+  return Math.min(half, full);
+}
+
+function normalizedDrawingRemarkKey(key: string) {
+  return key.replace(/\s+/g, "").toLowerCase();
+}
+
+function drawingRemarkFields(detail: DetailRow) {
+  const raw = isRecord(detail.raw) ? detail.raw : {};
+  const remark = cleanString(detail.remark ?? raw.remark);
+  const fields: Partial<Omit<DetailDrawingInfo, "hasDrawing">> = {};
+  if (!remark) {
+    return fields;
+  }
+  for (const part of remark.split("|")) {
+    const trimmed = part.trim();
+    const separatorIndex = remarkSeparatorIndex(trimmed);
+    if (separatorIndex < 0) {
+      continue;
+    }
+    const key = normalizedDrawingRemarkKey(trimmed.slice(0, separatorIndex));
+    const value = trimmed.slice(separatorIndex + 1).trim();
+    if (!value) {
+      continue;
+    }
+    if (key === "\u56fe\u7eb8" || key === "\u56fe\u7eb8\u72b6\u6001" || key === "drawing" || key === "drawingstatus" || key === "drawing_status") {
+      fields.statusLabel = value;
+    } else if (key === "\u56fe\u7eb8\u6765\u6e90" || key === "drawingsource" || key === "drawing_source") {
+      fields.source = value;
+    } else if (key === "\u56fe\u7eb8\u9884\u89c8" || key === "drawingpreviewurl" || key === "drawing_preview_url") {
+      fields.previewUrl = value;
+    } else if (key === "\u56fe\u7eb8\u6587\u4ef6" || key === "drawingfilename" || key === "drawing_file_name") {
+      fields.fileName = value;
+    }
+  }
+  return fields;
+}
+
+export function drawingInfoFromDetail(detail: DetailRow): DetailDrawingInfo {
+  const remarkFields = drawingRemarkFields(detail);
+  const statusLabel =
+    detailValue(detail, ["drawingStatusLabel", "drawing_status_label", "drawingStatus", "drawing_status"]) ??
+    remarkFields.statusLabel ??
+    null;
+  const previewUrl =
+    detailValue(detail, ["drawingPreviewUrl", "drawing_preview_url", "previewUrl", "preview_url"]) ??
+    remarkFields.previewUrl ??
+    null;
+  const fileName =
+    detailValue(detail, ["drawingFileName", "drawing_file_name", "fileName", "file_name"]) ??
+    remarkFields.fileName ??
+    null;
+  const source =
+    detailValue(detail, ["drawingSource", "drawing_source"]) ??
+    remarkFields.source ??
+    null;
+  const normalizedStatus = normalizedDrawingRemarkKey(statusLabel ?? "");
+  const statusMeansDrawing = Boolean(statusLabel) && !["0", "false", "none", "null", "\u65e0", "\u65e0\u56fe"].includes(normalizedStatus);
+  const hasDrawing = Boolean(previewUrl || fileName || source || statusMeansDrawing);
+  return {
+    statusLabel: statusLabel ?? (hasDrawing ? "\u6709\u56fe" : null),
+    previewUrl,
+    fileName,
+    source,
+    hasDrawing,
+  };
+}
+
+export function remarkTextWithoutDrawingMeta(detail: DetailRow) {
+  const raw = isRecord(detail.raw) ? detail.raw : {};
+  const remark = cleanString(detail.remark ?? raw.remark);
+  if (!remark) {
+    return null;
+  }
+  const visibleParts = remark
+    .split("|")
+    .map((part) => part.trim())
+    .filter((part) => {
+      const separatorIndex = remarkSeparatorIndex(part);
+      if (separatorIndex < 0) {
+        return Boolean(part);
+      }
+      const key = normalizedDrawingRemarkKey(part.slice(0, separatorIndex));
+      return !DRAWING_REMARK_KEYS.has(key);
+    });
+  return visibleParts.length > 0 ? visibleParts.join(" | ") : null;
+}
+
 export function orderStatusLabel(status: string) {
   if (status === "quote_pending") {
     return "待报价";

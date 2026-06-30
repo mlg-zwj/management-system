@@ -10299,6 +10299,79 @@ button.ai-action-chip:hover {
   background: var(--surface);
 }
 
+.buyer-price-approval-panel {
+  display: grid;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  padding: 14px 18px;
+}
+
+.buyer-price-approval-head {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.buyer-price-approval-head div {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.buyer-price-approval-head strong {
+  color: var(--text);
+  font-size: 15px;
+}
+
+.buyer-price-approval-head span {
+  color: var(--warning);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.buyer-price-approval-field {
+  display: grid;
+  gap: 6px;
+}
+
+.buyer-price-approval-field span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 750;
+}
+
+.buyer-price-approval-field input,
+.buyer-price-approval-field textarea,
+.buyer-price-approval-input {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-strong);
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}
+
+.buyer-price-approval-field input,
+.buyer-price-approval-input {
+  height: 34px;
+  padding: 0 10px;
+}
+
+.buyer-price-approval-field textarea {
+  resize: vertical;
+  padding: 9px 10px;
+}
+
+.buyer-price-approval-field input:focus,
+.buyer-price-approval-field textarea:focus,
+.buyer-price-approval-input:focus {
+  border-color: var(--brand);
+}
+
 .buyer-quote-dialog-actions {
   display: flex;
   justify-content: flex-end;

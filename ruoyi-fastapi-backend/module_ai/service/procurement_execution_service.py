@@ -242,18 +242,24 @@ group_items AS (
     'group:' || g.id::text AS item_key,
     CASE
       WHEN g.order_id IS NOT NULL OR g.order_no IS NOT NULL THEN 'order'
+      WHEN coalesce(max(ppa.has_pending_price_approval), 0) > 0 THEN 'price_approval'
       WHEN coalesce(max(d.id), 0) > 0 THEN 'inquiry'
       WHEN g.decision_confirmed_at IS NOT NULL OR g.supplier_id IS NOT NULL THEN 'award'
       ELSE 'split'
     END AS stage,
     CASE
       WHEN g.order_id IS NOT NULL OR g.order_no IS NOT NULL THEN '已下单'
+      WHEN coalesce(max(ppa.has_pending_price_approval), 0) > 0 THEN '价格审批'
       WHEN coalesce(max(d.id), 0) > 0 THEN '询价中'
       WHEN g.decision_confirmed_at IS NOT NULL OR g.supplier_id IS NOT NULL THEN '待下单'
       ELSE '待拆单'
     END AS stage_label,
-    coalesce(g.group_status, g.split_status, g.current_stage_code) AS status,
     CASE
+      WHEN coalesce(max(ppa.has_pending_price_approval), 0) > 0 THEN 'price_approval_pending'
+      ELSE coalesce(g.group_status, g.split_status, g.current_stage_code)
+    END AS status,
+    CASE
+      WHEN coalesce(max(ppa.has_pending_price_approval), 0) > 0 THEN '待总经理审批'
       WHEN coalesce(max(d.id), 0) > 0 THEN '询价中'
       WHEN g.decision_confirmed_at IS NOT NULL OR g.supplier_id IS NOT NULL THEN '待下单'
       ELSE '待拆单'
@@ -278,6 +284,7 @@ group_items AS (
     g.delivery_date AS deadline_at,
     coalesce(g.updated_at, g.created_at) AS updated_at,
     CASE
+      WHEN coalesce(max(ppa.has_pending_price_approval), 0) > 0 THEN jsonb_build_array()
       WHEN coalesce(max(d.id), 0) > 0 THEN jsonb_build_array('confirm_award')
       WHEN g.decision_confirmed_at IS NOT NULL OR g.supplier_id IS NOT NULL THEN jsonb_build_array('create_order')
       ELSE jsonb_build_array('send_inquiry')
@@ -311,6 +318,19 @@ group_items AS (
   LEFT JOIN purchase_request_split_group_detail gd ON gd.group_id = g.id
   LEFT JOIN purchase_supplier_ai_dispatch d
     ON d.source_type = 'split_group' AND d.source_id = g.id AND coalesce(d.is_deleted, 0) = 0
+  LEFT JOIN LATERAL (
+    SELECT 1 AS has_pending_price_approval
+    FROM procure_hardware_price hp
+    JOIN procure_price_approval pa ON pa.price_id = hp.id
+    WHERE coalesce(hp.is_deleted, 0) = 0
+      AND coalesce(pa.is_deleted, 0) = 0
+      AND hp.source_type = 'split_group_quote'
+      AND hp.source_ref LIKE ('split_group:' || g.id::text || ':%')
+      AND hp.approval_status = 'pending'
+      AND pa.price_type = 'hardware'
+      AND pa.status = 'pending'
+    LIMIT 1
+  ) ppa ON true
   WHERE coalesce(g.is_deleted, 0) = 0
     AND coalesce(pr.is_deleted, 0) = 0
     AND coalesce(pr.status, 0) IN (1, 2)
@@ -325,24 +345,42 @@ order_dispatches AS (
   WHERE source_type = 'purchase_order' AND coalesce(is_deleted, 0) = 0
   GROUP BY source_id
 ),
+order_detail_delivery_totals AS (
+  SELECT
+    dd.purchase_order_detail_id,
+    sum(coalesce(dd.delivery_qty, 0)) AS delivery_qty,
+    sum(coalesce(dd.arrival_confirmed_qty, 0)) AS arrival_confirmed_qty,
+    sum(coalesce(dd.arrival_exception_qty, 0)) AS arrival_exception_qty,
+    sum(coalesce(dd.received_qty, 0)) AS received_qty,
+    sum(coalesce(dd.return_qty, 0)) AS return_qty
+  FROM purchase_supplier_delivery_detail dd
+  JOIN purchase_supplier_delivery dhead ON dhead.id = dd.delivery_id
+  WHERE coalesce(dhead.is_deleted, 0) = 0
+    AND lower(coalesce(dhead.status, '')) <> 'cancelled'
+    AND lower(coalesce(dhead.arrival_status, '')) <> 'cancelled'
+  GROUP BY dd.purchase_order_detail_id
+),
 order_items AS (
   SELECT
     'order:' || po.id::text AS item_key,
     CASE
-      WHEN coalesce(po.status, 0) IN (2, 3) THEN 'followup'
+      WHEN po.supplier_confirm_status = 1 THEN 'followup'
       ELSE 'order'
     END AS stage,
     CASE
-      WHEN coalesce(po.status, 0) IN (2, 3) THEN '跟单中'
+      WHEN po.supplier_confirm_status = 1 THEN '跟单中'
       ELSE '已下单'
     END AS stage_label,
     po.status::text AS status,
-    CASE po.status
-      WHEN 0 THEN '待确认'
-      WHEN 1 THEN CASE po.supplier_confirm_status WHEN 1 THEN '已接单' WHEN 2 THEN '已拒单' ELSE '待供应商接单' END
-      WHEN 2 THEN '部分入库'
-      WHEN 3 THEN '已完成'
-      WHEN 4 THEN '已取消'
+    CASE
+      WHEN po.supplier_confirm_status = 2 THEN '已拒单'
+      WHEN coalesce(po.supplier_confirm_status, 0) = 0 THEN '待供应商接单'
+      WHEN po.supplier_confirm_status = 1 THEN
+        CASE po.status
+          WHEN 2 THEN '部分入库'
+          WHEN 3 THEN '已完成'
+          ELSE '已接单'
+        END
       ELSE '采购订单'
     END AS status_label,
     po.request_id,
@@ -366,12 +404,35 @@ order_items AS (
     coalesce(po.updated_at, po.created_at) AS updated_at,
     CASE
       WHEN po.supplier_confirm_status = 1 THEN jsonb_build_array('create_delivery')
-      ELSE jsonb_build_array('followup')
+      ELSE '[]'::jsonb
     END AS actions,
     coalesce((
-      SELECT jsonb_agg(to_jsonb(pod2) || jsonb_build_object('remark', prd2.remark) ORDER BY pod2.id)
+      SELECT jsonb_agg(
+        to_jsonb(pod2) || jsonb_build_object(
+          'remark', prd2.remark,
+          'deliveryQty', coalesce(detail_del.delivery_qty, 0),
+          'deliveryQuantity', coalesce(detail_del.delivery_qty, 0),
+          'deliveredQuantity', coalesce(detail_del.delivery_qty, 0),
+          'arrivalConfirmedQty', coalesce(detail_del.arrival_confirmed_qty, 0),
+          'arrivalConfirmedQuantity', coalesce(detail_del.arrival_confirmed_qty, 0),
+          'arrivalExceptionQty', coalesce(detail_del.arrival_exception_qty, 0),
+          'receivedQty', greatest(coalesce(detail_del.received_qty, 0), coalesce(pod2.inbound_quantity, 0)),
+          'receivedQuantity', greatest(coalesce(detail_del.received_qty, 0), coalesce(pod2.inbound_quantity, 0)),
+          'inboundQuantity', greatest(coalesce(detail_del.received_qty, 0), coalesce(pod2.inbound_quantity, 0)),
+          'returnQty', coalesce(detail_del.return_qty, 0),
+          'returnQuantity', coalesce(detail_del.return_qty, 0),
+          'deliveryStatus',
+            CASE
+              WHEN coalesce(detail_del.delivery_qty, 0) <= 0 THEN 'not_shipped'
+              WHEN coalesce(detail_del.delivery_qty, 0) < coalesce(pod2.quantity, 0) THEN 'partial_delivery'
+              ELSE 'delivered'
+            END
+        )
+        ORDER BY pod2.id
+      )
       FROM purchase_order_detail pod2
       LEFT JOIN purchase_request_detail prd2 ON prd2.id = pod2.request_detail_id
+      LEFT JOIN order_detail_delivery_totals detail_del ON detail_del.purchase_order_detail_id = pod2.id
       WHERE pod2.order_id = po.id
     ), '[]'::jsonb) AS details,
     '[]'::jsonb AS split_groups,
@@ -550,6 +611,13 @@ WITH dispatch_items AS (
       'inboundQuantity', 0
     ) AS progress,
     d.deadline_at,
+    coalesce(
+      d.payload ->> 'requiredDeliveryDate',
+      d.payload ->> 'expectedDate',
+      d.payload ->> 'deliveryDate',
+      g.delivery_date::text,
+      po.expected_date::text
+    ) AS delivery_at,
     coalesce(d.updated_at, d.created_at) AS updated_at,
     CASE
       WHEN d.stage = 'quote' AND d.status IN ('quote_pending', 'pending_quote') THEN jsonb_build_array('submit_quote')
@@ -618,6 +686,7 @@ order_items AS (
       'inboundQuantity', 0
     ) AS progress,
     po.expected_date AS deadline_at,
+    po.expected_date::text AS delivery_at,
     coalesce(po.updated_at, po.created_at) AS updated_at,
     CASE
       WHEN po.supplier_confirm_status = 1 THEN jsonb_build_array('create_delivery')
@@ -698,9 +767,41 @@ WHERE d.source_type = 'split_group' AND d.source_id = :group_id
 ORDER BY msg.sequence_no NULLS LAST, msg.id
 """
     ORDER_DETAILS_SQL = """
-SELECT pod.*, prd.remark
+SELECT
+  pod.*,
+  prd.remark,
+  coalesce(del_detail.delivery_qty, 0) AS delivery_qty,
+  coalesce(del_detail.delivery_qty, 0) AS delivery_quantity,
+  coalesce(del_detail.delivery_qty, 0) AS delivered_quantity,
+  coalesce(del_detail.arrival_confirmed_qty, 0) AS arrival_confirmed_qty,
+  coalesce(del_detail.arrival_confirmed_qty, 0) AS arrival_confirmed_quantity,
+  coalesce(del_detail.arrival_exception_qty, 0) AS arrival_exception_qty,
+  coalesce(del_detail.received_qty, 0) AS received_qty,
+  greatest(coalesce(del_detail.received_qty, 0), coalesce(pod.inbound_quantity, 0)) AS received_quantity,
+  coalesce(del_detail.return_qty, 0) AS return_qty,
+  coalesce(del_detail.return_qty, 0) AS return_quantity,
+  CASE
+    WHEN coalesce(del_detail.delivery_qty, 0) <= 0 THEN 'not_shipped'
+    WHEN coalesce(del_detail.delivery_qty, 0) < coalesce(pod.quantity, 0) THEN 'partial_delivery'
+    ELSE 'delivered'
+  END AS delivery_status
 FROM purchase_order_detail pod
 LEFT JOIN purchase_request_detail prd ON prd.id = pod.request_detail_id
+LEFT JOIN (
+  SELECT
+    dd.purchase_order_detail_id,
+    sum(coalesce(dd.delivery_qty, 0)) AS delivery_qty,
+    sum(coalesce(dd.arrival_confirmed_qty, 0)) AS arrival_confirmed_qty,
+    sum(coalesce(dd.arrival_exception_qty, 0)) AS arrival_exception_qty,
+    sum(coalesce(dd.received_qty, 0)) AS received_qty,
+    sum(coalesce(dd.return_qty, 0)) AS return_qty
+  FROM purchase_supplier_delivery_detail dd
+  JOIN purchase_supplier_delivery dhead ON dhead.id = dd.delivery_id
+  WHERE coalesce(dhead.is_deleted, 0) = 0
+    AND lower(coalesce(dhead.status, '')) <> 'cancelled'
+    AND lower(coalesce(dhead.arrival_status, '')) <> 'cancelled'
+  GROUP BY dd.purchase_order_detail_id
+) del_detail ON del_detail.purchase_order_detail_id = pod.id
 WHERE pod.order_id = :order_id
 ORDER BY pod.id
 """
@@ -933,6 +1034,7 @@ ORDER BY ac.id, acd.id
     @classmethod
     def _normalize_item(cls, row: Any) -> dict[str, Any]:
         raw = dict(row)
+        delivery_at = cls._iso(raw.get("delivery_at"))
         return {
             "itemKey": raw.get("item_key"),
             "stage": raw.get("stage"),
@@ -952,6 +1054,9 @@ ORDER BY ac.id, acd.id
             "itemCount": raw.get("item_count") or 0,
             "progress": cls._normalize(raw.get("progress") or {}),
             "deadlineAt": cls._iso(raw.get("deadline_at")),
+            "requiredDeliveryDate": delivery_at,
+            "expectedDate": delivery_at,
+            "deliveryDate": delivery_at,
             "updatedAt": cls._iso(raw.get("updated_at")),
             "actions": cls._normalize(raw.get("actions") or []),
             "details": cls._normalize_detail_rows(raw.get("details") or []),

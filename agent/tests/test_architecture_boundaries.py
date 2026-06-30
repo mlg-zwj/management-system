@@ -1767,6 +1767,46 @@ def test_purchase_workbench_access_rules_are_owned_by_frontend_module() -> None:
         assert marker in access
 
 
+def test_purchase_workbench_split_and_inquiry_counts_use_detail_lines() -> None:
+    source = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchOrderSourceModel.ts"
+    ).read_text(encoding="utf-8")
+    group_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchGroupModel.ts"
+    ).read_text(encoding="utf-8")
+
+    assert 'const shouldUseDetailLineCount = ["pending", "active", "success"].includes(groupStatus.tone);' in source
+    assert "shouldUseDetailLineCount\n                ? detailGroup.details.length || totalCount" in source
+    assert "shouldUseDetailLineCount\n              ? group.details.length || fallbackTotalCount" in source
+    assert 'const shouldUseDetailLineCount = ["pending", "active", "success"].includes(group.statusTone);' in group_model
+    assert "shouldUseDetailLineCount\n    ? details.length || group.totalCount" in group_model
+    assert "const completedCount = shouldUseDetailLineCount ? 0 : Math.min" in group_model
+
+
+def test_purchase_workbench_pending_split_merge_key_keeps_erp_groups_separate() -> None:
+    source = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchSnapshotModel.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "function purchaseWorkbenchGroupMergeKey(" in source
+    assert 'group.statusTone === "pending" && group.buyerTask?.id' in source
+    assert "group.buyerTask.requestKey" in source
+    assert "group.buyerTaskGroupKey || group.erpGroupId || group.groupNo || group.id" in source
+    assert '["pending-split", group.projectLabel, requestKey, splitGroupKey, group.label].join(":")' in source
+
+
 def test_purchase_workbench_launch_is_owned_by_frontend_module_hook() -> None:
     session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
         encoding="utf-8"

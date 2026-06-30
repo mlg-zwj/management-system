@@ -75,6 +75,7 @@ from module_admin.service.purchase_decision_confirm_service import PurchaseDecis
 from module_admin.service.purchase_decision_inquiry_service import PurchaseDecisionInquiryService
 from module_admin.service.purchase_decision_order_service import PurchaseDecisionOrderService
 from module_admin.service.purchase_decision_read_model_service import PurchaseDecisionReadModelService
+from module_admin.service.purchase_decision_route_preview_service import PurchaseDecisionRoutePreviewService
 from module_admin.service.purchase_decision_service import PurchaseDecisionService
 
 
@@ -332,6 +333,20 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(marker, decision_service)
             self.assertIn(marker, inquiry_service)
 
+    def test_group_inquiry_no_longer_pushes_agent_order_projection(self):
+        decision_service = (
+            BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_service.py'
+        ).read_text(encoding='utf-8')
+        decision_controller = (
+            BACKEND_ROOT / 'module_admin' / 'controller' / 'purchase_decision_controller.py'
+        ).read_text(encoding='utf-8')
+
+        self.assertNotIn('ProcurementAiAdapter.push_decision_group_task', decision_service)
+        self.assertNotIn('from module_ai.service.procurement_ai_adapter import ProcurementAiAdapter', decision_service)
+        self.assertNotIn('ProcurementAiAdapter.push_decision_group_task', decision_controller)
+        self.assertNotIn('from module_ai.service.procurement_ai_adapter import ProcurementAiAdapter', decision_controller)
+        self.assertIn("'reason': 'agent_order_projection_deleted'", decision_service)
+
     def test_group_inquiry_dispatch_payload_is_json_serializable_with_decimal_details(self):
         group_snapshot = {
             'id': 740,
@@ -440,6 +455,97 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result[2]['price_source_label'], '本次报价')
         self.assertEqual(result[3]['quote_status_label'], '已截单/已报价未中标')
         self.assertEqual(result[1]['quoted_supplier_count'], 3)
+
+    async def test_route_preview_direct_award_selects_lowest_priced_supplier(self):
+        class _RoutePreviewDecisionService:
+            @staticmethod
+            def _snapshot_group(group):
+                return dict(group)
+
+            @staticmethod
+            def _normalize_group_status(group_snapshot):
+                return group_snapshot.get('group_status')
+
+            @staticmethod
+            def _clean_text(value):
+                text = str(value or '').strip()
+                return text or None
+
+            @staticmethod
+            def _snapshot_group_details(details):
+                return [dict(item) for item in details]
+
+            @staticmethod
+            async def _get_or_rebuild_group_candidates(_db, _group_id, _group_snapshot, _details):
+                return [
+                    SimpleNamespace(partner_id=101, partner_name='High Price Supplier', rank_no=1),
+                    SimpleNamespace(partner_id=202, partner_name='Low Price Supplier', rank_no=2),
+                ]
+
+            @staticmethod
+            def _build_group_candidate_models(candidates, _group_snapshot):
+                return candidates
+
+            @staticmethod
+            def _route_candidate_supplier_id(candidate):
+                return int(candidate.partner_id)
+
+            @staticmethod
+            def _route_supplier_name(candidate):
+                return candidate.partner_name
+
+            @staticmethod
+            def _get_group_value(candidate, field_name, default=None):
+                return getattr(candidate, field_name, default)
+
+            @staticmethod
+            async def _resolve_group_pricing(_db, _group_snapshot, _details, preview_supplier_id=None):
+                price = 120 if int(preview_supplier_id) == 101 else 90
+                return {
+                    'detail_rows': [{'request_detail_id': 1, 'unit_price': price, 'total_price': price}],
+                    'group_total_amount': price,
+                }
+
+            @staticmethod
+            async def _resolve_group_delivery_date(_db, _group_snapshot):
+                return datetime(2026, 7, 15)
+
+            @staticmethod
+            def _default_pricing_mode(_biz_type):
+                return 'hardware_price'
+
+            @staticmethod
+            def _get_detail_value(item, field_name, default=None):
+                return item.get(field_name, default)
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_route_preview_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(
+                    return_value={
+                        'id': 77,
+                        'group_no': 'PG20260630077',
+                        'group_status': 'pending_supplier_confirm',
+                        'biz_type': 'hardware_standard',
+                    }
+                ),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_route_preview_service.PurchaseRequestSplitGroupDao.list_group_details',
+                AsyncMock(return_value=[{'request_detail_id': 1, 'group_quantity': 1}]),
+            ),
+        ):
+            result = await PurchaseDecisionRoutePreviewService.preview_group_route_services(
+                SimpleNamespace(),
+                group_id=77,
+                supplier_ids=[101, 202],
+                decision_service=_RoutePreviewDecisionService,
+            )
+
+        self.assertEqual(result.route_status, 'direct_award')
+        self.assertEqual(result.recommended_supplier_id, 202)
+        self.assertEqual(result.final_confirmed_price, 90)
+        self.assertEqual(result.decision_payload['supplierId'], 202)
 
     def test_hardware_quote_logic_is_owned_by_hardware_quote_service(self):
         decision_service = (
@@ -1079,6 +1185,10 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
                 'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.update_group',
                 AsyncMock(),
             ) as update_group,
+            patch(
+                'module_admin.service.purchase_decision_hardware_quote_service.PurchaseDecisionHardwareQuoteService._pending_quote_approval_ids',
+                AsyncMock(return_value=[]),
+            ),
         ):
             result = await PurchaseDecisionService.submit_hardware_quote_for_approval_services(
                 db,
@@ -1103,6 +1213,151 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         update_dict = update_group.await_args.args[2]
         self.assertEqual(update_dict['group_status'], 'pending_pricing_confirm')
         self.assertEqual(update_dict['pricing_mode'], 'hardware_quote')
+        db.commit.assert_awaited_once()
+
+    async def test_submit_hardware_quote_for_approval_allows_decision_confirmed_without_order(self):
+        db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())
+        group = SimpleNamespace(
+            id=42,
+            group_no='PG20260513042',
+            request_id=72,
+            request_no='PR202605130042',
+            biz_type='hardware_standard',
+            group_status='decision_confirmed',
+            order_id=None,
+            order_no=None,
+        )
+        detail = SimpleNamespace(
+            request_detail_id=7201,
+            material_no='GP-20-121',
+            material_name='Guide Pin',
+            specification='20x121',
+        )
+        supplier = SimpleNamespace(id=920208, partner_code='S920208', partner_name='Hardware Supplier')
+        created_price = SimpleNamespace(
+            id=9002,
+            material_no='GP-20-121',
+            material_name='Guide Pin',
+            supplier_id=920208,
+            supplier_name='Hardware Supplier',
+            unit_price=13.5,
+        )
+        created_approval = SimpleNamespace(id=8002)
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.ProcurePriceDao.get_supplier_by_id',
+                AsyncMock(return_value=supplier),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.list_group_details',
+                AsyncMock(return_value=[detail]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.ProcurePriceDao.add_hardware_price',
+                AsyncMock(return_value=created_price),
+            ) as add_hardware_price,
+            patch(
+                'module_admin.service.purchase_decision_service.ProcurePriceDao.add_price_approval',
+                AsyncMock(return_value=created_approval),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.update_group',
+                AsyncMock(),
+            ) as update_group,
+            patch(
+                'module_admin.service.purchase_decision_hardware_quote_service.PurchaseDecisionHardwareQuoteService._pending_quote_approval_ids',
+                AsyncMock(return_value=[]),
+            ),
+        ):
+            result = await PurchaseDecisionService.submit_hardware_quote_for_approval_services(
+                db,
+                group_id=42,
+                payload=PurchaseDecisionHardwareQuoteSubmitModel(
+                    supplierId=920208,
+                    remark='quote approval after failed order',
+                    lines=[{'requestDetailId': 7201, 'unitPrice': 13.5}],
+                ),
+                operator_id=7,
+            )
+
+        self.assertEqual(result.approval_ids, [8002])
+        add_hardware_price.assert_awaited_once()
+        update_dict = update_group.await_args.args[2]
+        self.assertEqual(update_dict['group_status'], 'pending_pricing_confirm')
+        self.assertEqual(update_dict['pricing_mode'], 'hardware_quote')
+        db.commit.assert_awaited_once()
+
+    async def test_submit_hardware_quote_for_approval_reuses_existing_pending_approval(self):
+        db = SimpleNamespace(commit=AsyncMock(), rollback=AsyncMock())
+        group = SimpleNamespace(
+            id=43,
+            group_no='PG20260513043',
+            request_id=73,
+            request_no='PR202605130043',
+            biz_type='hardware_standard',
+            group_status='pending_pricing_confirm',
+            order_id=None,
+            order_no=None,
+        )
+        detail = SimpleNamespace(
+            request_detail_id=7301,
+            material_no='GP-20-122',
+            material_name='Guide Pin',
+            specification='20x122',
+        )
+        supplier = SimpleNamespace(id=920208, partner_code='S920208', partner_name='Hardware Supplier')
+
+        with (
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.ProcurePriceDao.get_supplier_by_id',
+                AsyncMock(return_value=supplier),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.list_group_details',
+                AsyncMock(return_value=[detail]),
+            ),
+            patch(
+                'module_admin.service.purchase_decision_service.ProcurePriceDao.add_hardware_price',
+                AsyncMock(),
+            ) as add_hardware_price,
+            patch(
+                'module_admin.service.purchase_decision_service.ProcurePriceDao.add_price_approval',
+                AsyncMock(),
+            ) as add_price_approval,
+            patch(
+                'module_admin.service.purchase_decision_service.PurchaseRequestSplitGroupDao.update_group',
+                AsyncMock(),
+            ) as update_group,
+            patch(
+                'module_admin.service.purchase_decision_hardware_quote_service.PurchaseDecisionHardwareQuoteService._pending_quote_approval_ids',
+                AsyncMock(return_value=[8003]),
+            ),
+        ):
+            result = await PurchaseDecisionService.submit_hardware_quote_for_approval_services(
+                db,
+                group_id=43,
+                payload=PurchaseDecisionHardwareQuoteSubmitModel(
+                    supplierId=920208,
+                    remark='repeat click should be idempotent',
+                    lines=[{'requestDetailId': 7301, 'unitPrice': 14.5}],
+                ),
+                operator_id=7,
+            )
+
+        self.assertEqual(result.approval_ids, [8003])
+        add_hardware_price.assert_not_awaited()
+        add_price_approval.assert_not_awaited()
+        update_dict = update_group.await_args.args[2]
+        self.assertEqual(update_dict['group_status'], 'pending_pricing_confirm')
         db.commit.assert_awaited_once()
 
     async def test_confirm_group_decision_selects_group_candidate_supplier(self):

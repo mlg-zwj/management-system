@@ -6,6 +6,7 @@ import type {
   BuyerQuoteTimelineItem,
   BuyerTaskReceiveSiteOption,
   PurchaseWorkbenchAction,
+  BuyerPriceApprovalDraft,
   PurchaseWorkbenchGroup,
   PurchaseWorkbenchSnapshot,
   PurchaseWorkbenchSupplierTask,
@@ -29,6 +30,7 @@ export type PurchaseWorkbenchSurfaceProps = {
   quoteItems: BuyerQuoteTimelineItem[];
   receiveSites: BuyerTaskReceiveSiteOption[];
   selectedQuote: BuyerQuoteNotification | null;
+  priceApprovalDraft: BuyerPriceApprovalDraft | null;
   snapshot: PurchaseWorkbenchSnapshot;
   synced: boolean;
   todoOnly: boolean;
@@ -38,6 +40,7 @@ export type PurchaseWorkbenchSurfaceProps = {
   onSendInquiry: (group: PurchaseWorkbenchGroup, task: PurchaseWorkbenchSupplierTask) => void;
   onSelectQuote: (notification: BuyerQuoteNotification | null) => void;
   onSubmitQuotes: (notification: BuyerQuoteNotification) => void;
+  onSubmitPriceApproval: (draft: BuyerPriceApprovalDraft) => void;
 };
 
 export function PurchaseWorkbenchToggleButton({
@@ -70,6 +73,7 @@ export function PurchaseWorkbenchSurface({
   quoteItems,
   receiveSites,
   selectedQuote,
+  priceApprovalDraft,
   snapshot,
   synced,
   todoOnly,
@@ -79,6 +83,7 @@ export function PurchaseWorkbenchSurface({
   onSendInquiry,
   onSelectQuote,
   onSubmitQuotes,
+  onSubmitPriceApproval,
 }: PurchaseWorkbenchSurfaceProps) {
   return (
     <>
@@ -104,7 +109,9 @@ export function PurchaseWorkbenchSurface({
         <BuyerQuoteDetailDialog
           busy={busy}
           notification={selectedQuote}
+          priceApprovalDraft={priceApprovalDraft}
           onClose={() => onSelectQuote(null)}
+          onSubmitPriceApproval={onSubmitPriceApproval}
           onSubmitQuotes={onSubmitQuotes}
         />
       ) : null}

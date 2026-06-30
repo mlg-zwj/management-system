@@ -96,6 +96,7 @@ export function purchaseWorkbenchGroupsFromOrder(order: ProcurementPurchaseOrder
     : getRecordArray(payload.groups);
   const pendingSplitTask = pendingSplitTaskFromOrder(order, payload, erpPayload, details, splitGroups);
   const groupStatus = pendingSplitTask ? { label: "待拆单", tone: "pending" as const } : status;
+  const shouldUseDetailLineCount = ["pending", "active", "success"].includes(groupStatus.tone);
   const groups =
     splitGroups.length > 0
       ? splitGroups.flatMap((group, index) => {
@@ -146,8 +147,12 @@ export function purchaseWorkbenchGroupsFromOrder(order: ProcurementPurchaseOrder
               orderSupplierIds,
               dispatchIds,
               taskIds,
-              totalCount: purchaseWorkbenchProgressTotal([group], detailGroup.details, progressTotalCount),
-              completedCount: purchaseWorkbenchDeliveredTotal([group], detailGroup.details) ?? deliveredCount,
+              totalCount: shouldUseDetailLineCount
+                ? detailGroup.details.length || totalCount
+                : purchaseWorkbenchProgressTotal([group], detailGroup.details, progressTotalCount),
+              completedCount: shouldUseDetailLineCount
+                ? 0
+                : purchaseWorkbenchDeliveredTotal([group], detailGroup.details) ?? deliveredCount,
               statusLabel: groupStatus.label,
               statusTone: groupStatus.tone,
               supplierName,
@@ -192,8 +197,12 @@ export function purchaseWorkbenchGroupsFromOrder(order: ProcurementPurchaseOrder
             orderSupplierIds,
             dispatchIds,
             taskIds,
-            totalCount: purchaseWorkbenchProgressTotal([payload, erpPayload], group.details, fallbackTotalCount),
-            completedCount: purchaseWorkbenchDeliveredTotal([payload, erpPayload], group.details),
+            totalCount: shouldUseDetailLineCount
+              ? group.details.length || fallbackTotalCount
+              : purchaseWorkbenchProgressTotal([payload, erpPayload], group.details, fallbackTotalCount),
+            completedCount: shouldUseDetailLineCount
+              ? 0
+              : purchaseWorkbenchDeliveredTotal([payload, erpPayload], group.details),
             statusLabel: groupStatus.label,
             statusTone: groupStatus.tone,
             supplierName,

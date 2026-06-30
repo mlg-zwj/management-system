@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { ClipboardList, Eye, Loader2, Send, X, XCircle } from "lucide-react";
 import type { BuyerQuoteNotification } from "@/lib/api";
 import {
@@ -9,6 +10,7 @@ import {
   canSubmitBuyerQuote,
 } from "./buyerTaskModel";
 import { PurchaseDrawingPreviewButton } from "./PurchaseDrawingPreview";
+import type { BuyerPriceApprovalDraft } from "./types";
 import { formatDateTime, formatNumber, plainText } from "./utils";
 
 export function BuyerQuoteNotificationPanel({
@@ -49,12 +51,16 @@ export function BuyerQuoteNotificationPanel({
 export function BuyerQuoteDetailDialog({
   busy,
   notification,
+  priceApprovalDraft,
   onClose,
+  onSubmitPriceApproval,
   onSubmitQuotes,
 }: {
   busy: boolean;
   notification: BuyerQuoteNotification;
+  priceApprovalDraft: BuyerPriceApprovalDraft | null;
   onClose: () => void;
+  onSubmitPriceApproval: (draft: BuyerPriceApprovalDraft) => void;
   onSubmitQuotes: (notification: BuyerQuoteNotification) => void;
 }) {
   const summary = buyerQuoteSummary(notification);
@@ -64,6 +70,24 @@ export function BuyerQuoteDetailDialog({
   const rows = hasLinePrices ? linePrices : details;
   const quoteRatio =
     summary.supplierCount > 0 ? `${summary.quoteCount}/${summary.supplierCount}` : `${summary.quoteCount}`;
+  const [approvalForm, setApprovalForm] = useState<BuyerPriceApprovalDraft | null>(priceApprovalDraft);
+
+  useEffect(() => {
+    setApprovalForm(
+      priceApprovalDraft
+        ? {
+            ...priceApprovalDraft,
+            lines: priceApprovalDraft.lines.map((line) => ({ ...line })),
+          }
+        : null,
+    );
+  }, [priceApprovalDraft]);
+
+  const canSubmitApproval = approvalForm
+    ? Boolean(approvalForm.supplierId) &&
+      approvalForm.lines.length > 0 &&
+      approvalForm.lines.every((line) => positiveNumber(line.unitPrice))
+    : false;
 
   return (
     <div className="buyer-quote-dialog-backdrop" role="presentation" onClick={onClose}>
@@ -155,22 +179,117 @@ export function BuyerQuoteDetailDialog({
             </tbody>
           </table>
         </div>
+        {approvalForm ? (
+          <section className="buyer-price-approval-panel">
+            <div className="buyer-price-approval-head">
+              <div>
+                <strong>五金报价审批</strong>
+                <span>{approvalForm.blockReason || "报价价格需要提交总经理审批后才能下单。"}</span>
+              </div>
+            </div>
+            <label className="buyer-price-approval-field">
+              <span>报价供应商</span>
+              <input
+                readOnly
+                value={approvalForm.supplierName || plainText(approvalForm.supplierId)}
+              />
+            </label>
+            <div className="buyer-quote-table-wrap">
+              <table className="buyer-quote-table">
+                <thead>
+                  <tr>
+                    <th>物料</th>
+                    <th>规格</th>
+                    <th>数量</th>
+                    <th>报价参考</th>
+                    <th>审批单价</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {approvalForm.lines.map((line, index) => (
+                    <tr key={`${plainText(line.requestDetailId)}:${index}`}>
+                      <td>{plainText(line.materialName)}</td>
+                      <td>{plainText(line.specification)}</td>
+                      <td>{plainText(line.quantity)}</td>
+                      <td>{formatNumber(line.quotedUnitPrice)}</td>
+                      <td>
+                        <input
+                          className="buyer-price-approval-input"
+                          min="0"
+                          step="0.01"
+                          type="number"
+                          value={inputValue(line.unitPrice)}
+                          onChange={(event) => {
+                            const unitPrice = event.currentTarget.value;
+                            setApprovalForm((current) =>
+                              current
+                                ? {
+                                    ...current,
+                                    lines: current.lines.map((item, itemIndex) =>
+                                      itemIndex === index ? { ...item, unitPrice } : item,
+                                    ),
+                                  }
+                                : current,
+                            );
+                          }}
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <label className="buyer-price-approval-field">
+              <span>备注</span>
+              <textarea
+                rows={3}
+                value={approvalForm.remark ?? ""}
+                onChange={(event) =>
+                  setApprovalForm((current) =>
+                    current ? { ...current, remark: event.currentTarget.value } : current,
+                  )
+                }
+              />
+            </label>
+          </section>
+        ) : null}
         <div className="buyer-quote-dialog-actions">
           <button className="workflow-secondary-button" disabled={busy} type="button" onClick={onClose}>
             <XCircle size={16} />
             <span>关闭</span>
           </button>
-          <button
-            className="workflow-primary-button"
-            disabled={busy || !canSubmitBuyerQuote(notification)}
-            type="button"
-            onClick={() => onSubmitQuotes(notification)}
-          >
-            {busy ? <Loader2 className="spin" size={16} /> : <Send size={16} />}
-            <span>截单比价并下单</span>
-          </button>
+          {approvalForm ? (
+            <button
+              className="workflow-primary-button"
+              disabled={busy || !canSubmitApproval}
+              type="button"
+              onClick={() => onSubmitPriceApproval(approvalForm)}
+            >
+              {busy ? <Loader2 className="spin" size={16} /> : <Send size={16} />}
+              <span>提交价格审批</span>
+            </button>
+          ) : (
+            <button
+              className="workflow-primary-button"
+              disabled={busy || !canSubmitBuyerQuote(notification)}
+              type="button"
+              onClick={() => onSubmitQuotes(notification)}
+            >
+              {busy ? <Loader2 className="spin" size={16} /> : <Send size={16} />}
+              <span>截单比价并下单</span>
+            </button>
+          )}
         </div>
       </div>
     </div>
   );
+}
+
+function inputValue(value: unknown) {
+  return value === undefined || value === null ? "" : String(value);
+}
+
+function positiveNumber(value: unknown) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0;
 }

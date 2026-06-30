@@ -43,12 +43,16 @@ DESIGN_UPLOAD_PERMISSIONS = {"design:upload:parse", "design:upload:import"}
 DESIGN_APPROVAL_ROLE_KEYS = {"design_manager"}
 PURCHASE_APPROVAL_ROLE_KEYS = {
     "purchase_manager",
+    "general_manager",
 }
 APPROVAL_PERMISSIONS = {
     "design:order:list",
     "design:order:approve",
     "purchase:approval:list",
     "purchase:approval:approve",
+    "purchase:priceApproval:list",
+    "purchase:priceApproval:approve",
+    "purchase:priceApproval:reject",
 }
 PRODUCTION_PLANNER_ROLE_KEYS = {
     "production_planner",

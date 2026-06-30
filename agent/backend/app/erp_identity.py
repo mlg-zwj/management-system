@@ -70,6 +70,13 @@ ROLE_RESIDENT_PROFILES: tuple[RoleResidentProfile, ...] = (
         permission_prefixes=("purchase:decision:", "procurement:manager:"),
     ),
     RoleResidentProfile(
+        key="general_manager",
+        label="总经理",
+        title="总经理常驻会话",
+        role_keys=frozenset({"general_manager"}),
+        permission_prefixes=("purchase:priceApproval:",),
+    ),
+    RoleResidentProfile(
         key="outsource_manager",
         label="委外主管",
         title="委外主管常驻会话",

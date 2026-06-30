@@ -74,6 +74,15 @@ class SubmitQuotesBody(BaseModel):
     createOrder: bool | None = True
 
 
+class SubmitPriceApprovalBody(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    groupId: int | str | None = None
+    supplierId: int | str | None = None
+    remark: str | None = None
+    lines: list[dict[str, Any]] = Field(default_factory=list)
+
+
 @router.get("/suppliers")
 async def list_suppliers(
     current_user: Annotated[AuthUser | None, Depends(get_current_auth_user_optional)],
@@ -139,6 +148,23 @@ async def submit_purchase_order_quotes(
         purchase_order_id=purchase_order_id,
         body=body.model_dump(mode="json", exclude_none=True),
         erp_user=erp_user,
+    )
+
+
+@router.post("/purchase-orders/{purchase_order_id}/price-approval")
+async def submit_purchase_order_price_approval(
+    purchase_order_id: str,
+    body: SubmitPriceApprovalBody,
+    current_user: Annotated[AuthUser | None, Depends(get_current_auth_user_optional)],
+    erp_user: Annotated[ErpUserContext | None, Depends(get_current_erp_user_optional)],
+) -> dict[str, Any]:
+    if erp_user is None:
+        raise HTTPException(status_code=401, detail="请先通过 ERP 登录后再提交价格审批。")
+    api_context.require_procurement_actor(current_user, erp_user, "当前角色不能提交采购价格审批。")
+    return api_context.submit_erp_purchase_order_price_approval(
+        erp_user.token,
+        purchase_order_id=purchase_order_id,
+        body=body.model_dump(mode="json", exclude_none=True),
     )
 
 

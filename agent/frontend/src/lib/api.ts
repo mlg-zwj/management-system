@@ -2973,6 +2973,24 @@ export async function submitProcurementQuotesToErp(
   );
 }
 
+export async function submitProcurementPriceApprovalToErp(
+  purchaseOrderId: string,
+  body: Record<string, unknown> = {},
+): Promise<ProcurementPurchaseOrder> {
+  return requestJson<ProcurementPurchaseOrder>(
+    `/api/procurement/purchase-orders/${purchaseOrderId}/price-approval`,
+    {
+      method: "POST",
+      body: JSON.stringify(body),
+    },
+    {
+      timeoutMs: AGENT_MESSAGE_TIMEOUT_MS,
+      proxy: true,
+      fetchErrorMessage: "价格审批提交请求失败，请刷新页面后重试。",
+    },
+  );
+}
+
 export async function sendPurchaseDecisionInquiry(
   groupId: string | number,
   supplierId: string | number,

@@ -354,6 +354,7 @@ export function SessionConversation({
   const purchaseWorkbenchError = purchaseWorkbench.error;
   const buyerReceiveSites = purchaseWorkbench.receiveSites;
   const selectedBuyerQuote = purchaseWorkbench.selectedBuyerQuote;
+  const priceApprovalDraft = purchaseWorkbench.priceApprovalDraft;
   const allBuyerQuoteTimelineItems = purchaseWorkbench.allBuyerQuoteTimelineItems;
   const buyerQuoteTimelineItems = purchaseWorkbench.buyerQuoteTimelineItems;
   const purchaseWorkbenchSnapshot = purchaseWorkbench.snapshot;
@@ -362,6 +363,7 @@ export function SessionConversation({
   const refreshPurchaseWorkbench = purchaseWorkbench.refresh;
   const publishBuyerTaskInquiry = purchaseWorkbench.publishBuyerTaskInquiry;
   const submitBuyerQuotes = purchaseWorkbench.submitBuyerQuotes;
+  const submitBuyerPriceApproval = purchaseWorkbench.submitBuyerPriceApproval;
   const sendDecisionInquiry = purchaseWorkbench.sendDecisionInquiry;
   const approvalBootstrapRef = useRef("");
   const approvalDetailOpenAfterSeqRef = useRef<number | null>(null);
@@ -1545,9 +1547,10 @@ export function SessionConversation({
           error={purchaseWorkbenchError}
           loading={purchaseWorkbenchLoading}
           open={purchaseWorkbenchOpen}
-          quoteItems={allBuyerQuoteTimelineItems}
+          quoteItems={buyerQuoteTimelineItems}
           receiveSites={buyerReceiveSites}
           selectedQuote={selectedBuyerQuote}
+          priceApprovalDraft={priceApprovalDraft}
           snapshot={purchaseWorkbenchSnapshot}
           synced={purchaseWorkbenchSynced}
           todoOnly={todoOnly}
@@ -1556,6 +1559,7 @@ export function SessionConversation({
           onRefresh={refreshPurchaseWorkbench}
           onSendInquiry={sendDecisionInquiry}
           onSelectQuote={setSelectedBuyerQuote}
+          onSubmitPriceApproval={submitBuyerPriceApproval}
           onSubmitQuotes={submitBuyerQuotes}
         />
         {showApprovalInboxPanel && approvalInbox ? (

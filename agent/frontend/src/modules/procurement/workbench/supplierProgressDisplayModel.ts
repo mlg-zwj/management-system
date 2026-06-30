@@ -8,6 +8,7 @@ type SupplierProgressAction =
   | { kind: "accepted"; canFollowup: boolean; canReportException: boolean }
   | { kind: "inquired" }
   | { kind: "inquiry" }
+  | { kind: "label"; label: string }
   | { kind: "quote"; notification: BuyerQuoteNotification }
   | { kind: "none" };
 
@@ -77,6 +78,10 @@ function supplierProgressAction({
 }): SupplierProgressAction {
   if ((canFollowup || canReportException) && purchaseWorkbenchSupplierTaskIsAccepted(task)) {
     return { kind: "accepted", canFollowup, canReportException };
+  }
+  const actionLabel = String(task.actionLabel ?? "").trim();
+  if (actionLabel) {
+    return { kind: "label", label: actionLabel };
   }
   if (task.quoteNotification) {
     return { kind: "quote", notification: task.quoteNotification };

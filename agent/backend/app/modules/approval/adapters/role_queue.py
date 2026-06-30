@@ -13,6 +13,8 @@ def resident_state_queue_items(role_key: str, state: Mapping[str, Any]) -> list[
 
     if role_key == "purchase_manager":
         return approval_queue_items(state.get("purchase_manager_approval"), "采购审批")
+    if role_key == "general_manager":
+        return approval_queue_items(state.get("general_manager_price_approval"), "价格审批")
     if role_key == "design_manager":
         return approval_queue_items(
             state.get("design_order_transfer"),

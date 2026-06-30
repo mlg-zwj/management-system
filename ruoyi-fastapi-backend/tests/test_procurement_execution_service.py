@@ -48,6 +48,30 @@ def test_execution_sql_keeps_drawing_remark_on_group_and_order_details():
     assert "LEFT JOIN purchase_request_detail prd ON prd.id = pod.request_detail_id" in ProcurementExecutionService.ORDER_DETAILS_SQL
 
 
+def test_supplier_execution_item_includes_required_delivery_date():
+    supplier_sql = ProcurementExecutionService._supplier_items_sql(count_only=False)
+
+    assert "AS delivery_at" in supplier_sql
+    assert "d.payload ->> 'requiredDeliveryDate'" in supplier_sql
+    assert "g.delivery_date::text" in supplier_sql
+    assert "po.expected_date::text AS delivery_at" in supplier_sql
+
+    item = ProcurementExecutionService._normalize_item(
+        {
+            "item_key": "order:390",
+            "stage": "order",
+            "status": "pending_supplier",
+            "deadline_at": "2026-06-30T12:00:00",
+            "delivery_at": "2026-07-13T00:00:00",
+        }
+    )
+
+    assert item["deadlineAt"] == "2026-06-30T12:00:00"
+    assert item["requiredDeliveryDate"] == "2026-07-13T00:00:00"
+    assert item["expectedDate"] == "2026-07-13T00:00:00"
+    assert item["deliveryDate"] == "2026-07-13T00:00:00"
+
+
 def test_supplier_sql_hides_split_group_dispatch_after_order_creation():
     purchase_sql = ProcurementExecutionService._items_sql(count_only=False)
     supplier_sql = ProcurementExecutionService._supplier_items_sql(count_only=False)
@@ -67,3 +91,32 @@ def test_supplier_sql_hides_split_group_dispatch_after_order_creation():
     assert "LEFT JOIN purchase_supplier_ai_dispatch d ON d.source_type = 'purchase_order'" not in supplier_sql
     assert "max(g_order.id) AS group_id" in supplier_sql
     assert "max(g_order.group_no) AS group_no" in supplier_sql
+
+
+def test_purchase_order_stage_waits_for_supplier_acceptance_before_followup():
+    purchase_sql = ProcurementExecutionService._items_sql(count_only=False)
+
+    assert "WHEN po.supplier_confirm_status = 1 THEN 'followup'" in purchase_sql
+    assert "WHEN coalesce(po.status, 0) IN (2, 3) THEN 'followup'" not in purchase_sql
+    assert "WHEN coalesce(po.supplier_confirm_status, 0) = 0 THEN '待供应商接单'" in purchase_sql
+    assert "WHEN po.supplier_confirm_status = 1 THEN jsonb_build_array('create_delivery')" in purchase_sql
+    assert "jsonb_build_array('followup')" not in purchase_sql
+
+
+def test_purchase_order_details_include_supplier_delivery_totals():
+    purchase_sql = ProcurementExecutionService._items_sql(count_only=False)
+    detail_sql = ProcurementExecutionService.ORDER_DETAILS_SQL
+
+    for sql in [purchase_sql, detail_sql]:
+        assert "purchase_supplier_delivery_detail dd" in sql
+        assert "JOIN purchase_supplier_delivery dhead ON dhead.id = dd.delivery_id" in sql
+        assert "sum(coalesce(dd.delivery_qty, 0)) AS delivery_qty" in sql
+        assert "sum(coalesce(dd.received_qty, 0)) AS received_qty" in sql
+        assert "lower(coalesce(dhead.status, '')) <> 'cancelled'" in sql
+
+    assert "LEFT JOIN order_detail_delivery_totals detail_del ON detail_del.purchase_order_detail_id = pod2.id" in purchase_sql
+    assert "'deliveredQuantity', coalesce(detail_del.delivery_qty, 0)" in purchase_sql
+    assert "'receivedQuantity', greatest(coalesce(detail_del.received_qty, 0), coalesce(pod2.inbound_quantity, 0))" in purchase_sql
+    assert "coalesce(del_detail.delivery_qty, 0) AS delivered_quantity" in detail_sql
+    assert "greatest(coalesce(del_detail.received_qty, 0), coalesce(pod.inbound_quantity, 0)) AS received_quantity" in detail_sql
+    assert "END AS delivery_status" in detail_sql

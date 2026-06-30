@@ -536,11 +536,17 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_auto_route_confirmed_split_groups_dispatches_priced_group_to_acceptance(self):
         db = SimpleNamespace()
         action_service = SimpleNamespace(
-            award_supplier_acceptance=AsyncMock(
+            dispatch_quote=AsyncMock(
                 return_value={
+                    'autoRouted': True,
                     'dispatchId': 701,
                     'orderId': 300,
                     'order': {'orders': [{'orderNo': 'PO202606120008'}]},
+                    'routePreview': {
+                        'routeStatus': 'direct_award',
+                        'recommendedSupplierId': 99,
+                        'finalConfirmedPrice': 110,
+                    },
                 }
             )
         )
@@ -570,9 +576,10 @@ class PurchaseWorkbenchServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result[0].dispatch_id, 701)
         self.assertEqual(result[0].order_id, 300)
         self.assertEqual(result[0].order_no, 'PO202606120008')
-        award_payload = action_service.award_supplier_acceptance.await_args.kwargs['payload']
-        self.assertEqual(award_payload['supplierId'], 88)
-        self.assertTrue(award_payload['createOrder'])
+        route_payload = action_service.dispatch_quote.await_args.kwargs['payload']
+        self.assertEqual(route_payload['supplierIds'], [88])
+        self.assertTrue(route_payload['autoAwardPriced'])
+        self.assertTrue(route_payload['createOrder'])
 
     async def test_auto_route_confirmed_split_groups_dispatches_unpriced_group_to_quote(self):
         db = SimpleNamespace()

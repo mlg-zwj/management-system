@@ -1,6 +1,6 @@
 import type { ErpRoleResident, RoleCapabilities } from "@/lib/api";
 
-export type ApprovalProfile = "design_manager" | "purchase_manager";
+export type ApprovalProfile = "design_manager" | "purchase_manager" | "general_manager_price";
 
 export type NormalizedRoleCapabilities = {
   designUpload: boolean;
@@ -73,6 +73,12 @@ const FALLBACK_ROLE_CAPABILITIES: Record<string, Partial<NormalizedRoleCapabilit
     proactiveConversation: true,
     workbenchLayout: "buyer_manager_board",
   },
+  general_manager: {
+    approvalProfile: "general_manager_price",
+    accountPermissionQuery: true,
+    proactiveConversation: true,
+    workbenchLayout: "approval_inbox",
+  },
   purchase_user: { buyerTasks: true, proactiveConversation: true, workbenchLayout: "buyer_task_board" },
   outsource_manager: {
     outsourceManagement: true,
@@ -95,6 +101,7 @@ const ROLE_LABELS: Record<string, string> = {
   material_user: "Material maintenance",
   purchase_user: "采购人员",
   purchase_manager: "采购主管",
+  general_manager: "总经理",
   outsource_manager: "委外主管",
   design_user: "设计人员",
   design_manager: "设计主管",
@@ -263,7 +270,9 @@ export function isOutsourceConversationRole(roleKey: unknown): boolean {
 }
 
 function normalizeApprovalProfile(value: unknown): ApprovalProfile | null {
-  return value === "design_manager" || value === "purchase_manager" ? value : null;
+  return value === "design_manager" || value === "purchase_manager" || value === "general_manager_price"
+    ? value
+    : null;
 }
 
 export function roleCapabilities(
@@ -325,6 +334,9 @@ export function roleFeatureLabels(capabilities: NormalizedRoleCapabilities) {
   }
   if (capabilities.approvalProfile === "purchase_manager") {
     labels.push("采购审批");
+  }
+  if (capabilities.approvalProfile === "general_manager_price") {
+    labels.push("价格审批");
   }
   if (capabilities.buyerTasks) {
     labels.push("采购任务");

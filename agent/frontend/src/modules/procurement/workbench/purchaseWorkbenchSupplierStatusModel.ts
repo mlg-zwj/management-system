@@ -12,6 +12,7 @@ import {
   purchaseWorkbenchSupplierTaskIsAccepted,
   purchaseWorkbenchVisibleSupplierTasks,
 } from "./purchaseWorkbenchSupplierTaskStateModel";
+import { compactDisplayText, getNumberLike, getRecord, getString } from "./utils";
 
 type PurchaseWorkbenchOrderSupplierStatusView =
   | { kind: "empty"; title: string; message: string }
@@ -64,6 +65,147 @@ export function purchaseWorkbenchOrderIsAcceptanceFollowup(order: PurchaseWorkbe
   })));
 }
 
+function purchaseWorkbenchOrderIsPriceApprovalPending(order: PurchaseWorkbenchOrderNode) {
+  const sourceOrder = order.sourceOrder;
+  const payload = getRecord(sourceOrder?.payload) ?? {};
+  const erpPayload = getRecord(payload.erpPayload) ?? {};
+  const erpExecutionItem = getRecord(payload.erpExecutionItem ?? erpPayload.erpExecutionItem) ?? {};
+  const values = [
+    sourceOrder?.businessStage,
+    sourceOrder?.priceStatus,
+    sourceOrder?.status,
+    payload.businessStage,
+    payload.priceStatus,
+    payload.status,
+    erpPayload.businessStage,
+    erpPayload.priceStatus,
+    erpPayload.status,
+    erpExecutionItem.stage,
+    erpExecutionItem.status,
+    erpExecutionItem.statusLabel,
+    ...order.groups.flatMap((group) => [group.statusLabel, group.priceStatusLabel, group.routeStatusLabel]),
+  ].map((value) => compactDisplayText(value)?.toLowerCase() ?? "");
+  return values.some(
+    (value) =>
+      ["price_approval", "price_approval_pending", "pending_price_approval", "pending_pricing_confirm"].includes(
+        value,
+      ) ||
+      (value.includes("审批") && (value.includes("待") || value.includes("总经理"))),
+  );
+}
+
+function priceApprovalSupplierSourceRecords(order: PurchaseWorkbenchOrderNode) {
+  const sourceOrder = order.sourceOrder;
+  const payload = getRecord(sourceOrder?.payload) ?? {};
+  const erpPayload = getRecord(payload.erpPayload) ?? {};
+  const erpExecutionItem = getRecord(payload.erpExecutionItem ?? erpPayload.erpExecutionItem) ?? {};
+  return [
+    erpExecutionItem,
+    payload,
+    erpPayload,
+    sourceOrder as unknown as Record<string, unknown>,
+    ...(order.groups as unknown as Record<string, unknown>[]),
+  ].filter((item): item is Record<string, unknown> => Boolean(getRecord(item)));
+}
+
+function selectedPriceApprovalSupplierRef(order: PurchaseWorkbenchOrderNode) {
+  const records = priceApprovalSupplierSourceRecords(order);
+  for (const record of records) {
+    const supplierId = getString(
+      record.supplierId ??
+        record.supplier_id ??
+        record.partnerId ??
+        record.partner_id ??
+        record.recommendedSupplierId ??
+        record.recommended_supplier_id,
+    );
+    const supplierName = getString(
+      record.supplierName ??
+        record.supplier_name ??
+        record.partnerName ??
+        record.partner_name ??
+        record.recommendedSupplierName ??
+        record.recommended_supplier_name,
+    );
+    if (supplierId || supplierName) {
+      return {
+        deliveryDate: getString(record.deliveryDate ?? record.delivery_date ?? record.deadlineAt ?? record.deadline_at),
+        finalConfirmedPrice: getNumberLike(
+          record.finalConfirmedPrice ??
+            record.final_confirmed_price ??
+            record.totalPrice ??
+            record.total_price ??
+            record.totalAmount ??
+            record.total_amount,
+        ),
+        supplierId,
+        supplierName,
+      };
+    }
+  }
+  return null;
+}
+
+function taskMatchesSelectedPriceApprovalSupplier(
+  task: PurchaseWorkbenchSupplierTask,
+  ref: ReturnType<typeof selectedPriceApprovalSupplierRef>,
+) {
+  if (!ref) {
+    return false;
+  }
+  const refId = ref.supplierId ? String(ref.supplierId).trim() : "";
+  const aliases = [task.supplierId, task.supplierCode, task.id].map((value) => String(value ?? "").trim());
+  if (refId && aliases.includes(refId)) {
+    return true;
+  }
+  const refName = ref.supplierName ? String(ref.supplierName).trim() : "";
+  return Boolean(refName && task.supplierName === refName);
+}
+
+function lowestQuotedSupplierTask(tasks: PurchaseWorkbenchSupplierTask[]) {
+  return tasks
+    .filter(purchaseWorkbenchSupplierTaskHasQuote)
+    .map((task) => ({ task, price: getNumberLike(task.finalConfirmedPrice) }))
+    .filter((item): item is { task: PurchaseWorkbenchSupplierTask; price: number } => item.price !== null)
+    .sort((left, right) => left.price - right.price)[0]?.task ?? null;
+}
+
+function priceApprovalPendingSupplierTasks(
+  order: PurchaseWorkbenchOrderNode,
+  tasks: PurchaseWorkbenchSupplierTask[],
+) {
+  const ref = selectedPriceApprovalSupplierRef(order);
+  const matched = ref ? tasks.filter((task) => taskMatchesSelectedPriceApprovalSupplier(task, ref)) : [];
+  const selected = matched[0] ?? lowestQuotedSupplierTask(tasks);
+  if (selected) {
+    return [
+      {
+        ...selected,
+        actionLabel: "价格审批待通过",
+        quoteNotification: null,
+        status: selected.status || "quoted",
+        statusLabel: purchaseWorkbenchSupplierTaskHasQuote(selected) ? "已报价" : selected.statusLabel,
+      },
+    ];
+  }
+  if (ref?.supplierName || ref?.supplierId) {
+    return [
+      {
+        actionLabel: "价格审批待通过",
+        deliveryDate: ref.deliveryDate,
+        finalConfirmedPrice: ref.finalConfirmedPrice,
+        id: `price-approval:${ref.supplierId ?? ref.supplierName}`,
+        quoteNotification: null,
+        status: "quoted",
+        statusLabel: "已报价",
+        supplierId: ref.supplierId ?? undefined,
+        supplierName: ref.supplierName ?? String(ref.supplierId),
+      },
+    ];
+  }
+  return [];
+}
+
 export function purchaseWorkbenchSupplierStatusTitle({
   isAcceptanceFollowup,
   statusTone,
@@ -93,10 +235,22 @@ export function purchaseWorkbenchOrderSupplierStatusView({
   if (!order.sourceOrder) {
     return emptySupplierStatusView(order);
   }
-  const supplierTasks = purchaseWorkbenchVisibleSupplierTasks(
-    order.statusTone,
-    purchaseWorkbenchSupplierTasksFromOrder(order.sourceOrder, quoteItems),
-  );
+  const rawSupplierTasks = purchaseWorkbenchSupplierTasksFromOrder(order.sourceOrder, quoteItems);
+  if (purchaseWorkbenchOrderIsPriceApprovalPending(order)) {
+    const supplierTasks = priceApprovalPendingSupplierTasks(order, rawSupplierTasks);
+    if (supplierTasks.length === 0) {
+      return emptySupplierStatusView(order);
+    }
+    return {
+      isAcceptanceFollowup: false,
+      canSendInquiry: false,
+      kind: "ready",
+      showDeliveryDetails: false,
+      supplierTasks,
+      title: "供应商报价状态",
+    };
+  }
+  const supplierTasks = purchaseWorkbenchVisibleSupplierTasks(order.statusTone, rawSupplierTasks);
   if (supplierTasks.length === 0) {
     return emptySupplierStatusView(order);
   }

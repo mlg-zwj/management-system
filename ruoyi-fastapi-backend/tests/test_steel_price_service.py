@@ -37,6 +37,179 @@ def _supplier_value(payload, key):
 
 
 class ProcureSteelPriceServiceTestCase(unittest.IsolatedAsyncioTestCase):
+    def test_split_group_quote_source_ref_must_be_strict(self):
+        self.assertEqual(
+            ProcurePriceService._split_group_quote_ref_parts('split_group:41:detail:7101'),
+            (41, 7101),
+        )
+        self.assertIsNone(ProcurePriceService._split_group_quote_ref_parts('split_group:41'))
+        self.assertIsNone(ProcurePriceService._split_group_quote_ref_parts('split_group:41:foo:7101'))
+
+    async def test_split_group_quote_sync_waits_for_all_group_details(self):
+        price = SimpleNamespace(
+            id=9001,
+            source_type='split_group_quote',
+            source_ref='split_group:41:detail:7101',
+            supplier_id=920208,
+            supplier_name='Hardware Supplier',
+            approval_status='approved',
+            effective_status='active',
+            unit_price=Decimal('12.50'),
+            expire_date=None,
+        )
+        approval = SimpleNamespace(status='approved')
+        db = SimpleNamespace(
+            execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [(approval, price)])),
+        )
+
+        with (
+            patch(
+                'module_admin.service.procure_price_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=SimpleNamespace(id=41, request_id=5001)),
+            ),
+            patch(
+                'module_admin.service.procure_price_service.PurchaseRequestSplitGroupDao.list_group_details',
+                AsyncMock(
+                    return_value=[
+                        SimpleNamespace(request_detail_id=7101, group_quantity=1),
+                        SimpleNamespace(request_detail_id=7102, group_quantity=1),
+                    ]
+                ),
+            ),
+            patch(
+                'module_admin.service.procure_price_service.PurchaseRequestSplitGroupDao.update_group',
+                AsyncMock(),
+            ) as update_group,
+        ):
+            await ProcurePriceService._sync_split_group_quote_after_price_approval(db, price, user_id=7)
+
+        update_group.assert_not_awaited()
+
+    async def test_split_group_quote_sync_restores_group_after_all_details_approved(self):
+        price_a = SimpleNamespace(
+            id=9001,
+            source_type='split_group_quote',
+            source_ref='split_group:41:detail:7101',
+            supplier_id=920208,
+            supplier_name='Hardware Supplier',
+            approval_status='approved',
+            effective_status='active',
+            unit_price=Decimal('12.50'),
+            expire_date=None,
+            updated_at=None,
+            created_at=None,
+        )
+        price_b = SimpleNamespace(
+            id=9002,
+            source_type='split_group_quote',
+            source_ref='split_group:41:detail:7102',
+            supplier_id=920208,
+            supplier_name='Hardware Supplier',
+            approval_status='approved',
+            effective_status='active',
+            unit_price=Decimal('5.00'),
+            expire_date=None,
+            updated_at=None,
+            created_at=None,
+        )
+        approval = SimpleNamespace(status='approved')
+        db = SimpleNamespace(
+            execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [(approval, price_a), (approval, price_b)])),
+        )
+
+        with (
+            patch(
+                'module_admin.service.procure_price_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(
+                    return_value=SimpleNamespace(
+                        id=41,
+                        request_id=5001,
+                        order_id=None,
+                        delivery_date='2026-07-15',
+                        abnormal_flag=True,
+                        abnormal_reason='hardware_price_missing',
+                        abnormal_note='missing price',
+                    )
+                ),
+            ),
+            patch(
+                'module_admin.service.procure_price_service.PurchaseRequestSplitGroupDao.list_group_details',
+                AsyncMock(
+                    return_value=[
+                        SimpleNamespace(request_detail_id=7101, group_quantity=2),
+                        SimpleNamespace(request_detail_id=7102, group_quantity=3),
+                    ]
+                ),
+            ),
+            patch(
+                'module_admin.service.procure_price_service.PurchaseRequestSplitGroupDao.update_group',
+                AsyncMock(),
+            ) as update_group,
+            patch(
+                'module_admin.service.procure_price_service.PurchaseRequestSplitGroupDao.update_group_detail_price_snapshot',
+                AsyncMock(),
+            ) as update_detail_price,
+            patch(
+                'module_admin.service.procure_price_service.PurchaseRequestSplitGroupDao.update_group_detail_supplier_snapshot',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.procure_price_service.PurchaseRequestDetailDao.edit_purchase_request_detail_dao',
+                AsyncMock(),
+            ),
+            patch(
+                'module_admin.service.procure_price_service.PurchaseRequestSupplierCandidateDao.mark_group_candidate_selected',
+                AsyncMock(),
+            ),
+        ):
+            await ProcurePriceService._sync_split_group_quote_after_price_approval(db, price_a, user_id=7)
+
+        update_group.assert_awaited_once()
+        payload = update_group.await_args.args[2]
+        self.assertEqual(payload['group_status'], 'decision_confirmed')
+        self.assertEqual(payload['supplier_id'], 920208)
+        self.assertEqual(payload['final_confirmed_price'], Decimal('40.00'))
+        self.assertFalse(payload['abnormal_flag'])
+        self.assertIsNone(payload['abnormal_reason'])
+        self.assertEqual(update_detail_price.await_count, 2)
+
+    async def test_clear_quote_generated_hardware_prices_uses_source_limited_delete(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        row = SimpleNamespace(
+            id=9001,
+            material_no='GP-20-120',
+            material_name='Guide Pin',
+            supplier_id=920208,
+            supplier_name='Hardware Supplier',
+            unit_price=Decimal('12.5000'),
+        )
+
+        with (
+            patch.object(
+                ProcurePriceDao,
+                'list_quote_generated_hardware_prices',
+                AsyncMock(return_value=[row]),
+            ) as list_generated,
+            patch.object(ProcurePriceService, '_record_approval', AsyncMock()) as record_approval,
+            patch.object(
+                ProcurePriceDao,
+                'delete_quote_generated_hardware_prices',
+                AsyncMock(),
+            ) as delete_generated,
+        ):
+            result = await ProcurePriceService.delete_quote_generated_hardware_prices(
+                db,
+                source_ref='split_group:41:detail:7101',
+                user_id=7,
+            )
+
+        self.assertEqual(result.deleted_count, 1)
+        list_generated.assert_awaited_once_with(db, source_ref='split_group:41:detail:7101')
+        delete_generated.assert_awaited_once_with(db, [9001], user_id=7)
+        record_approval.assert_awaited_once()
+        self.assertEqual(record_approval.await_args.kwargs['apply_reason'], 'clear quote generated hardware price')
+        db.commit.assert_awaited_once()
+
     async def test_list_steel_prices_defaults_to_material_mark_order(self):
         db = SimpleNamespace()
         query = ProcurePriceQueryModel(pageNum=1, pageSize=10)
@@ -326,6 +499,7 @@ class ProcureSteelPriceServiceTestCase(unittest.IsolatedAsyncioTestCase):
             supplier_id=920208,
             supplier_name='Hardware Supplier',
             effective_status='active',
+            source_type='split_group_quote',
             source_ref='split_group:41:detail:7101',
         )
 
@@ -358,6 +532,7 @@ class ProcureSteelPriceServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(hardware_update['unit_price'], Decimal('12.50'))
         self.assertIsNotNone(hardware_update['expire_date'])
         self.assertEqual(deactivate_replaced_hardware_prices.await_args.kwargs['current_id'], 9001)
+        self.assertEqual(deactivate_replaced_hardware_prices.await_args.kwargs['source_type'], 'split_group_quote')
         db.commit.assert_awaited_once()
 
     async def test_submit_negotiated_price_creates_pending_price_approval(self):

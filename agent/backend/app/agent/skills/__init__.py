@@ -57,6 +57,11 @@ from backend.app.agent.skills.purchase_approval import (
     run_purchase_approval_action,
     run_purchase_approval_query,
 )
+from backend.app.agent.skills.price_approval import (
+    read_price_approval_context,
+    run_price_approval_action,
+    run_price_approval_query,
+)
 
 __all__ = [
     "available_skill_tools",
@@ -71,10 +76,13 @@ __all__ = [
     "apply_account_permission_change",
     "normalize_erp_context",
     "read_procurement_approval_context",
+    "read_price_approval_context",
     "read_purchase_approval_context",
     "run_erp_context_skill",
     "run_procurement_approval_action",
     "run_procurement_approval_query",
+    "run_price_approval_action",
+    "run_price_approval_query",
     "run_procurement_action_skill",
     "run_procurement_query_skill",
     "run_scheduling_action_skill",

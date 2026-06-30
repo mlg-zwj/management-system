@@ -6,9 +6,12 @@ from typing import Any
 
 from backend.app.agent.skills import (
     read_procurement_approval_context,
+    read_price_approval_context,
     read_purchase_approval_context,
     run_procurement_approval_action,
     run_procurement_approval_query,
+    run_price_approval_action,
+    run_price_approval_query,
     run_purchase_approval_action,
     run_purchase_approval_query,
 )
@@ -17,56 +20,70 @@ from backend.app.services.session_state import SessionSnapshot
 
 DESIGN_MANAGER_APPROVAL_PROFILE = approval_conversation.DESIGN_MANAGER_APPROVAL_PROFILE
 PURCHASE_MANAGER_APPROVAL_PROFILE = approval_conversation.PURCHASE_MANAGER_APPROVAL_PROFILE
+GENERAL_MANAGER_PRICE_APPROVAL_PROFILE = approval_conversation.GENERAL_MANAGER_PRICE_APPROVAL_PROFILE
 DESIGN_ORDER_TRANSFER_STATE_KEY = "design_order_transfer"
 PURCHASE_MANAGER_APPROVAL_STATE_KEY = "purchase_manager_approval"
+GENERAL_MANAGER_PRICE_APPROVAL_STATE_KEY = "general_manager_price_approval"
+
+CONTEXT_READERS = {
+    DESIGN_MANAGER_APPROVAL_PROFILE: read_procurement_approval_context,
+    PURCHASE_MANAGER_APPROVAL_PROFILE: read_purchase_approval_context,
+    GENERAL_MANAGER_PRICE_APPROVAL_PROFILE: read_price_approval_context,
+}
+
+QUERY_RUNNERS = {
+    DESIGN_MANAGER_APPROVAL_PROFILE: run_procurement_approval_query,
+    PURCHASE_MANAGER_APPROVAL_PROFILE: run_purchase_approval_query,
+    GENERAL_MANAGER_PRICE_APPROVAL_PROFILE: run_price_approval_query,
+}
+
+ACTION_RUNNERS = {
+    DESIGN_MANAGER_APPROVAL_PROFILE: run_procurement_approval_action,
+    PURCHASE_MANAGER_APPROVAL_PROFILE: run_purchase_approval_action,
+    GENERAL_MANAGER_PRICE_APPROVAL_PROFILE: run_price_approval_action,
+}
+
+STATE_KEYS = {
+    DESIGN_MANAGER_APPROVAL_PROFILE: DESIGN_ORDER_TRANSFER_STATE_KEY,
+    PURCHASE_MANAGER_APPROVAL_PROFILE: PURCHASE_MANAGER_APPROVAL_STATE_KEY,
+    GENERAL_MANAGER_PRICE_APPROVAL_PROFILE: GENERAL_MANAGER_PRICE_APPROVAL_STATE_KEY,
+}
+
+EVENT_PREFIXES = {
+    DESIGN_MANAGER_APPROVAL_PROFILE: "workflow.procurement.design_order_transfer",
+    PURCHASE_MANAGER_APPROVAL_PROFILE: "workflow.procurement.purchase_approval",
+    GENERAL_MANAGER_PRICE_APPROVAL_PROFILE: "workflow.procurement.price_approval",
+}
+
+STATUS_PREFIXES = {
+    DESIGN_MANAGER_APPROVAL_PROFILE: "design_order_transfer",
+    PURCHASE_MANAGER_APPROVAL_PROFILE: "purchase_manager_approval",
+    GENERAL_MANAGER_PRICE_APPROVAL_PROFILE: "general_manager_price_approval",
+}
 
 
 def context_reader(profile: str):
-    return (
-        read_purchase_approval_context
-        if profile == PURCHASE_MANAGER_APPROVAL_PROFILE
-        else read_procurement_approval_context
-    )
+    return CONTEXT_READERS.get(profile, read_procurement_approval_context)
 
 
 def query_runner(profile: str):
-    return (
-        run_purchase_approval_query
-        if profile == PURCHASE_MANAGER_APPROVAL_PROFILE
-        else run_procurement_approval_query
-    )
+    return QUERY_RUNNERS.get(profile, run_procurement_approval_query)
 
 
 def action_runner(profile: str):
-    return (
-        run_purchase_approval_action
-        if profile == PURCHASE_MANAGER_APPROVAL_PROFILE
-        else run_procurement_approval_action
-    )
+    return ACTION_RUNNERS.get(profile, run_procurement_approval_action)
 
 
 def state_key(profile: str) -> str:
-    return (
-        PURCHASE_MANAGER_APPROVAL_STATE_KEY
-        if profile == PURCHASE_MANAGER_APPROVAL_PROFILE
-        else DESIGN_ORDER_TRANSFER_STATE_KEY
-    )
+    return STATE_KEYS.get(profile, DESIGN_ORDER_TRANSFER_STATE_KEY)
 
 
 def event_prefix(profile: str) -> str:
-    return (
-        "workflow.procurement.purchase_approval"
-        if profile == PURCHASE_MANAGER_APPROVAL_PROFILE
-        else "workflow.procurement.design_order_transfer"
-    )
+    return EVENT_PREFIXES.get(profile, "workflow.procurement.design_order_transfer")
 
 
 def status(profile: str, phase: str) -> str:
-    prefix = (
-        "purchase_manager_approval"
-        if profile == PURCHASE_MANAGER_APPROVAL_PROFILE
-        else "design_order_transfer"
-    )
+    prefix = STATUS_PREFIXES.get(profile, "design_order_transfer")
     return f"{prefix}_{phase}"
 
 

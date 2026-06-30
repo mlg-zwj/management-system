@@ -27,6 +27,7 @@ const EMPTY_PAUSED_ROLE_RESIDENT_KEYS = new Set<string>();
 const ROLE_RESIDENT_LABELS: Record<string, string> = {
   purchase_user: "采购人员",
   purchase_manager: "采购主管",
+  general_manager: "总经理",
   outsource_manager: "委外主管",
   production_planner: "排产人员",
   design_user: "设计人员",

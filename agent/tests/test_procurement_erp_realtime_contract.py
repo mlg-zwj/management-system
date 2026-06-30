@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from fastapi import HTTPException
 
@@ -12,6 +13,8 @@ from backend.app.platform.tasks.role_queue import RoleQueueTaskItem
 from backend.app.platform.tasks.role_queue_registry import RoleQueueLoadContext
 from backend.app.routers import procurement_orders, sessions
 from backend.app.workflow.procurement.client_query_context import ProcurementQueryContextClientMixin
+from backend.app.workflow.procurement.client import ProcurementApiClient
+from backend.app.workflow.procurement.client_transport import ProcurementApiError
 
 AGENT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -38,7 +41,11 @@ class _FakeExecutionClient:
     def __init__(self) -> None:
         self.confirm_payloads: list[dict[str, object]] = []
         self.award_calls: list[tuple[str, dict[str, object], str | None]] = []
+        self.hardware_quote_approvals: list[tuple[int, dict[str, object]]] = []
         self.detail_keys: list[str] = []
+        self.fail_award_with_price_approval = False
+        self.route_preview_calls: list[tuple[int, list[int] | None]] = []
+        self.direct_award_preview = False
 
     def procurement_execution_summary(self) -> dict[str, object]:
         return {"pendingCount": 1, "items": [_erp_item()]}
@@ -80,7 +87,15 @@ class _FakeExecutionClient:
     def get_procurement_supplier_execution_order(self, item_key: str) -> dict[str, object]:
         return {
             "found": True,
-            "item": _erp_item(item_key=item_key, supplier_id=920207, actions=["create_delivery"]),
+            "item": _erp_item(
+                item_key=item_key,
+                supplier_id=920207,
+                actions=["create_delivery"],
+                stage="followup",
+                stage_label="跟单发货",
+                status="1",
+                status_label="已接单",
+            ),
             "orderDetails": [{"materialName": "氮气弹簧", "quantity": 2}],
         }
 
@@ -124,6 +139,13 @@ class _FakeExecutionClient:
         idempotency_key: str | None = None,
     ) -> dict[str, object]:
         self.award_calls.append((path, payload, idempotency_key))
+        if self.fail_award_with_price_approval:
+            raise ProcurementApiError(
+                "POST",
+                path,
+                400,
+                "当前最终价格与有效历史价不一致，需先完成价格审批后再生成待接单采购订单",
+            )
         return {
             "actionName": "award_supplier_acceptance",
             "idempotencyKey": idempotency_key,
@@ -131,6 +153,35 @@ class _FakeExecutionClient:
             "orderId": 390,
             "updated": ["dispatch.accept_pending"],
         }
+
+    def preview_decision_route(
+        self,
+        group_id: int,
+        supplier_ids: list[int] | None = None,
+    ) -> dict[str, object]:
+        self.route_preview_calls.append((group_id, supplier_ids))
+        if self.direct_award_preview:
+            return {
+                "routeStatus": "direct_award",
+                "priceStatus": "priced",
+                "decisionPayload": {
+                    "groupId": group_id,
+                    "supplierId": supplier_ids[0] if supplier_ids else 920207,
+                    "deliveryDate": "2026-07-15",
+                    "pricingMode": "hardware_price",
+                    "suggestedPrice": 8,
+                    "finalConfirmedPrice": 8,
+                },
+            }
+        return {
+            "routeStatus": "inquiry_required",
+            "priceStatus": "unpriced",
+            "routeReason": "quote price requires manager approval",
+        }
+
+    def submit_hardware_quote_approval(self, group_id: int, payload: dict[str, object]) -> dict[str, object]:
+        self.hardware_quote_approvals.append((group_id, payload))
+        return {"groupId": group_id, "approvalCount": 1, "approvalIds": [7001]}
 
 
 def test_procurement_query_context_client_uses_erp_realtime_endpoints() -> None:
@@ -159,6 +210,20 @@ def test_procurement_query_context_client_uses_erp_realtime_endpoints() -> None:
     ]
 
 
+def test_procurement_client_wraps_http_transport_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    def raise_timeout(*_args: object, **_kwargs: object) -> None:
+        raise httpx.ReadTimeout("timed out")
+
+    monkeypatch.setattr(httpx.Client, "request", raise_timeout)
+    client = ProcurementApiClient("http://erp.test", token="token", timeout=0.01)
+
+    with pytest.raises(ProcurementApiError) as exc_info:
+        client.list_procurement_execution_items(pageNum=1, pageSize=20)
+
+    assert exc_info.value.status_code == 504
+    assert "timed out" in exc_info.value.message
+
+
 def test_agent_purchase_orders_are_mapped_from_erp_execution_items(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -180,6 +245,129 @@ def test_agent_purchase_orders_are_mapped_from_erp_execution_items(
     assert order["payload"]["progress"]["deliveryQuantity"] == 3
     assert order["assignments"][0]["id"] == "order:390"
     assert fake_client.last_purchase_params["stage"] == "order"
+
+
+def test_agent_purchase_order_waiting_acceptance_does_not_map_to_followup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_client = _FakeExecutionClient()
+    monkeypatch.setattr(
+        fake_client,
+        "list_procurement_execution_items",
+        lambda **params: {
+            "items": [
+                _erp_item(
+                    actions=[],
+                    stage="order",
+                    stage_label="已下单",
+                    status="1",
+                    status_label="待供应商接单",
+                )
+            ]
+        },
+    )
+    monkeypatch.setattr(api_context, "erp_procurement_execution_client", lambda token: fake_client)
+
+    orders = api_context.list_erp_procurement_execution_orders("token", stage="order", pageSize=20)
+
+    assert len(orders) == 1
+    order = orders[0]
+    assert order["businessStage"] == "order"
+    assert order["status"] == "pending_acceptance"
+    assert order["assignments"][0]["status"] == "pending_acceptance"
+
+
+def test_agent_purchase_order_partial_inbound_stays_followup_not_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_client = _FakeExecutionClient()
+    monkeypatch.setattr(
+        fake_client,
+        "list_procurement_execution_items",
+        lambda **params: {
+            "items": [
+                _erp_item(
+                    actions=["create_delivery"],
+                    stage="followup",
+                    stage_label="跟单中",
+                    status="2",
+                    status_label="部分入库",
+                )
+            ]
+        },
+    )
+    monkeypatch.setattr(api_context, "erp_procurement_execution_client", lambda token: fake_client)
+
+    orders = api_context.list_erp_procurement_execution_orders("token", stage="followup", pageSize=20)
+
+    order = orders[0]
+    assert order["businessStage"] == "followup"
+    assert order["status"] == "accepted"
+    assert order["assignments"][0]["status"] == "accepted"
+
+
+def test_agent_purchase_order_rejected_label_overrides_numeric_order_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_client = _FakeExecutionClient()
+    monkeypatch.setattr(
+        fake_client,
+        "list_procurement_execution_items",
+        lambda **params: {
+            "items": [
+                _erp_item(
+                    actions=[],
+                    stage="order",
+                    stage_label="已下单",
+                    status="1",
+                    status_label="已拒单",
+                )
+            ]
+        },
+    )
+    monkeypatch.setattr(api_context, "erp_procurement_execution_client", lambda token: fake_client)
+
+    orders = api_context.list_erp_procurement_execution_orders("token", stage="order", pageSize=20)
+
+    order = orders[0]
+    assert order["businessStage"] == "order"
+    assert order["status"] == "supplier_rejected_pending_backend_decision"
+    assert order["assignments"][0]["status"] == "rejected"
+
+
+def test_agent_purchase_order_keeps_authoritative_supplier_assignment_after_acceptance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_client = _FakeExecutionClient()
+    accepted_item = _erp_item(
+        actions=["create_delivery"],
+        stage="followup",
+        stage_label="跟单中",
+        status="1",
+        status_label="已接单",
+    )
+    accepted_item["dispatches"] = [
+        {
+            "id": 9001,
+            "supplierId": 920207,
+            "supplierName": "青岛科达模具材料配件有限公司",
+            "stage": "accept",
+            "status": "closed",
+        }
+    ]
+    monkeypatch.setattr(
+        fake_client,
+        "list_procurement_execution_items",
+        lambda **params: {"items": [accepted_item]},
+    )
+    monkeypatch.setattr(api_context, "erp_procurement_execution_client", lambda token: fake_client)
+
+    orders = api_context.list_erp_procurement_execution_orders("token", stage="followup", pageSize=20)
+
+    order = orders[0]
+    assert order["status"] == "accepted"
+    assert any(assignment["id"] == "order:390" and assignment["status"] == "accepted" for assignment in order["assignments"])
+    assert [assignment["id"] for assignment in order["assignments"]] == ["order:390"]
 
 
 def test_agent_split_execution_item_stays_pending_split(
@@ -319,6 +507,150 @@ async def test_agent_split_request_replaces_temporary_group_key_with_erp_group_k
     } == {"hardware_standard"}
 
 
+@pytest.mark.anyio
+async def test_agent_split_request_matches_receive_sites_by_detail_ids(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_client = _FakeExecutionClient()
+    monkeypatch.setattr(
+        fake_client,
+        "get_split_detail",
+        lambda request_id: {
+            "requestId": request_id,
+            "requestNo": "PR20260629192153",
+            "pendingDetails": [
+                {"requestDetailId": 1101, "materialName": "A"},
+                {"requestDetailId": 1102, "materialName": "B"},
+            ],
+            "groups": [
+                {"groupKey": "erp-a", "detailIds": [1101]},
+                {"groupKey": "erp-b", "detailIds": [1102]},
+            ],
+        },
+    )
+    monkeypatch.setattr(api_context, "erp_procurement_execution_client", lambda token: fake_client)
+
+    await procurement_orders.publish_split_request_inquiry(
+        "597",
+        procurement_orders.PublishInquiryBody(
+            groups=[
+                {
+                    "groupKey": "group-2",
+                    "receiveSiteId": 2,
+                    "receiveSiteName": "姹熻嫃",
+                    "receiveSiteType": "factory",
+                    "details": [{"requestDetailId": 1102}],
+                },
+                {
+                    "groupKey": "group-1",
+                    "receiveSiteId": 1,
+                    "receiveSiteName": "闈掑矝",
+                    "receiveSiteType": "factory",
+                    "details": [{"requestDetailId": 1101}],
+                },
+            ]
+        ),
+        current_user=None,
+        erp_user=SimpleNamespace(token="erp-token", is_buyer_like=True),
+    )
+
+    assignments = fake_client.confirm_payloads[0]["assignments"]
+    assert {
+        (assignment["requestDetailId"], assignment["targetGroupKey"], assignment["receiveSiteId"])
+        for assignment in assignments
+    } == {(1101, "erp-a", 1), (1102, "erp-b", 2)}
+
+
+@pytest.mark.anyio
+async def test_agent_split_request_does_not_fail_when_post_confirm_refresh_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_client = _FakeExecutionClient()
+
+    def fail_refresh(**_params: object) -> dict[str, object]:
+        raise RuntimeError("execution list mapping failed")
+
+    monkeypatch.setattr(fake_client, "list_procurement_execution_items", fail_refresh)
+    monkeypatch.setattr(api_context, "erp_procurement_execution_client", lambda token: fake_client)
+
+    result = await procurement_orders.publish_split_request_inquiry(
+        "597",
+        procurement_orders.PublishInquiryBody(
+            groups=[
+                {
+                    "groupKey": "hardware_standard",
+                    "receiveSiteId": 1,
+                    "receiveSiteName": "闈掑矝",
+                    "receiveSiteType": "factory",
+                    "receiveAddressSnapshot": "闈掑矝宸ュ巶",
+                    "details": [{"requestDetailId": 1101}, {"requestDetailId": 1102}],
+                }
+            ]
+        ),
+        current_user=None,
+        erp_user=SimpleNamespace(token="erp-token", is_buyer_like=True),
+    )
+
+    assert fake_client.confirm_payloads[0]["requestId"] == 597
+    assert result["erpSplit"]["requestNo"] == "PR20260629171514"
+    assert result["orders"] == []
+    assert result["refreshError"] == "execution list mapping failed"
+
+
+@pytest.mark.anyio
+async def test_agent_split_publish_filters_refresh_orders_to_current_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_client = _FakeExecutionClient()
+
+    def mixed_refresh(**params: object) -> dict[str, object]:
+        fake_client.last_purchase_params = params
+        current = _erp_group_item()
+        current.update(
+            {
+                "itemKey": "group:848",
+                "requestId": 597,
+                "requestNo": "PR20260629171514",
+                "groupId": 848,
+                "groupNo": "PG20260629009",
+            }
+        )
+        unrelated = _erp_item()
+        unrelated.update(
+            {
+                "itemKey": "order:390",
+                "requestId": 18,
+                "requestNo": "PR20260629001",
+                "orderNo": "PO20260629001",
+            }
+        )
+        return {"items": [current, unrelated]}
+
+    monkeypatch.setattr(fake_client, "list_procurement_execution_items", mixed_refresh)
+    monkeypatch.setattr(api_context, "erp_procurement_execution_client", lambda token: fake_client)
+
+    result = await procurement_orders.publish_split_request_inquiry(
+        "597",
+        procurement_orders.PublishInquiryBody(
+            groups=[
+                {
+                    "groupKey": "hardware_standard",
+                    "receiveSiteId": 1,
+                    "receiveSiteName": "青岛",
+                    "receiveSiteType": "factory",
+                    "details": [{"requestDetailId": 1101}, {"requestDetailId": 1102}],
+                }
+            ]
+        ),
+        current_user=None,
+        erp_user=SimpleNamespace(token="erp-token", is_buyer_like=True),
+    )
+
+    assert fake_client.last_purchase_params["keyword"] == "PR20260629171514"
+    assert [order["requestNo"] for order in result["orders"]] == ["PR20260629171514"]
+    assert [order["orderNo"] for order in result["orders"]] == ["PG20260629009"]
+
+
 def test_agent_supplier_orders_and_detail_are_mapped_from_erp_execution_items(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -331,8 +663,12 @@ def test_agent_supplier_orders_and_detail_are_mapped_from_erp_execution_items(
     assert orders[0]["id"] == "order:390"
     assert orders[0]["status"] == "pending_acceptance"
     assert orders[0]["payload"]["actions"] == ["accept_order", "reject_order"]
+    assert orders[0]["payload"]["requiredDeliveryDate"] == "2026-07-13T00:00:00"
+    assert orders[0]["payload"]["expectedDate"] == "2026-07-13T00:00:00"
+    assert orders[0]["payload"]["deliveryDate"] == "2026-07-13T00:00:00"
     assert detail is not None
     assert detail["status"] == "accepted"
+    assert detail["payload"]["requiredDeliveryDate"] == "2026-07-13T00:00:00"
     assert detail["payload"]["details"] == [{"materialName": "氮气弹簧", "quantity": 2}]
 
 def test_agent_supplier_orders_dedupe_quote_dispatch_after_order_creation(
@@ -440,6 +776,105 @@ async def test_submit_quotes_route_calls_erp_award_action_and_returns_realtime_s
     assert result["id"] == "order:390"
     assert result["payload"]["erpAward"]["orderId"] == 390
     assert result["payload"]["erpExecutionDetail"]["item"]["itemKey"] == "order:390"
+
+
+@pytest.mark.anyio
+async def test_submit_quotes_price_approval_required_returns_draft_without_auto_submit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_client = _FakeExecutionClient()
+    monkeypatch.setattr(api_context, "erp_procurement_execution_client", lambda token: fake_client)
+
+    result = await procurement_orders.submit_purchase_order_quotes(
+        "group:28",
+        procurement_orders.SubmitQuotesBody(
+            supplierId=920207,
+            deliveryDate="2026-07-15",
+            finalConfirmedPrice=8,
+            pricingMode="supplier_quote",
+            linePrices=[{"requestDetailId": 1101, "quotedPrice": 8, "quantity": 1}],
+            createOrder=True,
+        ),
+        current_user=None,
+        erp_user=SimpleNamespace(token="erp-token", is_buyer_like=True),
+    )
+
+    assert fake_client.route_preview_calls == [(28, [920207])]
+    assert fake_client.award_calls == []
+    assert fake_client.hardware_quote_approvals == []
+    assert result["businessStage"] == "price_approval"
+    assert result["status"] == "price_approval_required"
+    assert result["payload"]["priceApprovalRequired"] is True
+    approval = result["payload"]["priceApproval"]
+    assert approval["groupId"] == 28
+    assert approval["supplierId"] == 920207
+    assert approval["lines"][0]["requestDetailId"] == 1101
+    assert approval["lines"][0]["quotedUnitPrice"] == 8.0
+
+
+@pytest.mark.anyio
+async def test_submit_quotes_supplier_quote_with_existing_erp_price_uses_route_preview_award(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_client = _FakeExecutionClient()
+    fake_client.direct_award_preview = True
+    monkeypatch.setattr(api_context, "erp_procurement_execution_client", lambda token: fake_client)
+
+    result = await procurement_orders.submit_purchase_order_quotes(
+        "group:28",
+        procurement_orders.SubmitQuotesBody(
+            supplierId=920207,
+            deliveryDate="2026-07-15",
+            finalConfirmedPrice=8,
+            pricingMode="supplier_quote",
+            linePrices=[{"requestDetailId": 1101, "quotedPrice": 8, "quantity": 1}],
+            createOrder=True,
+        ),
+        current_user=None,
+        erp_user=SimpleNamespace(token="erp-token", is_buyer_like=True),
+    )
+
+    assert fake_client.route_preview_calls == [(28, [920207])]
+    assert len(fake_client.award_calls) == 1
+    _, payload, _ = fake_client.award_calls[0]
+    assert payload["pricingMode"] == "hardware_price"
+    assert payload["finalConfirmedPrice"] == 8
+    assert result["id"] == "order:390"
+
+
+@pytest.mark.anyio
+async def test_submit_price_approval_route_calls_erp_hardware_quote_endpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_client = _FakeExecutionClient()
+    monkeypatch.setattr(api_context, "erp_procurement_execution_client", lambda token: fake_client)
+
+    result = await procurement_orders.submit_purchase_order_price_approval(
+        "group:28",
+        procurement_orders.SubmitPriceApprovalBody(
+            supplierId=920207,
+            remark="报价审批",
+            lines=[{"requestDetailId": 1101, "unitPrice": 8}],
+        ),
+        current_user=None,
+        erp_user=SimpleNamespace(token="erp-token", is_buyer_like=True),
+    )
+
+    assert fake_client.hardware_quote_approvals == [
+        (
+            28,
+            {
+                "supplierId": 920207,
+                "remark": "报价审批",
+                "lines": [{"requestDetailId": 1101, "unitPrice": 8.0}],
+            },
+        )
+    ]
+    assert result["businessStage"] == "price_approval"
+    assert result["status"] == "price_approval_pending"
+    assert result["priceStatus"] == "待总经理审批"
+    assert result["payload"]["priceApprovalPending"] is True
+    assert result["payload"]["erpPriceApproval"]["approvalIds"] == [7001]
 
 
 @pytest.mark.anyio
@@ -569,13 +1004,17 @@ def _erp_item(
     item_key: str = "order:390",
     supplier_id: int | None = 920207,
     actions: list[str] | None = None,
+    stage: str = "order",
+    stage_label: str = "接单确认",
+    status: str = "pending_supplier",
+    status_label: str = "待接单",
 ) -> dict[str, object]:
     return {
         "itemKey": item_key,
-        "stage": "order",
-        "stageLabel": "接单确认",
-        "status": "pending_supplier",
-        "statusLabel": "待接单",
+        "stage": stage,
+        "stageLabel": stage_label,
+        "status": status,
+        "statusLabel": status_label,
         "requestId": 18,
         "requestNo": "PR20260629001",
         "groupId": 28,
@@ -594,8 +1033,11 @@ def _erp_item(
             "inboundQuantity": 0,
         },
         "deadlineAt": "2026-06-30T12:00:00",
+        "requiredDeliveryDate": "2026-07-13T00:00:00",
+        "expectedDate": "2026-07-13T00:00:00",
+        "deliveryDate": "2026-07-13T00:00:00",
         "updatedAt": "2026-06-29T15:00:00",
-        "actions": actions or ["create_delivery"],
+        "actions": actions if actions is not None else ["create_delivery"],
         "details": [{"materialName": "氮气弹簧", "quantity": 12}],
     }
 

@@ -26,6 +26,28 @@ export function quoteNotificationFromAssignment(
 
   const orderRecord = getRecord(assignment.order) ?? {};
   const orderPayload = getRecord(orderRecord.payload) ?? {};
+  const erpExecutionItem = getRecord(payload.erpExecutionItem ?? orderPayload.erpExecutionItem);
+  const executionStage = String(
+    payload.businessStage ??
+      payload.stage ??
+      erpExecutionItem?.stage ??
+      orderRecord.businessStage ??
+      orderPayload.businessStage ??
+      "",
+  ).trim().toLowerCase();
+  const executionStatus = String(
+    payload.status ??
+      erpExecutionItem?.status ??
+      orderRecord.status ??
+      orderPayload.status ??
+      "",
+  ).trim().toLowerCase();
+  if (
+    ["price_approval", "award", "order", "purchase", "followup"].includes(executionStage) ||
+    ["price_approval_pending", "pending_pricing_confirm"].includes(executionStatus)
+  ) {
+    return null;
+  }
   const details = getRecordArray(payload.details ?? payload.groupDetails ?? orderPayload.details);
   const candidateSuppliers = getRecordArray(payload.candidateSuppliers ?? payload.suppliers);
   const purchaseOrderId = plainText(

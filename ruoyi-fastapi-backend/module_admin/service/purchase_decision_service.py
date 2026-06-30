@@ -22,7 +22,6 @@ from module_admin.dao.receive_site_dao import ReceiveSiteDao
 from module_admin.dao.supplier_split_category_config_dao import SupplierSplitCategoryConfigDao
 from module_admin.dao.supplier_receive_site_priority_dao import SupplierReceiveSitePriorityDao
 from module_ai.service.agent_notification_service import AgentNotificationService
-from module_ai.service.procurement_ai_adapter import ProcurementAiAdapter
 from module_admin.entity.vo.purchase_decision_vo import (
     PurchaseDecisionConfirmModel,
     PurchaseDecisionConfirmResultModel,
@@ -549,26 +548,11 @@ class PurchaseDecisionService:
 
         await db.commit()
 
-        agent_result: dict[str, object] = {}
-        try:
-            agent_result = await ProcurementAiAdapter.push_decision_group_task(
-                detail=detail,
-                order_type='quote',
-                request_key=request_key,
-                external_order_id=detail.group_id,
-                order_no=group_no,
-                price_status='unpriced',
-                extra_payload={
-                    'source': 'erp_decision_group_inquiry',
-                    'quoteOnly': True,
-                    'quoteStatus': 'inquired',
-                    'quoteStatusLabel': '已询价',
-                    'publishedByUserId': operator_id,
-                },
-                supplier_payloads=supplier_dispatch_payloads,
-            )
-        except Exception as exc:
-            logger.warning(f'Push group inquiry to procurement AI failed, group_id={group_id}: {exc}')
+        agent_result: dict[str, object] = {
+            'skipped': True,
+            'reason': 'agent_order_projection_deleted',
+            'message': 'ERP实时执行接口已作为采购事实源，不再推送Agent订单投影',
+        }
 
         return {
             'groupId': int(detail.group_id),

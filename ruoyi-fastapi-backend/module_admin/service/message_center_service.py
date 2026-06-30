@@ -27,7 +27,14 @@ from module_admin.service.notification_recipient_service import NotificationReci
 
 
 class MessageCenterService:
-    TODO_SOURCE_SET = {'todo', 'purchase_request', 'purchase_order', 'material_inbound', 'bom_pending_purchase'}
+    TODO_SOURCE_SET = {
+        'todo',
+        'purchase_request',
+        'purchase_order',
+        'material_inbound',
+        'bom_pending_purchase',
+        'purchase_price_approval',
+    }
     META_PREFIX = '[MSG_META]'
     META_KEY_ALIAS = {
         'scene': 'sc',
@@ -685,6 +692,8 @@ class MessageCenterService:
         business_type = getattr(todo, 'business_type', None)
         if business_type == 'purchase_request':
             return 'purchase_request'
+        if business_type == 'purchase_price_approval':
+            return 'purchase_price_approval'
         return 'todo'
 
     @classmethod
@@ -692,6 +701,8 @@ class MessageCenterService:
         business_type = getattr(todo, 'business_type', None)
         if business_type == 'purchase_request':
             return 'approve_purchase_request'
+        if business_type == 'purchase_price_approval':
+            return 'approve_purchase_price'
         return None
 
     @classmethod
@@ -701,6 +712,11 @@ class MessageCenterService:
         business_id = getattr(todo, 'business_id', None)
         if business_type == 'purchase_request':
             return '/purchase/request', {'from': 'approvalManage'}, '进入采购申请'
+        if business_type == 'purchase_price_approval':
+            query = {'from': 'approvalManage', 'businessType': 'purchase_price_approval', 'autoOpen': '1'}
+            if getattr(todo, 'id', None) is not None:
+                query['todoId'] = str(todo.id)
+            return '/workflow/myTodo', query, '处理价格审批'
         if business_type == 'delivery_change':
             return '/system/deliveryChange', {'from': 'approvalManage'}, '进入交期变更'
         if business_type == 'design_change':

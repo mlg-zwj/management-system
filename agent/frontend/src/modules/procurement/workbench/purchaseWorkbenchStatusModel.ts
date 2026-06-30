@@ -106,6 +106,24 @@ export function purchaseStatusFromRaw(
     "awaiting_supplier_acceptance",
     "pending_acceptance",
   ]);
+  const priceApprovalStatuses = [
+    "price_approval",
+    "price_approval_pending",
+    "pending_price_approval",
+    "pending_pricing_confirm",
+  ];
+  const isPendingPriceApprovalText = (value: string) =>
+    Boolean(value && value.includes("审批") && (value.includes("待") || value.includes("总经理")));
+
+  if (
+    stage === "price_approval" ||
+    priceApprovalStatuses.includes(normalized) ||
+    priceApprovalStatuses.includes(priceStatus) ||
+    isPendingPriceApprovalText(normalized) ||
+    isPendingPriceApprovalText(priceStatus)
+  ) {
+    return { label: "待审批", tone: "success" };
+  }
 
   if (
     acceptedStatuses.includes(normalized) ||

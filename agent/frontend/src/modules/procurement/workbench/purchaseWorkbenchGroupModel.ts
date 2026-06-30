@@ -216,8 +216,13 @@ function withMergedPurchaseWorkbenchGroupProgress(
   details: PurchaseWorkbenchDetail[],
 ) {
   const totalQuantity = purchaseWorkbenchDetailsTotalQuantity(details);
-  const totalCount = totalQuantity > 0 ? totalQuantity : Math.max(group.totalCount, details.length);
-  const completedCount = Math.min(totalCount, purchaseWorkbenchDetailsDeliveredTotal(details));
+  const shouldUseDetailLineCount = ["pending", "active", "success"].includes(group.statusTone);
+  const totalCount = shouldUseDetailLineCount
+    ? details.length || group.totalCount
+    : totalQuantity > 0
+      ? totalQuantity
+      : Math.max(group.totalCount, details.length);
+  const completedCount = shouldUseDetailLineCount ? 0 : Math.min(totalCount, purchaseWorkbenchDetailsDeliveredTotal(details));
   const progressPercent = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
   const nextGroup = {
     ...group,

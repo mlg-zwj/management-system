@@ -118,6 +118,10 @@ export function SupplierOrderSessionPanel({
     if (!raw) {
       return "";
     }
+    const datePart = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (datePart) {
+      return `${datePart[1]}-${datePart[2].padStart(2, "0")}-${datePart[3].padStart(2, "0")}`;
+    }
     const parsed = new Date(raw);
     if (!Number.isNaN(parsed.getTime())) {
       return parsed.toISOString().slice(0, 10);

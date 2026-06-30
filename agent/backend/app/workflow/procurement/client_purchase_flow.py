@@ -59,8 +59,23 @@ class ProcurementPurchaseFlowClientMixin:
     def confirm_decision(self, group_id: int, payload: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", f"/purchase/decision/{group_id}/confirm", json=payload)
 
+    def submit_hardware_quote_approval(self, group_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", f"/purchase/decision/{group_id}/hardware-quote", json=payload)
+
     def create_order(self, group_id: int) -> dict[str, Any]:
         return self._request("POST", f"/purchase/decision/{group_id}/create-order")
+
+    def list_price_approvals(self, **params: Any) -> dict[str, Any]:
+        return self._request("GET", "/purchase/price-approval/list", params=_clean(params))
+
+    def get_price_approval(self, approval_id: int) -> dict[str, Any]:
+        return self._request("GET", f"/purchase/price-approval/{approval_id}")
+
+    def approve_price_approval(self, approval_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", f"/purchase/price-approval/{approval_id}/approve", json=payload)
+
+    def reject_price_approval(self, approval_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", f"/purchase/price-approval/{approval_id}/reject", json=payload)
 
     def get_order(self, order_id: int) -> dict[str, Any]:
         return self._request("GET", f"/purchase/order/{order_id}")

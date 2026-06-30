@@ -168,11 +168,12 @@ async function getList() {
 
 async function openQuote(row) {
   currentTask.value = row;
+  const defaultDeliveryDate = row.reply?.deliveryDate || row.requiredDeliveryDate || row.expectedDate || row.deliveryDate;
   quoteForm.value = {
     ...createQuoteForm(),
     unitPrice: row.reply?.unitPrice,
     totalPrice: row.reply?.totalPrice,
-    deliveryDate: row.reply?.deliveryDate ? parseTime(row.reply.deliveryDate, "{y}-{m}-{d}") : "",
+    deliveryDate: defaultDeliveryDate ? parseTime(defaultDeliveryDate, "{y}-{m}-{d}") : "",
     remark: row.reply?.remark || "",
   };
   quoteOpen.value = true;

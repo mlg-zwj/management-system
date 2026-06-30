@@ -100,6 +100,7 @@ def approval_erp_payload(
         "requestId": request_id,
         "taskId": task_id,
         "sourceMode": source_mode,
+        "approvalIds": payload.get("approvalIds") or payload.get("approval_ids"),
         "expectedDate": payload.get("expectedDate") or payload.get("expected_date"),
         "comment": comment,
         "idempotencyKey": idempotency_key,

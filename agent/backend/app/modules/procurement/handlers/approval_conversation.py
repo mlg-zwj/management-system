@@ -20,6 +20,7 @@ from backend.app.services.session_state import SessionSnapshot
 
 DESIGN_MANAGER_APPROVAL_PROFILE = "design_manager_approval"
 PURCHASE_MANAGER_APPROVAL_PROFILE = "purchase_manager_approval"
+GENERAL_MANAGER_PRICE_APPROVAL_PROFILE = "general_manager_price_approval"
 logger = logging.getLogger(__name__)
 
 

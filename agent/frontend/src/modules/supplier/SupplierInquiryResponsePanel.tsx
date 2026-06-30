@@ -125,6 +125,10 @@ function dateInputValue(value: unknown) {
   if (typeof value !== "string" || !value.trim()) {
     return "";
   }
+  const datePart = value.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (datePart) {
+    return `${datePart[1]}-${datePart[2].padStart(2, "0")}-${datePart[3].padStart(2, "0")}`;
+  }
   const parsed = new Date(value);
   if (!Number.isNaN(parsed.getTime())) {
     return parsed.toISOString().slice(0, 10);

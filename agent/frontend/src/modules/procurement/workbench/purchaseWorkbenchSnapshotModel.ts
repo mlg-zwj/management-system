@@ -53,7 +53,7 @@ export function buildPurchaseWorkbenchSnapshot(input: {
   }
 
   const addGroup = (group: PurchaseWorkbenchGroup) => {
-    const key = `${group.projectLabel}:${group.orderLabel}:${group.label}`;
+    const key = purchaseWorkbenchGroupMergeKey(group);
     if (hiddenInboundKeys.has(key)) {
       return;
     }
@@ -103,6 +103,22 @@ export function buildPurchaseWorkbenchSnapshot(input: {
       .filter((designOrder) => designOrder.orders.some((order) => order.groups.length > 0)).length,
     groupCount: groupsByKey.size,
   };
+}
+
+function purchaseWorkbenchGroupMergeKey(group: PurchaseWorkbenchGroup) {
+  if (group.statusTone === "pending" && group.buyerTask?.id) {
+    const requestKey =
+      group.buyerTask.requestKey ||
+      group.buyerTask.requestNo ||
+      group.buyerTask.externalRequestId ||
+      group.requestKey ||
+      group.requestNo ||
+      group.sourceOrderId ||
+      group.orderLabel;
+    const splitGroupKey = group.buyerTaskGroupKey || group.erpGroupId || group.groupNo || group.id;
+    return ["pending-split", group.projectLabel, requestKey, splitGroupKey, group.label].join(":");
+  }
+  return `${group.projectLabel}:${group.orderLabel}:${group.label}`;
 }
 
 function purchaseOrderShouldHideBuyerTask(order: ProcurementPurchaseOrder) {

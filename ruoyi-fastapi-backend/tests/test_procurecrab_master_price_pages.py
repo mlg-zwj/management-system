@@ -299,6 +299,8 @@ class ProcureCrabPriceAnalysisServiceTestCase(unittest.TestCase):
                     'taxIncluded': 1,
                     'effectiveStatus': 'active',
                     'approvalStatus': 'approved',
+                    'sourceType': 'procurecrab_wj_prices',
+                    'sourceRef': 'wj-1',
                 },
                 {
                     'id': 2,
@@ -325,6 +327,8 @@ class ProcureCrabPriceAnalysisServiceTestCase(unittest.TestCase):
                     'taxIncluded': 1,
                     'effectiveStatus': 'active',
                     'approvalStatus': 'approved',
+                    'sourceType': 'split_group_quote',
+                    'sourceRef': 'split_group:41:detail:7101',
                 },
             ]
         )
@@ -336,6 +340,11 @@ class ProcureCrabPriceAnalysisServiceTestCase(unittest.TestCase):
         self.assertEqual(rows_by_id[2].exception_count, 1)
         self.assertEqual(rows_by_id[3].exception_level, 'normal')
         self.assertEqual(rows_by_id[3].exception_count, 0)
+        self.assertEqual(rows_by_id[1].source_type, 'procurecrab_wj_prices')
+        self.assertEqual(rows_by_id[1].source_type_label, '基础库价')
+        self.assertEqual(rows_by_id[3].source_type, 'split_group_quote')
+        self.assertEqual(rows_by_id[3].source_ref, 'split_group:41:detail:7101')
+        self.assertTrue(rows_by_id[3].source_type_label)
 
     def test_price_compare_rows_rank_suppliers_and_pick_lowest_price(self):
         rows = ProcurePriceAnalysisService.build_price_compare_rows(

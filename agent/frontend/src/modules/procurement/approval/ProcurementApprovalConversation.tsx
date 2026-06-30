@@ -28,7 +28,7 @@ import {
 } from "@/lib/api";
 import { agentProxyPath, authHeaders } from "@/lib/apiTransport";
 
-export type ApprovalProfile = "design_manager" | "purchase_manager";
+export type ApprovalProfile = "design_manager" | "purchase_manager" | "general_manager_price";
 
 export type ApprovalTodoRow = {
   requestId: string;
@@ -37,6 +37,7 @@ export type ApprovalTodoRow = {
   instanceId?: string;
   taskId?: string;
   sourceMode?: string;
+  approvalIds?: string[];
 };
 
 export type ApprovalInbox = {
@@ -130,11 +131,15 @@ function plainText(value: unknown, fallback = "-") {
 }
 
 export function approvalStateKey(profile: ApprovalProfile) {
-  return profile === "purchase_manager" ? "purchase_manager_approval" : "design_order_transfer";
+  if (profile === "purchase_manager") return "purchase_manager_approval";
+  if (profile === "general_manager_price") return "general_manager_price_approval";
+  return "design_order_transfer";
 }
 
 export function approvalProfileLabel(profile: ApprovalProfile) {
-  return profile === "purchase_manager" ? "采购主管审批" : "设计主管审批";
+  if (profile === "purchase_manager") return "采购主管审批";
+  if (profile === "general_manager_price") return "价格审批";
+  return "设计主管审批";
 }
 
 function isDesignApprovalTodoRow(row: Record<string, unknown>) {
@@ -172,9 +177,20 @@ function approvalTodoRows(value: unknown, profile: ApprovalProfile): ApprovalTod
           typeof row.sourceMode === "string" && row.sourceMode.trim()
             ? row.sourceMode
             : undefined,
+        approvalIds: getApprovalIds(row.approvalIds ?? row.approval_ids),
       },
     ];
   });
+}
+
+function getApprovalIds(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const ids = value
+    .map((item) => String(item ?? "").trim())
+    .filter(Boolean);
+  return ids.length > 0 ? ids : undefined;
 }
 
 export function currentApprovalInbox(
@@ -202,6 +218,7 @@ export function approvalOpenPayload(row: ApprovalTodoRow) {
     instanceId: row.instanceId,
     taskId: row.taskId,
     sourceMode: row.sourceMode,
+    approvalIds: row.approvalIds,
   };
 }
 
@@ -211,6 +228,7 @@ function approvalRefreshPayload(row: ApprovalTodoRow) {
     requestNo: row.requestNo,
     instanceId: row.instanceId,
     sourceMode: row.sourceMode,
+    approvalIds: row.approvalIds,
   };
 }
 
@@ -293,6 +311,10 @@ export function useApprovalDrawerController({
   function submitAction(submission: InteractionSubmission) {
     submitInteraction(submission);
     window.setTimeout(() => {
+      if (profile === "general_manager_price") {
+        refreshInbox();
+        return;
+      }
       if (selectedRow) {
         const refreshRow = { ...selectedRow, taskId: undefined };
         setSelectedRow(refreshRow);
@@ -332,7 +354,8 @@ export function useApprovalDrawerController({
 function isApprovalDetailWidget(widget: MessageWidget) {
   return (
     widget.type === "procurement.design_manager_approval.detail" ||
-    widget.type === "procurement.purchase_manager_approval.detail"
+    widget.type === "procurement.purchase_manager_approval.detail" ||
+    widget.type === "procurement.general_manager_price_approval.detail"
   );
 }
 
@@ -399,6 +422,9 @@ function approvalMessageProfile(message: ApprovalMessageLike) {
   if (sources.includes("purchase_manager_approval") || sources.includes("采购主管")) {
     return "purchase_manager";
   }
+  if (sources.includes("general_manager_price_approval") || sources.includes("价格审批")) {
+    return "general_manager_price";
+  }
   if (sources.includes("design_manager_approval") || sources.includes("设计主管")) {
     return "design_manager";
   }
@@ -411,7 +437,9 @@ function isApprovalListMessage(message: ApprovalMessageLike) {
     message.role === "assistant" &&
     (message.interaction?.actionType === "procurement.approval.detail.open" ||
       /^已读取到\s+\d+\s+条(设计主管|采购主管)审批待办/.test(content) ||
-      /^当前没有待处理的(设计主管|采购主管)审批待办。?$/.test(content))
+      /^已读取到\s+\d+\s+条价格审批待办/.test(content) ||
+      /^当前没有待处理的(设计主管|采购主管)审批待办。?$/.test(content) ||
+      /^当前没有待处理的价格审批待办。?$/.test(content))
   );
 }
 
@@ -420,7 +448,8 @@ function isApprovalDetailMessage(message: ApprovalMessageLike) {
   return (
     message.role === "assistant" &&
     (Boolean(message.widgets?.some(isApprovalDetailWidget)) ||
-      /^已(读取|打开)(设计主管|采购主管)审批详情/.test(content))
+      /^已(读取|打开)(设计主管|采购主管)审批详情/.test(content) ||
+      /^已(读取|打开)价格审批详情/.test(content))
   );
 }
 

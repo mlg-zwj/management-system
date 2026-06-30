@@ -165,6 +165,7 @@ class PurchaseDecisionRoutePreviewService:
             recommended = sorted(
                 priced_suppliers,
                 key=lambda item: (
+                    float(item.price or 0),
                     candidate_order_map.get(int(item.supplier_id), 999999),
                     str(item.supplier_name or ''),
                 ),
@@ -177,14 +178,14 @@ class PurchaseDecisionRoutePreviewService:
                 'pricingMode': resolved_pricing_mode,
                 'suggestedPrice': float(recommended.price or 0),
                 'finalConfirmedPrice': float(recommended.price or 0),
-                'pricingRemark': 'ERP 路由预览：拆单组已有完整价格，可进入供应商接单确认',
+                'pricingRemark': 'ERP 路由预览：拆单组已有完整价格，按有价候选最低价自动进入供应商接单确认',
             }
             return PurchaseDecisionRoutePreviewModel(
                 group_id=int(group_id),
                 group_no=group_no,
                 route_status='direct_award',
                 price_status='priced',
-                route_reason='候选供应商已有完整价格，可直接确认采购决策并生成采购订单',
+                route_reason='候选供应商已有完整价格，按有价候选最低价直接确认采购决策并生成采购订单',
                 delivery_date=resolved_delivery_date,
                 pricing_mode=resolved_pricing_mode,
                 recommended_supplier_id=int(recommended.supplier_id),

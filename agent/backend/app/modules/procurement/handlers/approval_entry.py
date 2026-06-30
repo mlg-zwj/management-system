@@ -14,8 +14,11 @@ from backend.app.workflow.procurement.client import ProcurementApiClient
 
 DESIGN_MANAGER_APPROVAL_PROFILE = approval_conversation.DESIGN_MANAGER_APPROVAL_PROFILE
 PURCHASE_MANAGER_APPROVAL_PROFILE = approval_conversation.PURCHASE_MANAGER_APPROVAL_PROFILE
+GENERAL_MANAGER_PRICE_APPROVAL_PROFILE = approval_conversation.GENERAL_MANAGER_PRICE_APPROVAL_PROFILE
 PURCHASE_MANAGER_RESIDENT_TITLE = "采购主管的AI对话"
 PURCHASE_MANAGER_PAGE_TITLE = "采购主管AI对话"
+GENERAL_MANAGER_RESIDENT_TITLE = "总经理常驻会话"
+GENERAL_MANAGER_PAGE_TITLE = "总经理AI对话"
 
 
 @dataclass(slots=True)
@@ -37,6 +40,8 @@ def approval_profile_for_snapshot(
         return PURCHASE_MANAGER_APPROVAL_PROFILE
     if approval_profile == "design_manager":
         return DESIGN_MANAGER_APPROVAL_PROFILE
+    if approval_profile == "general_manager_price":
+        return GENERAL_MANAGER_PRICE_APPROVAL_PROFILE
     role_key = str(
         snapshot.state.get("roleResidentKey")
         or snapshot.state.get("roleContextKey")
@@ -48,6 +53,11 @@ def approval_profile_for_snapshot(
         PURCHASE_MANAGER_PAGE_TITLE,
     }:
         return PURCHASE_MANAGER_APPROVAL_PROFILE
+    if role_key == "general_manager" or title in {
+        GENERAL_MANAGER_RESIDENT_TITLE,
+        GENERAL_MANAGER_PAGE_TITLE,
+    }:
+        return GENERAL_MANAGER_PRICE_APPROVAL_PROFILE
     return DESIGN_MANAGER_APPROVAL_PROFILE
 
 

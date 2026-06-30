@@ -466,6 +466,26 @@ async def edit_hardware_price(
 
 
 @procure_master_controller.delete(
+    '/hardware-price/approval-generated',
+    response_model=ResponseBaseModel,
+    dependencies=[UserInterfaceAuthDependency('master:hardwarePrice:remove')],
+)
+@Log(title='Clear quote generated hardware prices', business_type=BusinessType.DELETE)
+async def delete_quote_generated_hardware_price(
+    request: Request,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+    source_ref: Annotated[str | None, Query(alias='sourceRef', description='source ref')] = None,
+) -> Response:
+    result = await ProcurePriceService.delete_quote_generated_hardware_prices(
+        query_db,
+        source_ref=source_ref,
+        user_id=current_user.user.user_id,
+    )
+    return ResponseUtil.success(data=result.model_dump(by_alias=True), msg='delete success')
+
+
+@procure_master_controller.delete(
     '/hardware-price/{ids}',
     response_model=ResponseBaseModel,
     dependencies=[UserInterfaceAuthDependency('master:hardwarePrice:remove')],
@@ -534,6 +554,69 @@ async def list_price_approval(
 ) -> Response:
     result = await ProcurePriceService.list_price_approvals(query_db, query, is_page=True)
     return ResponseUtil.success(model_content=result)
+
+
+@procure_price_controller.get(
+    '/price-approval/todo/{todo_id}',
+    response_model=DynamicResponseModel,
+)
+async def get_price_approval_todo_detail(
+    request: Request,
+    todo_id: Annotated[int, Path(description='todo id')],
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await ProcurePriceService.get_price_approval_todo_detail(
+        query_db,
+        todo_id=todo_id,
+        user_id=current_user.user.user_id,
+        is_admin=bool(current_user.user.admin),
+    )
+    return ResponseUtil.success(data=result)
+
+
+@procure_price_controller.post(
+    '/price-approval/todo/{todo_id}/approve',
+    response_model=ResponseBaseModel,
+)
+async def approve_price_approval_todo(
+    request: Request,
+    todo_id: Annotated[int, Path(description='todo id')],
+    model: ProcurePriceApprovalActionModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await ProcurePriceService.approve_price_approval_todo(
+        query_db,
+        todo_id=todo_id,
+        status='approved',
+        comment=model.approval_comment,
+        user_id=current_user.user.user_id,
+        is_admin=bool(current_user.user.admin),
+    )
+    return ResponseUtil.success(data=result, msg='approve success')
+
+
+@procure_price_controller.post(
+    '/price-approval/todo/{todo_id}/reject',
+    response_model=ResponseBaseModel,
+)
+async def reject_price_approval_todo(
+    request: Request,
+    todo_id: Annotated[int, Path(description='todo id')],
+    model: ProcurePriceApprovalActionModel,
+    query_db: Annotated[AsyncSession, DBSessionDependency()],
+    current_user: Annotated[CurrentUserModel, CurrentUserDependency()],
+) -> Response:
+    result = await ProcurePriceService.approve_price_approval_todo(
+        query_db,
+        todo_id=todo_id,
+        status='rejected',
+        comment=model.approval_comment,
+        user_id=current_user.user.user_id,
+        is_admin=bool(current_user.user.admin),
+    )
+    return ResponseUtil.success(data=result, msg='reject success')
 
 
 @procure_price_controller.get(

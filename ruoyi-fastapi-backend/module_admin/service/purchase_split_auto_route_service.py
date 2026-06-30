@@ -108,13 +108,38 @@ class PurchaseSplitAutoRouteService:
             }
             try:
                 if strategy == 'direct_order':
-                    payload['supplierId'] = supplier_ids[0]
                     payload['createOrder'] = True
-                    result = await action_service.award_supplier_acceptance(
+                    payload['autoAwardPriced'] = True
+                    result = await action_service.dispatch_quote(
                         db,
                         payload=payload,
                         current_user=current_user,
                     )
+                    auto_routed = bool(result.get('autoRouted'))
+                    route_preview = result.get('routePreview') or {}
+                    route_status = route_preview.get('routeStatus') or result.get('routeReason')
+                    if result.get('blocked') or route_status == 'blocked':
+                        route_results.append(
+                            PurchaseDecisionAutoRouteResultModel(
+                                group_id=group_id,
+                                group_no=group_no,
+                                strategy='direct_order',
+                                status='blocked',
+                                message='ERP 路由预览阻断，需人工处理',
+                            )
+                        )
+                        continue
+                    if result.get('manualReview') or route_status == 'manual_review' or not auto_routed:
+                        route_results.append(
+                            PurchaseDecisionAutoRouteResultModel(
+                                group_id=group_id,
+                                group_no=group_no,
+                                strategy='direct_order',
+                                status='manual_review',
+                                message='已有价格但未能自动下单，需人工复核供应商、价格或交期',
+                            )
+                        )
+                        continue
                     order_payload = result.get('order') or {}
                     order_rows = order_payload.get('orders') if isinstance(order_payload, dict) else []
                     first_order = order_rows[0] if isinstance(order_rows, list) and order_rows else {}

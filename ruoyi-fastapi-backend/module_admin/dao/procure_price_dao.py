@@ -483,6 +483,8 @@ class ProcurePriceDao:
                 ProcureHardwarePrice.supplier_name.like(f'%{query_object.supplier_name}%') if query_object.supplier_name else True,
                 ProcureHardwarePrice.effective_status == query_object.effective_status if query_object.effective_status else True,
                 ProcureHardwarePrice.approval_status == query_object.approval_status if query_object.approval_status else True,
+                ProcureHardwarePrice.source_type == query_object.source_type if query_object.source_type else True,
+                ProcureHardwarePrice.source_ref == query_object.source_ref if query_object.source_ref else True,
                 ProcureHardwarePrice.is_deleted == 0,
             )
             .order_by(ProcureHardwarePrice.id.desc())
@@ -517,6 +519,7 @@ class ProcurePriceDao:
         supplier_id: int | None,
         expire_date,
         user_id: int | None,
+        source_type: str | None = None,
     ) -> None:
         if not (material_no or material_name):
             return
@@ -526,6 +529,8 @@ class ProcurePriceDao:
             ProcureHardwarePrice.is_deleted == 0,
         ]
         conditions.append(ProcureHardwarePrice.supplier_id == int(supplier_id) if supplier_id is not None else ProcureHardwarePrice.supplier_id.is_(None))
+        if source_type is not None:
+            conditions.append(ProcureHardwarePrice.source_type == source_type)
         if material_no:
             conditions.append(func.upper(ProcureHardwarePrice.material_no) == func.upper(str(material_no)))
         elif material_name:
@@ -539,6 +544,40 @@ class ProcurePriceDao:
     @classmethod
     async def delete_hardware_price(cls, db: AsyncSession, ids: list[int]) -> None:
         await db.execute(update(ProcureHardwarePrice).where(ProcureHardwarePrice.id.in_(ids)).values(is_deleted=1))
+
+    @classmethod
+    async def list_quote_generated_hardware_prices(
+        cls,
+        db: AsyncSession,
+        *,
+        source_ref: str | None = None,
+    ) -> list[ProcureHardwarePrice]:
+        query = select(ProcureHardwarePrice).where(
+            ProcureHardwarePrice.is_deleted == 0,
+            ProcureHardwarePrice.source_type == 'split_group_quote',
+            ProcureHardwarePrice.source_ref == source_ref if source_ref else True,
+        )
+        rows = await db.execute(query.order_by(ProcureHardwarePrice.id.asc()))
+        return list(rows.scalars().all())
+
+    @classmethod
+    async def delete_quote_generated_hardware_prices(
+        cls,
+        db: AsyncSession,
+        ids: list[int],
+        *,
+        user_id: int | None = None,
+    ) -> None:
+        if not ids:
+            return
+        await db.execute(
+            update(ProcureHardwarePrice)
+            .where(
+                ProcureHardwarePrice.id.in_(ids),
+                ProcureHardwarePrice.source_type == 'split_group_quote',
+            )
+            .values(is_deleted=1, updated_by=user_id, updated_at=func.now())
+        )
 
     @classmethod
     async def list_price_approvals(
@@ -730,6 +769,7 @@ class ProcurePriceQueryDao:
                 cls._pick(item, 'supplierCode', 'supplier_code'),
             )
             duplicate_count = max(duplicate_counts.get(key, 0) - 1, 0)
+            source_type = cls._pick(item, 'sourceType', 'source_type')
             result.append(
                 ProcureHardwarePriceListRowModel(
                     id=int(cls._pick(item, 'id')),
@@ -749,8 +789,20 @@ class ProcurePriceQueryDao:
                     approval_status=cls._pick(item, 'approvalStatus', 'approval_status'),
                     effective_date=cls._pick(item, 'effectiveDate', 'effective_date'),
                     expire_date=cls._pick(item, 'expireDate', 'expire_date'),
+                    source_type=source_type,
+                    source_ref=cls._pick(item, 'sourceRef', 'source_ref'),
+                    source_type_label=cls._hardware_price_source_label(source_type),
                     exception_level='high' if duplicate_count > 0 else 'normal',
                     exception_count=duplicate_count,
                 )
             )
         return result
+
+    @staticmethod
+    def _hardware_price_source_label(source_type: str | None) -> str:
+        labels = {
+            'split_group_quote': '审批写入价',
+            'procurecrab_wj_prices': '基础库价',
+        }
+        normalized = str(source_type or '').strip()
+        return labels.get(normalized, '基础/手工价' if not normalized else normalized)

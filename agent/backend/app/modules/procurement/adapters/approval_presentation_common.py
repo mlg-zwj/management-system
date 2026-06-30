@@ -8,10 +8,15 @@ from typing import Any
 
 DESIGN_MANAGER_APPROVAL_PROFILE = "design_manager_approval"
 PURCHASE_MANAGER_APPROVAL_PROFILE = "purchase_manager_approval"
+GENERAL_MANAGER_PRICE_APPROVAL_PROFILE = "general_manager_price_approval"
 
 
 def approval_label(profile: str) -> str:
-    return "采购主管审批" if profile == PURCHASE_MANAGER_APPROVAL_PROFILE else "设计主管审批"
+    if profile == PURCHASE_MANAGER_APPROVAL_PROFILE:
+        return "采购主管审批"
+    if profile == GENERAL_MANAGER_PRICE_APPROVAL_PROFILE:
+        return "价格审批"
+    return "设计主管审批"
 
 
 def list_dicts(value: Any) -> list[dict[str, Any]]:
@@ -49,6 +54,7 @@ def approval_row(row: dict[str, Any]) -> dict[str, Any]:
         "title": first_non_empty(row, "title", "moldCode", "moldNo", "applyUserName") or "-",
         "taskId": first_non_empty(row, "taskId"),
         "sourceMode": first_non_empty(row, "sourceMode"),
+        "approvalIds": first_non_empty(row, "approvalIds", "approval_ids"),
     }
 
 

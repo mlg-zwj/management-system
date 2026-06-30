@@ -32,8 +32,13 @@ class ProcurementHttpTransport:
         headers = _correlation_headers(headers)
         headers["Authorization"] = _bearer_authorization(self.token)
 
-        with httpx.Client(base_url=self.base_url, timeout=self.timeout, trust_env=False) as client:
-            response = client.request(method, path, headers=headers, **kwargs)
+        try:
+            with httpx.Client(base_url=self.base_url, timeout=self.timeout, trust_env=False) as client:
+                response = client.request(method, path, headers=headers, **kwargs)
+        except httpx.TimeoutException as exc:
+            raise ProcurementApiError(method, path, 504, f"ERP request timed out: {exc}") from exc
+        except httpx.RequestError as exc:
+            raise ProcurementApiError(method, path, 502, f"ERP request failed: {exc}") from exc
 
         try:
             payload = response.json()

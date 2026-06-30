@@ -12,6 +12,7 @@ MessageSource = Literal[
     'purchase_order',
     'material_inbound',
     'bom_pending_purchase',
+    'purchase_price_approval',
 ]
 
 

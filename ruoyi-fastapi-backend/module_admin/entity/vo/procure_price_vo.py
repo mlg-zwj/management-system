@@ -77,6 +77,8 @@ class ProcurePriceQueryModel(ProcureBasePageQueryModel):
     supplier_name: str | None = Field(default=None, description='supplier')
     effective_status: str | None = Field(default=None, description='effective status')
     approval_status: str | None = Field(default=None, description='approval status')
+    source_type: str | None = Field(default=None, description='source type')
+    source_ref: str | None = Field(default=None, description='source ref')
 
 
 class ProcureSteelPriceModel(BaseModel):
@@ -195,8 +197,17 @@ class ProcureHardwarePriceListRowModel(BaseModel):
     approval_status: str | None = None
     effective_date: datetime | None = None
     expire_date: datetime | None = None
+    source_type: str | None = None
+    source_ref: str | None = None
+    source_type_label: str | None = None
     exception_level: str = 'normal'
     exception_count: int = 0
+
+
+class ProcureHardwarePriceClearGeneratedResultModel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    deleted_count: int = 0
 
 
 class ProcurePriceCompareRowModel(BaseModel):
@@ -276,6 +287,10 @@ class ProcurePriceApprovalModel(BaseModel):
     status: str | None = 'pending'
     apply_reason: str | None = None
     approval_comment: str | None = None
+    specification: str | None = None
+    unit: str | None = None
+    source_type: str | None = None
+    source_ref: str | None = None
     applied_by: int | None = None
     applied_at: datetime | None = None
     approved_by: int | None = None

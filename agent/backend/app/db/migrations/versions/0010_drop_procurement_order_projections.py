@@ -1,6 +1,6 @@
 """Drop Agent-side procurement order projection tables.
 
-Revision ID: 0010_drop_procurement_order_projections
+Revision ID: 0010_drop_proc_order_proj
 Revises: 0009_proc_trace_events
 Create Date: 2026-06-29
 """
@@ -11,7 +11,7 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0010_drop_procurement_order_projections"
+revision: str = "0010_drop_proc_order_proj"
 down_revision: str | None = "0009_proc_trace_events"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

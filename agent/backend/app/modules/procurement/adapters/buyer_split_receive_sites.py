@@ -7,6 +7,7 @@ from typing import Any
 from backend.app.modules.procurement.adapters.buyer_payload_utils import (
     _first_non_empty,
     _int_or_none,
+    _list_values,
     _str_or_none,
 )
 from backend.app.modules.procurement.adapters.buyer_split_erp_details import (
@@ -80,6 +81,15 @@ def _group_identity_keys(group: dict[str, Any]) -> set[str]:
         _first_non_empty(group, "bizType", "biz_type", "materialCategory", "material_category"),
     ):
         normalized = _identity_key(raw)
+        if normalized:
+            keys.add(normalized)
+    for value in (
+        _list_values(group.get("detailIds"))
+        or _list_values(group.get("requestDetailIds"))
+        or _list_values(group.get("detail_ids"))
+        or _list_values(group.get("request_detail_ids"))
+    ):
+        normalized = _identity_key(value)
         if normalized:
             keys.add(normalized)
     for detail in group.get("details") if isinstance(group.get("details"), list) else []:

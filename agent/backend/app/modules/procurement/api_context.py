@@ -13,6 +13,7 @@ from backend.app.config.settings import get_settings
 from backend.app.dependencies import ErpUserContext
 from backend.app.modules.procurement import procurement_event_dispatcher
 from backend.app.modules.procurement.adapters.erp_purchase_quote_award import (
+    submit_erp_purchase_order_price_approval_via_erp,
     submit_erp_purchase_order_quotes_via_award,
 )
 from backend.app.modules.procurement.adapters.buyer_split_assignment_payloads import (
@@ -186,7 +187,6 @@ def publish_erp_split_request(
     }
     try:
         erp_split = client.confirm_split(payload)
-        latest_orders = list_erp_procurement_execution_orders(token, pageSize=20)
     except ProcurementApiError as exc:
         raise HTTPException(
             status_code=exc.status_code if exc.status_code in {400, 401, 403, 404} else 502,
@@ -194,6 +194,25 @@ def publish_erp_split_request(
         ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
+    latest_orders: list[dict[str, Any]] = []
+    refresh_error: str | None = None
+    try:
+        request_no = (
+            _non_empty(erp_split.get("requestNo"))
+            or _non_empty(erp_split.get("request_no"))
+            or _non_empty(split_detail.get("requestNo") if isinstance(split_detail, dict) else None)
+            or _non_empty(split_detail.get("request_no") if isinstance(split_detail, dict) else None)
+        )
+        latest_orders = list_erp_procurement_execution_orders(
+            token,
+            pageSize=20,
+            keyword=request_no,
+        ) if request_no else list_erp_procurement_execution_orders(token, pageSize=20)
+        latest_orders = _orders_for_request(latest_orders, request_id_int, request_no)
+    except HTTPException as exc:
+        refresh_error = str(exc.detail)
+    except Exception as exc:  # pragma: no cover - defensive guard for post-confirm mapping only.
+        refresh_error = str(exc)
     return {
         "task": {
             "id": f"erp:split:{request_id_int}",
@@ -209,8 +228,9 @@ def publish_erp_split_request(
                 "erpAuthoritative": True,
                 "erpSplit": erp_split,
                 "splitDetail": split_detail,
+                "refreshError": refresh_error,
             },
-            "erpPayload": {**erp_split, "splitDetail": split_detail},
+            "erpPayload": {**erp_split, "splitDetail": split_detail, "refreshError": refresh_error},
         },
         "orders": latest_orders,
         "assignments": [
@@ -224,7 +244,31 @@ def publish_erp_split_request(
         "awards": [],
         "erpSplit": erp_split,
         "splitDetail": split_detail,
+        "refreshError": refresh_error,
     }
+
+def _orders_for_request(
+    orders: list[dict[str, Any]],
+    request_id: int,
+    request_no: str | None,
+) -> list[dict[str, Any]]:
+    result: list[dict[str, Any]] = []
+    normalized_request_no = (request_no or "").strip().upper()
+    for order in orders:
+        payload = order.get("payload") if isinstance(order.get("payload"), dict) else {}
+        item = payload.get("erpExecutionItem") if isinstance(payload.get("erpExecutionItem"), dict) else {}
+        item_request_id = _int_value(item.get("requestId") or item.get("request_id"))
+        item_request_no = _non_empty(item.get("requestNo") or item.get("request_no"))
+        order_request_no = _non_empty(order.get("requestNo") or payload.get("requestNo"))
+        if item_request_id == request_id:
+            result.append(order)
+            continue
+        if normalized_request_no and (
+            str(item_request_no or "").strip().upper() == normalized_request_no
+            or str(order_request_no or "").strip().upper() == normalized_request_no
+        ):
+            result.append(order)
+    return result
 
 def submit_erp_purchase_order_quotes(
     token: str,
@@ -241,6 +285,21 @@ def submit_erp_purchase_order_quotes(
         clean_payload=clean_payload,
         detail_list=_detail_list,
         non_empty=_non_empty,
+        int_value=_int_value,
+        execution_item_purchase_order=_execution_item_purchase_order,
+    )
+
+def submit_erp_purchase_order_price_approval(
+    token: str,
+    *,
+    purchase_order_id: str,
+    body: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return submit_erp_purchase_order_price_approval_via_erp(
+        client=erp_procurement_execution_client(token),
+        purchase_order_id=purchase_order_id,
+        body=body,
+        clean_payload=clean_payload,
         int_value=_int_value,
         execution_item_purchase_order=_execution_item_purchase_order,
     )
@@ -337,8 +396,12 @@ def _execution_item_purchase_order(item: dict[str, Any]) -> dict[str, Any]:
         int_value=_int_value,
         display_order_no=_display_order_no,
     )
-    if not assignments and item.get("supplierId"):
-        assignments = [_execution_item_supplier_assignment(item)]
+    if item.get("supplierId") and (
+        not assignments
+        or _legacy_supplier_status(item) in {"accepted", "pending_acceptance", "rejected"}
+    ):
+        assignments = [*assignments, _execution_item_supplier_assignment(item)]
+    assignments = unique_supplier_execution_assignments(assignments)
     payload["supplierAssignments"] = assignments
     payload["assignments"] = assignments
     return {
@@ -370,11 +433,20 @@ def _execution_item_supplier_assignment(
     order_no = _display_order_no(item)
     actions = item.get("actions") if isinstance(item.get("actions"), list) else []
     details = _detail_rows(detail) if detail else _item_details(item)
+    delivery_date = (
+        item.get("requiredDeliveryDate")
+        or item.get("expectedDate")
+        or item.get("deliveryDate")
+    )
     payload = {
         "itemKey": item_key,
         "erpExecutionItem": item,
         "orderNo": order_no,
         "requestNo": item.get("requestNo"),
+        "deadlineAt": item.get("deadlineAt"),
+        "deliveryDate": delivery_date,
+        "requiredDeliveryDate": delivery_date,
+        "expectedDate": delivery_date,
         "groupNo": item.get("groupNo"),
         "groupId": item.get("groupId"),
         "splitGroupId": item.get("groupId"),
@@ -434,32 +506,70 @@ def _display_order_no(item: dict[str, Any]) -> str:
     )
 
 def _legacy_purchase_status(item: dict[str, Any]) -> str:
-    stage = str(item.get("stage") or "")
-    status = str(item.get("status") or "")
+    stage = str(item.get("stage") or "").strip().lower()
+    status = str(item.get("status") or "").strip().lower()
+    status_label = str(item.get("statusLabel") or item.get("status_label") or "").strip()
+    actions = {
+        str(action).strip().lower()
+        for action in item.get("actions", [])
+        if str(action).strip()
+    } if isinstance(item.get("actions"), list) else set()
     if stage in {"exception", "split"}:
         return "exception_reported" if stage == "exception" else "pending_split"
-    if status in {"3", "closed", "completed"}:
-        return "closed"
-    if stage in {"followup", "order"}:
-        return "accepted"
     if stage in {"inquiry", "award"}:
         return "published"
+    if status in {"rejected", "order_rejected", "supplier_rejected"} or status_label in {"已拒单", "已拒绝", "拒单"}:
+        return "supplier_rejected_pending_backend_decision"
+    if status in {"3", "closed", "completed"} or status_label in {"已完成", "已关闭", "已取消"}:
+        return "closed"
+    if "create_delivery" in actions or stage == "followup" or status in {"accepted"} or status_label in {"已接单", "跟单中", "部分入库"}:
+        return "accepted"
+    if (
+        actions.intersection({"accept_order", "reject_order"})
+        or status in {
+            "accept_pending",
+            "pending_acceptance",
+            "pending_supplier",
+            "pending_supplier_acceptance",
+            "awaiting_supplier_acceptance",
+        }
+        or status_label in {"待接单", "待供应商接单", "待供应商确认", "待确认接单"}
+    ):
+        return "pending_acceptance"
+    if stage == "order":
+        return "pending_acceptance"
     return status or "published"
 
 def _legacy_supplier_status(item: dict[str, Any]) -> str:
     actions = item.get("actions") if isinstance(item.get("actions"), list) else []
     status = str(item.get("status") or "").strip().lower()
+    status_label = str(item.get("statusLabel") or item.get("status_label") or "").strip()
+    if status in {"rejected", "order_rejected", "supplier_rejected"} or status_label in {"已拒单", "已拒绝", "拒单"}:
+        return "rejected"
     if "create_delivery" in actions or item.get("stage") == "followup":
         return "accepted"
-    if "accept_order" in actions or "reject_order" in actions:
-        return "pending_acceptance"
     if "submit_quote" in actions:
         return "quote_pending"
     if status in {"quote_replied", "quote_submitted", "quoted"}:
         return "quoted"
-    if status in {"accepted", "1"}:
+    if (
+        "accept_order" in actions
+        or "reject_order" in actions
+        or status in {
+            "accept_pending",
+            "pending_acceptance",
+            "pending_supplier",
+            "pending_supplier_acceptance",
+            "awaiting_supplier_acceptance",
+        }
+        or status_label in {"待接单", "待供应商接单", "待供应商确认", "待确认接单"}
+    ):
+        return "pending_acceptance"
+    if status in {"accepted"} or status_label in {"已接单", "跟单中", "部分入库"}:
         return "accepted"
-    if status in {"rejected", "2"}:
+    if status in {"closed", "completed"} or status_label in {"已完成", "已关闭", "已取消"}:
+        return "closed"
+    if status in {"rejected"}:
         return "rejected"
     return status or "published"
 

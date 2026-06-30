@@ -83,6 +83,7 @@ def supplier_execution_business_key(assignment: dict[str, Any]) -> str:
 
 
 def supplier_execution_priority(assignment: dict[str, Any]) -> int:
+    assignment_id = str(assignment.get("id") or "").strip().lower()
     status = str(assignment.get("status") or "").strip().lower()
     payload = assignment.get("payload") if isinstance(assignment.get("payload"), dict) else {}
     actions = {
@@ -90,6 +91,18 @@ def supplier_execution_priority(assignment: dict[str, Any]) -> int:
         for action in payload.get("actions", [])
         if str(action).strip()
     } if isinstance(payload.get("actions"), list) else set()
+    is_authoritative_order = assignment_id.startswith("order:")
+    if is_authoritative_order and (
+        "create_delivery" in actions
+        or status in {"accepted", "exception_reported", "delivery_created", "shipping", "rejected"}
+    ):
+        return 60
+    if is_authoritative_order and (
+        "accept_order" in actions
+        or "reject_order" in actions
+        or status in {"pending_acceptance"}
+    ):
+        return 45
     if "create_delivery" in actions:
         return 50
     if status in {"accepted", "exception_reported", "delivery_created", "shipping"}:

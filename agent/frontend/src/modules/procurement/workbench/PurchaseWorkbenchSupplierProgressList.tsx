@@ -73,6 +73,7 @@ function PurchaseWorkbenchSupplierProgressRow({
     task,
   });
   const acceptedAction = row.action.kind === "accepted" ? row.action : null;
+  const labelAction = row.action.kind === "label" ? row.action : null;
   const canSendInquiry = row.action.kind === "inquiry" && onSendInquiry;
   const alreadyInquired = row.action.kind === "inquired";
   const quoteNotification = row.action.kind === "quote" ? row.action.notification : null;
@@ -115,6 +116,8 @@ function PurchaseWorkbenchSupplierProgressRow({
             </button>
           ) : null}
         </div>
+      ) : labelAction ? (
+        <span className="purchase-workbench-supplier-placeholder">{labelAction.label}</span>
       ) : quoteNotification ? (
         <button
           className="workflow-secondary-button compact"

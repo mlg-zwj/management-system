@@ -144,15 +144,98 @@
         </section>
       </div>
     </el-drawer>
+
+    <el-drawer
+      v-model="priceApprovalOpen"
+      class="approval-detail-drawer"
+      size="min(760px, 92vw)"
+      direction="rtl"
+      append-to-body
+      :title="priceApprovalDialogTitle"
+    >
+      <div class="approval-page">
+        <section class="approval-hero">
+          <div>
+            <div class="approval-hero__eyebrow">价格审批</div>
+            <h2>{{ priceApprovalSummary.title || '-' }}</h2>
+            <p>{{ priceApprovalSummary.businessNo || '-' }}</p>
+          </div>
+          <el-tag size="large" :type="getPriceApprovalStatusType(priceApprovalSummary.status)">
+            {{ getPriceApprovalStatusLabel(priceApprovalSummary.status) }}
+          </el-tag>
+        </section>
+
+        <section class="approval-summary">
+          <div class="approval-summary__item">
+            <span>报价供应商</span>
+            <strong>{{ priceApprovalSummary.supplierName || '-' }}</strong>
+          </div>
+          <div class="approval-summary__item">
+            <span>明细数</span>
+            <strong>{{ priceApprovalSummary.materialCount || 0 }}</strong>
+          </div>
+          <div class="approval-summary__item">
+            <span>待审批</span>
+            <strong>{{ priceApprovalSummary.pendingCount || 0 }}</strong>
+          </div>
+          <div class="approval-summary__item">
+            <span>当前节点</span>
+            <strong>{{ priceApprovalTodo.nodeName || '-' }}</strong>
+          </div>
+        </section>
+
+        <section class="approval-section">
+          <div class="approval-section__title">价格明细</div>
+          <el-table class="price-approval-table" :data="priceApprovalRowsForDisplay" border size="small">
+            <el-table-column label="物料" prop="materialName" min-width="130" show-overflow-tooltip />
+            <el-table-column label="规格" prop="specification" min-width="130" show-overflow-tooltip />
+            <el-table-column label="供应商" prop="supplierName" min-width="180" show-overflow-tooltip />
+            <el-table-column label="报价参考" min-width="100">
+              <template #default="scope">{{ formatMoney(scope.row.beforePrice) }}</template>
+            </el-table-column>
+            <el-table-column label="审批单价" min-width="100">
+              <template #default="scope">{{ formatMoney(scope.row.afterPrice) }}</template>
+            </el-table-column>
+            <el-table-column label="状态" min-width="100">
+              <template #default="scope">
+                <el-tag size="small" :type="getPriceApprovalStatusType(scope.row.status)">
+                  {{ getPriceApprovalStatusLabel(scope.row.status) }}
+                </el-tag>
+              </template>
+            </el-table-column>
+          </el-table>
+        </section>
+
+        <section class="approval-action-panel" v-if="canApprovePriceApproval">
+          <div class="approval-section__title">审批处理</div>
+          <el-input
+            v-model="approveForm.comment"
+            type="textarea"
+            :rows="3"
+            placeholder="请输入价格审批意见"
+          />
+          <div class="approval-action-panel__buttons">
+            <el-button type="danger" plain icon="Close" :loading="priceApprovalSubmitting" @click="submitPriceApprovalTodo('reject')">
+              驳回
+            </el-button>
+            <el-button type="primary" icon="Check" :loading="priceApprovalSubmitting" @click="submitPriceApprovalTodo('approve')">
+              通过
+            </el-button>
+          </div>
+        </section>
+      </div>
+    </el-drawer>
   </div>
 </template>
 
 <script setup>
 import { getMyTodoList, approve, getProcessInstanceDetail } from '@/api/workflow';
+import { approvePriceApprovalTodo, getPriceApprovalTodo, rejectPriceApprovalTodo } from '@/api/purchase/priceCompare';
 import useMessageStore from '@/store/modules/message';
 import { parseTime } from '@/utils/ruoyi';
 
 const { proxy } = getCurrentInstance();
+const route = useRoute();
 const messageStore = useMessageStore();
 const todoList = ref([]);
 const loading = ref(true);
@@ -161,6 +244,10 @@ const total = ref(0);
 const detailOpen = ref(false);
 const detailMode = ref('view');
 const instanceDetail = ref({ instance: null, nodes: [], records: [], pendingTasks: [], ccTasks: [] });
+const priceApprovalOpen = ref(false);
+const priceApprovalSubmitting = ref(false);
+const priceApprovalAutoOpened = ref(false);
+const priceApprovalDetail = ref({ todo: {}, summary: {}, rows: [], approvalIds: [] });
 
 const data = reactive({
   queryParams: {
@@ -179,12 +266,22 @@ const { queryParams, approveForm } = toRefs(data);
 const business_type_options = [
   { label: '设计订单', value: 'design_order' },
   { label: '采购申请', value: 'purchase_request' },
+  { label: '价格审批', value: 'purchase_price_approval' },
   { label: '交期变更', value: 'delivery_change' },
   { label: '设变申请', value: 'design_change' }
 ];
 
 const detailDialogTitle = computed(() => (detailMode.value === 'approve' ? '审批处理' : '审批详情'));
 const canApproveInDetail = computed(() => detailMode.value === 'approve' && Boolean(approveForm.value.taskId));
+const priceApprovalDialogTitle = computed(() => (detailMode.value === 'approve' ? '价格审批处理' : '价格审批详情'));
+const priceApprovalSummary = computed(() => priceApprovalDetail.value.summary || {});
+const priceApprovalTodo = computed(() => priceApprovalDetail.value.todo || {});
+const priceApprovalRowsForDisplay = computed(() => priceApprovalDetail.value.rows || []);
+const canApprovePriceApproval = computed(() => {
+  return detailMode.value === 'approve'
+    && Boolean(approveForm.value.taskId)
+    && Number(priceApprovalSummary.value.pendingCount || 0) > 0;
+});
 
 const approvalTimelineNodes = computed(() => {
   const records = instanceDetail.value.records || [];
@@ -238,6 +335,7 @@ async function getList() {
     todoList.value = response.rows;
     total.value = response.total;
     messageStore.setTodoPending(response.total);
+    await maybeAutoOpenPriceApprovalTodo();
   } finally {
     loading.value = false;
   }
@@ -258,6 +356,10 @@ async function handleProcess(row) {
   approveForm.value.action = null;
   approveForm.value.comment = null;
   detailMode.value = 'approve';
+  if (isPriceApprovalTodo(row)) {
+    await openPriceApprovalDetail(row.id);
+    return;
+  }
   await openDetail(row.instanceId);
 }
 
@@ -266,13 +368,65 @@ async function handleView(row) {
   approveForm.value.action = null;
   approveForm.value.comment = null;
   detailMode.value = 'view';
+  if (isPriceApprovalTodo(row)) {
+    await openPriceApprovalDetail(row.id);
+    return;
+  }
   await openDetail(row.instanceId);
 }
 
 async function openDetail(instanceId) {
+  if (!Number(instanceId)) {
+    proxy.$modal.msgWarning('该待办不是标准流程待办，请使用对应业务入口处理');
+    return;
+  }
   const response = await getProcessInstanceDetail(instanceId);
   instanceDetail.value = response.data || { instance: null, nodes: [], records: [], pendingTasks: [], ccTasks: [] };
   detailOpen.value = true;
+}
+
+function isPriceApprovalTodo(row = {}) {
+  return row.businessType === 'purchase_price_approval';
+}
+
+async function openPriceApprovalDetail(todoId) {
+  const response = await getPriceApprovalTodo(todoId);
+  priceApprovalDetail.value = response.data || { todo: {}, summary: {}, rows: [], approvalIds: [] };
+  priceApprovalOpen.value = true;
+}
+
+async function submitPriceApprovalTodo(action) {
+  if (!approveForm.value.taskId) return;
+  priceApprovalSubmitting.value = true;
+  approveForm.value.action = action;
+  const request = action === 'approve' ? approvePriceApprovalTodo : rejectPriceApprovalTodo;
+  try {
+    await request(approveForm.value.taskId, { approvalComment: approveForm.value.comment });
+    proxy.$modal.msgSuccess('处理成功');
+    priceApprovalOpen.value = false;
+    await getList();
+    await messageStore.fetchManagementCounts();
+  } finally {
+    priceApprovalSubmitting.value = false;
+  }
+}
+
+async function maybeAutoOpenPriceApprovalTodo() {
+  if (priceApprovalAutoOpened.value) return;
+  if (route.query?.businessType !== 'purchase_price_approval' || route.query?.autoOpen !== '1') return;
+  const todoId = Number(route.query?.todoId || 0);
+  if (!todoId) return;
+  priceApprovalAutoOpened.value = true;
+  const matched = todoList.value.find(item => Number(item.id) === todoId);
+  if (matched) {
+    await handleProcess(matched);
+    return;
+  }
+  approveForm.value.taskId = todoId;
+  approveForm.value.action = null;
+  approveForm.value.comment = null;
+  detailMode.value = 'approve';
+  await openPriceApprovalDetail(todoId);
 }
 
 function submitApprove(action) {
@@ -345,6 +499,32 @@ function getStatusLabel(status) {
     cancelled: '已撤销'
   };
   return labels[status] || status || '-';
+}
+
+function getPriceApprovalStatusType(status) {
+  const types = {
+    pending: 'warning',
+    approved: 'success',
+    rejected: 'danger',
+    settled: 'success'
+  };
+  return types[status] || 'info';
+}
+
+function getPriceApprovalStatusLabel(status) {
+  const labels = {
+    pending: '待审批',
+    approved: '已通过',
+    rejected: '已驳回',
+    settled: '已处理'
+  };
+  return labels[status] || status || '-';
+}
+
+function formatMoney(value) {
+  if (value === null || value === undefined || value === '') return '-';
+  const number = Number(value);
+  return Number.isFinite(number) ? number.toString() : String(value);
 }
 
 function approvalNodeStatusLabel(status = '') {
