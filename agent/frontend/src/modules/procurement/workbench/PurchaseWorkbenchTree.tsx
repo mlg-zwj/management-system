@@ -15,7 +15,6 @@ import type {
 } from "./types";
 import { purchaseWorkbenchPrimaryAction } from "./purchaseWorkbenchTaskComponentModel";
 import { PurchaseWorkbenchDesignOrderNode as PurchaseWorkbenchOrderNodeView } from "./PurchaseWorkbenchDesignOrderNode";
-
 export function PurchaseWorkbenchTree({
   busy,
   getOrderDeliveryDetails,
@@ -71,12 +70,11 @@ export function PurchaseWorkbenchTree({
     const action = purchaseWorkbenchPrimaryAction(group);
     if (action === "split") {
       setActiveSplitGroupId(group.id);
-      setExpandedGroups({ [group.id]: true });
+      setExpandedGroups((current) => ({ ...current, [group.id]: true }));
       return;
     }
     onAction(group, action);
   }
-
   return (
     <div className="purchase-workbench-tree">
       {snapshot.projects.map((project) => (

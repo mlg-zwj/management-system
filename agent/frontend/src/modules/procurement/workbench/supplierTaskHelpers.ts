@@ -8,6 +8,7 @@ import {
   purchaseWorkbenchSupplierStatusLabel,
   purchaseWorkbenchSupplierStatusRank,
 } from "./purchaseWorkbenchSupplierTaskStateModel";
+import { quoteNotificationFromAssignment } from "./supplierQuoteNotificationModel";
 
 export {
   purchaseWorkbenchSupplierStatusLabel,
@@ -154,22 +155,15 @@ function assignmentFinalConfirmedPrice(
 ) {
   const order = getRecord(assignment.order);
   const orderPayload = getRecord(order?.payload);
-  return finalConfirmedPriceFromRecords([
-    reply,
-    payload,
-    getRecord(payload.awardPayload),
-    getRecord(payload.award_payload),
-    getRecord(payload.acceptedSupplier),
-    getRecord(payload.accepted_supplier),
-    getRecord(payload.supplier),
-    order,
-    orderPayload,
-    getRecord(orderPayload?.awardPayload),
-    getRecord(orderPayload?.award_payload),
-    getRecord(orderPayload?.acceptedSupplier),
-    getRecord(orderPayload?.accepted_supplier),
-    getRecord(orderPayload?.supplier),
-  ]);
+  const priceSources = [
+    reply, getRecord(reply.reply), getRecord(reply.quote),
+    payload, getRecord(payload.reply), getRecord(payload.quote), getRecord(payload.awardPayload),
+    getRecord(payload.award_payload), getRecord(payload.acceptedSupplier), getRecord(payload.accepted_supplier),
+    getRecord(payload.supplier), order, orderPayload, getRecord(orderPayload?.awardPayload),
+    getRecord(orderPayload?.award_payload), getRecord(orderPayload?.acceptedSupplier),
+    getRecord(orderPayload?.accepted_supplier), getRecord(orderPayload?.supplier),
+  ];
+  return finalConfirmedPriceFromRecords(priceSources);
 }
 
 function purchaseWorkbenchSupplierTaskFromAssignment(
@@ -178,6 +172,7 @@ function purchaseWorkbenchSupplierTaskFromAssignment(
   const reply = getRecord(assignment.reply) ?? {};
   const payload = getRecord(assignment.payload) ?? {};
   const status = assignment.status;
+  const finalConfirmedPrice = assignmentFinalConfirmedPrice(assignment, reply, payload);
   const isQuoteDispatch =
     payload.requiresPrice !== false &&
     ["published", "quote_pending", "quote_collecting", "pending_quote"].includes(
@@ -191,7 +186,7 @@ function purchaseWorkbenchSupplierTaskFromAssignment(
     priorityIndex: assignment.priorityIndex,
     status,
     statusLabel: isQuoteDispatch ? "已询价" : purchaseWorkbenchSupplierStatusLabel(status),
-    finalConfirmedPrice: assignmentFinalConfirmedPrice(assignment, reply, payload),
+    finalConfirmedPrice,
     deliveryDate: getString(reply.deliveryDate ?? reply.delivery_date),
     deliveryDays: getNumberLike(reply.deliveryDays ?? reply.delivery_days),
     quotedAt: getString(assignment.repliedAt ?? reply.quotedAt ?? reply.quoted_at),
@@ -199,6 +194,7 @@ function purchaseWorkbenchSupplierTaskFromAssignment(
     submittedAt: assignment.submittedAt,
     closedAt: assignment.closedAt,
     inquiryDispatched: isQuoteDispatch,
+    quoteNotification: quoteNotificationFromAssignment(assignment, reply, payload, finalConfirmedPrice),
   };
 }
 

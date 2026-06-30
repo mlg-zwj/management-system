@@ -135,6 +135,7 @@ import { SessionConversationWorkflowToast } from "@/components/SessionConversati
 import { SessionConversationAuxiliaryPanels } from "@/components/SessionConversationAuxiliaryPanels";
 import { SessionRoleContextBar, SessionTodoNotices } from "@/components/SessionConversationChrome";
 import { SessionConversationComposer } from "@/components/SessionConversationComposer";
+import { SessionConversationSupplierWorkbench } from "@/components/SessionConversationSupplierWorkbench";
 import { useSessionConversationFocus } from "@/components/useSessionConversationFocus";
 import { useSessionConversationNotifications } from "@/components/useSessionConversationNotifications";
 import { useSessionConversationPendingPrompts } from "@/components/useSessionConversationPendingPrompts";
@@ -393,6 +394,7 @@ export function SessionConversation({
     touchSession,
   });
   const approvalInbox = approvalDrawer.inbox;
+  const showSupplierResidentWorkbench = effectiveRoleResidentKey === "supplier";
 
   function refreshSessionEventsAfterAction(title: string) {
     return Promise.resolve(onSessionEventsRefresh?.()).catch((error: unknown) => {
@@ -1565,6 +1567,12 @@ export function SessionConversation({
             onRefresh={approvalDrawer.refreshInbox}
           />
         ) : null}
+        {showSupplierResidentWorkbench ? (
+          <SessionConversationSupplierWorkbench
+            busy={workflowSubmitting}
+            onOpenExceptionReport={openSupplierOrderExceptionReportCard}
+          />
+        ) : null}
         <div id="todo-session-timeline">
           <SessionConversationTimeline
             activeSuggestions={activeSuggestions}
@@ -1597,12 +1605,14 @@ export function SessionConversation({
           generatedWorkOrderCard={generatedWorkOrderCard}
           moldZipDisplayPercent={moldZipDisplayPercent}
           moldZipProgress={moldZipProgress}
+          openSupplierOrderExceptionReportCard={openSupplierOrderExceptionReportCard}
           refreshProductionWorkOrderGenerationPanel={refreshProductionWorkOrderGenerationPanel}
           sessionId={sessionId}
+          showSupplierResidentWorkbench={false}
           submitProductionWorkOrderGeneration={submitProductionWorkOrderGeneration}
           submitSupplierResponse={submitSupplierResponse}
-          supplierForm={supplierForm}
-          supplierPrompt={supplierPrompt}
+          supplierForm={showSupplierResidentWorkbench ? null : supplierForm}
+          supplierPrompt={showSupplierResidentWorkbench ? null : supplierPrompt}
           toggleAllProductionWorkOrderCandidates={toggleAllProductionWorkOrderCandidates}
           toggleProductionWorkOrderCandidate={toggleProductionWorkOrderCandidate}
           updateSupplierForm={updateSupplierForm}

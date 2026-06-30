@@ -223,7 +223,9 @@ async def create_supplier_order_shipment(
     erp_user: Annotated[ErpUserContext | None, Depends(get_current_erp_user_optional)],
 ) -> dict[str, Any]:
     order = _load_supplier_execution_order(erp_user, order_supplier_id)
-    if order.get("status") not in {"accepted", "exception_reported"}:
+    payload = order.get("payload") if isinstance(order.get("payload"), dict) else {}
+    actions = payload.get("actions") if isinstance(payload.get("actions"), list) else []
+    if "create_delivery" not in actions and order.get("status") not in {"accepted", "exception_reported"}:
         raise HTTPException(status_code=400, detail="供应商接单后才能登记发货。")
     try:
         erp_delivery = await supplier_erp_actions.create_supplier_delivery_in_erp(

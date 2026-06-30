@@ -6,6 +6,7 @@ import {
   submitProcurementQuotesToErp,
   type BuyerQuoteNotification,
 } from "@/lib/api";
+import { buyerQuoteSubmissionPayload } from "./buyerTaskModel";
 
 type UseBuyerQuoteSubmissionOptions = {
   sessionId: string;
@@ -35,7 +36,8 @@ export function useBuyerQuoteSubmission({
   const submitBuyerQuotes = useCallback(
     (notification: BuyerQuoteNotification) => {
       setWorkflowSubmittingRef.current(true);
-      void submitProcurementQuotesToErp(notification.purchaseOrderId)
+      const payload = buyerQuoteSubmissionPayload(notification);
+      void submitProcurementQuotesToErp(notification.purchaseOrderId, payload)
         .then((updated) => {
           setSubmittedQuoteIds((current) => new Set(current).add(notification.id));
           setSelectedBuyerQuote(null);

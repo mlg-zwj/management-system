@@ -40,7 +40,7 @@ function orderInfoRows(
       label: "截止时间",
       value: formatDateTime(order.deadlineAt ?? orderPayload.quoteExpiresAt),
       icon: Clock,
-      accent: order.status === "published",
+      accent: ["published", "quote_pending", "pending_acceptance"].includes(order.status),
     },
     {
       label: requiresPrice ? "要求交期" : "订单交期",

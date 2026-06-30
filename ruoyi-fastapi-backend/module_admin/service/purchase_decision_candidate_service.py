@@ -659,7 +659,6 @@ class PurchaseDecisionCandidateService:
                 break
         return '，'.join(parts) if parts else text
 
-    @classmethod
     @staticmethod
     def localize_pricing_remark(value: str | None) -> str | None:
         text = str(value or '').strip()

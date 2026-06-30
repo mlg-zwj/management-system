@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import datetime
 from typing import Any
 
@@ -336,7 +338,29 @@ def supplier_reply_erp_payload(order: dict[str, Any], reply: dict[str, Any]) -> 
 
 def supplier_reply_idempotency_key(order: dict[str, Any], payload: dict[str, Any]) -> str:
     identity = payload.get("dispatchId") or payload.get("orderId") or order.get("id")
-    return f"supplier-reply:{identity}:{payload.get('replyType')}"
+    reply_type = payload.get("replyType")
+    if reply_type == "quote_submit":
+        return f"supplier-reply:{identity}:{reply_type}:{_quote_reply_fingerprint(payload)}"
+    return f"supplier-reply:{identity}:{reply_type}"
+
+
+def _quote_reply_fingerprint(payload: dict[str, Any]) -> str:
+    content = {
+        key: payload.get(key)
+        for key in (
+            "finalConfirmedPrice",
+            "totalPrice",
+            "quoteAmount",
+            "linePrices",
+            "deliveryDate",
+            "promisedDeliveryDate",
+            "remark",
+            "reply",
+        )
+        if payload.get(key) not in (None, "")
+    }
+    encoded = json.dumps(content, sort_keys=True, ensure_ascii=True, default=str)
+    return hashlib.sha1(encoded.encode("utf-8")).hexdigest()[:16]
 
 
 def int_or_none(value: Any) -> int | None:

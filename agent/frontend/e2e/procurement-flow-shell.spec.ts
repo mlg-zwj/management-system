@@ -149,7 +149,7 @@ class ProcurementMockApi {
         pendingCount: normalizedPurchaseRole(roleKey) ? 1 : 0,
         hasPending: normalizedPurchaseRole(roleKey),
         items: normalizedPurchaseRole(roleKey)
-          ? [{ id: "purchase-user-task-e2e", kind: "buyer_procurement_task", title: "待拆单：REQ-E2E-STAFF" }]
+          ? [{ id: "purchase-user-task-e2e", kind: "buyer_procurement_task", title: "待拆单：PR-E2E-STAFF" }]
           : [],
       });
       return;
@@ -322,7 +322,10 @@ class ProcurementMockApi {
       return;
     }
 
-    if (request.method === "POST" && url.pathname.includes("/procurement/buyer-tasks/")) {
+    if (
+      request.method === "POST" &&
+      (url.pathname.includes("/procurement/buyer-tasks/") || url.pathname.includes("/procurement/split-requests/"))
+    ) {
       if (url.pathname.endsWith("/publish-inquiry")) {
         this.buyerTaskPublishBodies.push(await this.readJson(request));
       }
@@ -667,6 +670,50 @@ function approvalState(row: Record<string, unknown>) {
   };
 }
 
+function pendingSplitPurchaseOrder(input: {
+  id: string;
+  requestId: string | number;
+  requestNo: string;
+  details: Record<string, unknown>[];
+  splitGroups: Record<string, unknown>[];
+  candidateSuppliers?: Record<string, unknown>[];
+}) {
+  return {
+    id: input.id,
+    requestKey: `request:${input.requestId}`,
+    externalOrderId: input.requestId,
+    requestId: input.requestId,
+    orderNo: input.requestNo,
+    requestNo: input.requestNo,
+    status: "pending_split",
+    businessStage: "split",
+    priceStatus: "pending_split",
+    orderType: "待拆单",
+    payload: {
+      itemKey: `request:${input.requestId}`,
+      requestId: input.requestId,
+      requestNo: input.requestNo,
+      actions: ["confirm_split"],
+      details: input.details,
+      groupDetails: input.details,
+      splitGroups: input.splitGroups,
+      candidateSuppliers: input.candidateSuppliers ?? [],
+      erpExecutionItem: {
+        itemKey: `request:${input.requestId}`,
+        stage: "split",
+        status: "approved",
+        requestId: input.requestId,
+        requestNo: input.requestNo,
+        itemCount: input.details.length,
+        actions: ["confirm_split"],
+        details: input.details,
+        splitGroups: input.splitGroups,
+      },
+    },
+    assignments: [],
+  };
+}
+
 async function gotoRoleSession(pageUrl: (path: string) => Promise<unknown>, sessionId: string, role: string) {
   await pageUrl(`/session/${sessionId}?embedded=erp&token=e2e-token&roleResident=${role}`);
 }
@@ -739,7 +786,7 @@ test.describe("ERP 当前状态轻量审批壳", () => {
           {
             id: "purchase-user-task-e2e",
             status: "pending_split",
-            externalRequestId: "REQ-E2E-STAFF",
+            externalRequestId: "PR-E2E-STAFF",
             details: [
               { materialName: "模架板", specification: "500L*400W*60T", quantity: 1, partNo: "DIE-01" },
               { materialName: "模架板", specification: "500L*400W*60T", quantity: 1, partNo: "DIE-02" },
@@ -753,12 +800,12 @@ test.describe("ERP 当前状态轻量审批壳", () => {
             erpPayload: {
               splitDetail: {
                 requestId: 361,
-                requestNo: "REQ-E2E-STAFF",
+                requestNo: "PR-E2E-STAFF",
                 pendingDetails: [
-                  { requestDetailId: 11, requestId: 361, requestNo: "REQ-E2E-STAFF", materialNo: "DIE-01", materialName: "模架板", specification: "500L*400W*60T", moldNo: "M250245-P4", bizType: "hardware", priceStatus: "unpriced", priceStatusLabel: "待询价", processType: "inquiry_required", processTypeLabel: "询价", receiveMode: "company_warehouse", quantity: 1, orderedQuantity: 0, remainingQuantity: 1, weight: 0, unitPrice: null, totalAmount: 0 },
-                  { requestDetailId: 12, requestId: 361, requestNo: "REQ-E2E-STAFF", materialNo: "DIE-02", materialName: "模架板", specification: "500L*400W*60T", moldNo: "M250245-P4", bizType: "hardware", priceStatus: "unpriced", priceStatusLabel: "待询价", processType: "inquiry_required", processTypeLabel: "询价", receiveMode: "company_warehouse", quantity: 1, orderedQuantity: 0, remainingQuantity: 1, weight: 0, unitPrice: null, totalAmount: 0 },
-                  { requestDetailId: 13, requestId: 361, requestNo: "REQ-E2E-STAFF", materialNo: "PU-01", materialName: "冲头", specification: "80L*70W*50T", moldNo: "M250245-P4", bizType: "hardware", priceStatus: "unpriced", priceStatusLabel: "待询价", processType: "inquiry_required", processTypeLabel: "询价", receiveMode: "company_warehouse", quantity: 1, orderedQuantity: 0, remainingQuantity: 1, weight: 0, unitPrice: null, totalAmount: 0 },
-                  { requestDetailId: 14, requestId: 361, requestNo: "REQ-E2E-STAFF", materialNo: "PU-02", materialName: "冲头", specification: "80L*70W*50T", moldNo: "M250245-P4", bizType: "hardware", priceStatus: "unpriced", priceStatusLabel: "待询价", processType: "inquiry_required", processTypeLabel: "询价", receiveMode: "company_warehouse", quantity: 1, orderedQuantity: 0, remainingQuantity: 1, weight: 0, unitPrice: null, totalAmount: 0 },
+                  { requestDetailId: 11, requestId: 361, requestNo: "PR-E2E-STAFF", materialNo: "DIE-01", materialName: "模架板", specification: "500L*400W*60T", moldNo: "M250245-P4", bizType: "hardware", priceStatus: "unpriced", priceStatusLabel: "待询价", processType: "inquiry_required", processTypeLabel: "询价", receiveMode: "company_warehouse", quantity: 1, orderedQuantity: 0, remainingQuantity: 1, weight: 0, unitPrice: null, totalAmount: 0 },
+                  { requestDetailId: 12, requestId: 361, requestNo: "PR-E2E-STAFF", materialNo: "DIE-02", materialName: "模架板", specification: "500L*400W*60T", moldNo: "M250245-P4", bizType: "hardware", priceStatus: "unpriced", priceStatusLabel: "待询价", processType: "inquiry_required", processTypeLabel: "询价", receiveMode: "company_warehouse", quantity: 1, orderedQuantity: 0, remainingQuantity: 1, weight: 0, unitPrice: null, totalAmount: 0 },
+                  { requestDetailId: 13, requestId: 361, requestNo: "PR-E2E-STAFF", materialNo: "PU-01", materialName: "冲头", specification: "80L*70W*50T", moldNo: "M250245-P4", bizType: "hardware", priceStatus: "unpriced", priceStatusLabel: "待询价", processType: "inquiry_required", processTypeLabel: "询价", receiveMode: "company_warehouse", quantity: 1, orderedQuantity: 0, remainingQuantity: 1, weight: 0, unitPrice: null, totalAmount: 0 },
+                  { requestDetailId: 14, requestId: 361, requestNo: "PR-E2E-STAFF", materialNo: "PU-02", materialName: "冲头", specification: "80L*70W*50T", moldNo: "M250245-P4", bizType: "hardware", priceStatus: "unpriced", priceStatusLabel: "待询价", processType: "inquiry_required", processTypeLabel: "询价", receiveMode: "company_warehouse", quantity: 1, orderedQuantity: 0, remainingQuantity: 1, weight: 0, unitPrice: null, totalAmount: 0 },
                 ],
                 groups: [
                   { groupKey: "mold-base", categoryName: "模架", splitStatus: "grouped", splitStatusLabel: "已分组", groupStatus: "pending", priceStatus: "unpriced", priceStatusLabel: "待询价", processType: "inquiry_required", processTypeLabel: "询价", actionType: "split", actionLabel: "拆单处理", receiveMode: "company_warehouse", receiveSiteId: 1, receiveSiteName: "青岛", receiveSiteType: "factory", receiveAddressSnapshot: "青岛工厂", detailCount: 2, totalQuantity: 2, totalAmount: 0, detailIds: [11, 12] },
@@ -773,6 +820,70 @@ test.describe("ERP 当前状态轻量审批壳", () => {
         ],
       }),
     );
+    mockApi.purchaseOrders = [
+      pendingSplitPurchaseOrder({
+        id: "request:361",
+        requestId: 361,
+        requestNo: "PR-E2E-STAFF",
+        details: [
+          { requestDetailId: 11, materialName: "模架料", specification: "500L*400W*60T", quantity: 1, partNo: "DIE-01" },
+          { requestDetailId: 12, materialName: "模架料", specification: "500L*400W*60T", quantity: 1, partNo: "DIE-02" },
+          { requestDetailId: 13, materialName: "冲头", specification: "80L*70W*50T", quantity: 1, partNo: "PU-01" },
+          { requestDetailId: 14, materialName: "冲头", specification: "80L*70W*50T", quantity: 1, partNo: "PU-02" },
+        ],
+        splitGroups: [
+          {
+            groupKey: "mold-base",
+            groupName: "模架",
+            categoryName: "模架",
+            detailIndexes: [0, 1],
+            detailCount: 2,
+            receiveSiteId: 1,
+            receiveSiteName: "青岛",
+            receiveSiteType: "factory",
+            details: [
+              { requestDetailId: 11, materialName: "模架料", specification: "500L*400W*60T", quantity: 1, partNo: "DIE-01" },
+              { requestDetailId: 12, materialName: "模架料", specification: "500L*400W*60T", quantity: 1, partNo: "DIE-02" },
+            ],
+          },
+          {
+            groupKey: "parts",
+            groupName: "零件",
+            categoryName: "零件",
+            detailIndexes: [2, 3],
+            detailCount: 2,
+            receiveSiteId: 1,
+            receiveSiteName: "青岛",
+            receiveSiteType: "factory",
+            details: [
+              { requestDetailId: 13, materialName: "冲头", specification: "80L*70W*50T", quantity: 1, partNo: "PU-01" },
+              { requestDetailId: 14, materialName: "冲头", specification: "80L*70W*50T", quantity: 1, partNo: "PU-02" },
+            ],
+          },
+        ],
+        candidateSuppliers: [{ supplierCode: "S002", supplierName: "供应商B" }],
+      }),
+      pendingSplitPurchaseOrder({
+        id: "request:362",
+        requestId: 362,
+        requestNo: "PR-E2E-PURCHASE",
+        details: [{ requestDetailId: 21, materialName: "下模板", specification: "706L*705W*70T", quantity: 1 }],
+        splitGroups: [
+          {
+            groupKey: "purchase-default",
+            groupName: "采购分组",
+            categoryName: "采购分组",
+            detailIndexes: [0],
+            detailCount: 1,
+            receiveSiteId: 1,
+            receiveSiteName: "青岛",
+            receiveSiteType: "factory",
+            details: [{ requestDetailId: 21, materialName: "下模板", specification: "706L*705W*70T", quantity: 1 }],
+          },
+        ],
+        candidateSuppliers: [{ supplierCode: "S001", supplierName: "供应商A" }],
+      }),
+    ];
     const supplierFollowupSession = sessionFixture("buyer-supplier-order-e2e", "purchase_user", {
       sessionKind: "buyer_supplier_order",
       roleResidentKey: "purchase_user",
@@ -864,7 +975,7 @@ test.describe("ERP 当前状态轻量审批壳", () => {
   test("设计人员只显示设计上传能力，并通过 Agent 代理上传料单类型", async ({ page }) => {
     await gotoRoleSession(page.goto.bind(page), "design-user-e2e", "design_user");
 
-    await expect(page.getByPlaceholder("可上传五金/钢料料单或修模改模图纸，也可以输入设计侧补充说明...")).toBeVisible();
+    await expect(page.getByPlaceholder(/可上传五金.*钢料料单/)).toBeVisible();
     await expect(page.getByRole("radiogroup", { name: "设计上传类型" })).toBeVisible();
     await expect(page.getByRole("radio", { name: "五金" })).toHaveAttribute("aria-checked", "true");
     await expect(page.locator(".approval-current-panel")).toHaveCount(0);
@@ -921,7 +1032,6 @@ test.describe("ERP 当前状态轻量审批壳", () => {
     await page.getByRole("button", { name: "批量生成工单" }).click();
 
     await expect(page.getByText("已生成 3 张工单")).toBeVisible();
-    await expect(page.getByRole("button", { name: "批量预排产" })).toBeVisible();
     await expect(page.locator(".work-order-generation-card")).toHaveCount(0);
     await expect(page.locator(".generated-work-orders-card")).toHaveCount(0);
   });
@@ -934,25 +1044,36 @@ test.describe("ERP 当前状态轻量审批壳", () => {
     await expect(page.getByRole("button", { name: "PR-STALE-OLD" })).toHaveCount(0);
 
     await page.locator(".approval-current-list button").filter({ hasText: "PR-E2E-DESIGN" }).click();
-    await expect(page.locator(".approval-preview-dialog")).toContainText("PR-E2E-DESIGN");
-    await page.getByRole("button", { name: "审批通过" }).click();
+    const designApprovalDrawer = page.getByRole("complementary", { name: /审批工具/ });
+    await expect(designApprovalDrawer).toContainText("PR-E2E-DESIGN");
+    await designApprovalDrawer.getByRole("button", { name: "通过" }).click();
     await expect(page.locator(".approval-current-list button").filter({ hasText: "PR-E2E-DESIGN" })).toHaveCount(0);
-    await expect(page.locator(".approval-current-panel")).toContainText("当前没有待处理订单");
+    await expect(page.locator(".approval-current-panel")).toContainText("暂无待处理审批");
 
     await gotoRoleSession(page.goto.bind(page), "purchase-manager-e2e", "purchase_manager");
     await expect(page.locator(".approval-current-panel")).toContainText("采购主管审批");
     await expect(page.locator(".approval-current-list button").filter({ hasText: "PR-E2E-PURCHASE" })).toHaveCount(1);
 
     await page.locator(".approval-current-list button").filter({ hasText: "PR-E2E-PURCHASE" }).click();
-    await expect(page.locator(".approval-preview-dialog")).toContainText("PR-E2E-PURCHASE");
-    await page.getByRole("button", { name: "审批通过" }).click();
+    const purchaseApprovalDrawer = page.getByRole("complementary", { name: /审批工具/ });
+    await expect(purchaseApprovalDrawer).toContainText("PR-E2E-PURCHASE");
+    await purchaseApprovalDrawer.getByRole("button", { name: "通过" }).click();
     await expect(page.locator(".approval-current-list button").filter({ hasText: "PR-E2E-PURCHASE" })).toHaveCount(0);
 
     await gotoRoleSession(page.goto.bind(page), "purchase-user-e2e", "purchase_user");
     await expect(page.locator(".approval-current-panel")).toHaveCount(0);
     await page.getByRole("button", { name: "订单中心" }).click();
-    const buyerTaskOrder = page.locator(".purchase-workbench-order").filter({ hasText: "PR-E2E-PURCHASE" });
-    const buyerTaskGroup = buyerTaskOrder.locator(".purchase-workbench-group").first();
+    const buyerTaskToggle = page.getByRole("button", { name: /^PR-E2E-PURCHASE\b/ }).first();
+    await buyerTaskToggle.click();
+    const buyerTaskGroupToggle = page.getByRole("button", { name: /^PR-E2E-PURCHASE\b.*purchase-default/ }).first();
+    await expect(buyerTaskGroupToggle).toBeVisible();
+    await buyerTaskGroupToggle.click();
+    const buyerTaskMaterialToggle = page.getByRole("button", { name: /^PR-E2E-PURCHASE\b.*purchase-default/ }).nth(1);
+    await expect(buyerTaskMaterialToggle).toBeVisible();
+    await buyerTaskMaterialToggle.click();
+    const buyerTaskGroup = buyerTaskMaterialToggle.locator(
+      "xpath=ancestor::section[contains(concat(' ', normalize-space(@class), ' '), ' purchase-workbench-order ')][1]",
+    );
     await expect(buyerTaskGroup).toContainText("待拆单");
     await buyerTaskGroup.getByRole("button", { name: /拆单处理/ }).click();
     await expect(buyerTaskGroup.locator(".purchase-workbench-split-card")).toBeVisible();
@@ -984,11 +1105,19 @@ test.describe("ERP 当前状态轻量审批壳", () => {
 
     await expect(page.getByRole("button", { name: "订单中心" })).toBeVisible();
     await expect(page.locator(".purchase-workbench-panel")).toBeVisible();
-    await expect(page.locator(".purchase-workbench-panel")).toContainText("REQ-E2E-STAFF");
+    await expect(page.locator(".purchase-workbench-panel")).toContainText("PR-E2E-STAFF");
     await expect(page.locator(".purchase-workbench-panel")).toContainText("待拆单");
-    const buyerTaskOrder = page.locator(".purchase-workbench-order").filter({ hasText: "REQ-E2E-STAFF" });
-    await expect(buyerTaskOrder.locator(".purchase-workbench-group")).toHaveCount(1);
-    const buyerTaskGroup = buyerTaskOrder.locator(".purchase-workbench-group").first();
+    const buyerTaskToggle = page.getByRole("button", { name: /^PR-E2E-STAFF\b/ }).first();
+    await buyerTaskToggle.click();
+    const buyerTaskGroupToggle = page.getByRole("button", { name: /^PR-E2E-STAFF\b.*mold-base/ }).first();
+    await expect(buyerTaskGroupToggle).toBeVisible();
+    await buyerTaskGroupToggle.click();
+    const buyerTaskMaterialToggle = page.getByRole("button", { name: /^PR-E2E-STAFF\b.*五金/ }).first();
+    await expect(buyerTaskMaterialToggle).toBeVisible();
+    await buyerTaskMaterialToggle.click();
+    const buyerTaskGroup = buyerTaskMaterialToggle.locator(
+      "xpath=ancestor::section[contains(concat(' ', normalize-space(@class), ' '), ' purchase-workbench-order ')][1]",
+    );
     await expect(buyerTaskGroup).toContainText("2个固定分组");
     await expect(buyerTaskGroup).toContainText("4条明细");
     await buyerTaskGroup.getByRole("button", { name: /^明细$/ }).click();
@@ -1203,8 +1332,8 @@ test.describe("ERP 当前状态轻量审批壳", () => {
             supplierCode: "S401",
             supplierName: "直采供应商A",
             priorityIndex: 1,
-            status: "published",
-            payload: { dispatchId: 9401 },
+            status: "pending_acceptance",
+            payload: { dispatchId: 9401, requiresPrice: false },
           },
         ],
       },
@@ -1349,19 +1478,19 @@ test.describe("ERP 当前状态轻量审批壳", () => {
       return order;
     };
 
-    const quoteOrder = await expandOrder("PR-E2E-QUOTE");
+    const quoteOrder = await expandPurchaseOrderPath("PG-E2E-QUOTE", "PR-E2E-QUOTE");
     await expect(quoteOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("供应商A");
     await expect(quoteOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("供应商B");
     await expect(quoteOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("供应商C");
     await expect(quoteOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("1/3 已完成");
 
-    const submittedOrder = await expandOrder("PR-E2E-SUBMITTED");
+    const submittedOrder = await expandPurchaseOrderPath("PG-E2E-SUBMITTED", "PR-E2E-SUBMITTED");
     await expect(submittedOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("报价供应商A");
     await expect(submittedOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("报价供应商C");
     await expect(submittedOrder.locator(".purchase-workbench-order-supplier-status")).not.toContainText("未报价供应商B");
     await expect(submittedOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("2/2 已完成");
 
-    const directOrder = await expandOrder("PR-E2E-DIRECT");
+    const directOrder = await expandPurchaseOrderPath("PG-E2E-DIRECT", "PR-E2E-DIRECT");
     await expect(directOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("供应商接单队列");
     await expect(directOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("直采供应商A");
     await expect(directOrder.locator(".purchase-workbench-order-supplier-status")).toContainText("直采供应商B");
@@ -1387,7 +1516,7 @@ test.describe("ERP 当前状态轻量审批壳", () => {
     await expect(queueStatusB).toContainText("0/1 已接单");
     await expect(queueStatusB).not.toContainText("当前采购订单还没有返回供应商接单队列");
 
-    const acceptedOrder = await expandOrder("PR-E2E-ACCEPTED");
+    const acceptedOrder = await expandPurchaseOrderPath("PG-E2E-ACCEPTED", "PR-E2E-ACCEPTED");
     const acceptedStatus = acceptedOrder.locator(".purchase-workbench-order-supplier-status").first();
     await expect(acceptedStatus).toContainText("接单供应商A");
     await expect(acceptedStatus).not.toContainText("未中标供应商B");

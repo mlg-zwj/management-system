@@ -17,13 +17,13 @@ import {
 } from "./purchaseWorkbenchRouteStatusModel";
 import { purchaseWorkbenchContextLines } from "./purchaseWorkbenchGroupContextModel";
 import { safePurchaseWorkbenchRuleLabel } from "./purchaseWorkbenchSplitGroupLabelModel";
-import { purchaseProgressLabel, purchaseStatusRank } from "./purchaseWorkbenchStatusModel";
+import { purchaseProgressLabel } from "./purchaseWorkbenchProgressLabelModel";
+import { purchaseStatusRank } from "./purchaseWorkbenchStatusModel";
 import {
   compactDisplayText,
   firstCompactText,
   getRecordArray,
 } from "./utils";
-
 export function uniqueCompactTexts(
   records: Array<Record<string, unknown> | null | undefined>,
   keys: string[],
@@ -193,7 +193,7 @@ export function createPurchaseWorkbenchGroup(input: {
     taskIds: input.taskIds?.filter(Boolean),
     totalCount,
     progressPercent,
-    progressLabel: purchaseProgressLabel(completedCount, totalCount),
+    progressLabel: purchaseProgressLabel(completedCount, totalCount, input.statusTone),
     statusLabel: input.statusLabel,
     statusTone: input.statusTone,
     supplierName: input.supplierName ?? undefined,
@@ -225,7 +225,7 @@ function withMergedPurchaseWorkbenchGroupProgress(
     totalCount,
     completedCount,
     progressPercent,
-    progressLabel: purchaseProgressLabel(completedCount, totalCount),
+    progressLabel: purchaseProgressLabel(completedCount, totalCount, group.statusTone),
   };
   return { ...nextGroup, contextLines: purchaseWorkbenchContextLines(nextGroup) };
 }

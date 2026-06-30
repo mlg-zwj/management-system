@@ -1,24 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, Loader2, Send } from "lucide-react";
 import type { BuyerProcurementTask } from "@/lib/api";
 import type { BuyerTaskReceiveSiteOption, PurchaseWorkbenchGroup } from "./types";
 import {
-  initialWorkbenchSplitExpandedGroupKeys,
-  nextWorkbenchSplitExpandedGroupKeys,
+  buyerTaskSplitDetailRow,
+  buyerTaskSplitGroupView,
   rawSplitGroupKeys,
   splitPublishSupplierCount,
-  workbenchSplitActiveGroupKey,
-  workbenchSplitCurrentReceiveSite,
-  workbenchSplitDisplayDetailCount,
-  workbenchSplitDisplayGroupKey,
-  workbenchSplitDisplayGroups,
-  workbenchSplitGroupKey,
-  workbenchSplitGroupName,
 } from "./splitTaskDisplayModel";
 import { PurchaseDrawingPreviewButton } from "./PurchaseDrawingPreview";
 import { useBuyerSplitTaskPublishModel } from "./useBuyerSplitTaskPublishModel";
+import { useSplitTaskGroupExpansion } from "./useSplitTaskGroupExpansion";
 
 export function PurchaseWorkbenchSplitTaskCard({
   busy,
@@ -39,32 +32,21 @@ export function PurchaseWorkbenchSplitTaskCard({
     groupReceiveSites,
     isPublished,
     publishGroups,
+    rawDetails,
     rawGroups,
     receiveSiteOptions,
     setGroupReceiveSites,
   } = useBuyerSplitTaskPublishModel({ receiveSites, task });
-  const displayGroups = workbenchSplitDisplayGroups(group, relatedGroups);
-  const displayGroupKey = workbenchSplitDisplayGroupKey(displayGroups);
-  const displayDetailCount = workbenchSplitDisplayDetailCount(displayGroups);
-  const groupKeys = rawSplitGroupKeys(rawGroups);
-  const activeGroupKey = workbenchSplitActiveGroupKey(group);
-  const [expandedGroupKeys, setExpandedGroupKeys] = useState<Record<string, boolean>>(
-    () => initialWorkbenchSplitExpandedGroupKeys(displayGroups, activeGroupKey),
+  const displayDetailCount = rawDetails.length;
+  const { expandedGroupKeys, toggleGroupExpanded } = useSplitTaskGroupExpansion(
+    rawGroups,
+    group.buyerTaskGroupKey ?? "",
+    task?.id,
   );
 
   function selectGroupReceiveSite(groupKey: string, site: string) {
     setGroupReceiveSites((current) => ({ ...current, [groupKey]: site }));
   }
-
-  function toggleGroupExpanded(groupKey: string) {
-    setExpandedGroupKeys((current) => ({ ...current, [groupKey]: !(current[groupKey] ?? false) }));
-  }
-
-  useEffect(() => {
-    setExpandedGroupKeys((current) => {
-      return nextWorkbenchSplitExpandedGroupKeys(current, displayGroups, activeGroupKey);
-    });
-  }, [activeGroupKey, displayGroupKey, groupKeys, task?.id]);
 
   if (!task) {
     return (
@@ -103,7 +85,7 @@ export function PurchaseWorkbenchSplitTaskCard({
           </div>
           <div>
             <dt>固定分组</dt>
-            <dd>{displayGroups.length} 个</dd>
+            <dd>{rawGroups.length} 个</dd>
           </div>
           <div>
             <dt>询价时效</dt>
@@ -116,16 +98,15 @@ export function PurchaseWorkbenchSplitTaskCard({
         </dl>
       </div>
       <div className="purchase-workbench-split-groups">
-        {displayGroups.map((item, index) => {
-          const key = workbenchSplitGroupKey(item);
-          const currentSite = workbenchSplitCurrentReceiveSite({
-            groupKey: key,
+        {rawGroups.map((item, index) => {
+          const { currentSite, details: groupDetails, detailCount, key, name } = buyerTaskSplitGroupView({
+            allDetails: rawDetails,
+            expandedGroupKeys,
+            group: item,
             groupReceiveSites,
-            rawGroups,
+            index,
             receiveSiteOptions,
           });
-          const name = workbenchSplitGroupName(item, index);
-          const groupDetails = item.details;
           const supplierCount = splitPublishSupplierCount(key, publishGroups);
           const isExpanded = expandedGroupKeys[key] ?? false;
           return (
@@ -138,12 +119,12 @@ export function PurchaseWorkbenchSplitTaskCard({
                   onClick={() => toggleGroupExpanded(key)}
                 >
                   <strong>{name}</strong>
-                  <span>{groupDetails.length} 条明细</span>
+                  <span>{detailCount} 条明细</span>
                   <span>{supplierCount > 0 ? `${supplierCount} 家候选供应商` : "暂无候选供应商"}</span>
                   {isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                   <span className="buyer-task-group-summary">
                     <strong>{name}</strong>
-                    <span>{groupDetails.length} 条明细</span>
+                    <span>{detailCount} 条明细</span>
                   </span>
                 </button>
                 <div className="buyer-task-site-toggle" role="radiogroup" aria-label={`${name}收货地区`}>
@@ -173,16 +154,19 @@ export function PurchaseWorkbenchSplitTaskCard({
                     <span>图纸</span>
                     <span>备注</span>
                   </div>
-                  {groupDetails.map((detail, detailIndex) => (
-                    <div className="workflow-detail-row" key={`${key}:${detail.id}:${detailIndex}`}>
-                      <span>{detailIndex + 1}</span>
-                      <strong>{detail.itemName}</strong>
-                      <span>{detail.specification}</span>
-                      <span>{detail.quantityLabel}</span>
-                      <PurchaseDrawingPreviewButton source={detail} />
-                      <span>{detail.partNo ?? item.materialTypeLabel}</span>
-                    </div>
-                  ))}
+                  {groupDetails.map((detail, detailIndex) => {
+                    const row = buyerTaskSplitDetailRow(detail, detailIndex);
+                    return (
+                      <div className="workflow-detail-row" key={`${key}:${row.keyPart}:${detailIndex}`}>
+                        <span>{row.indexLabel}</span>
+                        <strong>{row.name}</strong>
+                        <span>{row.specification}</span>
+                        <span>{row.quantity}</span>
+                        <PurchaseDrawingPreviewButton source={detail} />
+                        <span>{row.remark || row.keyPart}</span>
+                      </div>
+                    );
+                  })}
                   {groupDetails.length === 0 ? <div className="workflow-detail-empty">当前分组暂无明细。</div> : null}
                 </div>
               ) : null}

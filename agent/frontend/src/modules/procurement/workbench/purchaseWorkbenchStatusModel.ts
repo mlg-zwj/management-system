@@ -2,6 +2,7 @@ import type {
   PurchaseWorkbenchGroup,
   PurchaseWorkbenchStatusTone,
 } from "./types";
+import { purchaseProgressLabel } from "./purchaseWorkbenchProgressLabelModel";
 import { compactDisplayText, plainText } from "./utils";
 
 export const PURCHASE_WORKBENCH_STATUS_KEYS = [
@@ -190,10 +191,6 @@ export function purchaseWorkbenchDetailStatusLabel(
   return normalizedProcurementStatusLabel(sourceRecords, fallbackStatusLabel);
 }
 
-export function purchaseProgressLabel(completedCount: number, totalCount: number) {
-  return `发货进度 ${completedCount}/${totalCount}件`;
-}
-
 export function purchaseStatusRank(tone: PurchaseWorkbenchStatusTone) {
   return { muted: 0, pending: 1, active: 2, success: 3, accepting: 4, done: 5 }[tone];
 }
@@ -233,7 +230,7 @@ export function aggregatePurchaseNode(groups: PurchaseWorkbenchGroup[]) {
     completedCount,
     totalCount,
     progressPercent,
-    progressLabel: purchaseProgressLabel(completedCount, totalCount),
+    progressLabel: purchaseProgressLabel(completedCount, totalCount, status.tone),
     statusLabel: status.label,
     statusTone: status.tone,
   };

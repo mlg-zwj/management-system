@@ -166,6 +166,12 @@ export function orderDeliveryDate(order: ProcurementOrderAssignment) {
 }
 
 export function orderStatusLabel(status: string) {
+  if (status === "quote_pending") {
+    return "待报价";
+  }
+  if (status === "pending_acceptance") {
+    return "待接单";
+  }
   if (status === "published") {
     return "待确认";
   }
@@ -200,7 +206,7 @@ export function orderStatusLabel(status: string) {
 }
 
 export function orderStatusTone(status: string) {
-  if (status === "published") {
+  if (["published", "quote_pending", "pending_acceptance"].includes(status)) {
     return "ready";
   }
   if (["accepted", "quoted", "submitted_to_erp"].includes(status)) {
@@ -217,6 +223,9 @@ export function orderTaskTitle(requiresPrice: boolean) {
 }
 
 export function orderTaskHint(order: ProcurementOrderAssignment, requiresPrice: boolean) {
+  if (order.status === "quote_pending" || order.status === "pending_acceptance") {
+    return orderTaskHint({ ...order, status: "published" }, requiresPrice);
+  }
   if (order.status === "published") {
     return requiresPrice
       ? "请核对料单明细，填写报价后提交；交期按订单要求执行。"

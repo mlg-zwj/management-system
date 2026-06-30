@@ -29,7 +29,6 @@ from backend.app.erp_identity import (
 )
 from backend.app.events.schemas import StandardEvent
 from backend.app.modules.procurement import api_context
-from backend.app.modules.procurement.handlers import role_resident_sync
 from backend.app.platform.sessions import role_access as session_role_access
 from backend.app.platform.tasks.service import AgentTaskService
 from backend.app.routers import session_role_queue, session_sidebar_summaries
@@ -358,13 +357,9 @@ async def ensure_supplier_resident_session(
             **role_state_payload("supplier"),
         },
     )
-    supplier_orders: list[dict[str, Any]] = []
-    if erp_user is not None and erp_user.is_supplier:
-        supplier_orders = api_context.list_erp_supplier_execution_orders(erp_user.token, pageSize=20)
-    snapshot = await _sync_supplier_resident_orders(
+    snapshot = await _clear_supplier_resident_order_projection(
         session_state=session_state,
         snapshot=snapshot,
-        supplier_orders=supplier_orders,
         erp_user=erp_user,
     )
     return _session_response(snapshot)
@@ -588,19 +583,30 @@ async def get_session(
     return _session_response(snapshot)
 
 
-async def _sync_supplier_resident_orders(
+async def _clear_supplier_resident_order_projection(
     *,
     session_state: SessionStateService,
     snapshot: SessionSnapshot,
-    supplier_orders: list[dict[str, Any]],
     erp_user: ErpUserContext | None,
 ) -> SessionSnapshot:
-    return await role_resident_sync.sync_supplier_resident_orders(
-        session_state=session_state,
-        snapshot=snapshot,
-        supplier_orders=supplier_orders,
-        erp_user=erp_user,
-    )
+    state = dict(snapshot.state)
+    messages = [
+        item
+        for item in state.get("messages", [])
+        if isinstance(item, dict) and not item.get("supplierOrderId")
+    ]
+    patch: dict[str, Any] = {
+        "supplier_orders": [],
+        "messages": messages[-80:],
+    }
+    if state.get("status") == "supplier_resident_active":
+        patch["status"] = "supplier_resident_idle"
+    if erp_user is not None and erp_user.partner_id_int is not None:
+        patch["erpPartnerId"] = erp_user.partner_id_int
+        patch["erpPartnerName"] = erp_user.partner_name
+    if all(state.get(key) == value for key, value in patch.items()):
+        return snapshot
+    return await session_state.patch_state(snapshot.id, patch)
 
 
 def _is_admin_actor(

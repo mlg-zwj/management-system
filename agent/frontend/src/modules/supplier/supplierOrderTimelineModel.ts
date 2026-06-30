@@ -68,49 +68,9 @@ export function getSupplierResidentOrderTimelineItems(
   sessionState: Record<string, unknown> | undefined,
   events: StandardEvent[],
 ): SupplierOrderTimelineItem[] {
-  const stateById = new Map<string, ProcurementOrderAssignment>();
-  const stateOrders = sessionState?.supplier_orders;
-  if (Array.isArray(stateOrders)) {
-    stateOrders.forEach((item) => {
-      if (item && typeof item === "object" && !Array.isArray(item)) {
-        const order = item as ProcurementOrderAssignment;
-        if (typeof order.id === "string") {
-          stateById.set(order.id, order);
-        }
-      }
-    });
-  }
-
-  const byId = new Map<string, SupplierOrderTimelineItem>();
-  for (const event of events) {
-    if (event.type !== "workflow.supplier.order_received") {
-      continue;
-    }
-    const assignment = event.payload.assignment;
-    if (assignment && typeof assignment === "object" && !Array.isArray(assignment)) {
-      const eventOrder = assignment as ProcurementOrderAssignment;
-      if (typeof eventOrder.id === "string") {
-        byId.set(eventOrder.id, {
-          id: eventOrder.id,
-          order: stateById.get(eventOrder.id) ?? eventOrder,
-          seq: event.seq,
-        });
-      }
-    }
-  }
-
-  let fallbackSeq = Number.MAX_SAFE_INTEGER - 10_000;
-  for (const [id, order] of stateById.entries()) {
-    if (!byId.has(id)) {
-      byId.set(id, {
-        id,
-        order,
-        seq: fallbackSeq++,
-      });
-    }
-  }
-
-  return Array.from(byId.values()).sort((left, right) => left.seq - right.seq);
+  void sessionState;
+  void events;
+  return [];
 }
 
 export function buildTimelineItems<

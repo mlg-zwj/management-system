@@ -22,6 +22,12 @@ import {
   text,
 } from "./supplierOrderSessionModel";
 import {
+  orderCanReportException,
+  orderCanReply,
+  orderCanShip,
+  orderRequiresPrice,
+} from "./supplierOrderActionModel";
+import {
   shipmentOptionKey,
   shipmentOptionLabel,
   shipmentOptionRemaining,
@@ -37,9 +43,11 @@ import { SupplierOrderShipmentPanel } from "./SupplierOrderShipmentPanel";
 export function SupplierOrderSessionPanel({
   assignment,
   onOpenExceptionReport,
+  onOrderUpdated,
 }: {
   assignment: ProcurementOrderAssignment;
   onOpenExceptionReport?: (assignment: ProcurementOrderAssignment) => void;
+  onOrderUpdated?: (assignment: ProcurementOrderAssignment) => void;
 }) {
   const [order, setOrder] = useState(assignment);
   const [linePrices, setLinePrices] = useState<string[]>([]);
@@ -57,12 +65,10 @@ export function SupplierOrderSessionPanel({
   const [shipmentLoading, setShipmentLoading] = useState(false);
 
   const rows = detailsFrom(order);
-  const requiresPrice = order.payload.requiresPrice !== false;
-  const canReply = requiresPrice
-    ? ["published", "quoted", "rejected"].includes(order.status)
-    : order.status === "published";
-  const canReportException = order.status === "accepted";
-  const canShip = ["accepted", "exception_reported"].includes(order.status);
+  const requiresPrice = orderRequiresPrice(order);
+  const canReply = orderCanReply(order);
+  const canReportException = orderCanReportException(order);
+  const canShip = orderCanShip(order);
   const linePricePayload = rows.map((detail, index) => ({
     detailIndex: index + 1,
     materialName: text(detail.materialName ?? detail.partName, ""),
@@ -190,6 +196,11 @@ export function SupplierOrderSessionPanel({
     }));
   }
 
+  function applyUpdatedOrder(updated: ProcurementOrderAssignment) {
+    setOrder(updated);
+    onOrderUpdated?.(updated);
+  }
+
   async function submitReply(accepted: boolean) {
     if (!canReply) {
       setNotice("当前订单状态不允许重复提交回复。");
@@ -224,7 +235,7 @@ export function SupplierOrderSessionPanel({
           : {}),
       };
       const updated = await replySupplierOrder(order.id, replyPayload);
-      setOrder(updated);
+      applyUpdatedOrder(updated);
       setNotice(
         accepted
           ? requiresPrice
@@ -305,7 +316,7 @@ export function SupplierOrderSessionPanel({
         remark: shipmentRemark.trim() || null,
         detailList,
       });
-      setOrder(result.order);
+      applyUpdatedOrder(result.order);
       setShipmentLogisticsNo("");
       setShipmentExpectedArrival("");
       setShipmentRemark("");

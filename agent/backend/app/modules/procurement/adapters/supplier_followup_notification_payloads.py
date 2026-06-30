@@ -57,12 +57,6 @@ def resident_followup_projection(
     order_session_summary: dict[str, Any] | None,
 ) -> dict[str, Any]:
     assignment_id = str(assignment.get("id") or "")
-    current_orders = list_dicts(state.get("supplier_orders"))
-    next_orders = [
-        item for item in current_orders if str(item.get("id") or "") != assignment_id
-    ]
-    next_orders.insert(0, assignment)
-
     current_messages = list_dicts(state.get("messages"))
     next_messages = current_messages if already_recorded else [*current_messages, message]
     current_linked_sessions = list_dicts(state.get("supplier_order_sessions"))
@@ -75,7 +69,6 @@ def resident_followup_projection(
         ]
         next_linked_sessions.insert(0, order_session_summary)
     return {
-        "supplier_orders": next_orders[:50],
         "supplier_order_sessions": next_linked_sessions[:50],
         "messages": next_messages[-80:],
         "unread": True,

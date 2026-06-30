@@ -20,6 +20,12 @@ def test_supplier_order_home_is_owned_by_supplier_module() -> None:
 
     assert "@/modules/supplier/SupplierOrderHome" in chat_page
     assert "<SupplierOrderHome" in chat_page
+    assert "uniqueSupplierOrders(orders)" in chat_page
+    assert '"quote_pending"' in home_model
+    assert '"pending_acceptance"' in home_model
+    assert "export function canSupplierReplyOrder(" in home_model
+    assert "const groupId = order.payload.groupId ?? order.payload.splitGroupId ?? erpItem.groupId;" in home_model
+    assert "{canSupplierReplyOrder(order) ? (" in home_component
     assert "@/modules/procurement/" not in home_model
     for marker in [
         "function supplierOrderHomeSections(",
@@ -52,6 +58,48 @@ def test_supplier_order_home_is_owned_by_supplier_module() -> None:
         'hint: "已接单订单登记发货"',
     ]:
         assert marker not in home_model
+
+
+def test_supplier_resident_workbench_uses_erp_realtime_orders() -> None:
+    session_conversation = (FRONTEND_SRC / "components" / "SessionConversation.tsx").read_text(
+        encoding="utf-8"
+    )
+    auxiliary_panels = (
+        FRONTEND_SRC / "components" / "SessionConversationAuxiliaryPanels.tsx"
+    ).read_text(encoding="utf-8")
+    supplier_workbench_wrapper = (
+        FRONTEND_SRC / "components" / "SessionConversationSupplierWorkbench.tsx"
+    ).read_text(encoding="utf-8")
+    api = (FRONTEND_SRC / "lib" / "api.ts").read_text(encoding="utf-8")
+    workbench = (
+        FRONTEND_SRC / "modules" / "supplier" / "SupplierResidentWorkbench.tsx"
+    ).read_text(encoding="utf-8")
+
+    assert "const showSupplierResidentWorkbench = effectiveRoleResidentKey === \"supplier\";" in session_conversation
+    assert "@/components/SessionConversationSupplierWorkbench" in session_conversation
+    assert "<SessionConversationSupplierWorkbench" in session_conversation
+    assert "showSupplierResidentWorkbench={false}" in session_conversation
+    assert "supplierForm={showSupplierResidentWorkbench ? null : supplierForm}" in session_conversation
+    assert "supplierPrompt={showSupplierResidentWorkbench ? null : supplierPrompt}" in session_conversation
+    assert "@/modules/supplier/SupplierResidentWorkbench" in supplier_workbench_wrapper
+    assert "<SupplierResidentWorkbench" in supplier_workbench_wrapper
+    assert "@/modules/supplier/SupplierResidentWorkbench" in auxiliary_panels
+    assert "listSupplierOrders()" in workbench
+    assert "./supplierOrderHomeModel" in workbench
+    assert "const uniqueOrders = uniqueSupplierOrders(nextOrders);" in workbench
+    assert "setOrders(uniqueOrders);" in workbench
+    assert "uniqueSupplierOrders(next.some((order) => order.id === updated.id) ? next : [updated, ...current])" in workbench
+    assert "<SupplierOrderHome" in workbench
+    assert "<SupplierOrderSessionPanel" in workbench
+    assert "onOrderUpdated={updateOrderFromAction}" in workbench
+    assert "void loadOrders();" in workbench
+    assert "useSearchParams" in workbench
+    assert 'searchParams.get("supplierOrderId")' in workbench
+    assert "requestedOrderExists" in workbench
+    assert "未在当前供应商实时订单列表中找到该订单" in workbench
+    assert "supplier_orders" not in workbench
+    assert "Array.isArray(orders)" in api
+    assert "供应商订单接口响应格式不正确" in api
 
 
 def test_supplier_order_timeline_model_is_owned_by_supplier_module() -> None:
@@ -95,6 +143,8 @@ def test_supplier_order_timeline_model_is_owned_by_supplier_module() -> None:
         "export function supplierOrderTimelineOrderNo(",
     ]:
         assert marker in timeline_model
+    assert "workflow.supplier.order_received" not in timeline_model
+    assert "supplier_orders" not in timeline_model
 
 
 def test_supplier_inquiry_response_form_is_owned_by_supplier_module() -> None:
@@ -169,11 +219,16 @@ def test_supplier_order_session_models_are_owned_by_supplier_module() -> None:
         / "supplier"
         / "supplierOrderShipmentModel.ts"
     ).read_text(encoding="utf-8")
+    action_model = (
+        FRONTEND_SRC / "modules" / "supplier" / "supplierOrderActionModel.ts"
+    ).read_text(encoding="utf-8")
 
     assert "./supplierOrderSessionModel" in panel
     assert "./supplierOrderShipmentModel" in panel
+    assert "./supplierOrderActionModel" in panel
     assert "@/modules/procurement/" not in session_model
     assert "@/modules/procurement/" not in shipment_model
+    assert "@/modules/procurement/" not in action_model
     for marker in [
         "function detailDisplayRecord(",
         "function detailColumns(",
@@ -193,6 +248,13 @@ def test_supplier_order_session_models_are_owned_by_supplier_module() -> None:
         "export function existingLinePrices(",
     ]:
         assert marker in session_model
+    for marker in [
+        "export function supplierOrderActionSet(",
+        "export function orderRequiresPrice(",
+        "export function orderCanReply(",
+        "export function orderCanShip(",
+    ]:
+        assert marker in action_model
     for marker in [
         "export function shipmentSelectionDefaults(",
         "export function shipmentQtyDefaults(",
@@ -220,6 +282,12 @@ def test_supplier_order_detail_panel_is_split_from_session_panel() -> None:
     assert 'quotedPrice: numberOrNull(linePrices[index] ?? "")' in panel
     assert "linePrices: linePricePayload" in panel
     assert "replySupplierOrder(order.id, replyPayload)" in panel
+    assert "onOrderUpdated?.(updated)" in panel
+    assert "applyUpdatedOrder(updated)" in panel
+    assert "applyUpdatedOrder(result.order)" in panel
+    assert "const requiresPrice = orderRequiresPrice(order)" in panel
+    assert "const canReply = orderCanReply(order)" in panel
+    assert "const canShip = orderCanShip(order)" in panel
     assert "linePrices={linePrices}" in panel
     assert "onLinePriceChange={setLinePrice}" in panel
     for marker in [

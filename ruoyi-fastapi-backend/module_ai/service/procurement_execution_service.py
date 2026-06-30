@@ -8,6 +8,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from module_admin.entity.vo.user_vo import CurrentUserModel
+from module_admin.service.purchase_drawing_snapshot_service import PurchaseDrawingSnapshotService
+from module_admin.service.purchase_workbench_service import PurchaseWorkbenchService
 
 
 class ProcurementExecutionService:
@@ -68,12 +70,14 @@ class ProcurementExecutionService:
         )
         total = await db.scalar(text(cls._items_sql(count_only=True)), params)
         rows = await db.execute(text(cls._items_sql(count_only=False)), params)
+        items = [cls._normalize_item(row) for row in rows.mappings().all()]
+        items = await cls._enrich_split_workbench_items(db, items)
         return {
             "generatedAt": cls._iso(datetime.now()),
             "pageNum": max(1, int(page_num or 1)),
             "pageSize": cls._page_size(page_size),
             "total": int(total or 0),
-            "items": [cls._normalize_item(row) for row in rows.mappings().all()],
+            "items": items,
         }
 
     @classmethod
@@ -91,20 +95,26 @@ class ProcurementExecutionService:
             return {"itemKey": item_key, "found": False}
         detail: dict[str, Any] = {"found": True, "item": item}
         if kind == "request":
-            detail["requestDetails"] = await cls._rows(db, cls.REQUEST_DETAILS_SQL, {"request_id": raw_id})
+            detail["requestDetails"] = await cls._rows(db, cls.REQUEST_DETAILS_SQL, {"request_id": raw_id}, enrich_drawings=True)
             detail["splitGroups"] = await cls._rows(db, cls.REQUEST_GROUPS_SQL, {"request_id": raw_id})
+            if not detail["splitGroups"]:
+                workbench_detail = await cls._split_workbench_detail(db, raw_id)
+                if workbench_detail:
+                    detail["splitWorkbench"] = workbench_detail
+                    detail["requestDetails"] = workbench_detail.get("pendingDetails") or detail["requestDetails"]
+                    detail["splitGroups"] = cls._workbench_split_groups_with_details(workbench_detail)
         elif kind in {"group", "dispatch"}:
             group_id = item.get("groupId") or item.get("sourceId") or raw_id
-            detail["groupDetails"] = await cls._rows(db, cls.GROUP_DETAILS_SQL, {"group_id": group_id})
+            detail["groupDetails"] = await cls._rows(db, cls.GROUP_DETAILS_SQL, {"group_id": group_id}, enrich_drawings=True)
             detail["candidateSuppliers"] = await cls._rows(db, cls.GROUP_CANDIDATES_SQL, {"group_id": group_id})
             detail["dispatches"] = await cls._rows(db, cls.GROUP_DISPATCHES_SQL, {"group_id": group_id})
             detail["messages"] = await cls._rows(db, cls.GROUP_MESSAGES_SQL, {"group_id": group_id})
         elif kind == "order":
-            detail["orderDetails"] = await cls._rows(db, cls.ORDER_DETAILS_SQL, {"order_id": raw_id})
+            detail["orderDetails"] = await cls._rows(db, cls.ORDER_DETAILS_SQL, {"order_id": raw_id}, enrich_drawings=True)
             detail["deliveries"] = await cls._rows(db, cls.ORDER_DELIVERIES_SQL, {"order_id": raw_id})
             detail["inbounds"] = await cls._rows(db, cls.ORDER_INBOUNDS_SQL, {"order_id": raw_id})
         elif kind == "delivery":
-            detail["deliveryDetails"] = await cls._rows(db, cls.DELIVERY_DETAILS_SQL, {"delivery_id": raw_id})
+            detail["deliveryDetails"] = await cls._rows(db, cls.DELIVERY_DETAILS_SQL, {"delivery_id": raw_id}, enrich_drawings=True)
             detail["arrivalConfirms"] = await cls._rows(db, cls.DELIVERY_ARRIVALS_SQL, {"delivery_id": raw_id})
         return cls._normalize(detail)
 
@@ -166,7 +176,7 @@ class ProcurementExecutionService:
             group_id = item.get("groupId")
             detail: dict[str, Any] = {"found": True, "item": item}
             if group_id:
-                detail["groupDetails"] = await cls._rows(db, cls.GROUP_DETAILS_SQL, {"group_id": group_id})
+                detail["groupDetails"] = await cls._rows(db, cls.GROUP_DETAILS_SQL, {"group_id": group_id}, enrich_drawings=True)
                 detail["candidateSuppliers"] = await cls._rows(db, cls.GROUP_CANDIDATES_SQL, {"group_id": group_id})
                 detail["dispatches"] = await cls._rows(db, cls.GROUP_DISPATCHES_SQL, {"group_id": group_id})
                 detail["messages"] = await cls._rows(db, cls.GROUP_MESSAGES_SQL, {"group_id": group_id})
@@ -212,6 +222,10 @@ WITH request_items AS (
       FROM purchase_request_detail prd2
       WHERE prd2.request_id = pr.id
     ), '[]'::jsonb) AS details,
+    '[]'::jsonb AS split_groups,
+    '[]'::jsonb AS candidate_suppliers,
+    '[]'::jsonb AS dispatches,
+    '[]'::jsonb AS messages,
     concat_ws(' ', pr.request_no, pr.title, max(prd.mold_no), string_agg(coalesce(prd.material_name, ''), ' ')) AS search_text
   FROM purchase_request pr
   JOIN purchase_request_detail prd ON prd.request_id = pr.id
@@ -269,10 +283,28 @@ group_items AS (
       ELSE jsonb_build_array('send_inquiry')
     END AS actions,
     coalesce((
-      SELECT jsonb_agg(to_jsonb(gd2) ORDER BY gd2.sorted_no NULLS LAST, gd2.id)
+      SELECT jsonb_agg(to_jsonb(gd2) || jsonb_build_object('remark', prd2.remark) ORDER BY gd2.sorted_no NULLS LAST, gd2.id)
       FROM purchase_request_split_group_detail gd2
+      LEFT JOIN purchase_request_detail prd2 ON prd2.id = gd2.request_detail_id
       WHERE gd2.group_id = g.id
     ), '[]'::jsonb) AS details,
+    '[]'::jsonb AS split_groups,
+    coalesce((
+      SELECT jsonb_agg(to_jsonb(c) ORDER BY c.rank_no NULLS LAST, c.id)
+      FROM purchase_request_group_supplier_candidate c
+      WHERE c.split_group_id = g.id
+    ), '[]'::jsonb) AS candidate_suppliers,
+    coalesce((
+      SELECT jsonb_agg(to_jsonb(d2) ORDER BY d2.priority_index NULLS LAST, d2.id)
+      FROM purchase_supplier_ai_dispatch d2
+      WHERE d2.source_type = 'split_group' AND d2.source_id = g.id AND coalesce(d2.is_deleted, 0) = 0
+    ), '[]'::jsonb) AS dispatches,
+    coalesce((
+      SELECT jsonb_agg(to_jsonb(msg) ORDER BY msg.sequence_no NULLS LAST, msg.id)
+      FROM purchase_supplier_ai_message msg
+      JOIN purchase_supplier_ai_dispatch d3 ON d3.id = msg.dispatch_id
+      WHERE d3.source_type = 'split_group' AND d3.source_id = g.id AND coalesce(d3.is_deleted, 0) = 0
+    ), '[]'::jsonb) AS messages,
     concat_ws(' ', g.request_no, g.group_no, g.supplier_name, g.mold_no, g.category_name, string_agg(coalesce(gd.material_name, ''), ' ')) AS search_text
   FROM purchase_request_split_group g
   JOIN purchase_request pr ON pr.id = g.request_id
@@ -286,6 +318,12 @@ group_items AS (
     AND g.order_no IS NULL
     AND lower(trim(coalesce(g.group_status, ''))) NOT IN ('cancelled', 'canceled', 'deleted', 'rejected')
   GROUP BY g.id
+),
+order_dispatches AS (
+  SELECT source_id AS order_id, max(id) AS dispatch_id
+  FROM purchase_supplier_ai_dispatch
+  WHERE source_type = 'purchase_order' AND coalesce(is_deleted, 0) = 0
+  GROUP BY source_id
 ),
 order_items AS (
   SELECT
@@ -311,7 +349,7 @@ order_items AS (
     po.request_no,
     NULL::bigint AS group_id,
     NULL::text AS group_no,
-    max(d.id) AS dispatch_id,
+    max(od.dispatch_id) AS dispatch_id,
     po.id AS order_id,
     po.order_no,
     po.partner_id AS supplier_id,
@@ -331,15 +369,28 @@ order_items AS (
       ELSE jsonb_build_array('followup')
     END AS actions,
     coalesce((
-      SELECT jsonb_agg(to_jsonb(pod2) ORDER BY pod2.id)
+      SELECT jsonb_agg(to_jsonb(pod2) || jsonb_build_object('remark', prd2.remark) ORDER BY pod2.id)
       FROM purchase_order_detail pod2
+      LEFT JOIN purchase_request_detail prd2 ON prd2.id = pod2.request_detail_id
       WHERE pod2.order_id = po.id
     ), '[]'::jsonb) AS details,
+    '[]'::jsonb AS split_groups,
+    '[]'::jsonb AS candidate_suppliers,
+    coalesce((
+      SELECT jsonb_agg(to_jsonb(d2) ORDER BY d2.priority_index NULLS LAST, d2.id)
+      FROM purchase_supplier_ai_dispatch d2
+      WHERE d2.source_type = 'purchase_order' AND d2.source_id = po.id AND coalesce(d2.is_deleted, 0) = 0
+    ), '[]'::jsonb) AS dispatches,
+    coalesce((
+      SELECT jsonb_agg(to_jsonb(msg) ORDER BY msg.sequence_no NULLS LAST, msg.id)
+      FROM purchase_supplier_ai_message msg
+      JOIN purchase_supplier_ai_dispatch d3 ON d3.id = msg.dispatch_id
+      WHERE d3.source_type = 'purchase_order' AND d3.source_id = po.id AND coalesce(d3.is_deleted, 0) = 0
+    ), '[]'::jsonb) AS messages,
     concat_ws(' ', po.request_no, po.order_no, po.partner_name, po.mold_no, string_agg(coalesce(pod.material_name, ''), ' ')) AS search_text
   FROM purchase_order po
   LEFT JOIN purchase_order_detail pod ON pod.order_id = po.id
-  LEFT JOIN purchase_supplier_ai_dispatch d
-    ON d.source_type = 'purchase_order' AND d.source_id = po.id AND coalesce(d.is_deleted, 0) = 0
+  LEFT JOIN order_dispatches od ON od.order_id = po.id
   LEFT JOIN (
     SELECT purchase_order_id, sum(delivery_qty) AS delivery_qty, sum(arrival_confirmed_qty) AS arrival_confirmed_qty
     FROM purchase_supplier_delivery
@@ -391,6 +442,10 @@ delivery_items AS (
       FROM purchase_supplier_delivery_detail dd2
       WHERE dd2.delivery_id = del.id
     ), '[]'::jsonb) AS details,
+    '[]'::jsonb AS split_groups,
+    '[]'::jsonb AS candidate_suppliers,
+    '[]'::jsonb AS dispatches,
+    '[]'::jsonb AS messages,
     concat_ws(' ', del.delivery_no, del.purchase_order_no, del.partner_name, max(dd.mold_no), string_agg(coalesce(dd.material_name, ''), ' ')) AS search_text
   FROM purchase_supplier_delivery del
   JOIN purchase_order po ON po.id = del.purchase_order_id
@@ -435,6 +490,10 @@ exception_items AS (
     coalesce(ex.updated_at, ex.created_at) AS updated_at,
     jsonb_build_array('handle_exception') AS actions,
     jsonb_build_array(to_jsonb(ex)) AS details,
+    '[]'::jsonb AS split_groups,
+    '[]'::jsonb AS candidate_suppliers,
+    '[]'::jsonb AS dispatches,
+    '[]'::jsonb AS messages,
     concat_ws(' ', ex.purchase_order_no, ex.partner_name, ex.material_name, ex.exception_type, ex.remark) AS search_text
   FROM purchase_supplier_delivery_exception ex
   LEFT JOIN purchase_order po ON po.id = ex.purchase_order_id
@@ -498,8 +557,9 @@ WITH dispatch_items AS (
       ELSE jsonb_build_array()
     END AS actions,
     coalesce((
-      SELECT jsonb_agg(to_jsonb(gd2) ORDER BY gd2.sorted_no NULLS LAST, gd2.id)
+      SELECT jsonb_agg(to_jsonb(gd2) || jsonb_build_object('remark', prd2.remark) ORDER BY gd2.sorted_no NULLS LAST, gd2.id)
       FROM purchase_request_split_group_detail gd2
+      LEFT JOIN purchase_request_detail prd2 ON prd2.id = gd2.request_detail_id
       WHERE gd2.group_id = g.id
     ), '[]'::jsonb) AS details,
     concat_ws(' ', d.source_no, d.supplier_name, g.request_no, g.group_no, po.order_no, coalesce(g.mold_no, po.mold_no)) AS search_text
@@ -509,7 +569,29 @@ WITH dispatch_items AS (
   WHERE coalesce(d.is_deleted, 0) = 0
     AND d.supplier_id = :partner_id
     AND d.source_type = 'split_group'
-    AND lower(trim(coalesce(d.status, ''))) NOT IN ('closed', 'cancelled', 'canceled', 'deleted')
+    AND g.order_id IS NULL
+    AND g.order_no IS NULL
+    AND NOT EXISTS (
+      SELECT 1
+      FROM purchase_order po_done
+      JOIN purchase_order_detail pod_done ON pod_done.order_id = po_done.id
+      JOIN purchase_request_split_group_detail gd_done
+        ON gd_done.request_detail_id = pod_done.request_detail_id
+      WHERE gd_done.group_id = g.id
+        AND po_done.partner_id = d.supplier_id
+        AND coalesce(po_done.is_deleted, 0) = 0
+        AND coalesce(po_done.status, 0) <> 4
+    )
+    AND (
+      (d.stage = 'quote' AND lower(trim(coalesce(d.status, ''))) IN ('quote_pending', 'pending_quote'))
+      OR (d.stage = 'accept' AND lower(trim(coalesce(d.status, ''))) IN ('accept_pending', 'pending'))
+    )
+),
+order_dispatches AS (
+  SELECT source_id AS order_id, max(id) AS dispatch_id
+  FROM purchase_supplier_ai_dispatch
+  WHERE source_type = 'purchase_order' AND coalesce(is_deleted, 0) = 0
+  GROUP BY source_id
 ),
 order_items AS (
   SELECT
@@ -520,9 +602,9 @@ order_items AS (
     CASE po.supplier_confirm_status WHEN 1 THEN '已接单' WHEN 2 THEN '已拒单' ELSE '待接单' END AS status_label,
     po.request_id,
     po.request_no,
-    NULL::bigint AS group_id,
-    NULL::text AS group_no,
-    max(d.id) AS dispatch_id,
+    max(g_order.id) AS group_id,
+    max(g_order.group_no) AS group_no,
+    max(od.dispatch_id) AS dispatch_id,
     po.id AS order_id,
     po.order_no,
     po.partner_id AS supplier_id,
@@ -537,16 +619,23 @@ order_items AS (
     ) AS progress,
     po.expected_date AS deadline_at,
     coalesce(po.updated_at, po.created_at) AS updated_at,
-    CASE WHEN po.supplier_confirm_status = 1 THEN jsonb_build_array('create_delivery') ELSE jsonb_build_array('accept_order', 'reject_order') END AS actions,
+    CASE
+      WHEN po.supplier_confirm_status = 1 THEN jsonb_build_array('create_delivery')
+      WHEN coalesce(po.supplier_confirm_status, 0) = 0 THEN jsonb_build_array('accept_order', 'reject_order')
+      ELSE jsonb_build_array()
+    END AS actions,
     coalesce((
-      SELECT jsonb_agg(to_jsonb(pod2) ORDER BY pod2.id)
+      SELECT jsonb_agg(to_jsonb(pod2) || jsonb_build_object('remark', prd2.remark) ORDER BY pod2.id)
       FROM purchase_order_detail pod2
+      LEFT JOIN purchase_request_detail prd2 ON prd2.id = pod2.request_detail_id
       WHERE pod2.order_id = po.id
     ), '[]'::jsonb) AS details,
     concat_ws(' ', po.request_no, po.order_no, po.partner_name, po.mold_no, string_agg(coalesce(pod.material_name, ''), ' ')) AS search_text
   FROM purchase_order po
   LEFT JOIN purchase_order_detail pod ON pod.order_id = po.id
-  LEFT JOIN purchase_supplier_ai_dispatch d ON d.source_type = 'purchase_order' AND d.source_id = po.id AND coalesce(d.is_deleted, 0) = 0
+  LEFT JOIN purchase_request_split_group_detail gd_order ON gd_order.request_detail_id = pod.request_detail_id
+  LEFT JOIN purchase_request_split_group g_order ON g_order.id = gd_order.group_id AND coalesce(g_order.is_deleted, 0) = 0
+  LEFT JOIN order_dispatches od ON od.order_id = po.id
   LEFT JOIN (
     SELECT purchase_order_id, sum(delivery_qty) AS delivery_qty, sum(arrival_confirmed_qty) AS arrival_confirmed_qty
     FROM purchase_supplier_delivery
@@ -583,10 +672,11 @@ WHERE request_id = :request_id AND coalesce(is_deleted, 0) = 0
 ORDER BY id
 """
     GROUP_DETAILS_SQL = """
-SELECT *
-FROM purchase_request_split_group_detail
-WHERE group_id = :group_id
-ORDER BY sorted_no NULLS LAST, id
+SELECT gd.*, prd.remark
+FROM purchase_request_split_group_detail gd
+LEFT JOIN purchase_request_detail prd ON prd.id = gd.request_detail_id
+WHERE gd.group_id = :group_id
+ORDER BY gd.sorted_no NULLS LAST, gd.id
 """
     GROUP_CANDIDATES_SQL = """
 SELECT *
@@ -608,10 +698,11 @@ WHERE d.source_type = 'split_group' AND d.source_id = :group_id
 ORDER BY msg.sequence_no NULLS LAST, msg.id
 """
     ORDER_DETAILS_SQL = """
-SELECT *
-FROM purchase_order_detail
-WHERE order_id = :order_id
-ORDER BY id
+SELECT pod.*, prd.remark
+FROM purchase_order_detail pod
+LEFT JOIN purchase_request_detail prd ON prd.id = pod.request_detail_id
+WHERE pod.order_id = :order_id
+ORDER BY pod.id
 """
     ORDER_DELIVERIES_SQL = """
 SELECT *
@@ -626,10 +717,12 @@ WHERE order_id = :order_id AND coalesce(is_deleted, 0) = 0
 ORDER BY id
 """
     DELIVERY_DETAILS_SQL = """
-SELECT *
-FROM purchase_supplier_delivery_detail
-WHERE delivery_id = :delivery_id
-ORDER BY id
+SELECT pdd.*, prd.remark
+FROM purchase_supplier_delivery_detail pdd
+LEFT JOIN purchase_order_detail pod ON pod.id = pdd.purchase_order_detail_id
+LEFT JOIN purchase_request_detail prd ON prd.id = pod.request_detail_id
+WHERE pdd.delivery_id = :delivery_id
+ORDER BY pdd.id
 """
     DELIVERY_ARRIVALS_SQL = """
 SELECT ac.*, acd.*
@@ -697,9 +790,100 @@ ORDER BY ac.id, acd.id
         return None
 
     @classmethod
-    async def _rows(cls, db: AsyncSession, sql: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+    async def _rows(
+        cls,
+        db: AsyncSession,
+        sql: str,
+        params: dict[str, Any],
+        *,
+        enrich_drawings: bool = False,
+    ) -> list[dict[str, Any]]:
         result = await db.execute(text(sql), params)
-        return [cls._normalize(dict(row)) for row in result.mappings().all()]
+        rows = [dict(row) for row in result.mappings().all()]
+        return cls._normalize_detail_rows(rows) if enrich_drawings else [cls._normalize(row) for row in rows]
+
+    @classmethod
+    async def _enrich_split_workbench_items(cls, db: AsyncSession, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        enriched: list[dict[str, Any]] = []
+        for item in items:
+            if item.get("stage") != "split" or not str(item.get("itemKey") or "").startswith("request:"):
+                enriched.append(item)
+                continue
+            request_id = item.get("requestId")
+            try:
+                normalized_request_id = int(request_id)
+            except (TypeError, ValueError):
+                enriched.append(item)
+                continue
+            workbench_detail = await cls._split_workbench_detail(db, normalized_request_id)
+            if not workbench_detail:
+                enriched.append(item)
+                continue
+            pending_details = workbench_detail.get("pendingDetails") if isinstance(workbench_detail.get("pendingDetails"), list) else []
+            split_groups = cls._workbench_split_groups_with_details(workbench_detail)
+            item = {
+                **item,
+                "details": pending_details or item.get("details") or [],
+                "splitGroups": split_groups,
+                "candidateSuppliers": cls._flatten_group_suppliers(split_groups),
+                "itemCount": len(pending_details) or item.get("itemCount") or 0,
+            }
+            enriched.append(item)
+        return enriched
+
+    @classmethod
+    async def _split_workbench_detail(cls, db: AsyncSession, request_id: int) -> dict[str, Any] | None:
+        try:
+            detail = await PurchaseWorkbenchService.get_split_workbench_detail_services(db, int(request_id))
+        except ValueError:
+            return None
+        if hasattr(detail, "model_dump"):
+            payload = detail.model_dump(mode="json")
+        else:
+            payload = detail
+        normalized = cls._normalize(payload)
+        return normalized if isinstance(normalized, dict) else None
+
+    @classmethod
+    def _workbench_split_groups_with_details(cls, detail: dict[str, Any]) -> list[dict[str, Any]]:
+        pending_details = detail.get("pendingDetails") if isinstance(detail.get("pendingDetails"), list) else []
+        detail_by_id: dict[int, dict[str, Any]] = {}
+        for row in pending_details:
+            if not isinstance(row, dict):
+                continue
+            try:
+                detail_by_id[int(row.get("requestDetailId"))] = row
+            except (TypeError, ValueError):
+                continue
+        result: list[dict[str, Any]] = []
+        groups = detail.get("groups") if isinstance(detail.get("groups"), list) else []
+        for group in groups:
+            if not isinstance(group, dict):
+                continue
+            detail_ids = group.get("detailIds") if isinstance(group.get("detailIds"), list) else []
+            group_details = [
+                detail_by_id[int(detail_id)]
+                for detail_id in detail_ids
+                if str(detail_id).isdigit() and int(detail_id) in detail_by_id
+            ]
+            result.append({**group, "details": group_details, "detailCount": len(group_details) or group.get("detailCount") or 0})
+        return result
+
+    @classmethod
+    def _flatten_group_suppliers(cls, groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        result: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for group in groups:
+            suppliers = group.get("candidateSuppliers") if isinstance(group.get("candidateSuppliers"), list) else []
+            for supplier in suppliers:
+                if not isinstance(supplier, dict):
+                    continue
+                key = str(supplier.get("supplierId") or supplier.get("partnerId") or supplier.get("supplierName") or supplier)
+                if key in seen:
+                    continue
+                seen.add(key)
+                result.append(supplier)
+        return result
 
     @classmethod
     def _params(
@@ -770,8 +954,26 @@ ORDER BY ac.id, acd.id
             "deadlineAt": cls._iso(raw.get("deadline_at")),
             "updatedAt": cls._iso(raw.get("updated_at")),
             "actions": cls._normalize(raw.get("actions") or []),
-            "details": cls._normalize(raw.get("details") or []),
+            "details": cls._normalize_detail_rows(raw.get("details") or []),
+            "splitGroups": cls._normalize(raw.get("split_groups") or []),
+            "candidateSuppliers": cls._normalize(raw.get("candidate_suppliers") or []),
+            "dispatches": cls._normalize(raw.get("dispatches") or []),
+            "messages": cls._normalize(raw.get("messages") or []),
         }
+
+    @classmethod
+    def _normalize_detail_rows(cls, value: Any) -> list[Any]:
+        rows = cls._normalize(value)
+        if not isinstance(rows, list):
+            return []
+        enriched_rows: list[Any] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                enriched_rows.append(row)
+                continue
+            snapshot = cls._normalize(PurchaseDrawingSnapshotService.parse_remark(row.get("remark")))
+            enriched_rows.append({**snapshot, **row})
+        return enriched_rows
 
     @classmethod
     def _normalize(cls, value: Any) -> Any:

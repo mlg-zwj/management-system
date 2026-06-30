@@ -2940,9 +2940,13 @@ export async function importProcurementSuppliers(file: File): Promise<Record<str
 }
 
 export async function listSupplierOrders(): Promise<ProcurementOrderAssignment[]> {
-  return requestJson<ProcurementOrderAssignment[]>("/api/procurement/supplier-orders", {
+  const orders = await requestJson<unknown>("/api/procurement/supplier-orders", {
     method: "GET",
   });
+  if (!Array.isArray(orders)) {
+    throw new Error("供应商订单接口响应格式不正确，请刷新页面后重试。");
+  }
+  return orders as ProcurementOrderAssignment[];
 }
 
 export async function listProcurementPurchaseOrders(): Promise<ProcurementPurchaseOrder[]> {
@@ -2953,12 +2957,13 @@ export async function listProcurementPurchaseOrders(): Promise<ProcurementPurcha
 
 export async function submitProcurementQuotesToErp(
   purchaseOrderId: string,
+  body: Record<string, unknown> = {},
 ): Promise<ProcurementPurchaseOrder> {
   return requestJson<ProcurementPurchaseOrder>(
     `/api/procurement/purchase-orders/${purchaseOrderId}/submit-quotes`,
     {
       method: "POST",
-      body: JSON.stringify({}),
+      body: JSON.stringify(body),
     },
     {
       timeoutMs: AGENT_MESSAGE_TIMEOUT_MS,

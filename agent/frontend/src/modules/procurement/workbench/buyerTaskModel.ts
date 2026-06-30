@@ -1,14 +1,6 @@
-import type {
-  BuyerProcurementTask,
-  BuyerQuoteNotification,
-  ProcurementPurchaseOrder,
-  StandardEvent,
-} from "@/lib/api";
+import type { BuyerProcurementTask, BuyerQuoteNotification, ProcurementPurchaseOrder, StandardEvent } from "@/lib/api";
 import { procurementDocumentLabel } from "@/modules/procurement/procurementDisplayLabels";
-import type {
-  BuyerProcurementTaskTimelineItem,
-  BuyerQuoteTimelineItem,
-} from "./types";
+import type { BuyerProcurementTaskTimelineItem, BuyerQuoteTimelineItem } from "./types";
 import { compactDisplayText, getNumberLike, getRecord, getRecordArray, getString, plainText } from "./utils";
 
 function quoteResultFrom(notification: BuyerQuoteNotification): Record<string, unknown> {
@@ -27,9 +19,7 @@ export function buyerQuoteDetails(notification: BuyerQuoteNotification): Record<
   const order = quoteOrderFrom(notification);
   const payload = getRecord(order?.payload) ?? {};
   const details = payload.details;
-  return Array.isArray(details)
-    ? details.filter((item): item is Record<string, unknown> => Boolean(getRecord(item)))
-    : [];
+  return getRecordArray(details);
 }
 
 export function buyerQuoteLinePrices(notification: BuyerQuoteNotification): Record<string, unknown>[] {
@@ -37,10 +27,7 @@ export function buyerQuoteLinePrices(notification: BuyerQuoteNotification): Reco
   return getRecordArray(quoteResult.linePrices);
 }
 
-function quoteLineQuantity(
-  line: Record<string, unknown>,
-  detail: Record<string, unknown> | undefined,
-) {
+function quoteLineQuantity(line: Record<string, unknown>, detail: Record<string, unknown> | undefined) {
   return (
     getNumberLike(line.quantity ?? line.qty ?? line.orderQuantity ?? line.order_quantity) ??
     getNumberLike(detail?.quantity ?? detail?.qty ?? detail?.orderQuantity ?? detail?.order_quantity) ??
@@ -48,10 +35,7 @@ function quoteLineQuantity(
   );
 }
 
-function quoteLineTotal(
-  lines: Record<string, unknown>[],
-  details: Record<string, unknown>[],
-) {
+function quoteLineTotal(lines: Record<string, unknown>[], details: Record<string, unknown>[]) {
   let total = 0;
   let hasPrice = false;
   lines.forEach((line, index) => {
@@ -78,16 +62,7 @@ export function buyerQuoteSummary(notification: BuyerQuoteNotification) {
     quoteCount: notification.quoteCount ?? 1,
     supplierCount: notification.supplierCount ?? 0,
     quotedAt: notification.quotedAt ?? getString(quoteResult.quotedAt),
-    deliveryDate: getString(
-      quoteResult.deliveryDate ??
-        quoteResult.delivery_date ??
-        quoteResult.promisedDeliveryDate ??
-        quoteResult.promised_delivery_date ??
-        quoteResult.supplierDeliveryDate ??
-        quoteResult.supplier_delivery_date ??
-        quoteResult.quoteDeliveryDate ??
-        quoteResult.quote_delivery_date,
-    ),
+    deliveryDate: getString(quoteResult.deliveryDate ?? quoteResult.delivery_date ?? quoteResult.promisedDeliveryDate ?? quoteResult.promised_delivery_date ?? quoteResult.supplierDeliveryDate ?? quoteResult.supplier_delivery_date ?? quoteResult.quoteDeliveryDate ?? quoteResult.quote_delivery_date),
     deliveryDays: getNumberLike(quoteResult.deliveryDays),
     finalConfirmedPrice:
       getNumberLike(quoteResult.finalConfirmedPrice) ??
@@ -97,6 +72,26 @@ export function buyerQuoteSummary(notification: BuyerQuoteNotification) {
     remark: getString(quoteResult.remark),
     status: notification.status ?? order?.status ?? "",
   };
+}
+
+export function buyerQuoteSubmissionPayload(notification: BuyerQuoteNotification): Record<string, unknown> {
+  const quoteResult = quoteResultFrom(notification);
+  const order = getRecord(notification.order) ?? {};
+  const payload = getRecord(order.payload) ?? {};
+  const erpPayload = getRecord(payload.erpPayload);
+  const erpExecutionItem = getRecord(payload.erpExecutionItem);
+  const assignment = getRecordArray(order.assignments).find((item) => getString(item.id) === notification.orderSupplierId);
+  const records = [quoteResult, getRecord(assignment?.reply), getRecord(assignment?.payload), erpExecutionItem, erpPayload, payload, order];
+  const pick = (...keys: string[]) => records.flatMap((record) => (record ? keys.map((key) => record[key]) : [])).find((value) => value !== undefined && value !== null && value !== "");
+  const summary = buyerQuoteSummary(notification);
+  const groupId = pick("groupId", "group_id", "splitGroupId", "split_group_id");
+  const supplierId = pick("supplierId", "supplier_id", "partnerId", "partner_id", "externalSupplierId", "external_supplier_id");
+  const dispatchId = pick("dispatchId", "dispatch_id", "erpDispatchId", "erp_dispatch_id");
+  const quoteLinePrices = buyerQuoteLinePrices(notification);
+  const linePrices = quoteLinePrices.length ? quoteLinePrices : (records.map((record) => getRecordArray(record?.linePrices ?? record?.line_prices)).find((items) => items.length > 0) ?? []);
+  const pricingMode = pick("pricingMode", "pricing_mode") ?? "supplier_quote";
+  const selectedQuote = Object.fromEntries(Object.entries({ ...quoteResult, orderSupplierId: notification.orderSupplierId, dispatchId, supplierId, supplierCode: notification.supplierCode ?? pick("supplierCode", "supplier_code", "partnerCode"), supplierName: notification.supplierName ?? getString(pick("supplierName", "supplier_name", "partnerName", "partner_name")), finalConfirmedPrice: summary.finalConfirmedPrice, deliveryDate: summary.deliveryDate, pricingMode, linePrices }).filter(([, value]) => value !== undefined && value !== null && value !== ""));
+  return Object.fromEntries(Object.entries({ eventId: notification.id, requestKey: pick("requestKey", "request_key", "itemKey", "item_key"), purchaseOrderId: notification.purchaseOrderId, orderId: pick("orderId", "order_id", "purchaseOrderErpId", "purchase_order_erp_id"), orderNo: notification.orderNo ?? getString(pick("orderNo", "order_no")), requestNo: notification.requestNo ?? getString(pick("requestNo", "request_no")), groupId, splitGroupId: groupId, groupNo: getString(pick("groupNo", "group_no")), supplierId, partnerId: supplierId, orderSupplierId: notification.orderSupplierId, dispatchId, supplierCode: notification.supplierCode, supplierName: notification.supplierName ?? getString(pick("supplierName", "supplier_name", "partnerName", "partner_name")), finalConfirmedPrice: summary.finalConfirmedPrice, deliveryDate: summary.deliveryDate, pricingMode, linePrices, quoteResults: [selectedQuote], selectedQuote, detailsWithQuotes: buyerQuoteDetails(notification), createOrder: true }).filter(([, value]) => value !== undefined && value !== null && value !== ""));
 }
 
 export function canSubmitBuyerQuote(notification: BuyerQuoteNotification) {
@@ -274,15 +269,7 @@ export function buyerProcurementTaskLabel(task: BuyerProcurementTask) {
 
 export function isVisibleBuyerProcurementTask(task: BuyerProcurementTask) {
   const label = buyerProcurementTaskLabel(task);
-  return (
-    [
-      "pending_split",
-      "pending_inquiry",
-      "inquiry_published",
-      "pending_order",
-      "exception_pending",
-    ].includes(String(task.status ?? "")) && label.length > 0
-  );
+  return ["pending_split", "pending_inquiry", "inquiry_published", "pending_order", "exception_pending"].includes(String(task.status ?? "")) && label.length > 0;
 }
 
 export function shouldRefreshBuyerTaskSplitDetail(task: BuyerProcurementTask) {

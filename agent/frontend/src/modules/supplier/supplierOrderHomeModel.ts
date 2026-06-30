@@ -6,6 +6,11 @@ import {
   isRecord,
   text,
 } from "./supplierOrderSessionModel";
+import {
+  orderCanReply,
+  orderCanShip,
+  orderRequiresPrice,
+} from "./supplierOrderActionModel";
 
 export type SupplierOrderHomeSection = {
   key: string;
@@ -24,6 +29,8 @@ export type SupplierOrderMoldGroup = {
 
 const ACTIVE_ORDER_STATUSES = new Set([
   "published",
+  "quote_pending",
+  "pending_acceptance",
   "quoted",
   "submitted_to_erp",
   "accepted",
@@ -45,14 +52,24 @@ export function supplierOrderDetailCount(order: ProcurementOrderAssignment) {
 }
 
 export function supplierOrderRequiresPrice(order: ProcurementOrderAssignment) {
-  return order.payload.requiresPrice !== false;
+  return orderRequiresPrice(order);
 }
 
 export function canSupplierShipOrder(order: ProcurementOrderAssignment) {
-  return ["accepted", "exception_reported"].includes(order.status);
+  return orderCanShip(order);
+}
+
+export function canSupplierReplyOrder(order: ProcurementOrderAssignment) {
+  return orderCanReply(order);
 }
 
 export function supplierOrderStatusLabel(status: string) {
+  if (status === "quote_pending") {
+    return "待报价";
+  }
+  if (status === "pending_acceptance") {
+    return "待接单";
+  }
   if (status === "accepted") {
     return "已接单";
   }
@@ -98,11 +115,12 @@ export function supplierOrderTimeLabel(order: ProcurementOrderAssignment) {
 export function supplierTodoSections(
   orders: ProcurementOrderAssignment[],
 ): SupplierOrderHomeSection[] {
-  const quoteOrders = orders.filter(
-    (order) => order.status === "published" && supplierOrderRequiresPrice(order),
+  const uniqueOrders = uniqueSupplierOrders(orders);
+  const quoteOrders = uniqueOrders.filter(
+    (order) => orderCanReply(order) && supplierOrderRequiresPrice(order),
   );
-  const acceptanceOrders = orders.filter(
-    (order) => order.status === "published" && !supplierOrderRequiresPrice(order),
+  const acceptanceOrders = uniqueOrders.filter(
+    (order) => orderCanReply(order) && !supplierOrderRequiresPrice(order),
   );
   return [
     {
@@ -121,7 +139,64 @@ export function supplierTodoSections(
 }
 
 export function activeSupplierOrders(orders: ProcurementOrderAssignment[]) {
-  return orders.filter((order) => ACTIVE_ORDER_STATUSES.has(order.status));
+  return uniqueSupplierOrders(orders).filter((order) => ACTIVE_ORDER_STATUSES.has(order.status));
+}
+
+export function uniqueSupplierOrders(orders: ProcurementOrderAssignment[]) {
+  const byId = new Map<string, ProcurementOrderAssignment>();
+  for (const order of orders) {
+    if (!order.id) {
+      continue;
+    }
+    byId.set(order.id, order);
+  }
+  const byBusinessKey = new Map<string, ProcurementOrderAssignment>();
+  for (const order of byId.values()) {
+    const key = supplierOrderBusinessKey(order);
+    const current = byBusinessKey.get(key);
+    if (!current || supplierOrderPriority(order) > supplierOrderPriority(current)) {
+      byBusinessKey.set(key, order);
+    }
+  }
+  return Array.from(byBusinessKey.values());
+}
+
+function supplierOrderBusinessKey(order: ProcurementOrderAssignment) {
+  const erpItem = isRecord(order.payload.erpExecutionItem)
+    ? order.payload.erpExecutionItem
+    : {};
+  const supplier =
+    order.supplierCode ??
+    order.supplierName ??
+    text(erpItem.supplierId, "") ??
+    text(erpItem.supplierName, "");
+  const groupId = order.payload.groupId ?? order.payload.splitGroupId ?? erpItem.groupId;
+  if (groupId) {
+    return `group:${supplier}:${groupId}`;
+  }
+  const orderId =
+    order.payload.orderId ??
+    order.payload.erpOrderId ??
+    order.payload.purchaseOrderErpId ??
+    erpItem.orderId;
+  if (orderId) {
+    return `order:${supplier}:${orderId}`;
+  }
+  const requestNo = order.payload.requestNo ?? erpItem.requestNo;
+  return `item:${supplier}:${requestNo ?? ""}:${supplierOrderMoldNo(order)}:${supplierOrderNo(order)}`;
+}
+
+function supplierOrderPriority(order: ProcurementOrderAssignment) {
+  if (order.status === "accepted" || order.status === "exception_reported") {
+    return 40;
+  }
+  if (order.payload.requiresPrice === false) {
+    return 30;
+  }
+  if (order.status === "quoted" || order.status === "submitted_to_erp") {
+    return 20;
+  }
+  return 10;
 }
 
 export function supplierOrderMoldNo(order: ProcurementOrderAssignment) {

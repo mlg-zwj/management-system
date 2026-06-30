@@ -16,6 +16,7 @@ import {
 import type { ProcurementOrderAssignment } from "@/lib/api";
 
 import {
+  canSupplierReplyOrder,
   canSupplierShipOrder,
   groupSupplierOrdersByMold,
   supplierOrderDetailCount,
@@ -329,7 +330,7 @@ function SupplierOrderHomeItem({
           <span>{order.supplierName}</span>
         </div>
       </div>
-      {order.status === "published" ? (
+      {canSupplierReplyOrder(order) ? (
         <button
           className="workflow-primary-button"
           disabled={busy || ordersLoading || !hasActionCredential}

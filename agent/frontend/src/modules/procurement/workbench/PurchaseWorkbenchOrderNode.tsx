@@ -151,9 +151,9 @@ function PurchaseWorkbenchGroupRow({
   const relatedGroups = purchaseWorkbenchRelatedSplitGroups(order, group);
   const isPendingSplitGroup = isPendingBuyerTaskSplitGroup(group);
   const detailCount = isPendingSplitGroup
-    ? purchaseWorkbenchRelatedDetailCount(relatedGroups)
+    ? group.buyerTask?.details?.length || purchaseWorkbenchRelatedDetailCount(relatedGroups)
     : group.details.length;
-  const fixedGroupCount = relatedGroups.length;
+  const fixedGroupCount = group.buyerTask?.splitGroups?.length || relatedGroups.length;
   const primaryAction = purchaseWorkbenchPrimaryAction(group);
   const title = isPendingSplitGroup
     ? "拆单处理"

@@ -130,14 +130,6 @@ async def notify_supplier_resident_order(
         if str(resident.id) in seen_session_ids:
             continue
         seen_session_ids.add(str(resident.id))
-        state = dict(resident.state)
-        current_orders = [
-            item for item in state.get("supplier_orders", []) if isinstance(item, dict)
-        ]
-        assignment_id = str(assignment.get("id"))
-        next_orders = [item for item in current_orders if str(item.get("id")) != assignment_id]
-        next_orders.insert(0, assignment)
-
         updated = await append_role_proactive_message(
             session_state=session_state,
             event_store=event_store,
@@ -148,7 +140,6 @@ async def notify_supplier_resident_order(
             payload={"assignment": assignment},
             state_patch={
                 "status": "supplier_resident_active",
-                "supplier_orders": next_orders[:50],
             },
         )
         await event_store.publish(
@@ -185,21 +176,6 @@ async def sync_supplier_resident_order(
             continue
         seen_session_ids.add(str(resident.id))
         state = dict(resident.state)
-        current_orders = [
-            item for item in state.get("supplier_orders", []) if isinstance(item, dict)
-        ]
-        assignment_id = str(assignment.get("id"))
-        next_orders = []
-        replaced = False
-        for item in current_orders:
-            if str(item.get("id")) == assignment_id:
-                next_orders.append(assignment)
-                replaced = True
-            else:
-                next_orders.append(item)
-        if not replaced:
-            next_orders.insert(0, assignment)
-
         messages = [item for item in state.get("messages", []) if isinstance(item, dict)]
         next_message = {
             "id": str(uuid4()),
@@ -212,7 +188,6 @@ async def sync_supplier_resident_order(
             resident.id,
             {
                 "status": "supplier_resident_active",
-                "supplier_orders": next_orders[:50],
                 "messages": messages[-80:],
             },
         )

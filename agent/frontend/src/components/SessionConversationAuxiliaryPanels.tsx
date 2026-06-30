@@ -5,7 +5,7 @@ import {
   MoldZipProgressTimelineCard,
   WorkOrderGenerationTimelineCard,
 } from "@/components/SessionConversationInlineCards";
-import type { StandardEvent, SupplierResponseInput } from "@/lib/api";
+import type { ProcurementOrderAssignment, StandardEvent, SupplierResponseInput } from "@/lib/api";
 import { ProcurementReceiveSiteConversationPanel } from "@/modules/procurement/receiveSite/ProcurementReceiveSiteConversationPanel";
 import type { MoldZipProgress } from "@/modules/production/moldZip/MoldZipImportProgress";
 import type {
@@ -13,6 +13,7 @@ import type {
   WorkOrderGenerationPanelState,
 } from "@/modules/production/workOrders/WorkOrderGenerationCards";
 import { SupplierInquiryResponsePanel } from "@/modules/supplier/SupplierInquiryResponsePanel";
+import { SupplierResidentWorkbench } from "@/modules/supplier/SupplierResidentWorkbench";
 import type { SupplierInquiryPrompt } from "@/modules/supplier/supplierInquiryModel";
 
 type SessionConversationAuxiliaryPanelsProps = {
@@ -24,8 +25,10 @@ type SessionConversationAuxiliaryPanelsProps = {
   moldZipProgress: MoldZipProgress | null;
   refreshProductionWorkOrderGenerationPanel: () => void;
   sessionId: string;
+  showSupplierResidentWorkbench: boolean;
   submitProductionWorkOrderGeneration: () => void;
   submitSupplierResponse: (accepted: boolean) => void;
+  openSupplierOrderExceptionReportCard: (order: ProcurementOrderAssignment) => void;
   supplierForm: SupplierResponseInput | null;
   supplierPrompt: SupplierInquiryPrompt | null;
   toggleAllProductionWorkOrderCandidates: () => void;
@@ -46,8 +49,10 @@ export function SessionConversationAuxiliaryPanels({
   moldZipProgress,
   refreshProductionWorkOrderGenerationPanel,
   sessionId,
+  showSupplierResidentWorkbench,
   submitProductionWorkOrderGeneration,
   submitSupplierResponse,
+  openSupplierOrderExceptionReportCard,
   supplierForm,
   supplierPrompt,
   toggleAllProductionWorkOrderCandidates,
@@ -92,6 +97,12 @@ export function SessionConversationAuxiliaryPanels({
           prompt={supplierPrompt}
           onFormChange={updateSupplierForm}
           onSubmit={submitSupplierResponse}
+        />
+      ) : null}
+      {showSupplierResidentWorkbench ? (
+        <SupplierResidentWorkbench
+          busy={workflowSubmitting}
+          onOpenExceptionReport={openSupplierOrderExceptionReportCard}
         />
       ) : null}
     </>

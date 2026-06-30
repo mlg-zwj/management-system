@@ -1,16 +1,14 @@
 import type { BuyerProcurementTask, ProcurementSupplier } from "@/lib/api";
 import type { BuyerTaskReceiveSiteOption } from "./types";
 import { receiveSiteValueFromGroup, selectedReceiveSite } from "./receiveSiteHelpers";
-import { getRecord, getRecordArray, plainText } from "./utils";
+import { compactDisplayText, getRecord, getRecordArray, plainText } from "./utils";
 
 export function taskDetails(task: BuyerProcurementTask): Record<string, unknown>[] {
-  return Array.isArray(task.details) ? task.details.filter((item): item is Record<string, unknown> => Boolean(getRecord(item))) : [];
+  return getRecordArray(task.details);
 }
 
 export function taskSuppliers(task: BuyerProcurementTask): Record<string, unknown>[] {
-  return Array.isArray(task.candidateSuppliers)
-    ? task.candidateSuppliers.filter((item): item is Record<string, unknown> => Boolean(getRecord(item)))
-    : [];
+  return getRecordArray(task.candidateSuppliers);
 }
 
 export function procurementSupplierCandidate(supplier: ProcurementSupplier): Record<string, unknown> {
@@ -75,19 +73,16 @@ export function suppliersForSplitGroup(
   return suppliersForReceiveSite(suppliers, receiveSite);
 }
 
-export function taskSplitGroups(
-  task: BuyerProcurementTask,
-  suppliers: Record<string, unknown>[] = taskSuppliers(task),
-): Record<string, unknown>[] {
-  const groups = Array.isArray(task.splitGroups)
-    ? task.splitGroups.filter((item): item is Record<string, unknown> => Boolean(getRecord(item)))
-    : [];
-  if (groups.length > 0) return groups;
-  return [{ groupKey: "group-1", groupName: "默认拆单分组", detailIndexes: taskDetails(task).map((_, index) => index), suppliers }];
+export function taskSplitGroups(task: BuyerProcurementTask): Record<string, unknown>[] {
+  return getRecordArray(task.splitGroups);
+}
+
+export function splitGroupAuthoritativeKey(group: Record<string, unknown>) {
+  return compactDisplayText(group.groupKey ?? group.targetGroupKey ?? group.erpGroupKey ?? group.erpSplitGroupKey ?? group.erpGroupId ?? group.erpSplitGroupId ?? group.groupNo);
 }
 
 export function splitGroupKey(group: Record<string, unknown>, index: number) {
-  return String(group.groupKey ?? group.erpGroupKey ?? group.erpSplitGroupId ?? group.erpGroupId ?? group.groupNo ?? group.groupName ?? index);
+  return splitGroupAuthoritativeKey(group) || `missing-group-${index + 1}`;
 }
 
 export function splitGroupName(group: Record<string, unknown>, index: number) {
@@ -139,10 +134,12 @@ export function buildBuyerTaskPublishGroups(
   const details = taskDetails(task);
   return taskSplitGroups(task).map((group, groupIndex) => {
     const groupKey = splitGroupKey(group, groupIndex);
+    const authoritativeGroupKey = splitGroupAuthoritativeKey(group);
     const receiveSiteOption = selectedReceiveSite(groupReceiveSites[groupKey] ?? receiveSiteValueFromGroup(group, receiveSiteOptions), receiveSiteOptions);
     const suppliers = suppliersForSplitGroup(task, group, fallbackSuppliers, receiveSiteOption);
     return {
-      groupKey: group.groupKey ?? groupKey,
+      groupKey: authoritativeGroupKey,
+      targetGroupKey: authoritativeGroupKey,
       groupName: group.groupName ?? splitGroupName(group, groupIndex),
       detailIndexes: Array.isArray(group.detailIndexes) ? group.detailIndexes : details.map((_, index) => index),
       details: buyerTaskGroupDetailsWithReceiveSite(group, details, receiveSiteOption),

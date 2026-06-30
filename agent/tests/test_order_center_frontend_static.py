@@ -164,6 +164,13 @@ def test_purchase_workbench_supplier_progress_uses_award_price_fallbacks() -> No
         / "workbench"
         / "supplierTaskHelpers.ts"
     ).read_text(encoding="utf-8")
+    quote_model = (
+        FRONTEND_ROOT
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "supplierQuoteNotificationModel.ts"
+    ).read_text(encoding="utf-8")
 
     assert "function assignmentFinalConfirmedPrice(" in source
     assert "getRecord(payload.awardPayload)" in source
@@ -171,6 +178,12 @@ def test_purchase_workbench_supplier_progress_uses_award_price_fallbacks() -> No
     assert "record.totalAmount" in source
     assert "record.quoteAmount" in source
     assert "finalConfirmedPrice: task.finalConfirmedPrice ?? existing?.finalConfirmedPrice" in source
+    assert 'from "./supplierQuoteNotificationModel"' in source
+    assert "quoteNotification: quoteNotificationFromAssignment(" in source
+    assert "export function quoteNotificationFromAssignment(" in quote_model
+    assert 'status: "quote_collecting"' in quote_model
+    assert "purchaseOrderId," in quote_model
+    assert "orderSupplierId: assignment.id" in quote_model
 
 
 def test_purchase_workbench_supplier_status_uses_acceptance_queue_empty_state() -> None:

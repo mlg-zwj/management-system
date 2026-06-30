@@ -8,10 +8,10 @@ import {
   buildBuyerTaskPublishGroups,
   fallbackSupplierCandidates,
   initialGroupReceiveSites,
+  splitGroupAuthoritativeKey,
   splitGroupKey,
   taskDetails,
   taskSplitGroups,
-  taskSuppliers,
 } from "./splitTaskHelpers";
 import { plainText } from "./utils";
 
@@ -33,15 +33,7 @@ export function useBuyerSplitTaskPublishModel({
     [fallbackSuppliers],
   );
   const rawDetails = useMemo(() => (task ? taskDetails(task) : []), [task]);
-  const rawGroups = useMemo(() => {
-    if (!task) {
-      return [];
-    }
-    const taskCandidateSuppliers = taskSuppliers(task);
-    const supplierPool =
-      taskCandidateSuppliers.length > 0 ? taskCandidateSuppliers : fallbackSupplierRecords;
-    return taskSplitGroups(task, supplierPool);
-  }, [fallbackSupplierRecords, task]);
+  const rawGroups = useMemo(() => (task ? taskSplitGroups(task) : []), [task]);
   const groupSelectionKey = rawGroups
     .map((item, index) => `${splitGroupKey(item, index)}:${plainText(item.receiveSiteName)}`)
     .join("|");
@@ -56,7 +48,7 @@ export function useBuyerSplitTaskPublishModel({
     rawDetails.length > 0 &&
     rawGroups.length > 0 &&
     receiveSiteOptions.length > 0 &&
-    rawGroups.every((item, index) => Boolean(groupReceiveSites[splitGroupKey(item, index)]));
+    rawGroups.every((item, index) => Boolean(splitGroupAuthoritativeKey(item)) && Boolean(groupReceiveSites[splitGroupKey(item, index)]));
   const publishGroups = useMemo(
     () =>
       task

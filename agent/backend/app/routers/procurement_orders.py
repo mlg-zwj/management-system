@@ -62,6 +62,18 @@ class PublishInquiryBody(BaseModel):
     replyTimeoutMinutes: int | None = None
 
 
+class SubmitQuotesBody(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    groupId: int | str | None = None
+    supplierId: int | str | None = None
+    deliveryDate: str | None = None
+    finalConfirmedPrice: float | str | None = None
+    pricingMode: str | None = None
+    linePrices: list[dict[str, Any]] = Field(default_factory=list)
+    createOrder: bool | None = True
+
+
 @router.get("/suppliers")
 async def list_suppliers(
     current_user: Annotated[AuthUser | None, Depends(get_current_auth_user_optional)],
@@ -113,9 +125,21 @@ async def list_purchase_orders(
 
 
 @router.post("/purchase-orders/{purchase_order_id}/submit-quotes")
-async def submit_purchase_order_quotes(purchase_order_id: str) -> dict[str, Any]:
-    del purchase_order_id
-    raise _projection_deleted("Agent local purchase order projection action has been deleted; use ERP decision APIs.")
+async def submit_purchase_order_quotes(
+    purchase_order_id: str,
+    body: SubmitQuotesBody,
+    current_user: Annotated[AuthUser | None, Depends(get_current_auth_user_optional)],
+    erp_user: Annotated[ErpUserContext | None, Depends(get_current_erp_user_optional)],
+) -> dict[str, Any]:
+    if erp_user is None:
+        raise HTTPException(status_code=401, detail="请先通过 ERP 登录后再截单比价并下单。")
+    api_context.require_procurement_actor(current_user, erp_user, "当前角色不能截单比价并下单。")
+    return api_context.submit_erp_purchase_order_quotes(
+        erp_user.token,
+        purchase_order_id=purchase_order_id,
+        body=body.model_dump(mode="json", exclude_none=True),
+        erp_user=erp_user,
+    )
 
 
 @router.post("/split-requests/{request_id}/publish-inquiry")

@@ -95,6 +95,7 @@ export function purchaseWorkbenchGroupsFromOrder(order: ProcurementPurchaseOrder
     ? getRecordArray(payload.splitGroups)
     : getRecordArray(payload.groups);
   const pendingSplitTask = pendingSplitTaskFromOrder(order, payload, erpPayload, details, splitGroups);
+  const groupStatus = pendingSplitTask ? { label: "待拆单", tone: "pending" as const } : status;
   const groups =
     splitGroups.length > 0
       ? splitGroups.flatMap((group, index) => {
@@ -122,7 +123,7 @@ export function purchaseWorkbenchGroupsFromOrder(order: ProcurementPurchaseOrder
             fallbackMaterialTypeLabel,
             fallbackGroupLabel: groupTitleLabelFromRecords(groupSourceRecords, splitGroupKey(group, index)),
             fallbackSplitTypeLabel,
-            fallbackStatusLabel: status.label,
+            fallbackStatusLabel: groupStatus.label,
           }).map((detailGroup, detailGroupIndex) =>
             createPurchaseWorkbenchGroup({
               id: `order:${order.id}:${splitGroupKey(group, index)}:${detailGroup.projectLabel}:${detailGroup.materialTypeLabel}:${detailGroup.label}:${detailGroupIndex}`,
@@ -147,8 +148,8 @@ export function purchaseWorkbenchGroupsFromOrder(order: ProcurementPurchaseOrder
               taskIds,
               totalCount: purchaseWorkbenchProgressTotal([group], detailGroup.details, progressTotalCount),
               completedCount: purchaseWorkbenchDeliveredTotal([group], detailGroup.details) ?? deliveredCount,
-              statusLabel: status.label,
-              statusTone: status.tone,
+              statusLabel: groupStatus.label,
+              statusTone: groupStatus.tone,
               supplierName,
               details: detailGroup.details,
               sourceRecords: groupSourceRecords,
@@ -164,7 +165,7 @@ export function purchaseWorkbenchGroupsFromOrder(order: ProcurementPurchaseOrder
           fallbackMaterialTypeLabel: materialGroupLabelFromRecords(sourceRecords, details, "物料"),
           fallbackGroupLabel: groupTitleLabelFromRecords(sourceRecords, "拆单组"),
           fallbackSplitTypeLabel: splitTypeLabelFromRecords(sourceRecords, details),
-          fallbackStatusLabel: status.label,
+          fallbackStatusLabel: groupStatus.label,
         }).map((group, index) => {
           const fallbackTotalCount =
             group.details.length ||
@@ -193,8 +194,8 @@ export function purchaseWorkbenchGroupsFromOrder(order: ProcurementPurchaseOrder
             taskIds,
             totalCount: purchaseWorkbenchProgressTotal([payload, erpPayload], group.details, fallbackTotalCount),
             completedCount: purchaseWorkbenchDeliveredTotal([payload, erpPayload], group.details),
-            statusLabel: status.label,
-            statusTone: status.tone,
+            statusLabel: groupStatus.label,
+            statusTone: groupStatus.tone,
             supplierName,
             details: group.details,
             sourceRecords,

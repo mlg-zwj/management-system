@@ -135,6 +135,15 @@ class PurchaseDecisionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(marker, decision_service)
             self.assertIn(marker, candidate_service)
 
+    def test_pricing_remark_localization_can_be_called_from_decision_service(self):
+        result = PurchaseDecisionService._localize_pricing_remark(
+            'Hardware price matched during split; pending manual supplier decision'
+        )
+
+        self.assertTrue(result)
+        self.assertNotEqual(result, 'Hardware price matched during split; pending manual supplier decision')
+        self.assertIsNone(PurchaseDecisionService._localize_pricing_remark(None))
+
     def test_group_pricing_logic_is_owned_by_candidate_service(self):
         decision_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_decision_service.py'

@@ -539,9 +539,20 @@ def test_procurement_workbench_presentation_is_owned_by_frontend_module() -> Non
         "const [expandedOrders",
         "const [expandedGroups",
         "const [activeSplitGroupId",
+        "setActiveSplitGroupId(group.id)",
         "PurchaseWorkbenchOrderNodeView",
     ]:
         assert marker in workbench_tree
+    for forbidden_marker in [
+        "purchaseWorkbenchErpSplitNavigation",
+        "openErpSplitWorkbench",
+        "window.location.href",
+        "/purchase/splitWorkbench",
+    ]:
+        assert forbidden_marker not in workbench_tree
+        assert not (
+            FRONTEND_SRC / "modules" / "procurement" / "workbench" / "purchaseWorkbenchErpSplitNavigation.ts"
+        ).exists()
     for marker in [
         "export function PurchaseWorkbenchOrderNode(",
         "function PurchaseWorkbenchGroupRow(",
@@ -785,6 +796,13 @@ def test_procurement_workbench_status_and_detail_models_are_split() -> None:
         / "workbench"
         / "purchaseWorkbenchStatusModel.ts"
     ).read_text(encoding="utf-8")
+    progress_label_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchProgressLabelModel.ts"
+    ).read_text(encoding="utf-8")
     route_status_model = (
         FRONTEND_SRC
         / "modules"
@@ -811,12 +829,15 @@ def test_procurement_workbench_status_and_detail_models_are_split() -> None:
     assert './purchaseWorkbenchDetailModel"' in group_model
     assert "function compactDisplayText(" not in status_model
     assert 'import { compactDisplayText, plainText } from "./utils";' in status_model
+    assert './purchaseWorkbenchProgressLabelModel"' in status_model
+    assert './purchaseWorkbenchProgressLabelModel"' in group_model
+    assert "export function purchaseProgressLabel(" in progress_label_model
+    assert "export function purchaseProgressLabel(" not in status_model
     for marker in [
         "export const PURCHASE_WORKBENCH_STATUS_KEYS",
         "export const PURCHASE_WORKBENCH_EXPLICIT_STATUS_KEYS",
         "export function purchaseStatusFromRaw(",
         "export function purchaseWorkbenchDetailStatusLabel(",
-        "export function purchaseProgressLabel(",
         "export function purchaseStatusRank(",
         "export function aggregatePurchaseStatus(",
         "export function aggregatePurchaseNode(",
@@ -1508,6 +1529,13 @@ def test_procurement_workbench_snapshot_model_is_split() -> None:
         / "workbench"
         / "purchaseWorkbenchQuoteSourceModel.ts"
     ).read_text(encoding="utf-8")
+    pending_split_model = (
+        FRONTEND_SRC
+        / "modules"
+        / "procurement"
+        / "workbench"
+        / "purchaseWorkbenchPendingSplitTaskModel.ts"
+    ).read_text(encoding="utf-8")
 
     assert './purchaseWorkbenchSnapshotModel"' in model
     assert './purchaseWorkbenchModel"' not in snapshot_model
@@ -1524,6 +1552,11 @@ def test_procurement_workbench_snapshot_model_is_split() -> None:
         assert marker not in model
         assert marker not in snapshot_model
         assert marker in source
+    assert 'const groupStatus = pendingSplitTask ? { label: "待拆单", tone: "pending" as const } : status;' in order_source_model
+    assert "statusLabel: groupStatus.label" in order_source_model
+    assert "statusTone: groupStatus.tone" in order_source_model
+    assert "getRecord(payload.erpExecutionItem)" in pending_split_model
+    assert "erpItem.stage" in pending_split_model
 
 
 def test_buyer_quote_and_task_helpers_are_owned_by_frontend_module() -> None:
@@ -3146,13 +3179,13 @@ def test_agent_service_supplier_followup_notifications_use_handler() -> None:
         "def order_followup_projection(",
         "def first_text(",
         "def list_dicts(",
-        '"supplier_orders": next_orders[:50]',
         '"supplier_order_sessions": next_linked_sessions[:50]',
         '"messages": next_messages[-80:]',
         '"messages": next_messages[-100:]',
     ]:
         assert marker not in handler
         assert marker in payloads
+    assert '"supplier_orders": next_orders[:50]' not in payloads
     assert "backend.app.services.session_state" not in payloads
     assert "role_state_payload" not in payloads
 

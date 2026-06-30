@@ -9,6 +9,7 @@ from backend.app.dependencies import ErpUserContext
 from backend.app.modules.procurement import api_context as procurement_api_context
 from backend.app.modules.procurement.adapters.erp_supplier_actions import (
     supplier_reply_erp_payload,
+    supplier_reply_idempotency_key,
     supplier_exception_erp_payload,
     supplier_mold_query_params,
     supplier_shipment_detail_payload,
@@ -132,6 +133,28 @@ def test_supplier_reply_payload_prefers_projected_erp_order_id() -> None:
     assert payload["projectionOrderSupplierId"] == "assignment-1"
 
 
+def test_supplier_quote_idempotency_key_changes_with_quote_content() -> None:
+    order = {"id": "assignment-1"}
+    payload = {
+        "dispatchId": 701,
+        "replyType": "quote_submit",
+        "finalConfirmedPrice": 120,
+        "deliveryDate": "2026-07-05",
+        "linePrices": [{"detailIndex": 1, "quotedPrice": 120}],
+    }
+
+    same_key = supplier_reply_idempotency_key(order, dict(payload))
+    changed_payload = {**payload, "finalConfirmedPrice": 135}
+
+    assert same_key == supplier_reply_idempotency_key(order, dict(payload))
+    assert same_key != supplier_reply_idempotency_key(order, changed_payload)
+    assert (
+        supplier_reply_idempotency_key(
+            order,
+            {"dispatchId": 701, "replyType": "accept_order"},
+        )
+        == "supplier-reply:701:accept_order"
+    )
 def test_supplier_quote_reply_payload_marks_decision_group_source() -> None:
     payload = supplier_reply_erp_payload(
         {

@@ -65,7 +65,7 @@ import {
   type ProductionUploadType,
 } from "@/modules/production/upload/productionUploadTypes";
 import { SupplierOrderHome } from "@/modules/supplier/SupplierOrderHome";
-import { supplierOrderNo } from "@/modules/supplier/supplierOrderHomeModel";
+import { supplierOrderNo, uniqueSupplierOrders } from "@/modules/supplier/supplierOrderHomeModel";
 import { useSessionStore } from "@/stores/session";
 
 const DESIGN_UPLOAD_SHEET_TYPES: Array<{ value: DesignUploadSheetType; label: string }> = [
@@ -487,7 +487,7 @@ export default function ChatPage() {
     setStatus("");
     try {
       const orders = await listSupplierOrders();
-      setSupplierOrders(orders);
+      setSupplierOrders(uniqueSupplierOrders(orders));
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "供应商订单读取失败。");
       setOrdersLoading(false);
