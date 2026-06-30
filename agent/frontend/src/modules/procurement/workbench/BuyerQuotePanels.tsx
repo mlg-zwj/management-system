@@ -142,117 +142,119 @@ export function BuyerQuoteDetailDialog({
             <strong>{summary.remark ?? "-"}</strong>
           </div>
         </div>
-        <div className="buyer-quote-table-wrap">
-          <table className="buyer-quote-table">
-            <thead>
-              <tr>
-                <th>序号</th>
-                <th>名称</th>
-                <th>规格</th>
-                <th>数量</th>
-                <th>报价</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.length > 0 ? (
-                rows.map((row, index) => {
-                  const detail = details[index] ?? {};
-                  const drawingSource = { ...detail, ...row };
-                  return (
-                    <tr key={`${plainText(row.detailIndex ?? row.materialName ?? index)}:${index}`}>
-                      <td>{plainText(row.detailIndex ?? index + 1)}</td>
-                      <td>
-                        <span>{plainText(row.materialName ?? detail.materialName ?? detail.partName)}</span>
-                        <PurchaseDrawingPreviewButton source={drawingSource} />
-                      </td>
-                      <td>{plainText(row.specification ?? detail.specification)}</td>
-                      <td>{plainText(row.quantity ?? detail.quantity)}</td>
-                      <td>{hasLinePrices ? formatNumber(row.quotedPrice) : "-"}</td>
-                    </tr>
-                  );
-                })
-              ) : (
+        <div className="buyer-quote-dialog-body">
+          <div className="buyer-quote-table-wrap">
+            <table className="buyer-quote-table">
+              <thead>
                 <tr>
-                  <td colSpan={5}>当前报价没有返回明细行。</td>
+                  <th>序号</th>
+                  <th>名称</th>
+                  <th>规格</th>
+                  <th>数量</th>
+                  <th>报价</th>
                 </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-        {approvalForm ? (
-          <section className="buyer-price-approval-panel">
-            <div className="buyer-price-approval-head">
-              <div>
-                <strong>五金报价审批</strong>
-                <span>{approvalForm.blockReason || "报价价格需要提交总经理审批后才能下单。"}</span>
-              </div>
-            </div>
-            <label className="buyer-price-approval-field">
-              <span>报价供应商</span>
-              <input
-                readOnly
-                value={approvalForm.supplierName || plainText(approvalForm.supplierId)}
-              />
-            </label>
-            <div className="buyer-quote-table-wrap">
-              <table className="buyer-quote-table">
-                <thead>
+              </thead>
+              <tbody>
+                {rows.length > 0 ? (
+                  rows.map((row, index) => {
+                    const detail = details[index] ?? {};
+                    const drawingSource = { ...detail, ...row };
+                    return (
+                      <tr key={`${plainText(row.detailIndex ?? row.materialName ?? index)}:${index}`}>
+                        <td>{plainText(row.detailIndex ?? index + 1)}</td>
+                        <td>
+                          <span>{plainText(row.materialName ?? detail.materialName ?? detail.partName)}</span>
+                          <PurchaseDrawingPreviewButton source={drawingSource} />
+                        </td>
+                        <td>{plainText(row.specification ?? detail.specification)}</td>
+                        <td>{plainText(row.quantity ?? detail.quantity)}</td>
+                        <td>{hasLinePrices ? formatNumber(row.quotedPrice) : "-"}</td>
+                      </tr>
+                    );
+                  })
+                ) : (
                   <tr>
-                    <th>物料</th>
-                    <th>规格</th>
-                    <th>数量</th>
-                    <th>报价参考</th>
-                    <th>审批单价</th>
+                    <td colSpan={5}>当前报价没有返回明细行。</td>
                   </tr>
-                </thead>
-                <tbody>
-                  {approvalForm.lines.map((line, index) => (
-                    <tr key={`${plainText(line.requestDetailId)}:${index}`}>
-                      <td>{plainText(line.materialName)}</td>
-                      <td>{plainText(line.specification)}</td>
-                      <td>{plainText(line.quantity)}</td>
-                      <td>{formatNumber(line.quotedUnitPrice)}</td>
-                      <td>
-                        <input
-                          className="buyer-price-approval-input"
-                          min="0"
-                          step="0.01"
-                          type="number"
-                          value={inputValue(line.unitPrice)}
-                          onChange={(event) => {
-                            const unitPrice = event.currentTarget.value;
-                            setApprovalForm((current) =>
-                              current
-                                ? {
-                                    ...current,
-                                    lines: current.lines.map((item, itemIndex) =>
-                                      itemIndex === index ? { ...item, unitPrice } : item,
-                                    ),
-                                  }
-                                : current,
-                            );
-                          }}
-                        />
-                      </td>
+                )}
+              </tbody>
+            </table>
+          </div>
+          {approvalForm ? (
+            <section className="buyer-price-approval-panel">
+              <div className="buyer-price-approval-head">
+                <div>
+                  <strong>五金报价审批</strong>
+                  <span>{approvalForm.blockReason || "报价价格需要提交总经理审批后才能下单。"}</span>
+                </div>
+              </div>
+              <label className="buyer-price-approval-field">
+                <span>报价供应商</span>
+                <input
+                  readOnly
+                  value={approvalForm.supplierName || plainText(approvalForm.supplierId)}
+                />
+              </label>
+              <div className="buyer-quote-table-wrap">
+                <table className="buyer-quote-table">
+                  <thead>
+                    <tr>
+                      <th>物料</th>
+                      <th>规格</th>
+                      <th>数量</th>
+                      <th>报价参考</th>
+                      <th>审批单价</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <label className="buyer-price-approval-field">
-              <span>备注</span>
-              <textarea
-                rows={3}
-                value={approvalForm.remark ?? ""}
-                onChange={(event) =>
-                  setApprovalForm((current) =>
-                    current ? { ...current, remark: event.currentTarget.value } : current,
-                  )
-                }
-              />
-            </label>
-          </section>
-        ) : null}
+                  </thead>
+                  <tbody>
+                    {approvalForm.lines.map((line, index) => (
+                      <tr key={`${plainText(line.requestDetailId)}:${index}`}>
+                        <td>{plainText(line.materialName)}</td>
+                        <td>{plainText(line.specification)}</td>
+                        <td>{plainText(line.quantity)}</td>
+                        <td>{formatNumber(line.quotedUnitPrice)}</td>
+                        <td>
+                          <input
+                            className="buyer-price-approval-input"
+                            min="0"
+                            step="0.01"
+                            type="number"
+                            value={inputValue(line.unitPrice)}
+                            onChange={(event) => {
+                              const unitPrice = event.currentTarget.value;
+                              setApprovalForm((current) =>
+                                current
+                                  ? {
+                                      ...current,
+                                      lines: current.lines.map((item, itemIndex) =>
+                                        itemIndex === index ? { ...item, unitPrice } : item,
+                                      ),
+                                    }
+                                  : current,
+                              );
+                            }}
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <label className="buyer-price-approval-field">
+                <span>备注</span>
+                <textarea
+                  rows={3}
+                  value={approvalForm.remark ?? ""}
+                  onChange={(event) =>
+                    setApprovalForm((current) =>
+                      current ? { ...current, remark: event.currentTarget.value } : current,
+                    )
+                  }
+                />
+              </label>
+            </section>
+          ) : null}
+        </div>
         <div className="buyer-quote-dialog-actions">
           <button className="workflow-secondary-button" disabled={busy} type="button" onClick={onClose}>
             <XCircle size={16} />

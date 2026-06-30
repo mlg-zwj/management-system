@@ -110,19 +110,32 @@ export function purchaseStatusFromRaw(
     "price_approval",
     "price_approval_pending",
     "pending_price_approval",
-    "pending_pricing_confirm",
   ];
-  const isPendingPriceApprovalText = (value: string) =>
-    Boolean(value && value.includes("审批") && (value.includes("待") || value.includes("总经理")));
 
   if (
     stage === "price_approval" ||
     priceApprovalStatuses.includes(normalized) ||
-    priceApprovalStatuses.includes(priceStatus) ||
-    isPendingPriceApprovalText(normalized) ||
-    isPendingPriceApprovalText(priceStatus)
+    priceApprovalStatuses.includes(priceStatus)
   ) {
-    return { label: "待审批", tone: "success" };
+    return { label: "待审批", tone: "active" };
+  }
+
+  if (
+    ["quote_replied", "quote_submitted", "quoted", "submitted_to_erp", "quote_submitted_to_erp"].includes(
+      normalized,
+    ) ||
+    priceStatus === "quote_replied"
+  ) {
+    return { label: "待提交价格审批", tone: "active" };
+  }
+  if (
+    ["quote_pending", "quote_collecting", "published", "awaiting_quote", "inquiry_sent", "requires_quote"].includes(
+      normalized,
+    ) ||
+    ["requires_quote", "quote_pending", "unpriced"].includes(priceStatus) ||
+    hasAssignmentStatus(["published", "quote_pending"])
+  ) {
+    return { label: "待询价", tone: "active" };
   }
 
   if (
@@ -153,8 +166,6 @@ export function purchaseStatusFromRaw(
   }
   if (
     [
-      "quoted",
-      "quote_collected",
       "pending_order",
       "pending_decision",
       "decision_pending",
@@ -168,8 +179,7 @@ export function purchaseStatusFromRaw(
       "awaiting_supplier_acceptance",
       "待决策",
       "待下单",
-    ].includes(normalized) ||
-    hasAssignmentStatus(["quoted"])
+    ].includes(normalized)
   ) {
     return { label: "待下单", tone: "success" };
   }
@@ -221,6 +231,15 @@ export function aggregatePurchaseStatus(groups: PurchaseWorkbenchGroup[]) {
     return { label: "待拆单", tone: "pending" as PurchaseWorkbenchStatusTone };
   }
   if (groups.some((group) => group.statusTone === "active")) {
+    const activeGroups = groups.filter((group) => group.statusTone === "active");
+    const approvalGroup = activeGroups.find((group) => group.statusLabel === "待审批");
+    if (approvalGroup) {
+      return { label: approvalGroup.statusLabel, tone: "active" as PurchaseWorkbenchStatusTone };
+    }
+    const submitApprovalGroup = activeGroups.find((group) => group.statusLabel === "待提交价格审批");
+    if (submitApprovalGroup) {
+      return { label: submitApprovalGroup.statusLabel, tone: "active" as PurchaseWorkbenchStatusTone };
+    }
     return { label: "待询价", tone: "active" as PurchaseWorkbenchStatusTone };
   }
   if (groups.some((group) => group.statusTone === "success")) {

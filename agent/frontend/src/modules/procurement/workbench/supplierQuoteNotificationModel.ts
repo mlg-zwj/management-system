@@ -44,7 +44,7 @@ export function quoteNotificationFromAssignment(
   ).trim().toLowerCase();
   if (
     ["price_approval", "award", "order", "purchase", "followup"].includes(executionStage) ||
-    ["price_approval_pending", "pending_pricing_confirm"].includes(executionStatus)
+    ["price_approval_pending"].includes(executionStatus)
   ) {
     return null;
   }

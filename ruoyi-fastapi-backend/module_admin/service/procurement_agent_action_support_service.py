@@ -235,8 +235,13 @@ class ProcurementAgentActionSupportService:
         *,
         partner_id: int,
     ) -> PurchaseSupplierAiDispatch:
+        reply_type = cls._supplier_reply_type(payload)
         dispatch_id = cls._as_int(cls._value(payload, 'dispatchId', 'dispatch_id', 'orderSupplierId', 'order_supplier_id'))
-        order_id = cls._as_int(cls._value(payload, 'orderId', 'order_id', 'purchaseOrderId', 'purchase_order_id'))
+        order_id, order_no = cls._order_reference_from_supplier_payload(payload)
+        if order_id is None and order_no:
+            order = await PurchaseOrderDao.get_purchase_order_entity_by_order_no(db, order_no)
+            if order is not None and int(getattr(order, 'partner_id', 0) or 0) == int(partner_id):
+                order_id = int(order.id)
         source_type = cls._clean_text(cls._value(payload, 'sourceType', 'source_type'))
         group_id = cls._as_int(
             cls._value(payload, 'groupId', 'group_id', 'splitGroupId', 'split_group_id', 'decisionGroupId', 'decision_group_id')
@@ -262,10 +267,19 @@ class ProcurementAgentActionSupportService:
             dispatch = (await db.execute(query.order_by(PurchaseSupplierAiDispatch.id.desc()).limit(1))).scalars().first()
             if dispatch is not None:
                 if int(dispatch.supplier_id or 0) != int(partner_id):
+                    if order_id is not None:
+                        recovered = await cls._recover_purchase_order_dispatch_for_supplier(
+                            db,
+                            payload=payload,
+                            partner_id=partner_id,
+                            order_id=int(order_id),
+                        )
+                        if recovered is not None:
+                            return recovered
                     raise PermissionException(message='当前供应商账号无权处理该派发任务')
                 return dispatch
 
-        if source_type == 'split_group' or group_id is not None or group_no:
+        if reply_type == 'quote_submit' and (source_type == 'split_group' or group_id is not None or group_no):
             dispatch = await cls._resolve_split_group_quote_dispatch_for_supplier(
                 db,
                 payload=payload,
@@ -287,9 +301,148 @@ class ProcurementAgentActionSupportService:
             raise ServiceException(message='供应商回复缺少 dispatchId/orderSupplierId/orderId')
         dispatch = (await db.execute(query.order_by(PurchaseSupplierAiDispatch.id.desc()).limit(1))).scalars().first()
         if dispatch is None:
+            dispatch = await cls._recover_purchase_order_dispatch_for_supplier(
+                db,
+                payload=payload,
+                partner_id=partner_id,
+                order_id=int(order_id),
+            )
+        if dispatch is None:
             raise ServiceException(message='供应商 AI 派发任务不存在')
         if int(dispatch.supplier_id or 0) != int(partner_id):
             raise PermissionException(message='当前供应商账号无权处理该派发任务')
+        return dispatch
+
+    @classmethod
+    def _order_reference_from_supplier_payload(cls, payload: dict[str, Any]) -> tuple[int | None, str | None]:
+        order_id: int | None = None
+        order_no: str | None = None
+        for source in cls._nested_dicts(payload):
+            if order_id is None:
+                raw_id = cls._value(
+                    source,
+                    'orderId',
+                    'order_id',
+                    'purchaseOrderId',
+                    'purchase_order_id',
+                    'erpOrderId',
+                    'erp_order_id',
+                    'purchaseOrderErpId',
+                    'purchase_order_erp_id',
+                    'externalOrderId',
+                    'external_order_id',
+                )
+                order_id = cls._as_int(raw_id) or cls._prefixed_id(raw_id, {'order', 'purchase_order'})
+            if order_id is None:
+                order_id = cls._prefixed_id(cls._value(source, 'itemKey', 'item_key'), {'order', 'purchase_order'})
+            if order_no is None:
+                order_no = cls._text(
+                    cls._value(
+                        source,
+                        'orderNo',
+                        'order_no',
+                        'purchaseOrderNo',
+                        'purchase_order_no',
+                        'purchase_order_code',
+                        'poNo',
+                        'po_no',
+                    )
+                )
+            if order_id is not None and order_no:
+                break
+        return order_id, order_no
+
+    @classmethod
+    def _nested_dicts(cls, payload: dict[str, Any]) -> list[dict[str, Any]]:
+        seen: set[int] = set()
+        result: list[dict[str, Any]] = []
+        stack: list[tuple[dict[str, Any], int]] = [(payload, 0)]
+        while stack:
+            item, depth = stack.pop(0)
+            identity = id(item)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            result.append(item)
+            if depth >= 4:
+                continue
+            for key in (
+                'payload',
+                'erpPayload',
+                'agentPayload',
+                'erpExecutionItem',
+                'order',
+                'purchaseOrder',
+                'reply',
+                'selectedOrder',
+            ):
+                child = item.get(key)
+                if isinstance(child, dict):
+                    stack.append((child, depth + 1))
+        return result
+
+    @classmethod
+    def _prefixed_id(cls, value: Any, prefixes: set[str]) -> int | None:
+        text = cls._text(value)
+        if not text or ':' not in text:
+            return None
+        prefix, raw_id = text.split(':', 1)
+        if prefix.strip().lower() not in prefixes:
+            return None
+        return cls._as_int(raw_id.strip())
+
+    @classmethod
+    async def _recover_purchase_order_dispatch_for_supplier(
+        cls,
+        db: AsyncSession,
+        *,
+        payload: dict[str, Any],
+        partner_id: int,
+        order_id: int,
+    ) -> PurchaseSupplierAiDispatch | None:
+        order = await PurchaseOrderDao.get_purchase_order_by_id(db, int(order_id))
+        if not order or int(order.get('partner_id') or 0) != int(partner_id):
+            return None
+        supplier = (
+            await db.execute(
+                select(Partner).where(
+                    Partner.id == int(partner_id),
+                    func.coalesce(Partner.is_deleted, 0) != 1,
+                ).limit(1)
+            )
+        ).scalars().first()
+        now = datetime.now()
+        dispatch_payload = {
+            'sourceType': 'purchase_order',
+            'orderId': int(order_id),
+            'orderNo': order.get('order_no'),
+            'requestId': order.get('request_id'),
+            'requestNo': order.get('request_no'),
+            'supplierId': int(partner_id),
+            'supplierCode': getattr(supplier, 'partner_code', None),
+            'supplierName': order.get('partner_name') or getattr(supplier, 'partner_name', None),
+            'recoveredFrom': 'supplier_reply',
+            'agentPayload': payload,
+        }
+        dispatch = PurchaseSupplierAiDispatch(
+            source_type='purchase_order',
+            source_id=int(order_id),
+            source_no=str(order.get('order_no') or order_id),
+            supplier_id=int(partner_id),
+            supplier_code=getattr(supplier, 'partner_code', None),
+            supplier_name=order.get('partner_name') or getattr(supplier, 'partner_name', None),
+            stage='accept',
+            status='accept_pending',
+            priority_index=9999,
+            payload=cls._json_payload(dispatch_payload),
+            published_at=now,
+            external_order_id=str(int(order_id)),
+            created_at=now,
+            updated_at=now,
+            is_deleted=0,
+        )
+        db.add(dispatch)
+        await db.flush()
         return dispatch
 
     @classmethod

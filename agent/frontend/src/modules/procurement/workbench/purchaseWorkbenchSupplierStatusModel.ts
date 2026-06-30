@@ -70,27 +70,28 @@ function purchaseWorkbenchOrderIsPriceApprovalPending(order: PurchaseWorkbenchOr
   const payload = getRecord(sourceOrder?.payload) ?? {};
   const erpPayload = getRecord(payload.erpPayload) ?? {};
   const erpExecutionItem = getRecord(payload.erpExecutionItem ?? erpPayload.erpExecutionItem) ?? {};
+  if (
+    payload.priceApprovalPending === true ||
+    payload.price_approval_pending === true ||
+    erpPayload.priceApprovalPending === true ||
+    erpPayload.price_approval_pending === true ||
+    erpExecutionItem.priceApprovalPending === true ||
+    erpExecutionItem.price_approval_pending === true
+  ) {
+    return true;
+  }
   const values = [
     sourceOrder?.businessStage,
-    sourceOrder?.priceStatus,
     sourceOrder?.status,
     payload.businessStage,
-    payload.priceStatus,
     payload.status,
     erpPayload.businessStage,
-    erpPayload.priceStatus,
     erpPayload.status,
     erpExecutionItem.stage,
     erpExecutionItem.status,
-    erpExecutionItem.statusLabel,
-    ...order.groups.flatMap((group) => [group.statusLabel, group.priceStatusLabel, group.routeStatusLabel]),
   ].map((value) => compactDisplayText(value)?.toLowerCase() ?? "");
   return values.some(
-    (value) =>
-      ["price_approval", "price_approval_pending", "pending_price_approval", "pending_pricing_confirm"].includes(
-        value,
-      ) ||
-      (value.includes("审批") && (value.includes("待") || value.includes("总经理"))),
+    (value) => ["price_approval", "price_approval_pending", "pending_price_approval"].includes(value),
   );
 }
 

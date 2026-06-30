@@ -250,16 +250,28 @@ group_items AS (
     CASE
       WHEN g.order_id IS NOT NULL OR g.order_no IS NOT NULL THEN '已下单'
       WHEN coalesce(max(ppa.has_pending_price_approval), 0) > 0 THEN '价格审批'
+      WHEN coalesce(max(d.id), 0) > 0
+        AND coalesce(max(CASE WHEN lower(trim(coalesce(d.status, ''))) IN ('quote_replied', 'quote_submitted', 'submitted_to_erp', 'quote_submitted_to_erp') THEN 1 ELSE 0 END), 0) > 0
+        THEN '已报价待提交价格审批'
       WHEN coalesce(max(d.id), 0) > 0 THEN '询价中'
       WHEN g.decision_confirmed_at IS NOT NULL OR g.supplier_id IS NOT NULL THEN '待下单'
       ELSE '待拆单'
     END AS stage_label,
     CASE
       WHEN coalesce(max(ppa.has_pending_price_approval), 0) > 0 THEN 'price_approval_pending'
+      WHEN coalesce(max(d.id), 0) > 0
+        AND coalesce(max(CASE WHEN lower(trim(coalesce(d.status, ''))) IN ('quote_replied', 'quote_submitted', 'submitted_to_erp', 'quote_submitted_to_erp') THEN 1 ELSE 0 END), 0) > 0
+        THEN 'quote_replied'
+      WHEN coalesce(max(d.id), 0) > 0 THEN 'quote_pending'
+      WHEN g.decision_confirmed_at IS NOT NULL OR g.supplier_id IS NOT NULL THEN 'pending_order'
+      WHEN lower(trim(coalesce(g.group_status, g.split_status, ''))) = 'pending_pricing_confirm' THEN 'requires_quote'
       ELSE coalesce(g.group_status, g.split_status, g.current_stage_code)
     END AS status,
     CASE
       WHEN coalesce(max(ppa.has_pending_price_approval), 0) > 0 THEN '待总经理审批'
+      WHEN coalesce(max(d.id), 0) > 0
+        AND coalesce(max(CASE WHEN lower(trim(coalesce(d.status, ''))) IN ('quote_replied', 'quote_submitted', 'submitted_to_erp', 'quote_submitted_to_erp') THEN 1 ELSE 0 END), 0) > 0
+        THEN '已报价待提交价格审批'
       WHEN coalesce(max(d.id), 0) > 0 THEN '询价中'
       WHEN g.decision_confirmed_at IS NOT NULL OR g.supplier_id IS NOT NULL THEN '待下单'
       ELSE '待拆单'
@@ -285,7 +297,10 @@ group_items AS (
     coalesce(g.updated_at, g.created_at) AS updated_at,
     CASE
       WHEN coalesce(max(ppa.has_pending_price_approval), 0) > 0 THEN jsonb_build_array()
-      WHEN coalesce(max(d.id), 0) > 0 THEN jsonb_build_array('confirm_award')
+      WHEN coalesce(max(d.id), 0) > 0
+        AND coalesce(max(CASE WHEN lower(trim(coalesce(d.status, ''))) IN ('quote_replied', 'quote_submitted', 'submitted_to_erp', 'quote_submitted_to_erp') THEN 1 ELSE 0 END), 0) > 0
+        THEN jsonb_build_array('submit_price_approval')
+      WHEN coalesce(max(d.id), 0) > 0 THEN jsonb_build_array('send_inquiry')
       WHEN g.decision_confirmed_at IS NOT NULL OR g.supplier_id IS NOT NULL THEN jsonb_build_array('create_order')
       ELSE jsonb_build_array('send_inquiry')
     END AS actions,

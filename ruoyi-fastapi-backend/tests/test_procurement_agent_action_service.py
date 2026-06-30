@@ -55,6 +55,17 @@ from module_admin.service.purchase_supplier_quote_service import PurchaseSupplie
 from module_admin.entity.vo.purchase_decision_vo import PurchaseDecisionRoutePreviewModel
 
 
+class _ScalarResult:
+    def __init__(self, value):
+        self.value = value
+
+    def scalars(self):
+        return self
+
+    def first(self):
+        return self.value
+
+
 class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
     def test_json_payload_serializes_datetime_for_jsonb_storage(self):
         payload = ProcurementAgentActionService._json_payload(
@@ -677,6 +688,68 @@ class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertEqual(dispatch.reply['deliveryDate'], '2026-07-05')
+
+    async def test_supplier_accept_recovers_purchase_order_dispatch_from_nested_item_key(self):
+        db = SimpleNamespace(execute=AsyncMock(return_value=_ScalarResult(None)))
+        recovered = SimpleNamespace(id=604, source_type='purchase_order', source_id=200, supplier_id=88)
+        payload = {
+            'replyType': 'accept_order',
+            'payload': {
+                'erpExecutionItem': {
+                    'itemKey': 'order:200',
+                    'orderNo': 'PO-200',
+                }
+            },
+        }
+
+        with patch.object(
+            ProcurementAgentSupplierActionService,
+            '_recover_purchase_order_dispatch_for_supplier',
+            AsyncMock(return_value=recovered),
+        ) as recover:
+            result = await ProcurementAgentSupplierActionService._resolve_dispatch_for_supplier(
+                db,
+                payload,
+                partner_id=88,
+            )
+
+        self.assertIs(result, recovered)
+        recover.assert_awaited_once()
+        self.assertEqual(recover.await_args.kwargs['order_id'], 200)
+        self.assertEqual(recover.await_args.kwargs['partner_id'], 88)
+
+    async def test_supplier_accept_recovers_purchase_order_dispatch_from_order_no(self):
+        db = SimpleNamespace(execute=AsyncMock(return_value=_ScalarResult(None)))
+        recovered = SimpleNamespace(id=605, source_type='purchase_order', source_id=201, supplier_id=88)
+        payload = {
+            'replyType': 'accept_order',
+            'reply': {
+                'orderNo': 'PO-201',
+            },
+        }
+
+        with (
+            patch(
+                'module_admin.service.procurement_agent_action_support_service.PurchaseOrderDao.get_purchase_order_entity_by_order_no',
+                AsyncMock(return_value=SimpleNamespace(id=201, partner_id=88)),
+            ) as find_order,
+            patch.object(
+                ProcurementAgentSupplierActionService,
+                '_recover_purchase_order_dispatch_for_supplier',
+                AsyncMock(return_value=recovered),
+            ) as recover,
+        ):
+            result = await ProcurementAgentSupplierActionService._resolve_dispatch_for_supplier(
+                db,
+                payload,
+                partner_id=88,
+            )
+
+        self.assertIs(result, recovered)
+        find_order.assert_awaited_once()
+        self.assertEqual(find_order.await_args.args[1], 'PO-201')
+        recover.assert_awaited_once()
+        self.assertEqual(recover.await_args.kwargs['order_id'], 201)
 
     def test_supplier_reply_type_infers_ship_order_from_shipped_payload(self):
         payload = {

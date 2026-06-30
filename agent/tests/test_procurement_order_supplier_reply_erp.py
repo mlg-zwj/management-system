@@ -133,6 +133,28 @@ def test_supplier_reply_payload_prefers_projected_erp_order_id() -> None:
     assert payload["projectionOrderSupplierId"] == "assignment-1"
 
 
+def test_supplier_reply_payload_extracts_realtime_order_item_key() -> None:
+    payload = supplier_reply_erp_payload(
+        {
+            "id": "order:8808",
+            "orderNo": "PO202606300008",
+            "payload": {
+                "requiresPrice": False,
+                "erpExecutionItem": {
+                    "itemKey": "order:8808",
+                    "orderNo": "PO202606300008",
+                },
+            },
+        },
+        {"accepted": True, "remark": "确认接单"},
+    )
+
+    assert payload["orderId"] == 8808
+    assert payload["purchaseOrderId"] == 8808
+    assert payload["orderNo"] == "PO202606300008"
+    assert payload["replyType"] == "accept_order"
+
+
 def test_supplier_quote_idempotency_key_changes_with_quote_content() -> None:
     order = {"id": "assignment-1"}
     payload = {
@@ -412,6 +434,7 @@ async def test_supplier_reply_writes_erp_and_refreshes_realtime_snapshot(
         "orderSupplierId": 701,
         "orderId": 8801,
         "purchaseOrderId": 8801,
+        "orderNo": "PO202606100001",
         "replyType": "accept_order",
         "accepted": True,
         "linePrices": [],

@@ -186,7 +186,18 @@ def supplier_delivery_options_query(order: dict[str, Any]) -> dict[str, Any]:
 def supplier_order_no(order: dict[str, Any]) -> str:
     payload = order.get("payload") if isinstance(order.get("payload"), dict) else {}
     purchase_order = order.get("order") if isinstance(order.get("order"), dict) else {}
-    return str(payload.get("orderNo") or purchase_order.get("orderNo") or "未返回单号")
+    erp_execution_item = payload.get("erpExecutionItem") if isinstance(payload.get("erpExecutionItem"), dict) else {}
+    return str(
+        order.get("orderNo")
+        or order.get("order_no")
+        or payload.get("orderNo")
+        or payload.get("order_no")
+        or erp_execution_item.get("orderNo")
+        or erp_execution_item.get("order_no")
+        or purchase_order.get("orderNo")
+        or purchase_order.get("order_no")
+        or "未返回单号"
+    )
 
 
 def erp_order_id_from_supplier_order(order: dict[str, Any]) -> int | None:
@@ -195,11 +206,25 @@ def erp_order_id_from_supplier_order(order: dict[str, Any]) -> int | None:
     erp_payload = (
         purchase_order.get("payload") if isinstance(purchase_order.get("payload"), dict) else {}
     )
+    erp_execution_item = payload.get("erpExecutionItem") if isinstance(payload.get("erpExecutionItem"), dict) else {}
     sources = [
+        order.get("id"),
+        order.get("purchaseOrderId"),
+        order.get("purchase_order_id"),
+        order.get("orderId"),
+        order.get("order_id"),
+        order.get("itemKey"),
+        order.get("item_key"),
+        payload.get("itemKey"),
         payload.get("erpOrderId"),
         payload.get("erp_order_id"),
         payload.get("purchaseOrderErpId"),
         payload.get("purchase_order_erp_id"),
+        payload.get("orderId"),
+        payload.get("order_id"),
+        erp_execution_item.get("itemKey"),
+        erp_execution_item.get("orderId"),
+        erp_execution_item.get("order_id"),
         erp_payload.get("erpOrderId"),
         erp_payload.get("erp_order_id"),
         erp_payload.get("purchaseOrderErpId"),
@@ -211,7 +236,7 @@ def erp_order_id_from_supplier_order(order: dict[str, Any]) -> int | None:
         erp_payload.get("externalOrderId"),
     ]
     for value in sources:
-        parsed = int_or_none(value)
+        parsed = int_or_none(value) or prefixed_id_or_none(value, {"order", "purchase_order"})
         if parsed is not None:
             return parsed
     return None
@@ -322,6 +347,7 @@ def supplier_reply_erp_payload(order: dict[str, Any], reply: dict[str, Any]) -> 
             "groupNo": erp_group_no,
             "orderId": erp_order_id,
             "purchaseOrderId": erp_order_id,
+            "orderNo": supplier_order_no(order),
             "replyType": reply_type,
             "accepted": accepted,
             "promisedDeliveryDate": reply.get("promisedDeliveryDate") or reply.get("deliveryDate"),
@@ -370,6 +396,16 @@ def int_or_none(value: Any) -> int | None:
         return int(str(value).strip())
     except (TypeError, ValueError):
         return None
+
+
+def prefixed_id_or_none(value: Any, allowed_prefixes: set[str]) -> int | None:
+    text = str(value or "").strip()
+    if ":" not in text:
+        return None
+    prefix, raw_id = text.split(":", 1)
+    if prefix.strip().lower() not in allowed_prefixes:
+        return None
+    return int_or_none(raw_id)
 
 
 def _dict(value: Any) -> dict[str, Any]:

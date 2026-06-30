@@ -277,6 +277,37 @@ def test_agent_purchase_order_waiting_acceptance_does_not_map_to_followup(
     assert order["assignments"][0]["status"] == "pending_acceptance"
 
 
+def test_agent_purchase_award_pending_order_stays_pending_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_client = _FakeExecutionClient()
+    monkeypatch.setattr(
+        fake_client,
+        "list_procurement_execution_items",
+        lambda **params: {
+            "items": [
+                _erp_item(
+                    item_key="group:901",
+                    actions=["create_order"],
+                    stage="award",
+                    stage_label="采购决策",
+                    status="pending_order",
+                    status_label="待下单",
+                )
+            ]
+        },
+    )
+    monkeypatch.setattr(api_context, "erp_procurement_execution_client", lambda token: fake_client)
+
+    orders = api_context.list_erp_procurement_execution_orders("token", stage="all", pageSize=20)
+
+    assert len(orders) == 1
+    order = orders[0]
+    assert order["businessStage"] == "award"
+    assert order["status"] == "pending_order"
+    assert order["assignments"][0]["status"] == "pending_order"
+
+
 def test_agent_purchase_order_partial_inbound_stays_followup_not_rejected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

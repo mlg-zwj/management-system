@@ -516,8 +516,18 @@ def _legacy_purchase_status(item: dict[str, Any]) -> str:
     } if isinstance(item.get("actions"), list) else set()
     if stage in {"exception", "split"}:
         return "exception_reported" if stage == "exception" else "pending_split"
-    if stage in {"inquiry", "award"}:
+    if stage == "inquiry":
+        if status in {"quote_replied", "quote_submitted", "quoted", "submitted_to_erp", "quote_submitted_to_erp"}:
+            return "quote_replied"
+        if status in {"quote_pending", "requires_quote", "inquiry_required", "unpriced", "pending_pricing_confirm"}:
+            return "quote_pending"
         return "published"
+    if stage == "award":
+        if status in {"pending_order", "pending_decision", "decision_pending", "pending_award", "award_pending"}:
+            return status
+        if "create_order" in actions or status_label in {"待下单", "待生成采购订单", "待采购下单"}:
+            return "pending_order"
+        return status or "pending_order"
     if status in {"rejected", "order_rejected", "supplier_rejected"} or status_label in {"已拒单", "已拒绝", "拒单"}:
         return "supplier_rejected_pending_backend_decision"
     if status in {"3", "closed", "completed"} or status_label in {"已完成", "已关闭", "已取消"}:
