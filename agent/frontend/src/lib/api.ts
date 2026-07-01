@@ -537,7 +537,9 @@ export type SupplierOrderReplyInput = {
 };
 
 export type SupplierOrderLinePriceInput = {
+  requestDetailId?: number | string | null;
   detailIndex?: number | null;
+  materialNo?: string | null;
   materialName?: string | null;
   specification?: string | null;
   quantity?: number | string | null;

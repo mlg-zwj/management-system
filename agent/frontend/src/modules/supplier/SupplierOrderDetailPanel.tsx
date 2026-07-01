@@ -7,6 +7,10 @@ import {
   detailDisplayRecord,
   detailTotals,
   drawingInfoFromDetail,
+  formatNumber,
+  numberOrNull,
+  quoteDetailQuantity,
+  quoteLineAmount,
   remarkTextWithoutDrawingMeta,
   text,
   type DetailRow,
@@ -14,6 +18,9 @@ import {
 
 const DRAWING_COLUMN = "\u56fe\u7eb8";
 const REMARK_COLUMN = "\u5907\u6ce8";
+const ORDER_QUANTITY_COLUMN = "\u8ba2\u8d2d\u6570\u91cf";
+const QUANTITY_COLUMN = "\u6570\u91cf";
+const SUBTOTAL_COLUMN = "\u5c0f\u8ba1";
 
 function renderDrawingCell(detail: DetailRow) {
   const drawing = drawingInfoFromDetail(detail);
@@ -32,9 +39,29 @@ function renderDrawingCell(detail: DetailRow) {
   return <PurchaseDrawingPreviewButton source={drawingSource} emptyLabel="-" />;
 }
 
-function renderDetailCell(key: string, value: unknown, detail: DetailRow) {
+function renderQuoteSubtotal(linePrice: string | undefined, detail: DetailRow) {
+  const unitPrice = numberOrNull(linePrice ?? "");
+  if (unitPrice === null) {
+    return "-";
+  }
+  return formatNumber(quoteLineAmount(unitPrice, quoteDetailQuantity(detail))) ?? "0";
+}
+
+function renderDetailCell(
+  key: string,
+  value: unknown,
+  detail: DetailRow,
+  linePrice: string | undefined,
+  requiresPrice: boolean,
+) {
   if (key === DRAWING_COLUMN) {
     return renderDrawingCell(detail);
+  }
+  if (key === QUANTITY_COLUMN) {
+    return formatNumber(quoteDetailQuantity(detail)) ?? "-";
+  }
+  if (requiresPrice && key === SUBTOTAL_COLUMN) {
+    return renderQuoteSubtotal(linePrice, detail);
   }
   if (key === REMARK_COLUMN) {
     return compactValue(key, remarkTextWithoutDrawingMeta(detail));
@@ -60,7 +87,14 @@ export function SupplierOrderDetailPanel({
   const detailRecords = rows.map((detail, index) => detailDisplayRecord(detail, index));
   const hasVisibleRemark = rows.some((detail) => remarkTextWithoutDrawingMeta(detail));
   const hasDrawingColumn = rows.some((detail) => drawingInfoFromDetail(detail).hasDrawing);
-  const detailColumnKeys = detailColumns(detailRecords).filter((key) => key !== REMARK_COLUMN || hasVisibleRemark);
+  const detailColumnKeys = detailColumns(detailRecords).filter(
+    (key) =>
+      key !== QUANTITY_COLUMN &&
+      key !== ORDER_QUANTITY_COLUMN &&
+      (key !== REMARK_COLUMN || hasVisibleRemark),
+  );
+  const quantityInsertIndex = detailColumnKeys.indexOf(SUBTOTAL_COLUMN);
+  detailColumnKeys.splice(quantityInsertIndex >= 0 ? quantityInsertIndex : detailColumnKeys.length, 0, QUANTITY_COLUMN);
   if (hasDrawingColumn && !detailColumnKeys.includes(DRAWING_COLUMN)) {
     const remarkIndex = detailColumnKeys.indexOf(REMARK_COLUMN);
     detailColumnKeys.splice(remarkIndex >= 0 ? remarkIndex : detailColumnKeys.length, 0, DRAWING_COLUMN);
@@ -95,7 +129,9 @@ export function SupplierOrderDetailPanel({
                 detailRecords.map((detail, index) => (
                   <tr key={`${text(detail["物料名称"] ?? detail["零件"], "row")}:${index}`}>
                     {detailColumnKeys.map((key) => (
-                      <td key={key}>{renderDetailCell(key, detail[key], rows[index] ?? {})}</td>
+                      <td key={key}>
+                        {renderDetailCell(key, detail[key], rows[index] ?? {}, linePrices[index], requiresPrice)}
+                      </td>
                     ))}
                     {requiresPrice ? (
                       <td>

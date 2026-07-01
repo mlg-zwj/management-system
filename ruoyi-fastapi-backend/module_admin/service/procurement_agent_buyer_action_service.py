@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,6 +11,7 @@ from module_admin.dao.purchase_request_split_group_dao import PurchaseRequestSpl
 from module_admin.entity.vo.user_vo import CurrentUserModel
 from module_admin.service.procurement_agent_action_support_service import ProcurementAgentActionSupportService
 from module_admin.service.procurement_agent_callback_service import ProcurementAgentCallbackService
+from module_admin.service.purchase_decision_inquiry_service import PurchaseDecisionInquiryService
 from module_admin.service.purchase_decision_service import PurchaseDecisionService
 from module_admin.service.purchase_supplier_ai_dispatch_lifecycle_service import (
     PurchaseSupplierAiDispatchLifecycleService,
@@ -92,6 +94,12 @@ class ProcurementAgentBuyerActionService(ProcurementAgentActionSupportService):
         now = datetime.now()
         dispatch_ids: list[int] = []
         for index, supplier in enumerate(suppliers, start=1):
+            dispatch_payload = await cls._split_group_quote_payload(
+                db,
+                payload=payload,
+                source=source,
+                supplier=supplier,
+            )
             dispatch = await cls._upsert_dispatch(
                 db,
                 source_type=source['sourceType'],
@@ -102,7 +110,7 @@ class ProcurementAgentBuyerActionService(ProcurementAgentActionSupportService):
                 supplier_name=supplier.get('supplierName'),
                 stage='quote',
                 status='quote_pending',
-                payload=payload,
+                payload=dispatch_payload,
                 priority_index=index,
                 current_user=current_user,
                 now=now,
@@ -110,7 +118,7 @@ class ProcurementAgentBuyerActionService(ProcurementAgentActionSupportService):
             await cls._add_message(
                 db,
                 dispatch,
-                payload,
+                dispatch_payload,
                 event_type='dispatch_quote',
                 idempotency_key=f'{idempotency_key}|{supplier["supplierId"]}',
                 role='procurement',
@@ -143,6 +151,74 @@ class ProcurementAgentBuyerActionService(ProcurementAgentActionSupportService):
             'dispatchIds': dispatch_ids,
             'routePreview': route_preview.model_dump(by_alias=True) if route_preview is not None else None,
             'updated': ['dispatch.quote_pending'],
+        }
+
+    @classmethod
+    async def _split_group_quote_payload(
+        cls,
+        db: AsyncSession,
+        *,
+        payload: dict[str, Any],
+        source: dict[str, Any],
+        supplier: dict[str, Any],
+    ) -> dict[str, Any]:
+        if source.get('sourceType') != 'split_group' or not source.get('sourceId'):
+            return payload
+        group_id = int(source['sourceId'])
+        group = await PurchaseRequestSplitGroupDao.get_group_by_id(db, group_id)
+        if group is None:
+            return payload
+        details = PurchaseDecisionService._snapshot_group_details(
+            await PurchaseRequestSplitGroupDao.list_group_details(db, group_id)
+        )
+        if not details:
+            return payload
+
+        group_snapshot = PurchaseDecisionService._snapshot_group(group)
+        deadline = cls._parse_datetime(
+            cls._first_path(
+                payload,
+                'quoteDeadline',
+                'quote_deadline',
+                'deadlineAt',
+                'deadline_at',
+                'deliveryDate',
+                'delivery_date',
+                'requiredDeliveryDate',
+                'required_delivery_date',
+                'expectedDate',
+                'expected_date',
+            )
+        )
+        if deadline is None:
+            deadline = await PurchaseDecisionService._resolve_group_delivery_date(db, group_snapshot)
+        scope_json = PurchaseDecisionInquiryService.build_supplier_inquiry_scope(
+            group_snapshot,
+            details,
+            decision_service=PurchaseDecisionService,
+        )
+        candidate = SimpleNamespace(
+            partner_id=supplier.get('supplierId'),
+            partner_name=supplier.get('supplierName'),
+        )
+        dispatch_payload = PurchaseDecisionInquiryService.build_group_dispatch_payload(
+            group_snapshot,
+            details,
+            candidate=candidate,
+            scope_json=scope_json,
+            deadline=deadline,
+        )
+        return {
+            **payload,
+            **dispatch_payload,
+            'requestKey': payload.get('requestKey') or payload.get('request_key') or source.get('sourceNo'),
+            'supplierIds': payload.get('supplierIds') or payload.get('supplier_ids'),
+            'suppliers': payload.get('suppliers'),
+            'pricingMode': payload.get('pricingMode') or payload.get('pricing_mode'),
+            'suggestedPrice': payload.get('suggestedPrice') or payload.get('suggested_price'),
+            'finalConfirmedPrice': payload.get('finalConfirmedPrice') or payload.get('final_confirmed_price'),
+            'pricingRemark': payload.get('pricingRemark') or payload.get('pricing_remark'),
+            'autoAwardPriced': payload.get('autoAwardPriced', payload.get('auto_award_priced')),
         }
 
     @classmethod

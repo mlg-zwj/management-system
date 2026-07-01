@@ -49,8 +49,20 @@ export function numberValue(value: unknown) {
 }
 
 export function quoteDetailQuantity(detail: DetailRow) {
-  const quantity = numberValue(detail.orderQuantity ?? detail.order_quantity ?? detail.quantity ?? detail.qty);
+  const quantity = numberValue(
+    detail.orderQuantity ??
+      detail.order_quantity ??
+      detail.quantity ??
+      detail.qty ??
+      detail.groupQuantity ??
+      detail.group_quantity,
+  );
   return quantity === null ? 1 : quantity;
+}
+
+export function detailRequestDetailId(detail: DetailRow): string | number | null {
+  const value = detail.requestDetailId ?? detail.request_detail_id ?? detail.detailId ?? detail.detail_id;
+  return typeof value === "string" || typeof value === "number" ? value : null;
 }
 
 export function quoteLineAmount(unitPrice: unknown, quantity: unknown) {
@@ -408,12 +420,16 @@ export function orderTaskHint(order: ProcurementOrderAssignment, requiresPrice: 
 
 export function existingLinePrices(order: ProcurementOrderAssignment, rows: DetailRow[]) {
   const linePrices = Array.isArray(order.reply?.linePrices) ? order.reply.linePrices : [];
-  return rows.map((_, index) => {
+  return rows.map((detail, index) => {
+    const requestDetailId = detailRequestDetailId(detail);
     const item = linePrices.find(
       (line): line is SupplierOrderLinePriceInput =>
         Boolean(line) &&
         typeof line === "object" &&
-        (line as SupplierOrderLinePriceInput).detailIndex === index + 1,
+        ((requestDetailId !== null &&
+          requestDetailId !== undefined &&
+          String((line as SupplierOrderLinePriceInput).requestDetailId) === String(requestDetailId)) ||
+          (line as SupplierOrderLinePriceInput).detailIndex === index + 1),
     );
     return item?.quotedPrice === null || item?.quotedPrice === undefined
       ? ""
@@ -442,7 +458,15 @@ export function detailDisplayRecord(detail: DetailRow, index: number) {
   }
   append("规格/型号", detail.specification);
   append("材质", detail.materialMark ?? detail.material);
-  append("订购数量", detail.orderQuantity ?? detail.order_quantity ?? detail.quantity);
+  append(
+    "订购数量",
+    detail.orderQuantity ??
+      detail.order_quantity ??
+      detail.quantity ??
+      detail.qty ??
+      detail.groupQuantity ??
+      detail.group_quantity,
+  );
   append("单位", detail.unit);
   append("重量", detail.splitWeight ?? detail.split_weight ?? detail.weight);
   append("单价", detail.unitPrice ?? detail.unit_price ?? detail.steelBaseUnitPrice);
@@ -490,7 +514,16 @@ export function detailColumns(records: Record<string, unknown>[]) {
 
 export function detailTotals(rows: DetailRow[]) {
   const quantity = rows.reduce(
-    (sum, item) => sum + (numberValue(item.orderQuantity ?? item.order_quantity ?? item.quantity) ?? 0),
+    (sum, item) =>
+      sum +
+      (numberValue(
+        item.orderQuantity ??
+          item.order_quantity ??
+          item.quantity ??
+          item.qty ??
+          item.groupQuantity ??
+          item.group_quantity,
+      ) ?? 0),
     0,
   );
   const weight = rows.reduce(

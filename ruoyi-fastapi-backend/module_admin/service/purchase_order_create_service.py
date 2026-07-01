@@ -64,6 +64,8 @@ class PurchaseOrderCreateService:
         request_detail_ids, bom_ids = await service._prepare_order_details(db, purchase_order)
         if not is_direct_order:
             await service._sync_request_order_relation_snapshot(db, purchase_order)
+        if purchase_order.detail_list:
+            purchase_order.total_amount = cls._calculate_order_total_amount(purchase_order.detail_list or [])
 
         purchase_order.status = 0
         db_purchase_order = await service._add_purchase_order_with_order_no_retry(
@@ -86,6 +88,19 @@ class PurchaseOrderCreateService:
         await request_detail_service.sync_tracking_for_request_details(db, request_detail_ids)
         await service._sync_bom_purchase_state(db, bom_ids)
         return db_purchase_order
+
+    @staticmethod
+    def _calculate_order_total_amount(details: list[PurchaseOrderDetailModel]) -> float:
+        total = 0.0
+        for detail in details:
+            detail_total = float(getattr(detail, 'total_price', None) or 0)
+            if detail_total <= 0:
+                quantity = float(getattr(detail, 'quantity', None) or 0)
+                unit_price = getattr(detail, 'unit_price', None)
+                if unit_price is not None and quantity > 0:
+                    detail_total = quantity * float(unit_price)
+            total += detail_total
+        return round(total, 2)
 
     @classmethod
     async def create_purchase_orders_from_workbench_groups_services(
@@ -141,6 +156,7 @@ class PurchaseOrderCreateService:
                     remark=remark,
                     created_by=operator_id,
                     created_at=now,
+                    total_amount=round(sum(float(detail.total_price or 0) for detail in detail_list), 2),
                     exclude_order_ids=list(exclude_order_ids or []),
                     detail_list=detail_list,
                 )

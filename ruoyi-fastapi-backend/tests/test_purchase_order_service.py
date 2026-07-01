@@ -1,6 +1,7 @@
 import sys
 import types
 import unittest
+import asyncio
 from datetime import date, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,12 +34,93 @@ sys.modules['utils.common_util'] = common_util_stub
 from module_admin.entity.vo.purchase_order_detail_vo import PurchaseOrderDetailModel
 from module_admin.entity.vo.purchase_order_vo import PurchaseOrderModel, PurchaseOrderSplitRequestModel
 from module_admin.service.purchase_order_bom_sync_service import PurchaseOrderBomSyncService
+from module_admin.service.purchase_order_create_service import PurchaseOrderCreateService
 from module_admin.service.purchase_order_execution_metrics_query_service import PurchaseOrderExecutionMetricsQueryService
 from module_admin.service.purchase_order_read_facade_service import PurchaseOrderReadFacadeService
 from module_admin.service.purchase_order_service import PurchaseOrderService
 
 
 class PurchaseOrderServiceTestCase(unittest.TestCase):
+    def test_order_create_total_amount_uses_detail_subtotals(self):
+        total = PurchaseOrderCreateService._calculate_order_total_amount(
+            [
+                PurchaseOrderDetailModel(quantity=2, unit_price=8, total_price=16),
+                PurchaseOrderDetailModel(quantity=6, unit_price=8, total_price=0),
+            ]
+        )
+
+        self.assertEqual(total, 64)
+
+    def test_order_create_core_overwrites_header_total_from_details(self):
+        class FakeOrderService:
+            captured_total = None
+
+            @staticmethod
+            async def _fill_partner_snapshot(_db, _purchase_order):
+                return None
+
+            @staticmethod
+            async def _fill_receive_party_snapshot(_db, _purchase_order):
+                return None
+
+            @staticmethod
+            def _has_request_detail_binding(_purchase_order):
+                return False
+
+            @staticmethod
+            async def _fill_request_snapshot(_db, _purchase_order):
+                return None
+
+            @staticmethod
+            async def _prepare_order_details(_db, _purchase_order):
+                return [], []
+
+            @staticmethod
+            async def _sync_request_order_relation_snapshot(_db, _purchase_order):
+                return None
+
+            @staticmethod
+            async def _add_purchase_order_with_order_no_retry(_db, purchase_order, **_kwargs):
+                FakeOrderService.captured_total = purchase_order.total_amount
+                return SimpleNamespace(id=7, order_no=purchase_order.order_no)
+
+            @staticmethod
+            async def _sync_bom_purchase_state(_db, _bom_ids):
+                return None
+
+        module = sys.modules[FakeOrderService.__module__]
+        old_detail_dao = getattr(module, 'PurchaseOrderDetailDao', None)
+        old_detail_service = getattr(module, 'PurchaseRequestDetailService', None)
+        module.PurchaseOrderDetailDao = SimpleNamespace(add_purchase_order_detail_dao=AsyncMock())
+        module.PurchaseRequestDetailService = SimpleNamespace(sync_tracking_for_request_details=AsyncMock())
+        try:
+            asyncio.run(
+                PurchaseOrderCreateService.create_purchase_order_core(
+                    SimpleNamespace(),
+                    PurchaseOrderModel(
+                        order_no='PO-TOTAL-001',
+                        request_id=1,
+                        total_amount=999,
+                        detail_list=[
+                            PurchaseOrderDetailModel(quantity=2, unit_price=8, total_price=16),
+                            PurchaseOrderDetailModel(quantity=6, unit_price=8, total_price=48),
+                        ],
+                    ),
+                    order_service=FakeOrderService,
+                )
+            )
+        finally:
+            if old_detail_dao is None:
+                delattr(module, 'PurchaseOrderDetailDao')
+            else:
+                module.PurchaseOrderDetailDao = old_detail_dao
+            if old_detail_service is None:
+                delattr(module, 'PurchaseRequestDetailService')
+            else:
+                module.PurchaseRequestDetailService = old_detail_service
+
+        self.assertEqual(FakeOrderService.captured_total, 64)
+
     def test_execution_snapshot_logic_is_owned_by_snapshot_service(self):
         order_service = (
             BACKEND_ROOT / 'module_admin' / 'service' / 'purchase_order_service.py'

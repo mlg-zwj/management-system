@@ -1042,7 +1042,7 @@ def purchase_order_total_quantity(purchase_order: dict[str, Any], details: list[
 
 def purchase_order_total_amount(purchase_order: dict[str, Any], details: list[dict[str, Any]]) -> float | int | None:
     direct = purchase_order_direct_total_amount(purchase_order)
-    if direct is not None:
+    if direct is not None and direct > 0:
         return direct
     total = sum(
         _float_or_none(
@@ -1051,7 +1051,9 @@ def purchase_order_total_amount(purchase_order: dict[str, Any], details: list[di
         or 0
         for row in details
     )
-    return total or None
+    if total > 0:
+        return round(total, 2)
+    return direct if direct is not None else None
 
 
 def purchase_order_direct_total_amount(purchase_order: dict[str, Any]) -> float | int | None:

@@ -390,6 +390,7 @@ class PurchaseDecisionInquiryService:
                     'specification': item.get('specification'),
                     'materialMark': item.get('material_mark'),
                     'quantity': item.get('group_quantity'),
+                    'groupQuantity': item.get('group_quantity'),
                     'weight': item.get('weight'),
                 }
                 for item in details

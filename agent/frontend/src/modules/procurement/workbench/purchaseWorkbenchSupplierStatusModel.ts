@@ -100,7 +100,14 @@ function priceApprovalSupplierSourceRecords(order: PurchaseWorkbenchOrderNode) {
   const payload = getRecord(sourceOrder?.payload) ?? {};
   const erpPayload = getRecord(payload.erpPayload) ?? {};
   const erpExecutionItem = getRecord(payload.erpExecutionItem ?? erpPayload.erpExecutionItem) ?? {};
+  const erpExecutionDetail = getRecord(payload.erpExecutionDetail ?? erpPayload.erpExecutionDetail) ?? {};
   return [
+    getRecord(payload.priceApproval ?? payload.price_approval),
+    getRecord(payload.priceApprovalPayload ?? payload.price_approval_payload),
+    getRecord(payload.erpPriceApproval ?? payload.erp_price_approval),
+    getRecord(erpPayload.priceApproval ?? erpPayload.price_approval),
+    getRecord(erpPayload.priceApprovalPayload ?? erpPayload.price_approval_payload),
+    getRecord(erpExecutionDetail.item),
     erpExecutionItem,
     payload,
     erpPayload,

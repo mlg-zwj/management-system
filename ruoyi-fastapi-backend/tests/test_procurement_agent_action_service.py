@@ -87,6 +87,69 @@ class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(total, 44.5)
 
+    async def test_supplier_quote_normalization_uses_authoritative_group_quantities(self):
+        dispatch = SimpleNamespace(source_type='split_group', source_id=41, payload={})
+        detail_rows = [
+            SimpleNamespace(
+                request_detail_id=11,
+                material_no='M1',
+                material_name='钣金件',
+                specification='A01',
+                group_quantity=2,
+            ),
+            SimpleNamespace(
+                request_detail_id=12,
+                material_no='M2',
+                material_name='定位块',
+                specification='B02',
+                group_quantity=6,
+            ),
+        ]
+
+        with patch(
+            'module_admin.service.purchase_supplier_quote_service.PurchaseRequestSplitGroupDao.list_group_details',
+            AsyncMock(return_value=detail_rows),
+        ):
+            reply = await PurchaseSupplierQuoteService.normalize_split_group_quote_reply(
+                SimpleNamespace(execute=AsyncMock()),
+                dispatch,
+                {
+                    'linePrices': [
+                        {'detailIndex': 1, 'quotedPrice': 8, 'quantity': 1},
+                        {'detailIndex': 2, 'quotedPrice': 8, 'quantity': 1},
+                    ],
+                    'totalPrice': 16,
+                },
+            )
+
+        self.assertEqual(reply['totalPrice'], 64)
+        self.assertEqual(reply['finalConfirmedPrice'], 64)
+        self.assertEqual(reply['linePrices'][0]['requestDetailId'], 11)
+        self.assertEqual(reply['linePrices'][0]['quantity'], 2)
+        self.assertEqual(reply['linePrices'][1]['requestDetailId'], 12)
+        self.assertEqual(reply['linePrices'][1]['quantity'], 6)
+
+    async def test_supplier_quote_top_level_unit_price_expands_to_group_details(self):
+        dispatch = SimpleNamespace(source_type='split_group', source_id=42, payload={})
+        detail_rows = [
+            SimpleNamespace(request_detail_id=21, material_name='顶料销', specification='A01', group_quantity=2),
+            SimpleNamespace(request_detail_id=22, material_name='定位片', specification='B01', group_quantity=1),
+        ]
+
+        with patch(
+            'module_admin.service.purchase_supplier_quote_service.PurchaseRequestSplitGroupDao.list_group_details',
+            AsyncMock(return_value=detail_rows),
+        ):
+            reply = await PurchaseSupplierQuoteService.normalize_split_group_quote_reply(
+                SimpleNamespace(execute=AsyncMock()),
+                dispatch,
+                {'unitPrice': 8, 'linePrices': [], 'totalPrice': None},
+            )
+
+        self.assertEqual(reply['totalPrice'], 24)
+        self.assertEqual([item['quantity'] for item in reply['linePrices']], [2, 1])
+        self.assertEqual([item['quotedPrice'] for item in reply['linePrices']], [8, 8])
+
     async def test_action_facade_delegates_buyer_actions(self):
         current_user = SimpleNamespace(
             roles=['purchase_user'],
@@ -305,6 +368,96 @@ class ProcurementAgentActionServiceTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIn('dispatch.manual_review_by_erp_route_preview', result['updated'])
         award.assert_not_awaited()
         upsert_dispatch.assert_not_awaited()
+
+    async def test_dispatch_quote_enriches_split_group_payload_with_authoritative_quantities(self):
+        db = SimpleNamespace(commit=AsyncMock())
+        current_user = SimpleNamespace(
+            roles=['purchase_user'],
+            user=SimpleNamespace(user_id=7, nick_name='采购员', user_name='buyer', admin=False, role=[]),
+        )
+        route_preview = PurchaseDecisionRoutePreviewModel(
+            group_id=41,
+            group_no='SG-41',
+            route_status='inquiry_required',
+            price_status='unpriced',
+            route_reason='无完整价格，需要询价',
+            should_dispatch_quote=True,
+        )
+        group = SimpleNamespace(
+            id=41,
+            group_no='SG-41',
+            request_id=1001,
+            request_no='PR-1001',
+            biz_type='hardware',
+            mold_no='M-01',
+            delivery_date=datetime(2026, 7, 16),
+        )
+        details = [
+            SimpleNamespace(
+                request_detail_id=11,
+                material_no='M1',
+                material_name='钣金件',
+                specification='A01',
+                material_mark=None,
+                group_quantity=2,
+            ),
+            SimpleNamespace(
+                request_detail_id=12,
+                material_no='M2',
+                material_name='定位块',
+                specification='B02',
+                material_mark=None,
+                group_quantity=6,
+            ),
+        ]
+        dispatch = SimpleNamespace(id=801)
+
+        with (
+            patch.object(ProcurementAgentBuyerActionService, '_duplicate_result', AsyncMock(return_value=None)),
+            patch.object(
+                ProcurementAgentBuyerActionService,
+                '_resolve_source',
+                AsyncMock(return_value={'sourceType': 'split_group', 'sourceId': 41, 'sourceNo': 'SG-41'}),
+            ),
+            patch.object(
+                ProcurementAgentBuyerActionService,
+                '_resolve_supplier_inputs',
+                AsyncMock(return_value=[{'supplierId': 88, 'supplierName': '供应商A'}]),
+            ),
+            patch(
+                'module_admin.service.procurement_agent_buyer_action_service.PurchaseDecisionService.preview_group_route_services',
+                AsyncMock(return_value=route_preview),
+            ),
+            patch(
+                'module_admin.service.procurement_agent_buyer_action_service.PurchaseRequestSplitGroupDao.get_group_by_id',
+                AsyncMock(return_value=group),
+            ),
+            patch(
+                'module_admin.service.procurement_agent_buyer_action_service.PurchaseRequestSplitGroupDao.list_group_details',
+                AsyncMock(return_value=details),
+            ),
+            patch.object(ProcurementAgentBuyerActionService, '_upsert_dispatch', AsyncMock(return_value=dispatch)) as upsert,
+            patch.object(ProcurementAgentBuyerActionService, '_add_message', AsyncMock()) as add_message,
+            patch(
+                'module_admin.service.procurement_agent_buyer_action_service.PurchaseDecisionService.sync_group_inquiry_to_agent_services',
+                AsyncMock(return_value={'notificationCount': 0}),
+            ),
+        ):
+            result = await ProcurementAgentBuyerActionService.dispatch_quote(
+                db,
+                payload={'groupId': 41, 'supplierIds': [88], 'requestKey': 'agent-route:split:41:quote'},
+                current_user=current_user,
+            )
+
+        self.assertEqual(result['dispatchIds'], [801])
+        dispatch_payload = upsert.await_args.kwargs['payload']
+        self.assertEqual([item['quantity'] for item in dispatch_payload['details']], [2, 6])
+        self.assertEqual([item['groupQuantity'] for item in dispatch_payload['details']], [2, 6])
+        self.assertEqual([item['qty'] for item in dispatch_payload['quoteScope']], [2, 6])
+        self.assertEqual(dispatch_payload['details'][0]['requestDetailId'], 11)
+        add_message.assert_awaited_once()
+        self.assertEqual(add_message.await_args.args[2]['details'][1]['quantity'], 6)
+        db.commit.assert_awaited_once()
 
     async def test_award_supplier_acceptance_closes_non_selected_dispatches(self):
         db = SimpleNamespace(commit=AsyncMock())

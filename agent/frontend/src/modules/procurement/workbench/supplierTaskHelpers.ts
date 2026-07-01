@@ -148,6 +148,119 @@ function finalConfirmedPriceFromRecords(records: Array<Record<string, unknown> |
   return null;
 }
 
+function purchaseOrderTotalFallbackEnabled(order: ProcurementPurchaseOrder) {
+  const payload = getRecord(order.payload) ?? {};
+  const erpPayload = getRecord(payload.erpPayload) ?? {};
+  const erpExecutionItem = getRecord(payload.erpExecutionItem ?? erpPayload.erpExecutionItem) ?? {};
+  const values = [
+    order.businessStage,
+    order.priceStatus,
+    order.status,
+    payload.businessStage,
+    payload.priceStatus,
+    payload.status,
+    erpPayload.businessStage,
+    erpPayload.priceStatus,
+    erpPayload.status,
+    erpExecutionItem.stage,
+    erpExecutionItem.status,
+  ].map((value) => String(value ?? "").trim().toLowerCase());
+  return values.some((value) =>
+    [
+      "purchase",
+      "order",
+      "followup",
+      "priced",
+      "awarded",
+      "awaiting_supplier_acceptance",
+      "pending_acceptance",
+      "accepted",
+      "order_accepted",
+      "supplier_order_accepted",
+      "delivery_created",
+      "supplier_delivery_created",
+      "shipping",
+      "delivering",
+      "arrival_pending",
+    ].includes(value),
+  );
+}
+
+function detailTotalAmount(record: Record<string, unknown>) {
+  const direct = getNumberLike(
+    record.totalPrice ??
+      record.total_price ??
+      record.lineAmount ??
+      record.line_amount ??
+      record.totalAmount ??
+      record.total_amount ??
+      record.amount,
+  );
+  if (direct !== null) {
+    return direct;
+  }
+  const unitPrice = getNumberLike(
+    record.unitPrice ??
+      record.unit_price ??
+      record.finalConfirmedPrice ??
+      record.final_confirmed_price ??
+      record.price,
+  );
+  if (unitPrice === null) {
+    return null;
+  }
+  const quantity =
+    getNumberLike(record.quantity ?? record.qty ?? record.orderQuantity ?? record.order_quantity) ?? 1;
+  return Math.round(unitPrice * quantity * 100) / 100;
+}
+
+function nestedDetailTotalAmount(records: Array<Record<string, unknown> | null | undefined>) {
+  const detailKeys = [
+    "details",
+    "groupDetails",
+    "group_details",
+    "orderDetails",
+    "order_details",
+    "purchaseOrderDetails",
+    "purchase_order_details",
+    "items",
+  ];
+  let total = 0;
+  let matched = false;
+  for (const record of records) {
+    if (!record) {
+      continue;
+    }
+    for (const key of detailKeys) {
+      for (const detail of getRecordArray(record[key])) {
+        const amount = detailTotalAmount(detail);
+        if (amount === null) {
+          continue;
+        }
+        total += amount;
+        matched = true;
+      }
+    }
+  }
+  return matched ? Math.round(total * 100) / 100 : null;
+}
+
+function purchaseOrderTotalAmount(order: ProcurementPurchaseOrder) {
+  if (!purchaseOrderTotalFallbackEnabled(order)) {
+    return null;
+  }
+  const payload = getRecord(order.payload) ?? {};
+  const erpPayload = getRecord(payload.erpPayload) ?? {};
+  const erpExecutionItem = getRecord(payload.erpExecutionItem ?? erpPayload.erpExecutionItem);
+  const records = [
+    order as unknown as Record<string, unknown>,
+    payload,
+    erpPayload,
+    erpExecutionItem,
+  ];
+  return finalConfirmedPriceFromRecords(records) ?? nestedDetailTotalAmount(records);
+}
+
 function assignmentFinalConfirmedPrice(
   assignment: ProcurementOrderAssignment,
   reply: Record<string, unknown>,
@@ -402,5 +515,14 @@ export function purchaseWorkbenchSupplierTasksFromOrder(
   const quoteTasks = quoteItems
     .filter((item) => buyerQuoteMatchesPurchaseOrder(item.notification, order))
     .map((item) => purchaseWorkbenchSupplierTaskFromQuote(item.notification));
-  return mergePurchaseWorkbenchSupplierTasks([...candidateTasks, ...assignmentTasks, ...quoteTasks]);
+  const supplierTasks = mergePurchaseWorkbenchSupplierTasks([...candidateTasks, ...assignmentTasks, ...quoteTasks]);
+  const orderTotalAmount = purchaseOrderTotalAmount(order);
+  if (orderTotalAmount === null) {
+    return supplierTasks;
+  }
+  return supplierTasks.map((task) =>
+    task.finalConfirmedPrice === undefined || task.finalConfirmedPrice === null || task.finalConfirmedPrice === ""
+      ? { ...task, finalConfirmedPrice: orderTotalAmount }
+      : task,
+  );
 }

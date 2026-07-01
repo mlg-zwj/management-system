@@ -23,6 +23,7 @@ from module_admin.service import procurement_agent_supplier_delivery_payloads
 from module_admin.service.procurement_agent_action_support_service import ProcurementAgentActionSupportService
 from module_admin.service.procurement_agent_callback_service import ProcurementAgentCallbackService
 from module_admin.service.purchase_supplier_delivery_service import PurchaseSupplierDeliveryService
+from module_admin.service.purchase_supplier_quote_service import PurchaseSupplierQuoteService
 
 
 class ProcurementAgentSupplierActionService(ProcurementAgentActionSupportService):
@@ -351,6 +352,7 @@ class ProcurementAgentSupplierActionService(ProcurementAgentActionSupportService
         current_user: CurrentUserModel,
     ) -> dict[str, Any]:
         payload = cls._quote_reply_payload_with_erp_delivery(dispatch=dispatch, payload=payload)
+        payload = await PurchaseSupplierQuoteService.normalize_split_group_quote_reply(db, dispatch, payload)
         now = datetime.now()
         dispatch.stage = 'quote'
         dispatch.status = 'quote_replied'

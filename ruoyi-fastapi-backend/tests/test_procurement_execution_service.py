@@ -93,6 +93,16 @@ def test_supplier_sql_hides_split_group_dispatch_after_order_creation():
     assert "max(g_order.group_no) AS group_no" in supplier_sql
 
 
+def test_price_approval_pending_uses_pending_price_supplier_snapshot():
+    purchase_sql = ProcurementExecutionService._items_sql(count_only=False)
+
+    assert "coalesce(max(ppa.pending_supplier_id), g.supplier_id) AS supplier_id" in purchase_sql
+    assert "coalesce(max(ppa.pending_supplier_name), g.supplier_name) AS supplier_name" in purchase_sql
+    assert "coalesce(hp.supplier_id, pa.supplier_id) AS pending_supplier_id" in purchase_sql
+    assert "coalesce(hp.supplier_name, pa.supplier_name) AS pending_supplier_name" in purchase_sql
+    assert "GROUP BY coalesce(hp.supplier_id, pa.supplier_id), coalesce(hp.supplier_name, pa.supplier_name)" in purchase_sql
+
+
 def test_purchase_order_stage_waits_for_supplier_acceptance_before_followup():
     purchase_sql = ProcurementExecutionService._items_sql(count_only=False)
 

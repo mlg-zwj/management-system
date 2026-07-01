@@ -283,8 +283,8 @@ group_items AS (
     max(d.id) AS dispatch_id,
     g.order_id,
     g.order_no,
-    g.supplier_id,
-    g.supplier_name,
+    coalesce(max(ppa.pending_supplier_id), g.supplier_id) AS supplier_id,
+    coalesce(max(ppa.pending_supplier_name), g.supplier_name) AS supplier_name,
     g.mold_no,
     coalesce(g.detail_count, count(gd.id))::int AS item_count,
     jsonb_build_object(
@@ -327,14 +327,17 @@ group_items AS (
       JOIN purchase_supplier_ai_dispatch d3 ON d3.id = msg.dispatch_id
       WHERE d3.source_type = 'split_group' AND d3.source_id = g.id AND coalesce(d3.is_deleted, 0) = 0
     ), '[]'::jsonb) AS messages,
-    concat_ws(' ', g.request_no, g.group_no, g.supplier_name, g.mold_no, g.category_name, string_agg(coalesce(gd.material_name, ''), ' ')) AS search_text
+    concat_ws(' ', g.request_no, g.group_no, coalesce(max(ppa.pending_supplier_name), g.supplier_name), g.mold_no, g.category_name, string_agg(coalesce(gd.material_name, ''), ' ')) AS search_text
   FROM purchase_request_split_group g
   JOIN purchase_request pr ON pr.id = g.request_id
   LEFT JOIN purchase_request_split_group_detail gd ON gd.group_id = g.id
   LEFT JOIN purchase_supplier_ai_dispatch d
     ON d.source_type = 'split_group' AND d.source_id = g.id AND coalesce(d.is_deleted, 0) = 0
   LEFT JOIN LATERAL (
-    SELECT 1 AS has_pending_price_approval
+    SELECT
+      1 AS has_pending_price_approval,
+      coalesce(hp.supplier_id, pa.supplier_id) AS pending_supplier_id,
+      coalesce(hp.supplier_name, pa.supplier_name) AS pending_supplier_name
     FROM procure_hardware_price hp
     JOIN procure_price_approval pa ON pa.price_id = hp.id
     WHERE coalesce(hp.is_deleted, 0) = 0
@@ -344,6 +347,8 @@ group_items AS (
       AND hp.approval_status = 'pending'
       AND pa.price_type = 'hardware'
       AND pa.status = 'pending'
+    GROUP BY coalesce(hp.supplier_id, pa.supplier_id), coalesce(hp.supplier_name, pa.supplier_name)
+    ORDER BY max(pa.applied_at) DESC NULLS LAST, max(pa.id) DESC
     LIMIT 1
   ) ppa ON true
   WHERE coalesce(g.is_deleted, 0) = 0

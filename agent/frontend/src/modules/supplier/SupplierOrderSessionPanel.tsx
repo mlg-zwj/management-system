@@ -12,6 +12,7 @@ import {
   type SupplierOrderReplyInput,
 } from "@/lib/api";
 import {
+  detailRequestDetailId,
   detailsFrom,
   existingLinePrices,
   numberOrNull,
@@ -70,7 +71,9 @@ export function SupplierOrderSessionPanel({
   const canReportException = orderCanReportException(order);
   const canShip = orderCanShip(order);
   const linePricePayload = rows.map((detail, index) => ({
+    requestDetailId: detailRequestDetailId(detail),
     detailIndex: index + 1,
+    materialNo: text(detail.materialNo ?? detail.material_no, ""),
     materialName: text(detail.materialName ?? detail.partName, ""),
     specification: text(detail.specification, ""),
     quantity: quoteDetailQuantity(detail),
